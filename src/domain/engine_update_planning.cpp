@@ -326,6 +326,7 @@ public:
         planMetadata();
         planCues();
         suppressDeclined();
+        out.declinedBefore = out.declinedSuppressed.size();
         askWhereAuthorUnknown();
         holdWhatIsRefused();
         // Held with the refusal they depend on (kindChanged's cascade).

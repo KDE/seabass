@@ -182,12 +182,12 @@ domain::EngineAfterSave engineAfterSave(const RekordboxSide &side, const std::ve
 void fillCuesOfNewTracks(const SaveContext &ctx, domain::RekordboxBaseline &now, const domain::RekordboxBaseline &record,
                          const RekordboxSide &side, const PairedRows &paired)
 {
-    // Not one that Engine lacks or has with another rating or comment: it
-    // does not go in, and every save would read it again.
+    // Not one that Engine lacks, or whose rating or comment is still to be
+    // settled: it does not go in, and every save would read it again.
     std::set<const domain::Track *> inEngine;
     for (const auto &[engineRow, rekordboxRow] : paired) {
-        if (domain::effectiveRating(engineRow->rating) == domain::effectiveRating(rekordboxRow->rating)
-            && engineRow->comment == rekordboxRow->comment) {
+        if (domain::ratingAndCommentSettled(rekordboxRow->rating, rekordboxRow->comment, engineRow->rating,
+                                            engineRow->comment)) {
             inEngine.insert(rekordboxRow);
         }
     }

@@ -95,6 +95,20 @@ Planted plantedStick(const fs::path &fixture, const std::string &name, std::uint
     baseline.engineUuid = "uuid-ledger";
     baseline.tracks = {testing::baselineRow(p.stick, p.tracks[0], 1, ValueOrigin::Rekordbox, 4000.0),
                        testing::baselineRow(p.stick, p.tracks[1], std::nullopt, ValueOrigin::Rekordbox, 4000.0)};
+    // The stick's other tracks as export.pdb has them, so that no save has
+    // one to take in.
+    const auto relative = [&](const std::string &path) {
+        return baselineStickRelativePath(testing::stickRootOf(p.stick), path);
+    };
+    const auto all = domain::baselineFrom(
+        infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(p.stick.pioneer)).readAll(), {}, 0, relative,
+        [](const std::string &path) { return baselinePathKey(path); });
+    for (const auto &row : all.tracks) {
+        if (row.pathKey != p.k1 && row.pathKey != p.k2) {
+            baseline.tracks.push_back(row);
+        }
+    }
+    assert(baseline.tracks.size() > 2);
     testing::plantBaseline(p.stick, baseline);
     p.bytes = testing::fileBytes(testing::baselineFileOf(p.stick));
     return p;

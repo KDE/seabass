@@ -6432,10 +6432,7 @@ void testOwnSaves()
         save(stick, drop("First"), {QStringLiteral("engine")});
         assert(look(stick, "and deleted in Engine").empty());
     }
-    // A track imported into both, and deleted from both again.
-    {
-        const auto stick = makeStick("t73_own_import", "m-after-R3d.db", "rekordbox-baseline-export128.tsv.gz");
-        const std::size_t tracks = recordNow(stick).tracks.size();
+    const auto importTrack = [](const testing::EngineChangeStick &stick) {
         const fs::path source = stick.root.parent_path() / "t73_own_import_source.flac";
         std::ofstream(source, std::ios::binary) << std::string(100000, 'x');
         d::TrackTags tags;
@@ -6453,6 +6450,12 @@ void testOwnSaves()
             QStringList{QStringLiteral("rekordbox"), QStringLiteral("onelibrary"), QStringLiteral("engine")}, 1));
         saveOwn(stick, std::move(changes));
         fs::remove(source);
+    };
+    // A track imported into both, and deleted from both again.
+    {
+        const auto stick = makeStick("t73_own_import", "m-after-R3d.db", "rekordbox-baseline-export128.tsv.gz");
+        const std::size_t tracks = recordNow(stick).tracks.size();
+        importTrack(stick);
         assert(recordNow(stick).tracks.size() == tracks + 1);
         assert(look(stick, "imported").empty() && badgeOf(stick).empty());
         DeleteTracksChange::Entry entry;
@@ -6477,6 +6480,55 @@ void testOwnSaves()
         saveOwn(stick, std::move(gone));
         assert(recordNow(stick).tracks.size() == tracks);
         assert(look(stick, "and deleted again").empty() && badgeOf(stick).empty());
+    }
+    // A track in both that is not in the record yet, with a rating only
+    // Engine has: the next save takes it in, so deleting it on the player
+    // stays the player's own.
+    {
+        const auto stick = makeStick("t73_own_engine_stars", "m-after-R3d.db", "rekordbox-baseline-export128.tsv.gz");
+        importTrack(stick);
+        sql(stick, "UPDATE Track SET rating = 80 WHERE title = 'Imported';");
+        const auto isImported = [](const d::BaselineTrack &t) { return t.pathKey.find("imported") != std::string::npos; };
+        auto record = recordNow(stick);
+        assert(std::erase_if(record.tracks, isImported) == 1);
+        record.trackIndex.invalidate();
+        std::string error;
+        const bool written = seabass::infrastructure::local::writeRekordboxBaseline(
+            stick.root, record, [](const std::string &) {}, &error);
+        assert(written && error.empty());
+        (void)written;
+        save(stick, create("Beside It"), both);
+        const auto now = recordNow(stick);
+        if (std::count_if(now.tracks.begin(), now.tracks.end(), isImported) != 1) {
+            wrong.push_back("stars only in Engine: the track is not in the record");
+        }
+        sql(stick, "DELETE FROM Track WHERE title = 'Imported';");
+        if (!look(stick, "stars only in Engine, then deleted there").empty()) {
+            wrong.push_back("stars only in Engine, then deleted there: ticked back");
+        }
+        assert(wrong.empty());
+    }
+    // One with cues alike in both goes in with them.
+    {
+        const auto stick = makeStick("t73_own_engine_stars_cues", "m-after-R3d.db", "rekordbox-baseline-export128.tsv.gz");
+        const auto isN1 = [](const d::BaselineTrack &t) { return t.pathKey.find("-n1-") != std::string::npos; };
+        auto record = recordNow(stick);
+        const auto was = std::find_if(record.tracks.begin(), record.tracks.end(), isN1);
+        assert(was != record.tracks.end() && !was->rating && !was->cues.empty());
+        const std::size_t cues = was->cues.size();
+        record.tracks.erase(was);
+        record.trackIndex.invalidate();
+        std::string error;
+        const bool written = seabass::infrastructure::local::writeRekordboxBaseline(
+            stick.root, record, [](const std::string &) {}, &error);
+        assert(written && error.empty());
+        (void)written;
+        sql(stick, "UPDATE Track SET rating = 80 WHERE filename LIKE 'T73-N1-%';");
+        save(stick, create("Beside It"), both);
+        const auto now = recordNow(stick);
+        const auto is = std::find_if(now.tracks.begin(), now.tracks.end(), isN1);
+        assert(is != now.tracks.end() && !is->rating && is->cues.size() == cues && "in, with its cues");
+        (void)cues;
     }
     // The playlist file the reading needs cannot be read: the save counts,
     // the record stays whole as it was, its number too.

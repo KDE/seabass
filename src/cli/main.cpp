@@ -1795,9 +1795,9 @@ int runSyncAfterExportCommand(const std::optional<std::string> &rekordboxPathArg
             Console::info("      why: " + add.header.reasonText);
         }
     }
-    if (!proposal.declinedSuppressed.empty()) {
+    if (proposal.declinedBefore > 0) {
         Console::info("");
-        Console::info(std::to_string(proposal.declinedSuppressed.size())
+        Console::info(std::to_string(proposal.declinedBefore)
                       + " item(s) you declined before are left out: rekordbox has not changed them since.");
     }
 

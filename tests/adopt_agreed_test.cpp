@@ -380,6 +380,20 @@ void testValues()
     assert(run(none, now, engineAs(now)).tracks.size() == 1);
     assert(run(none, now, engineAs(with(3, "new"))).tracks.empty());
     assert(run(none, now, engineAs(with(5, "old"))).tracks.empty());
+    // A value only Engine has is its own, and nothing asks about it: the
+    // track goes in with rekordbox's none.
+    const auto bare = with(std::nullopt, "");
+    for (const auto &engine : {with(4, ""), with(std::nullopt, "own"), with(4, "own")}) {
+        got = run(none, bare, engineAs(engine));
+        assert(got.tracks.size() == 1 && !got.tracks[0].rating && got.tracks[0].comment.empty());
+    }
+    assert(run(none, with(0, ""), engineAs(with(4, ""))).tracks.size() == 1 && "no stars is none");
+    // One settled does not settle the other.
+    assert(run(none, with(std::nullopt, "new"), engineAs(with(4, "old"))).tracks.empty());
+    assert(run(none, with(5, ""), engineAs(with(4, "own"))).tracks.empty());
+    // Only rekordbox has one: still to be synced.
+    assert(run(none, with(5, ""), engineAs(bare)).tracks.empty());
+    assert(run(none, with(std::nullopt, "new"), engineAs(bare)).tracks.empty());
 }
 
 }  // namespace

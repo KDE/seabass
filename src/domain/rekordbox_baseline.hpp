@@ -423,6 +423,13 @@ struct AdoptedChanges
     std::vector<std::string> left;  // keys of the items rekordbox has otherwise than the record
 };
 
+// Whether a sync without a record of the track has nothing to settle about
+// its rating and comment: each is alike in both, or rekordbox has none and
+// Engine's is its own. A question where both have one and they differ, a
+// change to sync where only rekordbox has one.
+bool ratingAndCommentSettled(std::optional<int> rekordboxRating, const std::string &rekordboxComment,
+                             std::optional<int> engineRating, const std::string &engineComment);
+
 // Moves the record on after a save of Seabass's own (#457), item by item
 // and only to what rekordbox and Engine now both have: a playlist's place
 // and name, each member, the order, a track, its rating, its comment.
@@ -441,8 +448,8 @@ struct AdoptedChanges
 // - A playlist new to the record, or one whose old path another playlist
 //   has now, is taken whole or not at all, unless the save made it so in
 //   both: a save into rekordbox alone leaves Engine's old one at the path.
-// - A track new to the record is taken only with its rating and comment
-//   alike.
+// - A track new to the record is taken only with nothing to settle about
+//   its rating and comment (ratingAndCommentSettled).
 // - A playlist whose name or place is still open, and which shares no track
 //   with the recorded one or has its old path taken by another: the id may
 //   be another playlist's by now. Its list is taken whole where both have

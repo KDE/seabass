@@ -347,7 +347,10 @@ name, each member, the order, a track, its rating, its comment
 matter: with both alike nothing is left to sync, and a later change on the
 player is a new one. Whatever is not clearly the same in both stays as the
 record had it and is offered: changed in one library, two playlists at
-Engine's path, two Engine rows of one file. Before this, only the sequence
+Engine's path, two Engine rows of one file. A track new to the record goes
+in once its rating and comment need no answer: alike in both, or
+rekordbox has none and Engine's is its own
+(`domain::ratingAndCommentSettled`). Before this, only the sequence
 moved, and the next sync took Seabass's own delete for rekordbox's and
 undid what the player had done since. The save loop reads export.pdb
 before its first write and after its commit; when either read fails the

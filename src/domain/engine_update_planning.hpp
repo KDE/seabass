@@ -489,6 +489,9 @@ struct EngineUpdateProposal
     // conflict that holds items only while it is open lists them as its
     // own (EngineUpdateConflict::heldWhileOpen), not here.
     std::vector<std::string> declinedSuppressed;
+    // How many of those the user declined; the others are held with a
+    // refusal, and nobody declined them.
+    std::size_t declinedBefore = 0;
 
     // Nothing to write and nothing to decide. Engine's own, the refusals
     // and the suppressed keys are information and do not count.

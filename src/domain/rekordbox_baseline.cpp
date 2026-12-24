@@ -967,12 +967,12 @@ private:
             const BaselineTrack *was = m_before.findTrack(row.pathKey);
             const EngineAfterSave::Track *theirs = engineTrack(row.pathKey);
             if (!m_record.findTrack(row.pathKey)) {
-                const bool alike = theirs && effectiveRating(row.rating) == effectiveRating(theirs->rating)
-                    && row.comment == theirs->comment;
-                if (alike) {
+                const bool settled =
+                    theirs && ratingAndCommentSettled(row.rating, row.comment, theirs->rating, theirs->comment);
+                if (settled) {
                     made.push_back(&row);
                 }
-                note(alike, trackItemKey(row.pathKey));
+                note(settled, trackItemKey(row.pathKey));
                 continue;
             }
             const std::vector<std::size_t> rows = m_record.trackRowsOf(row.pathKey);
@@ -1260,6 +1260,14 @@ private:
 };
 
 }  // namespace
+
+bool ratingAndCommentSettled(std::optional<int> rekordboxRating, const std::string &rekordboxComment,
+                             std::optional<int> engineRating, const std::string &engineComment)
+{
+    const auto rating = effectiveRating(rekordboxRating);
+    return (!rating || rating == effectiveRating(engineRating))
+        && (rekordboxComment.empty() || rekordboxComment == engineComment);
+}
 
 AdoptedChanges adoptAgreed(RekordboxBaseline &record, const RekordboxBaseline &before, const RekordboxBaseline &after,
                            const EngineAfterSave &engine, const std::set<std::string> &held)

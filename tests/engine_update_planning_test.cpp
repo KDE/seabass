@@ -1205,6 +1205,7 @@ int main()
             assert(p.playlistsToCreate.empty() && p.playlistsToDelete.empty());
             assert(std::count(p.declinedSuppressed.begin(), p.declinedSuppressed.end(), "member:5:music/z.mp3") == 1
                    && "the same playlist renamed keeps its decline, as before this rule");
+            assert(p.declinedBefore == 1);
         }
         {
             const auto [w, base] = world(false);
@@ -3290,6 +3291,7 @@ int main()
         assert(offered == all);
         const auto comesBack = [&](const World &refused, const char *name) {
             const auto p = plan(refused, base);
+            assert(!p.declinedSuppressed.empty() && p.declinedBefore == 0 && "refused, not declined");
             const auto done = keysOf(p);
             const auto next = keysOf(plan(clear, recordAfterSave(base, refused, p)));
             for (const auto &key : all) {
