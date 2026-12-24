@@ -27,6 +27,7 @@
 #include "application/use_cases/collapse_catalog_rows.hpp"
 #include "domain/metadata_backup_plan.hpp"
 #include "domain/metadata_merge.hpp"
+#include "domain/unread_cues.hpp"
 #include "gui/local_file_url.hpp"
 #include "gui/metadata_row_text.hpp"
 #include "application/phased_progress.hpp"
@@ -129,6 +130,9 @@ MetadataBackupScanResult runScanTask(QString libraryPath, std::shared_ptr<QtProg
                 rows.insert(rows.end(), (*catalog)->begin(), (*catalog)->end());
             }
         }
+        // Before the fold, so that rekordbox's cues for the same file are
+        // still taken.
+        auto cuesAtAGuess = domain::takeGuessedCuesAsUnread(rows);
         // OneLibrary's rating and comment left out of the fold, as before
         // its reader read them: see withoutOneLibraryAnnotations().
         auto stickTracks = application::collapseCatalogRows(application::withoutOneLibraryAnnotations(rows));
@@ -172,6 +176,7 @@ MetadataBackupScanResult runScanTask(QString libraryPath, std::shared_ptr<QtProg
         // files rather than assumed.
         result.plan =
             domain::planMetadataBackup(stickTracks, storedTracks, catalogsLastModified(libraryPath.toStdString()));
+        result.plan.cuesAtAGuess = std::move(cuesAtAGuess);
         // Kept for the save: store() asks how many tracks on the stick
         // share a key, which is not something the ticked ones can answer.
         result.stickTracks = stickTracks;

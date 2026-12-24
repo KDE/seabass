@@ -8,6 +8,8 @@
 #include <vector>
 
 #include "domain/metadata_backup_plan.hpp"
+#include "domain/metadata_merge.hpp"
+#include "domain/unread_cues.hpp"
 
 using seabass::domain::CuePoint;
 using seabass::domain::MetadataBackupPlan;
@@ -658,6 +660,53 @@ int main()
         stick.catalogRows[0].cuesDamaged = true;
         assert(!cuesTaken({without}) && !cuesTaken({}));
         std::cout << "case unread (cues beside unread ones do not go over the backup) OK\n";
+    }
+
+    // #437: an Engine row without a sample rate whose file gives none has its
+    // cues at a guess. One such cue makes the whole list unread.
+    {
+        const auto engineRow = [](const std::string &title, std::vector<CuePoint> cues) {
+            Track row = stickTrack(title);
+            row.format = "engine";
+            row.sourceId = "7";
+            row.cues = std::move(cues);
+            return row;
+        };
+        CuePoint guess = hotCue(1, 2721.0);
+        guess.guessedRateOf = "/media/RV2/Contents/Kalte Nacht/Geraten.mp3";
+        const std::vector<CuePoint> atAGuess = {guess, hotCue(2, 0.0)};
+
+        Track streamed = engineRow("Gestreamt", atAGuess);
+        streamed.streamingSource = "TIDAL";
+        Track damaged = engineRow("Kaputt", atAGuess);
+        damaged.cuesDamaged = true;
+        std::vector<Track> rows = {engineRow("Geraten", atAGuess), engineRow("Sicher", {hotCue(1, 2500.0)}), streamed, damaged};
+        const std::vector<Track> taken = seabass::domain::takeGuessedCuesAsUnread(rows);
+        assert(taken.size() == 1 && taken[0].title == "Geraten" && "the one the page names for its sample rate");
+        assert(rows[0].cues.empty() && rows[0].cuesDamaged && "unread as a whole, never \"has no cues\"");
+        assert(rows[1].cues.size() == 1 && !rows[1].cuesDamaged);
+        assert(rows[2].cues.size() == 2 && !rows[2].cuesDamaged);
+        assert(rows[3].cues.empty() && rows[3].cuesDamaged);
+        assert(seabass::domain::takeGuessedCuesAsUnread(rows).empty());
+
+        // Nothing stored: the track is, its cues are not. Stored: they stay.
+        const auto fresh = planMetadataBackup({rows[0]}, {}, StickWrittenRecently);
+        assert(fresh.proposals.size() == 1 && !fresh.proposals.front().cuesOffered && fresh.cuesNotStored.size() == 1);
+        Track stored = storedTrack("Geraten");
+        stored.cues = {hotCue(1, 2500.0)};
+        const auto kept = planMetadataBackup({rows[0]}, {stored}, StickWrittenRecently);
+        assert(kept.cuesKept.size() == 1 && (kept.proposals.empty() || !kept.proposals.front().cuesOffered));
+        // Readable again: offered, whatever an earlier backup said of it.
+        stored.cues.clear();
+        const auto readable = planMetadataBackup({engineRow("Geraten", {hotCue(1, 2500.0)})}, {stored}, StickWrittenRecently);
+        assert(readable.proposals.size() == 1 && readable.proposals.front().cuesOffered);
+
+        // The rule itself takes no cue at a guess, should one get that far.
+        const Track unasked = engineRow("Geraten", atAGuess);
+        const auto refused = planMetadataBackup({unasked}, {}, StickWrittenRecently);
+        assert(refused.proposals.size() == 1 && !refused.proposals.front().cuesOffered);
+        assert(!seabass::domain::backupTakesEngineCues(unasked, unasked.cues, {}, StickWrittenRecently, StoredAt, 50.0));
+        std::cout << "case guess (cues at a guessed sample rate count as unread) OK\n";
     }
 
     return 0;

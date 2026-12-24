@@ -143,6 +143,10 @@ struct MetadataBackupPlan
     std::vector<Track> cuesKept;
     // And those it has no cues for.
     std::vector<Track> cuesNotStored;
+    // The rows of the scan whose cues count as unread because the sample rate
+    // of their file is not known (takeGuessedCuesAsUnread()), for the page to
+    // say so. Filled by the scan; their files are in the two lists above too.
+    std::vector<Track> cuesAtAGuess;
 };
 
 // Pairs each stick track with its stored copy and works out what storing

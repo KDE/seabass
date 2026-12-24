@@ -49,6 +49,7 @@
 #include "gui/edit/save_loop.hpp"
 #include "gui/qt_path.hpp"
 #include "infrastructure/audio/mp3_lead_in_reader.hpp"
+#include "infrastructure/audio/playback_timeline.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/engine/libdjinterop_engine_library_creator.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
@@ -352,6 +353,11 @@ int main(int argc, char **argv)
 
         auto readStick = [&] {
             seabass::infrastructure::engine::LibdjinteropEngineReader reader(libraryPath);
+            // The row has no sample rate: the file's, as the app reads it.
+            reader.setSampleRateSource([](const std::string &file) -> std::optional<double> {
+                const auto rate = seabass::infrastructure::audio::sampleRateOfTrack(file);
+                return rate ? std::optional<double>(*rate) : std::nullopt;
+            });
             auto tracks = reader.readTracks();
             assert(tracks.size() == 1);
             return tracks.front();

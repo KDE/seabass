@@ -398,7 +398,7 @@ std::optional<std::vector<CuePoint>> cuesWithMisreadTimingCorrected(const Track 
                                                                     double toleranceMs)
 {
     if (incoming.format != "engine" || !incoming.engineCuesOnRekordboxTimeline || !storedShiftMs
-        || storedCues.empty()) {
+        || storedCues.empty() || anyCueAtAGuess(incomingCues)) {
         return std::nullopt;
     }
     return cuesMovedToPlacesOf(storedCues, incomingCues, toleranceMs, *storedShiftMs, MisreadCueWithinMs);

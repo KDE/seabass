@@ -21,7 +21,9 @@
 
 #include <sqlite3.h>
 
+#include "application/use_cases/collapse_catalog_rows.hpp"
 #include "domain/metadata_backup_plan.hpp"
+#include "domain/unread_cues.hpp"
 #include "domain/metadata_restore.hpp"
 #include "application/ports/progress_reporter.hpp"
 #include "domain/track.hpp"
@@ -2299,6 +2301,59 @@ int main()
         backUp(movedBare, CatalogNewest + 1000);
         assert(!keptList().has_value() && "a list of cues no longer stored is dropped");
         std::cout << "case 38 (the .DAT cue list is kept with the cues it came with) OK\n";
+    }
+
+    // ---- case 39: cues at a guessed sample rate are not stored (#437) -------
+    //
+    // A 48 kHz file Engine has not analysed, unreadable now: its cue at
+    // 2500 ms reads as 2721.
+    {
+        const fs::path guessDb = root / "guess" / "metadata.db";
+        const auto rowOf = [&](const std::string &format, const std::string &title, std::vector<CuePoint> cues) {
+            Track row = sampleTrack(stick, "Contents/Kalte Nacht/" + title + ".mp3", title);
+            row.format = format;
+            row.cues = std::move(cues);
+            return row;
+        };
+        CuePoint guess = hotCue(1, 2721.0);
+        guess.guessedRateOf = pathToUtf8(stick / "Contents/Kalte Nacht/Geraten.mp3");
+        const auto storedOf = [&](MetadataStore &metadata, const std::string &title) {
+            for (const Track &one : metadata.readAll()) {
+                if (one.title == title) {
+                    return one;
+                }
+            }
+            assert(false && "the track is stored");
+            return Track{};
+        };
+        // As the scan does: unread first, then folded.
+        const auto scanned = [](std::vector<Track> rows) {
+            seabass::domain::takeGuessedCuesAsUnread(rows);
+            return seabass::application::collapseCatalogRows(rows);
+        };
+        MetadataStore metadata(guessDb);
+
+        // An earlier list stays, though the stick is newer and has more cues.
+        store(metadata, scanned({rowOf("engine", "Geraten", {hotCue(1, 2500.0)})}), sourceFor(stick, "RV2", CatalogMid));
+        store(metadata, scanned({rowOf("engine", "Geraten", {guess, hotCue(2, 0.0)})}), sourceFor(stick, "RV2", CatalogNew));
+        Track kept = storedOf(metadata, "Geraten");
+        assert(kept.cues.size() == 1 && kept.cues[0].positionMs == 2500.0);
+
+        // rekordbox's cues for the same file are stored, and nothing of Engine's.
+        const auto both = scanned({rowOf("rekordbox", "Beide", {hotCue(1, 2500.0), memoryCue(9000.0)}),
+                                   rowOf("engine", "Beide", {guess})});
+        assert(both.size() == 1);
+        store(metadata, both, sourceFor(stick, "RV2", CatalogNew));
+        kept = storedOf(metadata, "Beide");
+        assert(kept.cues.size() == 2 && kept.engineCues.empty());
+        assert(std::none_of(kept.cues.begin(), kept.cues.end(), [](const CuePoint &cue) { return cue.positionMs == 2721.0; }));
+
+        // One that gets to the store with its mark is not written either.
+        store(metadata, {rowOf("engine", "Direkt", {guess})}, sourceFor(stick, "RV2", CatalogNew));
+        assert(storedOf(metadata, "Direkt").cues.empty());
+        store(metadata, {rowOf("engine", "Direkt", {hotCue(1, 2500.0)})}, sourceFor(stick, "RV2", CatalogNew));
+        assert(storedOf(metadata, "Direkt").cues.size() == 1 && "the file readable again: stored");
+        std::cout << "case 39 (cues at a guessed sample rate are not stored) OK\n";
     }
 
     return 0;

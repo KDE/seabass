@@ -28,6 +28,9 @@
 //    again, and the page's ticks stay.
 // 7. An Engine 1.x library (m.db at the top, no Database2) reaches lastRun
 //    (analysisEngine1xNotKept), and an Engine 2.x or later one does not.
+// 11. Cues of an Engine row whose sample rate nothing tells (#437) are not
+//    stored, and the page names the track; its file back on the stick, they
+//    are, without the stick being taken out; gone again, they stay.
 //
 // Prints how long the GUI path takes: the scan (catalogs, plan, and the
 // count of analyses to keep) and the Save (rows, analyses, read again).
@@ -57,14 +60,17 @@
 
 #include "application/ports/cancellation_token.hpp"
 #include "application/use_cases/collapse_catalog_rows.hpp"
+#include "engine_rates_fixture.hpp"
 #include "fixture_copy.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/edit/pending_change.hpp"
+#include "gui/library_catalog_cache.hpp"
 #include "gui/metadata_backup_controller.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/seabass_settings.hpp"
 #include "gui/stick_catalogs.hpp"
+#include "gui/unread_cues_text.hpp"
 #include "infrastructure/local/cue_origins_file.hpp"
 #include "infrastructure/local/cue_origins_record.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
@@ -1241,6 +1247,103 @@ int main(int argc, char **argv)
         check(controller.proposalCount() == 0,
               "10: and the next backup misses nothing (" + std::to_string(controller.proposalCount()) + " offered)");
         registry->closeSession(session->libraryId());
+    }
+
+    // 11. One Engine row without a sample rate, its file not on the stick:
+    //     row 17, pad 1 at sample 435487.5, given a name no other track has.
+    {
+        const fs::path engine = root / "Engine Library";
+        seabass::testing::giveRowsASampleRate(engine);
+        {
+            sqlite3 *db = nullptr;
+            const bool ok = sqlite3_open(pathToUtf8(engine / "Database2" / "m.db").c_str(), &db) == SQLITE_OK
+                && sqlite3_exec(db,
+                                "UPDATE PerformanceData SET trackData = NULL WHERE trackId = 17;"
+                                "UPDATE Track SET title = 'Unplaced', artist = 'Artist 437', filename = 'unplaced437.mp3',"
+                                " path = 'Contents/unplaced437.mp3' WHERE id = 17;",
+                                nullptr, nullptr, nullptr)
+                    == SQLITE_OK;
+            check(ok, "11: a row without a sample rate: " + std::string(sqlite3_errmsg(db)));
+            sqlite3_close(db);
+        }
+        const fs::path audio = engine / "Contents" / "unplaced437.mp3";
+        const auto storedAt = []() -> std::string {
+            for (const auto &one : local::MetadataStore().readAll()) {
+                if (one.title == "Unplaced") {
+                    return one.cues.empty() ? "no cues" : std::to_string(one.cues.size()) + " at " + std::to_string(one.cues[0].positionMs);
+                }
+            }
+            return "no track";
+        };
+        const auto saveAll = [&] {
+            controller.stageAllForAdd();
+            if (controller.dirty()) {
+                run.save();
+            }
+        };
+        // The files are not looked at again within a window of the look
+        // before: a scan begun after it has to see them as they are.
+        const auto scanUntil = [&](bool noted) {
+            QElapsedTimer timer;
+            timer.start();
+            qint64 begun = 0;
+            do {
+                begun = timer.elapsed();
+                run.scan();
+            } while (controller.unreadCuesNote().isEmpty() == noted
+                     && begun <= gui::LibraryCatalogCache::analysisCheckWindow().count());
+            check(controller.unreadCuesNote().isEmpty() != noted,
+                  "11: the page's note: \"" + controller.unreadCuesNote().toStdString() + "\"");
+        };
+
+        scanUntil(true);
+        check(controller.unreadCuesNote()
+                  == QStringLiteral("Seabass could not tell the sample rate of 1 track, so its Engine cue points are not "
+                                    "backed up this time: Unplaced. The backup keeps the cue points it already has for it. "
+                                    "Check that the track's file is on the stick and plays, then back up again."),
+              "11: the page names the track and says what to do: " + controller.unreadCuesNote().toStdString());
+        saveAll();
+        check(storedAt() == "no cues", "11: the track is stored, its cues at a guess are not: " + storedAt());
+
+        seabass::testing::writeFileAtRate(audio, 48000);
+        scanUntil(false);
+        saveAll();
+        const std::string right = "1 at " + std::to_string(435487.5 / 48.0);
+        check(storedAt() == right, "11: the file back on the stick, the cue is stored where it is: " + storedAt());
+
+        std::error_code gone;
+        fs::remove(audio, gone);
+        check(!gone, "11: the file taken away again");
+        scanUntil(true);
+        saveAll();
+        check(storedAt() == right, "11: and what the backup has stays: " + storedAt());
+
+        // More of them, beside a track whose cues are damaged: each is named
+        // once, with its own reason.
+        domain::MetadataBackupPlan plan;
+        const auto unread = [](const char *title, const char *id, bool guess) {
+            domain::Track track;
+            track.title = title;
+            track.format = "rekordbox";
+            track.catalogRows = {domain::CatalogRowRef{"rekordbox", "1"}, domain::CatalogRowRef{"engine", id}};
+            track.catalogRows[guess ? 1 : 0].cuesDamaged = true;
+            return track;
+        };
+        plan.cuesKept = {unread("Eins", "1", true), unread("Zwei", "2", true), unread("Drei", "3", false)};
+        for (const char *id : {"1", "2"}) {
+            domain::Track row;
+            row.title = std::string(id) == "1" ? "Eins" : "Zwei";
+            row.format = "engine";
+            row.sourceId = id;
+            plan.cuesAtAGuess.push_back(row);
+        }
+        const QString said = gui::unreadCuesText(plan);
+        check(said
+                  == QStringLiteral("Some cues of 1 track could not be read, so the backup keeps the cues it has for it: Drei. "
+                                    "Seabass could not tell the sample rate of 2 tracks, so their Engine cue points are not "
+                                    "backed up this time: Eins, Zwei. The backup keeps the cue points it already has for them. "
+                                    "Check that their files are on the stick and play, then back up again."),
+              "11: two of them, and a damaged one: " + said.toStdString());
     }
     std::cout << "metadata_backup_controller_test: GUI path on " << stored << " tracks: scan with " << toKeep
               << " analyses to keep " << firstScan << " ms, Save keeping them " << firstSave

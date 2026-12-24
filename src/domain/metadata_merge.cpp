@@ -162,6 +162,7 @@ bool backupTakesEngineCues(const Track &track, const std::vector<CuePoint> &inco
                            std::int64_t incomingModifiedAt, std::int64_t storedModifiedAt, double toleranceMs)
 {
     return !track.cuesDamaged
+        && !anyCueAtAGuess(incoming)
         && std::none_of(track.catalogRows.begin(), track.catalogRows.end(), [](const CatalogRowRef &row) { return row.cuesDamaged; })
         && takeIncomingCues(incoming, stored, incomingModifiedAt, storedModifiedAt, toleranceMs);
 }
@@ -206,7 +207,7 @@ std::vector<CuePoint> withEngineCues(std::vector<CuePoint> cues, const std::vect
 bool backupTakesCues(const Track &track, const std::vector<CuePoint> &incoming, const std::vector<CuePoint> &stored,
                      std::int64_t incomingModifiedAt, std::int64_t storedModifiedAt, double toleranceMs)
 {
-    if (!takeIncomingCues(incoming, stored, incomingModifiedAt, storedModifiedAt, toleranceMs)) {
+    if (anyCueAtAGuess(incoming) || !takeIncomingCues(incoming, stored, incomingModifiedAt, storedModifiedAt, toleranceMs)) {
         return false;
     }
     if (!track.cuesDamaged) {

@@ -44,6 +44,27 @@ inline bool rekordboxCuesUnread(const Track &track)
                        [](const CatalogRowRef &row) { return row.cuesDamaged && row.format != "engine"; });
 }
 
+// For a backup, which outlives the stick: takes the cues of every row of
+// `rows` (one per track and library) that were read at a guessed sample rate
+// (#433) for cues that could not be read, the whole list of a row: a part of
+// one would go over a full one. Returns those rows, but not the ones whose
+// cues are damaged too. A streaming row is left: no backup takes it.
+inline std::vector<Track> takeGuessedCuesAsUnread(std::vector<Track> &rows)
+{
+    std::vector<Track> taken;
+    for (Track &row : rows) {
+        if (!row.streamingSource.empty() || !anyCueAtAGuess(row.cues)) {
+            continue;
+        }
+        row.cues.clear();
+        if (!row.cuesDamaged) {
+            row.cuesDamaged = true;
+            taken.push_back(row);
+        }
+    }
+    return taken;
+}
+
 inline const Track *trackWithUnreadCues(const std::vector<Track> &tracks)
 {
     std::vector<const Track *> all;

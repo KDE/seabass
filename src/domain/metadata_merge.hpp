@@ -102,7 +102,9 @@ std::vector<CuePoint> withEngineCues(std::vector<CuePoint> cues, const std::vect
 // Where one of its libraries has cues that could not be read (#263) they
 // may be a part of them: then they are taken only when they have every cue
 // of `stored` and more. As the first ones only where rekordbox's libraries
-// could be read: Engine holds no more than a part of those.
+// could be read: Engine holds no more than a part of those. This and
+// backupTakesEngineCues() never take a list with a cue placed at a guessed
+// sample rate (#433): the store could not say that it is one.
 bool backupTakesCues(const Track &track, const std::vector<CuePoint> &incoming, const std::vector<CuePoint> &stored,
                      std::int64_t incomingModifiedAt, std::int64_t storedModifiedAt, double toleranceMs);
 

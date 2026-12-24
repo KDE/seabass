@@ -7,6 +7,8 @@
 #include <QString>
 #include <QStringList>
 
+#include <algorithm>
+#include <string>
 #include <vector>
 
 #include "domain/metadata_backup_plan.hpp"
@@ -27,13 +29,33 @@ inline QString namedTracks(const QStringList &titles)
 // What Metadata Backup says of the tracks with cues that could not be read.
 inline QString unreadCuesText(const domain::MetadataBackupPlan &plan)
 {
+    // Those only unread for want of a sample rate have a sentence of their own.
+    const auto atAGuess = [&plan](const std::string &format, const std::string &sourceId) {
+        return std::any_of(plan.cuesAtAGuess.begin(), plan.cuesAtAGuess.end(),
+                           [&](const domain::Track &row) { return row.format == format && row.sourceId == sourceId; });
+    };
+    const auto saidBelow = [&atAGuess](const domain::Track &track) {
+        if (track.catalogRows.empty()) {
+            return atAGuess(track.format, track.sourceId);
+        }
+        return std::none_of(track.catalogRows.begin(), track.catalogRows.end(), [&](const domain::CatalogRowRef &row) {
+            return row.cuesDamaged && !atAGuess(row.format, row.sourceId);
+        });
+    };
     QStringList said;
-    const auto say = [&said](const std::vector<domain::Track> &tracks, const QString &one, const QString &many) {
+    const auto titlesOf = [](const std::vector<domain::Track> &tracks, const auto &leaveOut) {
         QStringList titles;
         for (const domain::Track &track : tracks) {
+            if (leaveOut(track)) {
+                continue;
+            }
             titles << QString::fromStdString(track.title.empty() ? track.filename : track.title);
         }
         titles.removeDuplicates();
+        return titles;
+    };
+    const auto say = [&](const std::vector<domain::Track> &tracks, const QString &one, const QString &many) {
+        const QStringList titles = titlesOf(tracks, saidBelow);
         if (!titles.isEmpty()) {
             said << (titles.size() == 1 ? one : many.arg(titles.size())) + namedTracks(titles) + QLatin1Char('.');
         }
@@ -44,6 +66,21 @@ inline QString unreadCuesText(const domain::MetadataBackupPlan &plan)
     say(plan.cuesNotStored,
         QStringLiteral("Some cues of 1 track could not be read, so its cues are not in the backup yet: "),
         QStringLiteral("Some cues of %1 tracks could not be read, so their cues are not in the backup yet: "));
+    const QStringList guessed = titlesOf(plan.cuesAtAGuess, [](const domain::Track &) { return false; });
+    if (guessed.size() == 1) {
+        said << QStringLiteral("Seabass could not tell the sample rate of 1 track, so its Engine cue points are not "
+                               "backed up this time: ")
+                + guessed.first()
+                + QStringLiteral(". The backup keeps the cue points it already has for it. Check that the track's file "
+                                 "is on the stick and plays, then back up again.");
+    } else if (!guessed.isEmpty()) {
+        said << QStringLiteral("Seabass could not tell the sample rate of %1 tracks, so their Engine cue points are "
+                               "not backed up this time: ")
+                    .arg(guessed.size())
+                + namedTracks(guessed)
+                + QStringLiteral(". The backup keeps the cue points it already has for them. Check that their files "
+                                 "are on the stick and play, then back up again.");
+    }
     return said.join(QLatin1Char(' '));
 }
 
