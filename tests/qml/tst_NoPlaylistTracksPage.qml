@@ -313,7 +313,7 @@ TestCase {
         const formatRole = Qt.UserRole + 2;
         const survivorRole = Qt.UserRole + 3;
         const brokenRole = Qt.UserRole + 4;
-        const stagedRole = Qt.UserRole + 7;
+        const stagedRole = Qt.UserRole + 8;
         const inNoPlaylist = (path) => controller.noPlaylistTracks.some((t) => t.filePath === path);
         // Engine rows the check lists as missing, one per issue.
         const engineRows = [];
