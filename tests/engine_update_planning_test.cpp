@@ -1696,35 +1696,43 @@ int main()
         };
         // Folder X becomes New; a new X with "Set", with a playlist of the
         // name the old one's has, or with nothing in it.
-        for (const std::string inside : {"Set", "In", "Engine's", ""}) {
-            World w = world("X/In", 11, "", 0);
-            w.rekordboxPlaylists = {{"X", true, 10, 0, "X"}, {"X/In", false, 11, 10, "In"}};
-            w.enginePlaylists = {{"X", true, 1}, {"X/In", false, 1}};
-            const auto base = baselineOf(w);
-            if (inside == "Engine's") {
-                w.enginePlaylists.push_back({"X/" + inside, false, 1});  // made there since
+        // With a record as Seabass saved it before, the new X in it too.
+        for (const bool recorded : {false, true}) {
+            for (const std::string inside : {"Set", "In", "Engine's", ""}) {
+                World w = world("X/In", 11, "", 0);
+                w.rekordboxPlaylists = {{"X", true, 10, 0, "X"}, {"X/In", false, 11, 10, "In"}};
+                w.enginePlaylists = {{"X", true, 1}, {"X/In", false, 1}};
+                auto base = baselineOf(w);
+                if (recorded) {
+                    auto x = base.playlists.front();
+                    x.id = 30;
+                    base.playlists.insert(inside == "In" ? base.playlists.begin() : base.playlists.end(), x);
+                }
+                if (inside == "Engine's") {
+                    w.enginePlaylists.push_back({"X/" + inside, false, 1});  // made there since
+                }
+                w.rekordboxPlaylists = {{"New", true, 10, 0, "New"}, {"New/In", false, 11, 10, "In"}, {"X", true, 30, 0, "X", 1}};
+                w.rekordbox[0].playlists = {{"New/In", 0, 11}};
+                if (!inside.empty()) {
+                    w.rekordboxPlaylists.push_back({"X/" + inside, false, 31, 30, inside});
+                    w.rekordbox[1].playlists = {{"X/" + inside, 0, 31}};
+                }
+                const auto p = plan(w, base);
+                say(p);
+                assert(p.conflicts.empty() && p.playlistsToDelete.empty());
+                assert(p.playlistsToRename.size() == 1 && p.playlistsToRename[0].toPath == "New");
+                assert(p.playlistsToCreate.size() == (inside.empty() ? 1u : 2u) && p.playlistsToCreate[0].path == "X"
+                       && p.playlistsToCreate[0].folder);
+                for (const auto &c : p.playlistsToCreate) {
+                    assert(c.header.checkedByDefault && needs(c.header, "playlist:10"));
+                }
+                assert(p.membership.size() == (inside.empty() ? 0u : 1u));
+                apply(w, p);
+                const auto again = plan(w, baselineOf(w));
+                say(again);
+                assert(again.conflicts.empty() && again.playlistsToCreate.empty() && again.playlistsToRename.empty()
+                       && again.playlistsToDelete.empty() && again.membership.empty());
             }
-            w.rekordboxPlaylists = {{"New", true, 10, 0, "New"}, {"New/In", false, 11, 10, "In"}, {"X", true, 30, 0, "X", 1}};
-            w.rekordbox[0].playlists = {{"New/In", 0, 11}};
-            if (!inside.empty()) {
-                w.rekordboxPlaylists.push_back({"X/" + inside, false, 31, 30, inside});
-                w.rekordbox[1].playlists = {{"X/" + inside, 0, 31}};
-            }
-            const auto p = plan(w, base);
-            say(p);
-            assert(p.conflicts.empty() && p.playlistsToDelete.empty());
-            assert(p.playlistsToRename.size() == 1 && p.playlistsToRename[0].toPath == "New");
-            assert(p.playlistsToCreate.size() == (inside.empty() ? 1u : 2u) && p.playlistsToCreate[0].path == "X"
-                   && p.playlistsToCreate[0].folder);
-            for (const auto &c : p.playlistsToCreate) {
-                assert(c.header.checkedByDefault && needs(c.header, "playlist:10"));
-            }
-            assert(p.membership.size() == (inside.empty() ? 0u : 1u));
-            apply(w, p);
-            const auto again = plan(w, baselineOf(w));
-            say(again);
-            assert(again.conflicts.empty() && again.playlistsToCreate.empty() && again.playlistsToRename.empty()
-                   && again.playlistsToDelete.empty() && again.membership.empty());
         }
         // The same for a playlist, and for three in a row: P to Q, Q to R.
         for (const bool chain : {false, true}) {
@@ -1817,6 +1825,118 @@ int main()
             say(ids);
             assert(ids.conflicts.empty() && ids.membership.empty() && ids.playlistsToCreate.empty()
                    && ids.playlistsToRename.empty() && ids.playlistsToDelete.empty());
+        }
+        // Swapped, and one of them holds all of the other's as well: asked
+        // on both sides. Once Engine has the names, nothing is left to ask.
+        {
+            World w;
+            w.rekordbox = {rb("1", "Music/A.mp3", {{"P", 0, 10}, {"Q", 0, 20}}), rb("2", "Music/B.mp3", {{"Q", 1, 20}}),
+                           rb("3", "Music/C.mp3", {{"Q", 2, 20}}), rb("4", "Music/D.mp3", {})};
+            w.engine = {en("e1", "Music/A.mp3", {{"P", 0}, {"Q", 0}}), en("e2", "Music/B.mp3", {{"Q", 1}}),
+                        en("e3", "Music/C.mp3", {{"Q", 2}}), en("e4", "Music/D.mp3", {})};
+            w.rekordboxPlaylists = {{"P", false, 10, 0, "P"}, {"Q", false, 20, 0, "Q"}};
+            w.enginePlaylists = {{"P", false, 1}, {"Q", false, 1}};
+            const auto base = baselineOf(w);
+            w.rekordboxPlaylists = {{"Q", false, 10, 0, "Q"}, {"P", false, 20, 0, "P"}};
+            const auto swapped = [](std::vector<Track> &tracks) {
+                for (auto &t : tracks) {
+                    for (auto &m : t.playlists) {
+                        m.name = m.name == "P" ? "Q" : "P";
+                    }
+                }
+            };
+            swapped(w.rekordbox);
+            w.rekordbox[3].playlists = {{"Q", 1, 10}};  // and one more
+            const auto p = plan(w, base);
+            say(p);
+            assert(p.conflicts.size() == 2 && p.membership.empty() && p.playlistsToCreate.empty()
+                   && p.playlistsToRename.empty() && p.playlistsToDelete.empty());
+            for (const auto &c : p.conflicts) {
+                assert(c.header.reasonText.find("give that one another name there first") != std::string::npos);
+            }
+            swapped(w.engine);
+            const auto after = plan(w, base);
+            say(after);
+            assert(after.conflicts.empty() && after.membership.size() == 1 && after.membership[0].playlistPath == "Q");
+        }
+        // The other one's row is open, and Engine's holds as much of it as of
+        // the new one: that waits.
+        for (const bool more : {false, true}) {
+            World w;
+            w.rekordbox = {rb("1", "Music/A.mp3", {{"P", 0, 10}}), rb("2", "Music/B.mp3", {{"P", 1, 10}}),
+                           rb("3", "Music/C.mp3", {{"P", 2, 10}})};
+            w.engine = {en("e1", "Music/A.mp3", {{"P", 0}}), en("e2", "Music/B.mp3", {{"P", 1}}),
+                        en("e3", "Music/C.mp3", {{"P", 2}})};
+            w.rekordboxPlaylists = {{"P", false, 10, 0, "P"}};
+            w.enginePlaylists = {{"P", false, 1}};
+            const auto base = baselineOf(w);
+            w.rekordboxPlaylists = {{"P", false, 30, 0, "P"}, {"New", false, 10, 0, "New"}};
+            w.rekordbox[0].playlists = {{"New", 0, 10}};
+            w.rekordbox[1].playlists.clear();
+            w.rekordbox[2].playlists = {{"P", 0, 30}};
+            if (more) {  // the new one is Engine's, plainly
+                w.rekordbox[1].playlists = {{"P", 1, 30}};
+            }
+            const auto p = plan(w, base);
+            say(p);
+            const auto row = [&](const std::string &key) {
+                return std::count_if(p.conflicts.begin(), p.conflicts.end(), [&](const auto &c) { return c.header.key == key; });
+            };
+            assert(row("playlist:10") == 1 && row("playlist:30") == (more ? 0 : 1));
+            assert(p.playlistsToCreate.empty() && p.playlistsToDelete.empty() && (more || p.membership.empty()));
+        }
+        // Engine has one of its own at the renamed one's new name.
+        {
+            World w = world("P", 10, "", 0);
+            w.rekordboxPlaylists = {{"P", false, 10, 0, "P"}};
+            w.enginePlaylists = {{"P", false, 1}};
+            const auto base = baselineOf(w);
+            w.enginePlaylists.push_back({"Q", false, 1});
+            w.rekordboxPlaylists = {{"P", false, 30, 0, "P"}, {"Q", false, 10, 0, "Q"}};
+            w.rekordbox[0].playlists = {{"Q", 0, 10}};
+            w.rekordbox[1].playlists = {{"P", 0, 30}};
+            const auto p = plan(w, base);
+            say(p);
+            assert(p.conflicts.size() == 1 && p.conflicts[0].header.key == "playlist:30");
+            assert(p.conflicts[0].header.reasonText.find("delete that one or give it another name") != std::string::npos);
+            for (const auto &m : p.membership) {
+                assert(m.playlistPath != "P");
+            }
+        }
+        // Recorded both at P with the same tracks, as Seabass did before.
+        {
+            World w = world("P", 10, "", 0);
+            w.rekordboxPlaylists = {{"P", false, 10, 0, "P"}};
+            w.enginePlaylists = {{"P", false, 1}};
+            auto base = baselineOf(w);
+            base.playlists.push_back(base.playlists.front());
+            base.playlists.back().id = 30;
+            w.rekordboxPlaylists = {{"P", false, 30, 0, "P"}, {"Q", false, 10, 0, "Q"}};
+            w.rekordbox[0].playlists = {{"Q", 0, 10}, {"P", 0, 30}};
+            const auto p = plan(w, base);
+            say(p);
+            assert(p.conflicts.empty() && p.playlistsToRename.size() == 1 && p.playlistsToCreate.size() == 1);
+            assert(p.membership.size() == 1 && p.membership[0].playlistPath == "P"
+                   && p.membership[0].kind == MembershipEdit::Kind::Add && p.membership[0].header.checkedByDefault);
+        }
+        // Two recorded that only read alike, "A/B" and B inside A (#324):
+        // Engine's is the first, whatever became of the other.
+        {
+            World w;
+            w.rekordbox = {rb("1", "Music/A.mp3", {{"A/B", 0, 9}, {"A/B", 0, 11}}), rb("2", "Music/B.mp3", {{"A/B", 1, 11}})};
+            w.engine = {en("e1", "Music/A.mp3", {{"A/B", 0}}), en("e2", "Music/B.mp3", {{"A/B", 1}})};
+            w.rekordboxPlaylists = {{"A", true, 1, 0, "A", 0, {"A"}}, {"A/B", false, 11, 1, "B", 0, {"A", "B"}},
+                                    {"A/B", false, 9, 0, "A/B", 1, {"A/B"}}};
+            w.enginePlaylists = {{"A", true, 1, {"A"}}, {"A/B", false, 1, {"A/B"}}};
+            const auto base = baselineOf(w);
+            w.rekordboxPlaylists[1] = {"A/C", false, 11, 1, "C", 0, {"A", "C"}};
+            w.rekordbox[0].playlists = {{"A/B", 0, 9}, {"A/C", 0, 11}};
+            w.rekordbox[1].playlists = {{"A/C", 1, 11}};
+            const auto p = plan(w, base);
+            say(p);
+            for (const auto &c : p.conflicts) {
+                assert(c.header.key != "playlist:9");
+            }
         }
         std::cout << "a new playlist at a renamed one's name, and two that swapped names (#455) OK\n";
     }

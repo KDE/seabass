@@ -6676,6 +6676,65 @@ void testNewFolderAtTheOldName()
     std::cout << "folderatoldname OK\n";
 }
 
+// #455: a playlist put away in a folder made for it, two deep, and a new one
+// started at its name: the folders are made first, though deeper than the
+// new one, then the old one moves, then the new one is made.
+void testArchivedAndStartedAnew()
+{
+    using namespace seabass::gui;
+    const QStringList rekordbox{QStringLiteral("rekordbox")};
+    for (const bool withTrack : {true, false}) {
+        SyncAnalysisPolicy::reset();
+        const auto stick = makeStick(withTrack ? "t73_archived" : "t73_archived_empty", "m-after-R3d.db",
+                                     "rekordbox-baseline-export128.tsv.gz");
+        std::string file;
+        for (const auto &t : seabass::infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)).readAll()) {
+            if (t.filePath.find("-B01-") != std::string::npos) {
+                file = t.filePath;
+            }
+        }
+        assert(!file.empty());
+        const auto before = engineFacts(stick.engine);
+        const auto save = [&](std::unique_ptr<PendingChange> change) {
+            Changes changes;
+            changes.push_back(std::move(change));
+            saveOwn(stick, std::move(changes));
+        };
+        const QString pioneer = stick.pioneerPath();
+        const QString engine = stick.enginePath();
+        save(std::make_unique<CreateFolderChange>(pioneer, engine, "Archive", rekordbox));
+        save(std::make_unique<CreateFolderChange>(pioneer, engine, "2026", rekordbox, std::vector<std::string>{"Archive"}));
+        save(std::make_unique<MovePlaylistChange>(pioneer, engine, std::vector<std::string>{"T73 Order"},
+                                                  std::vector<std::string>{"Archive", "2026"}, "", rekordbox));
+        save(std::make_unique<CreatePlaylistChange>(pioneer, engine, "T73 Order", rekordbox));
+        if (withTrack) {
+            save(std::make_unique<AddToPlaylistChange>(pioneer, engine, "T73 Order", file, QStringLiteral("B01"), rekordbox));
+        }
+        RekordboxExportSyncController page;
+        analyze(page, stick);
+        sayBadgeAndPage("archived and started anew", stick, page);
+        for (const auto &key : tickedKeys(page)) {
+            std::cout << "  ticked: " << key << "\n";
+        }
+        page.stageSelected();
+        waitForSave(sessionOf(stick), page, false);
+        sayBadgeAndPage("saved", stick, page);
+        const auto facts = engineFacts(stick.engine);
+        for (const auto &[what, value] : facts) {
+            std::cout << "  " << what << " = " << value << "\n";
+        }
+        assert(facts.at("children of Archive/") == "2026" && facts.at("children of Archive/2026/") == "T73 Order");
+        assert(!before.at("list T73 Order").empty());
+        assert(facts.at("list Archive/2026/T73 Order") == before.at("list T73 Order"));
+        assert(facts.at("list T73 Order") == (withTrack ? "B01" : ""));
+        assert(page.proposalEmpty() && page.rows()->rowCount() == 0);
+        analyze(page, stick);
+        sayBadgeAndPage("read again", stick, page);
+        assert(page.proposalEmpty() && page.rows()->rowCount() == 0);
+    }
+    std::cout << "archivedanew OK\n";
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -6758,6 +6817,8 @@ int main(int argc, char **argv)
         testRenamedFolderWithTracks();
     } else if (which == "folderatoldname") {
         testNewFolderAtTheOldName();
+    } else if (which == "archivedanew") {
+        testArchivedAndStartedAnew();
     } else if (which == "ownsaves") {
         testOwnSaves();
     } else {

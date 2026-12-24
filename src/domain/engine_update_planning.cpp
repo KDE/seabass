@@ -660,17 +660,55 @@ private:
         if (!base || countAt(r.path) != 1) {
             return nullptr;
         }
+        const auto elsewhere = [&](const BaselinePlaylist &was) {
+            const BaselinePlaylist *moved = now.findPlaylist(was.id);
+            return was.id != r.id && moved && moved->path != r.path && moved->folder == was.folder;
+        };
         if (const BaselinePlaylist *own = base->findPlaylist(r.id); own && own->path == r.path) {
-            return nullptr;
+            // Seabass up to the #457 fix also recorded a new one there while
+            // Engine's was still the other: then it is the other one's.
+            const auto other = std::find_if(base->playlists.begin(), base->playlists.end(), [&](const BaselinePlaylist &was) {
+                return was.path == r.path && elsewhere(was) && recordedTitles(was) == recordedTitles(*own);
+            });
+            return other == base->playlists.end() ? nullptr : &*other;
         }
         const auto there = std::find_if(in.enginePlaylists.begin(), in.enginePlaylists.end(),
                                         [&](const EnginePlaylistInfo &playlist) { return playlist.path == r.path; });
         const BaselinePlaylist *was = there == in.enginePlaylists.end() ? nullptr : recordedAs(*there);
-        if (!was || was->id == r.id || engineTwinOf(r)) {
-            return nullptr;
+        return was && !engineTwinOf(r) && elsewhere(*was) ? was : nullptr;
+    }
+
+    // Engine's playlist at `r`'s path is `was`, which this plan leaves
+    // there: whether it is to be kept from `r`. It is where it holds more of
+    // the other one's than of this, and where a row about the other one is
+    // open and it holds no more of this. Of playlists that went round among
+    // each other's places, all are or none: half of a swap mixes them.
+    bool keptFrom(const BaselinePlaylist &r, const BaselinePlaylist &was) const
+    {
+        const auto heavier = [&](const BaselinePlaylist &here, const BaselinePlaylist &other) {
+            return heldOfEngines(here.path, other) > heldOfEngines(here.path, here);
+        };
+        const BaselinePlaylist &moved = *now.findPlaylist(was.id);
+        if (heavier(r, moved)) {
+            return true;
         }
-        const BaselinePlaylist *moved = now.findPlaylist(was->id);
-        return moved && moved->path != r.path && moved->folder == was->folder ? was : nullptr;
+        bool any = false;
+        std::set<std::uint32_t> seen;
+        const BaselinePlaylist *at = &r;
+        while (at && seen.insert(at->id).second) {
+            const BaselinePlaylist *there = occupantOf(*at);
+            const BaselinePlaylist *next = there ? now.findPlaylist(there->id) : nullptr;
+            any = any || (next && heavier(*at, *next));
+            at = next;
+        }
+        if (at) {
+            return any;
+        }
+        const std::string row = playlistItemKey(was.id);
+        const bool open = refusedIds.count(was.id)
+            || std::any_of(out.conflicts.begin(), out.conflicts.end(),
+                           [&](const EngineUpdateConflict &conflict) { return conflict.header.key == row; });
+        return open && heldOfEngines(r.path, moved) >= heldOfEngines(r.path, r);
     }
 
     // How much of what Engine has at `path` rekordbox's `r` holds: tracks,
@@ -2193,7 +2231,11 @@ private:
                 const BaselinePlaylist &moved = *now.findPlaylist(was->id);
                 if (pathAfterRenames(*was) != r.path) {
                     afterItMoved(*was);
-                } else if (heldOfEngines(r.path, moved) > heldOfEngines(r.path, r)) {
+                    if (b && b->path == r.path) {
+                        idsReused.insert(r.id);  // recorded there, but as the other one
+                        b = nullptr;
+                    }
+                } else if (keptFrom(r, *was)) {
                     claimedEnginePaths.insert(r.path);
                     if (b && countOf(*b) == 1) {
                         claimedEnginePaths.insert(b->path);
@@ -2205,7 +2247,10 @@ private:
                         engineName + "'s " + quoted(r.path) + " is the " + what + " that rekordbox now has as "
                             + quoted(moved.path) + ", so Seabass does not write this one into it. "
                             + (countAt(moved.path) > 0
-                                   ? "Give them the same names in " + engineName + " as in rekordbox, then sync again"
+                                   ? engineName + " has a " + quoted(moved.path) + " as well: "
+                                       + (base->findPlaylistByPath(moved.path) ? "give that one another name there first"
+                                                                 : "delete that one or give it another name there first")
+                                       + ", then give each the name it has in rekordbox, and sync again"
                                    : "Settle the row about " + quoted(moved.path) + " first, then sync again"),
                         state, parentDeps);
                     // A refusal: no buttons, the reason says what to do.

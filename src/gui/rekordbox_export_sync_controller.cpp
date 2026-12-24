@@ -2105,8 +2105,9 @@ void RekordboxExportSyncController::stageSelected()
     // the folder at its new name (#127): it depends on the rename's key,
     // and the renames up to that one are staged before it, in their own
     // order (each one's from-path assumes the renames before it). A
-    // rename's own dependencies are creates of folders above its new path,
-    // shallower than the create that pulls it, so already staged.
+    // rename in turn needs the folders above its new path: they are made
+    // before it, whatever their depth, with what they wait for (#455).
+    // That ends: a row depends only on rows the plan has before it.
     std::size_t renamesStaged = 0;
     // Every rename staged, in its order: what a later delete's path has
     // been through when it applies (#112).
@@ -2119,6 +2120,19 @@ void RekordboxExportSyncController::stageSelected()
                                                                                    hint, e.toTitles, e.engineId);
                            }});
     };
+    std::function<void(std::size_t)> stageCreate;
+    const auto stageNextRename = [&] {
+        const std::size_t i = renames[renamesStaged];
+        for (const auto &key : rows[i].header.dependsOn) {
+            for (std::size_t c : creates) {
+                if (rows[c].header.key == key) {
+                    stageCreate(c);
+                }
+            }
+        }
+        stageRename(i);
+        ++renamesStaged;
+    };
     const auto stageRenamesNeededBy = [&](std::size_t create) {
         const auto &deps = rows[create].header.dependsOn;
         std::size_t upTo = renamesStaged;
@@ -2127,8 +2141,8 @@ void RekordboxExportSyncController::stageSelected()
                 upTo = r + 1;
             }
         }
-        for (; renamesStaged < upTo; ++renamesStaged) {
-            stageRename(renames[renamesStaged]);
+        while (renamesStaged < upTo) {
+            stageNextRename();
         }
     };
     for (std::size_t i : creates) {
@@ -2148,17 +2162,24 @@ void RekordboxExportSyncController::stageSelected()
     // Staged as a change of its own it would fail, Engine refusing a path
     // that already names a playlist, and the whole save with it.
     std::map<std::string, std::size_t> createdAt;
-    for (std::size_t i : creates) {
+    std::set<std::size_t> createsStaged;
+    stageCreate = [&](std::size_t i) {
+        if (!createsStaged.insert(i).second) {
+            return;
+        }
         const auto e = std::get<PlaylistCreate>(*rows[i].edit);
         if (const auto made = createdAt.find(e.path); made != createdAt.end()) {
             planned[made->second].rows.push_back(i);
-            continue;
+            return;
         }
         stageRenamesNeededBy(i);
         createdAt.emplace(e.path, planned.size());
         planned.push_back({{i}, true, [enginePath, e](int hint) -> std::unique_ptr<PendingChange> {
                                return std::make_unique<CreateEnginePlaylistChange>(enginePath, e.path, hint, e.titles);
                            }});
+    };
+    for (std::size_t i : creates) {
+        stageCreate(i);
     }
     const auto probe = metadataProbe();
     for (std::size_t i : adds) {
@@ -2167,8 +2188,8 @@ void RekordboxExportSyncController::stageSelected()
                                return std::make_unique<AddEngineTrackChange>(enginePath, e.rekordbox, probe, hint);
                            }});
     }
-    for (; renamesStaged < renames.size(); ++renamesStaged) {
-        stageRename(renames[renamesStaged]);
+    while (renamesStaged < renames.size()) {
+        stageNextRename();
     }
     {
         // One change per playlist with every ticked edit for it: removes
