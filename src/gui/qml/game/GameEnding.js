@@ -218,20 +218,50 @@ function bubbles(ctx, t, color) {
     }
 }
 
-// The seabass in profile, facing right, with sunglasses when asked for.
+// The seabass in profile, facing right, shaded on the half unit grid like the
+// hero: a lit back, scales, a white belly, a gill line and a glinting eye.
 function drawFish(ctx, x, y, t, shades) {
     const body = "#6f93b0"
-    const belly = "#c9dbe6"
+    const lit = "#93b4cc"
+    const belly = "#e4eef4"
     const dark = "#3e6280"
-    box(ctx, x + 6, y + 3, 18, 10, body)
-    box(ctx, x + 3, y + 5, 3, 6, body)
-    box(ctx, x + 24, y + 5, 3, 6, body)
-    box(ctx, x + 8, y + 10, 14, 3, belly)
-    box(ctx, x + 10, y, 8, 3, dark)
+    const deep = "#2c4a64"
     const wag = Math.floor(t / 6) % 2
-    box(ctx, x, y + 3 + wag, 4, 3, dark)
-    box(ctx, x, y + 10 - wag, 4, 3, dark)
-    box(ctx, x + 26, y + 6, 4, 4, dark)
+    // the tail fin with two rays
+    hbox(ctx, x, y + 3 + wag, 4, 3, dark)
+    hbox(ctx, x, y + 10 - wag, 4, 3, dark)
+    hbox(ctx, x + 1, y + 4 + wag, 3, 0.5, deep)
+    hbox(ctx, x + 1, y + 11.5 - wag, 3, 0.5, deep)
+    hbox(ctx, x + 3, y + 5, 3, 6, body)
+    // the body, stepped in half units for a rounded outline
+    hbox(ctx, x + 6, y + 3, 18, 10, body)
+    hbox(ctx, x + 7, y + 2.5, 14, 0.5, body)
+    hbox(ctx, x + 24, y + 4, 2, 8, body)
+    hbox(ctx, x + 26, y + 5, 1.5, 6, body)
+    hbox(ctx, x + 27.5, y + 6, 1, 4, body)
+    // light on the back, shadow under the lit belly
+    hbox(ctx, x + 7, y + 3, 16, 1, lit)
+    hbox(ctx, x + 8, y + 4, 10, 0.5, lit)
+    hbox(ctx, x + 7, y + 9.5, 17, 0.5, dark)
+    hbox(ctx, x + 8, y + 10, 15, 3, belly)
+    hbox(ctx, x + 8, y + 12.5, 14, 0.5, "#b4c9d6")
+    // scales: little arcs in two rows
+    for (let i = 0; i < 5; i++) {
+        hbox(ctx, x + 8 + i * 3, y + 6 + (i % 2 ? 0 : 1.5), 1.5, 0.5, dark)
+        hbox(ctx, x + 9 + i * 3, y + 7 + (i % 2 ? 0 : 1.5), 0.5, 0.5, dark)
+    }
+    // fins: dorsal with rays, pelvic and the tail stem
+    hbox(ctx, x + 10, y, 8, 3, dark)
+    hbox(ctx, x + 11, y + 0.5, 6, 0.5, lit)
+    hbox(ctx, x + 12, y + 1, 0.5, 2, deep)
+    hbox(ctx, x + 14, y + 1, 0.5, 2, deep)
+    hbox(ctx, x + 16, y + 1, 0.5, 2, deep)
+    hbox(ctx, x + 12, y + 13, 4, 2, dark)
+    hbox(ctx, x + 13, y + 14.5, 2, 0.5, deep)
+    hbox(ctx, x + 26, y + 6, 4, 4, dark)
+    hbox(ctx, x + 29, y + 5.5, 1, 5, dark)
+    // the gill line
+    hbox(ctx, x + 18, y + 5.5, 0.5, 4, "#c0565f")
     if (shades) {
         hbox(ctx, x + 14, y + 5, 5, 1, "#e9eff4")
         hbox(ctx, x + 18, y + 3, 8, 6, "#0a1119")
@@ -239,9 +269,11 @@ function drawFish(ctx, x, y, t, shades) {
         hbox(ctx, x + 19.5, y + 4, 5, 4, "#0c1220")
         hbox(ctx, x + 19.5, y + 6, 5, 2, "#27406a")
         hbox(ctx, x + 20, y + 4.5, 2, 1, "#ffffff")
+        hbox(ctx, x + 23, y + 5.5, 1, 0.5, "#9fc0e8")
     } else {
-        box(ctx, x + 21, y + 5, 3, 3, "#ffffff")
-        box(ctx, x + 22, y + 6, 2, 2, "#10131a")
+        hbox(ctx, x + 20.5, y + 4.5, 3.5, 3.5, "#ffffff")
+        hbox(ctx, x + 22, y + 5.5, 2, 2.5, "#0a1119")
+        hbox(ctx, x + 22, y + 5.5, 1, 1, "#ffffff")
     }
 }
 
@@ -266,11 +298,23 @@ function drawNautilus(ctx, x, y, t, open) {
     box(ctx, x + 58, y + 1, 18, 2, light)
     box(ctx, x + 64, y + 3, 6, 5, "#ffe8a0")
     box(ctx, x - 2, y + 14, 8, 14, rivet)
+    // hi-bit: a shaded hull, plate seams and rivets on the half unit grid
+    hbox(ctx, x + 14, y + 11, 112, 1, "#4d5f70")
+    hbox(ctx, x + 14, y + 12, 112, 0.5, "#46566a")
+    hbox(ctx, x + 14, y + 27, 112, 4, "#33414f")
+    hbox(ctx, x + 14, y + 30.5, 112, 0.5, "#2c3844")
+    for (let i = 0; i < 8; i++) {
+        hbox(ctx, x + 22 + i * 14, y + 12.5, 0.5, 18, "#2f3b47")
+        hbox(ctx, x + 23 + i * 14, y + 14, 1, 1, light)
+        hbox(ctx, x + 23 + i * 14, y + 28, 1, 1, light)
+    }
+    hbox(ctx, x + 57, y + 0.5, 20, 0.5, "#7d91a3")
     // lit portholes
     for (let i = 0; i < 6; i++) {
         const px = x + 24 + i * 17
         disc(ctx, px, y + 21, 4, "#27323d")
         disc(ctx, px, y + 21, 3, (Math.floor(t / 20) + i) % 7 === 0 ? "#fff6c8" : "#ffd870")
+        hbox(ctx, px - 2, y + 19, 1.5, 0.5, "#fff6c8")
     }
     // the hatch on the back
     if (open !== undefined) {
