@@ -87,10 +87,11 @@ public:
 
     QString id() const override;
     // With the rating and the comment, which write other parts of a track,
-    // and with Analyse again and Restore original analysis, which read the
-    // cues during the save as this does. Align, Sync and Put Back write a
-    // list a page read before it: other editors, and a session does not take
-    // two at a time.
+    // and with Add Cue, Analyse again and Restore original analysis, which
+    // read the cues during the save as this does. Add Cue reads them through
+    // the catalog cache, so apply() drops what that holds. Align, Sync and
+    // Put Back write a list a page read before it: other editors, and a
+    // session does not take two at a time.
     QString owner() const override;
     QString description() const override;
     QString subject() const override;

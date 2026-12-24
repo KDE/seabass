@@ -20,6 +20,7 @@
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/edit/stick_full.hpp"
+#include "gui/library_catalog_cache.hpp"
 #include "infrastructure/engine/engine_blob_check.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
@@ -649,10 +650,25 @@ ChangeOutcome CuePadChange::apply(SaveContext &ctx)
         return ChangeOutcome::leaveAlone();
     }
 
+    // Now, not after the save: Add Cue, in the same save, writes a whole list
+    // as the catalog cache has it, and the cache's own check can miss a write
+    // (2 second times on FAT32). Also after a write that failed: what a page
+    // read of it meanwhile goes back.
+    const auto dropCachedCatalogs = [&] {
+        LibraryCatalogCache &catalogs = LibraryCatalogCache::instance();
+        if ((plan.rekordbox && plan.rekordbox->changes) || (plan.oneLibrary && plan.oneLibrary->changes)) {
+            catalogs.invalidateWithOneLibraryMirror("rekordbox", m_pioneerRoot.toStdString());
+        }
+        if (plan.engine && plan.engine->changes) {
+            catalogs.invalidate("engine", m_enginePath.toStdString());
+        }
+    };
     QString at;
     try {
         write(ctx, plan, at);
+        dropCachedCatalogs();
     } catch (const std::exception &e) {
+        dropCachedCatalogs();
         m_rekordboxCues.reset();
         if (isStickFull(e)) {
             throw;
