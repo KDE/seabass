@@ -2297,6 +2297,34 @@ TestCase {
         verify(stickFixture.removePath(file));
     }
 
+    // Kept edits that could not be read as the page opened were never
+    // offered, so a new edit does not replace them once they read (#415).
+    function test_editsNeverOfferedAreNotReplaced() {
+        const t = leftOverCopy();
+        const first = leftOverPage(t, false);
+        const file = first.playlistEditController.leftOverEditsFile(t.pioneer, t.engine);
+        staged(first.playlistEditController,
+               first.playlistEditController.createPlaylist(t.pioneer, t.engine, "Kept Picks"));
+        crash(first, t, file);
+        const kept = stickFixture.readText(file);
+        verify(kept.indexOf("Kept Picks") >= 0, kept);
+
+        verify(stickFixture.moveFile(file, file + ".aside"));
+        verify(stickFixture.makeDirectory(file), "a folder where the copy is read");
+        const page = leftOverPage(t, false);
+        verify(stickFixture.removePath(file));
+        verify(stickFixture.moveFile(file + ".aside", file));
+
+        const message = findChild(page, "playlistEditMessage");
+        staged(page.playlistEditController,
+               page.playlistEditController.createPlaylist(t.pioneer, t.engine, "More Picks"));
+        compare(stickFixture.readText(file), kept);
+        tryCompare(message, "opened", true);
+        compare(message.title, "Edits not backed up");
+        message.close();
+        tryCompare(message, "visible", false);
+    }
+
     function cleanupLeftOvers() {
         if (testCase.leftOverStick !== null) {
             EditSessionRegistry.discardAll();

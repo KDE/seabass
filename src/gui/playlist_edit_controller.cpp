@@ -4582,23 +4582,28 @@ void PlaylistEditController::writeSnapshot()
             m_store.remove(m_snapshotLibraryId);
             m_ownsSnapshot = false;
         }
-        m_toldNotKept = false;
+        m_toldNotKept.remove(edits.libraryId);
         return;
     }
     edits.stickLabel = m_session->stickLabel();
     edits.savedAtUtc = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
     edits.appVersion = QString::fromLatin1(version::Number);
     const QString mountPoint = mountPointFor(m_session->rekordboxPath(), m_session->enginePath());
-    if (!m_store.write(edits, mountPoint)) {
+    // Edits this page neither wrote nor offered are not replaced: the file
+    // may not have been readable when the page asked for them (#415).
+    const bool notOurs = !m_mayReplace.contains(edits.libraryId)
+        && m_store.read(edits.libraryId, mountPoint).has_value();
+    if (notOurs || !m_store.write(edits, mountPoint)) {
         qWarning("Could not keep the staged playlist edits in %s", qPrintable(m_store.pathFor(edits.libraryId)));
         // Said once: the edits are safe only once they are saved.
-        if (!m_toldNotKept) {
-            m_toldNotKept = true;
+        if (!m_toldNotKept.contains(edits.libraryId)) {
+            m_toldNotKept.insert(edits.libraryId);
             emit stagedEditsNotKept(m_store.pathFor(edits.libraryId));
         }
         return;  // not ours to remove later
     }
-    m_toldNotKept = false;
+    m_toldNotKept.remove(edits.libraryId);
+    m_mayReplace.insert(edits.libraryId);
     m_ownsSnapshot = true;
     m_snapshotLibraryId = edits.libraryId;
 }
@@ -4609,6 +4614,7 @@ QVariantMap PlaylistEditController::leftOverEdits(const QString &rekordboxPath, 
     if (!edits) {
         return {};
     }
+    m_mayReplace.insert(edits->libraryId);
     return {{QStringLiteral("count"), static_cast<int>(edits->requests.size())},
             {QStringLiteral("stickLabel"), edits->stickLabel},
             {QStringLiteral("savedAtUtc"), edits->savedAtUtc}};
@@ -4642,6 +4648,7 @@ bool PlaylistEditController::keepLeftOverEdits(const QString &rekordboxPath, con
         setErrorMessage(QStringLiteral("Other edits are staged for this stick. Save or discard them first."));
         return false;
     }
+    m_mayReplace.insert(id);
     m_ownsSnapshot = true;
     m_snapshotLibraryId = id;
     m_replay.assign(edits->requests.begin(), edits->requests.end());

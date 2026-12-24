@@ -56,7 +56,7 @@ bool isFile(const std::string &path)
     }
     const infrastructure::Looked looked = infrastructure::lookAt(pathFromUtf8(path));
     if (looked.cannotTell()) {
-        throw std::runtime_error("Seabass could not look at " + path + ". Check the stick is still there, then save "
+        throw std::runtime_error("Seabass could not look at " + path + ". Check the stick is still there, then try "
                                  "again.");
     }
     return looked.isFile();

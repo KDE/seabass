@@ -8,6 +8,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QQmlEngine>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QVariantMap>
@@ -889,7 +890,10 @@ private:
     QString libraryIdFor(const QString &rekordboxPath, const QString &enginePath) const;
     QString mountPointFor(const QString &rekordboxPath, const QString &enginePath) const;
     StagedEditsStore m_store;
-    bool m_toldNotKept = false;
+    // Library ids: told that their copy is not kept, and whose kept file
+    // this page wrote or offered, the only ones it may replace.
+    QSet<QString> m_toldNotKept;
+    QSet<QString> m_mayReplace;
     // This controller wrote the stick's file, or took it over by keeping
     // it: only then does an empty batch remove it. Another page's, or a
     // batch not yet answered for, is left alone.
