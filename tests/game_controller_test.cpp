@@ -15,6 +15,31 @@ using seabass::gui::game::GameController;
 namespace
 {
 
+// Sticks really plugged into the machine, not this test's virtual ones.
+// The tests count only their own devices, so a joystick attached to the
+// machine running them (or plugged in or pulled during the run) changes
+// nothing.
+int pluggedIn()
+{
+    int n = 0;
+    int plugged = 0;
+    SDL_JoystickID *ids = SDL_GetJoysticks(&n);
+    for (int i = 0; ids && i < n; ++i) {
+        if (!SDL_IsJoystickVirtual(ids[i])) {
+            ++plugged;
+        }
+    }
+    SDL_free(ids);
+    return plugged;
+}
+
+// An active controller opens every stick, a plugged-in one included; an
+// inactive one has none open.
+int ownDevices(const GameController &c)
+{
+    return c.active() ? c.deviceCount() - pluggedIn() : c.deviceCount();
+}
+
 // One virtual device, attached and opened for the length of a test.
 struct Virtual
 {
@@ -75,6 +100,27 @@ private Q_SLOTS:
     {
         SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
         QVERIFY(SDL_InitSubSystem(SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD));
+        // A stick already plugged in is not opened at all, so it is never
+        // the first device (deviceName()) and sends nothing. One plugged
+        // in later is still opened; ownDevices() leaves it out of counts.
+        QStringList ignore;
+        int n = 0;
+        SDL_JoystickID *ids = SDL_GetJoysticks(&n);
+        for (int i = 0; ids && i < n; ++i) {
+            if (!SDL_IsJoystickVirtual(ids[i])) {
+                ignore << QStringLiteral("0x%1/0x%2")
+                              .arg(SDL_GetJoystickVendorForID(ids[i]), 4, 16, QLatin1Char('0'))
+                              .arg(SDL_GetJoystickProductForID(ids[i]), 4, 16, QLatin1Char('0'));
+            }
+        }
+        SDL_free(ids);
+        if (!ignore.isEmpty()) {
+            qInfo("ignoring the sticks plugged in: %s", qPrintable(ignore.join(u',')));
+            SDL_QuitSubSystem(SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD);
+            SDL_SetHint(SDL_HINT_JOYSTICK_BLACKLIST_DEVICES, qPrintable(ignore.join(u',')));
+            QVERIFY(SDL_InitSubSystem(SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD));
+            QCOMPARE(pluggedIn(), 0);
+        }
     }
     void cleanupTestCase() { SDL_QuitSubSystem(SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD); }
     void init() { log.clear(); }
@@ -95,7 +141,7 @@ private Q_SLOTS:
         GameController c;
         connectLog(c);
         c.setActive(true);
-        QCOMPARE(c.deviceCount(), 1);
+        QCOMPARE(ownDevices(c), 1);
         QCOMPARE(c.deviceName(), QStringLiteral("Test Stick"));
         v.axis(0, -1.0f);
         settle();
@@ -360,7 +406,7 @@ private Q_SLOTS:
         GameController c;
         connectLog(c);
         c.setActive(true);
-        QCOMPARE(c.deviceCount(), 1);
+        QCOMPARE(ownDevices(c), 1);
         v.axis(SDL_GAMEPAD_AXIS_LEFTX, -1.0f);
         settle();
         QVERIFY(log.contains("held:left:1"));
@@ -420,14 +466,14 @@ private Q_SLOTS:
         GameController c;
         connectLog(c);
         c.setActive(true);
-        QCOMPARE(c.deviceCount(), 1);
+        QCOMPARE(ownDevices(c), 1);
         v->button(1, true); // fire (left) held when it is pulled out
         settle();
         log.clear();
         v->detach();
         settle();
         QVERIFY(log.contains("removed"));
-        QCOMPARE(c.deviceCount(), 0);
+        QCOMPARE(ownDevices(c), 0);
         QVERIFY(log.contains("held:fire:0")); // nothing is left held
     }
 
@@ -436,11 +482,11 @@ private Q_SLOTS:
         GameController c;
         connectLog(c);
         c.setActive(true);
-        QCOMPARE(c.deviceCount(), 0);
+        QCOMPARE(ownDevices(c), 0);
         Virtual v(false, 2);
         settle();
         QVERIFY(log.contains("added"));
-        QCOMPARE(c.deviceCount(), 1);
+        QCOMPARE(ownDevices(c), 1);
         v.axis(0, 1.0f);
         settle();
         QVERIFY(log.contains("held:right:1"));
@@ -459,7 +505,7 @@ private Q_SLOTS:
         c.setActive(false);
         QVERIFY(log.contains("held:right:0"));
         QVERIFY(log.contains("held:fire:0"));
-        QCOMPARE(c.deviceCount(), 0);
+        QCOMPARE(ownDevices(c), 0);
     }
 };
 
