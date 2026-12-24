@@ -1216,7 +1216,8 @@ int main(int argc, char **argv)
 
     // #430: beat data that is there and cannot be read is not "no grid", in
     // a row the player has not finished either. First broken after the page
-    // was read, then before it: left as it is both times.
+    // read it with no grid and staged its completion, then before the page
+    // was read: left as it is both times.
     {
         SyncAnalysisPolicy::set(true, true);
         const std::string id = engineRow("s two.wav").sourceId;
@@ -1228,15 +1229,14 @@ int main(int argc, char **argv)
             invalidate();
         };
         const auto syncRating = [&](bool breakAfterStaging) {
-            const auto breakRow = [&]() {
+            const auto unfinishRow = [&](const std::string &beatData) {
                 sqlExec(pathFromUtf8(stick.db),
-                        "UPDATE PerformanceData SET beatData = x'0000100001020304', overviewWaveFormData = NULL, "
-                        "trackData = NULL WHERE trackId = " + id);
+                        "UPDATE PerformanceData SET beatData = " + beatData
+                            + ", overviewWaveFormData = NULL, trackData = NULL WHERE trackId = " + id);
                 sqlExec(pathFromUtf8(stick.db), "UPDATE Track SET isAnalyzed = 0 WHERE id = " + id);
             };
-            if (!breakAfterStaging) {
-                breakRow();
-            }
+            const std::string unreadable = "x'0000100001020304'";
+            unfinishRow(breakAfterStaging ? "NULL" : unreadable);
             analyze();
             const bool said = controller.introText().contains(
                 QStringLiteral("The beat grid and waveform of \"s two\" could not be compared"));
@@ -1247,7 +1247,7 @@ int main(int argc, char **argv)
             controller.stageSelected();
             require(controller.errorMessage().isEmpty(), "staged: " + controller.errorMessage().toStdString());
             if (breakAfterStaging) {
-                breakRow();
+                unfinishRow(unreadable);
             }
             require(saveNow().value("error").toString().isEmpty(), "the sync is saved");
             waitUntilIdle(controller);
