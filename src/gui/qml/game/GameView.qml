@@ -1178,6 +1178,7 @@ FocusScope {
                     ctx.fillStyle = bands[i]
                     ctx.fillRect(0, i * 30, canvas.worldW, 30)
                 }
+                Scenery.ditherBands(ctx, bands, 30, canvas.worldW)
                 // Light rays from the surface.
                 ctx.fillStyle = th.ray
                 for (let i = 0; i < 5; i++) {
@@ -1208,10 +1209,7 @@ FocusScope {
                 for (let i = 0; i < (th.scenery === "rocky" || th.scenery === "reef" || th.scenery === "naval" ? 0 : 6); i++) {
                     const rx = ((i * 130 - cam * 0.35) % 780 + 780) % 780 - 100
                     const rh = 30 + (i * 37) % 28
-                    for (let s = 0; s < rh; s += 2) {
-                        const half = Math.round((rh - s) * 0.9 + 6)
-                        ctx.fillRect(rx - half + 40, Levels.floorTop - s, half * 2, 2)
-                    }
+                    Scenery.ridge(ctx, rx + 40, Levels.floorTop, rh, th.farRock)
                 }
                 // Plankton.
                 ctx.fillStyle = th.plankton
@@ -1238,11 +1236,7 @@ FocusScope {
                 // Floor, with speckles.
                 ctx.fillStyle = th.floor
                 ctx.fillRect(0, Levels.floorTop, canvas.worldW, Levels.height - Levels.floorTop)
-                for (let x = 0; x < canvas.worldW; x += 7) {
-                    const wx = Math.floor(x + cam)
-                    ctx.fillStyle = (wx * 7) % 3 ? th.floorSpeckles[0] : th.floorSpeckles[1]
-                    ctx.fillRect(x, Levels.floorTop + 2 + (wx * 13) % 12, 2, 1)
-                }
+                Scenery.floorDetail(ctx, cam, Levels.floorTop, th.floorSpeckles, th.rock)
                 canvas.paintFloorDecor(ctx, th, cam)
                 if (th.scenery === "reef") {
                     Scenery.reefFront(ctx, cam, t, Levels.floorTop)

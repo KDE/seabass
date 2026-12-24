@@ -234,12 +234,20 @@ function stalk(ctx, x, top, h, t, seed, w, cols, leaf) {
         const px = Math.round(x + sway)
         ctx.fillStyle = (s / seg) % 2 ? cols[0] : cols[1]
         ctx.fillRect(px, top - s, w, seg)
+        // A lit edge down the left of the stem and a dark one on the right.
+        ctx.fillStyle = "rgba(255,255,255,0.16)"
+        ctx.fillRect(px, top - s, 0.5, seg)
+        ctx.fillStyle = "rgba(0,0,0,0.2)"
+        ctx.fillRect(px + w - 0.5, top - s, 0.5, seg)
         if (leaf && (s / seg) % 3 === 1) {
             const side = ((s / seg + seed) | 0) % 2 ? 1 : -1
-            const lw = leaf
-            ctx.fillStyle = cols[0]
-            ctx.fillRect(side > 0 ? px + w : px - lw, top - s, lw, 2)
-            ctx.fillRect(side > 0 ? px + w + 2 : px - lw - 2 + 1, top - s - 2, Math.max(1, lw - 2), 2)
+            // A leaf that rises and thins towards a lighter tip, in half units.
+            for (let k = 0; k < leaf * 2; k++) {
+                const lx = side > 0 ? px + w + k * 0.5 : px - 0.5 - k * 0.5
+                const ly = top - s - k * 0.5 - (k > 1 ? 0.5 : 0)
+                ctx.fillStyle = k === leaf * 2 - 1 ? "rgba(200,255,200,0.55)" : cols[0]
+                ctx.fillRect(lx, ly, 0.5, k < leaf ? 1.5 : 1)
+            }
         }
     }
 }
@@ -1043,4 +1051,80 @@ function minisubProgress(ctx, t, pos) {
     const blink = Math.floor(t / 20) % 2
     ctx.fillStyle = blink ? "#ff6a5a" : "#7a2a24"
     ctx.fillRect(px(10, 1), cy - 5, 1, 1)
+}
+
+// ------------------------------------------------------------- hi-bit helpers
+
+// A Bayer-dithered blend between two stacked water bands: a strip of
+// half-unit checker rows, thicker rows first, so the join reads as a gradient.
+function ditherBands(ctx, bands, bandH, width) {
+    ctx.save()
+    ctx.setLineDash([0.5, 0.5])
+    ctx.lineWidth = 0.5
+    for (let i = 1; i < bands.length; i++) {
+        const y = i * bandH
+        // Three rows each side: sparse above the join, dense below.
+        for (let r = 0; r < 4; r++) {
+            ctx.strokeStyle = bands[i]
+            ctx.lineDashOffset = (r % 2) * 0.5
+            ctx.beginPath()
+            ctx.moveTo(0, y - 3 + r * 0.5 + 0.25)
+            ctx.lineTo(width, y - 3 + r * 0.5 + 0.25)
+            ctx.stroke()
+        }
+        for (let r = 0; r < 4; r++) {
+            ctx.strokeStyle = bands[i - 1]
+            ctx.lineDashOffset = (r % 2) * 0.5
+            ctx.beginPath()
+            ctx.moveTo(0, y + 1 + r * 0.5 + 0.25)
+            ctx.lineTo(width, y + 1 + r * 0.5 + 0.25)
+            ctx.stroke()
+        }
+    }
+    ctx.restore()
+}
+
+// The floor's lit top edge, pebble dashes and a few round stones with a
+// highlight, all from the world x so they stand still while the camera moves.
+function floorDetail(ctx, cam, top, speckles, rock) {
+    ctx.fillStyle = "rgba(255,255,255,0.12)"
+    ctx.fillRect(0, top, W, 1)
+    ctx.fillStyle = "rgba(0,0,0,0.12)"
+    ctx.fillRect(0, top + 1, W, 0.5)
+    for (let x = 0; x < W; x += 3) {
+        const wx = Math.floor(x + cam)
+        const h = hash(wx * 5 + 11)
+        if (h % 5 < 2) {
+            ctx.fillStyle = h % 2 ? speckles[0] : speckles[1]
+            ctx.fillRect(x, top + 3 + h % 15, 1 + h % 2 * 0.5, 0.5)
+        }
+    }
+    for (let x = 0; x < W; x += 5) {
+        const wx = Math.floor(x + cam)
+        const h = hash(wx * 3 + 7)
+        if (h % 9 === 0) {
+            const y = top + 4 + (h >> 3) % 12
+            ctx.fillStyle = "rgba(0,0,0,0.25)"
+            ctx.fillRect(x - 0.5, y + 1.5, 4, 0.5)
+            ctx.fillStyle = rock
+            ctx.fillRect(x, y, 3, 2)
+            ctx.fillRect(x - 0.5, y + 0.5, 4, 1)
+            ctx.fillStyle = "rgba(255,255,255,0.25)"
+            ctx.fillRect(x + 0.5, y, 1.5, 0.5)
+        }
+    }
+}
+
+// A ridge of the far hills, one unit per step, with a lit rim along the slopes.
+function ridge(ctx, cx, top, rh, fill) {
+    for (let s = 0; s < rh; s += 1) {
+        const half = Math.round((rh - s) * 0.9 + 6)
+        ctx.fillStyle = fill
+        ctx.fillRect(cx - half, top - s, half * 2, 1)
+        ctx.fillStyle = "rgba(150,200,230,0.16)"
+        ctx.fillRect(cx - half, top - s, 1.5, 1)
+        ctx.fillRect(cx + half - 1.5, top - s, 1.5, 1)
+    }
+    ctx.fillStyle = "rgba(150,200,230,0.2)"
+    ctx.fillRect(cx - 6, top - rh, 12, 0.5)
 }
