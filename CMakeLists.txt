@@ -6746,7 +6746,7 @@ endif()
     if(NOT WIN32)
         target_link_libraries(cleanup_shared_analysis_file_test PRIVATE ${CMAKE_DL_LIBS})
     endif()
-    foreach(_case three two apart untold)
+    foreach(_case three two apart shifted pad untold)
         add_test(NAME cleanup_shared_analysis_file_${_case} COMMAND cleanup_shared_analysis_file_test ${_case})
         set_tests_properties(cleanup_shared_analysis_file_${_case} PROPERTIES LABELS "integration"
             ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")

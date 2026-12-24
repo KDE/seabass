@@ -764,6 +764,12 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
         ctx.log().record("cleanup: could not tell whether the export.pdb and OneLibrary rows of \"" + plan.survivor.filePath
                          + "\" name one analysis file, so each library's cues were merged on their own (#466)");
     }
+    for (const auto &[k, cue] : domain::oneLibraryCuesLostToOwnPdb(plan)) {
+        ctx.log().record("cleanup: the OneLibrary hot cue on pad " + std::to_string(cue.hotCueNumber) + " at "
+                         + std::to_string(static_cast<long long>(cue.positionMs)) + " ms of removed copy \""
+                         + plan.toRemove[k].filePath + "\" was not merged: its export.pdb row holds that pad with "
+                         + "another cue, which the kept copy's one cue list takes (#466)");
+    }
 
     std::string key = "cleanup:" + primaryFormat;
     std::unordered_map<std::string, std::string> oneLibrarySourceIdToPath;

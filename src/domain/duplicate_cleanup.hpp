@@ -6,6 +6,7 @@
 
 #include <chrono>
 #include <optional>
+#include <utility>
 #include <vector>
 #include <string>
 #include <vector>
@@ -332,6 +333,11 @@ bool removedCopyGivesCues(const DuplicateCleanupPlan &plan, std::size_t removed,
 // could not tell, so each library keeps its own list, which a save says.
 bool sharesOneCueSource(const Track &survivor);
 bool cueSourceUntold(const Track &survivor);
+// With one cue source: each removed copy's OneLibrary hot cue whose pad
+// that copy's own export.pdb row holds with another cue, which the merge
+// drops (by the copy's index in toRemove, on that copy's timeline). For
+// the save's log.
+std::vector<std::pair<std::size_t, CuePoint>> oneLibraryCuesLostToOwnPdb(const DuplicateCleanupPlan &plan);
 
 // How many cues this plan keeps that would otherwise leave with the
 // copies being removed: distinct cues, not writes. A cue coming back

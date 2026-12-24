@@ -19,6 +19,7 @@
 #include "application/ports/progress_reporter.hpp"
 #include "application/use_cases/collapse_catalog_rows.hpp"
 #include "domain/duplicate_cleanup.hpp"
+#include "domain/duplicate_cue_shift.hpp"
 #include "domain/track.hpp"
 #include "gui/edit/changes/cleanup_group_change.hpp"
 #include "gui/edit/save_context.hpp"
@@ -324,6 +325,141 @@ void runCase(const std::string &caseName, bool withB, bool keptApart, const Expe
     expect("z", plus, z, want.zInPlus, "the kept OneLibrary row's cue table");
 }
 
+CuePoint memoryAt(double ms)
+{
+    CuePoint cue;
+    cue.kind = CuePoint::Kind::Memory;
+    cue.positionMs = ms;
+    return cue;
+}
+
+CuePoint loopAt(double ms, double endMs)
+{
+    CuePoint cue = memoryAt(ms);
+    cue.isLoop = true;
+    cue.loopEndMs = endMs;
+    return cue;
+}
+
+// How many of `cues` are `want`'s kind (memory cue, loop) within 50 ms of it.
+int countNear(const std::vector<CuePoint> &cues, const CuePoint &want)
+{
+    return static_cast<int>(std::count_if(cues.begin(), cues.end(), [&](const CuePoint &c) {
+        return c.kind == CuePoint::Kind::Memory && c.isLoop == want.isLoop
+            && std::abs(c.positionMs - want.positionMs) < 50.0
+            && (!want.isLoop || std::abs(c.loopEndMs - want.loopEndMs) < 50.0);
+    }));
+}
+
+// The kept copy K on one analysis file, removed copy A with its OneLibrary
+// row on a file of its own; `pdbCues` added to A's export.pdb file and
+// `plusCues` to its OneLibrary file. Cleaned with A's cues moved by
+// `shiftMs`. The kept copy's cues in both libraries after, through `check`.
+template<typename Check>
+void removedCopyCase(const std::string &caseName, const std::vector<CuePoint> &pdbCues,
+                     const std::vector<CuePoint> &plusCues, double shiftMs, Check check)
+{
+    const Stick stick = freshStick(caseName);
+    const auto rows0 = cleanupScan(stick);
+    const auto a0 = scannedCopy(rows0, TwinFile);
+    const auto aRow = rekordboxRowOf(stick, TwinFile);
+    if (!a0 || !aRow || domain::rowIdIn(*a0, "onelibrary").empty()) {
+        fail(caseName, "the scan did not fold the fixture's tracks across rekordbox and OneLibrary");
+        return;
+    }
+    ownAnalysisFile(stick, aRow->analysisFile, "0000000A", domain::rowIdIn(*a0, "onelibrary"));
+    std::vector<CuePoint> pdb = aRow->cues;
+    pdb.insert(pdb.end(), pdbCues.begin(), pdbCues.end());
+    infrastructure::rekordbox::RekordboxCueWriter(stick.pioneer()).writeCuesToAnalysisFile(aRow->analysisFile, pdb);
+    std::vector<CuePoint> plus = aRow->cues;
+    plus.insert(plus.end(), plusCues.begin(), plusCues.end());
+    infrastructure::rekordbox::RekordboxCueWriter(stick.pioneer())
+        .writeCuesToAnalysisFile("/PIONEER/USBANLZ/P466/0000000A/ANLZ0000.DAT", plus);
+
+    const auto rows = cleanupScan(stick);
+    const auto k = scannedCopy(rows, File);
+    const auto a = scannedCopy(rows, TwinFile);
+    if (!k || !a || k->pioneerRowsShareAnalysisFile != std::optional<bool>(true)) {
+        fail(caseName, "the scan after the set-up lost a copy, or the kept copy's rows are not on one file");
+        return;
+    }
+    domain::DuplicateCleanupPlan plan;
+    plan.survivor = *k;
+    plan.toRemove = {*a};
+    plan.group.tracks = {*k, *a};
+    plan.removedShiftMs = {shiftMs};
+    plan.mergedCuesForSurvivor = domain::mergedCuesFor(plan, "rekordbox");
+    const std::string keptPlus = domain::rowIdIn(*k, "onelibrary");
+    const SaveLoopResult result =
+        save(stick, {std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"), stick.pioneerQ(), plan, 1)});
+    if (!result.error.isEmpty() || result.appliedIds.size() != 1) {
+        fail(caseName, "the group was not cleaned: " + result.error.toStdString());
+        return;
+    }
+    const auto after = rekordboxRowOf(stick, File);
+    check(after ? after->cues : std::vector<CuePoint>{}, tableCues(stick, keptPlus), *k);
+}
+
+// A memory cue and a loop that the removed copy's two libraries hold a few
+// ms apart, the copy 250 ms off the kept one: one of each at the end.
+void shiftedCase()
+{
+    const std::string caseName = "shifted";
+    const double shift = 250.0;
+    const CuePoint memory = memoryAt(10500.0);
+    const CuePoint loop = loopAt(13500.0, 14500.0);
+    removedCopyCase(caseName, {memory, loop}, {memoryAt(10503.0), loopAt(13504.0, 14503.0)}, shift,
+                    [&](const std::vector<CuePoint> &pdb, const std::vector<CuePoint> &plus, const Track &kept) {
+                        const auto moved = domain::movedCues({memory, loop}, shift, kept.durationSeconds).cues;
+                        if (moved.size() != 2) {
+                            fail(caseName, "the memory cue and the loop do not fit on the kept copy once moved");
+                            return;
+                        }
+                        const int pdbMemory = countNear(pdb, moved[0]), pdbLoop = countNear(pdb, moved[1]);
+                        const int plusMemory = countNear(plus, moved[0]), plusLoop = countNear(plus, moved[1]);
+                        std::cout << "case shifted: memory cue at " << moved[0].positionMs << " ms x" << pdbMemory
+                                  << " in export.pdb, x" << plusMemory << " in OneLibrary; loop at "
+                                  << moved[1].positionMs << " ms x" << pdbLoop << " / x" << plusLoop << "\n";
+                        if (pdbMemory != 1 || plusMemory != 1) {
+                            fail(caseName, "not exactly one memory cue in each library");
+                        }
+                        if (pdbLoop != 1 || plusLoop != 1) {
+                            fail(caseName, "not exactly one loop in each library");
+                        }
+                    });
+}
+
+// The removed copy's export.pdb and OneLibrary rows hold different cues on
+// one pad: export.pdb's ends up in both libraries.
+void padCase()
+{
+    const std::string caseName = "pad";
+    const Stick probe = freshStick(caseName + "_probe");
+    const auto kRow = rekordboxRowOf(probe, File);
+    std::error_code ec;
+    fs::remove_all(probe.root, ec);
+    const std::vector<int> pads = kRow ? freePads(kRow->cues) : std::vector<int>{};
+    if (pads.empty()) {
+        fail(caseName, "the kept copy has no free pad");
+        return;
+    }
+    const CuePoint pdbCue = hot(pads[0], 9000.0);
+    const CuePoint plusCue = hot(pads[0], 15000.0);
+    removedCopyCase(caseName, {pdbCue}, {plusCue}, 0.0,
+                    [&](const std::vector<CuePoint> &pdb, const std::vector<CuePoint> &plus, const Track &) {
+                        std::cout << "case pad: pad " << pads[0] << ": export.pdb's cue "
+                                  << (hasCue(pdb, pdbCue) ? "+" : "-") << "/" << (hasCue(plus, pdbCue) ? "+" : "-")
+                                  << ", OneLibrary's " << (hasCue(pdb, plusCue) ? "+" : "-") << "/"
+                                  << (hasCue(plus, plusCue) ? "+" : "-") << "\n";
+                        if (!hasCue(pdb, pdbCue) || !hasCue(plus, pdbCue)) {
+                            fail(caseName, "export.pdb's cue on the pad is not in both libraries");
+                        }
+                        if (hasCue(pdb, plusCue) || hasCue(plus, plusCue)) {
+                            fail(caseName, "OneLibrary's cue on the pad took it in a library");
+                        }
+                    });
+}
+
 // Domain only: a kept copy whose rows the scan could not compare keeps
 // each library's own list (condition 2).
 void untoldCase()
@@ -347,7 +483,18 @@ void untoldCase()
         || domain::mergedCuesFor(plan, "rekordbox").size() != shared.size()) {
         fail(caseName, "a kept copy on one analysis file did not get one list for both libraries");
     }
-    std::cout << "case untold: OneLibrary " << plus.size() << " cue(s) untold, " << shared.size() << " shared\n";
+    // Said to share a file it has one row for: the row it has, no crash.
+    // Its one row alone in its storage, so a read past it is a read past
+    // what the vector holds.
+    domain::DuplicateCleanupPlan oneRow = plan;
+    oneRow.survivor.catalogRows = {domain::CatalogRowRef{"rekordbox", "1", {hot(1, 1000.0)}}};
+    oneRow.survivor.catalogRows.shrink_to_fit();
+    const auto alone = domain::mergedCuesFor(oneRow, "rekordbox");
+    if (!hasCue(alone, hot(1, 1000.0)) || !hasCue(alone, hot(3, 9000.0)) || !hasCue(alone, hot(4, 15000.0))) {
+        fail(caseName, "a kept copy with one row said to share a file did not keep its row and get both removed rows");
+    }
+    std::cout << "case untold: OneLibrary " << plus.size() << " cue(s) untold, " << shared.size() << " shared, "
+              << alone.size() << " for a kept copy with one row\n";
 }
 
 }  // namespace
@@ -364,7 +511,12 @@ void untoldCase()
 //   two     the same without B: x and z in both
 //   apart   the kept copy's rows name different files: each library keeps
 //           its own, x in export.pdb only and z in OneLibrary only
-//   untold  domain: a kept copy the scan could not compare keeps today's rule
+//   shifted A's two libraries hold a memory cue and a loop a few ms apart,
+//           A 250 ms off K: exactly one of each in both libraries
+//   pad     A's export.pdb and OneLibrary rows hold different cues on one
+//           pad: export.pdb's in both libraries
+//   untold  domain: a kept copy the scan could not compare keeps today's
+//           rule; one said to share a file with one row keeps that row
 int main(int argc, char **argv)
 {
     seabass::tests::assumeNothingElseRunning();
@@ -383,10 +535,14 @@ int main(int argc, char **argv)
         runCase(which, false, false, {true, false, true, true, false, true});
     } else if (which == "apart") {
         runCase(which, false, true, {true, false, false, false, false, true});
+    } else if (which == "shifted") {
+        shiftedCase();
+    } else if (which == "pad") {
+        padCase();
     } else if (which == "untold") {
         untoldCase();
     } else {
-        std::cerr << "usage: cleanup_shared_analysis_file_test three|two|apart|untold\n";
+        std::cerr << "usage: cleanup_shared_analysis_file_test three|two|apart|shifted|pad|untold\n";
         return 2;
     }
     return failures ? 1 : 0;
