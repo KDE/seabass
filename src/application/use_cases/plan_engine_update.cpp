@@ -48,7 +48,7 @@ void foldEngineUpdateTracksChildren(std::vector<domain::Track> &rekordbox, Engin
     }
     facts.tracksChildrenGone =
         domain::foldTracksChildren(rekordbox, facts.rekordboxPlaylists, facts.baseline ? &*facts.baseline : nullptr,
-                                   facts.tracksChildren);
+                                   facts.tracksChildren, &facts.tracksChildrenRenamed);
     facts.tracksChildrenFolded = true;
 }
 
@@ -72,6 +72,7 @@ domain::EngineUpdateInput buildEngineUpdateInput(std::vector<domain::Track> reko
         }
     }
     in.tracksChildrenGone = std::move(facts.tracksChildrenGone);
+    in.tracksChildrenRenamed = std::move(facts.tracksChildrenRenamed);
     in.rekordbox = std::move(rekordbox);
     in.engine = std::move(engine);
     in.rekordboxPlaylists = std::move(facts.rekordboxPlaylists);

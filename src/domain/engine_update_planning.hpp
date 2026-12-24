@@ -495,6 +495,18 @@ struct EngineUpdateProposal
     bool onlyCues() const;
 };
 
+// A paired tracks child renamed in rekordbox, as foldTracksChildren()
+// found it.
+struct RenamedTracksPlaylist
+{
+    PlaylistTracksChild pair;
+    std::string folderPath;
+    std::string folderName;
+    std::string childPath;
+    std::string childName;
+    bool folded = false;  // its tracks are the folder's now
+};
+
 // One Engine playlist or folder as the stick has it.
 struct EnginePlaylistInfo
 {
@@ -549,6 +561,9 @@ struct EngineUpdateInput
     // another folder than rekordbox's. Without a record that says so the
     // planner refuses it, and never creates it a second time.
     std::vector<PlaylistTracksChild> tracksChildren;
+    // The children foldTracksChildren found renamed, with no record of
+    // them (#445): the planner folds on, or refuses the folder.
+    std::vector<RenamedTracksPlaylist> tracksChildrenRenamed;
 };
 
 // #361: Engine's playlist that holds tracks and playlists at once is a
@@ -571,10 +586,14 @@ struct EngineUpdateInput
 // pair whose ids now name another folder's playlists (export.pdb reuses
 // the ids of deleted playlists, a re-export may number them anew):
 // tracksChildFits() tells them, for the record as for the stick.
+// A child under another name than Seabass gave it, that the baseline does
+// not know as its folder's own tracks, goes into `renamed`: only
+// Engine's playlists tell whether it is still that child (#445).
 std::vector<PlaylistTracksChild> foldTracksChildren(std::vector<Track> &rekordbox,
                                                     std::vector<PlaylistInfo> &playlists,
                                                     RekordboxBaseline *baseline,
-                                                    const std::vector<PlaylistTracksChild> &pairs);
+                                                    const std::vector<PlaylistTracksChild> &pairs,
+                                                    std::vector<RenamedTracksPlaylist> *renamed = nullptr);
 
 class EngineUpdatePlanner
 {

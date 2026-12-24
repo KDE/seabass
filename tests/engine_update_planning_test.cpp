@@ -4902,7 +4902,8 @@ int main()
         const auto folded = [&](World w, std::optional<RekordboxBaseline> base,
                                 const std::vector<PlaylistTracksChild> &with) {
             EngineUpdateInput in;
-            in.tracksChildrenGone = foldTracksChildren(w.rekordbox, w.rekordboxPlaylists, base ? &*base : nullptr, with);
+            in.tracksChildrenGone = foldTracksChildren(w.rekordbox, w.rekordboxPlaylists, base ? &*base : nullptr, with,
+                                                       &in.tracksChildrenRenamed);
             in.tracksChildren = with;
             in.rekordbox = w.rekordbox;
             in.engine = w.engine;
@@ -4950,6 +4951,193 @@ int main()
                 std::cerr << "FAIL: conflict \"" << c.header.reasonText << "\"\n";
             }
             assert(noTracksChild(p) && p.membership.empty() && p.conflicts.empty() && p.playlistsToDelete.empty());
+        }
+        // #445. Paired, no record, the child renamed in rekordbox ("Mine").
+        const std::vector<PlaylistTracksChild> paired = {{"rekordbox", 10, 11, 1, "X"}};
+        const auto mine = [&](const std::string &folder = "X") {
+            World w = pioneer;
+            w.enginePlaylists[0].id = 1;
+            w.enginePlaylists[1].id = 2;
+            w.engine[0].playlists = {{"X", 0, 1}};
+            w.engine[1].playlists = {{"X", 1, 1}};
+            w.engine[2].playlists = {{"X/Sub", 0, 2}};
+            w.rekordboxPlaylists = {{folder, true, 10, 0, folder}, {folder + "/Mine", false, 11, 10, "Mine"},
+                                    {folder + "/Sub", false, 12, 10, "Sub"}};
+            w.rekordbox[0].playlists = {{folder + "/Mine", 0, 11}};
+            w.rekordbox[1].playlists = {{folder + "/Mine", 1, 11}};
+            w.rekordbox[2].playlists = {{folder + "/Sub", 0, 12}};
+            return w;
+        };
+        // Something else to save beside it: D into the playlist inside.
+        const auto withD = [](World w, bool inMine) {
+            const std::string folder = w.rekordboxPlaylists[0].path;
+            w.rekordbox.push_back(rb("4", "Music/D.mp3", {inMine ? PlaylistMembership{folder + "/Mine", 2, 11}
+                                                                 : PlaylistMembership{folder + "/Sub", 1, 12}}));
+            w.engine.push_back(en("e4", "Music/D.mp3", {}));
+            return w;
+        };
+        const auto asked = [](const EngineUpdateProposal &p, std::uint32_t id) {
+            int n = 0;
+            for (const auto &c : p.conflicts) {
+                if (c.header.key == playlistItemKey(id) && c.header.reasonText.find("in Browse") != std::string::npos) {
+                    assert(!c.header.checkedByDefault && c.rekordboxChoice.empty() && c.engineChoice.empty());
+                    ++n;
+                }
+            }
+            return n;
+        };
+        const auto nothingWritten = [](const EngineUpdateProposal &p) {
+            for (const auto &m : p.membership) {
+                std::cerr << "FAIL: " << m.pathKey << " proposed for \"" << m.playlistPath << "\", "
+                          << (m.header.checkedByDefault ? "ticked" : "not ticked") << "\n";
+            }
+            for (const auto &c : p.playlistsToCreate) {
+                std::cerr << "FAIL: a create of \"" << c.path << "\"\n";
+            }
+            return p.membership.empty() && p.playlistsToCreate.empty() && p.playlistsToRename.empty()
+                && p.playlistsToDelete.empty() && p.tracksToAdd.empty() && p.tracksToRemove.empty();
+        };
+        // All of its tracks in Engine's X: its own, nothing asked.
+        {
+            const auto p = folded(mine(), std::nullopt, paired);
+            assert(nothingWritten(p) && p.conflicts.empty());
+        }
+        // A track Engine's X does not hold: asked, nothing proposed for it,
+        // and the playlist inside it goes on.
+        {
+            const World w = withD(mine(), true);
+            const auto p = folded(w, std::nullopt, paired);
+            assert(nothingWritten(p));
+            assert(asked(p, 10) == 1 && p.conflicts.size() == 1);
+            assert(p.conflicts[0].header.reasonText.find("rename \"Mine\" to \"X tracks\" in Browse") != std::string::npos
+                   && p.conflicts[0].header.reasonText.find("Library Health") == std::string::npos);
+            std::cout << "  #445: " << p.conflicts[0].header.reasonText << "\n";
+
+            World more = w;
+            more.rekordbox[3].playlists.push_back({"X/Sub", 1, 12});
+            const auto q = folded(more, std::nullopt, paired);
+            assert(asked(q, 10) == 1 && q.conflicts.size() == 1);
+            assert(q.membership.size() == 1 && q.membership[0].playlistPath == "X/Sub"
+                   && q.membership[0].header.checkedByDefault && q.membership[0].header.dependsOn.empty());
+
+            // That saved, there is a record, but none of X: asked still.
+            World after = more;
+            after.engine[3].playlists = {{"X/Sub", 1, 2}};
+            World shown = more;  // as the page folds it before the record
+            foldTracksChildren(shown.rekordbox, shown.rekordboxPlaylists, nullptr, paired);
+            const auto record = recordAfterSave(RekordboxBaseline{}, shown, q);
+            assert(recorded(record, 12) && !recorded(record, 10));
+            const auto again = folded(after, record, paired);
+            assert(nothingWritten(again) && asked(again, 10) == 1 && again.conflicts.size() == 1);
+
+            // Settled in Library Health: the name Seabass gave it, or a
+            // playlist of the user's own beside the folder.
+            World named = after;
+            named.rekordboxPlaylists[1] = {"X/X tracks", false, 11, 10, "X tracks"};
+            for (auto &t : named.rekordbox) {
+                for (auto &m : t.playlists) {
+                    m.name = m.playlistId == 11 ? "X/X tracks" : m.name;
+                }
+            }
+            const auto own = folded(named, record, paired);
+            assert(own.conflicts.empty() && own.membership.size() == 1 && own.membership[0].playlistPath == "X"
+                   && own.membership[0].pathKey == "music/d.mp3");
+            named.engine[3].playlists.push_back({"X", 2, 1});
+            const auto done = folded(named, record, paired);
+            assert(nothingWritten(done) && done.conflicts.empty());
+            World out = after;
+            out.rekordboxPlaylists[1] = {"Mine", false, 11, 0, "Mine"};
+            for (auto &t : out.rekordbox) {
+                for (auto &m : t.playlists) {
+                    m.name = m.playlistId == 11 ? "Mine" : m.name;
+                }
+            }
+            const auto apart = folded(out, record, paired);
+            assert(apart.conflicts.empty() && removes(apart) == 0 && apart.playlistsToDelete.empty());
+            assert(apart.playlistsToCreate.size() == 1 && apart.playlistsToCreate[0].path == "Mine");
+        }
+        // Empty, or Engine's X gone, or renamed there, or the folder
+        // renamed here: asked, and nothing made a second time.
+        {
+            World empty = mine();
+            empty.rekordbox[0].playlists.clear();
+            empty.rekordbox[1].playlists.clear();
+            const auto p = folded(empty, std::nullopt, paired);
+            assert(nothingWritten(p) && asked(p, 10) == 1);
+
+            World gone = mine();
+            gone.enginePlaylists.clear();
+            for (auto &t : gone.engine) {
+                t.playlists.clear();
+            }
+            const auto g = folded(gone, std::nullopt, paired);
+            assert(nothingWritten(g) && asked(g, 10) == 1);
+
+            World there = mine();
+            there.enginePlaylists[0].path = "Y";
+            there.enginePlaylists[1].path = "Y/Sub";
+            for (auto &t : there.engine) {
+                t.playlists[0].name = t.playlists[0].playlistId == 1 ? "Y" : "Y/Sub";
+            }
+            const auto y = folded(there, std::nullopt, paired);
+            assert(nothingWritten(y) && asked(y, 10) == 1);
+            assert(std::none_of(y.engineOwnKept.begin(), y.engineOwnKept.end(),
+                                [](const auto &kept) { return kept.playlistPath == "Y"; }));
+            assert(y.conflicts[0].header.reasonText.find("Library Health says") != std::string::npos);
+
+            const auto here = folded(withD(mine("New"), true), std::nullopt, paired);
+            assert(nothingWritten(here) && asked(here, 10) == 1);
+        }
+        // The folder and Engine's playlist renamed alike: the child is not
+        // made in Engine as a playlist of its own, the one beside it goes on.
+        {
+            World w = withD(mine("New"), true);
+            w.rekordbox[3].playlists.push_back({"New/Sub", 1, 12});
+            w.enginePlaylists[0].path = "New";
+            w.enginePlaylists[1].path = "New/Sub";
+            for (auto &t : w.engine) {
+                if (!t.playlists.empty()) {
+                    t.playlists[0].name = t.playlists[0].playlistId == 1 ? "New" : "New/Sub";
+                }
+            }
+            const auto p = folded(w, std::nullopt, paired);
+            assert(asked(p, 10) == 1 && p.conflicts.size() == 1 && p.playlistsToCreate.empty());
+            assert(p.conflicts[0].header.reasonText.find("rename \"Mine\" to \"New tracks\" in Browse") != std::string::npos);
+            assert(p.membership.size() == 1 && p.membership[0].playlistPath == "New/Sub");
+            // Not where an earlier sync made it one: that is settled.
+            World had = mine("New");
+            const auto known = folded(w, baselineOf(had), paired);
+            assert(asked(known, 10) == 0);
+        }
+        // The folder's id was another playlist's in the record: that one
+        // stays there as it was while the question is open.
+        {
+            World old = mine();
+            old.rekordboxPlaylists = {{"Old", false, 10, 0, "Old"}};
+            old.rekordbox[0].playlists.clear();
+            old.rekordbox[1].playlists.clear();
+            old.rekordbox[2].playlists = {{"Old", 0, 10}};
+            const auto base = baselineOf(old);
+            const World w = withD(mine(), true);
+            const auto p = folded(w, base, paired);
+            assert(asked(p, 10) == 1);
+            World shown = w;
+            foldTracksChildren(shown.rekordbox, shown.rekordboxPlaylists, nullptr, paired);
+            const auto record = recordAfterSave(base, shown, p);
+            assert(recorded(record, 10) && recorded(record, 10)->path == "Old"
+                   && recorded(record, 10)->members == Deps{"music/c.mp3"});
+        }
+        // A re-export's ids at another folder, whose playlist shares nothing
+        // with Engine's X: no concern of the pairing's, planned as it is.
+        {
+            World w = mine("Other");
+            w.rekordbox[0].playlists.clear();
+            w.rekordbox[1].playlists.clear();
+            w = withD(w, true);
+            const auto p = folded(w, std::nullopt, paired);
+            assert(asked(p, 10) == 0);
+            assert(std::any_of(p.playlistsToCreate.begin(), p.playlistsToCreate.end(),
+                               [](const auto &c) { return c.path == "Other/Mine"; }));
         }
         // Paired, no record, Engine's X emptied of its own tracks (only
         // X/Sub under it): still Engine's playlist with a child, not a
@@ -5141,7 +5329,7 @@ int main()
             assert(p.playlistsToDelete.empty() && p.playlistsToRename.empty());
             const auto refused = std::find_if(p.conflicts.begin(), p.conflicts.end(), [](const auto &c) {
                 return c.header.reasonText.find("rekordbox has this playlist at \"F/X\"") != std::string::npos
-                       && c.header.reasonText.find("Library Health") != std::string::npos;
+                       && c.header.reasonText.find("in Browse") != std::string::npos;
             });
             assert(refused != p.conflicts.end() && refused->rekordboxChoice.empty() && refused->engineChoice.empty());
 

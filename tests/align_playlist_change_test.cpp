@@ -947,6 +947,31 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
             is(stick.inPdb(), mine, tag + "export.pdb as it was");
         }
         is(stick.inOneLibrary(), mine, tag + "OneLibrary as it was");
+        // #445: Sync asks too, and does nothing to it, until Browse gave it
+        // the name back or took it out of the folder.
+        if (withPdb) {
+            const auto asked = [](const domain::EngineUpdateProposal &plan) {
+                return std::count_if(plan.conflicts.begin(), plan.conflicts.end(), [](const auto &c) {
+                    return c.header.reasonText.find("\"Mine\"") != std::string::npos
+                           && c.header.reasonText.find("in Browse") != std::string::npos;
+                });
+            };
+            const auto intoCrate = [](const domain::EngineUpdateProposal &plan) {
+                return std::count_if(plan.membership.begin(), plan.membership.end(),
+                                     [](const auto &m) { return m.playlistPath == "Crate"; });
+            };
+            const auto plan = stick.syncPlan();
+            check(asked(plan) == 1 && intoCrate(plan) == 0, tag + "Sync asks about Mine and adds nothing to Crate");
+            for (const bool out : {false, true}) {
+                const CrateStick settled(stick, out ? "foreign_out" : "foreign_named");
+                const auto done = settled.save(out ? settled.moveOut("Mine") : settled.renameInBrowse("Mine", "Crate tracks"));
+                check(done.error.isEmpty() && done.appliedIds.size() == 1, tag + "in Browse: " + done.error.toStdString());
+                const auto next = settled.syncPlan();
+                check(asked(next) == 0, tag + "nothing asked any more");
+                check(intoCrate(next) == (out ? 0 : 1), tag + "a03 goes into Crate only as its own");
+                fs::remove_all(settled.root);
+            }
+        }
         fs::remove_all(stick.root);
     }
     // j. #392: following rekordbox, Engine's alignment written before
@@ -2882,6 +2907,48 @@ int movedInSomeLibraries(const fs::path &pdbFixtures, const fs::path &olFixture)
             check(undone.error.isEmpty() && same(stick.everyPlaylist(), before), tag + "Undo: " + undone.error.toStdString());
             check(stick.bytesOf(stick.pairsFile()) == pairsBefore, tag + "the pairings as before after Undo");
             fs::remove_all(stick.root);
+        }
+    }
+    // Sync's own row says to move one of the two in Browse: that settles it
+    // also where Library Health has no such row, as with a OneLibrary
+    // Seabass has no pairing for.
+    for (const Way &way : ways) {
+        for (const bool paired : {true, false}) {
+            for (const bool moveEngine : {false, true}) {
+                const CrateStick stick = stickOf(way, "moved_sync");
+                const std::string tag = way.name + (paired ? "" : ", OneLibrary unpaired")
+                                        + (moveEngine ? ", Engine's moved: " : ", rekordbox's moved: ");
+                const auto &from = moveEngine ? way.engine : way.rekordbox;
+                const auto &to = moveEngine ? way.rekordbox : way.engine;
+                const std::vector<std::string> into(to.begin(), to.end() - 1);
+                if (from == to || (moveEngine && !into.empty() && !stick.engineHas(into.front()))) {
+                    fs::remove_all(stick.root);
+                    continue;
+                }
+                if (!paired) {
+                    auto pairs = stick.pairs();
+                    std::erase_if(pairs, [](const auto &p) { return p.format == "onelibrary"; });
+                    std::string error;
+                    assert(infrastructure::local::writePlaylistTracksChildren(stick.root, pairs, [](const std::string &) {}, &error));
+                    check(stick.moved().empty(), tag + "no row in Library Health");
+                }
+                const auto asked = [&stick]() {
+                    const auto plan = stick.syncPlan();
+                    return std::count_if(plan.conflicts.begin(), plan.conflicts.end(), [](const auto &c) {
+                        return c.header.reasonText.find("move one of the two in Browse") != std::string::npos;
+                    });
+                };
+                check(asked() == 1, tag + "Sync asks, " + std::to_string(asked()));
+                const auto result = stick.save(std::make_shared<MovePlaylistChange>(
+                    pathToQString(stick.pioneer), pathToQString(stick.engine), from, into, std::string(),
+                    stick.pioneerFormats() << QStringLiteral("engine")));
+                check(result.error.isEmpty() && result.appliedIds.size() == 1, tag + "moved in Browse: " + result.error.toStdString());
+                check(asked() == 0, tag + "nothing asked any more");
+                for (const auto &c : stick.syncPlan().playlistsToCreate) {
+                    check(!c.path.ends_with("Crate") && !c.path.ends_with("Crate tracks"), tag + "Sync would make " + c.path);  // path-ok: the test's own names
+                }
+                fs::remove_all(stick.root);
+            }
         }
     }
     // What the save finds changed since the check: nothing is written, and
