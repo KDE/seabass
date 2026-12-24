@@ -519,6 +519,13 @@ std::vector<CuePoint> mergedCuesFor(const DuplicateCleanupPlan &plan, const std:
         first = false;
     }
 
+    // A copy without a OneLibrary row gives OneLibrary its export.pdb
+    // row's cues (#464), on files the two libraries do not share or of
+    // which that could not be told; on a shared one they are in the one
+    // list already, through the export.pdb pass.
+    const bool shared = sources.size() > 1;
+    const auto fromPdbToo = [&](const Track &doomed) { return !shared && givesOneLibrary(doomed); };
+
     // Each removed copy's cues moved onto the survivor's timeline first,
     // as mergedCuesForSurvivor's are; a copy that could not be lined up
     // gives nothing (see hasCuesOnUnalignedCopy).
@@ -535,14 +542,14 @@ std::vector<CuePoint> mergedCuesFor(const DuplicateCleanupPlan &plan, const std:
             if (doomed.catalogRows.empty()) {
                 // An uncollapsed copy is still a row in its own catalog --
                 // the same fallback rowIdIn() and catalogsWrittenBy() make.
-                if (doomed.format == source || (givesOneLibrary(doomed) && source == "onelibrary")) {
+                if (doomed.format == source || (fromPdbToo(doomed) && source == "onelibrary")) {
                     wanted = LocalRestorePlanner::mergeCues(wanted, onSurvivor(doomed.cues));
                 }
                 continue;
             }
             for (const auto &row : doomed.catalogRows) {
                 if (row.format == source
-                    || (row.format == "rekordbox" && source == "onelibrary" && givesOneLibrary(doomed))) {
+                    || (row.format == "rekordbox" && source == "onelibrary" && fromPdbToo(doomed))) {
                     wanted = LocalRestorePlanner::mergeCues(wanted, onSurvivor(row.cues));
                 }
             }

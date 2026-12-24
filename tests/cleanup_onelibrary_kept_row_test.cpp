@@ -15,6 +15,8 @@
 // Cases (argv[1]):
 //   cues      the removed copy's export.pdb row holds a cue the kept one
 //             lacks: it reaches OneLibrary's cue table of the kept row too
+//   enginepage the same from Engine's page, where no catalog's write is
+//             the page's own for either Pioneer library
 //   fields    the kept OneLibrary row has no tempo, key or cover: it takes
 //             export.pdb's kept key and the cover the plan gives export.pdb;
 //             a tempo set there after the scan stays, and plays counted
@@ -209,9 +211,11 @@ std::string text(const Stick &stick, const std::string &sql)
     return read.step() && !read.columnIsNull(0) ? read.columnText(0) : std::string("NULL");
 }
 
-void cuesCase()
+// On the rekordbox page, or (enginePage) on Engine's, where export.pdb and
+// OneLibrary are both written only as the per-catalog loop's secondaries.
+void cuesCase(bool enginePage)
 {
-    const std::string caseName = "cues";
+    const std::string caseName = enginePage ? "enginepage" : "cues";
     const Stick stick = freshStick(caseName);
     const auto kept = rekordboxRowOf(stick, File);
     const auto twin = rekordboxRowOf(stick, TwinFile);
@@ -243,9 +247,15 @@ void cuesCase()
         fail(caseName, "the scan did not fold the fixture's tracks across rekordbox and OneLibrary");
         return;
     }
+    if (enginePage && (domain::rowIdIn(*survivor, "engine").empty() || domain::rowIdIn(*doomed, "engine").empty())) {
+        fail(caseName, "the fixture's copies have no Engine rows");
+        return;
+    }
     const auto plan = planWithoutTwinInOneLibrary(*survivor, *doomed);
     const SaveLoopResult result =
-        save(stick, {std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"), stick.pioneerQ(), plan, 1)});
+        save(stick, {enginePage ? std::make_shared<CleanupGroupChange>(QStringLiteral("engine"), stick.engineQ(), plan, 1)
+                                : std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"), stick.pioneerQ(),
+                                                                       plan, 1)});
     if (!result.error.isEmpty() || result.appliedIds.size() != 1) {
         fail(caseName, "the group was not cleaned: " + result.error.toStdString());
         return;
@@ -260,7 +270,7 @@ void cuesCase()
     const bool inPdb = after && std::any_of(after->cues.begin(), after->cues.end(), [&](const CuePoint &c) {
         return c.kind == CuePoint::Kind::Hot && c.hotCueNumber == pad;
     });
-    std::cout << "case cues: pad " << pad << (inPdb ? " in" : " NOT in") << " export.pdb's analysis file,"
+    std::cout << "case " << caseName << ": pad " << pad << (inPdb ? " in" : " NOT in") << " export.pdb's analysis file,"
               << (inTable ? " in" : " NOT in") << " OneLibrary's cue table (" << table.size() << " rows)\n";
     if (!inPdb) {
         fail(caseName, "the removed copy's cue did not reach the kept export.pdb row");
@@ -726,7 +736,9 @@ int main(int argc, char **argv)
     QCoreApplication app(argc, argv);
     const std::string which = argc >= 2 ? argv[1] : "";
     if (which == "cues") {
-        cuesCase();
+        cuesCase(false);
+    } else if (which == "enginepage") {
+        cuesCase(true);
     } else if (which == "fields") {
         fieldsCase();
     } else if (which == "tempo") {
@@ -742,7 +754,7 @@ int main(int argc, char **argv)
     } else if (which == "unlisted") {
         unlistedCase();
     } else {
-        std::cerr << "usage: cleanup_onelibrary_kept_row_test cues|fields|tempo|engine|strangekey|spelling|undo|unlisted\n";
+        std::cerr << "usage: cleanup_onelibrary_kept_row_test cues|enginepage|fields|tempo|engine|strangekey|spelling|undo|unlisted\n";
         return 2;
     }
     return failures ? 1 : 0;
