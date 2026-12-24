@@ -1037,6 +1037,7 @@ Page {
                 // What the Engine copy gets of rekordbox's analysis, in
                 // words; empty for nothing.
                 required property string analysis
+                required changedSinceChosen
 
                 // The row is about the track, not one copy of it; the
                 // first copy stands for it.

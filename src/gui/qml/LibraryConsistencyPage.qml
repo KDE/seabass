@@ -120,10 +120,18 @@ HealthCheckPage {
     MessageDialog {
         id: confirmRepairAllDialog
         severity: SeabassDialog.Question
-        title: "Stage repairing " + root.plural(consistencyController?.repairableCount, "row", "rows") + "?"
+        // Without those that changed on the stick since they were chosen
+        // (#425): Stage All leaves them out.
+        readonly property int changed: consistencyController?.changedRepairableCount ?? 0
+        title: "Stage repairing " + root.plural((consistencyController?.repairableCount ?? 0) - changed, "row", "rows") + "?"
         headline: "Merges any cues these rows have onto their already-valid survivor (only where the "
             + "survivor doesn't already have them), then removes the broken row."
         detailText: "Nothing is written until you press Save; everything is backed up first."
+            + (changed === 0 ? ""
+                : changed === 1 ? " 1 row changed on the stick since you chose it and is left out. Look at it, then "
+                    + "repair it on its own."
+                : " " + changed + " rows changed on the stick since you chose them and are left out. Look at them, "
+                    + "then repair each on its own.")
         acceptText: "Stage Repairs"
         onAccepted: consistencyController?.repairAll()
     }
@@ -345,6 +353,8 @@ HealthCheckPage {
             ToolTip.visible: hovered
             ToolTip.text: consistencyController?.stickReadOnly
                 ? "This stick cannot be written to. Library Health says why, and what to do."
+                : consistencyController?.unstagedRepairableCount === 0 && confirmRepairAllDialog.changed > 0
+                ? "The safe repairs left changed on the stick since you chose them. Look at them, then repair each on its own."
                 : consistencyController?.unstagedRepairableCount === 0 && consistencyController?.repairableCount > 0
                 ? "Every safe repair is staged already. Press Save to write them."
                 : "Repair every entry with an exact healthy match. Conflicts are left for you."
@@ -390,6 +400,7 @@ HealthCheckPage {
             required property string heldBack
             required property bool staged
             required property string stagedDescription
+            required property bool changedSinceChosen
 
             property bool expanded: false
 
@@ -588,6 +599,13 @@ HealthCheckPage {
                     Layout.fillWidth: true
                 }
             }
+            }
+
+            ChangedSinceChosenNote {
+                visible: issueDelegate.changedSinceChosen
+                width: parent.width
+                leftPadding: Theme.rowSpacing
+                bottomPadding: Theme.tightSpacing
             }
 
             // Same detail idiom Sync Cue Points uses for its own

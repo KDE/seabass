@@ -80,6 +80,8 @@ Rectangle {
     // one elided, the whole of it on hover. For a list whose rows mostly
     // have one (Beat Grids & Waveforms), so every row has one shape.
     property bool noteOnOneLine: false
+    // A save left the row alone, changed on the stick since it was chosen.
+    property bool changedSinceChosen: false
     property string playlistNames: ""
 
     // ---- where it came from ------------------------------------------
@@ -384,6 +386,10 @@ Rectangle {
                     ToolTip.delay: 400
                     ToolTip.text: delegate.note
                     elide: Text.ElideRight
+                }
+                ChangedSinceChosenNote {
+                    Layout.fillWidth: true
+                    visible: delegate.changedSinceChosen
                 }
             }
 

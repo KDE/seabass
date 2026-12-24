@@ -615,6 +615,7 @@ Page {
                 required comment
                 required cueCount
                 required artworkUrl
+                required changedSinceChosen
                 required playlistNames
 
                 // Ticking a row IS staging it. There is no second

@@ -526,7 +526,7 @@ Page {
                     id: selectAllButton
                     objectName: "selectAllButton"
                     text: "Select All"
-                    enabled: !cleanupController.busy && plansListView.count > 0
+                    enabled: !cleanupController.busy && confirmSelectAllDialog.taken > 0
                     onClicked: confirmSelectAllDialog.open()
                 }
                 Button {
@@ -571,19 +571,29 @@ Page {
 
     MessageDialog {
         id: confirmSelectAllDialog
+        objectName: "confirmSelectAllDialog"
         severity: SeabassDialog.Question
-        title: "Select All " + root.plural(plansListView.count, "Duplicate Group", "Duplicate Groups") + "?"
-        headline: "This marks all " + root.plural(plansListView.count, "currently listed duplicate group",
-                                                 "currently listed duplicate groups") + " - "
+        // Changed on the stick since they were chosen: left out (#425).
+        readonly property int changed: cleanupController.changedSinceChosenCount ?? 0
+        readonly property int taken: plansListView.count - changed
+        title: "Select All " + root.plural(taken, "Duplicate Group", "Duplicate Groups") + "?"
+        headline: (changed > 0 ? "This marks " : "This marks all ")
+            + root.plural(taken, "currently listed duplicate group", "currently listed duplicate groups") + " - "
             + cleanupController.totalWastedBytesHuman + " total if every copy kept only one file - "
             + "for the next \"Clean Up Selected\" click, including groups excluded by default because "
             + "their copies differ in quality (marked “copies differ” below)."
-        detailText: searchField.text.length > 0
+        detailText: (changed === 0 ? ""
+                : changed === 1 ? "1 group changed on the stick since you chose it and is left out. Look at it, then "
+                    + "tick it on its own.\n\n"
+                : changed + " groups changed on the stick since you chose them and are left out. Look at them, then "
+                    + "tick each on its own.\n\n")
+            + (searchField.text.length > 0
             ? "Your search (\"" + searchField.text + "\") is currently narrowing this list. Clear it "
                 + "first if you meant to select across your whole library, or leave it as-is to select "
                 + "only these matching groups."
-            : "No search filter is active, so this selects every duplicate group found across your "
-                + "whole library."
+            : (changed > 0 ? "No search filter is active, so this selects every other duplicate group found across your "
+                           : "No search filter is active, so this selects every duplicate group found across your ")
+                + "whole library.")
         acceptText: "Select All"
         onAccepted: cleanupController.setAllIncluded(true)
     }
@@ -786,6 +796,7 @@ Page {
                 required property bool mixedFormats
                 required property string mixedFormatsNote
                 required property string alignmentNote
+                required property bool changedSinceChosen
 
                 property bool expanded: false
                 // The row's boxes, for TabListView's Tab and Shift+Tab, in
@@ -968,6 +979,10 @@ Page {
                                     size: Theme.iconSizeSmall * 0.75
                                     color: Theme.textMuted
                                 }
+                            }
+                            ChangedSinceChosenNote {
+                                Layout.fillWidth: true
+                                visible: delegateRoot.changedSinceChosen
                             }
                             // Which copy stays and which go, by file, before
                             // anything is staged. Byte-identical copies share

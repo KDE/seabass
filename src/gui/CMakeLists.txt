@@ -80,6 +80,7 @@ set(SEABASS_GUI_QML_FILES
     qml/common/BusyOverlay.qml
     qml/common/Heartbeat.qml
     qml/common/InfoButton.qml
+    qml/common/ChangedSinceChosenNote.qml
     qml/common/DamagedAudioBadge.qml
     qml/common/DamagedWaveformBadge.qml
     qml/common/MessageDialog.qml

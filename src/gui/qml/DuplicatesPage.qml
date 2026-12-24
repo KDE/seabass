@@ -483,6 +483,7 @@ Page {
                 required property bool staged
                 required property string stagedDescription
                 required property string alignmentNote
+                required property bool changedSinceChosen
 
                 property bool expanded: false
                 // The row's boxes, for TabListView's Tab and Shift+Tab, in
@@ -587,6 +588,10 @@ Page {
                                     size: Theme.iconSizeSmall * 0.75
                                     color: Theme.textMuted
                                 }
+                            }
+                            ChangedSinceChosenNote {
+                                Layout.fillWidth: true
+                                visible: delegateRoot.changedSinceChosen
                             }
                             Label {
                                 text: delegateRoot.description

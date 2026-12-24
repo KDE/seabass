@@ -430,6 +430,7 @@ Page {
                 required property string libraryPath
                 required property real durationMs
                 required property var cuePoints
+                required property bool changedSinceChosen
                 readonly property bool expanded: root.isExpanded(key)
                 objectName: "alignRow_" + key
                 width: ListView.view ? ListView.view.width : 0
@@ -634,6 +635,10 @@ Page {
                                 color: Theme.textMuted
                                 font.pointSize: Theme.fontSmall
                                 elide: Text.ElideRight
+                            }
+                            ChangedSinceChosenNote {
+                                Layout.fillWidth: true
+                                visible: alignRow.changedSinceChosen
                             }
                             // Held back: why the tick is greyed, on the
                             // row itself (#393), as its tooltip says.

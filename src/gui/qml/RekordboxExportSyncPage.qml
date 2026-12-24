@@ -889,6 +889,10 @@ Page {
                 objectName: "sectionHeader_" + section
                 readonly property int total: root.controller.sectionCounts[section] || 0
                 readonly property int ticked: root.controller.sectionCheckedCounts[section] || 0
+                // Rows its checkbox leaves out: changed on the stick since
+                // they were chosen, or bringing one along (#425).
+                readonly property int leftOut: (root.controller.sectionLeftOutCounts ?? {})[section] || 0
+                readonly property bool allTicked: ticked > 0 && ticked >= total - leftOut
                 readonly property bool writable: root.isWritable(section)
                 readonly property bool conflicts: section === "conflicts"
                 // Room above every section but the list's first.
@@ -929,15 +933,18 @@ Page {
                                 topPadding: 0
                                 bottomPadding: 0
                                 enabled: root.idle
-                                // Selected when every row of the section is.
-                                checked: sectionHeader.total > 0 && sectionHeader.ticked === sectionHeader.total
+                                // Selected when every row of the section is, but
+                                // for those it leaves out.
+                                checked: sectionHeader.allTicked
                                 ToolTip.visible: hovered
-                                ToolTip.text: checked ? "Deselect every row of this section" : "Select every row of this section"
+                                ToolTip.text: checked ? "Deselect every row of this section"
+                                    : sectionHeader.leftOut > 0
+                                    ? "Select every row of this section, except what changed on the stick since you chose it"
+                                    : "Select every row of this section"
                                 onToggled: {
                                     root.controller.setSectionIncluded(sectionHeader.section, checked);
                                     // The click broke the binding; the counts decide.
-                                    sectionCheck.checked = Qt.binding(() => sectionHeader.total > 0
-                                        && sectionHeader.ticked === sectionHeader.total);
+                                    sectionCheck.checked = Qt.binding(() => sectionHeader.allTicked);
                                 }
                             }
                         }
@@ -1105,6 +1112,7 @@ Page {
                     required property string fallbackArtworkPath
                     required property var cueSides
                     required property var playTrack
+                    required property bool changedSinceChosen
 
                     readonly property bool writable: root.isWritable(section)
                     readonly property bool expanded: root.expandedIndex === modelRow
@@ -1301,6 +1309,13 @@ Page {
                                     color: Theme.textMuted
                                     font.pointSize: Theme.fontSmall
                                     text: row.reason
+                                }
+
+                                ChangedSinceChosenNote {
+                                    Layout.fillWidth: true
+                                    Layout.leftMargin: row.textIndent
+                                    Layout.rightMargin: Theme.tightSpacing
+                                    visible: row.changedSinceChosen
                                 }
 
                                 // A conflict: one button per side, the chosen one
