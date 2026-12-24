@@ -40,6 +40,7 @@
 #include "application/path_key.hpp"
 #include "domain/cue_origins.hpp"
 #include "domain/junk_cue.hpp"
+#include "domain/metadata_backup_plan.hpp"
 #include "domain/metadata_merge.hpp"
 #include "domain/track_matching.hpp"
 #include "infrastructure/compression/zlib_compressor.hpp"
@@ -1422,7 +1423,6 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
         // leaves them out.
         const domain::CueSplit split = domain::splitCues(track, storedCues, storedEngineCues);
         const std::vector<CuePoint> &incomingCues = split.cues;
-        summary.cuesAtStartLeftOut += static_cast<int>(track.cues.size() - domain::withoutJunkCues(track.cues).size());
 
         // The shared merge rule, per authored field group: a blank is
         // filled, more cues wins, otherwise the later edit wins. The
@@ -1446,6 +1446,33 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
         const bool writePlayCount =
             domain::takeIncomingPlayCount(track.playCount, storedPlayCount, source.catalogModifiedAt,
                                            dates.playCount);
+
+        // The person agreed to what the row said would go (#460). Another
+        // window or another stick's backup may have changed the store since,
+        // so what goes is asked again, here where nothing can come between.
+        if (exists && i < source.replacesAsShown.size()) {
+            domain::Track stored;
+            stored.sourceId = std::to_string(id);
+            stored.bpm = storedBpm;
+            stored.cues = storedCues;
+            stored.engineCues = storedEngineCues;
+            stored.rating = storedRating;
+            stored.comment = storedComment;
+            stored.playCount = storedPlayCount;
+            const domain::ReplacedValues now =
+                domain::replacedByBackup(track, split, stored,
+                                         {.cues = writeCues,
+                                          .engineCues = writeEngineCues,
+                                          .rating = writeRating,
+                                          .comment = writeComment,
+                                          .playCount = writePlayCount},
+                                         {source.strongId, {{stored.sourceId, valueOriginsFor(id)}}, {}});
+            if (now.goesBeyond(source.replacesAsShown[i])) {
+                summary.leftAlone.push_back(i);
+                continue;
+            }
+        }
+        summary.cuesAtStartLeftOut += static_cast<int>(track.cues.size() - domain::withoutJunkCues(track.cues).size());
 
         // Cues an earlier build misread on a row Engine's rekordbox import
         // left unplayed (domain::cuesWithMisreadTimingCorrected()): the

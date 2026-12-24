@@ -179,7 +179,7 @@ void everyTrackCountedOnce(const seabass::infrastructure::local::MetadataBackupS
     }
     assert(summary.tracksSeen == static_cast<int>(handedIn) && "every track handed in is a track seen");
     const int bucketed = summary.tracksAdded + summary.tracksUpdated + summary.tracksSkipped
-        + summary.tracksUnchanged + summary.tracksWithoutIdentity;
+        + summary.tracksUnchanged + summary.tracksWithoutIdentity + static_cast<int>(summary.leftAlone.size());
     if (bucketed != summary.tracksSeen) {
         std::cerr << "the buckets do not add up: " << summary.tracksSeen << " seen, " << bucketed
                   << " counted (added " << summary.tracksAdded << ", updated " << summary.tracksUpdated
@@ -2869,6 +2869,102 @@ int main()
         assert(conflicts(weak, "Einmal", "RV2-64000000000") && conflicts(weak, "Zweimal", "RV2-64000000000"));
         assert(rawText(weak, "SELECT count(*) FROM field_sources") == "0");
         std::cout << "case 45 (whose the values of an older store are) OK\n";
+
+        // ---- case 46: two windows on one store (#460) -----------------------
+        {
+            const fs::path db = root / "two-windows" / "metadata.db";
+            MetadataStore here(db);
+            store(here, {track("Eins", 3, "", 1000.0), track("Zwei", 3, "", 1000.0), track("Drei", 3, "", 1000.0)},
+                  from(StickA, CatalogOld));
+            // What stick A's list says of its tracks, newer than the store.
+            const std::vector<Track> tracks = {track("Eins", 4, "", 1000.0), track("Zwei", 4, "", 1000.0),
+                                               track("Drei", 4, "", 1000.0), track("Vier", 4, "", 1000.0)};
+            MetadataSource source = from(StickA, CatalogNew);
+            const auto plan = seabass::domain::planMetadataBackup(tracks, here.readAll(), CatalogNew, here.knownOriginsFor(StickA));
+            assert(plan.proposals.size() == 4);
+            for (const auto &p : plan.proposals) {
+                assert(!p.replaced.conflict);
+                source.replacesAsShown.push_back(p.replaced);
+            }
+            // Meanwhile another window backs up stick B, and A as it was a bit
+            // earlier: another rating of "Eins", the same of "Zwei" with a
+            // comment, A's own of "Drei", and "Vier" for the first time.
+            MetadataStore there(db);
+            store(there, {track("Eins", 5, "", 1000.0), track("Zwei", 3, "night", 1000.0), track("Vier", 1, "", 1000.0)},
+                  from(StickB, CatalogMid));
+            store(there, {track("Drei", 2, "", 1000.0)}, from(StickA, CatalogMid));
+            const std::string before = rawText(db, "SELECT group_concat(title || rating || updated_at || library_id) FROM tracks "
+                                                   "WHERE title <> 'Zwei'");
+
+            const auto summary = store(here, tracks, source);
+            assert((summary.leftAlone == std::vector<std::size_t>{0, 2, 3}) && summary.tracksUpdated == 1);
+            assert(summary.rowIds[0] == 0 && summary.rowIds[1] != 0);
+            assert(rawText(db, "SELECT group_concat(title || rating || updated_at || library_id) FROM tracks WHERE title <> 'Zwei'")
+                       == before
+                   && "left exactly as they are");
+            assert(rawText(db, "SELECT rating || comment FROM tracks WHERE title = 'Zwei'") == "4night"
+                   && "what its row said, and no more");
+
+            // Read again and picked again, they go in.
+            source.replacesAsShown.clear();
+            for (const auto &p : seabass::domain::planMetadataBackup(tracks, here.readAll(), CatalogNew, here.knownOriginsFor(StickA))
+                                     .proposals) {
+                assert(p.replaced.conflict == (p.stickTrack.title != "Drei"));
+                source.replacesAsShown.push_back(p.replaced);
+            }
+            assert(source.replacesAsShown.size() == 3);
+            assert(store(here, {tracks[0], tracks[2], tracks[3]}, source).leftAlone.empty());
+            assert(rawText(db, "SELECT count(*) FROM tracks WHERE rating = 4") == "4");
+        }
+        // A copy whose length cannot be read beside one of the same name: the
+        // store knows it by its file, and so does the list, or every Save
+        // would leave it alone for replacing what its row did not say.
+        {
+            MetadataStore metadata(root / "no-length" / "metadata.db");
+            const Track known = track("Zwielicht", 3, "", 1000.0);
+            Track copy = track("Zwielicht", 3, "Mai", 1000.0);
+            copy.filename = "Zwielicht-2.mp3";
+            copy.filePath = "/media/RV2/Contents/Copies/Zwielicht-2.mp3";
+            copy.durationSeconds = 0.0;
+            MetadataSource source = from(StickA, CatalogOld);
+            store(metadata, {known, copy}, source);
+            copy.comment = "Juni";
+            source = from(StickA, CatalogNew);
+            source.wholeStick = {known, copy};
+            const auto planned = [&] {
+                std::vector<std::string> rows;
+                for (const std::int64_t id : metadata.rowIdsFor(source.wholeStick, source)) {
+                    rows.push_back(std::to_string(id));
+                }
+                assert(rows.size() == 2 && rows[0] != rows[1]);
+                return seabass::domain::planMetadataBackup(source.wholeStick, metadata.readAll(), CatalogNew,
+                                                           metadata.knownOriginsFor(StickA), rows);
+            };
+            const auto plan = planned();
+            assert(plan.proposals.size() == 1 && !plan.proposals[0].isNew);
+            assert(plan.proposals[0].replaced.comment == "Mai" && !plan.proposals[0].replaced.conflict);
+            source.replacesAsShown = {plan.proposals[0].replaced};
+            assert(store(metadata, {copy}, source).leftAlone.empty());
+            assert(planned().proposals.empty() && "and the list settles");
+        }
+        std::cout << "case 46 (a track that would replace more than its row said is left) OK\n";
+
+        // ---- case 47: whose the playlists of a row are (#460) ---------------
+        {
+            MetadataStore metadata(root / "playlists-from" / "metadata.db");
+            Track listed = track("Eins", 3, "", 1000.0);
+            listed.playlists = {{"Warmup", 1}, {"Festival", 1}};
+            store(metadata, {listed}, from(StickA, CatalogOld));
+            listed.playlists = {{"Warmup", 1}};
+            const auto playlists = [&](const std::string &id) {
+                const auto plan = seabass::domain::planMetadataBackup({listed}, metadata.readAll(), CatalogMid, metadata.knownOriginsFor(id));
+                assert(plan.proposals.size() == 1 && plan.proposals[0].playlistsOffered);
+                assert(!plan.proposals[0].replaced.conflict);
+                return plan.proposals[0].replaced.playlists;
+            };
+            assert(!playlists(StickA) && playlists(StickB) && playlists(""));
+        }
+        std::cout << "case 47 (another stick's playlists are told) OK\n";
     }
 
     return 0;

@@ -56,6 +56,13 @@ inline QString metadataCounted(int count, const char *one)
     return QStringLiteral("%1 %2%3").arg(count).arg(QLatin1String(one), count == 1 ? QString() : QStringLiteral("s"));
 }
 
+// "Aria - Overture", or the file's name where the title is missing.
+inline QString metadataTrackName(const domain::Track &track)
+{
+    const QString name = QString::fromStdString(track.title.empty() ? track.filename : track.title);
+    return track.artist.empty() ? name : QString::fromStdString(track.artist) + QStringLiteral(" - ") + name;
+}
+
 // "replaces 1 cue, 4 stars and the comment": what is there now and would go.
 // Empty where nothing goes.
 inline QString metadataReplacesText(const domain::ReplacedValues &replaced)

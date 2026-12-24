@@ -163,7 +163,8 @@ int MetadataBackupProposal::cuesAdded() const
 
 MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
                                        const std::vector<Track> &storedTracks,
-                                       std::int64_t stickModifiedAt, const KnownOrigins &origins)
+                                       std::int64_t stickModifiedAt, const KnownOrigins &origins,
+                                       const std::vector<std::string> &storeRows)
 {
     MetadataBackupPlan plan;
 
@@ -178,6 +179,17 @@ MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
     storedFor.reserve(matched.size());
     for (const auto &[stick, stored] : matched) {
         storedFor.emplace(stick, stored);
+    }
+    if (!storeRows.empty()) {
+        std::unordered_map<std::string, const Track *> rowById;
+        for (const Track &stored : storedTracks) {
+            rowById.emplace(stored.sourceId, &stored);
+        }
+        for (std::size_t i = 0; i < stickTracks.size() && i < storeRows.size(); ++i) {
+            if (const auto row = rowById.find(storeRows[i]); !storeRows[i].empty() && row != rowById.end()) {
+                storedFor[&stickTracks[i]] = row->second;
+            }
+        }
     }
 
     for (const Track &stick : stickTracks) {

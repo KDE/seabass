@@ -16,6 +16,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -128,6 +129,7 @@ struct MetadataBackupTaskResult
     bool succeeded = false;
     QString errorMessage;
     infrastructure::local::MetadataBackupSummary summary;
+    QStringList leftAlone;  // summary.leftAlone, by name
     // The beat grids and waveforms kept beside the rows (#149), of every
     // stored track on the stick. Their phase runs after the rows are
     // committed: where it fails, the rows are kept all the same and
@@ -492,6 +494,9 @@ signals:
     // about deletions -- so a page waiting to leave once its changes are
     // safe can wait on exactly this and nothing else.
     void saveCompleted();
+    // A save ended without doing all that was ticked, and the page has to be
+    // read: whoever was leaving with it stays.
+    void saveLeftWork();
 
 private:
     // The re-read after a backup continues the backup's own bar (#58):
@@ -553,7 +558,7 @@ private:
     // Which of m_stickTracks they are, to count the picked playlist's.
     // Staged rows a Save left alone (outside the picked playlist), staged
     // again in the plan the refresh after it brings.
-    std::set<std::string> m_keptStaging;
+    std::map<std::string, domain::ReplacedValues> m_keptStaging;
     // The tracks with an analysis or cue origins to keep, by backupTrackKey().
     std::set<std::string> m_analysisKeys;
     void rememberAnalysisKeys();
@@ -619,7 +624,8 @@ private:
     // A Save that waited for a save of the stick reads the stick again
     // first (#371): what was scanned before that save would be stored
     // under a date after it. What was ticked goes over by track; the Save
-    // then runs on its own if every ticked track is still offered.
+    // then runs on its own if every ticked track is still offered, and none
+    // would replace another stick's value its row did not name.
     bool m_saveAfterRescan = false;
     std::set<std::string> m_rescanTicked;
     bool m_rescanAnalysesUnstaged = false;

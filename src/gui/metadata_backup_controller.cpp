@@ -74,13 +74,25 @@ infrastructure::local::AnalysisBackupOptions analysisBackupOptions()
     return options;
 }
 
+// How many of a list the summary names; the log has all.
+constexpr int ListedForPage = 20;
+
+// Rows whose tick is taken away, as part of a sentence.
+QString noLongerTickedText(int count)
+{
+    return count == 1 ? QStringLiteral("one of the tracks you picked would now replace something in the backup that may come "
+                                       "from another stick, and is no longer ticked")
+                      : QStringLiteral("%1 of the tracks you picked would now replace something in the backup that may come "
+                                       "from another stick, and are no longer ticked")
+                            .arg(count);
+}
+
 // The problems of a run's analysis phase, as the page's summary lists them:
 // the first few, the count beside them says the rest.
 QStringList analysisProblemsForPage(const std::vector<std::string> &problems)
 {
-    constexpr std::size_t Listed = 20;
     QStringList lines;
-    for (std::size_t i = 0; i < problems.size() && i < Listed; ++i) {
+    for (std::size_t i = 0; i < problems.size() && i < std::size_t(ListedForPage); ++i) {
         lines << QString::fromStdString(problems[i]);
     }
     return lines;
@@ -177,8 +189,18 @@ MetadataBackupScanResult runScanTask(QString libraryPath, QString strongId, std:
         // consults it only where nothing else separates two copies, but
         // where it does the answer turns on it, so it is read from the
         // files rather than assumed.
+        // Each track is compared with the row the Save would write it into.
+        MetadataSource source;
+        source.stickRoot = pathFromQString(libraryPath).parent_path();
+        source.wholeStick = stickTracks;
+        const std::vector<std::int64_t> rowIds = store.rowIdsFor(stickTracks, source);
+        std::vector<std::string> storeRows;
+        storeRows.reserve(rowIds.size());
+        for (const std::int64_t id : rowIds) {
+            storeRows.push_back(id == 0 ? std::string() : std::to_string(id));
+        }
         result.plan = domain::planMetadataBackup(stickTracks, storedTracks,
-                                                 catalogsLastModified(libraryPath.toStdString()), origins);
+                                                 catalogsLastModified(libraryPath.toStdString()), origins, storeRows);
         result.plan.cuesAtAGuess = std::move(cuesAtAGuess);
         // Kept for the save: store() asks how many tracks on the stick
         // share a key, which is not something the ticked ones can answer.
@@ -201,13 +223,6 @@ MetadataBackupScanResult runScanTask(QString libraryPath, QString strongId, std:
             analysisOptions.sizesOnly = !analysesOn;
             if (analysesOn) {
                 progress.start("Comparing beat grids and waveforms", 0);
-            }
-            MetadataSource source;
-            source.stickRoot = pathFromQString(libraryPath).parent_path();
-            std::vector<std::int64_t> rowIds;
-            if (analysesOn) {
-                source.wholeStick = stickTracks;
-                rowIds = store.rowIdsFor(stickTracks, source);
             }
             application::NullProgressReporter quiet;
             const auto count = infrastructure::local::backUpAnalyses(
@@ -268,7 +283,8 @@ MetadataBackupScanResult runScanTask(QString libraryPath, QString strongId, std:
 // stretch: the store writes nothing to the stick, so that read is the
 // catalogs the cache still has to read (none, as a rule) plus the store
 // itself. The result carries the bar for the re-read to continue.
-MetadataBackupTaskResult runStoreTask(std::vector<domain::Track> tracks, std::vector<domain::Track> wholeStick,
+MetadataBackupTaskResult runStoreTask(std::vector<domain::Track> tracks, std::vector<domain::ReplacedValues> replacesAsShown,
+                                       std::vector<domain::Track> wholeStick,
                                        std::vector<domain::Track> analysisScope, QString libraryPath, QString libraryId, QString stickLabel,
                                        QString strongId, infrastructure::local::AnalysisBackupOptions analysisOptions,
                                        bool analysesOfScope, std::shared_ptr<QtProgressReporter> reporter,
@@ -303,10 +319,14 @@ MetadataBackupTaskResult runStoreTask(std::vector<domain::Track> tracks, std::ve
         // stick offers.
         source.catalogModifiedAt = catalogsLastModified(libraryPath.toStdString());
         source.wholeStick = std::move(wholeStick);
+        source.replacesAsShown = std::move(replacesAsShown);
 
         MetadataStore store;
         if (!tracks.empty()) {
             result.summary = store.store(tracks, source, progress, cancel);
+            for (const std::size_t left : result.summary.leftAlone) {
+                result.leftAlone << metadataTrackName(tracks[left]);
+            }
         }
         // Beside the rows just stored: each library's beat grid and
         // waveforms (#149). After the rows, since they are keyed on them;
@@ -596,7 +616,7 @@ void MetadataBackupController::onStickWritesChanged()
     // is stopped, nothing of it lands on the list, and it runs again once
     // the save is over. What the page had picked to keep stays.
     if (written && m_scan.busy() && !m_scanWaitsForStick) {
-        const std::set<std::string> kept = m_keptStaging;
+        const auto kept = m_keptStaging;
         const bool refreshing = m_refreshingAfterSave;
         const bool saveAfter = m_saveAfterRescan;
         m_scan.cancel();
@@ -658,14 +678,17 @@ void MetadataBackupController::onStickWritesChanged()
 void MetadataBackupController::rescanThenSave()
 {
     const QString playlist = m_playlist;
-    const std::set<std::string> ticked = m_proposalModel.stagedKeys();
+    const auto ticked = m_proposalModel.stagedAsShown();
     const bool analysesUnstaged = m_analysesUnstagedByHand;
     startScan(m_sourceLibraryPath, m_sourceLibraryId, m_sourceStickLabel);
     // After startScan(), which clears them for a stick it switches to.
     m_playlist = playlist;
     m_keptStaging = ticked;
     m_saveAfterRescan = true;
-    m_rescanTicked = ticked;
+    m_rescanTicked.clear();
+    for (const auto &[key, shown] : ticked) {
+        m_rescanTicked.insert(key);
+    }
     m_rescanAnalysesUnstaged = analysesUnstaged;
     emit filterChanged();
     emit busyChanged();
@@ -1177,7 +1200,7 @@ void MetadataBackupController::onScanFinished(MetadataBackupScanResult &&result)
     m_playlistNames = result.playlistNames;
     m_playlistTrackCounts = result.playlistTrackCounts;
     m_proposalModel.setProposals(result.plan.proposals);
-    m_proposalModel.restage(std::exchange(m_keptStaging, {}));
+    const int noLongerTicked = m_proposalModel.restage(std::exchange(m_keptStaging, {}));
     m_proposalModel.setFilter(m_search, m_playlist);
     m_analysesToKeep = result.analysesToKeep;
     m_cueOriginsToKeep = result.cueOriginsToKeep;
@@ -1203,23 +1226,33 @@ void MetadataBackupController::onScanFinished(MetadataBackupScanResult &&result)
             m_analysesUnstagedByHand = true;
             emit selectionChanged();
         }
-        const std::set<std::string> now = m_proposalModel.stagedKeys();
+        const auto now = m_proposalModel.stagedAsShown();
         const auto gone = std::count_if(m_rescanTicked.begin(), m_rescanTicked.end(),
-                                        [&now](const std::string &key) { return !now.contains(key); });
+                                        [&now](const std::string &key) { return !now.contains(key); })
+            - noLongerTicked;
         m_rescanTicked.clear();
-        if (gone == 0) {
+        if (gone == 0 && noLongerTicked == 0) {
             // The same tracks, as the stick has them now.
             beginSave();
             return;
         }
-        setErrorMessage(gone == 1
-                            ? QStringLiteral("The stick changed while the Save waited for a save of it: one of the "
-                                             "tracks you picked is no longer offered for backup. Nothing was backed "
-                                             "up yet: check the list and press Save again.")
-                            : QStringLiteral("The stick changed while the Save waited for a save of it: %1 of the "
-                                             "tracks you picked are no longer offered for backup. Nothing was backed "
-                                             "up yet: check the list and press Save again.")
-                                  .arg(gone));
+        QStringList why;
+        if (gone > 0) {
+            why << (gone == 1 ? QStringLiteral("one of the tracks you picked is no longer offered for backup")
+                              : QStringLiteral("%1 of the tracks you picked are no longer offered for backup").arg(gone));
+        }
+        if (noLongerTicked > 0) {
+            why << noLongerTickedText(noLongerTicked);
+        }
+        setErrorMessage(QStringLiteral("The stick or the backup changed while the Save waited for a save of the stick: %1. "
+                                       "Nothing was backed up yet: check the list and press Save again.")
+                            .arg(why.join(QStringLiteral("; "))));
+        emit saveLeftWork();
+    } else if (noLongerTicked > 0) {
+        emit actionFeedback(QStringLiteral("The stick or the backup changed: %1. Check the list, and tick again what you "
+                                           "want backed up.")
+                                .arg(noLongerTickedText(noLongerTicked)),
+                            false);
     }
 }
 
@@ -1360,14 +1393,14 @@ void MetadataBackupController::beginSave()
     // Awake for the whole backup: see SleepInhibitor.
     auto keepAwake = SleepInhibitor::hold(QStringLiteral("Backing up metadata to this computer"));
     m_saveWatcher.setFuture(QtConcurrent::run(
-        [keepAwake, readMark = m_storeReadMark, tracks, wholeStick = m_stickTracks, analysisScope = stickTracksInScope(), libraryPath = m_sourceLibraryPath,
+        [keepAwake, readMark = m_storeReadMark, tracks, shown = m_proposalModel.stagedReplacements(), wholeStick = m_stickTracks, analysisScope = stickTracksInScope(), libraryPath = m_sourceLibraryPath,
          libraryId = m_sourceLibraryId, stickLabel = m_sourceStickLabel, strongId = m_sourceStrongId,
          analysisOptions = stickAnalysisOptions(), scopeAnalyses = analysisTracksToKeep() > 0, reporter = makeReporter(), cancel = m_cancel,
          gate = storeGate()]() {
             if (gate) {
                 gate();
             }
-            return runStoreTask(tracks, wholeStick, std::move(analysisScope), libraryPath, libraryId, stickLabel,
+            return runStoreTask(tracks, shown, wholeStick, std::move(analysisScope), libraryPath, libraryId, stickLabel,
                                 strongId, analysisOptions, scopeAnalyses, reporter, cancel);
         }));
 }
@@ -1410,6 +1443,8 @@ void MetadataBackupController::onSaveFinished()
         {"artworkBytesAdded", static_cast<qint64>(summary.artworkBytesAdded)},
         {"artworkProblemCount", static_cast<int>(summary.artworkProblems.size())},
         {"artworkProblems", analysisProblemsForPage(summary.artworkProblems)},
+        {"tracksLeftAloneCount", static_cast<int>(result.leftAlone.size())},
+        {"tracksLeftAlone", result.leftAlone.mid(0, ListedForPage)},
         {"cancelled", summary.cancelled},
         {"analysesRead", result.analyses.analysesRead},
         {"analysisTracksKept", result.analyses.tracksToKeep},
@@ -1440,6 +1475,9 @@ void MetadataBackupController::onSaveFinished()
     // the first few.
     for (const std::string &line : summary.artworkProblems) {
         qCWarning(lcMetadataBackup).noquote() << "cover art:" << QString::fromStdString(line);
+    }
+    for (const QString &name : result.leftAlone) {
+        qCWarning(lcMetadataBackup).noquote() << "left alone, the backup or the stick changed since the list was read:" << name;
     }
     for (const std::string &line : result.analyses.problems) {
         qCWarning(lcMetadataBackup).noquote() << "beat grids and waveforms:" << QString::fromStdString(line);
@@ -1475,7 +1513,7 @@ void MetadataBackupController::onSaveFinished()
     // the picked playlist, which is what the Save was of. A row staged
     // outside it was not saved and stays staged, through the refresh.
     m_proposalModel.unstageAll();
-    const std::set<std::string> keptStaging = m_proposalModel.stagedKeys();
+    const auto keptStaging = m_proposalModel.stagedAsShown();
     m_analysesStaged = false;
     m_analysesUnstagedByHand = false;
     // Deletions ride along in the same Save, after the write, so a run
@@ -1528,7 +1566,10 @@ void MetadataBackupController::onSaveFinished()
     // failed left its marks in place on purpose, and calling that
     // "completed" would carry the user off the page, away from both the
     // message and the staging that is still sitting there.
-    if (deletionsDone) {
+    // The same for a track left alone: the summary names it.
+    if (!result.leftAlone.isEmpty()) {
+        emit saveLeftWork();
+    } else if (deletionsDone) {
         emit saveCompleted();
     }
 }

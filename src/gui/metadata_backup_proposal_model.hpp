@@ -8,6 +8,7 @@
 #include <QQmlEngine>
 #include <QString>
 
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -110,10 +111,13 @@ public:
     // How many of the staged proposals in the picked playlist are named in
     // `keys` (backupTrackKey()).
     int stagedAmong(const std::set<std::string> &keys) const;
-    // The identity of every staged proposal, and staging them again by it
-    // in a new plan (the same track, whatever its place in the list).
-    std::set<std::string> stagedKeys() const;
-    void restage(const std::set<std::string> &keys);
+    // The identity of every staged proposal with what its row said it
+    // replaces, and staging them again by it in a new plan (the same track,
+    // whatever its place in the list). One that would now also replace what
+    // another stick may have brought is left unstaged: nobody ticked that.
+    // Returns how many were left.
+    std::map<std::string, domain::ReplacedValues> stagedAsShown() const;
+    int restage(const std::map<std::string, domain::ReplacedValues> &shown);
     // The staged proposals in the picked playlist, or all of them where
     // none is picked: a backup of a playlist is of that playlist's tracks,
     // so what is staged outside it is neither counted nor saved (it stays
@@ -124,6 +128,8 @@ public:
     // The stick tracks of every staged proposal in that scope, which is
     // exactly what MetadataStore::store() takes.
     std::vector<domain::Track> stagedTracks() const;
+    // What the row of each of them says it replaces, in the same order.
+    std::vector<domain::ReplacedValues> stagedReplacements() const;
     // One line per staged row, for the save button's tooltip.
     QStringList stagedDescriptions() const;
 

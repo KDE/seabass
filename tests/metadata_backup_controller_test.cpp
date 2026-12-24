@@ -35,6 +35,9 @@
 //    have brought (#460) and says how many; the others are staged without a word.
 // 13. Whose that is comes from the stick itself: a comment changed again on
 //    the stick it was backed up from is taken, on any other it is left.
+// 14. The store changed by another window since the list was read (#460): a
+//    Save that waited for a save of the stick unticks the track and stops, and
+//    any other Save leaves it; both say so.
 //
 // Prints how long the GUI path takes: the scan (catalogs, plan, and the
 // count of analyses to keep) and the Save (rows, analyses, read again).
@@ -56,6 +59,7 @@
 #include <iostream>
 #include <iterator>
 #include <map>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -262,7 +266,7 @@ bool setEngineComment(const fs::path &db, const std::string &comment)
 class CommentSaveChange : public gui::PendingChange
 {
 public:
-    explicit CommentSaveChange(fs::path db) : m_db(std::move(db)) {}
+    explicit CommentSaveChange(fs::path db, std::optional<fs::file_time_type> dated = {}) : m_db(std::move(db)), m_dated(dated) {}
     QString id() const override { return QStringLiteral("test:comment-save"); }
     QString description() const override { return QStringLiteral("comment save"); }
     QString unit() const override { return QStringLiteral("things"); }
@@ -270,6 +274,9 @@ public:
     gui::ChangeOutcome apply(gui::SaveContext &) override
     {
         const bool changed = setEngineComment(m_db, "Moved by the stick's save");
+        if (m_dated) {
+            fs::last_write_time(m_db, *m_dated);
+        }
         saveEntered = true;
         while (!saveGo) {
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
@@ -279,6 +286,7 @@ public:
 
 private:
     fs::path m_db;
+    std::optional<fs::file_time_type> m_dated;
 };
 
 struct Run
@@ -1444,6 +1452,84 @@ int main(int argc, char **argv)
         comments("Drei");
         check(controller.stagedAddCount() == 0, "13: another stick's, left");
         controller.clearAllStaging();
+
+        // 14. Another window's backup of another stick, a second after the
+        // date this stick has now.
+        standsIn("stick-460-c");
+        comments("Vier");
+        controller.toggleStagedForAdd(0);
+        run.save();
+        check(kept("Vier"), "14: this stick's own comment in the backup");
+        const auto otherWindow = [&](const char *comment) {
+            domain::Track row = controller.proposals()->proposals().at(0).stickTrack;
+            row.comment = comment;
+            local::MetadataSource other;
+            other.stickRoot = root;
+            other.strongId = other.libraryId = "stick-460-d";
+            other.stickLabel = "OTHER";
+            other.catalogModifiedAt = gui::catalogsLastModified(libraryPath.toStdString()) + 1;
+            local::MetadataStore().store({row}, other, application::NullProgressReporter::instance(),
+                                         application::CancellationToken::none());
+            check(kept(comment), std::string("14: the other window's: ") + comment);
+        };
+        bool completed = false;
+        bool leftWork = false;
+        const auto done = QObject::connect(&controller, &MetadataBackupController::saveCompleted, [&] { completed = true; });
+        const auto left = QObject::connect(&controller, &MetadataBackupController::saveLeftWork, [&] { leftWork = true; });
+
+        // 14a. While the Save waits.
+        comments("Fuenf");
+        check(controller.stagedAddCount() == 1, "14a: this stick's own, ticked by Select All");
+        auto *registry = gui::EditSessionRegistry::instance();
+        gui::LibraryEditSession *session =
+            registry->openSession(registry->libraryIdForPath(gui::pathToQString(root)), QStringLiteral("FIX149"), libraryPath,
+                                  gui::pathToQString(root / "Engine Library"));
+        check(session != nullptr, "14a: the stick has an edit session");
+        saveEntered = false;
+        saveGo = false;
+        at += std::chrono::minutes(1);
+        session->stage(std::make_unique<CommentSaveChange>(db, at));
+        otherWindow("Von D");
+        session->save();
+        check(waitFor([] { return saveEntered.load(); }, HangLimitSeconds, "the stick's save"), "14a: the stick is being saved");
+        controller.save();
+        check(controller.busy(), "14a: the Save waits");
+        saveGo = true;
+        waitFor([&] { return !session->writing(); }, HangLimitSeconds, "the stick's save to end");
+        waitFor([&] { return (leftWork || completed) && !controller.busy(); }, 900, "the read after the stick's save");
+        check(!completed && kept("Von D"), "14a: nothing is backed up");
+        check(controller.proposalCount() == 1 && controller.stagedAddCount() == 0, "14a: the track is offered and not ticked");
+        check(controller.errorMessage()
+                  == QStringLiteral("The stick or the backup changed while the Save waited for a save of the stick: one of the "
+                                    "tracks you picked would now replace something in the backup that may come from another "
+                                    "stick, and is no longer ticked. Nothing was backed up yet: check the list and press "
+                                    "Save again."),
+              "14a: and said: " + controller.errorMessage().toStdString());
+        registry->closeSession(session->libraryId());
+
+        // 14b. Ticked for that comment, and another one there as it writes.
+        comments("Sechs");
+        controller.toggleStagedForAdd(0);
+        otherWindow("Von D, neuer");
+        at += std::chrono::minutes(1);
+        std::error_code laterEc;
+        fs::last_write_time(db, at, laterEc);
+        check(!laterEc, "14b: the stick is newer still");
+        completed = leftWork = false;
+        controller.save();
+        waitFor([&] { return (leftWork || completed) && !controller.busy(); }, 900, "the Save and the read after it");
+        check(!completed && kept("Von D, neuer") && !kept("Sechs"), "14b: the track is left");
+        const QVariantMap ran = controller.lastRun();
+        check(ran.value(QStringLiteral("tracksLeftAloneCount")).toInt() == 1
+                  && ran.value(QStringLiteral("tracksLeftAlone")).toStringList().size() == 1
+                  && ran.value(QStringLiteral("tracksUpdated")).toInt() == 0,
+              "14b: and counted");
+        check(controller.proposalCount() == 1 && controller.stagedAddCount() == 0, "14b: the list has it, not ticked");
+        controller.toggleStagedForAdd(0);
+        run.save();
+        check(kept("Sechs"), "14b: ticked again, it is taken");
+        QObject::disconnect(done);
+        QObject::disconnect(left);
         gui::EditSessionRegistry::setStickIdentityProbeForTesting({});
     }
     std::cout << "metadata_backup_controller_test: GUI path on " << stored << " tracks: scan with " << toKeep

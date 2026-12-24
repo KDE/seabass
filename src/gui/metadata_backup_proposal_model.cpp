@@ -358,27 +358,36 @@ int BackupProposalListModel::stagedCountAll() const
     return static_cast<int>(std::count(m_staged.begin(), m_staged.end(), true));
 }
 
-std::set<std::string> BackupProposalListModel::stagedKeys() const
+std::map<std::string, domain::ReplacedValues> BackupProposalListModel::stagedAsShown() const
 {
-    std::set<std::string> keys;
+    std::map<std::string, domain::ReplacedValues> shown;
     for (std::size_t i = 0; i < m_proposals.size(); ++i) {
         if (m_staged[i]) {
-            keys.insert(backupTrackKey(m_proposals[i].stickTrack));
+            shown.emplace(backupTrackKey(m_proposals[i].stickTrack), m_proposals[i].replaced);
         }
     }
-    return keys;
+    return shown;
 }
 
-void BackupProposalListModel::restage(const std::set<std::string> &keys)
+int BackupProposalListModel::restage(const std::map<std::string, domain::ReplacedValues> &shown)
 {
+    int left = 0;
     for (std::size_t i = 0; i < m_proposals.size(); ++i) {
-        if (keys.count(backupTrackKey(m_proposals[i].stickTrack)) > 0) {
+        const auto ticked = shown.find(backupTrackKey(m_proposals[i].stickTrack));
+        if (ticked == shown.end()) {
+            continue;
+        }
+        const domain::ReplacedValues &now = m_proposals[i].replaced;
+        if (now.conflict && now.goesBeyond(ticked->second)) {
+            ++left;
+        } else {
             m_staged[i] = true;
         }
     }
     if (!m_visible.empty()) {
         emit dataChanged(index(0), index(static_cast<int>(m_visible.size()) - 1), {StagedRole});
     }
+    return left;
 }
 
 int BackupProposalListModel::stagedCount() const
@@ -407,6 +416,17 @@ std::vector<domain::Track> BackupProposalListModel::stagedTracks() const
     return tracks;
 }
 
+std::vector<domain::ReplacedValues> BackupProposalListModel::stagedReplacements() const
+{
+    std::vector<domain::ReplacedValues> shown;
+    for (std::size_t i = 0; i < m_proposals.size(); ++i) {
+        if (m_staged[i] && inPlaylist(m_proposals[i])) {
+            shown.push_back(m_proposals[i].replaced);
+        }
+    }
+    return shown;
+}
+
 QStringList BackupProposalListModel::stagedDescriptions() const
 {
     QStringList lines;
@@ -414,12 +434,7 @@ QStringList BackupProposalListModel::stagedDescriptions() const
         if (!m_staged[i] || !inPlaylist(m_proposals[i])) {
             continue;
         }
-        const auto &track = m_proposals[i].stickTrack;
-        QString name = QString::fromStdString(track.title.empty() ? track.filename : track.title);
-        if (!track.artist.empty()) {
-            name = QString::fromStdString(track.artist) + QStringLiteral(" - ") + name;
-        }
-        lines << QStringLiteral("Back up %1 (%2)").arg(name, changeSummaryOf(m_proposals[i]));
+        lines << QStringLiteral("Back up %1 (%2)").arg(metadataTrackName(m_proposals[i].stickTrack), changeSummaryOf(m_proposals[i]));
     }
     return lines;
 }

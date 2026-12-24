@@ -185,6 +185,13 @@ ReplacedValues replacedByBackup(const Track &stick, const CueSplit &split, const
 // `origins` says which stick each stored value came from. Without them every
 // value replaced counts as another stick's (ReplacedValues::conflict).
 //
+// `storeRows` is the row store() would write each stick track into
+// (MetadataStore::rowIdsFor(), as Track::sourceId; empty: a new one), and
+// goes before what matchTracks() pairs. Without it the two differ for a copy
+// whose length cannot be read: the store knows it by its file, here it
+// was new on every run, and the Save, which checks what its row said, left
+// it alone every time (#460).
+//
 // Deliberately does not decide what to store. It says what would change
 // and lets the caller choose which of those to hand to
 // MetadataStore::store(), which stays the authority: it applies the same
@@ -194,13 +201,12 @@ ReplacedValues replacedByBackup(const Track &stick, const CueSplit &split, const
 // is the matching, not the merging. The merge decision is shared code
 // (domain/metadata_merge.hpp), so plan and write cannot disagree about
 // whose copy wins. The row each side pairs a stick track with is found
-// two different ways: here by matchTracks(), in the store by its own
-// two-key SQL lookup. They agree on everything a real library has thrown
-// at them so far, and where they ever differ the store is right and the
-// cost is a row shown as "differs" that the run then reports as already
-// current. The restore direction has the same seam, for the same reason.
+// two different ways: by matchTracks() where `storeRows` names none, in the
+// store by its own two-key SQL lookup. The restore direction has the same
+// seam.
 MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
                                        const std::vector<Track> &storedTracks,
-                                       std::int64_t stickModifiedAt, const KnownOrigins &origins = {});
+                                       std::int64_t stickModifiedAt, const KnownOrigins &origins = {},
+                                       const std::vector<std::string> &storeRows = {});
 
 }  // namespace seabass::domain

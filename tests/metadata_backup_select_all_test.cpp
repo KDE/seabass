@@ -81,18 +81,46 @@ int main(int argc, char **argv)
     assert(model.stagedCount() == 0 && model.stagedCountAll() == 1 && model.isStaged(2)
            && "only the playlist's rows are cleared");
     {
-        auto copy = model.stagedKeys();
+        auto copy = model.stagedAsShown();
         model.unstageEverything();
         assert(model.stagedCountAll() == 0 && "Clear takes the hidden rows too");
         model.restage(copy);
     }
-    const auto keys = model.stagedKeys();
+    const auto keys = model.stagedAsShown();
     assert(keys.size() == 1);
     model.setProposals({proposal("Closer", {"Peak"}), proposal("Aria", {"Warmup"})});
     assert(model.stagedCountAll() == 0);
     model.restage(keys);
     assert(model.stagedCountAll() == 1 && model.isStaged(0) && !model.isStaged(1) && "found again by identity");
     std::cout << "case (Unstage all is of the playlist; outside rows found again) OK\n";
+
+    // #460: staged again only for what its row said when it was ticked. A
+    // conflict that came since is left, one it was ticked with is not.
+    {
+        const auto rated = [](int rating, bool conflict) {
+            auto p = proposal("Aria", {"Warmup"});
+            p.isNew = false;
+            p.ratingOffered = true;
+            p.replaced.rating = rating;
+            p.replaced.conflict = conflict;
+            p.replaced.each = {"rating " + std::to_string(rating)};
+            return p;
+        };
+        const auto again = [&](const MetadataBackupProposal &ticked, const MetadataBackupProposal &now) {
+            model.setProposals({ticked});
+            model.setStaged(0, true);
+            const auto shown = model.stagedAsShown();
+            model.setProposals({now});
+            const int left = model.restage(shown);
+            assert(model.isStaged(0) == (left == 0));
+            return left;
+        };
+        assert(again(rated(4, false), rated(4, true)) == 1 && "another stick's since");
+        assert(again(rated(4, true), rated(2, true)) == 1 && "another value of another stick");
+        assert(again(rated(4, true), rated(4, true)) == 0 && "ticked as it is");
+        assert(again(rated(4, false), rated(2, false)) == 0 && "this stick's own: an ordinary update");
+        std::cout << "case (a tick is for what the row said) OK\n";
+    }
 
     // #460: a track that would replace what another stick may have brought is
     // left, in the picked playlist and counted; ticked by hand it stays

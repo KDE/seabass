@@ -200,7 +200,15 @@ A value that came from this same stick is only brought up to date, and Select
 All takes the track. A value from another stick, or whose stick is not known,
 is a conflict: the row is in the warning colour, and Select All leaves it to
 be ticked by hand. A play count is named and never a conflict, as no one sets
-it.
+it; playlists neither, as the next backup of the other stick brings them back.
+
+A tick is for what the row said when it was set. Where the list is read again
+under it (a Save that waited for a save of the stick), a track that is a
+conflict now, for something its row did not name, loses its tick, and the
+Save says so and does not run. And as `store()` writes, inside its
+transaction, it asks once more what goes: a track that would replace anything
+its row did not name, by another window's backup in between, is left as it is
+and named in the summary.
 
 Which stick each value was taken from is in `field_sources`, beside
 `field_dates` and holding by the same `authored_at`. A row's `library_id` does

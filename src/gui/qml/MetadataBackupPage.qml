@@ -376,6 +376,22 @@ Page {
             ? run.cuesAtStartLeftOut + (run.cuesAtStartLeftOut === 1 ? " cue" : " cues")
               + " in the first second left out, as Preferences asks (Treat cues in the first second as accidental)."
             : "";
+        // Tracks that would have replaced more than their row said (#460).
+        const leftCount = run.tracksLeftAloneCount || 0;
+        const left = run.tracksLeftAlone || [];
+        if (leftCount > 0) {
+            const one = leftCount === 1;
+            notes.push(leftCount + (one ? " track was" : " tracks were") + " left as " + (one ? "it is" : "they are")
+                       + ": the backup or the stick changed after the list was read, and " + (one ? "it" : "they")
+                       + " would have replaced more in the backup than the list said. The list is read again: check "
+                       + (one ? "its row and tick it again" : "their rows and tick them again")
+                       + " to back " + (one ? "it" : "them") + " up"
+                       + (leftCount > left.length ? ". The first " + left.length + " are named here, every one in the log" : "")
+                       + ":");
+            for (let i = 0; i < left.length; ++i) {
+                notes.push(left[i]);
+            }
+        }
         // Covers that did not read whole (#296): the first twenty named,
         // every one in the log.
         const coverCount = run.artworkProblemCount || 0;
@@ -502,6 +518,9 @@ Page {
         }
         // The save is done and everything staged is safe. Only now is it
         // right to leave, if leaving is what started it.
+        function onSaveLeftWork() {
+            root.abandonPendingLeave();
+        }
         function onSaveCompleted() {
             if (root.leaveAfterSave) {
                 root.runPendingLeave();

@@ -1204,6 +1204,21 @@ TestCase {
         run.analysisEngine1xNotKept = true;
         verify(engine1x.test(page.runSummary(run).notes), page.runSummary(run).notes);
 
+        // Tracks left because the backup changed since the list was read (#460).
+        run.tracksLeftAloneCount = 1;
+        run.tracksLeftAlone = ["Kalte Nacht - Overture"];
+        compare(page.runSummary(run).notes.split("\n").slice(0, 2).join("|"),
+                "1 track was left as it is: the backup or the stick changed after the list was read, and it would have "
+                + "replaced more in the backup than the list said. The list is read again: check its row and tick it again to "
+                + "back it up:|Kalte Nacht - Overture");
+        run.tracksLeftAloneCount = 21;
+        compare(page.runSummary(run).notes.split("\n")[0],
+                "21 tracks were left as they are: the backup or the stick changed after the list was read, and they would "
+                + "have replaced more in the backup than the list said. The list is read again: check their rows and tick them "
+                + "again to back them up. The first 1 are named here, every one in the log:");
+        run.tracksLeftAloneCount = 0;
+        run.tracksLeftAlone = [];
+
         // Alone, the failure is the dialog's error.
         const alone = page.runSummary({tracksSeen: 0, analysisTracksKept: 0, analysesAdded: 0, analysesUnchanged: 0,
                                        analysisProblemCount: 0, analysisProblems: [],

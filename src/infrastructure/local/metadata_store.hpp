@@ -54,6 +54,10 @@ struct MetadataSource
     // recording's row when stored alone and got a row of its own when
     // stored beside the other copy, so the backup list never settled.
     std::vector<domain::Track> wholeStick;
+    // What each track handed to store() was shown to replace (#460), by its
+    // place in the list; empty where nothing was shown. The store may have
+    // changed since: a track that would replace more is left alone.
+    std::vector<domain::ReplacedValues> replacesAsShown;
 };
 
 struct MetadataBackupSummary
@@ -78,6 +82,9 @@ struct MetadataBackupSummary
     // 0 for one not stored (no identity, or a run cancelled before it).
     // What a run keeps beside the row (the analyses, #149) is keyed on it.
     std::vector<std::int64_t> rowIds;
+    // The places in that list of the tracks left as they are, because they
+    // would have replaced more than MetadataSource::replacesAsShown.
+    std::vector<std::size_t> leftAlone;
     int artworkFilesAdded = 0;
     std::uint64_t artworkBytesAdded = 0;
     // Covers that are there but did not read whole (#296), each saying
