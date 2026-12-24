@@ -6069,9 +6069,12 @@ public:
         }
         std::vector<domain::Track> stickTracks = application::collapseCatalogRows(rows);
         // The store's side: every track as it was, cues and all, with at
-        // least one cue so every track has something to offer back, and
-        // the stick's side with its cues gone -- the stick a re-export
-        // left behind, which is the case this page exists for.
+        // least one cue so a track the stick holds without cues has
+        // something to offer back, which is the case this page exists for.
+        // The stick's side stays as the copy really is: a save reads each
+        // track again and leaves alone one whose cues are not what the
+        // page read (#424), so a stick side that says "no cues" over a
+        // copy that has them would be a track changed on the stick.
         std::vector<domain::Track> stored;
         stored.reserve(stickTracks.size());
         for (std::size_t i = 0; i < stickTracks.size(); ++i) {
@@ -6092,10 +6095,6 @@ public:
                 copy.cues.push_back(cue);
             }
             stored.push_back(std::move(copy));
-            stickTracks[i].cues.clear();
-            for (auto &row : stickTracks[i].catalogRows) {
-                row.cues.clear();
-            }
         }
         m_prepared = gui::MetadataRestoreTaskResult();
         m_prepared.proposals = domain::planMetadataRestore(stickTracks, stored, 1'700'000'000);

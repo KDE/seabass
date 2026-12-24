@@ -112,6 +112,9 @@ struct EngineTrackRow
     std::int64_t id = 0;
     std::string path;
     std::string comment;
+    // Its stars by LibdjinteropEngineCueWriter::storedAnnotation()'s rule
+    // (Track.rating / 20 when above 0): nullopt for none.
+    std::optional<int> rating;
 };
 std::vector<EngineTrackRow> engineTrackRows(const std::string &databaseRoot);
 

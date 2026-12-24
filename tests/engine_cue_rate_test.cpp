@@ -1022,13 +1022,37 @@ void otherLibrariesStayWhole(const fs::path &fixture)
         if (known) {
             testing::giveRowsASampleRate(stick.engine);
         }
+        // The copy that goes holds a pad on Engine's row that the kept row
+        // lacks, so the clean-up has a cue to carry onto Engine's kept row.
+        // Set after the rate: a row with a trackData of its own keeps it.
+        {
+            auto db = djinterop::engine::load_database(stick.engineUtf8());
+            auto row = db.track_by_id(std::stoll(engine[1].sourceId));
+            auto snapshot = row->snapshot();
+            snapshot.hot_cues[4] =
+                djinterop::hot_cue{"P5", 9876.0 * 44.1, djinterop::engine::standard_pad_colors::pad_5};
+            row->update(snapshot);
+        }
+        // Engine's rows as the scan reads them now.
+        for (const Track &track : LibdjinteropEngineReader(stick.engineUtf8()).readTracks()) {
+            for (Track &row : engine) {
+                if (row.sourceId == track.sourceId) {
+                    row = track;
+                }
+            }
+        }
+        // Each row as the scan would fold it: its cues, rating and comment
+        // as its catalog holds them, so the look at the stick before Save
+        // finds nothing changed since (#424).
         using domain::CatalogRowRef;
-        pair[0].catalogRows = {CatalogRowRef{"rekordbox", pair[0].sourceId, pair[0].cues},
-                               CatalogRowRef{"engine", engine[0].sourceId, {}}};
-        std::vector<CuePoint> more = pair[1].cues;
-        more.push_back(memory(13579.0));
-        pair[1].catalogRows = {CatalogRowRef{"rekordbox", pair[1].sourceId, more},
-                               CatalogRowRef{"engine", engine[1].sourceId, {hot(5, 9876.0)}}};
+        const auto rowRef = [](const std::string &format, const Track &track) {
+            CatalogRowRef ref{format, track.sourceId, track.cues};
+            ref.cueRateUnverified = track.cueRateUnverified;
+            ref.annotation = domain::TrackAnnotation{track.rating, track.comment};
+            return ref;
+        };
+        pair[0].catalogRows = {rowRef("rekordbox", pair[0]), rowRef("engine", engine[0])};
+        pair[1].catalogRows = {rowRef("rekordbox", pair[1]), rowRef("engine", engine[1])};
         domain::DuplicateCleanupPlan plan;
         plan.group.tracks = pair;
         plan.survivor = pair[0];
@@ -1050,7 +1074,8 @@ void otherLibrariesStayWhole(const fs::path &fixture)
         const auto differ = testing::differences(database, testing::dumpDatabase(stick.db));
         testing::printDifferences(differ);
         check(differ.empty(), what + ": and Engine");
-        check(notesSay(result, leftAlone(engine[0].title)), what + ": the track is named, " + notesOf(result));
+        // The copy that goes is named: its pad has no rate to be placed by.
+        check(notesSay(result, leftAlone(pair[1].title)), what + ": the track is named, " + notesOf(result));
     }
 }
 

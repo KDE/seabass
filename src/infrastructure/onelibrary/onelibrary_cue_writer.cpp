@@ -1582,9 +1582,14 @@ std::vector<OneLibraryContentRow> oneLibraryContentRows(const std::string &pione
     std::vector<OneLibraryContentRow> rows;
     SqlCipherStatement scan(opened, std::string("SELECT content_id, path, ")
                                         + (hasComment ? "djComment" : "NULL")
-                                        + " FROM content WHERE path IS NOT NULL ORDER BY content_id");
+                                        + ", rating FROM content WHERE path IS NOT NULL ORDER BY content_id");
     while (scan.step()) {
-        rows.push_back({scan.columnInt64(0), scan.columnText(1), scan.columnText(2)});
+        OneLibraryContentRow row{scan.columnInt64(0), scan.columnText(1), scan.columnText(2), std::nullopt};
+        // annotations()' rule: 0, NULL or past 5 is no stars.
+        if (!scan.columnIsNull(3) && scan.columnInt64(3) > 0 && scan.columnInt64(3) <= 5) {
+            row.rating = static_cast<int>(scan.columnInt64(3));
+        }
+        rows.push_back(std::move(row));
     }
     return rows;
 }

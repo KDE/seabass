@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <exception>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -34,17 +35,36 @@ namespace
 // The tolerance Sync Cue Points checks a target with (sync_plan_change.cpp).
 constexpr double AsStagedWithinMs = 1.0;
 
+// One Engine reader per library for every check of the save: opening m.db
+// for each track cost the save as much as the reading. Closed again by
+// closeStagedTrackReaders() before the first change writes: one held
+// across the save would keep m.db open while a batch written through its
+// scratch copy is renamed over it, which Windows refuses.
+const std::string EngineReadersKey = "staged-check:engine-readers";
+
+struct EngineReaders
+{
+    std::map<std::string, std::unique_ptr<infrastructure::engine::LibdjinteropEngineCueWriter>> byPath;
+};
+
+infrastructure::engine::LibdjinteropEngineCueWriter &engineReader(SaveContext &ctx, const std::string &catalogPath)
+{
+    auto &readers =
+        ctx.sharedForWholeSave<EngineReaders>(EngineReadersKey, [] { return std::make_unique<EngineReaders>(); });
+    auto &reader = readers.byPath[application::normalizedPathKey(catalogPath)];
+    if (!reader) {
+        reader = std::make_unique<infrastructure::engine::LibdjinteropEngineCueWriter>(catalogPath);
+    }
+    return *reader;
+}
+
 std::optional<std::vector<domain::CuePoint>> cuesNow(SaveContext &ctx, const std::string &catalogPath,
                                                      const domain::Track &row)
 {
     if (row.format == "engine") {
-        // On Engine's own timeline, as stored, from a connection opened
-        // for this one read and closed again: no writer of the save is
-        // open yet, and one held across the save would keep m.db open
-        // while a batch written through its scratch copy is renamed over
-        // it, which Windows refuses.
-        infrastructure::engine::LibdjinteropEngineCueWriter reader(catalogPath);
-        return reader.storedCues(row.sourceId);
+        // On Engine's own timeline, as stored; no writer of the save is
+        // open yet.
+        return engineReader(ctx, catalogPath).storedCues(row.sourceId);
     }
     // Read as the page that staged the change read them: the catalog's own
     // reader, from the analysis files as they are now. The save's other
@@ -55,27 +75,45 @@ std::optional<std::vector<domain::CuePoint>> cuesNow(SaveContext &ctx, const std
     return cuesForRecord(ctx, catalogPath, row);
 }
 
-// The analysis file `row` (rekordbox or OneLibrary) names is not on the
-// stick now: no .EXT, or one of 0 bytes as a pulled stick leaves. Not where
-// it is there but damaged, and not where the row names none.
-bool analysisFileGone(const std::string &catalogPath, const domain::Track &row)
+// The analysis file `row` (rekordbox or OneLibrary) names, as the stick
+// holds it now. The catalog's reader gives no cues for a file that is gone
+// and none for one that does not read, alike; this tells the two apart.
+enum class AnalysisFileNow {
+    // Read whole, or the row names no file.
+    Fine,
+    // No .EXT, or one of 0 bytes as a pulled stick leaves.
+    Gone,
+    // There, but its cues do not read, or not all of them.
+    Damaged,
+};
+
+AnalysisFileNow analysisFileNow(const std::string &catalogPath, const domain::Track &row)
 {
     namespace rb = infrastructure::rekordbox;
+    std::string analyzePath;
     try {
-        std::string analyzePath = row.analysisFile;
+        analyzePath = row.analysisFile;
         if (analyzePath.empty() && row.format == "rekordbox") {
             analyzePath = rb::findAnlzPathForTrackId(catalogPath, static_cast<std::uint32_t>(std::stoul(row.sourceId)))
                               .value_or(std::string());
         }
-        if (analyzePath.empty()) {
-            return false;
-        }
+    } catch (const std::exception &) {
+        return AnalysisFileNow::Fine;
+    }
+    if (analyzePath.empty()) {
+        return AnalysisFileNow::Fine;
+    }
+    try {
         bool damaged = false;
         const auto cues =
             rb::readAnalysisFileCues(*rb::anlzSourceForPioneerRoot(catalogPath), analyzePath, nullptr, &damaged);
-        return !cues && !damaged;
+        if (damaged) {
+            return AnalysisFileNow::Damaged;
+        }
+        return cues ? AnalysisFileNow::Fine : AnalysisFileNow::Gone;
     } catch (const std::exception &) {
-        return false;
+        // AnalysisFileUnreadable, or a read that failed on the stick.
+        return AnalysisFileNow::Damaged;
     }
 }
 
@@ -101,31 +139,32 @@ std::vector<domain::CuePoint> asStaged(const domain::Track &row)
 // track of one row has its own in Track::cues already.
 domain::Track ownRow(const domain::Track &track)
 {
-    domain::Track row = track;
     if (track.catalogRows.size() > 1) {
         for (const domain::CatalogRowRef &ref : track.catalogRows) {
             if (ref.format == track.format && ref.sourceId == track.sourceId) {
-                row.cues = ref.cues;
-                row.cueTimelineShiftMs = ref.cueTimelineShiftMs;
-                if (!ref.analysisFile.empty()) {
-                    row.analysisFile = ref.analysisFile;
+                domain::Track row = rowOf(track, ref);
+                if (ref.analysisFile.empty()) {
+                    row.analysisFile = track.analysisFile;
                 }
+                return row;
             }
         }
     }
-    return row;
+    return track;
 }
 
-// What `track` held in `format` when it was staged: its CatalogRowRef
-// there, or the track's own values for a track of one row.
-std::optional<domain::TrackAnnotation> stagedAnnotation(const domain::Track &track, const std::string &format)
+// What `track` held in its row `sourceId` of `format` when it was staged:
+// that CatalogRowRef, or the track's own values for a track of one row. By
+// row, not by format alone: a file listed twice in one catalog has two.
+std::optional<domain::TrackAnnotation> stagedAnnotation(const domain::Track &track, const std::string &format,
+                                                        const std::string &sourceId)
 {
     for (const domain::CatalogRowRef &ref : track.catalogRows) {
-        if (ref.format == format) {
+        if (ref.format == format && ref.sourceId == sourceId) {
             return ref.annotation;
         }
     }
-    if (track.format == format) {
+    if (track.format == format && track.sourceId == sourceId) {
         return domain::TrackAnnotation{track.rating, track.comment};
     }
     return std::nullopt;
@@ -141,9 +180,24 @@ std::string sourceIdIn(const domain::Track &track, const std::string &format)
     return track.format == format ? track.sourceId : std::string();
 }
 
-bool sameAs(const domain::TrackAnnotation &staged, const domain::TrackAnnotation &now, AnnotationFields fields)
+// Which of `fields` differ between the two.
+AnnotationFields differing(const domain::TrackAnnotation &staged, const domain::TrackAnnotation &now,
+                           AnnotationFields fields)
 {
-    return (!fields.rating || staged.rating == now.rating) && (!fields.comment || staged.comment == now.comment);
+    return {.rating = fields.rating && staged.rating != now.rating,
+            .comment = fields.comment && staged.comment != now.comment};
+}
+
+SinceStaged sinceFrom(AnnotationFields changed, AnnotationFields *changedOut)
+{
+    if (!changed.rating && !changed.comment) {
+        return SinceStaged::Same;
+    }
+    if (changedOut) {
+        changedOut->rating = changedOut->rating || changed.rating;
+        changedOut->comment = changedOut->comment || changed.comment;
+    }
+    return SinceStaged::Changed;
 }
 
 // OneLibrary's ratings and comments, read once for the whole save through
@@ -171,83 +225,64 @@ const infrastructure::rekordbox::PdbRowWriter &pdbAsFound(SaveContext &ctx, cons
         [&] { return std::make_unique<infrastructure::rekordbox::PdbRowWriter>(pdbPath); });
 }
 
-SinceStaged oneLibrarySinceStaged(SaveContext &ctx, const std::string &pioneerRoot, const domain::Track &track,
-                                  AnnotationFields fields)
+// One row's rating and comment (only `fields`) in its own catalog now,
+// against `staged`. Engine's row; export.pdb's rating byte for rekordbox
+// (it takes no comment); OneLibrary's row. `catalogPath` is Engine's
+// library, or the PIONEER folder for the other two.
+SinceStaged rowAnnotationSinceStaged(SaveContext &ctx, const std::string &catalogPath, const std::string &format,
+                                     const std::string &sourceId, const std::optional<domain::TrackAnnotation> &staged,
+                                     AnnotationFields fields, AnnotationFields *changed)
 {
-    const std::optional<domain::TrackAnnotation> staged = stagedAnnotation(track, "onelibrary");
+    if (!staged) {
+        return SinceStaged::Unreadable;
+    }
+    if (format == "engine") {
+        const std::optional<domain::TrackAnnotation> now = engineReader(ctx, catalogPath).storedAnnotation(sourceId);
+        if (!now) {
+            return SinceStaged::Unreadable;
+        }
+        return sinceFrom(differing(*staged, *now, fields), changed);
+    }
+    if (format == "rekordbox") {
+        if (!fields.rating) {
+            return SinceStaged::Same;
+        }
+        const std::optional<int> byte =
+            pdbAsFound(ctx, catalogPath).trackRating(static_cast<uint32_t>(std::stoul(sourceId)));
+        if (!byte) {
+            return SinceStaged::Unreadable;
+        }
+        // The reader's rule: 0 is no stars.
+        const std::optional<int> now = *byte > 0 ? std::optional<int>(*byte) : std::nullopt;
+        return sinceFrom({.rating = staged->rating != now}, changed);
+    }
+    if (format == "onelibrary") {
+        const OneLibraryAnnotations &now = oneLibraryAnnotations(ctx, catalogPath);
+        const auto it = now.find(std::stoll(sourceId));
+        if (it == now.end()) {
+            return SinceStaged::Unreadable;
+        }
+        return sinceFrom(differing(*staged, it->second, fields), changed);
+    }
+    return SinceStaged::Same;
+}
+
+SinceStaged oneLibrarySinceStaged(SaveContext &ctx, const std::string &pioneerRoot, const domain::Track &track,
+                                  AnnotationFields fields, AnnotationFields *changed)
+{
     const std::string id = sourceIdIn(track, "onelibrary");
+    const std::optional<domain::TrackAnnotation> staged = stagedAnnotation(track, "onelibrary", id);
     if (!staged || id.empty()) {
         // Not listed there when it was staged: the change writes it only
         // where it is listed, and there is nothing it was chosen against.
         return SinceStaged::Same;
     }
-    const OneLibraryAnnotations &now = oneLibraryAnnotations(ctx, pioneerRoot);
-    const auto it = now.find(std::stoll(id));
-    if (it == now.end()) {
-        return SinceStaged::Unreadable;
-    }
-    return sameAs(*staged, it->second, fields) ? SinceStaged::Same : SinceStaged::Changed;
+    return rowAnnotationSinceStaged(ctx, pioneerRoot, "onelibrary", id, staged, fields, changed);
 }
 
-}  // namespace
-
-SinceStaged annotationSinceStaged(SaveContext &ctx, const std::string &catalogPath, const domain::Track &track,
-                                  AnnotationFields fields)
+// One row's cues, as cuesSinceStaged() says it.
+SinceStaged rowCuesSinceStaged(SaveContext &ctx, const std::string &catalogPath, const domain::Track &row)
 {
-    if (!fields.rating && !fields.comment) {
-        return SinceStaged::Same;
-    }
-    try {
-        if (track.format == "engine") {
-            const std::optional<domain::TrackAnnotation> staged = stagedAnnotation(track, "engine");
-            // A connection of its own, closed again, for the reason
-            // cuesNow() gives.
-            infrastructure::engine::LibdjinteropEngineCueWriter reader(catalogPath);
-            const std::optional<domain::TrackAnnotation> now = reader.storedAnnotation(track.sourceId);
-            if (!staged || !now) {
-                return SinceStaged::Unreadable;
-            }
-            return sameAs(*staged, *now, fields) ? SinceStaged::Same : SinceStaged::Changed;
-        }
-        if (track.format == "rekordbox") {
-            if (fields.rating) {
-                const std::optional<domain::TrackAnnotation> staged = stagedAnnotation(track, "rekordbox");
-                const std::optional<int> byte =
-                    pdbAsFound(ctx, catalogPath).trackRating(static_cast<uint32_t>(std::stoul(track.sourceId)));
-                if (!staged || !byte) {
-                    return SinceStaged::Unreadable;
-                }
-                // The reader's rule: 0 is no stars.
-                const std::optional<int> now = *byte > 0 ? std::optional<int>(*byte) : std::nullopt;
-                if (staged->rating != now) {
-                    return SinceStaged::Changed;
-                }
-            }
-            if (infrastructure::onelibrary::OneLibraryCueWriter::existsFor(catalogPath)) {
-                return oneLibrarySinceStaged(ctx, catalogPath, track, fields);
-            }
-            return SinceStaged::Same;
-        }
-        if (track.format == "onelibrary") {
-            return oneLibrarySinceStaged(ctx, catalogPath, track, fields);
-        }
-    } catch (const std::exception &) {
-        return SinceStaged::Unreadable;
-    }
-    return SinceStaged::Same;
-}
-
-QString annotationFieldsText(AnnotationFields fields)
-{
-    if (fields.rating && fields.comment) {
-        return QStringLiteral("rating and comment");
-    }
-    return fields.rating ? QStringLiteral("rating") : QStringLiteral("comment");
-}
-
-SinceStaged cuesSinceStaged(SaveContext &ctx, const std::string &catalogPath, const domain::Track &track)
-{
-    const domain::Track row = ownRow(track);
     std::optional<std::vector<domain::CuePoint>> now;
     try {
         now = cuesNow(ctx, catalogPath, row);
@@ -262,27 +297,161 @@ SinceStaged cuesSinceStaged(SaveContext &ctx, const std::string &catalogPath, co
     if (!now) {
         return SinceStaged::Unreadable;
     }
-    if (domain::sameCuesAsRead(asStaged(row), *now, AsStagedWithinMs, !row.cueRateUnverified)) {
+    const bool same = domain::sameCuesAsRead(asStaged(row), *now, AsStagedWithinMs, !row.cueRateUnverified);
+    if (row.format == "engine" || (same && !now->empty())) {
+        return same ? SinceStaged::Same : SinceStaged::Changed;
+    }
+    // The catalog's reader gives no cues, or some, for an analysis file
+    // that does not read, as for one that is gone: an unreadable file is
+    // not a track with no cues, and one that did read at staging and does
+    // not now cannot be said to be the same.
+    const AnalysisFileNow file = analysisFileNow(catalogPath, row);
+    if (file == AnalysisFileNow::Damaged && !row.cuesDamaged) {
+        return SinceStaged::Unreadable;
+    }
+    if (same) {
         return SinceStaged::Same;
     }
-    if (row.format != "engine" && now->empty() && analysisFileGone(catalogPath, row)) {
+    if (file == AnalysisFileNow::Gone && now->empty()) {
         return SinceStaged::FileGone;
     }
     return SinceStaged::Changed;
 }
 
-QString changedSinceStagedNote(const std::string &title, const QString &what)
+}  // namespace
+
+domain::Track rowOf(const domain::Track &track, const domain::CatalogRowRef &ref)
 {
+    domain::Track row = track;
+    row.format = ref.format;
+    row.sourceId = ref.sourceId;
+    row.cues = ref.cues;
+    row.cueTimelineShiftMs = ref.cueTimelineShiftMs;
+    row.analysisFile = ref.analysisFile;
+    row.cuesDamaged = ref.cuesDamaged;
+    row.rating = ref.annotation.rating;
+    row.comment = ref.annotation.comment;
+    row.catalogRows = {ref};
+    return row;
+}
+
+SinceStaged annotationSinceStaged(SaveContext &ctx, const std::string &catalogPath, const domain::Track &track,
+                                  AnnotationFields fields, AnnotationFields *changed)
+{
+    if (!fields.rating && !fields.comment) {
+        return SinceStaged::Same;
+    }
+    try {
+        const std::optional<domain::TrackAnnotation> staged =
+            stagedAnnotation(track, track.format, track.sourceId);
+        if (track.format == "engine" || track.format == "onelibrary") {
+            return rowAnnotationSinceStaged(ctx, catalogPath, track.format, track.sourceId, staged, fields, changed);
+        }
+        if (track.format == "rekordbox") {
+            const SinceStaged pdb =
+                rowAnnotationSinceStaged(ctx, catalogPath, "rekordbox", track.sourceId, staged, fields, changed);
+            if (pdb != SinceStaged::Same) {
+                return pdb;
+            }
+            if (infrastructure::onelibrary::OneLibraryCueWriter::existsFor(catalogPath)) {
+                return oneLibrarySinceStaged(ctx, catalogPath, track, fields, changed);
+            }
+            return SinceStaged::Same;
+        }
+    } catch (const std::exception &) {
+        return SinceStaged::Unreadable;
+    }
+    return SinceStaged::Same;
+}
+
+std::vector<RowSinceStaged> everyRowSinceStaged(SaveContext &ctx, const domain::Track &track,
+                                                const std::function<std::string(const std::string &)> &catalogPathOf,
+                                                AnnotationFields fields)
+{
+    std::vector<RowSinceStaged> changed;
+    std::vector<domain::Track> rows;
+    if (track.catalogRows.empty()) {
+        rows.push_back(track);
+    }
+    for (const domain::CatalogRowRef &ref : track.catalogRows) {
+        rows.push_back(track.catalogRows.size() == 1 ? ownRow(track) : rowOf(track, ref));
+        if (track.catalogRows.size() == 1) {
+            rows.back().format = ref.format;
+            rows.back().sourceId = ref.sourceId;
+        }
+    }
+    for (const domain::Track &row : rows) {
+        const std::string path = catalogPathOf(row.format);
+        if (path.empty()) {
+            changed.push_back({row, SinceStaged::Unreadable, QStringLiteral("cues")});
+            continue;
+        }
+        if (const SinceStaged cues = rowCuesSinceStaged(ctx, path, row); cues != SinceStaged::Same) {
+            changed.push_back({row, cues, QStringLiteral("cues")});
+            continue;
+        }
+        AnnotationFields which;
+        SinceStaged annotation = SinceStaged::Same;
+        try {
+            annotation = rowAnnotationSinceStaged(ctx, path, row.format, row.sourceId,
+                                                  domain::TrackAnnotation{row.rating, row.comment}, fields, &which);
+        } catch (const std::exception &) {
+            annotation = SinceStaged::Unreadable;
+        }
+        if (annotation != SinceStaged::Same) {
+            changed.push_back({row, annotation,
+                               annotationFieldsText(annotation == SinceStaged::Changed ? which : fields)});
+        }
+    }
+    return changed;
+}
+
+void closeStagedTrackReaders(SaveContext &ctx)
+{
+    if (auto *readers = ctx.sharedForWholeSaveIfPresent<EngineReaders>(EngineReadersKey)) {
+        readers->byPath.clear();
+    }
+}
+
+QString annotationFieldsText(AnnotationFields fields)
+{
+    if (fields.rating && fields.comment) {
+        return QStringLiteral("rating and comment");
+    }
+    return fields.rating ? QStringLiteral("rating") : QStringLiteral("comment");
+}
+
+SinceStaged cuesSinceStaged(SaveContext &ctx, const std::string &catalogPath, const domain::Track &track)
+{
+    return rowCuesSinceStaged(ctx, catalogPath, ownRow(track));
+}
+
+QString changedSinceStagedNote(const std::string &title, const QString &what, SinceStaged since)
+{
+    const QString name = QString::fromStdString(title);
+    switch (since) {
+    case SinceStaged::Unreadable:
+        return QStringLiteral("%1 was left alone: its %2 could not be read again at Save, so Seabass cannot tell "
+                              "what changed on the stick. Look at it again on this page and choose anew.")
+            .arg(name, what);
+    case SinceStaged::FileGone:
+        return QStringLiteral("%1 was left alone: its analysis file is not on the stick any more. Look at it again "
+                              "on this page and choose anew.")
+            .arg(name);
+    case SinceStaged::Same:
+    case SinceStaged::Changed:
+        break;
+    }
     return QStringLiteral("%1 was left alone: its %2 changed on the stick after you chose this. Look at it again on "
                           "this page and choose anew.")
-        .arg(QString::fromStdString(title), what);
+        .arg(name, what);
 }
 
 void noteChangedSinceStaged(SaveContext &ctx, const domain::Track &row, SinceStaged since, const QString &what,
                             const std::string &logTag)
 {
     const std::string title = row.title.empty() ? row.filename : row.title;
-    ctx.addSummaryNote(changedSinceStagedNote(title, what));
+    ctx.addSummaryNote(changedSinceStagedNote(title, what, since));
     ctx.log().record(logTag + ": left \"" + title + "\" (" + row.format + ", id=" + row.sourceId + ") alone: its "
                      + what.toStdString()
                      + (since == SinceStaged::Unreadable ? " could not be read again at Save"

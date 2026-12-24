@@ -565,6 +565,7 @@ void RestoreMetadataChange::beforeSave(SaveContext &ctx)
 {
     m_sinceStaged = SinceStaged::Same;
     m_annotationSinceStaged = SinceStaged::Same;
+    m_annotationChanged = {};
     domain::Track row = m_proposal.stickTrack;
     row.format = m_format.toStdString();
     row.sourceId = m_sourceId.toStdString();
@@ -578,7 +579,8 @@ void RestoreMetadataChange::beforeSave(SaveContext &ctx)
         }
     }
     if (m_sinceStaged == SinceStaged::Same) {
-        m_annotationSinceStaged = annotationSinceStaged(ctx, m_path.toStdString(), row, annotationWritten(m_proposal));
+        m_annotationSinceStaged =
+            annotationSinceStaged(ctx, m_path.toStdString(), row, annotationWritten(m_proposal), &m_annotationChanged);
     }
 }
 
@@ -602,7 +604,12 @@ ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
         domain::Track row = track;
         row.format = m_format.toStdString();
         row.sourceId = sourceId;
-        noteChangedSinceStaged(ctx, row, m_annotationSinceStaged, annotationFieldsText(annotationWritten(m_proposal)),
+        // The field that changed, when it is known; all it writes otherwise.
+        const AnnotationFields named = m_annotationSinceStaged == SinceStaged::Changed
+                && (m_annotationChanged.rating || m_annotationChanged.comment)
+            ? m_annotationChanged
+            : annotationWritten(m_proposal);
+        noteChangedSinceStaged(ctx, row, m_annotationSinceStaged, annotationFieldsText(named),
                                LogTag);
         return ChangeOutcome::leaveAlone();
     }

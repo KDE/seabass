@@ -591,6 +591,9 @@ TestCase {
             compare(controller.stagedCount, 0, "every staged proposal landed");
             compare(stagedWhenPendingChanged, 0, "already gone when the session's pending count changed");
             compare(stagedWhenWritingEnded, 0, "already gone when the page stopped writing");
+            // The page reads the stick again after a save: count what it
+            // offers once that read is done, not while it runs.
+            tryVerify(() => !controller.busy, 60000, "the read after the save finishes");
             compare(controller.proposalCount, prepared - kept, "and is no longer offered");
             compare(findChild(page, "proposalList").count, scoped - kept,
                     "RV2 lists only what it could not restore");

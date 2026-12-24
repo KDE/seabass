@@ -1628,9 +1628,9 @@ void CleanupController::attachSession()
                         // on the stick since the page read them, comes back
                         // as the stick has it now, and no group is staged
                         // later from what the page read before the save.
-                        m_readAgainWhenSaved = true;
+                        // Each group told comes through here, so the last
+                        // one finds none staged and reads.
                         if (m_stagedBySurvivor.empty() && !m_pendingOnly) {
-                            m_readAgainWhenSaved = false;
                             rescan(true);
                         }
                         break;

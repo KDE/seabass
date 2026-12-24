@@ -157,16 +157,20 @@ std::vector<EngineTrackRow> engineTrackRows(const std::string &databaseRoot)
     std::vector<EngineTrackRow> rows;
     sqlite3_stmt *stmt = nullptr;
     std::string failure;
-    bool hasComment = false;
-    if (sqlite3_prepare_v2(db, "SELECT count(*) FROM pragma_table_info('Track') WHERE name = 'comment'", -1, &stmt,
-                           nullptr)
-        == SQLITE_OK) {
-        hasComment = sqlite3_step(stmt) == SQLITE_ROW && sqlite3_column_int64(stmt, 0) > 0;
-    }
-    sqlite3_finalize(stmt);
-    stmt = nullptr;
-    const std::string query = std::string("SELECT id, path, ") + (hasComment ? "comment" : "NULL")
-                              + " FROM Track WHERE path IS NOT NULL AND path <> ''";
+    const auto hasColumn = [&](const char *name) {
+        bool has = false;
+        const std::string probe = std::string("SELECT count(*) FROM pragma_table_info('Track') WHERE name = '") + name + "'";
+        if (sqlite3_prepare_v2(db, probe.c_str(), -1, &stmt, nullptr) == SQLITE_OK) {
+            has = sqlite3_step(stmt) == SQLITE_ROW && sqlite3_column_int64(stmt, 0) > 0;
+        }
+        sqlite3_finalize(stmt);
+        stmt = nullptr;
+        return has;
+    };
+    const bool hasComment = hasColumn("comment");
+    const bool hasRating = hasColumn("rating");
+    const std::string query = std::string("SELECT id, path, ") + (hasComment ? "comment" : "NULL") + ", "
+                              + (hasRating ? "rating" : "NULL") + " FROM Track WHERE path IS NOT NULL AND path <> ''";
     if (sqlite3_prepare_v2(db, query.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
         failure = sqlite3_errmsg(db);
     } else {
@@ -176,7 +180,12 @@ std::vector<EngineTrackRow> engineTrackRows(const std::string &databaseRoot)
                 const auto *t = reinterpret_cast<const char *>(sqlite3_column_text(stmt, column));
                 return t ? std::string(t) : std::string();
             };
-            rows.push_back({sqlite3_column_int64(stmt, 0), text(1), text(2)});
+            EngineTrackRow row{sqlite3_column_int64(stmt, 0), text(1), text(2), std::nullopt};
+            // storedAnnotation()'s rule: above 0 is rating / 20 stars.
+            if (sqlite3_column_type(stmt, 3) != SQLITE_NULL && sqlite3_column_int64(stmt, 3) > 0) {
+                row.rating = static_cast<int>(sqlite3_column_int64(stmt, 3) / 20);
+            }
+            rows.push_back(std::move(row));
         }
         if (rc != SQLITE_DONE) {
             failure = sqlite3_errmsg(db);

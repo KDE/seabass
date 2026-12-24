@@ -426,18 +426,22 @@ std::vector<BackupTarget> CleanupGroupChange::filesToBackup(SaveContext &ctx) co
 void CleanupGroupChange::beforeSave(SaveContext &ctx)
 {
     m_changedSinceStaged.clear();
-    // Each copy in the catalog it was read from, by the row its cues came
-    // from. A stray file has no row: nothing of it is read back.
+    // Every row of each copy, in each catalog it is listed in: a copy
+    // folded from rekordbox and Engine is two rows, and a player that set a
+    // cue or a rating on it set it in one of them. The kept copy is
+    // written in every catalog and each removed one taken out of every
+    // catalog, so a row that changed in any of them is lost by either. A
+    // stray file has no row: nothing of it is read back.
+    const auto pathOf = [&](const std::string &format) {
+        return format == m_format.toStdString() ? m_path.toStdString()
+                                                : infrastructure::catalogPathFor(format, m_path.toStdString());
+    };
     const auto check = [&](const domain::Track &copy) {
         if (copy.isUnreferenced) {
             return;
         }
-        const std::string path = copy.format == m_format.toStdString()
-            ? m_path.toStdString()
-            : infrastructure::catalogPathFor(copy.format, m_path.toStdString());
-        const SinceStaged since = path.empty() ? SinceStaged::Unreadable : cuesSinceStaged(ctx, path, copy);
-        if (since != SinceStaged::Same) {
-            m_changedSinceStaged.emplace_back(copy, since);
+        for (RowSinceStaged &row : everyRowSinceStaged(ctx, copy, pathOf, {.rating = true, .comment = true})) {
+            m_changedSinceStaged.push_back(std::move(row));
         }
     };
     check(m_plan.survivor);
@@ -478,8 +482,8 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
     // left alone, before anything of it is recorded, written or removed,
     // and each such copy is named.
     if (!m_changedSinceStaged.empty()) {
-        for (const auto &[row, since] : m_changedSinceStaged) {
-            noteChangedSinceStaged(ctx, row, since, QStringLiteral("cues"), "cleanup");
+        for (const RowSinceStaged &changed : m_changedSinceStaged) {
+            noteChangedSinceStaged(ctx, changed.row, changed.since, changed.what, "cleanup");
         }
         return ChangeOutcome::leaveAlone();
     }

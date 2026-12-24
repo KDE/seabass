@@ -189,6 +189,8 @@ struct OneLibraryContentRow
     int64_t id = 0;
     std::string path;
     std::string comment;
+    // Its stars by annotations()' rule: nullopt for none.
+    std::optional<int> rating;
 };
 std::vector<OneLibraryContentRow> oneLibraryContentRows(const std::string &pioneerRoot);
 

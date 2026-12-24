@@ -71,6 +71,8 @@ struct CatalogRows
     // Each listed row's comment, as the catalog holds it (Listed, when
     // read through the stick's index).
     std::vector<std::string> comments;
+    // Each listed row's rating in stars, nullopt for none, the same way.
+    std::vector<std::optional<int>> ratings;
 };
 
 // The file's rows in each catalog of the stick.
@@ -176,6 +178,10 @@ public:
     // Counts the save's track edits, so the first one opens each
     // catalog's write session knowing how many writes are coming (one
     // whole-file replace of export.pdb for a large batch, not one each).
+    // And reads the stick once for the whole save, before any change
+    // writes, to see whether the edited field still holds in each catalog
+    // what it held when the edit was staged (#424): a rating or comment
+    // set on the player since is not written over.
     void beforeSave(SaveContext &ctx) override;
     ChangeOutcome apply(SaveContext &ctx) override;
 
@@ -191,6 +197,13 @@ private:
     TrackRows m_rows;
     // The last apply() wrote the rating into export.pdb or OneLibrary.
     bool m_wroteRekordboxSide = false;
+    // What beforeSave() found (#424): 0 nothing in the way, 1 the field
+    // changed on the stick since staging, 2 it could not be read again.
+    int m_sinceStaged = 0;
+    // OneLibrary's rows for the file as beforeSave() read them, when it
+    // could: apply() checks an unlisted file against them rather than
+    // decrypting the database a second time for the same save.
+    std::optional<CatalogRows> m_oneLibraryAsFound;
 };
 
 // The longest comment every catalog holding the file can take (#105).

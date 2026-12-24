@@ -25,6 +25,8 @@
 //              with an error, writes nothing and does not throw
 //   twin       Clean Up whose doomed twin got a cue: the group is left alone
 //   consistency Library Consistency's repair (RepairIssueChange), rekordbox
+//   untouched  copies, cleanup and consistency with nobody touching the
+//              stick: each writes, none is left alone
 //   exportsync Sync after Rekordbox Export, driven through
 //              RekordboxExportSyncController on the anonymized_library stick
 //              (argv[2] is that fixture folder); the player writes Engine.
@@ -38,6 +40,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -63,6 +66,8 @@
 #include "gui/edit/changes/copy_cues_change.hpp"
 #include "gui/edit/changes/repair_issue_change.hpp"
 #include "gui/edit/changes/restore_metadata_change.hpp"
+#include "gui/edit/changes/staged_track_check.hpp"
+#include "gui/edit/changes/track_field_edit_change.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/edit/save_context.hpp"
@@ -167,17 +172,31 @@ bool notesSay(const SaveLoopResult &result, const QString &words)
 
 // The save left exactly one change alone and said why in the words the
 // page shows (#424 condition 1), and counted it where the summary counts.
-void expectLeftAlone(const std::string &caseName, const SaveLoopResult &result, const QString &what)
+void expectLeftAloneSaying(const std::string &caseName, const SaveLoopResult &result, const QString &words)
 {
-    const QString words = QStringLiteral(" was left alone: its %1 changed on the stick after you chose this. "
-                                         "Look at it again on this page and choose anew.")
-                              .arg(what);
     if (!notesSay(result, words)) {
         fail(caseName, "no note \"..." + words.toStdString() + "\"");
     }
     if (result.leftAloneIds.size() != 1) {
         fail(caseName, "left alone " + std::to_string(result.leftAloneIds.size()) + " change(s), not 1");
     }
+}
+
+void expectLeftAlone(const std::string &caseName, const SaveLoopResult &result, const QString &what)
+{
+    expectLeftAloneSaying(caseName, result,
+                          QStringLiteral(" was left alone: its %1 changed on the stick after you chose this. "
+                                         "Look at it again on this page and choose anew.")
+                              .arg(what));
+}
+
+// The same when the track could not be read again at Save.
+void expectLeftAloneUnreadable(const std::string &caseName, const SaveLoopResult &result, const QString &what)
+{
+    expectLeftAloneSaying(caseName, result,
+                          QStringLiteral(" was left alone: its %1 could not be read again at Save, so Seabass "
+                                         "cannot tell what changed on the stick.")
+                              .arg(what));
 }
 
 struct Stick
@@ -257,10 +276,15 @@ int playerAddsRekordboxCue(const Stick &stick, const std::string &caseName)
 
 // One of the three rekordbox cases. makeChange builds the change from the
 // rows read before the player's edit.
+//
+// With playerTouches false nobody touches the stick between staging and
+// Save: the change writes and nothing is left alone, so a check that leaves
+// everything alone does not pass the other cases.
 void runRekordboxCase(const std::string &caseName,
-                      const std::function<std::shared_ptr<PendingChange>(const Stick &, const Track &)> &makeChange)
+                      const std::function<std::shared_ptr<PendingChange>(const Stick &, const Track &)> &makeChange,
+                      bool playerTouches = true)
 {
-    const Stick stick = freshStick(caseName);
+    const Stick stick = freshStick(caseName + (playerTouches ? "" : "_untouched"));
     const auto staged = rekordboxRow(stick);
     if (!staged) {
         fail(caseName, "the fixture row is missing");
@@ -268,6 +292,25 @@ void runRekordboxCase(const std::string &caseName,
     }
     std::cout << "case " << caseName << ": staged from " << describe(staged->cues) << "\n";
     auto change = makeChange(stick, *staged);
+
+    if (!playerTouches) {
+        const std::string name = caseName + " untouched";
+        const SaveLoopResult result = save(stick, {change});
+        const auto after = rekordboxRow(stick);
+        std::cout << "case " << name << ": after save " << (after ? describe(after->cues) : "gone") << ", notes \""
+                  << result.notes.join(QLatin1Char(' ')).toStdString() << "\"\n";
+        if (!result.error.isEmpty()) {
+            fail(name, "the save failed: " + result.error.toStdString());
+            return;
+        }
+        if (!result.leftAloneIds.isEmpty() || notesSay(result, QStringLiteral("was left alone"))) {
+            fail(name, "a change nobody touched was left alone as changed");
+        }
+        if (result.appliedIds.size() != 1 || !after || after->cues.size() <= staged->cues.size()) {
+            fail(name, "the change did not write its cues");
+        }
+        return;
+    }
 
     const int pad = playerAddsRekordboxCue(stick, caseName);
     if (pad == 0) {
@@ -305,21 +348,29 @@ std::vector<CuePoint> withExtra(const Track &row)
     return cues;
 }
 
-void copiesCase()
+void copiesCase(bool playerTouches = true)
 {
     runRekordboxCase("copies", [](const Stick &stick, const Track &row) {
+        // The source is a real row of the stick, holding one cue more than
+        // the target: the look before Save reads the source again too, and
+        // a source the stick does not have could not be read (#424).
         DuplicatesCopyOp op;
-        op.source = row;
-        op.source.sourceId = "999999";
-        op.source.cues = withExtra(row);
+        auto twin = rekordboxRowOf(stick, TwinFile);
+        if (!twin) {
+            fail("copies", "the fixture's second track is missing");
+            twin = row;
+        }
+        infrastructure::rekordbox::RekordboxCueWriter(stick.pioneer())
+            .writeCuesToAnalysisFile(twin->analysisFile, withExtra(row));
+        op.source = rekordboxRowOf(stick, TwinFile).value_or(*twin);
         op.targets = {row};
         op.targetShiftMs = {0.0};
         return std::make_shared<CopyCuesChange>(QStringLiteral("rekordbox"), stick.pioneerQ(), QStringLiteral("group"),
                                                 op);
-    });
+        }, playerTouches);
 }
 
-void cleanupCase()
+void cleanupCase(bool playerTouches = true)
 {
     runRekordboxCase("cleanup", [](const Stick &stick, const Track &row) {
         // The survivor is the fixture track; the doomed twin is another
@@ -336,7 +387,7 @@ void cleanupCase()
         plan.mergedCuesForSurvivor = withExtra(row);
         plan.mergedCuesForSurvivor.push_back(memory(7000.0));
         return std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"), stick.pioneerQ(), plan, 1);
-    });
+        }, playerTouches);
 }
 
 void metadataCase()
@@ -489,27 +540,35 @@ domain::MetadataRestoreProposal extraCueProposal(const Track &staged)
 // The track's analysis files no longer read as analysis files at Save
 // (here they hold other bytes): that counts as changed, not as unchanged,
 // and the track is left alone (#424 condition 5).
+//
+// The same from a track staged with no cues at all: an empty baseline is no
+// reason to skip the check.
 void unreadableCase()
 {
-    const std::string caseName = "unreadable";
-    const Stick stick = freshStick(caseName);
-    const auto staged = rekordboxRow(stick);
-    assert(staged);
-    auto change = restoreOf(stick, extraCueProposal(*staged), 1);
-    int spoilt = 0;
-    for (const auto &entry : fs::directory_iterator(analysisFolderOf(stick, *staged))) {
-        std::ofstream(entry.path(), std::ios::binary | std::ios::trunc) << std::string(4096, 'x');
-        ++spoilt;
+    for (const bool emptyBaseline : {false, true}) {
+        const std::string caseName = emptyBaseline ? "unreadable empty-baseline" : "unreadable";
+        const Stick stick = freshStick(emptyBaseline ? "unreadable_empty" : "unreadable");
+        auto staged = rekordboxRow(stick);
+        assert(staged);
+        if (emptyBaseline) {
+            staged->cues.clear();
+        }
+        auto change = restoreOf(stick, extraCueProposal(*staged), 1);
+        int spoilt = 0;
+        for (const auto &entry : fs::directory_iterator(analysisFolderOf(stick, *staged))) {
+            std::ofstream(entry.path(), std::ios::binary | std::ios::trunc) << std::string(4096, 'x');
+            ++spoilt;
+        }
+        if (spoilt == 0) {
+            fail(caseName, "no analysis file to spoil");
+            continue;
+        }
+        const SaveLoopResult result = save(stick, {change});
+        if (!result.error.isEmpty()) {
+            fail(caseName, "save error " + result.error.toStdString());
+        }
+        expectLeftAloneUnreadable(caseName, result, QStringLiteral("cues"));
     }
-    if (spoilt == 0) {
-        fail(caseName, "no analysis file to spoil");
-        return;
-    }
-    const SaveLoopResult result = save(stick, {change});
-    if (!result.error.isEmpty()) {
-        fail(caseName, "save error " + result.error.toStdString());
-    }
-    expectLeftAlone(caseName, result, QStringLiteral("cues"));
 }
 
 // The track's analysis files cannot even be looked at (each is a symlink
@@ -541,7 +600,7 @@ void loopedCase()
         fail(caseName, std::string("the save threw: ") + e.what());
         return;
     }
-    if (result.error.isEmpty() && !notesSay(result, QStringLiteral(" was left alone: its cues changed"))) {
+    if (result.error.isEmpty() && !notesSay(result, QStringLiteral(" was left alone: its cues"))) {
         fail(caseName, "neither an error nor a note: the change went ahead");
     }
     for (const fs::path &file : looped) {
@@ -592,7 +651,7 @@ void twinCase()
     expectLeftAlone(caseName, result, QStringLiteral("cues"));
 }
 
-void consistencyCase()
+void consistencyCase(bool playerTouches = true)
 {
     runRekordboxCase("consistency", [](const Stick &stick, const Track &row) {
         // Another real row of the stick stands in for the broken copy.
@@ -606,7 +665,7 @@ void consistencyCase()
         issue.brokenGroup.front().format = "rekordbox";
         issue.survivorCues = withExtra(row);
         return std::make_shared<RepairIssueChange>(stick.pioneerQ(), issue, 1);
-    });
+        }, playerTouches);
 }
 
 // ---- Sync after Rekordbox Export, through its controller ----
@@ -723,6 +782,19 @@ void exportSyncCase(const fs::path &fixture)
     if (!kept) {
         fail(caseName, "the player's pad " + std::to_string(pad) + " was written over silently");
     }
+    // Kept because the save failed proves nothing: the save went through,
+    // left this one change alone and said so.
+    const QString error = summary.value(QStringLiteral("error")).toString();
+    if (!error.isEmpty()) {
+        fail(caseName, "the save failed: " + error.toStdString());
+    }
+    if (summary.value(QStringLiteral("leftAlone")).toInt() != 1) {
+        fail(caseName, "left alone " + std::to_string(summary.value(QStringLiteral("leftAlone")).toInt())
+                           + " unit(s), not 1");
+    }
+    if (!notes.contains(QStringLiteral(" was left alone: its cues changed on the stick after you chose this."))) {
+        fail(caseName, "no note says the track was left alone because its cues changed");
+    }
 }
 
 // Nobody touches the stick between staging and saving: every cue change the
@@ -804,9 +876,91 @@ void exportAllCase(const fs::path &fixture)
     if (notes.contains(QStringLiteral("was left alone"))) {
         fail(caseName, "a track nobody touched was left alone as changed");
     }
+    // And not quiet for another reason: the save went through and wrote
+    // every unit it had.
+    const QString error = summary.value(QStringLiteral("error")).toString();
+    const int written = summary.value(QStringLiteral("written")).toInt();
+    const int total = summary.value(QStringLiteral("total")).toInt();
+    std::cout << "case " << caseName << ": wrote " << written << " of " << total << " unit(s), left alone "
+              << summary.value(QStringLiteral("leftAlone")).toInt() << "\n";
+    if (!error.isEmpty()) {
+        fail(caseName, "the save failed: " + error.toStdString());
+    }
+    if (written == 0 || written != total || summary.value(QStringLiteral("leftAlone")).toInt() != 0) {
+        fail(caseName, "wrote " + std::to_string(written) + " of " + std::to_string(total) + " unit(s)");
+    }
 }
 
 } // namespace
+
+// Not a pass/fail case, and not registered with ctest: how long the look at
+// the stick before writing (#424, every change's beforeSave()) takes for a
+// restore of many tracks and for rating edits of many tracks, next to the
+// save it comes before. On the fixture's copy in the test scratch folder,
+// so the medium is that disk, not a stick.
+void timingCase(const fs::path &fixture)
+{
+    using Clock = std::chrono::steady_clock;
+    const auto seconds = [](Clock::time_point from) {
+        return std::chrono::duration<double>(Clock::now() - from).count();
+    };
+    for (const std::string kind : {"restore", "rating"}) {
+        for (const std::size_t wanted : {std::size_t{500}, std::size_t{0}}) {
+            const auto stick = testing::makeEngineChangeStick(
+                fixture, "stale_cues_timing_" + kind + "_" + std::to_string(wanted));
+            infrastructure::rekordbox::KaitaiRekordboxReader reader(pathToUtf8(stick.pioneer));
+            auto rows = reader.readTracks();
+            reader.fillCues(rows);
+            std::vector<std::shared_ptr<PendingChange>> changes;
+            int id = 1;
+            for (const auto &row : rows) {
+                if (wanted != 0 && changes.size() >= wanted) {
+                    break;
+                }
+                if (row.analysisFile.empty()) {
+                    continue;
+                }
+                if (kind == "restore") {
+                    changes.push_back(std::make_shared<RestoreMetadataChange>(
+                        QStringLiteral("rekordbox"), stick.pioneerPath(), QString::fromStdString(row.sourceId),
+                        extraCueProposal(row), id++));
+                } else {
+                    changes.push_back(std::make_shared<TrackFieldEditChange>(
+                        stick.pioneerPath(), stick.enginePath(), row.filePath, "T",
+                        TrackFieldValue{TrackField::Rating, row.rating.value_or(0) == 5 ? 4 : 5, {}},
+                        findTrackRows(stick.pioneerPath(), stick.enginePath(), row.filePath)));
+                }
+            }
+            LibraryCatalogCache::instance().invalidate("rekordbox", pathToUtf8(stick.pioneer));
+            LibraryCatalogCache::instance().invalidate("onelibrary", pathToUtf8(stick.pioneer));
+            double look = 0.0;
+            {
+                application::CancellationToken token;
+                SaveContext ctx(token, application::NullProgressReporter::instance(), {}, stick.pioneerPath(),
+                                stick.enginePath());
+                const auto from = Clock::now();
+                for (const auto &change : changes) {
+                    change->beforeSave(ctx);
+                }
+                closeStagedTrackReaders(ctx);
+                look = seconds(from);
+            }
+            LibraryCatalogCache::instance().invalidate("rekordbox", pathToUtf8(stick.pioneer));
+            LibraryCatalogCache::instance().invalidate("onelibrary", pathToUtf8(stick.pioneer));
+            application::CancellationToken token;
+            SaveContext ctx(token, application::NullProgressReporter::instance(), {}, stick.pioneerPath(),
+                            stick.enginePath());
+            const auto from = Clock::now();
+            const SaveLoopResult result = runSaveLoop(changes, ctx);
+            const double whole = seconds(from);
+            std::cout << "timing " << kind << " tracks=" << changes.size() << " look=" << look << "s ("
+                      << (changes.empty() ? 0.0 : 1000.0 * look / static_cast<double>(changes.size()))
+                      << " ms/track) save=" << whole << "s written=" << result.appliedIds.size()
+                      << " leftAlone=" << result.leftAloneIds.size()
+                      << (result.error.isEmpty() ? "" : " error=" + result.error.toStdString()) << "\n";
+        }
+    }
+}
 
 int main(int argc, char **argv)
 {
@@ -819,7 +973,7 @@ int main(int argc, char **argv)
     testing::sandboxSettings(scratch / "config");
     QCoreApplication app(argc, argv);
     if (argc < 2) {
-        std::cerr << "usage: stale_cues_after_return_test copies|cleanup|metadata|control|rating|samesave|unreadable|looped|twin|consistency|exportsync|exportall [fixture]\n";
+        std::cerr << "usage: stale_cues_after_return_test copies|cleanup|metadata|control|rating|samesave|unreadable|looped|twin|consistency|untouched|exportsync|exportall|timing [fixture]\n";
         return 2;
     }
     const std::string which = argv[1];
@@ -843,10 +997,16 @@ int main(int argc, char **argv)
         twinCase();
     } else if (which == "consistency") {
         consistencyCase();
+    } else if (which == "untouched") {
+        copiesCase(false);
+        cleanupCase(false);
+        consistencyCase(false);
     } else if (which == "exportsync" && argc >= 3) {
         exportSyncCase(pathFromUtf8(argv[2]));
     } else if (which == "exportall" && argc >= 3) {
         exportAllCase(pathFromUtf8(argv[2]));
+    } else if (which == "timing" && argc >= 3) {
+        timingCase(pathFromUtf8(argv[2]));
     } else {
         std::cerr << "unknown case or missing fixture argument\n";
         return 2;

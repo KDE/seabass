@@ -6,7 +6,9 @@
 
 #include <QString>
 
+#include <functional>
 #include <string>
+#include <vector>
 
 #include "domain/track.hpp"
 
@@ -49,6 +51,11 @@ struct AnnotationFields
     bool comment = false;
 };
 
+// `track`'s row `ref`, as a track of that one row: its format, id, cues,
+// shift, analysis file, damage and rating and comment as that catalog
+// holds them.
+domain::Track rowOf(const domain::Track &track, const domain::CatalogRowRef &ref);
+
 // The track's rating and comment (only the `fields` the change writes)
 // as each library it writes them into holds them now, against what that
 // library held when the change was staged: Engine's row; for rekordbox,
@@ -58,8 +65,32 @@ struct AnnotationFields
 // track's CatalogRowRef annotation for that library, or the track's own
 // for a track of one row. A row that cannot be read again counts as
 // changed. Each library is read once per save, however many tracks.
+// `changed`, when given, gets the fields that changed.
 SinceStaged annotationSinceStaged(SaveContext &ctx, const std::string &catalogPath, const domain::Track &track,
-                                  AnnotationFields fields);
+                                  AnnotationFields fields, AnnotationFields *changed = nullptr);
+
+// A row of a track that is not as it was when the change was staged, and
+// what of it ("cues", "rating", ...).
+struct RowSinceStaged
+{
+    domain::Track row;
+    SinceStaged since;
+    QString what;
+};
+
+// Every catalog row of `track` (each CatalogRowRef, a file listed twice in
+// one catalog twice), each in its own catalog: its cues, then its `fields`
+// of rating and comment. `catalogPathOf(format)` names the catalog the way
+// the change names it to its writer; empty, the row counts as unreadable.
+// The rows that are not as staged; none when all are.
+std::vector<RowSinceStaged> everyRowSinceStaged(SaveContext &ctx, const domain::Track &track,
+                                                const std::function<std::string(const std::string &)> &catalogPathOf,
+                                                AnnotationFields fields);
+
+// Closes what the checks above hold open for the whole save (Engine's
+// m.db). The save calls it once every change's beforeSave() has run,
+// before the first one writes.
+void closeStagedTrackReaders(SaveContext &ctx);
 
 // "rating", "comment" or "rating and comment", for the note.
 QString annotationFieldsText(AnnotationFields fields);
@@ -73,7 +104,8 @@ void noteChangedSinceStaged(SaveContext &ctx, const domain::Track &row, SinceSta
 
 // The note itself: "<title> was left alone: its <what> changed on the
 // stick after you chose this. Look at it again on this page and choose
-// anew."
-QString changedSinceStagedNote(const std::string &title, const QString &what);
+// anew.", or that it could not be read again, or that its analysis file
+// is gone, as `since` says.
+QString changedSinceStagedNote(const std::string &title, const QString &what, SinceStaged since);
 
 }  // namespace seabass::gui

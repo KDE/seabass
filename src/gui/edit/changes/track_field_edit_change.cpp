@@ -15,6 +15,7 @@
 
 #include "application/path_key.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
+#include "gui/edit/changes/staged_track_check.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
 #include "infrastructure/database_read_copy.hpp"
@@ -293,10 +294,11 @@ struct IndexedCatalog
     bool present = false;
     std::vector<std::pair<std::int64_t, std::string>> rows;
     std::vector<std::string> comments;
+    std::vector<std::optional<int>> ratings;
     std::unordered_map<std::string, std::vector<std::size_t>> byKey;
 
     void add(std::int64_t id, const std::string &stored, const std::function<std::string(const std::string &)> &join,
-             const std::string &comment)
+             const std::string &comment, std::optional<int> rating)
     {
         if (stored.empty()) {
             return;
@@ -304,6 +306,7 @@ struct IndexedCatalog
         byKey[keyOf(join(stored))].push_back(rows.size());
         rows.emplace_back(id, stored);
         comments.push_back(comment);
+        ratings.push_back(rating);
     }
 
     CatalogRows find(const std::string &wanted) const
@@ -322,6 +325,7 @@ struct IndexedCatalog
             spellings.insert(rows[i].second);
             out.ids.push_back(rows[i].first);
             out.comments.push_back(comments[i]);
+            out.ratings.push_back(ratings[i]);
             out.spelling = rows[i].second;
         }
         if (spellings.size() > 1) {
@@ -329,6 +333,7 @@ struct IndexedCatalog
             out.spellings.assign(spellings.begin(), spellings.end());
             out.ids.clear();
             out.comments.clear();
+            out.ratings.clear();
             out.spelling.clear();
         } else {
             out.state = CatalogRows::State::Listed;
@@ -376,7 +381,10 @@ StickPathIndex buildStickPathIndex(const QString &pioneerRoot, const QString &en
             data.rekordbox.present = true;
             const infrastructure::rekordbox::PdbRowWriter pdb(exportPdbOf(pioneer));
             for (const auto &row : pdb.trackPathRows()) {
-                data.rekordbox.add(row.id, row.filePath, join, row.commentText);
+                // The reader's rule: a rating byte of 0 is no stars.
+                const std::optional<int> byte = pdb.trackRating(row.id);
+                data.rekordbox.add(row.id, row.filePath, join, row.commentText,
+                                   byte && *byte > 0 ? byte : std::nullopt);
                 data.comments[row.id] = row.comment;
             }
         });
@@ -385,7 +393,7 @@ StickPathIndex buildStickPathIndex(const QString &pioneerRoot, const QString &en
         reading("OneLibrary database", [&] {
             data.oneLibrary.present = true;
             for (const auto &row : infrastructure::onelibrary::oneLibraryContentRows(pioneer)) {
-                data.oneLibrary.add(row.id, row.path, join, row.comment);
+                data.oneLibrary.add(row.id, row.path, join, row.comment, row.rating);
             }
         });
     }
@@ -396,7 +404,7 @@ StickPathIndex buildStickPathIndex(const QString &pioneerRoot, const QString &en
             data.engine.present = true;
             const auto engineJoined = engineJoin(engine);
             for (const auto &row : engineRowsUntouched(engine)) {
-                data.engine.add(row.id, row.path, engineJoined, row.comment);
+                data.engine.add(row.id, row.path, engineJoined, row.comment, row.rating);
             }
         });
     }
@@ -589,11 +597,86 @@ struct EnginePathsRead
     std::vector<std::pair<std::int64_t, std::string>> rows;
 };
 constexpr const char *EnginePathsKey = "track-edit:engine-paths:";
+// The stick as the save found it, read once for the whole save by the
+// reader Browse staged the edits from, so the values compared were read
+// the same way. An empty error: read; otherwise why it could not be.
+struct StickAsFound
+{
+    StickPathIndex index;
+    std::string error;
+};
+constexpr const char *StickAsFoundKey = "track-edit:as-found:";
+
+// Whether `field` holds the same in each row `now` lists as in the row of
+// the same id `then` listed (#424). A catalog that lists the file
+// differently now is apply()'s to refuse (drifted()), not this check's;
+// a row whose staged value was not read (rows not taken from the index)
+// is not compared.
+bool sameSinceStaged(const CatalogRows &then, const CatalogRows &now, TrackField field, const TrackFieldValue &target)
+{
+    if (then.state != CatalogRows::State::Listed || now.state != CatalogRows::State::Listed) {
+        return true;
+    }
+    for (std::size_t i = 0; i < then.ids.size(); ++i) {
+        const auto at = std::find(now.ids.begin(), now.ids.end(), then.ids[i]);
+        if (at == now.ids.end()) {
+            continue;
+        }
+        const auto j = static_cast<std::size_t>(at - now.ids.begin());
+        if (field == TrackField::Rating) {
+            if (i >= then.ratings.size() || j >= now.ratings.size()) {
+                continue;
+            }
+            // Set on the player to what the edit writes: nothing is lost.
+            if (now.ratings[j] != then.ratings[i] && now.ratings[j] != target.rating) {
+                return false;
+            }
+        } else {
+            if (i >= then.comments.size() || j >= now.comments.size()) {
+                continue;
+            }
+            if (now.comments[j] != then.comments[i] && now.comments[j] != target.text) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
 }  // namespace
 
 void TrackFieldEditChange::beforeSave(SaveContext &ctx)
 {
     ++ctx.sharedForWholeSave<TrackEditCount>(CountKey, [] { return std::make_unique<TrackEditCount>(); }).edits;
+    m_sinceStaged = 0;
+    m_oneLibraryAsFound.reset();
+    const StickAsFound &found = ctx.sharedForWholeSave<StickAsFound>(
+        StickAsFoundKey + application::normalizedPathKey(m_pioneerRoot.toStdString()) + "|"
+            + application::normalizedPathKey(m_enginePath.toStdString()),
+        [&] {
+            auto read = std::make_unique<StickAsFound>();
+            try {
+                read->index = buildStickPathIndex(m_pioneerRoot, m_enginePath);
+            } catch (const std::exception &e) {
+                read->error = e.what();
+            } catch (...) {
+                read->error = "unknown error";
+            }
+            return read;
+        });
+    if (!found.error.empty()) {
+        m_sinceStaged = 2;
+        return;
+    }
+    const TrackRows now = found.index.rowsFor(m_filePath);
+    if (now.oneLibrary.state != CatalogRows::State::NoCatalog) {
+        m_oneLibraryAsFound = now.oneLibrary;
+    }
+    const TrackField field = m_value.field;
+    if (!sameSinceStaged(m_rows.rekordbox, now.rekordbox, field, m_value)
+        || !sameSinceStaged(m_rows.oneLibrary, now.oneLibrary, field, m_value)
+        || !sameSinceStaged(m_rows.engine, now.engine, field, m_value)) {
+        m_sinceStaged = 1;
+    }
 }
 
 ChangeOutcome TrackFieldEditChange::apply(SaveContext &ctx)
@@ -612,6 +695,17 @@ ChangeOutcome TrackFieldEditChange::apply(SaveContext &ctx)
     const int hint = std::max(
         1, ctx.sharedForWholeSave<TrackEditCount>(CountKey, [] { return std::make_unique<TrackEditCount>(); }).edits);
     const QString title = subject();
+    if (m_sinceStaged != 0) {
+        // Changed on the stick since it was staged, or not readable again
+        // to tell (#424): written, it would replace what the player set.
+        const SinceStaged since = m_sinceStaged == 1 ? SinceStaged::Changed : SinceStaged::Unreadable;
+        ctx.addSummaryNote(changedSinceStagedNote(title.toStdString(), fieldName(m_value.field), since));
+        ctx.log().record(std::string(Label) + ": left \"" + title.toStdString() + "\" alone: its "
+                         + fieldName(m_value.field).toStdString()
+                         + (since == SinceStaged::Changed ? " changed on the stick after it was staged"
+                                                          : " could not be read again at Save"));
+        return ChangeOutcome::leaveAlone();
+    }
     QStringList written;
     try {
         // OneLibrary first, then Engine, then export.pdb. Each is put back
@@ -652,12 +746,20 @@ ChangeOutcome TrackFieldEditChange::apply(SaveContext &ctx)
         } else if (hasOneLibrary(pioneer)) {
             // Read once for the whole save, however many tracks it edits:
             // each read is a copy of the database (see oneLibraryContentPaths).
-            const auto &paths = ctx.sharedForWholeSave<OneLibraryPathsRead>(OneLibraryPathsKey, [&] {
-                auto read = std::make_unique<OneLibraryPathsRead>();
-                read->rows = infrastructure::onelibrary::oneLibraryContentPaths(pioneer);
-                return read;
-            });
-            const CatalogRows now = match(paths.rows, keyOf(m_filePath), rekordboxJoin(pioneer));
+            // The look before the save read it already (#424): that read
+            // is the one used.
+            const auto read = [&]() -> CatalogRows {
+                if (m_oneLibraryAsFound) {
+                    return *m_oneLibraryAsFound;
+                }
+                const auto &paths = ctx.sharedForWholeSave<OneLibraryPathsRead>(OneLibraryPathsKey, [&] {
+                    auto rows = std::make_unique<OneLibraryPathsRead>();
+                    rows->rows = infrastructure::onelibrary::oneLibraryContentPaths(pioneer);
+                    return rows;
+                });
+                return match(paths.rows, keyOf(m_filePath), rekordboxJoin(pioneer));
+            };
+            const CatalogRows now = read();
             if (const QString why = drifted("OneLibrary", m_rows.oneLibrary, now, title); !why.isEmpty()) {
                 return ChangeOutcome::failure(why);
             }

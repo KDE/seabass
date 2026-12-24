@@ -76,6 +76,8 @@ private:
     SinceStaged m_sinceStaged = SinceStaged::Same;
     // The same for the rating and comment it writes.
     SinceStaged m_annotationSinceStaged = SinceStaged::Same;
+    // Which of them changed (Changed).
+    AnnotationFields m_annotationChanged;
 };
 
 }  // namespace seabass::gui

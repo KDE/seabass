@@ -685,8 +685,10 @@ int main(int argc, char **argv)
     if (runs(9)) {
         FixtureStick s(fixture, "seabass_track_edit_ambiguous");
         const std::string file = s.threeCatalogTrack().filePath;
-        const auto staged = ratingChange(s, file, 5);
+        // Rated before it is staged: a rating set after it would leave the
+        // edit alone at Save (#424) before the spellings are looked at.
         setRatings(s, file, 1, 2, 3);
+        const auto staged = ratingChange(s, file, 5);
         const std::string stored = oneLibraryPathOf(s, file);
         // Another row of OneLibrary's pointed at the same file, its folder
         // in upper case.
@@ -860,16 +862,20 @@ int main(int argc, char **argv)
             }
             const std::string file = pathToUtf8((library / "../Contents/old.mp3").lexically_normal());
             const QString engine = pathToQString(library);
-            const TrackRows rows = findTrackRows({}, engine, file);
+            const TrackRows found = findTrackRows({}, engine, file);
             if (!v2) {
+                const TrackRows &rows = found;
                 assert(rows.engine.state == CatalogRows::State::Unwritable && !rows.refusal().empty());
                 std::cout << "    Engine 1.x: refused (" << rows.refusal() << ")\n";
                 fs::remove_all(root);
                 continue;
             }
             assert(sqlScalar(pathToUtf8(library / "Database2" / "m.db"), "SELECT schemaVersionMajor FROM Information;") == 2);
-            assert(rows.engine.state == CatalogRows::State::Listed);
+            assert(found.engine.state == CatalogRows::State::Listed);
             for (const std::optional<int> stars : {std::optional<int>(5), std::optional<int>()}) {
+                // Found again for each edit, as Browse stages it after the
+                // last save: the row as staged is the row on the stick (#424).
+                const TrackRows rows = findTrackRows({}, engine, file);
                 auto change = std::make_shared<TrackFieldEditChange>(QString(), engine, file, "Old",
                                                                      TrackFieldValue{TrackField::Rating, stars, {}}, rows);
                 assert(saveChanges({change}, {}, engine).error.isEmpty());
@@ -1320,6 +1326,67 @@ int main(int argc, char **argv)
             assert(refused && "the catalog that will not answer is named, not left out");
         }
         std::cout << "case 20 (a catalog that cannot be looked at stops the edit) OK\n";
+    }
+
+    // 21. #424: a rating or comment staged, then the stick goes into a
+    //     player, which rates the track (or its comment changes) in one
+    //     catalog. At Save the edit is left alone with a note naming the
+    //     field, and every catalog keeps what it has now; chosen again, it
+    //     writes. A catalog that now holds the very value staged is no
+    //     reason to leave it alone.
+    if (runs(21)) {
+        const auto notesOf = [](const SaveLoopResult &r) { return r.notes.join(QLatin1Char(' ')); };
+        for (const char *where : {"rekordbox", "onelibrary", "engine"}) {
+            FixtureStick s(fixture, std::string("seabass_track_edit_since_staged_") + where);
+            const std::string file = s.threeCatalogTrack().filePath;
+            setRatings(s, file, 2, 2, 2);
+            const auto change = ratingChange(s, file, 5);
+            const int pdb = std::string(where) == "rekordbox" ? 4 : 2;
+            const int one = std::string(where) == "onelibrary" ? 4 : 2;
+            const int engine = std::string(where) == "engine" ? 4 : 2;
+            setRatings(s, file, pdb, one, engine);
+            const auto result = saveChanges({change}, s.pioneerQ(), s.engineQ());
+            if (!result.error.isEmpty() || result.leftAloneIds != QStringList{change->id()}
+                || !notesOf(result).contains(QStringLiteral(" was left alone: its rating changed"))) {
+                std::cerr << where << ": error \"" << result.error.toStdString() << "\", left alone "
+                          << result.leftAloneIds.size() << ", notes \"" << notesOf(result).toStdString() << "\"\n";
+                assert(false && "a rating the player set after staging leaves the edit alone, with a note");
+            }
+            expectRatings(s, file, pdb, one, engine);
+            // Chosen anew from what the stick holds now, a second save
+            // writes: nothing of the first save's reading is kept.
+            const auto again = ratingChange(s, file, 5);
+            const auto second = saveChanges({again}, s.pioneerQ(), s.engineQ());
+            assert(second.error.isEmpty() && second.leftAloneIds.isEmpty()
+                   && second.appliedIds == QStringList{again->id()} && "the edit chosen anew writes");
+            expectRatingEverywhere(s, file, 5);
+        }
+        {
+            FixtureStick s(fixture, "seabass_track_edit_since_staged_target");
+            const std::string file = s.threeCatalogTrack().filePath;
+            setRatings(s, file, 2, 2, 2);
+            const auto change = ratingChange(s, file, 5);
+            setRatings(s, file, 2, 5, 2);
+            const auto result = saveChanges({change}, s.pioneerQ(), s.engineQ());
+            assert(result.error.isEmpty() && result.leftAloneIds.isEmpty()
+                   && result.appliedIds == QStringList{change->id()} && "the staged value is no change");
+            expectRatingEverywhere(s, file, 5);
+        }
+        {
+            FixtureStick s(fixture, "seabass_track_edit_since_staged_comment");
+            const auto [track, capacity] = commentTrack(s);
+            const std::string file = track.filePath;
+            assert(saveChanges({commentChange(s, file, "as staged")}, s.pioneerQ(), s.engineQ()).error.isEmpty());
+            const auto change = commentChange(s, file, "ours");
+            oneLibraryExec(s, "UPDATE content SET djComment = ? WHERE path = ?", {"theirs", oneLibraryPathOf(s, file)});
+            const auto result = saveChanges({change}, s.pioneerQ(), s.engineQ());
+            assert(result.error.isEmpty() && result.leftAloneIds == QStringList{change->id()}
+                   && notesOf(result).contains(QStringLiteral(" was left alone: its comment changed")));
+            const TrackRows rows = buildStickPathIndex(s.pioneerQ(), s.engineQ()).rowsFor(file);
+            assert(rows.oneLibrary.comments == std::vector<std::string>{"theirs"} && "the player's comment stays");
+            assert(s.copiesOf(file).at("rekordbox").comment == "as staged" && "nothing else was written");
+        }
+        std::cout << "case 21 (a rating or comment changed on the stick after staging is left alone) OK\n";
     }
 
     return 0;

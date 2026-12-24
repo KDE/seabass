@@ -13,6 +13,7 @@
 #include "application/path_key.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/restore_backups_change.hpp"
+#include "gui/edit/changes/staged_track_check.hpp"
 #include "infrastructure/undo_fingerprint.hpp"
 #include "gui/edit/changes/mark_rekordbox_imported_change.hpp"
 #include "gui/edit/format_write_session.hpp"
@@ -394,9 +395,23 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         }
         ctx.setPlaylistOrderers(ids);
     }
+    // Named on the label, so a long look at the stick (#424, one read per
+    // staged track) does not read as the save standing still.
+    if (!changes.empty()) {
+        ctx.status(QStringLiteral("Checking what changed on the stick since you chose this"));
+    }
     for (const auto &change : changes) {
+        // Cancelled while the changes look at the stick again (#424, a
+        // read per staged track): no change has landed yet, so the loop
+        // below lands none, and the rest need not look.
+        if (ctx.cancel().cancelled()) {
+            break;
+        }
         change->beforeSave(ctx);
     }
+    // The readers those looks shared, closed before anything writes the
+    // catalogs they read.
+    closeStagedTrackReaders(ctx);
 
     size_t done = 0;
     // The unit keys of every change that landed, and once a cancel has

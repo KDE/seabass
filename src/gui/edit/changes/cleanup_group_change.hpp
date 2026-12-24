@@ -58,7 +58,7 @@ private:
     bool m_keptFileHeld = false;
     // The copies beforeSave() found changed on the stick since staging, or
     // could not read again (#424), with what it found.
-    std::vector<std::pair<domain::Track, SinceStaged>> m_changedSinceStaged;
+    std::vector<RowSinceStaged> m_changedSinceStaged;
 };
 
 }  // namespace seabass::gui

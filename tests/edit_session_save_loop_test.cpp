@@ -128,6 +128,28 @@ private:
     QStringList m_units;
 };
 
+// A FakeChange that reads the stick again before Save (#424) and counts
+// it; `cancels` cancels the save while it reads.
+class ChecksBeforeSave : public FakeChange
+{
+public:
+    ChecksBeforeSave(QString id, bool cancels, int &checks, Log &log)
+        : FakeChange(std::move(id), Behavior::Ok, log), m_cancels(cancels), m_checks(checks)
+    {
+    }
+    void beforeSave(SaveContext &ctx) override
+    {
+        ++m_checks;
+        if (m_cancels) {
+            const_cast<CancellationToken &>(ctx.cancel()).cancel();
+        }
+    }
+
+private:
+    bool m_cancels;
+    int &m_checks;
+};
+
 struct Counter
 {
     int created = 0;
@@ -295,6 +317,8 @@ int main()
         assert(result.error.isEmpty() && !result.cancelled && result.failedId.isEmpty());
         assert(hookRan && hookOk);
         assert(log.statuses.contains("apply b"));
+        assert(log.statuses.contains("Checking what changed on the stick since you chose this")
+               && "the look at the stick before writing is named on the label (#424)");
         std::cout << "case 1 (all applied) OK\n";
     }
 
@@ -923,6 +947,28 @@ int main()
         assert(!result.cancelled && "a failed save is not reported as cancelled");
         assert(!result.error.isEmpty() && result.rolledBack && result.appliedIds.isEmpty());
         std::cout << "case 2d (a linked change that fails after a cancel fails the save, not cancels it) OK\n";
+    }
+
+    // 4b. A cancel while the changes read the stick again (#424) stops the
+    //     reading there: the changes after it do not read the stick, and
+    //     nothing is applied.
+    {
+        Log log;
+        int checks = 0;
+        CancellationToken token;
+        SaveContext ctx(token, noProgress, [&](const QString &s) { log.statuses << s; }, rb, {});
+        std::vector<std::shared_ptr<PendingChange>> changes = {
+            std::make_shared<ChecksBeforeSave>("a", true, checks, log),
+            std::make_shared<ChecksBeforeSave>("b", false, checks, log),
+            std::make_shared<ChecksBeforeSave>("c", false, checks, log),
+        };
+        auto result = runSaveLoop(changes, ctx);
+        if (checks != 1) {
+            std::cerr << "case 4b: " << checks << " changes read the stick again after the cancel came\n";
+        }
+        assert(checks == 1 && "no change reads the stick after a cancel");
+        assert(result.cancelled && result.appliedIds.isEmpty() && log.applied.isEmpty());
+        std::cout << "case 4b (a cancel while the stick is read again stops the reading) OK\n";
     }
 
     // 4. An already-cancelled token applies nothing at all.
