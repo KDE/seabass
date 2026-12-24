@@ -6,15 +6,24 @@
 // the row is not missing, nothing offers to repair it away beside a healthy
 // copy, and no file is offered as a moved one, since that file may be the
 // row's own.
+//
+// And (#425): a repair a save left alone is still to be made, so the page
+// looks again after that save rather than dropping it from the list.
 
 #include "hang_limit.hpp"
 #include "onelibrary_rows_fixture.hpp"
 #include "engine_change_fixture.hpp"
+#include "gui/edit/edit_session_registry.hpp"
+#include "gui/edit/library_edit_session.hpp"
+#include "gui/edit/pending_change.hpp"
 #include "gui/library_consistency_controller.hpp"
 #include "infrastructure/paths/track_path_hook.hpp"
 #include "nothing_else_running.hpp"
+#include "progress_wait.hpp"
+#include "scratch_path.hpp"
 
 #include <QGuiApplication>
+#include <QSignalSpy>
 #include <QTest>
 
 #include <chrono>
@@ -22,7 +31,9 @@
 #include <filesystem>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 using seabass::gui::LibraryConsistencyController;
@@ -51,11 +62,35 @@ void require(bool ok, const std::string &what)
     }
 }
 
+// Stands in for a staged repair whose track changed on the stick.
+class LeavesAlone : public seabass::gui::PendingChange
+{
+public:
+    LeavesAlone(QString id, QString owner) : m_id(std::move(id)), m_owner(std::move(owner)) {}
+    QString id() const override { return m_id; }
+    QString owner() const override { return m_owner; }
+    QString description() const override { return QStringLiteral("leaves alone"); }
+    QString unit() const override { return QStringLiteral("tracks"); }
+    QStringList formatsTouched() const override { return {}; }
+    seabass::gui::ChangeOutcome apply(seabass::gui::SaveContext &) override
+    {
+        return seabass::gui::ChangeOutcome::leaveAlone(seabass::gui::LeftAloneReason::ChangedSinceStaged);
+    }
+
+private:
+    QString m_id;
+    QString m_owner;
+};
+
 }  // namespace
 
 int main(int argc, char **argv)
 {
     seabass::tests::assumeNothingElseRunning();
+    const fs::path ownHome = seabass::testing::scratchRoot() / "health_unreadable_entry_home";
+    fs::remove_all(ownHome);
+    seabass::testing::sandboxSeabassHome(ownHome / "home");
+    seabass::testing::sandboxSettings(ownHome / "config");
     QGuiApplication app(argc, argv);
     require(argc == 2, "the fixture library is named");
     const auto stick = seabass::testing::makeEngineChangeStick(seabass::pathFromUtf8(argv[1]), "health_unreadable_entry");
@@ -169,6 +204,69 @@ int main(int argc, char **argv)
     scan();
     check(health.property("unreadEntries").toStringList().isEmpty() && health.property("movedFileCount").toInt() > 0,
           "a new scan starts over");
+
+    // The same for stray cues: a track whose cues the save left alone still
+    // has them.
+    {
+        using seabass::gui::EditSessionRegistry;
+        using seabass::gui::LibraryEditSession;
+        const auto *cues = qobject_cast<QAbstractItemModel *>(health.property("junkCues").value<seabass::gui::JunkCueIssueListModel *>());
+        require(cues != nullptr && cues->rowCount() > 0, "the fixture has stray cues");
+        const int all = cues->rowCount();
+        auto *registry = EditSessionRegistry::instance();
+        LibraryEditSession *session = registry->sessionFor(registry->libraryIdForPath(stick.pioneerPath()));
+        require(session != nullptr, "the stick's edit session");
+        health.removeJunkCue(0);
+        require(session->pendingCount() == 1, "it is staged: " + health.errorMessage().toStdString());
+        require(session->stage(std::make_unique<LeavesAlone>(session->pendingIds().front(), session->editorOwner())),
+                "the stand-in takes its place");
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        session->save();
+        require(seabass::tests::waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }),
+                "the save ends");
+        require(QTest::qWaitFor([&] { return !health.busy(); }, seabass::tests::HangLimitMs), "the page is done");
+        check(cues->rowCount() == all, "stray cues left alone are still listed after the save: "
+                  + std::to_string(cues->rowCount()) + " of " + std::to_string(all));
+        registry->discardAll();
+    }
+
+    // A repair the save left alone: listed again after it.
+    {
+        using seabass::gui::EditSessionRegistry;
+        using seabass::gui::LibraryEditSession;
+        const auto *model =
+            qobject_cast<LibraryConsistencyIssueListModel *>(health.property("issues").value<QAbstractItemModel *>());
+        require(model != nullptr, "the issue list");
+        int index = -1;
+        std::string row;
+        for (std::size_t i = 0; i < model->issues().size() && index < 0; ++i) {
+            const auto &issue = model->issues()[i];
+            if (issue.kind == seabass::domain::LibraryConsistencyIssue::Kind::Missing && !issue.brokenGroup.empty()
+                && issue.brokenGroup.front().format == "onelibrary") {
+                index = static_cast<int>(i);
+                row = "onelibrary/" + issue.brokenGroup.front().sourceId;
+            }
+        }
+        require(index >= 0, "the fixture has a OneLibrary row whose file is missing");
+        auto *registry = EditSessionRegistry::instance();
+        LibraryEditSession *session = registry->sessionFor(registry->libraryIdForPath(stick.pioneerPath()));
+        require(session != nullptr, "the stick's edit session");
+        health.deleteOrphan(index);
+        require(session->pendingCount() == 1, "it is staged: " + health.errorMessage().toStdString());
+        require(session->stage(std::make_unique<LeavesAlone>(session->pendingIds().front(), session->editorOwner())),
+                "the stand-in takes its place");
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        session->save();
+        require(seabass::tests::waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }),
+                "the save ends");
+        const QVariantMap summary = finished.takeFirst().at(0).toMap();
+        require(summary.value(QStringLiteral("error")).toString().isEmpty()
+                    && summary.value(QStringLiteral("leftAlone")).toInt() == 1,
+                "the save leaves it alone: " + summary.value(QStringLiteral("error")).toString().toStdString());
+        require(QTest::qWaitFor([&] { return !health.busy(); }, seabass::tests::HangLimitMs), "the page is done");
+        check(listed().count(row) == 1, "a repair left alone is still listed after the save");
+        registry->discardAll();
+    }
     if (failed != 0) {
         return EXIT_FAILURE;
     }
