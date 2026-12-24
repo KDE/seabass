@@ -204,38 +204,6 @@ QString catalogName(const char *catalog)
     return QString::fromLatin1(catalog);
 }
 
-// Why the rows a catalog has now are not the ones it had at staging, or
-// empty when they are.
-QString drifted(const char *catalog, const CatalogRows &then, const CatalogRows &now, const QString &title)
-{
-    using State = CatalogRows::State;
-    const QString name = catalogName(catalog);
-    if (now.state == State::Ambiguous) {
-        return QStringLiteral("%1 now lists \"%2\" under more than one spelling of its path, so Seabass cannot tell "
-                              "which row is the track. Nothing was written.")
-            .arg(name, title);
-    }
-    if (then.state == State::Listed) {
-        if (now.state != State::Listed) {
-            return QStringLiteral("%1 no longer lists \"%2\", which it did when the edit was made, so no catalog was "
-                                  "written: they would disagree. Show the track again and redo the edit.")
-                .arg(name, title);
-        }
-        if (now.spelling != then.spelling || now.ids.size() != then.ids.size()) {
-            return QStringLiteral("%1 lists \"%2\" differently from when the edit was made, so no catalog was "
-                                  "written. Show the track again and redo the edit.")
-                .arg(name, title);
-        }
-        return {};
-    }
-    if (now.state == State::Listed) {
-        return QStringLiteral("%1 lists \"%2\" now and did not when the edit was made, so no catalog was written. "
-                              "Show the track again and redo the edit.")
-            .arg(name, title);
-    }
-    return {};
-}
-
 }  // namespace
 
 bool TrackRows::listedAnywhere() const
@@ -673,6 +641,41 @@ bool sameSinceStaged(const CatalogRows &then, const CatalogRows &now, TrackField
 }
 }  // namespace
 
+bool TrackFieldEditChange::listedOtherwise(const TrackRows &now)
+{
+    struct Listing
+    {
+        const char *format;
+        const CatalogRows &then;
+        const CatalogRows &now;
+    };
+    const Listing listings[] = {{"rekordbox", m_rows.rekordbox, now.rekordbox},
+                                {"onelibrary", m_rows.oneLibrary, now.oneLibrary},
+                                {"engine", m_rows.engine, now.engine}};
+    for (const Listing &at : listings) {
+        if (lost(at.then, at.now)) {
+            m_sinceStaged = 3;
+            m_listingNote = (at.now.state == CatalogRows::State::Ambiguous
+                                 ? QStringLiteral("%1 was left alone: %2 lists it under more than one spelling of its "
+                                                  "path, so Seabass cannot tell which one is the track. Open Browse "
+                                                  "Library again to see what it holds.")
+                                 : QStringLiteral("%1 was left alone: %2 no longer lists it. Open Browse Library again "
+                                                  "to see what it holds."))
+                                .arg(subject(), formatLabel(at.format));
+            return true;
+        }
+    }
+    for (const Listing &at : listings) {
+        if (listsOtherRows(at.then, at.now)) {
+            m_sinceStaged = 1;
+            m_listingNote = QStringLiteral("%1 was left alone: %2 lists it differently from when you chose its %3. %4")
+                                .arg(subject(), formatLabel(at.format), fieldName(m_value.field), chooseAnewAdvice());
+            return true;
+        }
+    }
+    return false;
+}
+
 void TrackFieldEditChange::beforeSave(SaveContext &ctx)
 {
     ++ctx.sharedForWholeSave<TrackEditCount>(CountKey, [] { return std::make_unique<TrackEditCount>(); }).edits;
@@ -701,40 +704,10 @@ void TrackFieldEditChange::beforeSave(SaveContext &ctx)
     if (now.oneLibrary.state != CatalogRows::State::NoCatalog) {
         m_oneLibraryAsFound = now.oneLibrary;
     }
+    if (listedOtherwise(now)) {
+        return;
+    }
     const TrackField field = m_value.field;
-    // Where each library lists the file, before what it holds there. A
-    // library gone from the stick, or one Seabass does not write, stays
-    // apply()'s to refuse.
-    struct Listing
-    {
-        const char *format;
-        const CatalogRows &then;
-        const CatalogRows &now;
-    };
-    const Listing listings[] = {{"rekordbox", m_rows.rekordbox, now.rekordbox},
-                                {"onelibrary", m_rows.oneLibrary, now.oneLibrary},
-                                {"engine", m_rows.engine, now.engine}};
-    for (const Listing &at : listings) {
-        if (lost(at.then, at.now)) {
-            m_sinceStaged = 3;
-            m_listingNote = (at.now.state == CatalogRows::State::Ambiguous
-                                 ? QStringLiteral("%1 was left alone: %2 lists it under more than one spelling of its "
-                                                  "path, so Seabass cannot tell which one is the track. Open Browse "
-                                                  "Library again to see what it holds.")
-                                 : QStringLiteral("%1 was left alone: %2 no longer lists it. Open Browse Library again "
-                                                  "to see what it holds."))
-                                .arg(subject(), formatLabel(at.format));
-            return;
-        }
-    }
-    for (const Listing &at : listings) {
-        if (listsOtherRows(at.then, at.now)) {
-            m_sinceStaged = 1;
-            m_listingNote = QStringLiteral("%1 was left alone: %2 lists it differently from when you chose its %3. %4")
-                                .arg(subject(), formatLabel(at.format), fieldName(field), chooseAnewAdvice());
-            return;
-        }
-    }
     // Not known to be "no rating", so not taken for the value chosen
     // against, nor for a change that could be shown beside it. One that was
     // already there when the edit was made is what the user rated over.
@@ -775,7 +748,7 @@ ChangeOutcome TrackFieldEditChange::apply(SaveContext &ctx)
     const int hint = std::max(
         1, ctx.sharedForWholeSave<TrackEditCount>(CountKey, [] { return std::make_unique<TrackEditCount>(); }).edits);
     const QString title = subject();
-    if (m_sinceStaged != 0) {
+    const auto leftAlone = [&]() {
         // Changed on the stick since it was staged, or not readable again
         // to tell (#424): written, it would replace what the player set.
         // Or listed differently, or not any more, by a library (#425).
@@ -791,86 +764,66 @@ ChangeOutcome TrackFieldEditChange::apply(SaveContext &ctx)
                          + (since == SinceStaged::Changed ? " changed on the stick after it was staged"
                                                           : " could not be read again at Save"));
         return ChangeOutcome::leaveAlone(leftAloneReason(since));
+    };
+    if (m_sinceStaged != 0) {
+        return leftAlone();
     }
     QStringList written;
     try {
-        // OneLibrary first, then Engine, then export.pdb. Each is put back
-        // by the save's rollback when a later one fails, so the order
-        // decides only which failure is met first; export.pdb's write is
-        // a whole-file replace onto the stick, the one most likely to meet
-        // a stick that is full or gone, so it goes last and a failure
-        // there has the most to roll back rather than the least.
-        // A catalog that did not list the file when the edit was staged
-        // is only looked at, read-only, to see that it still does not: it
-        // is not opened for writing, backed up for this change, or put
-        // through a write session (which would copy it back unchanged).
         if (hasEngine1x(pioneer, engine)) {
             return ChangeOutcome::failure(
                 QStringLiteral("The stick has an Engine 1.x library, which Seabass does not write, so \"%1\" was not "
                                "edited in any catalog: they would disagree.")
                     .arg(title));
         }
+        // Where every library lists the file, looked up again before the
+        // first of them is written: beforeSave() looked before any change of
+        // this save wrote, and one applied since may have deleted the track
+        // or given a library a row for its file (#425). The edit is then left
+        // alone, with nothing of it written, and the rest of the save goes on.
+        // A catalog that did not list the file when the edit was staged
+        // is only looked at, read-only, to see that it still does not: it
+        // is not opened for writing, backed up for this change, or put
+        // through a write session (which would copy it back unchanged).
+        TrackRows now;
+        infrastructure::onelibrary::OneLibraryCueWriter *oneLibrary = nullptr;
         if (m_rows.oneLibrary.state == State::Listed) {
             if (!hasOneLibrary(pioneer)) {
                 return ChangeOutcome::failure(
                     QStringLiteral("OneLibrary is no longer on the stick, so no catalog was written."));
             }
             ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), Label);
-            auto &writer = sharedOneLibraryWriter(ctx, pioneer);
-            const CatalogRows now = match(writer.contentPaths(), keyOf(m_filePath), rekordboxJoin(pioneer));
-            if (const QString why = drifted("OneLibrary", m_rows.oneLibrary, now, title); !why.isEmpty()) {
-                return ChangeOutcome::failure(why);
-            }
-            // By the catalog's own spelling: its rows, and only them.
-            const std::string path = rekordboxJoin(pioneer)(now.spelling);
-            if (rating) {
-                writer.writeAnnotationForPath(path, m_value.rating.value_or(0), std::nullopt);
-            } else {
-                writer.writeAnnotationForPath(path, std::nullopt, m_value.text);
-            }
-            written << QStringLiteral("OneLibrary");
+            oneLibrary = &sharedOneLibraryWriter(ctx, pioneer);
+            now.oneLibrary = match(oneLibrary->contentPaths(), keyOf(m_filePath), rekordboxJoin(pioneer));
         } else if (hasOneLibrary(pioneer)) {
-            // Read once for the whole save, however many tracks it edits:
-            // each read is a copy of the database (see oneLibraryContentPaths).
-            // The look before the save read it already (#424): that read
-            // is the one used.
-            const auto read = [&]() -> CatalogRows {
-                if (m_oneLibraryAsFound) {
-                    return *m_oneLibraryAsFound;
-                }
+            if (auto *writer = existingOneLibraryWriter(ctx, pioneer)) {
+                // Written by a change of this save: what it holds by now,
+                // and not what the look before the save read.
+                now.oneLibrary = match(writer->contentPaths(), keyOf(m_filePath), rekordboxJoin(pioneer));
+            } else if (m_oneLibraryAsFound) {
+                // The look before the save read it already (#424): that
+                // read is the one used.
+                now.oneLibrary = *m_oneLibraryAsFound;
+            } else {
+                // Read once for the whole save, however many tracks it edits:
+                // each read is a copy of the database (see oneLibraryContentPaths).
                 const auto &paths = ctx.sharedForWholeSave<OneLibraryPathsRead>(OneLibraryPathsKey, [&] {
                     auto rows = std::make_unique<OneLibraryPathsRead>();
                     rows->rows = infrastructure::onelibrary::oneLibraryContentPaths(pioneer);
                     return rows;
                 });
-                return match(paths.rows, keyOf(m_filePath), rekordboxJoin(pioneer));
-            };
-            const CatalogRows now = read();
-            if (const QString why = drifted("OneLibrary", m_rows.oneLibrary, now, title); !why.isEmpty()) {
-                return ChangeOutcome::failure(why);
+                now.oneLibrary = match(paths.rows, keyOf(m_filePath), rekordboxJoin(pioneer));
             }
         }
+        FormatWriteSession *engineSession = nullptr;
         if (m_rows.engine.state == State::Listed) {
             if (!hasEngine(engine)) {
                 return ChangeOutcome::failure(
                     QStringLiteral("Engine's library is no longer on the stick, so no catalog was written."));
             }
-            FormatWriteSession &session = sharedFormatWriteSession(ctx, "engine", engine, hint, Label);
-            const CatalogRows now =
-                match(infrastructure::engine::engineTrackPaths(session.writeRoot()), keyOf(m_filePath), engineJoin(engine));
-            if (const QString why = drifted("Engine", m_rows.engine, now, title); !why.isEmpty()) {
-                return ChangeOutcome::failure(why);
-            }
-            infrastructure::engine::LibdjinteropEngineCueWriter writer(session.writeRoot());
-            for (const auto id : now.ids) {
-                if (rating) {
-                    writer.writeRating(std::to_string(id), m_value.rating);
-                } else {
-                    writer.writeAnnotation(std::to_string(id), std::nullopt, m_value.text);
-                }
-            }
-            session.noteItemApplied();
-            written << productName(domain::product_names::kEngineDj);
+            engineSession = &sharedFormatWriteSession(ctx, "engine", engine, hint, Label);
+            now.engine = match(infrastructure::engine::engineTrackPaths(engineSession->writeRoot()), keyOf(m_filePath),
+                               engineJoin(engine));
         } else if (hasEngine(engine)) {
             // Engine untouched by this save so far is read once for the
             // whole save, as OneLibrary is above: a WAL-mode m.db is copied
@@ -886,55 +839,82 @@ ChangeOutcome TrackFieldEditChange::apply(SaveContext &ctx)
                     })
                     .rows;
             };
-            const CatalogRows now = existing
+            now.engine = existing
                 ? match(enginePathsUntouched(existing->writeRoot()), keyOf(m_filePath), engineJoin(engine))
                 : match(untouched(), keyOf(m_filePath), engineJoin(engine));
-            if (const QString why = drifted("Engine", m_rows.engine, now, title); !why.isEmpty()) {
-                return ChangeOutcome::failure(why);
-            }
         }
+        FormatWriteSession *pdbSession = nullptr;
+        std::unique_ptr<infrastructure::rekordbox::PdbRowWriter> pdb;
         if (m_rows.rekordbox.state == State::Listed) {
             if (!hasPdb(pioneer)) {
                 return ChangeOutcome::failure(
                     QStringLiteral("export.pdb is no longer on the stick, so no catalog was written."));
             }
-            FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, hint, Label);
-            infrastructure::rekordbox::PdbRowWriter pdb(exportPdbOf(session.writeRoot()));
-            const CatalogRows now = pdbRows(pdb, pioneer, m_filePath);
-            if (const QString why = drifted("export.pdb", m_rows.rekordbox, now, title); !why.isEmpty()) {
-                return ChangeOutcome::failure(why);
+            pdbSession = &sharedFormatWriteSession(ctx, "rekordbox", pioneer, hint, Label);
+            pdb = std::make_unique<infrastructure::rekordbox::PdbRowWriter>(exportPdbOf(pdbSession->writeRoot()));
+            now.rekordbox = pdbRows(*pdb, pioneer, m_filePath);
+        } else if (hasPdb(pioneer)) {
+            const FormatWriteSession *existing = existingFormatWriteSession(ctx, "rekordbox", pioneer);
+            const infrastructure::rekordbox::PdbRowWriter found(exportPdbOf(existing ? existing->writeRoot() : pioneer));
+            now.rekordbox = pdbRows(found, pioneer, m_filePath);
+        }
+        if (listedOtherwise(now)) {
+            return leftAlone();
+        }
+
+        // OneLibrary first, then Engine, then export.pdb. Each is put back
+        // by the save's rollback when a later one fails, so the order
+        // decides only which failure is met first; export.pdb's write is
+        // a whole-file replace onto the stick, the one most likely to meet
+        // a stick that is full or gone, so it goes last and a failure
+        // there has the most to roll back rather than the least.
+        if (oneLibrary) {
+            // By the catalog's own spelling: its rows, and only them.
+            const std::string path = rekordboxJoin(pioneer)(now.oneLibrary.spelling);
+            if (rating) {
+                oneLibrary->writeAnnotationForPath(path, m_value.rating.value_or(0), std::nullopt);
+            } else {
+                oneLibrary->writeAnnotationForPath(path, std::nullopt, m_value.text);
             }
-            for (const auto id : now.ids) {
+            written << QStringLiteral("OneLibrary");
+        }
+        if (engineSession) {
+            infrastructure::engine::LibdjinteropEngineCueWriter writer(engineSession->writeRoot());
+            for (const auto id : now.engine.ids) {
+                if (rating) {
+                    writer.writeRating(std::to_string(id), m_value.rating);
+                } else {
+                    writer.writeAnnotation(std::to_string(id), std::nullopt, m_value.text);
+                }
+            }
+            engineSession->noteItemApplied();
+            written << productName(domain::product_names::kEngineDj);
+        }
+        if (pdb) {
+            for (const auto id : now.rekordbox.ids) {
                 const auto row = static_cast<uint32_t>(id);
                 if (rating) {
                     // 0 is how export.pdb says "no stars": the byte has no
                     // other value for it.
-                    pdb.setTrackRating(row, m_value.rating.value_or(0));
+                    pdb->setTrackRating(row, m_value.rating.value_or(0));
                 } else {
                     std::string refusal;
-                    if (!pdb.setTrackComment(row, m_value.text, &refusal)) {
+                    if (!pdb->setTrackComment(row, m_value.text, &refusal)) {
                         return ChangeOutcome::failure(
                             QStringLiteral("The comment on \"%1\" cannot be written into export.pdb: %2.")
                                 .arg(title, QString::fromStdString(refusal.empty() ? "its row has gone" : refusal)));
                     }
                 }
             }
-            if (!pdb.commit()) {
+            if (!pdb->commit()) {
                 return ChangeOutcome::failure(QStringLiteral("Could not write export.pdb."));
             }
-            session.noteItemApplied();
+            pdbSession->noteItemApplied();
             // The origin ledger records export.pdb's ratings and comments
             // (the rekordbox baseline is read from it), so only a value
             // that reached export.pdb is reported.
             m_wroteRekordboxSide = true;
             written << QStringLiteral("export.pdb");
-        } else if (hasPdb(pioneer)) {
-            const FormatWriteSession *existing = existingFormatWriteSession(ctx, "rekordbox", pioneer);
-            const infrastructure::rekordbox::PdbRowWriter pdb(exportPdbOf(existing ? existing->writeRoot() : pioneer));
-            const CatalogRows now = pdbRows(pdb, pioneer, m_filePath);
-            if (const QString why = drifted("export.pdb", m_rows.rekordbox, now, title); !why.isEmpty()) {
-                return ChangeOutcome::failure(why);
-            }
         }
     } catch (const std::exception &e) {
         return ChangeOutcome::failure(QStringLiteral("Could not write the %1 of \"%2\": %3")
@@ -945,8 +925,8 @@ ChangeOutcome TrackFieldEditChange::apply(SaveContext &ctx)
     }
     if (written.isEmpty()) {
         // Staging refuses a track no catalog lists, and a catalog that
-        // listed it and does not now fails above: this is only reached
-        // when the stick lost all of them at once.
+        // listed it and does not now leaves the edit alone above: this
+        // is only reached when the stick lost all of them at once.
         return ChangeOutcome::failure(
             QStringLiteral("No catalog on the stick lists \"%1\" any more, so nothing was written.").arg(title));
     }

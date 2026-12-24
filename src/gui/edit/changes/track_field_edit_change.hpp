@@ -202,6 +202,14 @@ public:
     const std::string &filePath() const { return m_filePath; }
 
 private:
+    // Whether a library lists the file other than when the edit was staged
+    // (#425): sets m_sinceStaged and m_listingNote. A library gone from the
+    // stick, or one Seabass does not write, is apply()'s to refuse. Asked
+    // before the save writes, and again in apply() before the first write: a
+    // change earlier in the same save may have deleted the track, or given a
+    // library a row for its file.
+    bool listedOtherwise(const TrackRows &now);
+
     QString m_pioneerRoot;
     QString m_enginePath;
     std::string m_filePath;
@@ -221,7 +229,8 @@ private:
     QString m_listingNote;
     // OneLibrary's rows for the file as beforeSave() read them, when it
     // could: apply() checks an unlisted file against them rather than
-    // decrypting the database a second time for the same save.
+    // decrypting the database a second time for the same save, as long as no
+    // change of the save has written OneLibrary.
     std::optional<CatalogRows> m_oneLibraryAsFound;
 };
 
