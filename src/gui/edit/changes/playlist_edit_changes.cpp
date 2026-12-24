@@ -318,7 +318,7 @@ std::optional<std::int64_t> engineListIdOf(const std::string &library, const std
     if (ids.size() > 1) {
         throw std::runtime_error("Engine has " + std::to_string(ids.size()) + " playlists named \"" + path
                                  + "\", so it is not clear which one is meant and nothing was written. Rename one of "
-                                   "them in Engine DJ, then scan the stick again.");
+                                   "them in Engine DJ, then open this page again.");
     }
     if (ids.empty()) {
         return std::nullopt;
@@ -2653,7 +2653,7 @@ std::string createRefusalFor(const std::string &playlist, const std::vector<std:
     }
     return "\"" + playlist
            + "\" is not created: without its titles Seabass cannot tell a playlist inside a folder from one whose "
-             "name holds a \"/\". Scan the stick again and stage it once more.";
+             "name holds a \"/\". Open this page again and stage it once more.";
 }
 
 namespace
@@ -2716,7 +2716,8 @@ EngineMarksLocation engineMarksLocationOrThrow(const std::string &enginePath, co
            && "an Engine library folder always has a stick root above it");
     throw std::runtime_error(whatFor + ": the Engine library at \"" + enginePath
                              + "\" could not be read for its uuid (Database2/m.db), so the folder mark could not "
-                               "be keyed to it. Nothing was saved. Scan the stick again, then save again.");
+                               "be keyed to it. Nothing was saved. Check the library in Library Health, then "
+                               "save again.");
 }
 
 // Reads the store strictly -- a store that cannot be read is an error here,
@@ -3211,7 +3212,7 @@ ChangeOutcome DeletePlaylistChange::apply(SaveContext &ctx)
         return ChangeOutcome::failure(
             QStringLiteral("\"%1\" is not deleted, nothing of it was changed: the save was not told which folders it "
                            "lies in, so it cannot tell it from another playlist that reads the same. Keep the playlist "
-                           "(its menu, Keep this playlist), scan the stick again, then delete it from its row in Browse.")
+                           "(its menu, Keep this playlist), open Browse Library again, then delete it from its row.")
                 .arg(QString::fromStdString(m_playlist)));
     }
     const std::string pioneer = m_pioneerRoot.toStdString();
@@ -3246,7 +3247,7 @@ ChangeOutcome DeletePlaylistChange::apply(SaveContext &ctx)
                 if (node == nodes.end()) {
                     throw std::runtime_error("Engine's playlist \"" + m_playlist
                                              + "\" is there but not in its playlist list, so nothing of it was "
-                                               "deleted. Scan the stick again, then delete it once more.");
+                                               "deleted. Open this page again, then delete it once more.");
                 }
                 if (isAnother("engine", node->titles)) {
                     engineListId.reset();
@@ -3501,7 +3502,7 @@ QStringList onlyWhereItIs(SaveContext &ctx, const QString &changeId, const QStri
                 throw std::runtime_error("\"" + playlist
                                          + "\" is not changed: the save was not told which folders it lies in, and the "
                                            "libraries have different playlists that read the same. Take this edit back, "
-                                           "scan the stick again, then make it again from the playlist's row in Browse.");
+                                           "open Browse Library again, then make it again from the playlist's row.");
             }
         };
         if (libraries.contains(QStringLiteral("rekordbox"))) {
@@ -7283,8 +7284,8 @@ ChangeOutcome DeleteFolderChange::apply(SaveContext &ctx)
             if (rows.deletePlaylist(static_cast<uint32_t>(*pdbId)) == 0) {
                 throw std::runtime_error("rekordbox did not delete the folder \"" + spoken + "\": it was there and empty a "
                                          "moment before, so its file did not take the change. Seabass puts the "
-                                         "stick back as it was before this save; rescan the stick, then delete "
-                                         "the folder again.");
+                                         "stick back as it was before this save. Open Browse Library again, "
+                                         "then delete the folder once more.");
             }
             rows.endEdit();
             session.noteItemApplied();
@@ -7294,8 +7295,8 @@ ChangeOutcome DeleteFolderChange::apply(SaveContext &ctx)
             if (sharedOneLibraryWriter(ctx, pioneer).deletePlaylist(spoken) == 0) {
                 throw std::runtime_error("OneLibrary did not delete the folder \"" + spoken + "\": it was there and empty a "
                                          "moment before, so its file did not take the change. Seabass puts the "
-                                         "stick back as it was before this save; rescan the stick, then delete "
-                                         "the folder again.");
+                                         "stick back as it was before this save. Open Browse Library again, "
+                                         "then delete the folder once more.");
             }
             ++done;
         }
@@ -7305,8 +7306,8 @@ ChangeOutcome DeleteFolderChange::apply(SaveContext &ctx)
             if (infrastructure::engine::deleteEnginePlaylistById(session.writeRoot(), *engineId) <= 0) {
                 throw std::runtime_error("Engine DJ did not delete the folder \"" + spoken + "\": it was there and empty a "
                                          "moment before, so its file did not take the change. Seabass puts the "
-                                         "stick back as it was before this save; rescan the stick, then delete "
-                                         "the folder again.");
+                                         "stick back as it was before this save. Open Browse Library again, "
+                                         "then delete the folder once more.");
             }
             session.noteItemApplied();
             ++done;

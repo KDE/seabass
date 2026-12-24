@@ -275,13 +275,13 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
             }
             if (!engineByTitles()) {
                 notTheOne = QStringLiteral("Seabass could not read which folders \"%1\" lies in, so it cannot tell it "
-                                           "from another playlist that reads the same: nothing was changed. Scan the "
-                                           "stick again, then choose the library to follow once more.")
+                                           "from another playlist that reads the same: nothing was changed. Open "
+                                           "Library Health again, then choose the library to follow once more.")
                                 .arg(QString::fromStdString(m_playlist));
             } else if (there != m_referenceTitles) {
                 notTheOne = QStringLiteral("In %1, \"%2\" is another playlist, with other folders and another name that "
-                                           "only read the same: nothing was changed. Scan the stick again, then choose "
-                                           "the library to follow once more.")
+                                           "only read the same: nothing was changed. Open Library Health again, then "
+                                           "choose the library to follow once more.")
                                 .arg(libraryName(format), QString::fromStdString(m_playlist));
             }
         };
@@ -476,8 +476,8 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
             const auto slash = m_playlist.rfind('/');  // path-ok: display only, names the folder in a refusal
             return ChangeOutcome::failure(
                 QStringLiteral("\"%1\" holds the tracks of Engine's playlist \"%2\" on the Pioneer side, so Seabass "
-                               "does not make it in Engine as a playlist of its own: nothing was changed. Scan the "
-                               "stick again: the check then compares it with \"%2\".")
+                               "does not make it in Engine as a playlist of its own: nothing was changed. Open "
+                               "Library Health again: the check then compares it with \"%2\".")
                     .arg(QString::fromStdString(m_playlist), QString::fromStdString(m_playlist.substr(0, slash))));
         }
         if (!unsureChild.isEmpty()) {
@@ -485,8 +485,8 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
         }
         if (rekordboxLacksIt) {
             return ChangeOutcome::failure(
-                QStringLiteral("rekordbox has no playlist \"%1\" any more, so nothing was changed. Scan the stick "
-                               "again, then run Align once more.")
+                QStringLiteral("rekordbox has no playlist \"%1\" any more, so nothing was changed. Open Library "
+                               "Health again, then choose the library to follow once more.")
                     .arg(QString::fromStdString(m_playlist)));
         }
         // #361: where this change would make the playlist on the Pioneer
@@ -529,8 +529,8 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
                 if (tracksChildEngineId == 0 && !engineCreates) {
                     return ChangeOutcome::failure(
                         QStringLiteral("In %1 \"%2\" is a folder, and Engine has no playlist \"%2\" whose tracks it could "
-                                       "hold: nothing was changed. Rename the folder or the playlist, then scan the "
-                                       "stick again.")
+                                       "hold: nothing was changed. Rename the folder or the playlist, then open "
+                                       "Library Health again.")
                             .arg(libraryName(a.format), QString::fromStdString(m_playlist)));
                 }
                 if (const QString why = pioneerTracksChildRefusal(ctx, m_pioneerRoot, a.format, tree, m_playlist);
@@ -595,13 +595,13 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
                 const std::vector<std::int64_t> ids = infrastructure::engine::enginePlaylistIdsAtPath(root, m_playlist);
                 if (ids.empty()) {
                     throw std::runtime_error("engine: no playlist \"" + m_playlist
-                                             + "\" (it may have been renamed or removed since it was read); scan the "
-                                               "stick again and retry");
+                                             + "\" (it may have been renamed or removed since it was read); open "
+                                               "Library Health again and retry");
                 }
                 if (ids.size() > 1) {
                     throw std::runtime_error("engine: " + std::to_string(ids.size()) + " playlists spell \"" + m_playlist
-                                             + "\"; refusing to pick one. Scan the stick again, or rename one of them "
-                                               "in Engine DJ");
+                                             + "\"; refusing to pick one. Rename one of them in Engine DJ, then open "
+                                               "Library Health again");
                 }
                 return ids.front();
             }
@@ -616,7 +616,7 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
             if (m_scannedEngineId != 0 && id != m_scannedEngineId) {
                 throw std::runtime_error("Engine's playlist \"" + m_playlist
                                          + "\" is not the one the scan planned from, so nothing was changed. "
-                                           "Scan the stick again and run Align once more.");
+                                           "Open Library Health again, then choose the library to follow once more.");
             }
             return id;
         };
@@ -680,8 +680,8 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
                 }
                 if (!playlist) {
                     return ChangeOutcome::failure(
-                        QStringLiteral("rekordbox has no playlist \"%1\" any more. Scan the stick again, then run "
-                                       "Align once more.")
+                        QStringLiteral("rekordbox has no playlist \"%1\" any more. Open Library Health again, "
+                                       "then choose the library to follow once more.")
                             .arg(QString::fromStdString(m_playlist)));
                 }
                 size_t cleared = 0;

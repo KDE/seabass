@@ -505,7 +505,7 @@ bool reorderEnginePlaylistById(const std::string &engineLibraryPath, std::int64_
 // down, each level found among the children of the one above (a "/" in a
 // title stays in that title).
 // Refuses, before anything is written, when no playlist matches (it may
-// have been renamed or removed since it was read: scan the stick again)
+// have been renamed or removed since it was read: the page is opened again)
 // and when more than one does (rename one in Engine DJ). Needs a write root: they open m.db read-write (BEGIN IMMEDIATE,
 // rolled back), as the writers do; so does enginePlaylistIdsAtPath below.
 std::int64_t resolveEnginePlaylistId(const std::string &engineLibraryPath, const std::vector<std::string> &titles);

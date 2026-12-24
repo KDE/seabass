@@ -45,8 +45,8 @@ std::vector<std::string> titlesOrOne(const std::string &path, std::vector<std::s
 
 QString titlesUnknown(const std::string &path)
 {
-    return QStringLiteral("Seabass does not know which folders %1 lies in, so nothing was written. Scan the stick "
-                          "again, then sync again.")
+    return QStringLiteral("Seabass does not know which folders %1 lies in, so nothing was written. Open Sync "
+                          "after rekordbox Export again, then sync again.")
         .arg(quotedPath(path));
 }
 
@@ -129,8 +129,8 @@ ChangeOutcome CreateEnginePlaylistChange::apply(SaveContext &ctx)
         if (existing > 1) {
             return ChangeOutcome::failure(
                 QStringLiteral("Engine has %1 playlists named %2, so it is not clear which one is meant and no "
-                               "other was created. Rename one of them in Engine DJ, scan the stick again and run "
-                               "Sync once more.")
+                               "other was created. Rename one of them in Engine DJ, then open Sync after "
+                               "rekordbox Export again.")
                     .arg(existing)
                     .arg(quotedPath(m_path)));
         }
@@ -236,14 +236,15 @@ ChangeOutcome RenameEnginePlaylistChange::apply(SaveContext &ctx)
             }
             return ChangeOutcome::failure(
                 QStringLiteral("Engine has no playlist %1 any more (probably renamed or removed on the player or in "
-                               "Engine DJ since the scan), so it was not renamed; scan the stick again and Sync shows "
-                               "what is left to do.")
+                               "Engine DJ since the scan), so it was not renamed. Open Sync after rekordbox Export "
+                               "again: it shows what is left to do.")
                     .arg(quotedPath(m_from)));
         }
         if (fromIds.size() > 1) {
             return ChangeOutcome::failure(
                 QStringLiteral("Engine has %1 playlists named %2, so it is not clear which one to rename and none was "
-                               "renamed. Rename one of them in Engine DJ, scan the stick again and run Sync once more.")
+                               "renamed. Rename one of them in Engine DJ, then open Sync after rekordbox Export "
+                               "again.")
                     .arg(fromIds.size())
                     .arg(quotedPath(m_from)));
         }
@@ -251,7 +252,7 @@ ChangeOutcome RenameEnginePlaylistChange::apply(SaveContext &ctx)
         if (m_engineId != 0 && fromId != m_engineId) {
             return ChangeOutcome::failure(
                 QStringLiteral("Seabass did not rename %1: Engine has another playlist there than when the stick was "
-                               "read. Scan the stick again, then sync again.")
+                               "read. Open Sync after rekordbox Export again, then sync again.")
                     .arg(quotedPath(m_from)));
         }
         if (m_from == m_to) {
@@ -293,8 +294,8 @@ ChangeOutcome RenameEnginePlaylistChange::apply(SaveContext &ctx)
         ctx.log().record(label + ": renamed the Engine playlist \"" + m_from + "\" to \"" + m_to + "\"");
     } catch (const std::exception &e) {
         return ChangeOutcome::failure(
-            QStringLiteral("Engine could not rename the playlist %1 to %2. Scan the stick again and run Sync once "
-                           "more; if it fails the same way, this is the detail to report: %3")
+            QStringLiteral("Engine could not rename the playlist %1 to %2. Open Sync after rekordbox Export "
+                           "again, then sync again; if it fails the same way, this is the detail to report: %3")
                 .arg(quotedPath(m_from), quotedPath(m_to), QString::fromStdString(e.what())));
     }
     return ChangeOutcome::success();
@@ -341,7 +342,7 @@ public:
             if (ids.size() == 1 && m_engineId != 0 && ids.front() != m_engineId) {
                 return ChangeOutcome::failure(
                     QStringLiteral("Seabass did not delete %1: Engine has another playlist there than when the stick was "
-                                   "read. Scan the stick again, then sync again.")
+                                   "read. Open Sync after rekordbox Export again, then sync again.")
                         .arg(quotedPath(m_path)));
             }
             if (ids.size() == 1) {

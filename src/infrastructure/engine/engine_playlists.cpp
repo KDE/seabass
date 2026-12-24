@@ -1232,7 +1232,7 @@ std::string spelledPathOfId(const PlaylistTree &tree, std::int64_t id)
     const auto it = tree.spelled.find(id);
     if (it == tree.spelled.end()) {
         throw std::runtime_error("engine: no playlist with id=" + std::to_string(id)
-                                 + " any more (it was removed since it was looked up); scan the stick again and retry");
+                                 + " any more (it was removed since it was looked up); open this page again and retry");
     }
     return it->second;
 }
@@ -1489,13 +1489,13 @@ std::int64_t resolveEnginePlaylistId(const std::string &engineLibraryPath, const
     const auto ids = playlistsByTitles(readPlaylistTree(db), titles);
     if (ids.empty()) {
         throw std::runtime_error("engine: no playlist \"" + spelled
-                                 + "\" (it may have been renamed or removed since it was read); scan the stick again "
+                                 + "\" (it may have been renamed or removed since it was read); open this page again "
                                    "and retry");
     }
     if (ids.size() > 1) {
         throw std::runtime_error("engine: " + std::to_string(ids.size()) + " playlists are titled \"" + spelled
-                                 + "\" in one folder; refusing to pick one. Rename one of them in Engine DJ and scan "
-                                   "the stick again");
+                                 + "\" in one folder; refusing to pick one. Rename one of them in Engine DJ, then "
+                                   "open this page again");
     }
     return ids.front();
 }
@@ -1529,7 +1529,7 @@ int deleteEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t 
             }
             if (!match) {
                 throw std::runtime_error("engine: playlist id=" + std::to_string(playlistId)
-                                         + " is not where its titles say; scan the stick again and retry");
+                                         + " is not where its titles say; open this page again and retry");
             }
             top = match;
             level = match->children();

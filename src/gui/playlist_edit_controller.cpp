@@ -198,8 +198,8 @@ DeleteReach deleteReach(const PlaylistWhereabouts &where, const std::optional<do
 QString titlesUnknown(const QString &playlist)
 {
     return QStringLiteral("\"%1\" is not deleted: Seabass could not read which folders it lies in, so it cannot tell "
-                          "it from another playlist that reads the same. Scan the stick again, then delete it from its "
-                          "row in Browse.")
+                          "it from another playlist that reads the same. Open Browse Library again, then delete it "
+                          "from its row.")
         .arg(playlist);
 }
 
@@ -208,8 +208,8 @@ QString deleteRefusal(const QString &playlist, const DeleteReach &reach)
 {
     if (!reach.undecided.isEmpty()) {
         return QStringLiteral("\"%1\" is not deleted: %2 have different playlists that read the same, and Seabass "
-                              "cannot tell which one you mean. Scan the stick again, then delete it from its row in "
-                              "Browse.")
+                              "cannot tell which one you mean. Open Browse Library again, then delete it from its "
+                              "row.")
             .arg(playlist, spokenNames(reach.undecided));
     }
     return reach.libraries.isEmpty() ? QStringLiteral("\"%1\" is not deleted. %2").arg(playlist, reach.why) : QString();
@@ -233,7 +233,7 @@ QString trackEditUnknown(const QString &playlist, const OnlyPlaylist &only)
         return {};
     }
     return QStringLiteral("\"%1\" is not changed: Seabass could not read which folders it lies in, so it cannot tell it "
-                          "from another playlist that reads the same. Scan the stick again, then try again.")
+                          "from another playlist that reads the same. Open Browse Library again, then try again.")
         .arg(playlist);
 }
 
@@ -1395,7 +1395,7 @@ PlaylistEditController::FolderPlan PlaylistEditController::planFolder(const QStr
                                  .arg(path)
                            : QStringLiteral("No library on the stick has a folder \"%1\", so there is nothing to "
                                             "delete; it may have gone or been renamed since the stick was read. "
-                                            "Rescan the stick, then choose the folder again.")
+                                            "Open Browse Library again, then choose the folder once more.")
                                  .arg(path);
         return plan;
     }
@@ -3140,8 +3140,8 @@ bool PlaylistEditController::renamePlaylist(const QString &rekordboxPath,
         renamed = (titles.mid(0, titles.size() - 1) + QStringList{name}).join(QLatin1Char('/'));
     } else if (playlist.contains(QLatin1Char('/'))) {
         setErrorMessage(QStringLiteral("\"%1\" is not renamed: without its titles Seabass cannot tell a playlist "
-                                       "inside a folder from one whose name holds a \"/\". Scan the stick again "
-                                       "and rename it once more.")
+                                       "inside a folder from one whose name holds a \"/\". Open Browse Library "
+                                       "again and rename it once more.")
                             .arg(playlist));
         return false;
     } else {
@@ -3490,8 +3490,8 @@ bool PlaylistEditController::renameFolder(const QString &rekordboxPath, const QS
                const bool aFolder = !where.folders.isEmpty() || where.holdingOthers.contains(QStringLiteral("engine"));
                if (libraries.isEmpty() || !aFolder) {
                    setErrorMessage(where.having.isEmpty()
-                                       ? QStringLiteral("No library on the stick has a folder \"%1\". Scan the "
-                                                        "stick again.")
+                                       ? QStringLiteral("No library on the stick has a folder \"%1\". Open "
+                                                        "Browse Library again to see what it holds.")
                                              .arg(folder)
                                        : QStringLiteral("\"%1\" is not renamed: it is not a folder in any library "
                                                         "on the stick. Rename it as a playlist instead.")
