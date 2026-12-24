@@ -103,6 +103,15 @@ private:
     seabass::gui::ChangeOutcome m_outcome;
 };
 
+// The same as a playlist tree edit: beside another change, the second half
+// of the save.
+class TreeNoopChange : public NoopChange
+{
+public:
+    using NoopChange::NoopChange;
+    bool reshapesPlaylistTree() const override { return true; }
+};
+
 // A change that finds what it was for there already (#410: a track the
 // playlist holds): a skip that says it was found done.
 class FoundDoneChange : public NoopChange
@@ -3007,6 +3016,115 @@ int main(int argc, char **argv)
         }
         assert(registry->ejectRefusal(root).isEmpty());
         std::cout << "case 34 (#371: every hold on a stick keeps Eject out, naming what runs) OK\n";
+    }
+
+    // Case 35 (#425): changes left alone because the stick changed since
+    // they were chosen are told by id, of both halves of a save, and as
+    // each is told off the list; one left alone for another reason is not.
+    {
+        using seabass::gui::ChangeOutcome;
+        using seabass::gui::LeftAloneReason;
+        const fs::path folder = scratch / "changed-since";
+        fs::remove_all(folder);
+        fs::create_directories(folder);
+        EditSessionRegistry registry(lockStoreIn(locks));
+        const QString id = QStringLiteral("lib-changed-since");
+        LibraryEditSession *session = registry.openSession(id, QStringLiteral("CS"),
+                                                           seabass::gui::pathToQString(folder / "PIONEER"));
+        const ChangeOutcome changed = ChangeOutcome::leaveAlone(LeftAloneReason::ChangedSinceStaged);
+        assert(session->stage(std::make_unique<NoopChange>(QStringLiteral("test:first"), nullptr, changed)));
+        assert(session->stage(std::make_unique<NoopChange>(QStringLiteral("test:other"), nullptr, ChangeOutcome::leaveAlone())));
+        assert(session->stage(std::make_unique<TreeNoopChange>(QStringLiteral("test:tree"), nullptr, changed)));
+        QStringList toldAsChanged;
+        QObject::connect(session, &LibraryEditSession::changeApplied, session, [&](const QString &changeId) {
+            if (session->lastChangedSinceStagedIds().contains(changeId)) {
+                toldAsChanged << changeId;
+            }
+        });
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        session->save();
+        waitForSave(finished, session);
+        const QVariantMap summary = finished.takeFirst().at(0).toMap();
+        assert(summary.value("error").toString().isEmpty());
+        assert(summary.value("skipped").toInt() == 3);
+        const QStringList both{QStringLiteral("test:first"), QStringLiteral("test:tree")};
+        assert(session->lastChangedSinceStagedIds() == both && "both halves, and not the other one");
+        assert(toldAsChanged == both && "known when each is told");
+        registry.closeSession(id);
+        fs::remove_all(folder);
+        std::cout << "case 35 (#425: changed since it was chosen, told by id over both halves) OK" << std::endl;
+    }
+
+    // Case 36 (#425): Undo Last Save right after a save whose left-alone
+    // edit was staged again: the edit goes and the save is undone. Once the
+    // user has staged that edit himself it is his, and undo waits for it as
+    // for any other. An undo that does not run says the edit is gone.
+    {
+        const fs::path stick = scratch / "undo-staged-again";
+        fs::remove_all(stick);
+        const fs::path anlz = stick / "PIONEER" / "USBANLZ" / "P001";
+        fs::create_directories(anlz);
+        const fs::path file = anlz / "ANLZ0000.DAT";
+        std::ofstream(file, std::ios::binary) << "before the save";
+        const auto held = [&] {
+            std::ifstream in(file, std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        };
+        EditSessionRegistry registry(lockStoreIn(locks));
+        const QString id = QStringLiteral("lib-undo-staged-again");
+        LibraryEditSession *session =
+            registry.openSession(id, QStringLiteral("USA"), seabass::gui::pathToQString(stick / "PIONEER"));
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        const auto saveOne = [&] {
+            assert(session->stage(std::make_unique<WritesChange>(QStringLiteral("test:lands"),
+                                                                 std::vector<fs::path>{file}, "saved")));
+            session->save();
+            waitForSave(finished, session);
+            assert(finished.takeFirst().at(0).toMap().value("error").toString().isEmpty());
+            assert(held() == "saved" && session->canUndo());
+        };
+        const QString again = QStringLiteral("test:again");
+
+        saveOne();
+        assert(session->stageAgain(std::make_unique<NoopChange>(again)));
+        assert(session->pendingCount() == 1 && session->canUndo() && "staged again, and undo is still offered");
+        assert(!session->stageAgain(std::make_unique<NoopChange>(again)) && "one staged already stays");
+        session->undoLastSave();
+        waitForSave(finished, session);
+        const QVariantMap undone = finished.takeFirst().at(0).toMap();
+        if (!undone.value("error").toString().isEmpty()) {
+            std::cerr << "the undo failed: " << undone.value("error").toString().toStdString() << std::endl;
+            assert(false);
+        }
+        assert(held() == "before the save" && "the save is undone");
+        assert(session->pendingCount() == 0 && "and what it had left over is off the list");
+        assert(!undone.value("notes").toString().contains(QStringLiteral("staged again")) && "nothing to say about it");
+
+        // The user's own from here: undo leaves it, and does not run.
+        saveOne();
+        assert(session->stageAgain(std::make_unique<NoopChange>(again)));
+        assert(session->stage(std::make_unique<NoopChange>(again)));
+        session->undoLastSave();
+        assert(!session->writing() && finished.isEmpty() && "undo waits for an edit the user made");
+        assert(session->pendingCount() == 1 && held() == "saved");
+        session->discard();
+
+        // The backup is gone: the undo cannot run, and says what it dropped.
+        assert(session->canUndo());
+        assert(session->stageAgain(std::make_unique<NoopChange>(again)));
+        for (const auto &record : session->lastSaveBackups()) {
+            fs::remove_all(seabass::gui::pathFromQString(record.backupDir) / seabass::gui::pathFromQString(record.id));
+        }
+        session->undoLastSave();
+        waitForSave(finished, session);
+        const QVariantMap refused = finished.takeFirst().at(0).toMap();
+        assert(!refused.value("error").toString().isEmpty() && held() == "saved");
+        assert(refused.value("notes").toString().contains(
+            QStringLiteral("One edit that was staged again after the last save is not staged any more.")));
+        session->discard();
+        registry.closeSession(id);
+        fs::remove_all(stick);
+        std::cout << "case 36 (#425: Undo Last Save over an edit staged again) OK" << std::endl;
     }
 
     std::cout << "edit_session_registry_test: all cases passed\n";
