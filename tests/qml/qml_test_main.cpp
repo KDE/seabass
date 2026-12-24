@@ -5963,7 +5963,7 @@ public:
             const auto rate = [](MetadataRestoreProposal &p, int now) {
                 p.ratingOffered = p.ratingConflict = true;
                 p.rating = 5;
-                p.stickTrack.rating = now;
+                p.stickTrack.rating = p.stickTrack.catalogRows[0].annotation.rating = now;
             };
             auto &all = result.proposals[0];
             rate(all, 2);
@@ -5976,7 +5976,7 @@ public:
             all.cuesFillAGap = false;
             all.commentOffered = all.commentConflict = true;
             all.comment = "from the backup";
-            all.stickTrack.comment = "drop at 1:04";
+            all.stickTrack.comment = all.stickTrack.catalogRows[0].annotation.comment = "drop at 1:04";
             auto &rated = result.proposals[1];
             rate(rated, 3);
             rated.cues.clear();

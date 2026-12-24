@@ -237,7 +237,10 @@ backed up.
 Restore Metadata asks the same of the stick (#463): the row names the cues
 (Engine's and loops among them), the rating and the comment on the stick that
 go, in the warning colour, and Select All leaves the track to be ticked by hand
-and says how many it left. A cue in the first second, one within the tolerance
+and says how many it left. Every library is asked for what it has itself, so a
+comment only OneLibrary holds counts, and so does an Engine rating that differs
+from DeviceLibrary's; DeviceLibrary's comment does not, as a restore leaves it.
+A cue in the first second, one within the tolerance
 of the backup's and one on a pad the DJ just chose a side for hold nothing
 back, and a play count is never restored. Neither dates nor stick ids excuse a
 value: a stick a full backup was put back on is held back too, because its

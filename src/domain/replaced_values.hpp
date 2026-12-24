@@ -9,6 +9,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <vector>
 
 namespace seabass::domain
 {
@@ -59,6 +60,9 @@ struct ReplacedValues
     int cueNames = 0;    // of cues that stay, Engine's own among them
     std::optional<int> rating;
     std::string comment;
+    // Of a restore, where the libraries differ on it.
+    std::vector<int> moreRatings;
+    std::vector<std::string> moreComments;
     std::optional<int> playCount;  // a higher one than is written
     bool playlists = false;  // some, and another stick may have brought them
     // Cues, their names, a rating or a comment among them came from another

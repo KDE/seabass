@@ -1459,6 +1459,13 @@ int main()
             assert(plan.size() == 1);
             return plan[0].replaced(false);
         };
+        // Every library has the track's rating and comment.
+        const auto inEach = [](Track track) {
+            for (CatalogRowRef &row : track.catalogRows) {
+                row.annotation = {track.rating, track.comment};
+            }
+            return track;
+        };
 
         // Emptied, or exported without: all gaps, nothing replaced.
         assert(!planned(onStick({})).any() && !planned(onStick({})).conflict);
@@ -1466,11 +1473,11 @@ int main()
         // Each of the three alone.
         Track rated = onStick({});
         rated.rating = 2;
-        auto gone = planned(rated);
+        auto gone = planned(inEach(rated));
         assert(gone.rating == 2 && gone.cues == 0 && gone.comment.empty() && gone.conflict);
         Track commented = onStick({});
         commented.comment = "mine";
-        gone = planned(commented);
+        gone = planned(inEach(commented));
         assert(gone.comment == "mine" && !gone.rating && gone.conflict);
         // Pad 1 elsewhere goes, pad 5 stays.
         gone = planned(onStick({hotCue(1, 45'000.0), hotCue(5, 120'000.0)}));
@@ -1480,7 +1487,7 @@ int main()
         Track same = onStick({hotCue(1, 30'000.0), hotCue(2, 60'000.0)});
         same.rating = 4;
         same.comment = "peak time";
-        assert(!planned(same).any());
+        assert(!planned(inEach(same)).any());
         // Cues within the tolerance, or in the first second, hold nothing back.
         assert(!planned(onStick({hotCue(1, 30'020.0)})).conflict);
         assert(!planned(onStick({hotCue(1, 0.0)})).conflict);
@@ -1494,6 +1501,7 @@ int main()
         // DeviceLibrary alone keeps its comment.
         Track deviceOnly = onStick({}, {"rekordbox"});
         deviceOnly.comment = "mine";
+        deviceOnly = inEach(deviceOnly);
         assert(!planned(deviceOnly).any() && !planned(deviceOnly).conflict);
 
         // Put back to an older state of itself: named and held back like any
@@ -1501,6 +1509,7 @@ int main()
         Track older = onStick({hotCue(1, 45'000.0)});
         older.rating = 2;
         older.comment = "mine";
+        older = inEach(older);
         gone = planned(older);
         assert(gone.cues == 1 && gone.rating == 2 && gone.comment == "mine" && gone.conflict);
         // More cues win over an edit the stick got later.
@@ -1521,6 +1530,31 @@ int main()
         assert(pads.padsOpen() && !pads.replaced(false).any() && "still in question");
         pads.answer = MetadataRestoreProposal::PadAnswer::Rekordbox;
         assert(pads.replaced(false).cues == 1 && !pads.replaced(false).conflict);
+
+        // One only OneLibrary has: the track itself is read without it, so
+        // the restore looks like one that fills a gap.
+        Track onlyThere = onStick({});
+        onlyThere.catalogRows[1].annotation = {3, "mine"};
+        gone = planned(onlyThere);
+        assert(gone.rating == 3 && gone.comment == "mine" && gone.moreRatings.empty() && gone.moreComments.empty());
+        assert(gone.conflict && "OneLibrary's own is held back");
+        // Engine has another one than rekordbox, which has the backup's.
+        Track engines = onStick({}, {"rekordbox", "onelibrary", "engine"});
+        engines.catalogRows[0].annotation.rating = engines.catalogRows[1].annotation.rating = 2;
+        engines.rating = 2;
+        engines.catalogRows[2].annotation = {3, "Engine's"};
+        engines.catalogRows[1].annotation.comment = "OneLibrary's";
+        gone = planned(engines);
+        assert(gone.rating == 2 && gone.moreRatings == std::vector<int>{3} && gone.conflict);
+        assert(gone.comment == "OneLibrary's" && gone.moreComments == std::vector<std::string>{"Engine's"});
+        engines.catalogRows[0].annotation.rating = engines.catalogRows[1].annotation.rating = 4;
+        engines.catalogRows[1].annotation.comment = "peak time";
+        gone = planned(engines);
+        assert(gone.rating == 3 && gone.moreRatings.empty() && gone.comment == "Engine's" && gone.moreComments.empty());
+        // DeviceLibrary's comment stays, also beside a library that takes one.
+        Track devices = onStick({});
+        devices.comment = devices.catalogRows[0].annotation.comment = "mine";
+        assert(!planned(devices).any() && !planned(devices).conflict);
         std::cout << "case replaced (what of the stick goes, and what holds the row back) OK\n";
     }
 

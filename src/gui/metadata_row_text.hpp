@@ -63,6 +63,19 @@ inline QString metadataTrackName(const domain::Track &track)
     return track.artist.empty() ? name : QString::fromStdString(track.artist) + QStringLiteral(" - ") + name;
 }
 
+// "4 stars", or "ratings of 2 and 4 stars" where libraries differ.
+inline QString metadataRatingsReplaced(const domain::ReplacedValues &replaced)
+{
+    if (replaced.moreRatings.empty()) {
+        return metadataCounted(*replaced.rating, "star");
+    }
+    QStringList stars{QString::number(*replaced.rating)};
+    for (const int more : replaced.moreRatings) {
+        stars << QString::number(more);
+    }
+    return QStringLiteral("ratings of %1 stars").arg(metadataSpokenList(stars));
+}
+
 // "replaces 1 cue, 4 stars and the comment": what is there now and would go.
 // Empty where nothing goes.
 inline QString metadataReplacesText(const domain::ReplacedValues &replaced)
@@ -78,13 +91,13 @@ inline QString metadataReplacesText(const domain::ReplacedValues &replaced)
         gone << metadataCounted(replaced.cueNames, "cue name");
     }
     if (replaced.rating) {
-        gone << metadataCounted(*replaced.rating, "star");
+        gone << metadataRatingsReplaced(replaced);
     }
     if (replaced.playCount) {
         gone << metadataCounted(*replaced.playCount, "play");
     }
     if (!replaced.comment.empty()) {
-        gone << QStringLiteral("the comment");
+        gone << (replaced.moreComments.empty() ? QStringLiteral("the comment") : QStringLiteral("the comments"));
     }
     if (replaced.playlists) {
         gone << QStringLiteral("the playlists");
@@ -111,13 +124,20 @@ inline QString metadataReplacesNote(const domain::ReplacedValues &replaced, int 
                                         : QStringLiteral("the names of %1 cues").arg(replaced.cueNames));
     }
     if (replaced.rating) {
-        gone << QStringLiteral("its ") + metadataCounted(*replaced.rating, "star");
+        gone << QStringLiteral("its ") + metadataRatingsReplaced(replaced);
     }
     if (replaced.playCount) {
         gone << QStringLiteral("its ") + metadataCounted(*replaced.playCount, "play");
     }
     if (!replaced.comment.empty()) {
-        gone << QStringLiteral("its comment “%1”").arg(QString::fromStdString(replaced.comment).simplified());
+        const auto quoted = [](const std::string &comment) {
+            return QStringLiteral("“%1”").arg(QString::fromStdString(comment).simplified());
+        };
+        QStringList comments{quoted(replaced.comment)};
+        for (const std::string &more : replaced.moreComments) {
+            comments << quoted(more);
+        }
+        gone << (comments.size() == 1 ? QStringLiteral("its comment ") : QStringLiteral("its comments ")) + metadataSpokenList(comments);
     }
     if (replaced.playlists) {
         gone << QStringLiteral("its playlists");

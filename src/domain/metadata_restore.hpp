@@ -209,6 +209,8 @@ struct MetadataRestoreProposal
     // Engine's and loops too, cuesReplaced() with them; a play count is never
     // restored. `conflict`: there is something in it but for cues on pads
     // the DJ chose a side for, so Select All leaves the track.
+    // The rating and the comment are each library's own, but for
+    // DeviceLibrary's comment, which stays.
     ReplacedValues replaced(bool withAnalysis) const;
 
     // A pad that Engine, on the stick or else in the backup, has elsewhere

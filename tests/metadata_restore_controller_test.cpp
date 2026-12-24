@@ -696,6 +696,9 @@ int main(int argc, char **argv)
             p.rating = 4;
             p.stickTrack.rating = is == Fills ? std::optional<int>() : 2;
             p.ratingConflict = is != Fills;
+            for (auto &row : p.stickTrack.catalogRows) {
+                row.annotation.rating = p.stickTrack.rating;
+            }
             if (is == GridToo) {
                 p.analysis.kind = Kind::Replaces;
             }

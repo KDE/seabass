@@ -579,16 +579,30 @@ ReplacedValues MetadataRestoreProposal::replaced(bool withAnalysis) const
         }
         gone.conflict = !lost.empty();
     }
-    if (ratingOffered && ratingConflict && !rows.empty()) {
-        gone.rating = stickTrack.rating;
-        gone.conflict = gone.conflict || gone.rating.has_value();
+    // Each library by what it has itself: the track's own values are the
+    // first library's that has one, and OneLibrary's are not among them.
+    std::set<int> ratings;
+    std::vector<std::string> comments;
+    for (const CatalogRowRef &row : rows) {
+        const TrackAnnotation &now = row.annotation;
+        if (ratingOffered && now.rating && now.rating != rating) {
+            ratings.insert(*now.rating);
+        }
+        // DeviceLibrary keeps its comment: it cannot take another.
+        if (commentOffered && row.format != "rekordbox" && !now.comment.empty() && now.comment != comment
+            && std::find(comments.begin(), comments.end(), now.comment) == comments.end()) {
+            comments.push_back(now.comment);
+        }
     }
-    // DeviceLibrary keeps its comment: it cannot take another.
-    if (commentOffered && commentConflict
-        && std::any_of(rows.begin(), rows.end(), [](const CatalogRowRef &row) { return row.format != "rekordbox"; })) {
-        gone.comment = stickTrack.comment;
-        gone.conflict = true;
+    if (!ratings.empty()) {
+        gone.rating = *ratings.begin();
+        gone.moreRatings.assign(std::next(ratings.begin()), ratings.end());
     }
+    if (!comments.empty()) {
+        gone.comment = comments.front();
+        gone.moreComments.assign(std::next(comments.begin()), comments.end());
+    }
+    gone.conflict = gone.conflict || gone.rating || !gone.comment.empty();
     return gone;
 }
 
