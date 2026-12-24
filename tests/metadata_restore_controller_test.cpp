@@ -29,6 +29,8 @@
 //    are left out of Select All, which says so; ticked by hand they go.
 // 10. So are tracks where something the stick has now would be replaced
 //    (#463); one message for both reasons, naming what else is to choose.
+// 11. A track that changed on the stick since it was chosen (#425) is left
+//    out of it too, said in the same message; ticked by hand it goes.
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -657,9 +659,47 @@ int main(int argc, char **argv)
                       "9: and stays through Select All, which then leaves nothing out: "
                           + said.join(QStringLiteral(" | ")).toStdString());
             }
-            QObject::disconnect(feedback);
             controller.unstageAll();
             check(session->pendingCount() == pendingBefore, "9: Select None takes off what it staged");
+
+            // 11. #425: the other one changed on the stick since it was
+            // chosen. Select All leaves both, and says so in one message: a
+            // second would take the place of the first.
+            if (unreadIndex >= 0) {
+                const QString changedOne =
+                    QStringLiteral("1 track changed on the stick since you chose it. Look at it, then tick it on its own.");
+                model->markChangedSinceChosen(1 - unreadIndex);
+                said.clear();
+                controller.stageAll();
+                check(!model->isStaged(1 - unreadIndex) && !model->isStaged(unreadIndex)
+                          && session->pendingCount() == pendingBefore,
+                      "11: Select All leaves the changed one out as well");
+                const auto leftByAll = [&] {
+                    return model
+                        ->data(model->index(model->rowOfSourceIndex(1 - unreadIndex)),
+                               gui::RestoreProposalListModel::LeftBySelectAllRole)
+                        .toBool();
+                };
+                check(leftByAll(), "11: and its row says so");
+                check(said.size() == 1 && said[0].contains(QStringLiteral("could not be read"))
+                          && said[0].endsWith(QLatin1Char(' ') + changedOne),
+                      "11: and says both in one message: " + said.join(QStringLiteral(" | ")).toStdString());
+                controller.stage(model->rowOfSourceIndex(1 - unreadIndex));
+                check(model->isMetadataStaged(1 - unreadIndex) && !model->changedSinceChosen(1 - unreadIndex),
+                      "11: ticked on its own, it is chosen again");
+                check(!leftByAll(), "11: and its row says so no more");
+                controller.unstageAll();
+                check(!model->changedSinceChosen(1 - unreadIndex), "11: and unticked it is a track like any other");
+                model->markChangedSinceChosen(0);
+                model->markChangedSinceChosen(1);
+                said.clear();
+                controller.stageAll();
+                check(said == QStringList{QStringLiteral("2 tracks changed on the stick since you chose them. Look at them, "
+                                                         "then tick each on its own.")},
+                      "11: marked, it is named once: " + said.join(QStringLiteral(" | ")).toStdString());
+                model->clearChangedSinceChosen();
+            }
+            QObject::disconnect(feedback);
         }
     }
 

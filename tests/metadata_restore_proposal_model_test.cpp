@@ -511,5 +511,34 @@ int main(int argc, char **argv)
         std::cout << "case 8 (a pad Engine keeps empty says so on the row) OK\n";
     }
 
+    // ---- case 9 (#425): a track the last save left alone, changed on the
+    //      stick since it was chosen, keeps its mark when the stick is read
+    //      again, wherever it is in the list, until it is staged again
+    {
+        const auto markedAtRow = [](const RestoreProposalListModel &model, int row) {
+            return model.data(model.index(row), RestoreProposalListModel::ChangedSinceChosenRole).toBool();
+        };
+        RestoreProposalListModel model;
+        model.setProposals({first, copy, other});
+        assert(model.changedSinceChosenInScope() == 0);
+        model.markChangedSinceChosen(1);
+        assert(model.changedSinceChosen(1) && !model.changedSinceChosen(0) && !model.changedSinceChosen(2)
+               && "the other track of the same stored one is not marked");
+        model.setProposals({copy, other, first});
+        assert(model.changedSinceChosen(0) && !model.changedSinceChosen(1) && !model.changedSinceChosen(2));
+        assert(markedAtRow(model, 0) && !markedAtRow(model, 1) && model.changedSinceChosenInScope() == 1);
+        // Staged it says so, and no longer that it changed.
+        model.setStagedChanges(0, {QStringLiteral("metadata-restore:engine:102")});
+        assert(!model.changedSinceChosen(0) && !markedAtRow(model, 0));
+        model.setStagedChanges(0, {});
+        assert(model.changedSinceChosen(0));
+        model.forgetChangedSinceChosen(0);
+        assert(!model.changedSinceChosen(0) && model.changedSinceChosenInScope() == 0);
+        model.markChangedSinceChosen(2);
+        model.clearChangedSinceChosen();
+        assert(!model.changedSinceChosen(2));
+        std::cout << "case 9 (a track changed since it was chosen keeps its mark when read again) OK\n";
+    }
+
     return 0;
 }
