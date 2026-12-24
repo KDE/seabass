@@ -5,6 +5,8 @@
 // libraries of tests/fixtures/cue-offsets:
 //   restore      Analyse again and Restore original analysis leave the hand
 //                made cues, names, colours, loops and memory cues alone.
+//   beside-beat  Analyse again takes a cue point a little off its beat along
+//                only where staying would leave it further from a beat.
 //   interrupted  Analyse again stopped at a given write can be undone, and
 //                every cue that moved has its first place on record.
 //   sync         Sync Cue Points with Engine winning a conflict changes that
@@ -398,6 +400,74 @@ void restoreCase(const fs::path &fixture)
         }
     }
     std::cout << "restore OK\n";
+}
+
+// The new grid is 26 ms later for the first file and 26 ms earlier for the
+// second. A cue point 14 ms after its old beat is then 12 ms before the
+// first file's new one and stays; 10 ms after, it would be 16 ms before it
+// and follows.
+void besideBeatCase(const fs::path &fixture)
+{
+    const Stick stick{testing::scratchRoot() / "analysis_workflows_beside_beat"};
+    fs::remove_all(stick.root);
+    fs::create_directories(stick.root.parent_path());
+    fs::copy(fixture / "stick", stick.root, fs::copy_options::recursive);
+    for (std::size_t which = 0; which < Files.size(); ++which) {
+        const std::string &file = Files[which];
+        const auto recorded = fs::file_size(stick.audio(file));
+        fs::copy_file(Stick{fixture / "stick"}.audio(NewEncode[which]), stick.audio(file),
+                      fs::copy_options::overwrite_existing);
+        fs::resize_file(stick.audio(file), recorded);
+        infrastructure::rekordbox::KaitaiRekordboxReader reader(pathToUtf8(stick.pioneer()));
+        const Track row = rowIn(reader.readAll(), file);
+        const auto grid = infrastructure::rekordbox::readBeatGrid(pathToUtf8(stick.pioneer()), row.sourceId);
+        const auto after = [&](std::size_t i, double ms) {
+            return static_cast<std::uint32_t>(std::lround(grid.at(i).timeMs + ms));
+        };
+        dress(stick, file,
+              {{3, after(40, 10), 0, "Follows", 0, 0, 0, 0x000000},
+               {5, after(44, 14), 0, "Beside", 0, 0, 0, 0x000000},
+               {6, after(48, 0), after(52, 14), "Loop beside", 108, 0, 36, 0x24FF8C}});
+    }
+    std::map<std::string, std::vector<Track>> before;
+    for (const std::string &file : Files) {
+        before[file] = rowsOf(stick, file);
+    }
+
+    TrackImportController importer;
+    stageAnalyseAgain(stick, importer);
+    save(sessionOf(stick));
+
+    const auto pad = [](const Track &row, int number) {
+        const auto at = std::find_if(row.cues.begin(), row.cues.end(), [&](const CuePoint &cue) {
+            return cue.kind == CuePoint::Kind::Hot && cue.hotCueNumber == number;
+        });
+        assert(at != row.cues.end());
+        return *at;
+    };
+    for (std::size_t which = 0; which < Files.size(); ++which) {
+        const std::string &file = Files[which];
+        const std::vector<Track> after = rowsOf(stick, file);
+        const double shift = pad(after[0], 1).positionMs - pad(before[file][0], 1).positionMs;
+        assert(which == 0 ? std::abs(shift - 26.0) < 2.0 : std::abs(shift + 26.0) < 2.0);
+        for (std::size_t i = 0; i < after.size(); ++i) {
+            const auto movedBy = [&](int number, double ms, double endMs = 0.0) {
+                const CuePoint was = pad(before[file][i], number);
+                const CuePoint now = pad(after[i], number);
+                const bool right = std::abs(now.positionMs - was.positionMs - ms) < 1.0
+                    && (!was.isLoop || std::abs(now.loopEndMs - was.loopEndMs - endMs) < 1.0);
+                if (!right) {
+                    std::cerr << file << ", " << Libraries[i] << ", pad " << number << ": " << was.positionMs << " to "
+                              << now.positionMs << ", end " << was.loopEndMs << " to " << now.loopEndMs << "\n";
+                    assert(false);
+                }
+            };
+            movedBy(3, shift);
+            movedBy(5, which == 0 ? 0.0 : shift);
+            movedBy(6, shift, which == 0 ? 0.0 : shift);
+        }
+    }
+    std::cout << "beside-beat OK\n";
 }
 
 // The child of the interrupted case: saves the Analyse again, and dies right
@@ -1490,6 +1560,8 @@ int main(int argc, char **argv)
     const fs::path fixture = pathFromUtf8(argv[1]);
     if (scope == "restore") {
         restoreCase(fixture);
+    } else if (scope == "beside-beat") {
+        besideBeatCase(fixture);
     } else if (scope == "interrupted") {
         interruptedCase(fixture);
     } else if (scope == "sync") {

@@ -22,12 +22,12 @@ namespace seabass::application
 namespace
 {
 
-// The beat of `beats` within CueOnBeatToleranceMs of `ms`, the nearest.
+// The beat of `beats` within CueCountsAsOnBeatMs of `ms`, the nearest.
 std::optional<std::size_t> beatAt(const std::vector<double> &beats, double ms)
 {
     const auto after = std::lower_bound(beats.begin(), beats.end(), ms);
     std::optional<std::size_t> best;
-    double distance = CueOnBeatToleranceMs;
+    double distance = CueCountsAsOnBeatMs;
     for (auto at = after == beats.begin() ? after : after - 1; at != beats.end() && at <= after; ++at) {
         const double d = std::abs(*at - ms);
         if (d <= distance) {
@@ -55,6 +55,20 @@ std::size_t nearestBeat(const std::vector<double> &beats, double ms)
     }
     const auto before = after - 1;
     return static_cast<std::size_t>((ms - *before <= *after - ms ? before : after) - beats.begin());
+}
+
+// How far `ms` is from the nearest beat: without end where there is none.
+double fromBeat(const std::vector<double> &beats, double ms)
+{
+    return beats.empty() ? std::numeric_limits<double>::infinity() : std::abs(beats[nearestBeat(beats, ms)] - ms);
+}
+
+// A place on `oldBeat`, a little off it, that the new grid has a beat as
+// near to: moving it with its beat would take it off that one.
+bool staysWhereItIs(double ms, double oldBeat, const std::vector<double> &newBeats)
+{
+    const double off = std::abs(ms - oldBeat);
+    return off > CueOnBeatToleranceMs && fromBeat(newBeats, ms) <= off;
 }
 
 // What to add to a beat's number in the old grid to find it in the new
@@ -154,8 +168,10 @@ CueGridPlan planCueGridMoves(const std::vector<domain::CuePoint> &cues, const st
             ++plan.offBeat;
             continue;
         }
+        const bool startStays = staysWhereItIs(cue.positionMs, oldBeats[*beat], newBeats);
         const auto newBeat = sameBeat(oldBeats, newBeats, *beat, offset);
-        if (!newBeat) {
+        // Grids that do not line up move and keep nothing.
+        if (!offset || (!newBeat && !startStays)) {
             untrusted = true;
             continue;
         }
@@ -167,17 +183,27 @@ CueGridPlan planCueGridMoves(const std::vector<domain::CuePoint> &cues, const st
         move.color = cue.color;
         move.comment = cue.comment;
         move.beat = *beat;
-        move.newBeat = *newBeat;
+        // A start that stays may have no beat of its number: the number is
+        // still the one its loop's end counts from.
+        move.newBeat = *beat + static_cast<std::size_t>(*offset);
+        move.startStays = startStays;
         move.oldMs = cue.positionMs;
         // A start that would come out before the track's start lands on
         // it: no file can hold a time before 0. Only the amount is held:
         // the cue still belongs to its beat.
-        const double shift = std::max(newBeats[*newBeat] - oldBeats[*beat], -cue.positionMs);
+        const double shift = startStays ? 0.0 : std::max(newBeats[*newBeat] - oldBeats[*beat], -cue.positionMs);
         move.newMs = cue.positionMs + shift;
         double endShift = shift;
         if (cue.isLoop) {
             move.oldEndMs = cue.loopEndMs;
-            if (const auto end = beatAt(oldBeats, cue.loopEndMs)) {
+            const auto end = beatAt(oldBeats, cue.loopEndMs);
+            const bool endStays = end && staysWhereItIs(cue.loopEndMs, oldBeats[*end], newBeats);
+            if (end == beat && (startStays || endStays)) {
+                // Shorter than the window: it goes where its start goes.
+            } else if (endStays) {
+                move.endStays = true;
+                endShift = 0.0;
+            } else if (end) {
                 const auto newEnd = sameBeat(oldBeats, newBeats, *end, offset);
                 if (!newEnd) {
                     untrusted = true;
@@ -221,7 +247,9 @@ GridAtCues gridAtCues(const std::vector<domain::CuePoint> &cues, const std::vect
     std::vector<double> places;
     for (const domain::CuePoint &cue : cues) {
         places.push_back(cue.positionMs);
-        if (cue.isLoop) {
+        // An end on its start's beat goes where the start goes.
+        const auto start = beatAt(oldBeats, cue.positionMs);
+        if (cue.isLoop && (!start || beatAt(oldBeats, cue.loopEndMs) != start)) {
             places.push_back(cue.loopEndMs);
         }
     }
@@ -229,6 +257,9 @@ GridAtCues gridAtCues(const std::vector<domain::CuePoint> &cues, const std::vect
     for (const double ms : places) {
         std::vector<std::size_t> beside;
         if (const auto on = beatAt(oldBeats, ms)) {
+            if (staysWhereItIs(ms, oldBeats[*on], newBeats)) {
+                continue;
+            }
             beside.push_back(*on);
         } else {
             const auto after = static_cast<std::size_t>(std::lower_bound(oldBeats.begin(), oldBeats.end(), ms)
@@ -263,30 +294,24 @@ bool sameStoredPlace(const domain::CuePoint &a, const domain::CuePoint &b)
     return near(a.positionMs, b.positionMs) && a.isLoop == b.isLoop && (!a.isLoop || near(a.loopEndMs, b.loopEndMs));
 }
 
-// How far `ms` is from the nearest beat: without end where there is none.
-double fromBeat(const std::vector<double> &beats, double ms)
-{
-    return beats.empty() ? std::numeric_limits<double>::infinity() : std::abs(beats[nearestBeat(beats, ms)] - ms);
-}
-
 // Set on a beat of Engine's grid, and further from one of rekordbox's: the
 // only cue point rekordbox's grid takes anything from. One already away from
 // Engine's beats loses nothing.
-bool stranded(double ms, const std::vector<double> &engineBeats, const std::vector<double> &rekordboxBeats)
+bool stranded(double ms, const std::vector<double> &cuesGridBeats, const std::vector<double> &newBeats)
 {
     // At or before 0 is no place anyone set a cue point.
     if (ms <= 0.0) {
         return false;
     }
-    const double today = fromBeat(engineBeats, ms);
-    return today <= CueCountsAsOnBeatMs && fromBeat(rekordboxBeats, ms) > today + CueOnBeatToleranceMs;
+    const double today = fromBeat(cuesGridBeats, ms);
+    return today <= CueCountsAsOnBeatMs && fromBeat(newBeats, ms) > today + CueOnBeatToleranceMs;
 }
 
-bool stranded(const domain::CuePoint &cue, const std::vector<double> &engineBeats,
-              const std::vector<double> &rekordboxBeats)
+bool stranded(const domain::CuePoint &cue, const std::vector<double> &cuesGridBeats,
+              const std::vector<double> &newBeats)
 {
-    return stranded(cue.positionMs, engineBeats, rekordboxBeats)
-        || (cue.isLoop && stranded(cue.loopEndMs, engineBeats, rekordboxBeats));
+    return stranded(cue.positionMs, cuesGridBeats, newBeats)
+        || (cue.isLoop && stranded(cue.loopEndMs, cuesGridBeats, newBeats));
 }
 
 }  // namespace

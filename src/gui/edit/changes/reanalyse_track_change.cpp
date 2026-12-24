@@ -929,11 +929,14 @@ ReanalyseTrackChange::EngineRowPlan ReanalyseTrackChange::engineRowOntoNewGrid(
         // (planCueGridMoves()).
         CueGridMove move = *follows;
         move.oldMs = cue.positionMs;
-        move.newMs = std::max(0.0, cue.positionMs + newBeats.at(move.newBeat) - oldBeats.at(move.beat));
+        move.newMs = move.startStays
+            ? cue.positionMs
+            : std::max(0.0, cue.positionMs + newBeats.at(move.newBeat) - oldBeats.at(move.beat));
         if (cue.isLoop) {
             move.oldEndMs = cue.loopEndMs;
             const std::size_t newEnd = move.endBeat ? *move.endBeat + move.newBeat - move.beat : 0;
-            move.newEndMs = std::max(0.0, move.endBeat && newEnd < newBeats.size()
+            move.newEndMs = std::max(0.0, move.endStays ? cue.loopEndMs
+                                          : move.endBeat && newEnd < newBeats.size()
                                               ? cue.loopEndMs + newBeats[newEnd] - oldBeats.at(*move.endBeat)
                                               : cue.loopEndMs + move.newMs - move.oldMs);
         }

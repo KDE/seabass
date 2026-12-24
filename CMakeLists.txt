@@ -5704,7 +5704,7 @@ if(TARGET seabass_edit)
         if(TARGET seabass_audio_qt)
             target_link_libraries(analysis_workflows_test PRIVATE seabass_audio_qt)
         endif()
-        foreach(_analysis_case restore interrupted sync plain-sync grids grids-again grid-cues)
+        foreach(_analysis_case restore beside-beat interrupted sync plain-sync grids grids-again grid-cues)
             add_test(NAME analysis_workflows_${_analysis_case}_test COMMAND analysis_workflows_test
                 ${CMAKE_SOURCE_DIR}/tests/fixtures/cue-offsets ${_analysis_case})
             set_tests_properties(analysis_workflows_${_analysis_case}_test PROPERTIES LABELS "integration"

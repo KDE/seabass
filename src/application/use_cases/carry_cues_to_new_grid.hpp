@@ -20,10 +20,10 @@
 namespace seabass::application
 {
 
-// A cue lies on a beat of the old grid when it is this close to one.
+// A cue point this close to a beat follows it to a new grid. It is also how
+// much further from a beat another grid may leave one (gridOverCues()).
 inline constexpr double CueOnBeatToleranceMs = 5.0;
-// How far beside its beat a cue point still counts as on it, where the
-// question is whether another grid may go in under it (gridOverCues()).
+// How far beside its beat a cue point still counts as on it.
 inline constexpr double CueCountsAsOnBeatMs = 20.0;
 // A move shorter than this is no move: the cue is left alone.
 inline constexpr double CueMoveMinimumMs = 1.0;
@@ -52,6 +52,10 @@ struct CueGridMove
     double oldEndMs = 0.0;
     double newEndMs = 0.0;
     std::optional<std::size_t> endBeat;
+    // The start, or the loop's end, is a little off its beat and stays: the
+    // new grid has a beat as near to it as its own is now.
+    bool startStays = false;
+    bool endStays = false;
 };
 
 struct CueGridPlan
@@ -86,8 +90,12 @@ struct CueGridPlan
 // What would move, from `cues` and the two grids (beat times in ms, in
 // order, all on one timeline: rekordbox's, where every library's cues are
 // read). Per cue:
-// - on a beat when within CueOnBeatToleranceMs of one of the old grid;
+// - on a beat when within CueCountsAsOnBeatMs of one of the old grid;
 //   the nearest such beat is its beat;
+// - within CueOnBeatToleranceMs of it, it follows that beat; further off,
+//   only if staying would leave it further from a new beat than it is from
+//   its own today, else it stays. A loop's end likewise by itself; a loop
+//   whose ends are on one beat goes where its start goes;
 // - its new place is the same beat of the new grid, the cue's offset
 //   from its old beat kept. The grids need not start on the same beat:
 //   what to add to a beat's number is settled once for the track, by the
