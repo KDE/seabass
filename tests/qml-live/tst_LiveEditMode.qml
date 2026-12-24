@@ -235,7 +235,7 @@ TestCase {
         var plans = ctrl.planCount;
         console.log("  sync plans: " + plans + " (rekordbox " + ctrl.rekordboxTrackCount + ", engine " + ctrl.engineTrackCount + ")");
         if (plans === 0) {
-            skip("nothing to sync on this stick");
+            fail("this stick has nothing to sync between rekordbox and Engine DJ; use a stick whose libraries differ");
         }
         ctrl.stageSelected(false);  // every ready track starts ticked; decisions are never staged
         var s = session();
@@ -275,7 +275,7 @@ TestCase {
         var count = ctrl.junkCues.rowCount();
         console.log("  stray cues: " + count);
         if (count === 0) {
-            skip("no stray cues on this stick");
+            fail("this stick has no stray cues; use a stick with cues at 0:00");
         }
         // Remove All takes the cues at 0:00 and leaves every row of a
         // track with hot cues crowded into its first two seconds (#447):
