@@ -21,6 +21,7 @@
 #include <QProcess>
 #include <QProcessEnvironment>
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -36,10 +37,16 @@
 #include <djinterop/djinterop.hpp>
 #include <zlib.h>
 
+// Before sqlite3.h, which the fixtures bring: it declares SQLCipher's own.
+#include "gui/edit/changes/change_helpers.hpp"
+
 #include "application/ports/cancellation_token.hpp"
+#include "application/ports/progress_reporter.hpp"
+#include "application/use_cases/collapse_catalog_rows.hpp"
 #include "domain/duplicate_cleanup.hpp"
 #include "domain/library_consistency.hpp"
 #include "domain/local_restore.hpp"
+#include "domain/metadata_restore.hpp"
 #include "domain/sync_planning.hpp"
 #include "domain/track.hpp"
 #include "engine_change_fixture.hpp"
@@ -50,7 +57,10 @@
 #include "gui/edit/changes/owned_change.hpp"
 #include "gui/edit/changes/remove_junk_cue_change.hpp"
 #include "gui/edit/changes/repair_issue_change.hpp"
+#include "gui/edit/changes/restore_metadata_change.hpp"
 #include "gui/edit/changes/sync_plan_change.hpp"
+#include "gui/edit/format_write_session.hpp"
+#include "gui/library_catalog_cache.hpp"
 #include "hang_limit.hpp"
 #include "infrastructure/audio/playback_timeline.hpp"
 #include "infrastructure/engine/engine_blob_check.hpp"
@@ -289,11 +299,13 @@ std::vector<std::string> leftAlone(const std::string &title)
     return words;
 }
 
-// What the summary says of a track planned from positions that are not what
-// the row holds.
+// What the summary says of a track planned from cues read at a guess that
+// was wrong: never that they changed.
 std::vector<std::string> notAsRead(const std::string &title)
 {
-    return {"\"" + title + "\" was left alone: its cues on ", "changed after they were read"};
+    std::vector<std::string> words = leftAlone(title);
+    words.insert(words.end(), {"when it read the library, and now can", "Scan again, then make the change again"});
+    return words;
 }
 
 // The file of a row could not be read when the library was, and can be now.
@@ -440,6 +452,13 @@ void damagedTrackData()
         check(refused.empty(), what + " trackData, the file says the rate: " + refused);
         checkPad(lib, "There", 1, 48000.0, what + " trackData");
         checkPad(lib, "There", 2, 96000.0, what + " trackData");
+        // The app's catalog reads the row in stages, its rate in the last.
+        for (const Track &track : gui::LibraryCatalogCache::instance().tracksFor("engine", lib.utf8())) {
+            if (track.sourceId == lib.id("There")) {
+                check(track.cues.size() == 2 && std::fabs(track.cues[0].positionMs - 1000.0) < 0.1,
+                      what + " trackData: the app reads its cues at the file's rate");
+            }
+        }
         const auto before = stored(lib, "Gone");
         const std::string gone = refusal([&] { writer.writeHotCues(lib.id("Gone"), {hot(1, 1000.0)}); });
         check(says(gone, leftAlone("Gone")), what + " trackData and no file is refused by name: " + gone);
@@ -548,6 +567,146 @@ void twoSyncsOfOneTrack()
     check(result.leftAloneIds.size() == 2, "nothing else is left alone: " + notesOf(result));
 }
 
+gui::AddCueChange *addCue(const Library &lib, const std::string &title, int pad, double ms)
+{
+    return new gui::AddCueChange(QStringLiteral("engine"), lib.path(), QString::fromStdString(lib.id(title)), ms,
+                                 QStringLiteral("hot"), pad, QStringLiteral("#00FF00"), QStringLiteral("New"), false, 0.0,
+                                 QString::fromStdString(title));
+}
+
+// Behind a scratch copy of m.db, Add Cue reads the row again by itself.
+void addCuesOnAScratchCopy()
+{
+    Library lib = makeLibrary("scratch", {{"Many", File::At48k, {}, {{1, 48000.0}}},
+                                          {"Gone", File::Missing, {}, {{1, 48000.0}}},
+                                          {"Song", File::Missing, 44100.0, {{1, 44100.0}}}});
+    // An MP3 whose lead-in moves its cues, analysed.
+    const fs::path mp3 = fs::path(SEABASS_AUDIO_FIXTURES) / "mp3-click" / "click-D-lame-44100.mp3";
+    fs::copy_file(mp3, lib.root / "Contents" / "Song.mp3", fs::copy_options::overwrite_existing);
+    check(testing::sqlExec(lib.db(), "UPDATE Track SET path = '../Contents/Song.mp3', filename = 'Song.mp3' WHERE id = "
+                                         + lib.id("Song") + ";"),
+          "an MP3");
+    const auto gone = stored(lib, "Gone");
+    application::CancellationToken token;
+    gui::SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, lib.path());
+    auto &other = gui::sharedFormatWriteSession(ctx, "engine", lib.utf8(), 5000, "another change");
+    check(other.usesScratch(), "the save writes a scratch copy, or this case proves nothing");
+    for (int pad = 2; pad <= 8; ++pad) {
+        for (const std::string title : {"Many", "Song"}) {
+            std::unique_ptr<gui::AddCueChange> change(addCue(lib, title, pad, pad * 1000.0));
+            check(change->apply(ctx).ok, "Add Cue on a scratch copy");
+        }
+    }
+    std::unique_ptr<gui::AddCueChange> change(addCue(lib, "Gone", 2, 2000.0));
+    const std::string refused = refusal([&] { (void)change->apply(ctx); });
+    check(says(refused, leftAlone("Gone")), "a row nobody knows the rate of is refused: " + refused);
+    check(!ctx.runFinishHooks(true).error, "the copy goes back");
+    checkPad(lib, "Many", 1, 48000.0, "seven cues added: the one that was there");
+    checkPad(lib, "Many", 2, 96000.0, "seven cues added");
+    checkPad(lib, "Many", 8, 384000.0, "seven cues added");
+    checkPad(lib, "Song", 1, 44100.0, "an analysed MP3: the cue that was there");
+    check(stored(lib, "Gone") == gone, "nothing of the refused row is written");
+}
+
+// Read from the app's catalog, scanned while the file could not be read.
+void addCueAfterTheFileCameBack()
+{
+    const Library lib = makeLibrary("catalog", {{"Late", File::NotAudio, {}, {{1, 48000.0}}},
+                                                {"Right", File::NotAudio, {}, {{1, 44100.0}}}});
+    const auto late = stored(lib, "Late");
+    (void)gui::LibraryCatalogCache::instance().tracksFor("engine", lib.utf8());
+    fileComesBack(lib, "Late");
+    testing::writeFileAtRate(lib.root / "Contents" / "Right.wav", 44100);
+    const auto result = save(lib,
+                             {std::shared_ptr<gui::PendingChange>(addCue(lib, "Late", 2, 2000.0)),
+                              std::shared_ptr<gui::PendingChange>(addCue(lib, "Right", 2, 2000.0))},
+                             "Add Cue after a scan at a guess");
+    check(stored(lib, "Late") == late, "a guess that was wrong is not written back");
+    check(notesSay(result, notAsRead("Late")), "named: " + notesOf(result));
+    checkPad(lib, "Right", 1, 44100.0, "a guess that was right is");
+    checkPad(lib, "Right", 2, 88200.0, "a guess that was right is");
+}
+
+// Restore Metadata writes the backup's cues with the row's own among them.
+void restoreAfterTheFileCameBack()
+{
+    const Library lib = makeLibrary("restore", {{"Late", File::NotAudio, {}, {{1, 48000.0}}},
+                                                {"Known", File::At48k, {}, {{1, 48000.0}}}});
+    const auto late = stored(lib, "Late");
+    std::vector<std::shared_ptr<gui::PendingChange>> changes;
+    for (const std::string title : {"Late", "Known"}) {
+        domain::MetadataRestoreProposal proposal;
+        proposal.stickTrack = asRead(lib, title);
+        proposal.stickTrack.catalogRows = {
+            domain::CatalogRowRef{"engine", proposal.stickTrack.sourceId, proposal.stickTrack.cues}};
+        proposal.cues = {hot(2, 2000.0)};
+        proposal.cuesOffered = true;
+        changes.push_back(std::make_shared<gui::RestoreMetadataChange>(
+            QStringLiteral("engine"), lib.path(), QString::fromStdString(lib.id(title)), proposal));
+    }
+    fileComesBack(lib, "Late");
+    const auto result = save(lib, changes, "Restore Metadata after a scan at a guess");
+    check(stored(lib, "Late") == late, "its own cue is not written back at a guess");
+    check(notesSay(result, notAsRead("Late")), "named: " + notesOf(result));
+    checkPad(lib, "Known", 1, 48000.0, "Restore Metadata: the cue that was there");
+    checkPad(lib, "Known", 2, 96000.0, "Restore Metadata");
+}
+
+// Removing a cue places none: a row nobody knows the rate of loses its stray
+// and the rest stays at its samples, colours and all.
+void removeWithoutARate()
+{
+    const Library lib = makeLibrary("remove", {{"Stray", File::Missing, {}, {{1, 100.0}, {2, 96000.5}, {3, 480000.0}}},
+                                               {"At zero", File::Missing, {}, {{1, 0.0}, {4, 123456.0}}},
+                                               {"Late", File::NotAudio, {}, {{1, 100.0}, {2, 96000.0}}}});
+    std::vector<std::shared_ptr<gui::PendingChange>> changes;
+    for (const std::string title : {"Stray", "At zero", "Late"}) {
+        changes.push_back(std::make_shared<gui::RemoveJunkCueChange>(lib.path(), asRead(lib, title), std::vector<CuePoint>{}));
+    }
+    fileComesBack(lib, "Late");
+    const auto result = save(lib, changes, "strays out without a rate");
+    checkPad(lib, "Stray", 1, std::nullopt, "a stray without a rate");
+    checkPad(lib, "Stray", 2, 96000.5, "the cues that stay");
+    checkPad(lib, "Stray", 3, 480000.0, "the cues that stay");
+    checkPad(lib, "At zero", 1, std::nullopt, "a cue at 0:00 without a rate");
+    checkPad(lib, "At zero", 4, 123456.0, "the cues that stay");
+    checkPad(lib, "Late", 1, std::nullopt, "a file that came back");
+    checkPad(lib, "Late", 2, 96000.0, "a file that came back");
+    check(result.leftAloneIds.isEmpty(), "none is left alone: " + notesOf(result));
+}
+
+// Files as encoders make them, for a row without a rate of its own.
+void realFiles()
+{
+    Library lib = makeLibrary("real", {{"MP3", File::Missing, {}, {{1, 48000.0}}},
+                                       {"FLAC", File::Missing, {}, {{1, 48000.0}}},
+                                       {"M4A", File::Missing, {}, {{1, 96000.0}}}});
+    const std::map<std::string, std::pair<std::string, double>> files = {
+        {"MP3", {"mp3-click/click-D-lame-48000.mp3", 48000.0}},
+        {"FLAC", {"sample-rates/silence-48000.flac", 48000.0}},
+        {"M4A", {"sample-rates/silence-96000.m4a", 96000.0}}};
+    for (const auto &[title, file] : files) {
+        const fs::path from = fs::path(SEABASS_AUDIO_FIXTURES) / file.first;
+        const std::string name = title + pathToUtf8(from.extension());
+        fs::copy_file(from, lib.root / "Contents" / name);
+        check(testing::sqlExec(lib.db(), "UPDATE Track SET path = '../Contents/" + name + "', filename = '" + name
+                                             + "' WHERE id = " + lib.id(title) + ";"),
+              name);
+    }
+    std::vector<std::shared_ptr<gui::PendingChange>> changes;
+    for (const auto &[title, file] : files) {
+        changes.emplace_back(addCue(lib, title, 2, 20000.0));
+    }
+    const auto result = save(lib, changes, "Add Cue on real files");
+    for (const auto &[title, file] : files) {
+        checkPad(lib, title, 1, file.second, "the cue that was there");
+        const auto added = sampleOf(lib, title, 2);
+        // An MP3's lead-in is taken off: under 100 ms.
+        check(added && std::fabs(*added - 20.0 * file.second) < 0.1 * file.second,
+              title + ": the added cue is at " + (added ? std::to_string(*added) : "nothing") + ", " + notesOf(result));
+    }
+}
+
 void copyToDuplicates()
 {
     const Library lib = makeLibrary("copy", {{"Source", File::At48k, 48000.0, {{1, 48000.0}}},
@@ -647,15 +806,6 @@ void cleanUpGroups()
     check(result.leftAloneIds.size() == 4, "four groups left alone");
 }
 
-template<class Issue>
-void cuesFrom(Issue &issue, const Track &row)
-{
-    issue.survivorCues = row.cues;
-    if constexpr (requires { issue.survivorCuesFrom; }) {
-        issue.survivorCuesFrom = row.sourceId;
-    }
-}
-
 void repair()
 {
     const Library lib = makeLibrary("repair", {{"Kept 1", File::At48k, 48000.0, {{1, 48000.0}}},
@@ -672,7 +822,8 @@ void repair()
         issue.survivor = asRead(lib, kept);
         issue.brokenGroup = {asRead(lib, broken)};
         if (gives) {
-            cuesFrom(issue, issue.brokenGroup[0]);
+            issue.survivorCues = issue.brokenGroup[0].cues;
+            issue.survivorCuesFrom = issue.brokenGroup[0].sourceId;
         }
         return std::make_shared<gui::RepairIssueChange>(lib.path(), issue, 1);
     };
@@ -692,8 +843,37 @@ void repair()
     check(notesSay(result, notAsRead("Late broken")), "named: " + notesOf(result));
 }
 
-// Clean Up of a file that rekordbox, OneLibrary and Engine list: Engine's
-// row is refused, and rekordbox's two libraries stay byte for byte.
+// The groups the page offers are folded from every library's rows; what is
+// known of a row's cues has to come through that.
+void cleanUpFoldedRows()
+{
+    const Library lib = makeLibrary("folded", {{"Keep", File::At48k, 48000.0, {{1, 48000.0}}},
+                                               {"Late copy", File::NotAudio, {}, {{3, 48000.0}}},
+                                               {"Keep 2", File::At48k, 48000.0, {{1, 48000.0}}},
+                                               {"Known copy", File::At48k, {}, {{3, 48000.0}}}});
+    const auto keep = stored(lib, "Keep");
+    std::vector<std::shared_ptr<gui::PendingChange>> changes;
+    for (const auto &[kept, dropped] : std::vector<std::pair<std::string, std::string>>{{"Keep", "Late copy"},
+                                                                                        {"Keep 2", "Known copy"}}) {
+        const std::vector<Track> files = application::collapseCatalogRows({asRead(lib, kept), asRead(lib, dropped)});
+        check(files.size() == 2 && files[1].catalogRows.size() == 1, "two files, each with its row");
+        domain::DuplicateCleanupPlan plan;
+        plan.survivor = files.at(0);
+        plan.toRemove = {files.at(1)};
+        plan.group.tracks = files;
+        plan.removedBy = {domain::SurvivorRule::Unbroken};
+        plan.removedShiftMs = {0.0};
+        plan.mergedCuesForSurvivor = domain::LocalRestorePlanner::mergeCues(files[0].cues, files[1].cues);
+        changes.push_back(std::make_shared<gui::CleanupGroupChange>(QStringLiteral("engine"), lib.path(), plan, 1));
+    }
+    fileComesBack(lib, "Late copy");
+    const auto result = save(lib, changes, "Clean Up of folded rows");
+    check(stored(lib, "Keep") == keep && rowThere(lib, "Late copy"), "cues read at a wrong guess: left as it was");
+    check(notesSay(result, notAsRead("Late copy")), "named: " + notesOf(result));
+    checkPad(lib, "Keep 2", 3, 48000.0, "one read at its file's rate goes through");
+    check(!rowThere(lib, "Known copy"), "one read at its file's rate goes through");
+}
+
 std::map<std::string, std::string> bytesUnder(const fs::path &root)
 {
     std::map<std::string, std::string> files;
@@ -710,6 +890,57 @@ std::map<std::string, std::string> bytesUnder(const fs::path &root)
     return files;
 }
 
+// A cue read at a guess goes into no library of rekordbox's either.
+template<class Cue>
+bool placedAtAGuess(Cue &cue, const fs::path &file)
+{
+    if constexpr (requires { cue.guessedRateOf; }) {
+        cue.guessedRateOf = pathToUtf8(file);
+        return true;
+    }
+    return false;
+}
+
+void noGuessIntoRekordbox(const fs::path &fixture)
+{
+    for (const std::uint32_t rate : {48000u, 44100u}) {
+        for (const std::string format : {"rekordbox", "onelibrary"}) {
+            const std::string what = format + " at " + std::to_string(rate) + " Hz";
+            const auto stick = testing::makeEngineChangeStick(fixture, "seabass_engine_cue_rate_guess");
+            const auto tracks = gui::LibraryCatalogCache::instance().tracksFor(format, pathToUtf8(stick.pioneer));
+            const auto track = std::find_if(tracks.begin(), tracks.end(), [](const Track &t) {
+                return !t.cues.empty() && !t.cuesDamaged && !t.title.empty()
+                    && std::none_of(t.cues.begin(), t.cues.end(), [](const CuePoint &cue) { return cue.hotCueNumber == 7; });
+            });
+            if (track == tracks.end()) {
+                check(false, what + ": the fixture has a track with cues");
+                continue;
+            }
+            const fs::path file = stick.root / "Contents" / "guessed.wav";
+            testing::writeFileAtRate(file, rate);
+            domain::MetadataRestoreProposal proposal;
+            proposal.stickTrack = *track;
+            proposal.stickTrack.catalogRows = {domain::CatalogRowRef{format, track->sourceId, track->cues}};
+            proposal.stickTrack.catalogRows[0].analysisFile = track->analysisFile;
+            proposal.cues = track->cues;
+            proposal.cues.push_back(hot(7, 54321.0));
+            proposal.cuesOffered = true;
+            check(placedAtAGuess(proposal.cues.back(), file), what + ": a cue says it was placed at a guess");
+            const auto before = bytesUnder(stick.pioneer);
+            const auto result = testing::saveChanges(
+                {std::make_shared<gui::RestoreMetadataChange>(QString::fromStdString(format), stick.pioneerPath(),
+                                                              QString::fromStdString(track->sourceId), proposal)},
+                stick.pioneerPath(), {});
+            check(result.error.isEmpty() && !result.rolledBack, what + ": the save goes through, " + notesOf(result));
+            const bool same = bytesUnder(stick.pioneer) == before;
+            check(same == (rate == 48000), what + (same ? ": nothing is written" : ": it is written"));
+            check(notesSay(result, notAsRead(track->title)) == (rate == 48000), what + ": named, " + notesOf(result));
+        }
+    }
+}
+
+// Clean Up of a file that rekordbox, OneLibrary and Engine list: Engine's
+// row is refused, and rekordbox's two libraries stay byte for byte.
 void otherLibrariesStayWhole(const fs::path &fixture)
 {
     for (const bool known : {true, false}) {
@@ -820,8 +1051,13 @@ void cliCopiesBetweenDuplicates()
     Library lib = makeLibrary("cli", {{"A unknown", File::NotAudio, {}, {{1, 48000.0}}, "a1"},
                                       {"A copy", File::NotAudio, {}, {}, "a2"},
                                       {"B source", File::At48k, 48000.0, {{1, 48000.0}}, "b1"},
-                                      {"B copy", File::At48k, {}, {}, "b2"}});
-    for (const char group : {'A', 'B'}) {
+                                      {"B copy", File::At48k, {}, {}, "b2"},
+                                      {"C source", File::At48k, 48000.0, {{1, 48000.0}}, "c1"},
+                                      {"C copy", File::At48k, 48000.0, {}, "c2"}});
+    check(testing::sqlExec(lib.db(), "UPDATE PerformanceData SET trackData = x'" + hex(zlibBlob(std::string(44, '\1')).substr(0, 9))
+                                         + "' WHERE trackId = " + lib.id("C source") + ";"),
+          "a source with damaged trackData");
+    for (const char group : {'A', 'B', 'C'}) {
         check(testing::sqlExec(lib.db(), std::string("UPDATE Track SET title = 'Song ") + group + "' WHERE title LIKE '"
                                              + group + " %';"),
               "two copies of one title");
@@ -837,6 +1073,7 @@ void cliCopiesBetweenDuplicates()
     const std::string said = cli.readAll().toStdString();
     check(finished && cli.exitStatus() == QProcess::NormalExit && cli.exitCode() == 0, "seabass-cli scan exits 0: " + said);
     checkPad(lib, "B copy", 1, 48000.0, "seabass-cli scan");
+    checkPad(lib, "C copy", 1, 48000.0, "seabass-cli scan, a source with damaged trackData");
     checkPad(lib, "A copy", 1, std::nullopt, "seabass-cli scan hands on no cue at a guess");
     check(says(said, leftAlone("Song A")), "and names the track: " + said);
 }
@@ -876,9 +1113,16 @@ int main(int argc, char **argv)
         {"a cancel while asking", cancelWhileAsking},
         {"Sync and its undo", syncAndUndo},
         {"two syncs of one track", twoSyncsOfOneTrack},
+        {"Add Cue on a scratch copy", addCuesOnAScratchCopy},
+        {"Add Cue after a guess", addCueAfterTheFileCameBack},
+        {"Restore Metadata after a guess", restoreAfterTheFileCameBack},
+        {"a cue out without a rate", removeWithoutARate},
+        {"real files", realFiles},
         {"Copy to duplicates", copyToDuplicates},
         {"Clean Up", cleanUpGroups},
+        {"Clean Up of folded rows", cleanUpFoldedRows},
         {"Repair", repair},
+        {"no guess into rekordbox", [&] { noGuessIntoRekordbox(fixture); }},
         {"the other libraries", [&] { otherLibrariesStayWhole(fixture); }},
         {"Create Engine Library", createLibrary},
         {"seabass-cli", cliCopiesBetweenDuplicates},

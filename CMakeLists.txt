@@ -6471,7 +6471,8 @@ endif()
     # guess. See the test's own header.
     add_executable(engine_cue_rate_test tests/engine_cue_rate_test.cpp)
     target_include_directories(engine_cue_rate_test PRIVATE src tests)
-    target_compile_definitions(engine_cue_rate_test PRIVATE SEABASS_CLI="$<TARGET_FILE:seabass-cli>")
+    target_compile_definitions(engine_cue_rate_test PRIVATE SEABASS_CLI="$<TARGET_FILE:seabass-cli>"
+        SEABASS_AUDIO_FIXTURES="${CMAKE_SOURCE_DIR}/tests/fixtures")
     add_dependencies(engine_cue_rate_test seabass-cli)
     target_link_libraries(engine_cue_rate_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB DjInterop SQLite::SQLite3)
     if(NOT WIN32)
