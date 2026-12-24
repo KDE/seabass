@@ -209,14 +209,32 @@ int main(int argc, char **argv)
     }();
     const double shiftMs = 2257 * 1000.0 / 44100;
 
+    // The track as the stick has it now. Restore Metadata reads the stick
+    // again after each save, and a restore made from an earlier read is
+    // left alone: the track changed on the stick since (#424).
+    auto readRestoreTrack = [&] {
+        seabass::infrastructure::engine::LibdjinteropEngineReader reader(seabass::pathToUtf8(restoreLibrary));
+        // The row has no sample rate: the file's, as the app reads it.
+        reader.setSampleRateSource([](const std::string &file) -> std::optional<double> {
+            const auto rate = seabass::infrastructure::audio::sampleRateOfTrack(file);
+            return rate ? std::optional<double>(*rate) : std::nullopt;
+        });
+        auto tracks = reader.readTracks();
+        assert(tracks.size() == 1 && tracks.front().sourceId == restoreId);
+        return tracks.front();
+    };
+
     // Restores hot cue 1 at `positionMs` carrying `storedShift`, and
-    // answers the sample Engine stores it at.
+    // answers the sample Engine stores it at. Each one has a name of its
+    // own: several end at the same sample, and only the name on the stick
+    // tells that this one was written.
+    int restores = 0;
     auto restore = [&](double positionMs, std::optional<double> storedShift) {
+        const std::string name = "drop " + std::to_string(++restores);
         seabass::domain::MetadataRestoreProposal proposal;
-        proposal.stickTrack = bare;
-        proposal.stickTrack.sourceId = restoreId;
+        proposal.stickTrack = readRestoreTrack();
         proposal.cuesOffered = true;
-        proposal.cues = {CuePoint{CuePoint::Kind::Hot, 1, positionMs, "#ff0000", "drop"}};
+        proposal.cues = {CuePoint{CuePoint::Kind::Hot, 1, positionMs, "#ff0000", name}};
         proposal.cuesEngineShiftMs = storedShift;
         seabass::application::CancellationToken restoreToken;
         const QString restoreRoot = pathToQString(restoreLibrary);
@@ -231,6 +249,10 @@ int main(int argc, char **argv)
         auto db = djinterop::engine::load_database(seabass::pathToUtf8(restoreLibrary));
         const auto hot = db.tracks().front().hot_cues();
         assert(!hot.empty() && hot[0]);
+        if (hot[0]->label != name) {
+            std::cerr << name << " was not written, the stick has " << hot[0]->label << "\n";
+        }
+        assert(hot[0]->label == name && "this restore was written");
         return hot[0]->sample_offset;
     };
     const double original = 5000.0 * 44.1;  // the Engine sample the cue was read from
@@ -263,15 +285,13 @@ int main(int argc, char **argv)
     // The track's own cue point, on a row with the rekordbox import's mark,
     // nearer to 0 than the lead-in: it stays, as near to 0 as Engine holds one.
     {
-        bare.cues = {CuePoint{CuePoint::Kind::Memory, 0, 10.0, "", ""}};
-        // On the stick too: the save keeps what is there then (#264).
+        // On the stick: the save keeps what is there then (#264).
         seabass::infrastructure::engine::LibdjinteropEngineCueWriter(seabass::pathToUtf8(restoreLibrary))
-            .writeEngineStoredCues(restoreId, bare.cues);
+            .writeEngineStoredCues(restoreId, {CuePoint{CuePoint::Kind::Memory, 0, 10.0, "", ""}});
         const bool marked = setImportMark(seabass::pathToUtf8(restoreLibrary / "Database2" / "m.db"), restoreId);
         assert(marked && "the row carries the import's mark");
         (void)marked;
         restore(5000.0, std::nullopt);
-        bare.cues.clear();
         auto db = djinterop::engine::load_database(seabass::pathToUtf8(restoreLibrary));
         const auto point = db.tracks().front().main_cue();
         assert(point && *point > 0.0 && *point < 44.1 && "the cue point is kept");

@@ -495,31 +495,36 @@ int main(int argc, char **argv)
                      "two seconds or an hour apart, gets all of it) OK\n";
     }
 
-    // 5. A comment edited between imports.
-    {
-        const testing::EngineChangeStick stick = rekordboxStick(fixture, "import_held_rows_comment");
+    // 5. Comments edited between imports: one, then four in a save of
+    // twice as many imports.
+    for (const int edits : {1, 4}) {
+        const int imports = 6 * (edits > 1 ? 2 : 1);
+        const std::string suffix = std::to_string(edits);
+        const testing::EngineChangeStick stick = rekordboxStick(fixture, "import_held_rows_comment_" + suffix);
         const auto tracksBefore = libraryOf(stick);
-        std::string file;
+        std::vector<std::string> files;
         for (const auto &t : tracksBefore) {
-            if (!t.filePath.empty() && t.comment.empty()) {
-                file = t.filePath;
-                break;
+            if (!t.filePath.empty() && t.comment.empty() && static_cast<int>(files.size()) < edits) {
+                files.push_back(t.filePath);
             }
         }
-        assert(!file.empty() && "a fixture track with no comment");
+        assert(static_cast<int>(files.size()) == edits && "fixture tracks with no comment");
         const std::string comment(300, 'c');
-        auto edit = std::make_shared<TrackFieldEditChange>(stick.pioneerPath(), QString(), file, "T",
-                                                           TrackFieldValue{TrackField::Comment, std::nullopt, comment},
-                                                           findTrackRows(stick.pioneerPath(), QString(), file));
-        assert(!edit->sharesHeldWrites() && "the comment's change opens export.pdb itself");
         std::vector<std::shared_ptr<PendingChange>> changes;
-        for (int n = 0; n < 6; ++n) {
-            const fs::path source = makeSource(computer / "comment", std::to_string(n) + ".flac", 300 + n);
+        for (int n = 0; n < imports; ++n) {
+            const fs::path source = makeSource(computer / ("comment" + suffix), std::to_string(n) + ".flac", 300 + n);
             changes.push_back(std::make_shared<ImportTrackChange>(pathToUtf8(source), pathToQString(stick.root),
                                                                   stick.pioneerPath(), QString(), describe(stickPathOf(n), n),
-                                                                  RekordboxOnly, 6));
+                                                                  RekordboxOnly, imports));
             if (n == 2) {
-                changes.push_back(edit);
+                for (const std::string &file : files) {
+                    auto edit = std::make_shared<TrackFieldEditChange>(
+                        stick.pioneerPath(), QString(), file, "T",
+                        TrackFieldValue{TrackField::Comment, std::nullopt, comment},
+                        findTrackRows(stick.pioneerPath(), QString(), file));
+                    assert(!edit->sharesHeldWrites() && "the comment's change opens export.pdb itself");
+                    changes.push_back(edit);
+                }
             }
         }
         const auto countsBefore = countsNow();
@@ -529,25 +534,33 @@ int main(int argc, char **argv)
         }
         assert(saved.error.isEmpty() && saved.appliedIds.size() == static_cast<int>(changes.size()));
         const auto countsAfter = countsNow();
-        // The held rows, the comment's own writer, the held rows again.
-        assert(countsAfter.pdbWriterOpens - countsBefore.pdbWriterOpens == 3);
-        assert(countsAfter.pdbWriterCommits - countsBefore.pdbWriterCommits == 3);
+        const auto opens = countsAfter.pdbWriterOpens - countsBefore.pdbWriterOpens;
+        const auto commits = countsAfter.pdbWriterCommits - countsBefore.pdbWriterCommits;
+        std::cerr << "  " << imports << " imports and " << edits << " comments: export.pdb opened " << opens
+                  << " and written " << commits << " times\n";
+        // The held rows, each comment's own writer, the held rows again.
+        assert(commits == static_cast<std::uint64_t>(edits) + 2);
+        // Each of those opens it once. The one open more is the look the
+        // comments take at the stick before the save writes, to leave a
+        // track alone whose comment changed since it was typed (#424): one
+        // for the whole save, however many comments and imports it holds.
+        assert(opens == commits + 1 && "one look for the save, not one per track");
         const auto tracks = libraryOf(stick);
-        assert(tracks.size() == tracksBefore.size() + 6);
+        assert(tracks.size() == tracksBefore.size() + static_cast<std::size_t>(imports));
         int imported = 0;
-        bool commented = false;
+        int commented = 0;
         for (const auto &t : tracks) {
-            for (int n = 0; n < 6; ++n) {
+            for (int n = 0; n < imports; ++n) {
                 imported += pathToUtf8(pathFromUtf8(t.filePath).filename()) == std::to_string(n) + " Held Row.flac";
             }
-            if (t.filePath == file) {
+            if (std::find(files.begin(), files.end(), t.filePath) != files.end()) {
                 assert(t.comment == comment && "the comment made between the imports stays");
-                commented = true;
+                ++commented;
             }
         }
-        assert(imported == 6 && commented);
-        std::cout << "case 5 (a comment edited between imports: written by its own writer after the rows before "
-                     "it, kept by the imports after it) OK\n";
+        assert(imported == imports && commented == edits);
+        std::cout << "case 5 (" << edits << " edited between imports: each written by its own writer after the rows before "
+                     "it, kept by the imports after it, one look at the stick for the save) OK\n";
     }
 
     // 6. A change sharing the held rows meets a damaged Engine row.
