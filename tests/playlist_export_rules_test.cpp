@@ -13,6 +13,7 @@
 // titles it may take on the other stick, and the order of entries with
 // one position.
 
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
@@ -461,6 +462,65 @@ void cuesOfTheLibraryThatPlacesThem()
     std::cout << "Engine cues that stay behind are said OK\n";
 }
 
+// A track whose Engine row holds nothing a DJ placed: only the main cue
+// Engine's analysis set on the first beat, a few hundred ms in, as every
+// track Engine DJ or a player analysed and nobody cued has (junk_cue.hpp:
+// 286, 339, 539, 750 ms seen on real sticks), or a stray cue in the first
+// second. rekordbox has the DJ's hot cues for it. Those are what the DJ
+// expects on the other stick; Engine's lone main cue is not cues to
+// prefer over them.
+void rekordboxHotCuesOverEnginesUntouchedMainCue()
+{
+    using seabass::domain::CuePoint;
+    const auto hot = [](int pad, double ms) {
+        CuePoint at;
+        at.kind = CuePoint::Kind::Hot;
+        at.hotCueNumber = pad;
+        at.positionMs = ms;
+        return at;
+    };
+    // As the Engine reader gives a main cue: one memory cue, no number.
+    const auto mainCue = [](double ms) {
+        CuePoint at;
+        at.kind = CuePoint::Kind::Memory;
+        at.positionMs = ms;
+        return at;
+    };
+    const auto takes = [](const std::vector<seabass::domain::CatalogRowRef> &rows) {
+        seabass::domain::Track track;
+        track.catalogRows = rows;
+        return cuesToTake(track);
+    };
+    const auto row = [](const char *format, const std::vector<CuePoint> &cues) {
+        return seabass::domain::CatalogRowRef{format, "1", cues};
+    };
+    const auto hasHotCues = [](const std::vector<CuePoint> &cues, const std::vector<CuePoint> &wanted) {
+        for (const CuePoint &want : wanted) {
+            bool found = false;
+            for (const CuePoint &cue : cues) {
+                found = found
+                        || (cue.kind == CuePoint::Kind::Hot && cue.hotCueNumber == want.hotCueNumber
+                            && std::abs(cue.positionMs - want.positionMs) < 1.0);
+            }
+            if (!found) {
+                return false;
+            }
+        }
+        return true;
+    };
+    const std::vector<CuePoint> djs = {hot(1, 32000.0), hot(2, 64000.0), hot(3, 96000.0)};
+    for (const double at : {286.0, 539.0, 750.0}) {
+        const auto cues = takes({row("rekordbox", djs), row("engine", {mainCue(at)})});
+        std::cout << "  Engine's main cue at " << at << " ms alone: " << cues.size() << " cue(s) taken, the first at "
+                  << (cues.empty() ? -1.0 : cues.front().positionMs) << " ms\n";
+        require(hasHotCues(cues, djs), "rekordbox's hot cues go along where Engine has only its main cue at "
+                                           + std::to_string(static_cast<int>(at)) + " ms");
+    }
+    const auto stray = takes({row("rekordbox", djs), row("engine", {hot(1, 7.0)})});
+    require(hasHotCues(stray, djs), "rekordbox's hot cues go along where Engine has only a stray cue at 7 ms");
+    std::cout << "rekordbox's hot cues go along over Engine's untouched main cue OK\n";
+}
+
 }  // namespace
 
 int main()
@@ -480,5 +540,6 @@ int main()
     semicolonsOffered();
     theTemposThatDiffer();
     cuesOfTheLibraryThatPlacesThem();
+    rekordboxHotCuesOverEnginesUntouchedMainCue();
     return 0;
 }
