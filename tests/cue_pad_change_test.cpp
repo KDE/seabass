@@ -1081,6 +1081,27 @@ void placeColumns()
     }
 }
 
+// A bank link left naming the very cue_id SQLite would hand out next: a cue
+// set on a free pad does not turn up in that bank.
+void orphanLink()
+{
+    const Stick stick("orphan-link");
+    const std::string row = stick.track.contentId;
+    testing::execOnOneLibrary(stick.rootUtf8(), "DELETE FROM cue WHERE content_id = " + row);
+    testing::execOnOneLibrary(stick.rootUtf8(), "DELETE FROM hotCueBankList_cue");
+    testing::execOnOneLibrary(stick.rootUtf8(), "INSERT INTO hotCueBankList_cue (hotCueBankList_id, cue_id, sequenceNo) "
+                                                "SELECT 1, ifnull(max(cue_id), 0) + 1, 1 FROM cue");
+    const auto links = [&] { return oneLibraryValues(stick, "SELECT cue_id FROM hotCueBankList_cue", 1); };
+    const std::vector<std::string> orphan = links();
+    check(orphan.size() == 1, "orphan link: one link, to no cue");
+    const auto before = stick.contents();
+    const auto result = saved(stick, {staged(stick, set(6, 8000.0))}, "orphan link");
+    const auto ids = oneLibraryValues(stick, "SELECT cue_id FROM cue WHERE kind = 6 AND content_id = " + row, 1);
+    check(ids.size() == 1 && ids != orphan, "orphan link: the new cue has a cue_id the bank does not name");
+    check(links() == orphan, "orphan link: the bank list is as it was");
+    undone(stick, result, before, "orphan link");
+}
+
 // OneLibrary's own table: the pad's row stays the row it is, with its bank
 // links, until it is cleared; no other row and link changes (sameBut()).
 void bankLinks()
@@ -1680,6 +1701,7 @@ int main(int argc, char **argv)
              {"failing", failingLibrary},
              {"differing-lists", differingLists},
              {"place-columns", placeColumns},
+             {"orphan-link", orphanLink},
              {"bank-links", bankLinks},
              {"origins", originsEnd},
              {"pulled", [] { pulledMidSave(false); }},
