@@ -48,6 +48,13 @@ struct CuePoint
     // rekordbox's palette code, beside the RGB in its analysis files; 0 for
     // none, as on a cue Seabass encodes and on every other format's.
     std::uint8_t paletteCode = 0;
+    // Read from an Engine row that holds no sample rate, while its file gave
+    // none either: placed at the reader's 44.1 kHz guess (#433). The file
+    // that decides whether that was right, empty when no file can. Goes along
+    // wherever the cue is copied or merged, is part of no comparison, and
+    // refuses the write unless the file turns out to have that rate
+    // (refuseCuesReadAtAGuess()).
+    std::optional<std::string> guessedRateOf;
 };
 
 // A cue comment as Seabass keeps it: without trailing NUL characters.
@@ -172,9 +179,9 @@ struct CatalogRowRef
     double cueTimelineShiftMs = 0.0;
     // This row's Track::cuesDamaged.
     bool cuesDamaged = false;
-    // This row's Track::cueRateUnverified and Track::cuesAtGuessedRate.
+    // This row's Track::cueRateUnverified: folded, only the first row's is
+    // the track's.
     bool cueRateUnverified = false;
-    bool cuesAtGuessedRate = false;
 };
 
 // A track as read from either a rekordbox USB export or an Engine Library,
@@ -308,10 +315,6 @@ struct Track
     // track's cue count and kinds, never its positions, and reads the
     // same with or without the file. Every other row leaves this false.
     bool cueRateUnverified = false;
-    // Of those, a row with cues whose file did not say either when it was
-    // read: they are at the 44.1 kHz guess, and what is planned from them is
-    // written only if the file turns out to have that rate (#433).
-    bool cuesAtGuessedRate = false;
     // What the Engine reader added to every cue position of this row to
     // put it on rekordbox's timeline (#50, domain::Mp3LeadIn): 0 for
     // every other row and with the correction off. The library

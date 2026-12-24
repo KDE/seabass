@@ -173,8 +173,15 @@ public:
 class UnknownEngineRateError : public DamagedEngineRowError
 {
 public:
-    enum class Why { Streaming, NamesNoFile, FileGone, FileSaysNothing };
+    // ReadAtAGuess: the rate is known now, but was not when the cues were
+    // read (CuePoint::guessedRateOf).
+    enum class Why { Streaming, NamesNoFile, FileGone, FileSaysNothing, ReadAtAGuess };
     UnknownEngineRateError(const std::string &title, Why why);
+    // Only why, for a save that fails over it: nothing was left alone then.
+    const std::string &reason() const { return m_reason; }
+
+private:
+    std::string m_reason;
 };
 
 }  // namespace seabass::infrastructure::engine

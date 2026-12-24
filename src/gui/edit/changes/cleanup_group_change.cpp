@@ -642,37 +642,25 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
     };
 
     // The merged cues are the kept row's own and those of the copies that
-    // go, each at its row's sample rate: one nobody knows, or only guessed at
-    // the scan, keeps the whole group (#433), before anything of it is
-    // recorded in any catalog. A copy that gives none, because the survivor
-    // has them already or the two could not be lined up, is not asked.
+    // go. Read at a guess, a copy's could have been dropped as the
+    // survivor's own, and the copy goes: so the cues compared are asked
+    // about, not only those written (#433). A copy that gives none, because
+    // the survivor has them already or the two could not be lined up, is not.
     for (const auto &[catalogFormat, catalogPath] : catalogsToWrite) {
-        if (catalogFormat != "engine" || !domain::catalogNeedsMergedCues(plan, catalogFormat)) {
+        if (!domain::catalogNeedsMergedCues(plan, catalogFormat)) {
             continue;
         }
-        auto *engine =
-            dynamic_cast<infrastructure::engine::LibdjinteropEngineCueWriter *>(cueWriterFor(catalogFormat, catalogPath));
-        const auto asRead = [&](const domain::Track &track) {
-            if (track.catalogRows.empty()) {
-                return track.format != "engine" || engineCuesAsRead(ctx, *engine, track, "cleanup");
+        const auto ask = [&](const domain::Track &track) {
+            requirePlacedCues(ctx, catalogPath.toStdString(), track, track.cues);
+            for (const domain::CatalogRowRef &row : track.catalogRows) {
+                requirePlacedCues(ctx, catalogPath.toStdString(), track, row.cues);
             }
-            return std::all_of(track.catalogRows.begin(), track.catalogRows.end(), [&](const domain::CatalogRowRef &ref) {
-                domain::Track row = track;
-                row.format = ref.format;
-                row.sourceId = ref.sourceId;
-                row.cues = ref.cues;
-                row.cueTimelineShiftMs = ref.cueTimelineShiftMs;
-                row.cueRateUnverified = ref.cueRateUnverified;
-                row.cuesAtGuessedRate = ref.cuesAtGuessedRate;
-                return ref.format != "engine" || engineCuesAsRead(ctx, *engine, row, "cleanup");
-            });
         };
-        bool planHolds = engine && asRead(plan.survivor);
-        for (std::size_t i = 0; planHolds && i < plan.toRemove.size(); ++i) {
-            planHolds = !domain::removedCopyGivesCues(plan, i, catalogFormat) || asRead(plan.toRemove[i]);
-        }
-        if (engine && !planHolds) {
-            return ChangeOutcome::leaveAlone();
+        ask(plan.survivor);
+        for (std::size_t i = 0; i < plan.toRemove.size(); ++i) {
+            if (domain::removedCopyGivesCues(plan, i, catalogFormat)) {
+                ask(plan.toRemove[i]);
+            }
         }
     }
 

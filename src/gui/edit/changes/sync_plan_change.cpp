@@ -413,21 +413,14 @@ ChangeOutcome SyncPlanChange::apply(SaveContext &ctx)
     }
 
     // Before anything of the track is recorded or written, in any library:
-    // Engine's cues need a sample rate, on either side, and the one the
-    // plan's positions were read at (#433).
-    for (const domain::Track *side : {&tgt, &source()}) {
-        if (side->format != "engine" || !side->cueRateUnverified || m_plan.cuesToApply.empty()) {
-            continue;
+    // neither side was planned from cues at a guess, and Engine can place
+    // the ones it gets (#433).
+    if (!m_plan.cuesToApply.empty()) {
+        requirePlacedCues(ctx, catalogPath, tgt, tgt.cues);
+        requirePlacedCues(ctx, catalogPath, source(), source().cues);
+        if (targetFormat == "engine") {
+            writer.engine->requireCueRate(tgt.sourceId);
         }
-        const bool asRead = askEngine(ctx, m_enginePath.toStdString(), [&](auto &engine) {
-            return engineCuesAsRead(ctx, engine, *side, "sync");
-        });
-        if (!asRead) {
-            return ChangeOutcome::leaveAlone();
-        }
-    }
-    if (targetFormat == "engine" && !m_plan.cuesToApply.empty()) {
-        writer.engine->requireCueRate(tgt.sourceId);
     }
 
     // A change that moves the DJ's cues records where they were first

@@ -207,33 +207,11 @@ void noteCuesNotAsRead(SaveContext &ctx, const domain::Track &track, const std::
     const QString why = unreadable
         ? QStringLiteral("its cues on %1 could not be read, or the track is no longer there")
         : QStringLiteral("its cues on %1 changed after they were read");
-    ctx.addSummaryNote(QStringLiteral("\"%1\" was left alone: %2.")
+    ctx.addSummaryNote(QStringLiteral("\"%1\" was left alone: %2. Scan again, then make the change again.")
                            .arg(QString::fromStdString(track.title.empty() ? track.filename : track.title),
                                 why.arg(formatLabel(side))));
     ctx.log().record(logTag + ": left track id=" + track.sourceId + " on " + track.format + " alone: the cues on " + side
                      + (unreadable ? " could not be read" : " changed after they were read"));
-}
-
-bool engineCuesAsRead(SaveContext &ctx, infrastructure::engine::LibdjinteropEngineCueWriter &engine,
-                      const domain::Track &row, const std::string &logTag)
-{
-    if (!row.cueRateUnverified) {
-        return true;
-    }
-    bool unreadable = false;
-    try {
-        if (engine.cuesPlacedAsRead(row)) {
-            return true;
-        }
-    } catch (const infrastructure::engine::DamagedEngineRowError &) {
-        throw;  // the save's own answer (save_loop.cpp)
-    } catch (const application::OperationCancelled &) {
-        throw;
-    } catch (const std::exception &) {
-        unreadable = true;
-    }
-    noteCuesNotAsRead(ctx, row, "engine", unreadable, logTag);
-    return false;
 }
 
 const std::vector<domain::CuePoint> &cuesBeforeSave(SaveContext &ctx, const domain::Track &row,
@@ -833,6 +811,18 @@ void useSaveRates(SaveContext &ctx, infrastructure::engine::LibdjinteropEngineRe
     reader.setSampleRateSource([rates = saveLeadInsOf(ctx, realEngineLibraryPath).rates](const std::string &file) {
         return rates->cache.rateOrStartOf(file);
     });
+}
+
+void requirePlacedCues(SaveContext &ctx, const std::string &catalogPath, const domain::Track &track,
+                       const std::vector<domain::CuePoint> &cues)
+{
+    if (std::none_of(cues.begin(), cues.end(), [](const domain::CuePoint &cue) { return cue.guessedRateOf.has_value(); })) {
+        return;
+    }
+    const auto rates = saveLeadInsOf(ctx, catalogPath).rates;
+    infrastructure::engine::refuseCuesReadAtAGuess(
+        cues, track.title.empty() ? track.filename : track.title,
+        [&](const std::string &file) { return rates->cache.rateOrStartOf(file); });
 }
 
 void useSaveLeadIns(SaveContext &ctx, infrastructure::engine::LibdjinteropEngineCueWriter &writer,

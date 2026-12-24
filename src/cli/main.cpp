@@ -595,11 +595,9 @@ std::string engineCuesUnplaceable(seabass::infrastructure::engine::LibdjinteropE
         if (into) {
             writer.requireCueRate(track.sourceId);
         }
-        // Planned at a guess when the scan could not read the file and this can.
-        return writer.cuesPlacedAsRead(track)
-            ? std::string()
-            : "\"" + track.title + "\" was left alone: its cues on " + seabass::domain::catalogDisplayName("engine")
-                + " changed after they were read";
+        // Planned at a guess when the scan could not read the file.
+        writer.requirePlacedCues(track.cues, track.title.empty() ? track.filename : track.title);
+        return {};
     } catch (const seabass::infrastructure::engine::DamagedEngineRowError &e) {
         return e.what();
     }

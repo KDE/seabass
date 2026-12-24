@@ -39,6 +39,13 @@ using application::EngineAnalysisRestoreOptions;
 using application::EngineAnalysisRestoreResult;
 using application::LetPlayerAnalyseResult;
 
+// Throws UnknownEngineRateError, naming the track `title`, when a cue was
+// read at the 44.1 kHz guess (CuePoint::guessedRateOf) and `rateOf` its file
+// gives another rate now, or none: it is not where the DJ has it, so it goes
+// into no library (#433).
+void refuseCuesReadAtAGuess(const std::vector<domain::CuePoint> &cues, const std::string &title,
+                            const std::function<std::optional<double>(const std::string &)> &rateOf);
+
 // Writes hot cues back into an existing Engine Library track using
 // libdjinterop's track::set_hot_cues(). The caller (cli/) is responsible
 // for backing up the library's files before constructing this -- this
@@ -71,13 +78,9 @@ public:
     // it writes anything, in any library. Quiet for a row that is not there.
     void requireCueRate(const std::string &trackSourceId);
 
-    // Whether the cues of `row`, as a reader gave them, are where a write
-    // would place them. Not when they were read at the 44.1 kHz guess
-    // (Track::cuesAtGuessedRate) and the file, readable since, says another
-    // rate: what is planned from them is off. Goes by the rate, not by what
-    // the row holds, so an earlier write of the same save does not count.
-    // Throws as requireCueRate() for a row with cues whose rate cannot be told.
-    bool cuesPlacedAsRead(const domain::Track &row);
+    // refuseCuesReadAtAGuess() with this writer's own rates. Every write of
+    // cues does it too.
+    void requirePlacedCues(const std::vector<domain::CuePoint> &cues, const std::string &title);
 
     // The Engine Library folder the rows' relative paths resolve against
     // when the writer reads a file's lead-in or sample rate. The library path by default.
@@ -401,6 +404,8 @@ private:
     std::optional<double> knownShiftMsOf(djinterop::track &track);
     // The row's audio file under the audio root, empty when it names none.
     std::string audioFileOf(djinterop::track &track) const;
+    // The row for a message: its title, else its file's name.
+    std::string nameOf(djinterop::track &track) const;
     // A streaming service's track: its path names no file on this stick.
     bool isStreaming(djinterop::track &track);
     // The one place a cue's sample rate comes from (#433): the row's own
@@ -410,6 +415,7 @@ private:
     // UnknownEngineRateError instead of answering none.
     std::optional<double> rowRateOf(djinterop::track &track, EngineBlobs damaged) const;
     std::optional<double> cueRateOf(djinterop::track &track, EngineBlobs damaged);
+    std::optional<double> fileRateOf(const std::string &file);
     double requiredCueRateOf(djinterop::track &track, EngineBlobs damaged);
     std::string databaseFile() const;
     // setOverviewFileRoot()'s folder, else the library's.

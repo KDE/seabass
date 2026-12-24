@@ -654,7 +654,9 @@ void recordCueWrite(SaveContext &ctx, const std::string &catalogPath, const doma
                     const std::string &datAtBackupFile)
 {
     // Every change records before it writes, in every library it writes: the
-    // place to refuse cues Engine could not place (#433).
+    // place to refuse cues read at a guess, and those Engine could not place
+    // (#433).
+    requirePlacedCues(ctx, catalogPath, row, after);
     if (engine && row.format == "engine" && !after.empty()) {
         engine->requireCueRate(row.sourceId);
     }

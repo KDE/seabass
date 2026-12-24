@@ -957,6 +957,17 @@ std::string LibdjinteropEngineReader::audioFileOf(const domain::Track &track) co
     return pathToUtf8((pathFromUtf8(m_audioRoot) / relative).lexically_normal());
 }
 
+void LibdjinteropEngineReader::markCuesAtGuess(domain::Track &track) const
+{
+    const std::string file = track.streamingSource.empty() ? audioFileOf(track) : std::string();
+    for (domain::CuePoint &cue : track.cues) {
+        // One at the very start is there at any rate.
+        if (cue.positionMs > 0.0 || (cue.isLoop && cue.loopEndMs > 0.0)) {
+            cue.guessedRateOf = file;
+        }
+    }
+}
+
 std::optional<double> LibdjinteropEngineReader::rateFromSource(const domain::Track &track)
 {
     // A streaming row's path names a cache on some other computer, and a
@@ -1149,7 +1160,6 @@ std::vector<domain::Track *> LibdjinteropEngineReader::fillRatesFromSource(std::
                     continue;
                 }
                 track->cues = cuesOfRow(row->hot_cues(), row->loops(), row->main_cue(), *fileRate);
-                track->cuesAtGuessedRate = false;
                 // Read again as Engine stores them: fillCues() puts the
                 // lead-in shift back on.
                 track->cueTimelineShiftMs = 0.0;
@@ -1307,7 +1317,7 @@ std::optional<domain::Track> LibdjinteropEngineReader::readTrack(const std::stri
         if (const auto fileRate = rateFromSource(track)) {
             track.cues = cuesOfRow(snap.hot_cues, snap.loops, snap.main_cue, *fileRate);
         } else {
-            track.cuesAtGuessedRate = true;
+            markCuesAtGuess(track);
         }
     }
     if (!track.cues.empty()) {
@@ -1532,7 +1542,7 @@ std::vector<domain::Track> LibdjinteropEngineReader::readTracksOnce()
             if (const auto fileRate = rateFromSource(track)) {
                 track.cues = cuesOfRow(snap.hot_cues, snap.loops, snap.main_cue, *fileRate);
             } else {
-                track.cuesAtGuessedRate = true;
+                markCuesAtGuess(track);
             }
         }
         if (!track.cues.empty()) {

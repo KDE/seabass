@@ -320,7 +320,13 @@ bool engineBlobDecodable(EngineBlob column, std::string_view bytes)
 namespace
 {
 
-std::string unknownRateSentence(const std::string &title, UnknownEngineRateError::Why why)
+struct UnknownRateText
+{
+    std::string reason;
+    const char *next;
+};
+
+UnknownRateText unknownRateText(UnknownEngineRateError::Why why)
 {
     using Why = UnknownEngineRateError::Why;
     const char *file = "";
@@ -343,15 +349,22 @@ std::string unknownRateSentence(const std::string &title, UnknownEngineRateError
         next = "Load the track once on a player or in Engine DJ, then try again. If it does not load there, copy its "
                "file to the stick again";
         break;
+    case Why::ReadAtAGuess:
+        return {"Seabass could not tell its sample rate when it read the library, and now can, so the cue points it "
+                "read are not where they belong",
+                "Scan again, then make the change again"};
     }
-    return "\"" + title + "\" was left alone, nothing of it was changed: Engine's library does not hold its sample rate, "
-        + file + ", so Seabass cannot tell where its cue points belong. " + next;
+    return {std::string("Engine's library does not hold its sample rate, ") + file
+                + ", so Seabass cannot tell where its cue points belong",
+            next};
 }
 
 }  // namespace
 
 UnknownEngineRateError::UnknownEngineRateError(const std::string &title, Why why)
-    : DamagedEngineRowError(unknownRateSentence(title, why))
+    : DamagedEngineRowError("\"" + title + "\" was left alone, nothing of it was changed: " + unknownRateText(why).reason
+                            + ". " + unknownRateText(why).next)
+    , m_reason("\"" + title + "\": " + unknownRateText(why).reason)
 {
 }
 

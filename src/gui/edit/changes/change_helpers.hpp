@@ -118,13 +118,11 @@ void noteDamagedCueFiles(SaveContext &ctx, const std::string &title, const std::
 void noteCuesNotAsRead(SaveContext &ctx, const domain::Track &track, const std::string &side, bool unreadable,
                        const std::string &logTag);
 
-// Whether the cues of an Engine row that a change hands on can be written
-// where they were read (LibdjinteropEngineCueWriter::cuesPlacedAsRead(),
-// #433); if not, says so (noteCuesNotAsRead()) and the change leaves its
-// track alone, before it records or writes anything. Throws
-// UnknownEngineRateError when the row's rate cannot be told at all.
-bool engineCuesAsRead(SaveContext &ctx, infrastructure::engine::LibdjinteropEngineCueWriter &engine,
-                      const domain::Track &row, const std::string &logTag);
+// refuseCuesReadAtAGuess() for the cues of `track`, by the save's own rates
+// of the stick `catalogPath` is on. recordCueWrite() asks it for what a
+// change writes; a change asks it itself about cues it only decided by.
+void requirePlacedCues(SaveContext &ctx, const std::string &catalogPath, const domain::Track &track,
+                       const std::vector<domain::CuePoint> &cues);
 
 // The cues `row` had before this save first wrote its cue file, `now` when
 // this is the first change to ask: rekordbox's two libraries name one file,

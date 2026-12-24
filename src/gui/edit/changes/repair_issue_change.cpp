@@ -168,12 +168,10 @@ ChangeOutcome RepairIssueChange::apply(SaveContext &ctx)
     if (!m_issue.survivorCues.empty()) {
         domain::Track row = survivor;
         row.format = format.toStdString();
-        // The cues are at the sample rate of the row they come from (#433);
-        // a broken row that gives none goes without one.
+        // recordCueWrite() asks this too, and would name the kept row (#433).
         for (const domain::Track &broken : m_issue.brokenGroup) {
-            if (w.engineCues && broken.sourceId == m_issue.survivorCuesFrom
-                && !engineCuesAsRead(ctx, *w.engineCues, broken, "consistency")) {
-                return ChangeOutcome::leaveAlone();
+            if (broken.sourceId == m_issue.survivorCuesFrom) {
+                requirePlacedCues(ctx, root, broken, m_issue.survivorCues);
             }
         }
         try {
