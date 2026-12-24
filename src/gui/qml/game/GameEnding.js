@@ -1,0 +1,620 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+.pragma library
+.import "GameLevels.js" as Levels
+
+// The ending: a rescue dash to Verne's Nautilus, the ride, Atlantis with the
+// pearls counted into the treasure hall, the captain's salute and the credits.
+// Everything here is plain data and drawing on the 320x180 picture; the view
+// decides when each stage starts and when the high-score entry comes in.
+
+const width = Levels.width
+const height = Levels.height
+
+const dashBreath = 660          // ticks of breath for the dash (22 s, very generous)
+const hatchAppears = 50         // ticks until the Nautilus shows its hatch
+const hatchX = 262
+const hatchY = 118
+const rideTicks = 420
+const skipAfter = 30            // ticks before a cutscene may be skipped
+const pearlsPerTick = 2
+const cityHold = 150            // the counting never ends before this many ticks
+const nemoTicks = 330
+const creditsSpeed = 0.5        // pixels per tick
+
+const creditLines = [
+    "SEABASS", "",
+    "A deep sea escape", "",
+    "You: the seabass",
+    "The reef, the kelp, the deep",
+    "and the wreck: your friends and foes", "",
+    "Thanks for playing", "",
+    "The sea keeps what it loves", "",
+    "A Seabass game"
+]
+
+const atlantisTheme = {
+    bands: ["#0b4f5e", "#0f6b73", "#138582", "#1a9d8d", "#27b39a", "#3cc9a8"],
+    ray: "rgba(255, 236, 160, 0.16)",
+    shimmer: "rgba(255, 244, 200, 0.12)",
+    farRock: "#0a3d4a",
+    plankton: "#ffe9a0",
+    kelp: "#1d8f6c",
+    kelpCount: 0,
+    floor: "#d8b75a",
+    floorSpeckles: "#fff0b0",
+    rock: "#8c6d2a",
+    floorDecor: "none",
+    scenery: "none"
+}
+
+function newEnding(pearls, score, cavesFound) {
+    return {
+        stage: "dash",          // dash | ride | city | hall | nemo | credits | done
+        t: 0,
+        pearls: Math.max(0, pearls | 0),
+        score: Math.max(0, score | 0),
+        shown: 0,
+        secret: cavesFound >= 4,
+        breath: dashBreath,
+        fish: { x: 36, y: 60, vx: 0, vy: 0 },
+        saved: false,
+        retries: 0,
+        scroll: 0
+    }
+}
+
+function setStage(e, stage) {
+    e.stage = stage
+    e.t = 0
+}
+
+function restartDash(e) {
+    e.breath = dashBreath
+    e.fish = { x: 36, y: 60, vx: 0, vy: 0 }
+    e.t = 0
+    e.retries += 1
+}
+
+function hatchPosition(e) {
+    // The Nautilus glides in from the right and stops with its hatch open.
+    const arrive = Math.min(1, Math.max(0, (e.t - hatchAppears) / 70))
+    return { x: hatchX + (1 - arrive) * 90, y: hatchY, open: arrive >= 1 }
+}
+
+// One logic tick. Returns a list of events:
+// "failed" (the dash ran out of breath), "saved", "counted" (the pearl count is done),
+// "pearl" (one more pearl counted), "creditsdone".
+function step(e, input) {
+    const events = []
+    e.t += 1
+    e.scroll += 5
+    if (e.stage === "dash") {
+        const f = e.fish
+        const ax = input ? input.ax : 0
+        const ay = input ? input.ay : 0
+        // The wreck's drag pulls the fish down and back. The fish is much faster.
+        f.vx = ax * 2.6 - 0.35
+        f.vy = ay * 2.4 + 0.9
+        f.x = Math.max(6, Math.min(width - 34, f.x + f.vx))
+        f.y = Math.max(8, Math.min(height - 20, f.y + f.vy))
+        // Deeper than the safe water, the breath goes faster.
+        e.breath -= f.y > height - 40 ? 2 : 1
+        const h = hatchPosition(e)
+        if (h.open && f.x + 30 >= h.x - 4 && f.x <= h.x + 36 && f.y + 16 >= h.y - 14 && f.y <= h.y + 16) {
+            e.saved = true
+            setStage(e, "ride")
+            events.push("saved")
+        } else if (e.breath <= 0) {
+            events.push("failed")
+        }
+    } else if (e.stage === "ride") {
+        if (e.t >= rideTicks) {
+            setStage(e, "city")
+        }
+    } else if (e.stage === "city") {
+        if (e.shown < e.pearls) {
+            e.shown = Math.min(e.pearls, e.shown + pearlsPerTick)
+            events.push("pearl")
+        }
+        if (e.shown >= e.pearls && e.t >= cityHold) {
+            events.push("counted")
+        }
+    } else if (e.stage === "nemo") {
+        if (e.t >= nemoTicks) {
+            setStage(e, "credits")
+        }
+    } else if (e.stage === "credits") {
+        if (creditsDone(e)) {
+            setStage(e, "done")
+            events.push("creditsdone")
+        }
+    }
+    return events
+}
+
+function creditsDone(e) {
+    return e.t * creditsSpeed > height + creditLines.length * 14 + 20
+}
+
+function canSkip(e) {
+    return e.t >= skipAfter && (e.stage === "ride" || e.stage === "city" || e.stage === "nemo" || e.stage === "credits")
+}
+
+// Skip the current cutscene: returns true when it did something.
+function skip(e) {
+    if (!canSkip(e)) {
+        return false
+    }
+    if (e.stage === "ride") {
+        setStage(e, "city")
+    } else if (e.stage === "city") {
+        e.shown = e.pearls
+        e.t = Math.max(e.t, cityHold)
+    } else if (e.stage === "nemo") {
+        setStage(e, "credits")
+    } else if (e.stage === "credits") {
+        setStage(e, "done")
+    }
+    return true
+}
+
+function displayScore(e) {
+    if (e.pearls <= 0) {
+        return e.score
+    }
+    return Math.round(e.score * e.shown / e.pearls)
+}
+
+// ---------------------------------------------------------------- drawing
+
+function box(ctx, x, y, w, h, c) {
+    ctx.fillStyle = c
+    ctx.fillRect(Math.round(x), Math.round(y), w, h)
+}
+
+function disc(ctx, cx, cy, r, c) {
+    ctx.fillStyle = c
+    for (let dy = -r; dy <= r; dy++) {
+        const w = Math.floor(Math.sqrt(r * r - dy * dy))
+        ctx.fillRect(Math.round(cx) - w, Math.round(cy) + dy, 2 * w + 1, 1)
+    }
+}
+
+function water(ctx, bands, t) {
+    const n = bands.length
+    const bh = Math.ceil(height / n)
+    for (let i = 0; i < n; i++) {
+        box(ctx, 0, i * bh, width, bh, bands[i])
+    }
+    ctx.fillStyle = "rgba(255, 244, 200, 0.07)"
+    for (let i = 0; i < 4; i++) {
+        const rx = ((i * 83 + t * 0.2) % (width + 60)) - 30
+        ctx.beginPath()
+        ctx.moveTo(rx, 0)
+        ctx.lineTo(rx + 24, 0)
+        ctx.lineTo(rx + 70, height)
+        ctx.lineTo(rx + 20, height)
+        ctx.closePath()
+        ctx.fill()
+    }
+}
+
+function bubbles(ctx, t, color) {
+    ctx.fillStyle = color
+    for (let i = 0; i < 9; i++) {
+        const x = (i * 37 + 11) % width
+        const y = height - ((t * (0.4 + (i % 3) * 0.25) + i * 29) % (height + 10))
+        ctx.fillRect(x, Math.round(y), 2, 2)
+    }
+}
+
+// The seabass in profile, facing right, with sunglasses when asked for.
+function drawFish(ctx, x, y, t, shades) {
+    const body = "#6f93b0"
+    const belly = "#c9dbe6"
+    const dark = "#3e6280"
+    box(ctx, x + 6, y + 3, 18, 10, body)
+    box(ctx, x + 3, y + 5, 3, 6, body)
+    box(ctx, x + 24, y + 5, 3, 6, body)
+    box(ctx, x + 8, y + 10, 14, 3, belly)
+    box(ctx, x + 10, y, 8, 3, dark)
+    const wag = Math.floor(t / 6) % 2
+    box(ctx, x, y + 3 + wag, 4, 3, dark)
+    box(ctx, x, y + 10 - wag, 4, 3, dark)
+    box(ctx, x + 26, y + 6, 4, 4, dark)
+    if (shades) {
+        box(ctx, x + 19, y + 4, 7, 3, "#0a0a12")
+        box(ctx, x + 18, y + 5, 1, 1, "#0a0a12")
+        box(ctx, x + 20, y + 4, 2, 1, "#3a4a6a")
+    } else {
+        box(ctx, x + 21, y + 5, 3, 3, "#ffffff")
+        box(ctx, x + 22, y + 6, 2, 2, "#10131a")
+    }
+}
+
+// Jules Verne's Nautilus from the side: long iron hull, lit round portholes,
+// a serrated ram on the bow (facing right) and a wheelhouse on top.
+function drawNautilus(ctx, x, y, t, open) {
+    const hull = "#3c4a58"
+    const light = "#5d7183"
+    const rivet = "#27323d"
+    box(ctx, x + 10, y + 8, 120, 26, hull)
+    box(ctx, x + 4, y + 12, 6, 18, hull)
+    box(ctx, x + 130, y + 12, 6, 18, hull)
+    box(ctx, x + 14, y + 8, 112, 3, light)
+    box(ctx, x + 14, y + 31, 112, 3, rivet)
+    // the serrated bow
+    for (let i = 0; i < 5; i++) {
+        box(ctx, x + 136, y + 13 + i * 4, 10 - (i % 2) * 4, 3, light)
+    }
+    box(ctx, x + 136, y + 12, 3, 20, hull)
+    // the wheelhouse and a fin
+    box(ctx, x + 56, y, 22, 9, hull)
+    box(ctx, x + 58, y + 1, 18, 2, light)
+    box(ctx, x + 64, y + 3, 6, 5, "#ffe8a0")
+    box(ctx, x - 2, y + 14, 8, 14, rivet)
+    // lit portholes
+    for (let i = 0; i < 6; i++) {
+        const px = x + 24 + i * 17
+        disc(ctx, px, y + 21, 4, "#27323d")
+        disc(ctx, px, y + 21, 3, (Math.floor(t / 20) + i) % 7 === 0 ? "#fff6c8" : "#ffd870")
+    }
+    // the hatch on the back
+    if (open !== undefined) {
+        box(ctx, x + 86, y + 6, 22, 4, open ? "#10161c" : light)
+        if (open) {
+            box(ctx, x + 88, y + 2, 18, 3, "#ffe8a0")
+            ctx.fillStyle = "rgba(255, 240, 180, 0.35)"
+            ctx.fillRect(Math.round(x + 86), Math.round(y - 14), 22, 14)
+        }
+    }
+}
+
+function drawWreckDragger(ctx, e) {
+    // The U-boat's wreck below, hooking the fish down into the dark.
+    const sink = Math.min(60, e.t * 0.5)
+    ctx.fillStyle = "rgba(0, 0, 0, 0.35)"
+    ctx.fillRect(0, 0, width, 0)
+    box(ctx, 50, height - 24 + sink * 0.1, 110, 30, "#2b3320")
+    box(ctx, 90, height - 34 + sink * 0.1, 26, 12, "#232a19")
+    box(ctx, 160, height - 18, 40, 12, "#2b3320")
+    box(ctx, 52, height - 22, 108, 2, "#4a5638")
+}
+
+function drawDash(ctx, e) {
+    const t = e.t
+    const dark = ["#06182a", "#051524", "#041120", "#030d19", "#020912", "#01050b"]
+    water(ctx, dark, t)
+    // the dark gets heavier toward the bottom
+    ctx.fillStyle = "rgba(0, 0, 0, 0.4)"
+    ctx.fillRect(0, height - 60, width, 60)
+    drawWreckDragger(ctx, e)
+    bubbles(ctx, t, "rgba(180, 220, 240, 0.35)")
+    const h = hatchPosition(e)
+    if (t > hatchAppears - 20) {
+        drawNautilus(ctx, h.x - 86, h.y - 14, t, h.open)
+        if (h.open) {
+            // a lantern pulse on the hatch so it can be seen from far away
+            const pulse = 6 + Math.round(Math.sin(t * 0.2) * 2)
+            ctx.fillStyle = "rgba(255, 232, 150, 0.30)"
+            ctx.fillRect(Math.round(h.x), Math.round(h.y - 14 - pulse), 22, pulse)
+        }
+    }
+    drawFish(ctx, e.fish.x, e.fish.y, t, false)
+    // the breath, as a thin bar on top
+    const frac = Math.max(0, e.breath / dashBreath)
+    box(ctx, 8, 6, 104, 6, "#0a1620")
+    box(ctx, 9, 7, Math.round(102 * frac), 4, frac > 0.3 ? "#79d6ff" : "#ff7a6b")
+    ctx.font = "bold 8px monospace"
+    ctx.textAlign = "left"
+    ctx.fillStyle = "#cfe9f6"
+    ctx.fillText("AIR", 116, 12)
+    if (t < 90) {
+        ctx.textAlign = "center"
+        ctx.fillStyle = "#ffe8a0"
+        ctx.fillText(h.open || t > hatchAppears - 10 ? "Swim to the Nautilus!" : "The wreck drags you down!", width / 2, 40)
+    }
+}
+
+// One strip of the world behind the salon window, for the level with this index.
+function rideScenery(ctx, index, ox, t) {
+    const lv = Levels.levels[index % Levels.levels.length]
+    const th = lv.theme
+    const seg = 160
+    box(ctx, ox, 0, seg, height, th.bands[2])
+    box(ctx, ox, 0, seg, 50, th.bands[0])
+    box(ctx, ox, 50, seg, 50, th.bands[1])
+    box(ctx, ox, height - 40, seg, 40, th.floor)
+    if (index % 4 === 0) {
+        for (let i = 0; i < 4; i++) {
+            const cx = ox + 14 + i * 38
+            box(ctx, cx, height - 62 - (i % 2) * 8, 10, 24, "#e8607a")
+            box(ctx, cx - 6, height - 52, 8, 14, "#f2a65a")
+            box(ctx, cx + 8, height - 54, 8, 16, "#c94a8a")
+        }
+    } else if (index % 4 === 1) {
+        for (let i = 0; i < 6; i++) {
+            const kx = ox + 8 + i * 26
+            const sway = Math.round(Math.sin(t * 0.05 + i) * 3)
+            box(ctx, kx + sway, height - 100 + (i % 3) * 10, 5, 70, th.kelp)
+            box(ctx, kx - 3 + sway, height - 70, 4, 30, th.kelp)
+        }
+    } else if (index % 4 === 2) {
+        box(ctx, ox + 20, height - 90, 14, 50, "#1a1020")
+        box(ctx, ox + 100, height - 80, 18, 40, "#1a1020")
+        for (let i = 0; i < 2; i++) {
+            const blink = Math.floor(t / 30) % 5 === 0 ? 1 : 3
+            box(ctx, ox + 60 + i * 12, 60, 5, blink, "#ff4a3a")
+        }
+    } else {
+        box(ctx, ox + 18, height - 74, 120, 36, "#4b3a26")
+        box(ctx, ox + 70, height - 120, 3, 48, "#4b3a26")
+        box(ctx, ox + 74, height - 116, 26, 20, "#6e5a40")
+        for (let i = 0; i < 6; i++) {
+            box(ctx, ox + 24 + i * 19, height - 66, 6, 6, "#1a1208")
+        }
+    }
+}
+
+function drawRide(ctx, e) {
+    const t = e.t
+    // the world scrolls past the window; each level is one stretch
+    const seg = 160
+    const total = seg * 4
+    const off = (t * 5) % total
+    ctx.save()
+    ctx.beginPath()
+    ctx.rect(0, 0, width, height)
+    ctx.clip()
+    for (let k = -1; k < 4; k++) {
+        const idx = Math.floor(off / seg) + k + 1
+        const ox = Math.round(idx * seg - off - 0)
+        rideScenery(ctx, ((idx % 4) + 4) % 4, ox - seg, t)
+    }
+    ctx.restore()
+    bubbles(ctx, t * 3, "rgba(220, 240, 255, 0.4)")
+    // the salon: dark panelled wall with one big round window
+    const cx = width / 2
+    const cy = 86
+    const r = 70
+    ctx.fillStyle = "#17212b"
+    ctx.beginPath()
+    ctx.rect(0, 0, width, height)
+    ctx.arc(cx, cy, r, 0, Math.PI * 2, true)
+    ctx.fill("evenodd")
+    // brass ring
+    ctx.strokeStyle = "#c9a24a"
+    ctx.lineWidth = 4
+    ctx.beginPath()
+    ctx.arc(cx, cy, r + 2, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.strokeStyle = "#7a5f24"
+    ctx.lineWidth = 1
+    ctx.beginPath()
+    ctx.arc(cx, cy, r - 1, 0, Math.PI * 2)
+    ctx.stroke()
+    for (let i = 0; i < 16; i++) {
+        const a = i * Math.PI / 8
+        box(ctx, cx + Math.cos(a) * (r + 2) - 1, cy + Math.sin(a) * (r + 2) - 1, 3, 3, "#f0d788")
+    }
+    // panelling and a lamp
+    for (let i = 0; i < 4; i++) {
+        box(ctx, 8 + i * 4, 20, 2, 140, "#222f3b")
+        box(ctx, width - 16 - i * 4, 20, 2, 140, "#222f3b")
+    }
+    box(ctx, 0, height - 18, width, 18, "#10171e")
+    box(ctx, 0, height - 18, width, 2, "#c9a24a")
+    ctx.fillStyle = "rgba(255, 220, 140, 0.10)"
+    ctx.fillRect(0, 0, width, height)
+    drawFish(ctx, 40, height - 40, t, false)
+    caption(ctx, t < 140 ? "Safe aboard the Nautilus" : t > rideTicks - 120 ? "Down, below the deepest floor..." : "")
+}
+
+function caption(ctx, text) {
+    if (!text) {
+        return
+    }
+    ctx.font = "bold 8px monospace"
+    ctx.textAlign = "center"
+    ctx.fillStyle = "#04121e"
+    ctx.fillText(text, width / 2 + 1, 17)
+    ctx.fillStyle = "#ffe8a0"
+    ctx.fillText(text, width / 2, 16)
+}
+
+// The drowned city: the one bright place in the whole game.
+function drawCity(ctx, t, secret, gateOpen) {
+    water(ctx, atlantisTheme.bands, t)
+    // a golden glow from below
+    const glow = ctx.createLinearGradient(0, height * 0.4, 0, height)
+    glow.addColorStop(0, "rgba(255, 220, 120, 0)")
+    glow.addColorStop(1, "rgba(255, 220, 120, 0.35)")
+    ctx.fillStyle = glow
+    ctx.fillRect(0, 0, width, height)
+    // far towers
+    for (let i = 0; i < 7; i++) {
+        const tx = 10 + i * 46
+        const th = 40 + (i * 37) % 40
+        box(ctx, tx, height - 40 - th, 12, th, "#117c80")
+        box(ctx, tx - 2, height - 42 - th, 16, 3, "#2fb7a4")
+        box(ctx, tx + 3, height - 50 - th, 6, 8, "#ffe9a0")
+    }
+    // domes
+    for (let i = 0; i < 3; i++) {
+        const dx = 50 + i * 110
+        const dr = 22 + (i % 2) * 6
+        disc(ctx, dx, height - 34, dr, "#e2bd5a")
+        disc(ctx, dx - 4, height - 38, dr - 7, "#f6dc8a")
+        box(ctx, dx - dr, height - 34, dr * 2 + 1, 14, "#b78f2e")
+        for (let w = 0; w < 4; w++) {
+            box(ctx, dx - dr + 6 + w * (dr / 2), height - 30, 4, 8, "#7fe3d0")
+        }
+        box(ctx, dx - 1, height - 34 - dr - 5, 3, 7, "#fff3b0")
+    }
+    // pillars
+    for (let i = 0; i < 9; i++) {
+        const px = 4 + i * 38
+        box(ctx, px, height - 70, 8, 52, "#f0d890")
+        box(ctx, px - 2, height - 72, 12, 3, "#fff0b8")
+        box(ctx, px - 2, height - 20, 12, 3, "#c9a24a")
+    }
+    box(ctx, 0, height - 18, width, 18, atlantisTheme.floor)
+    for (let i = 0; i < 24; i++) {
+        box(ctx, (i * 29) % width, height - 14 + (i % 3) * 4, 3, 1, atlantisTheme.floorSpeckles)
+    }
+    // the gate: half shut, or wide open when all four caves were found
+    const gx = width / 2 - 20
+    box(ctx, gx, height - 62, 40, 44, "#a67c20")
+    box(ctx, gx + 4, height - 58, 32, 40, "#2a1c05")
+    if (secret) {
+        const sparkle = Math.floor(t / 8) % 3
+        box(ctx, gx + 6, height - 54, 28, 36, "#ffe8a0")
+        for (let i = 0; i < 9; i++) {
+            box(ctx, gx + 8 + (i * 7) % 24, height - 52 + ((i * 11 + sparkle * 5) % 30), 2, 2, i % 2 ? "#ffffff" : "#ffcc3a")
+        }
+    } else {
+        box(ctx, gx + 4, height - 58, 32, 20, "#c9a24a")
+        box(ctx, gx + 4, height - 38, 32, 2, "#7a5f24")
+    }
+    // fish of the four levels swim by
+    for (let i = 0; i < 5; i++) {
+        const fx = ((i * 90 + t * (0.5 + i * 0.12)) % (width + 40)) - 20
+        const fy = 30 + i * 18 + Math.round(Math.sin(t * 0.04 + i) * 4)
+        box(ctx, fx, fy, 8, 4, ["#f2a65a", "#e8607a", "#7ac7ff", "#c8e86a", "#d6a0ff"][i])
+        box(ctx, fx - 3, fy + 1, 3, 2, "#ffe0b0")
+    }
+    bubbles(ctx, t, "rgba(255, 244, 200, 0.5)")
+}
+
+function drawPearlHeap(ctx, n, t) {
+    // The treasure hall: a heap of pearls growing with the count.
+    const rows = Math.min(14, Math.ceil(Math.sqrt(n)) + 1)
+    const total = Math.min(n, 220)
+    let placed = 0
+    for (let row = 0; row < rows && placed < total; row++) {
+        const inRow = Math.max(1, rows * 2 - row * 2)
+        for (let i = 0; i < inRow && placed < total; i++) {
+            const px = width / 2 - inRow * 3 + i * 6
+            const py = height - 20 - row * 5
+            disc(ctx, px, py, 2, "#fdfdfa")
+            box(ctx, px - 1, py - 1, 1, 1, "#ffffff")
+            placed += 1
+        }
+    }
+    if (n > 0) {
+        const sp = Math.floor(t / 6) % 6
+        box(ctx, width / 2 - 14 + sp * 5, height - 20 - rows * 5, 2, 2, "#ffffff")
+    }
+}
+
+function drawCityStage(ctx, e) {
+    drawCity(ctx, e.t, e.secret, e.secret)
+    drawPearlHeap(ctx, e.shown, e.t)
+    ctx.font = "bold 8px monospace"
+    ctx.textAlign = "center"
+    caption(ctx, "Atlantis")
+    ctx.fillStyle = "#04121e"
+    ctx.fillText("Pearls " + e.shown + "   Score " + displayScore(e), width / 2 + 1, 33)
+    ctx.fillStyle = "#ffffff"
+    ctx.fillText("Pearls " + e.shown + "   Score " + displayScore(e), width / 2, 32)
+    if (e.secret) {
+        ctx.fillStyle = "#ffe8a0"
+        ctx.fillText("All four caves found: the gate is open", width / 2, 44)
+    }
+}
+
+function drawNemo(ctx, e) {
+    const t = e.t
+    box(ctx, 0, 0, width, height, "#141d26")
+    for (let i = 0; i < 6; i++) {
+        box(ctx, i * 54, 0, 2, height, "#1d2a36")
+    }
+    // the round window onto Atlantis
+    const cx = width / 2
+    const cy = 70
+    const r = 52
+    ctx.save()
+    ctx.beginPath()
+    ctx.arc(cx, cy, r, 0, Math.PI * 2)
+    ctx.clip()
+    ctx.translate(cx - width / 2, cy - 90)
+    drawCity(ctx, t, false, false)
+    ctx.restore()
+    ctx.strokeStyle = "#c9a24a"
+    ctx.lineWidth = 4
+    ctx.beginPath()
+    ctx.arc(cx, cy, r + 2, 0, Math.PI * 2)
+    ctx.stroke()
+    // the helm, the wheel and the captain: a silhouette with beard and cap
+    box(ctx, 0, height - 30, width, 30, "#0e151c")
+    box(ctx, 0, height - 30, width, 2, "#c9a24a")
+    const nx = 170
+    const ny = height - 94
+    box(ctx, nx, ny + 14, 22, 50, "#0a0f14")
+    box(ctx, nx + 2, ny, 18, 16, "#0a0f14")
+    box(ctx, nx + 1, ny - 4, 20, 5, "#0a0f14")
+    box(ctx, nx + 18, ny + 8, 8, 12, "#0a0f14")
+    box(ctx, nx + 20, ny + 4, 4, 3, "#0a0f14")
+    box(ctx, nx + 12, ny + 6, 3, 2, "#e8c070")
+    // the salute: the arm comes up after a second
+    const salute = t > 60
+    if (salute) {
+        box(ctx, nx - 6, ny + 14, 8, 4, "#0a0f14")
+        box(ctx, nx - 10, ny + 6, 4, 12, "#0a0f14")
+        box(ctx, nx - 6, ny + 4, 5, 3, "#0a0f14")
+    } else {
+        box(ctx, nx - 4, ny + 18, 6, 16, "#0a0f14")
+    }
+    // the wheel
+    disc(ctx, 130, height - 44, 10, "#7a5f24")
+    disc(ctx, 130, height - 44, 7, "#141d26")
+    for (let i = 0; i < 8; i++) {
+        const a = i * Math.PI / 4 + t * 0.01
+        box(ctx, 130 + Math.cos(a) * 12 - 1, height - 44 + Math.sin(a) * 12 - 1, 3, 3, "#c9a24a")
+    }
+    // the seabass with sunglasses, beside the captain
+    drawFish(ctx, 118, height - 76 + Math.round(Math.sin(t * 0.08) * 2), t, true)
+    caption(ctx, t > 60 ? "The captain salutes you" : "Captain Nemo at the helm")
+}
+
+function drawCredits(ctx, e) {
+    drawCity(ctx, e.t + 600, e.secret, e.secret)
+    ctx.fillStyle = "rgba(2, 18, 28, 0.55)"
+    ctx.fillRect(40, 0, width - 80, height)
+    ctx.font = "bold 8px monospace"
+    ctx.textAlign = "center"
+    const y0 = height + 10 - e.t * creditsSpeed
+    for (let i = 0; i < creditLines.length; i++) {
+        const line = creditLines[i]
+        const y = y0 + i * 14
+        if (line.length === 0 || y < -10 || y > height + 10) {
+            continue
+        }
+        const big = i === 0 || i === creditLines.length - 1
+        ctx.fillStyle = big ? "#ffe8a0" : "#e8f6ff"
+        ctx.fillText(line, width / 2, y)
+    }
+    // a trawler above that cannot follow down here
+    const bx = ((e.t * 0.4) % (width + 80)) - 40
+    box(ctx, bx, 4, 30, 5, "#5a4632")
+    box(ctx, bx + 10, 0, 8, 5, "#8a6a44")
+    box(ctx, bx + 14, 9, 1, 14, "rgba(255, 255, 255, 0.35)")
+}
+
+function paint(ctx, e) {
+    ctx.imageSmoothingEnabled = false
+    if (e.stage === "dash") {
+        drawDash(ctx, e)
+    } else if (e.stage === "ride") {
+        drawRide(ctx, e)
+    } else if (e.stage === "city" || e.stage === "hall") {
+        drawCityStage(ctx, e)
+    } else if (e.stage === "nemo") {
+        drawNemo(ctx, e)
+    } else {
+        drawCredits(ctx, e)
+    }
+}

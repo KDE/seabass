@@ -9,6 +9,7 @@ import "GameLevels.js" as Levels
 import "GameLogic.js" as Logic
 import "GameSprites.js" as Sprites
 import "GameScenery.js" as Scenery
+import "GameEnding.js" as Ending
 
 // The game: a small fish swims through three levels against the current,
 // pops enemies with bubbles, and collects pearls. Self-contained, so any
@@ -28,11 +29,16 @@ FocusScope {
     readonly property alias gameAudio: audio
     readonly property alias gameMode: root.mode
 
-    // title | scores | settings | playing | paused | levelend | over | entry | won
+    // title | scores | settings | playing | paused | levelend | over | entry | won | ending
     property string mode: "title"
     // The screen the help came from, and goes back to.
     property string previousMode: "title"
     property var game: null
+    // The ending after the last level: the dash, the ride, Atlantis, Nemo and
+    // the credits (GameEnding.js). The treasure caves found on this run are
+    // kept here (not saved) and open Atlantis's gate.
+    property var ending: null
+    property var cavesFound: []
     // A long operation of the application that the player waits for, or null
     // (--justplay). Anything with progress (0..1, or -1 when unknown), state
     // (0 running, 1 done, 2 failed) and message works: see WaitingJob.
@@ -203,6 +209,7 @@ FocusScope {
         } else if (id === "new") {
             store.newGame()
             unlocked = []
+            cavesFound = []
             startLevel(0, 0, Logic.startAirFor(store.difficulty))
         } else if (id === "scores") {
             mode = "scores"
@@ -337,6 +344,7 @@ FocusScope {
 
     function toTitle() {
         audio.stopTune()
+        ending = null
         mode = "title"
         selected = 0
         audio.playTune(-1)
@@ -355,8 +363,67 @@ FocusScope {
         } else {
             finalScore = game.score
             endReason = qsTr("You escaped the U-boat")
-            store.newGame()
-            mode = store.qualifies(finalScore) ? "entry" : "won"
+            // The checkpoint stays until the pearls are counted, so leaving
+            // during the dash or the ride resumes the last level.
+            held = ({})
+            ending = Ending.newEnding(game.pearls, game.score, cavesFound.length)
+            mode = "ending"
+        }
+    }
+
+    // The dash is won, the ride and the counting are over.
+    function endingCounted() {
+        store.newGame()
+        mode = store.qualifies(finalScore) ? "entry" : "won"
+    }
+
+    // After the name or the "won" page: Nemo, then the credits, then the board.
+    function afterWin() {
+        if (ending && ending.stage === "city") {
+            Ending.setStage(ending, "nemo")
+            held = ({})
+            mode = "ending"
+        } else {
+            toTitle()
+        }
+    }
+
+    function stepEnding() {
+        const events = Ending.step(ending, input())
+        for (const e of events) {
+            if (e === "failed") {
+                if (game.air > 1) {
+                    game.air -= 1
+                    syncHud()
+                    Ending.restartDash(ending)
+                    audio.playEffect("hit")
+                } else {
+                    finishGame()
+                }
+                return
+            } else if (e === "saved") {
+                audio.playEffect("powerup")
+            } else if (e === "pearl") {
+                audio.playEffect("pearl")
+            } else if (e === "counted") {
+                endingCounted()
+                return
+            } else if (e === "creditsdone") {
+                ending = null
+                mode = "scores"
+                return
+            }
+        }
+    }
+
+    // Fire, Enter or Escape skip a cutscene after the first second.
+    function skipEnding() {
+        if (ending && ending.stage !== "dash") {
+            Ending.skip(ending)
+            if (ending.stage === "done") {
+                ending = null
+                mode = "scores"
+            }
         }
     }
 
@@ -365,12 +432,17 @@ FocusScope {
         finalScore = game.score
         endReason = qsTr("Out of air")
         // A run with unlimited lives is not a score to put on the board.
+        ending = null
         mode = !cheat && store.qualifies(finalScore) ? "entry" : "over"
     }
 
     function submitName(name) {
         store.submitScore(name, finalScore)
-        mode = "scores"
+        if (ending && ending.stage === "city") {
+            afterWin()
+        } else {
+            mode = "scores"
+        }
     }
 
     function nextLevel() {
@@ -431,13 +503,23 @@ FocusScope {
             if (game.status !== "playing") {
                 store.discardSuspended()
             }
+            if (game.cave && game.cave.done && game.level && cavesFound.indexOf(game.level.id) < 0) {
+                cavesFound = cavesFound.concat([game.level.id])
+            }
             if (game.status === "levelend") {
                 finishLevel()
             } else if (Logic.deathDone(game)) {
                 finishGame()
             }
         }
-        if (mode === "playing" || mode === "title" || mode === "scores" || mode === "settings" || mode === "levelend") {
+        if (ending && (mode === "ending" || mode === "entry" || mode === "won")) {
+            if (mode === "ending") {
+                stepEnding()
+            } else {
+                Ending.step(ending, null)
+            }
+        }
+        if (mode === "ending" || inEnding || mode === "playing" || mode === "title" || mode === "scores" || mode === "settings" || mode === "levelend") {
             root.requestPaint()
         }
     }
@@ -491,7 +573,8 @@ FocusScope {
     // canvas is then slid left by the fraction of a logical pixel, in whole
     // screen pixels, so a slow camera moves by screen pixels, not by a block
     // of pixelScale of them. The canvas is one logical pixel wider for that.
-    readonly property bool inWorld: game !== null && (mode === "playing" || mode === "paused" || mode === "levelend" || mode === "over" || mode === "entry" || mode === "won"
+    readonly property bool inEnding: ending !== null && (mode === "ending" || mode === "entry" || mode === "won")
+    readonly property bool inWorld: game !== null && !inEnding && (mode === "playing" || mode === "paused" || mode === "levelend" || mode === "over" || mode === "entry" || mode === "won"
                                                       || (mode === "help" && previousMode === "paused"))
     // What the last picture used, for the screen position of the world.
     property int paintedCamI: 0
@@ -509,7 +592,7 @@ FocusScope {
 
     // What the picture does not reach is filled in the level's own colours:
     // the water bands run out sideways and upwards, the floor downwards.
-    readonly property var paintTheme: inWorld && game.level ? game.level.theme : Levels.defaultTheme
+    readonly property var paintTheme: inEnding ? Ending.atlantisTheme : inWorld && game.level ? game.level.theme : Levels.defaultTheme
     Item {
         id: surround
         anchors.fill: parent
@@ -973,6 +1056,14 @@ FocusScope {
             onPaint: {
                 const ctx = getContext("2d")
                 ctx.imageSmoothingEnabled = false
+                if (root.inEnding) {
+                    Scenery.setWidth(Levels.width)
+                    root.paintedCamI = 0
+                    root.paintedShift = 0
+                    root.paintCount += 1
+                    Ending.paint(ctx, root.ending)
+                    return
+                }
                 const t = root.ticks
                 const g = root.game
                 const playing = root.inWorld
@@ -1387,7 +1478,7 @@ FocusScope {
     // Title, scores, pause and end screens share one dim panel.
     Rectangle {
         anchors.fill: parent
-        visible: root.mode !== "playing"
+        visible: root.mode !== "playing" && root.mode !== "ending"
         color: root.mode === "title" ? "transparent" : "#aa04121e"
 
         Column {
@@ -1745,7 +1836,7 @@ FocusScope {
     GameController {
         id: pad
         active: root.shown
-        menu: root.mode !== "playing"
+        menu: root.mode !== "playing" && !(root.mode === "ending" && root.ending && root.ending.stage === "dash")
         onHeld: (name, down) => {
             const h = root.held
             h[name] = down
@@ -1816,6 +1907,10 @@ FocusScope {
             else if (name === "back") { leaveSettings() }
         } else if (mode === "levelend") {
             if (name === "choose") { nextLevel() }
+        } else if (mode === "ending") {
+            if (name === "choose" || name === "back") { skipEnding() }
+        } else if (mode === "won" && ending) {
+            if (name === "choose" || name === "back") { afterWin() }
         } else if (mode === "scores" || mode === "over" || mode === "won") {
             if (name === "choose" || name === "back") { toTitle() }
         } else if (mode === "entry") {
@@ -1896,6 +1991,20 @@ FocusScope {
             else { return }
         } else if (mode === "levelend") {
             if (k === Qt.Key_Return || k === Qt.Key_Enter || k === Qt.Key_Space) { nextLevel() }
+            else { return }
+        } else if (mode === "ending") {
+            if (ending && ending.stage === "dash") {
+                if (k === Qt.Key_Left || k === Qt.Key_A) { h.left = true }
+                else if (k === Qt.Key_Right || k === Qt.Key_D) { h.right = true }
+                else if (k === Qt.Key_Up || k === Qt.Key_W) { h.up = true }
+                else if (k === Qt.Key_Down || k === Qt.Key_S) { h.down = true }
+                else { return }
+            } else if (k === Qt.Key_Return || k === Qt.Key_Enter || k === Qt.Key_Escape || k === Qt.Key_Space
+                       || k === Qt.Key_Z || k === Qt.Key_X) {
+                skipEnding()
+            } else { return }
+        } else if (mode === "won" && ending) {
+            if (k === Qt.Key_Return || k === Qt.Key_Enter || k === Qt.Key_Escape || k === Qt.Key_Space) { afterWin() }
             else { return }
         } else if (mode === "scores" || mode === "over" || mode === "won") {
             if (k === Qt.Key_Return || k === Qt.Key_Enter || k === Qt.Key_Escape || k === Qt.Key_Space) { toTitle() }

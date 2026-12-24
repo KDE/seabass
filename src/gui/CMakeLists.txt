@@ -175,6 +175,7 @@ set(SEABASS_GUI_QML_FILES
     qml/game/GameLevels.js
     qml/game/GameSprites.js
     qml/game/GameScenery.js
+    qml/game/GameEnding.js
     qml/PlaylistPopupWindow.qml
     qml/StickListPage.qml
     qml/ScanPage.qml

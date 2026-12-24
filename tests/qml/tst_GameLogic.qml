@@ -6,6 +6,7 @@ import QtQuick
 import QtTest
 import "../../src/gui/qml/game/GameLogic.js" as Logic
 import "../../src/gui/qml/game/GameLevels.js" as Levels
+import "../../src/gui/qml/game/GameEnding.js" as Ending
 
 // The rules of the game, without any drawing.
 TestCase {
@@ -1407,5 +1408,81 @@ TestCase {
         compare(Logic.savedLevel({ version: 2, state: good.state }), null);
         compare(Logic.savedLevel({ version: 1, state: { levelIndex: 99 } }), null);
         compare(Logic.savedLevel({ version: 1, state: { levelIndex: 0.5 } }), null);
+    }
+
+    // A player who heads for the hatch.
+    function chase(e) {
+        const events = [];
+        for (let i = 0; i < 2000 && e.stage === "dash"; i++) {
+            const h = Ending.hatchPosition(e);
+            const dx = h.x - e.fish.x;
+            const dy = h.y - e.fish.y;
+            const input = { ax: dx > 2 ? 1 : (dx < -2 ? -1 : 0), ay: dy > 2 ? 1 : (dy < -2 ? -1 : 0), fire: false, harpoon: false };
+            for (const ev of Ending.step(e, input)) { events.push(ev); }
+        }
+        return events;
+    }
+
+    function test_theRescueDashCanBeReached() {
+        const e = Ending.newEnding(10, 500, 0);
+        const events = chase(e);
+        verify(events.indexOf("saved") >= 0);
+        compare(e.stage, "ride");
+        verify(e.breath > 200);
+    }
+
+    function test_theDashDrainsAirAndFailsFairly() {
+        const e = Ending.newEnding(10, 500, 0);
+        const before = e.breath;
+        Ending.step(e, null);
+        verify(e.breath < before);
+        let failed = false;
+        for (let i = 0; i < 1000 && !failed; i++) {
+            failed = Ending.step(e, null).indexOf("failed") >= 0;
+        }
+        verify(failed);
+        compare(e.stage, "dash");
+        Ending.restartDash(e);
+        compare(e.breath, Ending.dashBreath);
+        compare(e.retries, 1);
+        verify(chase(e).indexOf("saved") >= 0);
+    }
+
+    function test_thePearlsAreCountedOneRunAtATime() {
+        const e = Ending.newEnding(7, 900, 0);
+        Ending.setStage(e, "city");
+        let pearls = 0;
+        let counted = false;
+        for (let i = 0; i < 1000 && !counted; i++) {
+            const events = Ending.step(e, null);
+            pearls += events.filter(x => x === "pearl").length;
+            counted = events.indexOf("counted") >= 0;
+        }
+        verify(counted);
+        compare(e.shown, 7);
+        verify(pearls >= 1);
+        verify(e.t >= Ending.cityHold);
+    }
+
+    function test_cutscenesSkipOnlyAfterAMoment() {
+        const e = Ending.newEnding(3, 100, 4);
+        verify(e.secret);
+        verify(!Ending.newEnding(3, 100, 3).secret);
+        Ending.setStage(e, "ride");
+        compare(Ending.skip(e), false);
+        for (let i = 0; i < Ending.skipAfter; i++) { Ending.step(e, null); }
+        compare(Ending.skip(e), true);
+        compare(e.stage, "city");
+    }
+
+    function test_theCreditsEndByThemselves() {
+        const e = Ending.newEnding(0, 0, 0);
+        Ending.setStage(e, "credits");
+        let done = false;
+        for (let i = 0; i < 5000 && !done; i++) {
+            done = Ending.step(e, null).indexOf("creditsdone") >= 0;
+        }
+        verify(done);
+        compare(e.stage, "done");
     }
 }

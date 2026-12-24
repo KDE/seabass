@@ -6,6 +6,7 @@ import QtQuick
 import QtTest
 import SeabassGui
 import "../../src/gui/qml/game/GameLogic.js" as Logic
+import "../../src/gui/qml/game/GameEnding.js" as Ending
 
 // The game as a component, with a scratch data directory.
 TestCase {
@@ -619,5 +620,53 @@ TestCase {
         if (virtualStick.available) {
             compare(mode, "title");
         }
+    }
+
+    function test_theEndingWalksFromTheDashToTheCredits() {
+        const view = makeView(scratch + "-ending");
+        keyClick(Qt.Key_Return);
+        compare(view.mode, "playing");
+        view.game.levelIndex = 3;
+        view.finishLevel();
+        compare(view.mode, "ending");
+        compare(view.ending.stage, "dash");
+        // Esc does nothing during the dash, and a fair failure restarts it.
+        keyClick(Qt.Key_Escape);
+        compare(view.mode, "ending");
+        view.game.air = 3;
+        view.ending.breath = 1;
+        view.tick();
+        view.tick();
+        compare(view.ending.stage, "dash");
+        compare(view.ending.retries, 1);
+        compare(view.game.air, 2);
+        // Out of air: the run is over instead.
+        view.ending.breath = 1;
+        view.game.air = 1;
+        view.tick();
+        verify(view.mode !== "ending", "an empty dash did not end the run");
+        // A saved fish rides, counts the pearls, then Nemo and the credits.
+        view.mode = "ending";
+        view.ending = Ending.newEnding(5, 400, 4);
+        Ending.setStage(view.ending, "ride");
+        for (let i = 0; i < 40; ++i) { view.tick(); }
+        keyClick(Qt.Key_Return);
+        compare(view.ending.stage, "city");
+        for (let i = 0; i < 400 && view.mode === "ending"; ++i) { view.tick(); }
+        verify(view.mode === "entry" || view.mode === "won", "pearls were not counted: " + view.mode);
+        compare(view.ending.stage, "city");
+        if (view.mode === "entry") {
+            view.mode = "won";
+        }
+        keyClick(Qt.Key_Return);
+        compare(view.mode, "ending");
+        compare(view.ending.stage, "nemo");
+        for (let i = 0; i < 40; ++i) { view.tick(); }
+        keyClick(Qt.Key_Return);
+        compare(view.ending.stage, "credits");
+        for (let i = 0; i < 40; ++i) { view.tick(); }
+        keyClick(Qt.Key_Return);
+        compare(view.mode, "scores");
+        compare(view.ending, null);
     }
 }
