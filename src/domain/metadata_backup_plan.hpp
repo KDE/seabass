@@ -201,7 +201,7 @@ ReplacedValues replacedByBackup(const Track &stick, const CueSplit &split, const
 // is the matching, not the merging. The merge decision is shared code
 // (domain/metadata_merge.hpp), so plan and write cannot disagree about
 // whose copy wins. The row each side pairs a stick track with is found
-// two different ways: by matchTracks() where `storeRows` names none, in the
+// two different ways: by matchTracks() where `storeRows` is not given, in the
 // store by its own two-key SQL lookup. The restore direction has the same
 // seam.
 MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,

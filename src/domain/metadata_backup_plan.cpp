@@ -186,7 +186,9 @@ MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
             rowById.emplace(stored.sourceId, &stored);
         }
         for (std::size_t i = 0; i < stickTracks.size() && i < storeRows.size(); ++i) {
-            if (const auto row = rowById.find(storeRows[i]); !storeRows[i].empty() && row != rowById.end()) {
+            if (storeRows[i].empty()) {
+                storedFor.erase(&stickTracks[i]);  // store() makes a row for it
+            } else if (const auto row = rowById.find(storeRows[i]); row != rowById.end()) {
                 storedFor[&stickTracks[i]] = row->second;
             }
         }

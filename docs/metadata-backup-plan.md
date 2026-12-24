@@ -210,6 +210,12 @@ transaction, it asks once more what goes: a track that would replace anything
 its row did not name, by another window's backup in between, is left as it is
 and named in the summary.
 
+Two files with the same artist, title and length share one row. The list offers
+one of them, the one with the most cues. Once the row is stored, the other is
+offered, and says what it replaces, only when it has more cues and would replace
+some. Otherwise the first one's values stay, and nothing is said of the other's.
+The two never take turns.
+
 Which stick each value was taken from is in `field_sources`, beside
 `field_dates` and holding by the same `authored_at`. A row's `library_id` does
 not say it: that is the last stick the row was stored from. Only a stick that

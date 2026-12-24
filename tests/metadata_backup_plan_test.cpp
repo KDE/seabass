@@ -938,5 +938,26 @@ int main()
         std::cout << "case guess (cues at a guessed sample rate count as unread) OK\n";
     }
 
+    // ---- the row the store writes into goes before the pairing (#460) -------
+    {
+        Track stick = stickTrack("Zwielicht");
+        stick.rating = 4;
+        Track stored = storedTrack("Zwielicht");
+        stored.rating = 2;
+        Track other = storedTrack("Morgenrot");
+        other.sourceId = "8";
+        other.rating = 1;
+
+        const auto asked = [&](const std::vector<std::string> &rows) {
+            return only(planMetadataBackup({stick}, {stored, other}, StickWrittenRecently, {}, rows));
+        };
+        assert(asked({}).storedId == "7" && "not asked: as matched");
+        assert(asked({"8"}).storedId == "8" && asked({"8"}).replaced.rating == 1);
+        // Asked, and the store knows no row: it makes one and replaces nothing.
+        const MetadataBackupProposal fresh = asked({""});
+        assert(fresh.isNew && fresh.storedId.empty() && !fresh.replaced.rating && !fresh.replaced.conflict);
+        std::cout << "case store rows (a track the store has no row for is new) OK\n";
+    }
+
     return 0;
 }
