@@ -192,6 +192,11 @@ public:
     // DJ's own cues from elsewhere: a backup, another copy (#281).
     void setNamesNewCues(bool on) { m_namesNewCues = on; }
 
+    // The hot cue on this pad is a new one, whatever the pad held: nothing
+    // of the old entry stays, and it gets the list's name and exact colour,
+    // none included. Every other entry as without it (#102).
+    void setFreshPad(std::optional<int> pad) { m_freshPad = pad; }
+
 private:
     std::optional<std::string> analyzePathFor(uint32_t trackId) const;
 
@@ -200,6 +205,7 @@ private:
     bool m_writesCueNames = false;
     bool m_givesLostNamesBack = false;
     bool m_namesNewCues = false;
+    std::optional<int> m_freshPad;
 };
 
 // The bytes of a .DAT with `cues`, its .EXT's, in its legacy lists: hot cues

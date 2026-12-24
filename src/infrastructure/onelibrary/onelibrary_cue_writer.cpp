@@ -1115,6 +1115,7 @@ void OneLibraryCueWriter::writeCuesForRows(SqlCipherDb &db, const std::string &w
         fileWriter.setWritesCueNames(m_writesCueNames);
         fileWriter.setGivesLostNamesBack(m_givesLostNamesBack);
         fileWriter.setNamesNewCues(m_namesNewCues);
+        fileWriter.setFreshPad(m_freshPad);
         for (const std::string &analysisFile : analysisFilesOf(db, contentIds, hasAnalysisPathColumn(db))) {
             const std::string ext = rekordbox::extAnlzPath(m_anlzRoot, analysisFile);
             const Looked looked = lookAt(pathFromUtf8(ext));
@@ -1242,7 +1243,9 @@ void OneLibraryCueWriter::writeCueRows(SqlCipherDb &db, const std::vector<int64_
         for (size_t i = 0; i < kept.size(); ++i) {
             const auto &row = kept[i];
             plan.keptCueId.push_back(row ? std::optional<int64_t>(rows[*row].cueId) : std::nullopt);
-            coloursByContentId[contentId].push_back(row ? rows[*row].colour : 0);
+            // A new cue on a pad does not take the old one's colour.
+            const bool fresh = m_freshPad && writtenRows[i].kind == *m_freshPad;
+            coloursByContentId[contentId].push_back(row && !fresh ? rows[*row].colour : 0);
             // The end counts for a loop only: a cue point's out is its in,
             // or nothing in a row rekordbox wrote.
             plan.placeChanged.push_back(row

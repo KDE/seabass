@@ -406,6 +406,9 @@ public:
     void setGivesLostNamesBack(bool on) { m_givesLostNamesBack = on; }
     // As RekordboxCueWriter::setNamesNewCues().
     void setNamesNewCues(bool on) { m_namesNewCues = on; }
+    // As RekordboxCueWriter::setFreshPad(); the cue table's row for the pad
+    // loses the old cue's colour too.
+    void setFreshPad(std::optional<int> pad) { m_freshPad = pad; }
 
     // Removes a track's row entirely, along with its dependent cue/
     // playlist-membership rows, for cleanup call sites that just
@@ -1072,6 +1075,7 @@ private:
     bool m_writesCueNames = false;
     bool m_givesLostNamesBack = false;
     bool m_namesNewCues = false;
+    std::optional<int> m_freshPad;
     std::function<void(const std::string &file)> m_beforeCueFileWrite;
     std::function<void()> m_readBackHook;
     std::string m_dbPath;
@@ -1129,6 +1133,19 @@ public:
 
 private:
     OneLibraryCueWriter *m_writer;
+};
+
+// setFreshPad() while it lives: a save shares its writer.
+class FreshPad
+{
+public:
+    FreshPad(OneLibraryCueWriter &writer, std::optional<int> pad) : m_writer(writer) { m_writer.setFreshPad(pad); }
+    ~FreshPad() { m_writer.setFreshPad(std::nullopt); }
+    FreshPad(const FreshPad &) = delete;
+    FreshPad &operator=(const FreshPad &) = delete;
+
+private:
+    OneLibraryCueWriter &m_writer;
 };
 
 }  // namespace seabass::infrastructure::onelibrary

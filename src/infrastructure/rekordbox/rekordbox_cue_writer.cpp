@@ -689,6 +689,11 @@ bool RekordboxCueWriter::writeCuesToAnalysisFile(const std::string &analyzePath,
         return entries;
     };
     std::vector<RawHotCueEntry> existingHot = existing(CueListTypeHot);
+    if (m_freshPad) {
+        std::erase_if(existingHot, [&](const RawHotCueEntry &entry) {
+            return entry.hotCueNumber == static_cast<uint32_t>(*m_freshPad);
+        });
+    }
     std::vector<RawHotCueEntry> existingMemory = existing(CueListTypeMemory);
     std::vector<RawHotCueEntry> hotEntries;
     std::vector<RawHotCueEntry> memoryEntries;
@@ -731,7 +736,8 @@ bool RekordboxCueWriter::writeCuesToAnalysisFile(const std::string &analyzePath,
                     }
                 }
             }
-            if (m_writesCueNames || (m_namesNewCues && !kept[k])) {
+            const bool freshPad = hot && m_freshPad == cue.hotCueNumber;
+            if (m_writesCueNames || freshPad || (m_namesNewCues && !kept[k])) {
                 if (!hasComment(entry, cue.comment)) {
                     entry = withComment(std::move(entry), cue.comment);
                 }

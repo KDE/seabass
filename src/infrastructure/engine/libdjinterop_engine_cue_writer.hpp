@@ -168,6 +168,13 @@ public:
     void writeEngineStoredCues(const std::string &trackSourceId, const std::vector<domain::CuePoint> &cues,
                                std::optional<double> anyRate = std::nullopt);
 
+    // One hot cue pad of the row: `cue` as writeEngineStoredCues() takes one,
+    // or none to clear it. Every other hot cue goes back as the very numbers
+    // Engine has, and the loops, the main cue and the mark are not written
+    // at all (writeEngineStoredCues() writes a main cue as one the user set,
+    // over the player's own analysis). The refusals are a whole write's.
+    void writeEngineStoredHotCue(const std::string &trackSourceId, int pad, const std::optional<domain::CuePoint> &cue);
+
     // The same write at a sample rate the caller read from the audio file,
     // for a row that does not record one, which writeHotCues() would read
     // from the file again. A rate of 0 or less is refused

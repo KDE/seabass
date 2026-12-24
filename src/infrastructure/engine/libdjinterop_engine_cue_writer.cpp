@@ -251,6 +251,31 @@ void LibdjinteropEngineCueWriter::writeEngineStoredCues(const std::string &track
     writeCues(trackSourceId, cues, anyRate, CuePositions::EngineStored);
 }
 
+void LibdjinteropEngineCueWriter::writeEngineStoredHotCue(const std::string &trackSourceId, int pad,
+                                                          const std::optional<domain::CuePoint> &cue)
+{
+    if (pad < 1 || pad > HotCueSlotCount || (cue && (cue->isLoop || cue->kind != domain::CuePoint::Kind::Hot))) {
+        throw std::invalid_argument("writeEngineStoredHotCue: not a hot cue on pads 1 to 8");
+    }
+    auto track = database().track_by_id(std::stoll(trackSourceId));
+    if (!track) {
+        throw std::runtime_error("no Engine track with id=" + trackSourceId);
+    }
+    const EngineBlobs damaged =
+        refuseDamagedBlobs(*track, engine_blobs_for::quickCues | engine_blobs_for::loops, "cues not written");
+    std::vector<std::optional<djinterop::hot_cue>> slots = track->hot_cues();
+    slots.resize(HotCueSlotCount);
+    std::optional<djinterop::hot_cue> &slot = slots[static_cast<std::size_t>(pad - 1)];
+    slot.reset();
+    if (cue) {
+        const double sampleRate = requiredCueRateOf(*track, damaged);
+        requirePlacedCues({*cue}, nameOf(*track));
+        slot = djinterop::hot_cue{engineCueLabel(cue->comment), clampedToStart(cue->positionMs / 1000.0 * sampleRate),
+                                  storedPadColor(cue->color)};
+    }
+    track->set_hot_cues(slots);
+}
+
 std::string LibdjinteropEngineCueWriter::audioFileOf(djinterop::track &track) const
 {
     std::string relative;
