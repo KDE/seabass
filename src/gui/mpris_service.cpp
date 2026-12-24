@@ -50,8 +50,12 @@ MprisService::MprisService(PlaybackController *controller) : QObject(controller)
                                     {QStringLiteral("CanPause"), player->hasTrack()},
                                     {QStringLiteral("CanSeek"), player->hasTrack()}});
     };
-    connect(controller, &PlaybackController::trackChanged, this, [player, trackChanged] {
-        player->newTrack();
+    connect(controller, &PlaybackController::trackChanged, this, [controller, player, trackChanged] {
+        // The other library's side of the same audio, playing on: with a
+        // new id the applet would start its position from 0 (#397).
+        if (!controller->switchingSide()) {
+            player->newTrack();
+        }
         trackChanged();
     });
     // Every jump, whoever asked for it: the desktop's applet works the

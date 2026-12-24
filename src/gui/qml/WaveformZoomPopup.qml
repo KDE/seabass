@@ -481,6 +481,12 @@ SeabassDialog {
         // Another track: shown at the zoom in bars it had, from where the
         // player is, following it, and its finer waveform asked for.
         function onTrackChanged() {
+            // The same audio from the other library: only what is drawn is
+            // new, the place, the clock and the view stay (#397).
+            if (typeof root.controller.switchingSide === "function" && root.controller.switchingSide()) {
+                root.askForDetail();
+                return;
+            }
             root.sideSeekLanding = false;
             root.resync(root.controller.position || 0);
             root.askForDetail();
@@ -690,6 +696,9 @@ SeabassDialog {
         }
         const c = root.controller;
         const t = side.track;
+        if (root.switchInPlace(index, t)) {
+            return;
+        }
         root.stopGlide();
         // Picked again while the pick before still loads: the player is at
         // 0 and paused only for that, so the place, the zoom, the view and
@@ -712,6 +721,29 @@ SeabassDialog {
                      root.pendingSidePlays ? "playing" : "paused");
         c.load(t.format, t.libraryPath, t.sourceId, t.filePath, t.title, t.artist, t.artworkPath || "", t.cues || [],
                t.fallbackArtworkPath || "", false);
+    }
+    // Both libraries mostly name the same file: the player then plays on
+    // untouched (PlaybackController.switchSide()). False for another file.
+    function switchInPlace(index, t) {
+        const c = root.controller;
+        const span = root.lengthKnown ? root.shownSpanMs : 0;
+        const from = root.loadedSide;
+        if (typeof c.switchSide !== "function"
+                || !c.switchSide(t.format, t.libraryPath, t.sourceId, t.filePath, t.title, t.artist, t.artworkPath || "",
+                                 t.cues || [], t.fallbackArtworkPath || "")) {
+            return false;
+        }
+        console.info(playbackLog, "popup: side", index, "shown in place of", from, "at", c.position || 0);
+        if (root.pendingSideMs >= 0) {
+            // Its file is the one still loading for the pick before, whose
+            // place and zoom are still to come.
+            root.pendingSide = index;
+            root.pendingSideTrack = t;
+        } else if (span > 0) {
+            // As much time across as before, in bars of this side's grid.
+            root.spanBars = span / root.barMs;
+        }
+        return true;
     }
     function finishSideSwitch() {
         if (root.pendingSideMs < 0 || !root.lengthKnown || !root.holds(root.pendingSideTrack)) {

@@ -703,55 +703,17 @@ void PlaybackController::load(const QString &format, const QString &libraryPath,
     m_seekWhenLoadedMs = -1;
     m_analysisPending = false;
     setPlayWhenExtracted(false);
-    m_waveform.clear();
-    m_waveformLook.clear();
-    m_beatTimesMs.clear();
-    m_beatNumbers.clear();
-    m_drawnBeats.clear();
+    clearLoadedAnalysis();
     ++m_trackSerial;
     dropDetailWaveform();
     // The previous track's archive extract, if it had one, is not needed
     // any more (#226).
     dropExtractedAudioFile();
 
-    m_currentFormat = format;
-    m_currentSourceId = sourceId;
-    m_currentLibraryPath = libraryPath;
-    m_currentFilePath = filePath;
-    m_title = title;
-    m_artist = artist;
-    m_artworkPath = artworkPath;
+    takeTrackInfo(format, libraryPath, sourceId, filePath, title, artist, artworkPath, fallbackArtworkPath);
     m_cueShiftMs = 0.0;
     m_beatShiftMs = 0.0;
     m_cues = cues;
-    m_hasTrack = true;
-    m_fallbackArtworkPath = fallbackArtworkPath.isEmpty()
-        ? queueValue(currentQueueRow(), "fallbackArtworkPath").toString() : fallbackArtworkPath;
-    m_bpm = queueValue(currentQueueRow(), "bpm").toDouble();
-    m_musicKey = queueValue(currentQueueRow(), "key").toString();
-    // A catalog names its artwork without checking it is on the stick
-    // (that check is a stage of the catalog cache no page asks for just
-    // to play a track). Settled here, once, with one stat: the player
-    // bar, the ring and the watermark read artworkPath through the cover
-    // cache and fall back on their own. A browsed stick backup keeps its
-    // artwork in the archive, so a path under its cache counts as there
-    // when the archive holds the entry (#226); the MPRIS art URL, which
-    // must name a real file, asks artworkIsFile().
-    const auto isThere = [this](const QString &artwork) {
-        m_artworkIsFile = false;
-        if (artwork.isEmpty()) {
-            return false;
-        }
-        const QUrl url(artwork);
-        const QString local = url.isLocalFile() ? url.toLocalFile() : artwork;
-        m_artworkIsFile = QFile::exists(local);
-        return m_artworkIsFile
-            || infrastructure::local::browsedBackupEntryFor(pathFromUtf8(local.toStdString())).has_value();
-    };
-    if (!isThere(m_artworkPath)) {
-        m_artworkPath = isThere(m_fallbackArtworkPath) ? m_fallbackArtworkPath : QString();
-        m_fallbackArtworkPath.clear();
-    }
 
     // A track of a browsed stick backup has its audio only in the
     // backup's archive: extract the one file off the GUI thread and play
@@ -786,33 +748,7 @@ void PlaybackController::load(const QString &format, const QString &libraryPath,
         // No length will come: that is this track's answer.
         markDurationKnown();
     } else {
-        // An MP3 is played on Engine's timeline; the cues and a rekordbox
-        // grid are not on it (#50). Out of the audio file: no library.
-        // A browsed backup's track is read in the archive, a few kilobytes
-        // like a file on a stick: the extract has not landed yet.
-        const auto shift = infrastructure::audio::playbackShiftFor(
-            filePath.toStdString(), format == QLatin1String("rekordbox")
-                ? infrastructure::audio::GridTimeline::Rekordbox : infrastructure::audio::GridTimeline::Engine);
-        m_cueShiftMs = shift.cuesMs;
-        m_beatShiftMs = shift.beatsMs;
-        m_cues = shiftedCues(cues, m_cueShiftMs);
-        // No library path, no analysis to read: a stored backup row plays
-        // a file no catalog row stands behind, and an empty path would
-        // resolve against the working directory.
-        // Not while a library is being written, the rule cachedAnalysis()
-        // keeps: Engine's analysis is read through libdjinterop, which
-        // opens m.db, and this read and the save's writer would then wait
-        // for each other's locks, this one on the GUI thread
-        // (export.pdb, read for a rekordbox track, is being rewritten
-        // too). The audio plays now; the analysis is read when the write
-        // ends.
-        if (!libraryPath.isEmpty()) {
-            if (libraryBusyAt(libraryPath)) {
-                m_analysisPending = true;
-            } else {
-                readLoadedAnalysis();
-            }
-        }
+        placeOnTimeline(cues);
         // An archive-only track starts when its extract lands (see
         // startAudioExtract()); a file on disk starts now.
         if (!audioEntry) {
@@ -829,13 +765,150 @@ void PlaybackController::load(const QString &format, const QString &libraryPath,
     emit queueChanged();
 }
 
-void PlaybackController::readLoadedAnalysis()
+void PlaybackController::clearLoadedAnalysis()
 {
     m_waveform.clear();
     m_waveformLook.clear();
     m_beatTimesMs.clear();
     m_beatNumbers.clear();
     m_drawnBeats.clear();
+}
+
+void PlaybackController::takeTrackInfo(const QString &format, const QString &libraryPath, const QString &sourceId,
+                                       const QString &filePath, const QString &title, const QString &artist,
+                                       const QString &artworkPath, const QString &fallbackArtworkPath)
+{
+    m_hasTrack = true;   // currentQueueRow() asks for it
+    m_currentFormat = format;
+    m_currentSourceId = sourceId;
+    m_currentLibraryPath = libraryPath;
+    m_currentFilePath = filePath;
+    m_title = title;
+    m_artist = artist;
+    m_artworkPath = artworkPath;
+    m_fallbackArtworkPath = fallbackArtworkPath.isEmpty()
+        ? queueValue(currentQueueRow(), "fallbackArtworkPath").toString() : fallbackArtworkPath;
+    m_bpm = queueValue(currentQueueRow(), "bpm").toDouble();
+    m_musicKey = queueValue(currentQueueRow(), "key").toString();
+    // A catalog names its artwork without checking it is on the stick
+    // (that check is a stage of the catalog cache no page asks for just
+    // to play a track). Settled here, once, with one stat: the player
+    // bar, the ring and the watermark read artworkPath through the cover
+    // cache and fall back on their own. A browsed stick backup keeps its
+    // artwork in the archive, so a path under its cache counts as there
+    // when the archive holds the entry (#226); the MPRIS art URL, which
+    // must name a real file, asks artworkIsFile().
+    const auto isThere = [this](const QString &artwork) {
+        m_artworkIsFile = false;
+        if (artwork.isEmpty()) {
+            return false;
+        }
+        const QUrl url(artwork);
+        const QString local = url.isLocalFile() ? url.toLocalFile() : artwork;
+        m_artworkIsFile = QFile::exists(local);
+        return m_artworkIsFile
+            || infrastructure::local::browsedBackupEntryFor(pathFromUtf8(local.toStdString())).has_value();
+    };
+    if (!isThere(m_artworkPath)) {
+        m_artworkPath = isThere(m_fallbackArtworkPath) ? m_fallbackArtworkPath : QString();
+        m_fallbackArtworkPath.clear();
+    }
+}
+
+void PlaybackController::placeOnTimeline(const QVariantList &cues)
+{
+    // An MP3 is played on Engine's timeline; the cues and a rekordbox
+    // grid are not on it (#50). Out of the audio file: no library.
+    // A browsed backup's track is read in the archive, a few kilobytes
+    // like a file on a stick: the extract has not landed yet.
+    const auto shift = infrastructure::audio::playbackShiftFor(
+        m_currentFilePath.toStdString(), m_currentFormat == QLatin1String("rekordbox")
+            ? infrastructure::audio::GridTimeline::Rekordbox : infrastructure::audio::GridTimeline::Engine);
+    m_cueShiftMs = shift.cuesMs;
+    m_beatShiftMs = shift.beatsMs;
+    m_cues = shiftedCues(cues, m_cueShiftMs);
+    // No library path, no analysis to read: a stored backup row plays
+    // a file no catalog row stands behind, and an empty path would
+    // resolve against the working directory.
+    // Not while a library is being written, the rule cachedAnalysis()
+    // keeps: Engine's analysis is read through libdjinterop, which
+    // opens m.db, and this read and the save's writer would then wait
+    // for each other's locks, this one on the GUI thread
+    // (export.pdb, read for a rekordbox track, is being rewritten
+    // too). The audio plays now; the analysis is read when the write
+    // ends.
+    if (!m_currentLibraryPath.isEmpty()) {
+        if (libraryBusyAt(m_currentLibraryPath)) {
+            m_analysisPending = true;
+        } else {
+            readLoadedAnalysis();
+        }
+    }
+}
+
+bool PlaybackController::isLoadedAudio(const QString &filePath) const
+{
+    if (!m_hasTrack || filePath.isEmpty() || m_extractRefused) {
+        return false;
+    }
+    const bool extracted = m_extractRequest.busy() || m_extractedAudioFile.has_value();
+    // A file the player could not open is loaded again, as it always was.
+    if (!m_extractRequest.busy()
+        && (!m_player || m_playableFilePath.isEmpty() || m_player->mediaStatus() == QMediaPlayer::NoMedia
+            || m_player->mediaStatus() == QMediaPlayer::InvalidMedia)) {
+        return false;
+    }
+    if (QFile::exists(filePath)) {
+        // Asked of the file system, not samePath(): two names that differ
+        // only by case can be two files on the computer's own disk.
+        std::error_code ec;
+        return !extracted
+            && std::filesystem::equivalent(pathFromUtf8(filePath.toStdString()),
+                                           pathFromUtf8(m_playableFilePath.toStdString()), ec);
+    }
+    // Only in a browsed backup's archive: the player has an extract of it,
+    // so the entry is what is compared (#226).
+    return extracted && application::samePath(filePath.toStdString(), m_currentFilePath.toStdString());
+}
+
+bool PlaybackController::switchSide(const QString &format, const QString &libraryPath, const QString &sourceId,
+                                    const QString &filePath, const QString &title, const QString &artist,
+                                    const QString &artworkPath, const QVariantList &cues,
+                                    const QString &fallbackArtworkPath)
+{
+    // On a stick a restore is replacing: left to load(), which refuses it
+    // and says so (#342).
+    if (!isLoadedAudio(filePath) || !readRefusedPlaceOf(m_readRefusedPlaces, filePath, libraryPath).isEmpty()) {
+        return false;
+    }
+    qCInfo(lcPlayback) << "switch side" << format << sourceId << QFileInfo(filePath).fileName() << "at" << position();
+    emit trackAboutToChange();
+    // The length known is this side's too: the player reports none again.
+    const bool lengthKnown = m_durationSerial == m_trackSerial;
+    ++m_trackSerial;
+    if (lengthKnown) {
+        m_durationSerial = m_trackSerial;
+    }
+    clearLoadedAnalysis();
+    dropDetailWaveform();
+    m_analysisPending = false;
+    takeTrackInfo(format, libraryPath, sourceId, filePath, title, artist, artworkPath, fallbackArtworkPath);
+    placeOnTimeline(cues);
+    emit loadedAnalysisChanged();
+    m_switchingSide = true;
+    emit trackChanged();
+    m_switchingSide = false;
+    if (lengthKnown) {
+        emit durationSerialChanged();
+    }
+    emit cuesChanged();
+    emit queueChanged();
+    return true;
+}
+
+void PlaybackController::readLoadedAnalysis()
+{
+    clearLoadedAnalysis();
     const auto index = m_currentFormat == QLatin1String("rekordbox") ? anlzIndexFor(m_currentLibraryPath) : nullptr;
     // Not const: its detail is moved out below.
     domain::TrackAnalysis analysis;
@@ -894,11 +967,7 @@ void PlaybackController::loadFile(const QString &format, const QString &libraryP
     m_seekWhenLoadedMs = -1;
     m_analysisPending = false;
     setPlayWhenExtracted(false);
-    m_waveform.clear();
-    m_waveformLook.clear();
-    m_beatTimesMs.clear();
-    m_beatNumbers.clear();
-    m_drawnBeats.clear();
+    clearLoadedAnalysis();
     ++m_trackSerial;
     dropDetailWaveform();
     dropExtractedAudioFile();
@@ -1821,11 +1890,7 @@ void PlaybackController::stop()
     m_currentSourceId.clear();
     m_currentFilePath.clear();
     dropExtractedAudioFile();
-    m_waveform.clear();
-    m_waveformLook.clear();
-    m_beatTimesMs.clear();
-    m_beatNumbers.clear();
-    m_drawnBeats.clear();
+    clearLoadedAnalysis();
     ++m_trackSerial;
     dropDetailWaveform();
     m_cues.clear();

@@ -118,8 +118,9 @@ class PlaybackController : public QObject
     // out again then.
     Q_PROPERTY(bool analysisPending READ analysisPending NOTIFY loadedAnalysisChanged)
     // Goes up by one whenever the loaded track changes (load, loadFile,
-    // stop): what a binding on beatTicksAt() depends on to lay out the
-    // new track's grid, without reading a list of every beat to notice.
+    // switchSide, stop): what a binding on beatTicksAt() depends on to lay
+    // out the new track's grid, without reading a list of every beat to
+    // notice.
     Q_PROPERTY(int trackSerial READ trackSerial NOTIFY trackChanged)
     Q_PROPERTY(qint64 duration READ duration NOTIFY durationChanged)
     // The trackSerial whose length has been reported: equal to
@@ -281,6 +282,22 @@ public:
                            const QString &artworkPath, const QVariantList &cues,
                            const QString &fallbackArtworkPath = QString(), bool startPlaying = true);
 
+    // Shows another library's side of the loaded track, which takes what
+    // load() takes: where `filePath` is the audio the player has already,
+    // only what belongs to the library changes (format, ids, title,
+    // artwork, cues, grid, waveform). The player is not touched: it plays
+    // on, a file still loading or extracting goes on doing so, and a seek
+    // kept for it stays (#397). The queue stays too, for the switch back.
+    // Returns false, with nothing changed, where it is other audio or
+    // none that plays: load() it then.
+    Q_INVOKABLE bool switchSide(const QString &format, const QString &libraryPath, const QString &sourceId,
+                                const QString &filePath, const QString &title, const QString &artist,
+                                const QString &artworkPath, const QVariantList &cues,
+                                const QString &fallbackArtworkPath = QString());
+    // True during the trackChanged of switchSide(): for a listener that
+    // starts something over for new audio.
+    Q_INVOKABLE bool switchingSide() const { return m_switchingSide; }
+
     // A plain audio file that no catalog lists: a set recording on the
     // stick (Clean Up Recordings). What load() does minus every catalog
     // part: no analysis is read (the sourceId is not a catalog's, and a
@@ -429,9 +446,9 @@ public:
     Q_INVOKABLE void stop();
 
 signals:
-    // Emitted before load(), loadFile() or stop() changes anything: what
-    // was shown of the old track can still be read (the player bar keeps
-    // a picture of it to blend from, #104).
+    // Emitted before load(), loadFile(), switchSide() or stop() changes
+    // anything: what was shown of the old track can still be read (the
+    // player bar keeps a picture of it to blend from, #104).
     void trackAboutToChange();
     void trackChanged();
     void cuesChanged();
@@ -582,6 +599,18 @@ private:
     // Reads the loaded track's analysis (waveform, beats, the detail kept
     // for the popup) into the m_ members, on the playback timeline.
     void readLoadedAnalysis();
+    void clearLoadedAnalysis();
+    // What load() and switchSide() share. The library's words for the
+    // track, its artwork settled to one that is there.
+    void takeTrackInfo(const QString &format, const QString &libraryPath, const QString &sourceId,
+                       const QString &filePath, const QString &title, const QString &artist,
+                       const QString &artworkPath, const QString &fallbackArtworkPath);
+    // The cues moved onto the playback timeline, and the analysis read
+    // onto it (or left for the end of a write).
+    void placeOnTimeline(const QVariantList &cues);
+    // Whether load() of `filePath` would give the player the audio it has.
+    bool isLoadedAudio(const QString &filePath) const;
+    bool m_switchingSide = false;
     // `columns` as detailWaveform hands them over: three bytes a column.
     void setDetailWaveform(const QByteArray &columns, double msPerColumn, const QString &look, int serial);
     void dropDetailWaveform();
