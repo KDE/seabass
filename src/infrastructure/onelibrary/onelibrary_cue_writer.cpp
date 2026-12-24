@@ -902,23 +902,25 @@ void OneLibraryCueWriter::writeCuesForContents(const std::vector<int64_t> &conte
     }
 }
 
-void OneLibraryCueWriter::writeHotCuePadForContents(const std::vector<int64_t> &contentIds, int pad,
-                                                    const std::optional<CuePoint> &cue, bool moves)
+int64_t OneLibraryCueWriter::writeHotCuePadForContents(const std::vector<int64_t> &contentIds, int pad,
+                                                       const std::optional<CuePoint> &cue, bool moves)
 {
     checkNotStale();
     SqlCipherDb &db = writeConnection();
     std::string what;
     const std::vector<int64_t> rows = rowsOfOneAnalysis(db, contentIds, what);
     if (rows.empty()) {
-        return;
+        return 0;
     }
+    int64_t links = 0;
     writeFilesThenTable(
         db, what, rows,
         [&](rekordbox::RekordboxCueWriter &writer, const std::string &analysisFile,
             const rekordbox::RekordboxCueWriter::BeforeWrite &beforeWrite) {
             writer.writeHotCuePad(analysisFile, pad, cue, moves, beforeWrite);
         },
-        [&] { writePadRows(db, rows, pad, cue, moves); });
+        [&] { links = writePadRows(db, rows, pad, cue, moves); });
+    return links;
 }
 
 std::vector<int64_t> OneLibraryCueWriter::rowsOfOneAnalysis(SqlCipherDb &db, const std::vector<int64_t> &contentIds,
@@ -1521,9 +1523,10 @@ void OneLibraryCueWriter::writeCueRows(SqlCipherDb &db, const std::vector<int64_
     refreshStalenessBaseline();
 }
 
-void OneLibraryCueWriter::writePadRows(SqlCipherDb &db, const std::vector<int64_t> &contentIds, int pad,
-                                       const std::optional<CuePoint> &cue, bool moves)
+int64_t OneLibraryCueWriter::writePadRows(SqlCipherDb &db, const std::vector<int64_t> &contentIds, int pad,
+                                          const std::optional<CuePoint> &cue, bool moves)
 {
+    int64_t links = 0;
     // rekordbox's other ways of saying the place, which writeCueRows()
     // leaves NULL too: of a cue that goes elsewhere they are not true.
     std::string places;
@@ -1581,6 +1584,10 @@ void OneLibraryCueWriter::writePadRows(SqlCipherDb &db, const std::vector<int64_
             // The pad's row stays the row it is, and with it its place in a
             // hot cue bank list; a second one of the pad goes.
             for (std::size_t i = cue ? 1 : 0; i < table.onPad.size(); ++i) {
+                SqlCipherStatement linked(db, "SELECT count(*) FROM hotCueBankList_cue WHERE cue_id = ?");
+                linked.bindInt64(1, table.onPad[i]);
+                linked.step();
+                links += linked.columnInt64(0);
                 for (const char *sql : {"DELETE FROM hotCueBankList_cue WHERE cue_id = ?", "DELETE FROM cue WHERE cue_id = ?"}) {
                     SqlCipherStatement del(db, sql);
                     del.bindInt64(1, table.onPad[i]);
@@ -1643,6 +1650,7 @@ void OneLibraryCueWriter::writePadRows(SqlCipherDb &db, const std::vector<int64_
         }
     });
     refreshStalenessBaseline();
+    return links;
 }
 
 void OneLibraryCueWriter::removeCueRows(const std::vector<std::pair<int64_t, int64_t>> &pairs)
