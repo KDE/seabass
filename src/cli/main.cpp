@@ -561,17 +561,56 @@ std::vector<Track> scanPath(std::unique_ptr<LibraryReader> reader, const std::st
 // What was probed is never saved: scan, sync and export-xml read the
 // stick before anything is asked, and the cache file is the app's to
 // keep. A stick the app has read has most rates cached already.
-std::vector<Track> scanEnginePath(const std::string &enginePath)
+struct EngineFileRates
 {
+    explicit EngineFileRates(const std::string &enginePath)
+        : rates(seabass::infrastructure::paths::stickRootForCatalogPath(enginePath), probe)
+    {
+    }
+    // For the reader and the writer alike, so that cues are written at the
+    // rate they were read at (#433). Outlives what it is given to.
+    std::function<std::optional<double>(const std::string &)> source()
+    {
+        return [this](const std::string &file) { return rates.rateOrStartOf(file); };
+    }
 #ifdef SEABASS_HAVE_TAGLIB
     seabass::infrastructure::audio::TagLibMetadataProbe probe;
 #else
     seabass::application::NullTrackMetadataProbe probe;
 #endif
-    seabass::infrastructure::local::CachedSampleRates rates(
-        seabass::infrastructure::paths::stickRootForCatalogPath(enginePath), probe);
+    seabass::infrastructure::local::CachedSampleRates rates;
+};
+
+// Why cues can be neither taken from the Engine row `track` nor written to
+// it (`into`), for the user; empty when they can. A row without a sample
+// rate whose file gives none either has them at a guess, or had at the scan
+// (#433). Asked before anything of the track is written.
+std::string engineCuesUnplaceable(seabass::infrastructure::engine::LibdjinteropEngineCueWriter &writer, const Track &track,
+                                  bool into)
+{
+    if (track.format != "engine" || !track.cueRateUnverified) {
+        return {};
+    }
+    try {
+        if (into) {
+            writer.requireCueRate(track.sourceId);
+        }
+        // Planned at a guess when the scan could not read the file and this can.
+        return writer.cuesPlacedAsRead(track)
+            ? std::string()
+            : "\"" + track.title + "\" was left alone: its cues on " + seabass::domain::catalogDisplayName("engine")
+                + " changed after they were read";
+    } catch (const seabass::infrastructure::engine::DamagedEngineRowError &e) {
+        return e.what();
+    }
+}
+
+std::vector<Track> scanEnginePath(const std::string &enginePath)
+{
+    EngineFileRates files(enginePath);
+    auto &rates = files.rates;
     auto reader = std::make_unique<seabass::infrastructure::engine::LibdjinteropEngineReader>(enginePath);
-    reader->setSampleRateSource([&rates](const std::string &file) { return rates.rateOf(file); });
+    reader->setSampleRateSource(files.source());
     reader->setLeadInSource([&rates](const std::string &file) { return rates.leadInOf(file); });
     std::vector<Track> tracks = scanPath(std::move(reader), enginePath);
     Console::verbose("sample rates probed: " + std::to_string(rates.probes()));
@@ -606,7 +645,8 @@ void handleDuplicates(const std::string &formatName, const std::string &stickRoo
                            &acquireLocks,
                        bool listGroups,
                        const std::function<void(const Track &, const std::vector<seabass::domain::CuePoint> &)>
-                           &afterWrite = {})
+                           &afterWrite = {},
+                       const std::function<std::string(const Track &, bool into)> &unplaceable = {})
 {
     // Copies of one song are often not sample-aligned, and every cue this
     // copies crosses from one copy to another: each group with cues is
@@ -730,6 +770,19 @@ void handleDuplicates(const std::string &formatName, const std::string &stickRoo
         // may be touched at all.
         if (locks.empty() && acquireLocks) {
             locks = acquireLocks();
+        }
+
+        // The whole group or nothing of it, as in the app.
+        std::string why = unplaceable ? unplaceable(*plan.source, false) : std::string();
+        for (size_t i = 0; unplaceable && why.empty() && i < plan.targets.size(); ++i) {
+            why = unplaceable(plan.targets[i], true);
+        }
+        if (!why.empty()) {
+            Console::warn("  " + why + ".");
+            if (log) {
+                log->record(formatName + ": left the copies of track id=" + plan.source->sourceId + " alone: " + why);
+            }
+            continue;
         }
 
         for (size_t targetIndex = 0; targetIndex < plan.targets.size(); ++targetIndex) {
@@ -2206,6 +2259,33 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
         }
         auto stickLocks = seabass::infrastructure::backup::acquireStickLocks(lockDirs);
 
+        // Tracks whose Engine row, on either side, has no sample rate to be
+        // found: left out here, before anything is backed up or written.
+        std::optional<EngineFileRates> engineFiles;
+        size_t leftAloneWithoutRate = 0;
+        if (hasEngine) {
+            engineFiles.emplace(*resolved.enginePath);
+            seabass::infrastructure::engine::LibdjinteropEngineCueWriter asked(*resolved.enginePath);
+            asked.setSampleRateSource(engineFiles->source());
+            for (auto *bucket : {&toEngine, &toRekordbox, &toOneLibrary}) {
+                std::erase_if(*bucket, [&](const SyncPlan *plan) {
+                    const auto *target = targetOf(*plan);
+                    const auto &source = target == &plan->match.trackB ? plan->match.trackA : plan->match.trackB;
+                    std::string why = engineCuesUnplaceable(asked, *target, true);
+                    if (why.empty()) {
+                        why = engineCuesUnplaceable(asked, source, false);
+                    }
+                    if (why.empty()) {
+                        return false;
+                    }
+                    ++leftAloneWithoutRate;
+                    Console::warn(why + ".");
+                    engineLogOpt->record("sync: left " + target->format + " track id=" + target->sourceId + " alone: " + why);
+                    return true;
+                });
+            }
+        }
+
         // Where each target's cues were first (#192): its record's file,
         // backed up with the sync (noted absent when there is none yet, so
         // a restore takes the new one away). A folder in its place is not
@@ -2368,10 +2448,11 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
         int engineLoopsInLeadIn = 0;
         if (!toEngine.empty()) {
             seabass::infrastructure::engine::LibdjinteropEngineCueWriter writer(*resolved.enginePath);
-            std::set<std::string> engineFiles{engineDbFile};
+            writer.setSampleRateSource(engineFiles->source());
+            std::set<std::string> engineBackupFiles{engineDbFile};
             std::vector<std::string> engineOriginsAbsent;
-            splitByPresence(engineOrigins, engineFiles, engineOriginsAbsent);
-            auto record = engineBackupStoreOpt->backup(std::vector<std::string>(engineFiles.begin(), engineFiles.end()),
+            splitByPresence(engineOrigins, engineBackupFiles, engineOriginsAbsent);
+            auto record = engineBackupStoreOpt->backup(std::vector<std::string>(engineBackupFiles.begin(), engineBackupFiles.end()),
                                                        "sync");
             if (!engineOriginsAbsent.empty()) {
                 engineBackupStoreOpt->recordAbsent(record.id, engineOriginsAbsent);
@@ -2618,6 +2699,10 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
         if (leftAloneAsUnknown > 0) {
             Console::warn("  left " + std::to_string(leftAloneAsUnknown) + " track(s) alone: sync cannot tell which "
                           "OneLibrary row their cue points belong to");
+        }
+        if (leftAloneWithoutRate > 0) {
+            Console::warn("  left " + std::to_string(leftAloneWithoutRate) + " track(s) alone: where Engine has their cues "
+                          "could not be told, see above");
         }
         if (leftAloneForOrigins > 0) {
             Console::warn("  left " + std::to_string(leftAloneForOrigins) + " track(s) alone: where their cue points "
@@ -4073,8 +4158,11 @@ int main(int argc, char **argv)
             auto filesToBackUpFor = [engineDbFile](const std::string &) -> std::vector<std::string> {
                 return {engineDbFile};
             };
+            EngineFileRates files(target.path);
+            writer.setSampleRateSource(files.source());
             handleDuplicates(heading, seabass::pathToUtf8(stickRoot), tracks, &writer, &backupStore, &log,
-                             filesToBackUpFor, autoMode, takeLocks, verbose);
+                             filesToBackUpFor, autoMode, takeLocks, verbose, {},
+                             [&writer](const Track &track, bool into) { return engineCuesUnplaceable(writer, track, into); });
         }
     } catch (const std::exception &e) {
         Console::error(e.what());
