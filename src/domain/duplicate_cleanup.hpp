@@ -265,7 +265,25 @@ public:
 // Empty of anything beyond a track's own format until rows have been
 // collapsed into files (application::collapseCatalogRows); until then
 // each row is its own track and each plan touches one catalog.
+// Also OneLibrary, when the kept copy has a row there and a copy leaving
+// without one gives it something (oneLibraryGiftsFor(), #464).
 std::vector<std::string> catalogsWrittenBy(const DuplicateCleanupPlan &plan);
+
+// Whether a removed copy leaves with an export.pdb row and no OneLibrary
+// row: what the kept copy's OneLibrary row then takes from it is its
+// export.pdb row's, cues (mergedCuesFor()) and fields alike.
+bool givesOneLibrary(const Track &removed);
+
+// What such copies give the kept copy's OneLibrary row, each field from the
+// first copy that has one; written only where that row has none at Save.
+// Nothing when the kept copy has no OneLibrary row or no copy is such.
+struct OneLibraryGifts
+{
+    double bpm = 0.0;
+    std::string key;
+    std::string artworkPath;
+};
+std::optional<OneLibraryGifts> oneLibraryGiftsFor(const DuplicateCleanupPlan &plan);
 
 // What ONE catalog's writer has to do for this plan: which of that
 // catalog's rows to remove, and which row id in that same catalog the

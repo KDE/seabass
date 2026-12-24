@@ -573,6 +573,18 @@ public:
     int setTempoAndKeyForPath(const std::string &filePath, double bpm, const std::string &keyWhereNone,
                               int *keysWritten = nullptr);
 
+    // Clean Up's kept copy taking what a removed copy gives (#464), into
+    // every content row listing `filePath`: the tempo (bpmx100), the key
+    // (key_id, its row found or made as addTrack() does) and the cover
+    // (image_id, `imagePath` an absolute path on the stick) each only on a
+    // row where that column is NULL or 0 at the moment of writing, so a
+    // value a DJ set is never replaced; and `addPlays` added onto the play
+    // count the row has now. An empty or zero argument writes nothing. In
+    // one transaction, read back. Throws OneLibraryRowMissing when no row
+    // lists the file. Returns how many columns were written.
+    int fillGapsForPath(const std::string &filePath, double bpm, const std::string &key,
+                        const std::string &imagePath, int addPlays);
+
     // Every content row listing `filePath`, its tempo (bpmx100) and key
     // (key_id) exactly as stored, nullopt for NULL, and the name of the
     // key row its key_id names (nullopt for NULL, 0, or an id the key

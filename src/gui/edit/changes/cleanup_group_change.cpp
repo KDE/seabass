@@ -1339,12 +1339,6 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
                 sw.session.noteItemApplied();
                 log.record("cleanup: merged the play count onto the rekordbox survivor row id="
                            + targets.survivorSourceId);
-            } else if (secondaryFormat == "onelibrary" && plan.playCountForSurvivor && !plan.survivor.filePath.empty()) {
-                sharedOneLibraryWriter(ctx, sw.effectiveRoot, sw.realStickRootForOneLib)
-                    .writePlayCountForPath(plan.survivor.filePath, *plan.playCountForSurvivor);
-                sw.session.noteItemApplied();
-                log.record("cleanup: merged the play count onto the OneLibrary survivor row id="
-                           + targets.survivorSourceId);
             } else if (secondaryFormat == "engine" && plan.lastPlayedAtForSurvivor) {
                 // cueWriter is always this concrete type for Engine, as on the primary path.
                 static_cast<infrastructure::engine::LibdjinteropEngineCueWriter *>(sw.context.cueWriter.get())
@@ -1357,6 +1351,34 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
             log.record("cleanup: play history not merged into " + secondaryFormat + " for \"" + plan.survivor.title
                        + "\": " + e.what());
           }
+        }
+
+        // OneLibrary's kept row: the removed copies' plays added onto the
+        // count it has at Save, and the tempo, key and cover of a copy
+        // leaving without a OneLibrary row only where the row has none then
+        // (#464), so a value a DJ set since the scan stays.
+        if (secondaryFormat == "onelibrary" && !targets.survivorSourceId.empty() && !plan.survivor.filePath.empty()) {
+            const auto gifts = domain::oneLibraryGiftsFor(plan).value_or(domain::OneLibraryGifts{});
+            const int plays = plan.playCountForSurvivor
+                ? *plan.playCountForSurvivor - plan.survivor.playCount.value_or(0) : 0;
+            std::error_code ec;
+            const std::string cover = !gifts.artworkPath.empty()
+                    && fs::is_regular_file(pathFromUtf8(gifts.artworkPath), ec) ? gifts.artworkPath : std::string();
+            try {
+                if ((gifts.bpm > 0.0 || !gifts.key.empty() || !cover.empty() || plays > 0)
+                    && sharedOneLibraryWriter(ctx, sw.effectiveRoot, sw.realStickRootForOneLib)
+                               .fillGapsForPath(plan.survivor.filePath, gifts.bpm, gifts.key, cover, plays) > 0) {
+                    sw.session.noteItemApplied();
+                    log.record("cleanup: filled the OneLibrary survivor row id=" + targets.survivorSourceId
+                               + " where it had nothing, and added " + std::to_string(plays) + " play(s)");
+                }
+            } catch (const std::exception &e) {
+                log.record("cleanup: OneLibrary fields not written for \"" + plan.survivor.title + "\": " + e.what());
+                return ChangeOutcome::failure(
+                    QStringLiteral("Could not give \"%1\" in Device Library Plus what its removed copies had: %2. "
+                                   "The save stops here and puts back what this change wrote.")
+                        .arg(QString::fromStdString(plan.survivor.title), QString::fromUtf8(e.what())));
+            }
         }
 
         for (const auto &doomedId : targets.doomedSourceIds) {

@@ -4455,6 +4455,94 @@ int OneLibraryCueWriter::setTempoAndKeyForPath(const std::string &filePath, doub
     return static_cast<int>(contentIds.size());
 }
 
+int OneLibraryCueWriter::fillGapsForPath(const std::string &filePath, double bpm, const std::string &key,
+                                         const std::string &imagePath, int addPlays)
+{
+    if (!(bpm >= 0.0) || bpm >= 1000.0 || !domain::isStorableText(key)) {
+        throw std::invalid_argument("onelibrary: not a tempo or key a content row holds");
+    }
+    checkNotStale();
+    const std::string contentPath = toContentPath(m_stickRoot, filePath);
+    const std::string image = imagePath.empty() ? std::string() : toContentPath(m_stickRoot, imagePath);
+    if (!imagePath.empty() && (image.empty() || image.find("/../") != std::string::npos)) {
+        throw std::invalid_argument("onelibrary: the cover " + imagePath + " is not on this stick");
+    }
+    SqlCipherDb &db = writeConnection();
+    const std::vector<int64_t> contentIds = contentIdsAt(db, contentPath);
+    if (contentIds.empty()) {
+        throw OneLibraryRowMissing("onelibrary: no content row for path " + contentPath);
+    }
+    // A column the content table does not have is no gap: nothing keeps it.
+    const std::set<std::string> columns = columnsOf(db, "content");
+
+    // Each column written only on a row that has none now, looked at inside
+    // the transaction that writes, so nothing comes between look and write;
+    // a key or image row made only when some row takes it.
+    std::vector<std::pair<int64_t, std::string>> filled;
+    std::map<std::string, int64_t> value;
+    db.exec("BEGIN IMMEDIATE;");
+    try {
+        std::vector<MadeRow> made;
+        const std::vector<std::pair<std::string, std::string>> given{
+            {"bpmx100", bpm > 0.0 ? "x" : ""}, {"key_id", key}, {"image_id", image}};
+        for (const int64_t contentId : contentIds) {
+            for (const auto &[column, what] : given) {
+                if (what.empty() || columns.count(column) == 0) {
+                    continue;
+                }
+                SqlCipherStatement has(db, "SELECT coalesce(" + column + ", 0) FROM content WHERE content_id = ?");
+                has.bindInt64(1, contentId);
+                if (!has.step() || has.columnInt64(0) != 0) {
+                    continue;
+                }
+                if (!value.count(column) && column != "bpmx100") {
+                    requireColumns(db, column == "key_id" ? "key" : "image",
+                                   column == "key_id" ? std::set<std::string>{"key_id", "name"}
+                                                      : std::set<std::string>{"image_id", "path"});
+                }
+                if (!value.count(column)) {
+                    value[column] = column == "bpmx100" ? static_cast<int64_t>(bpm * 100.0 + 0.5)
+                                    : column == "key_id" ? *lookupRow(db, "key", "key_id", "name", key, made)
+                                                         : *lookupRow(db, "image", "image_id", "path", image, made);
+                }
+                SqlCipherStatement set(db, "UPDATE content SET " + column + " = ? WHERE content_id = ?");
+                set.bindInt64(1, value[column]);
+                set.bindInt64(2, contentId);
+                set.run();
+                filled.push_back({contentId, column});
+            }
+            if (addPlays > 0 && columns.count("djPlayCount") > 0) {
+                SqlCipherStatement add(db, "UPDATE content SET djPlayCount = coalesce(djPlayCount, 0) + ? "
+                                           "WHERE content_id = ?");
+                add.bindInt64(1, addPlays);
+                add.bindInt64(2, contentId);
+                add.run();
+            }
+        }
+        db.exec("COMMIT;");
+    } catch (...) {
+        try {
+            db.exec("ROLLBACK;");
+        } catch (...) {
+        }
+        throw;
+    }
+
+    (void)runReadBack([&] {
+        for (const auto &[contentId, column] : filled) {
+            ReadBackStatement verify(readBackConnection(), "SELECT " + column + " FROM content WHERE content_id = ?");
+            verify.bindInt64(1, contentId);
+            if (!verify.step() || verify.columnIsNull(0) || verify.columnInt64(0) != value.at(column)) {
+                throw std::runtime_error("onelibrary: post-write verification failed, " + column
+                                         + " did not land for " + contentPath);
+            }
+        }
+    });
+    refreshStalenessBaseline();
+    return static_cast<int>(filled.size())
+        + (addPlays > 0 && columns.count("djPlayCount") > 0 ? static_cast<int>(contentIds.size()) : 0);
+}
+
 std::vector<OneLibraryCueWriter::ContentTempoAndKey> OneLibraryCueWriter::tempoAndKeyIdsForPath(
     const std::string &filePath)
 {

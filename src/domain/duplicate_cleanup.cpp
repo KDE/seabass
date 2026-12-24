@@ -535,13 +535,14 @@ std::vector<CuePoint> mergedCuesFor(const DuplicateCleanupPlan &plan, const std:
             if (doomed.catalogRows.empty()) {
                 // An uncollapsed copy is still a row in its own catalog --
                 // the same fallback rowIdIn() and catalogsWrittenBy() make.
-                if (doomed.format == source) {
+                if (doomed.format == source || (givesOneLibrary(doomed) && source == "onelibrary")) {
                     wanted = LocalRestorePlanner::mergeCues(wanted, onSurvivor(doomed.cues));
                 }
                 continue;
             }
             for (const auto &row : doomed.catalogRows) {
-                if (row.format == source) {
+                if (row.format == source
+                    || (row.format == "rekordbox" && source == "onelibrary" && givesOneLibrary(doomed))) {
                     wanted = LocalRestorePlanner::mergeCues(wanted, onSurvivor(row.cues));
                 }
             }
@@ -596,6 +597,40 @@ bool cueSourceUntold(const Track &survivor)
                            [&](const CatalogRowRef &r) { return r.format == format; });
     };
     return has("rekordbox") && has("onelibrary") && !survivor.pioneerRowsShareAnalysisFile.has_value();
+}
+
+// A copy that leaves with an export.pdb row and no OneLibrary row (#464):
+// the two are one Pioneer library, so the kept copy's OneLibrary row takes
+// from its export.pdb row what export.pdb's takes.
+bool givesOneLibrary(const Track &removed)
+{
+    return !removed.isUnreferenced && rowIdIn(removed, "onelibrary").empty() && !rowIdIn(removed, "rekordbox").empty();
+}
+
+std::optional<OneLibraryGifts> oneLibraryGiftsFor(const DuplicateCleanupPlan &plan)
+{
+    if (rowIdIn(plan.survivor, "onelibrary").empty()) {
+        return std::nullopt;
+    }
+    OneLibraryGifts gifts;
+    bool any = false;
+    for (const Track &removed : plan.toRemove) {
+        if (!givesOneLibrary(removed)) {
+            continue;
+        }
+        any = true;
+        double bpm = removed.bpm;
+        for (const auto &row : removed.catalogRows) {
+            bpm = row.format == "rekordbox" && row.bpm > 0.0 ? row.bpm : bpm;
+        }
+        gifts.bpm = gifts.bpm > 0.0 ? gifts.bpm : bpm;
+        gifts.key = gifts.key.empty() ? removed.key : gifts.key;
+        gifts.artworkPath = gifts.artworkPath.empty() ? removed.artworkPath : gifts.artworkPath;
+    }
+    if (!any) {
+        return std::nullopt;
+    }
+    return gifts;
 }
 
 bool removedCopyGivesCues(const DuplicateCleanupPlan &plan, std::size_t removed, const std::string &format)
@@ -743,6 +778,16 @@ std::vector<std::string> catalogsWrittenBy(const DuplicateCleanupPlan &plan)
         add(doomed.format);
         for (const auto &row : doomed.catalogRows) {
             add(row.format);
+        }
+    }
+    // The kept copy's OneLibrary row, when a copy leaving without one gives
+    // it anything (#464): decided by that row, not by export.pdb's needs.
+    // The fields are filled only where the row has none at Save, so one
+    // that turns out to have them all is written nothing.
+    if (const auto gifts = oneLibraryGiftsFor(plan)) {
+        if (catalogNeedsMergedCues(plan, "onelibrary") || gifts->bpm > 0.0 || !gifts->key.empty()
+            || !gifts->artworkPath.empty() || plan.playCountForSurvivor) {
+            add("onelibrary");
         }
     }
     return catalogs;
