@@ -1116,6 +1116,8 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
         // Nor is a file replaced that turns out damaged only now: the next
         // press asks about it (#428). One replaced by a newer backup of this
         // undo stays so, as at any other stop. A database's logs go with it.
+        // Carry On's put-back is not in this mode: it still goes on over a
+        // file that turns damaged as it is copied, without asking.
         if (m_cutOffMode) {
             std::set<std::string> known = m_uncopied;
             for (const std::string &file : uncopied) {

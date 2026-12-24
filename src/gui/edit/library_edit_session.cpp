@@ -1570,8 +1570,8 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                         result.error = QStringLiteral("The last save to %1 did not finish, and %2 damaged, so %3. Discard your "
                                                       "changes, then press Undo Last Save: it puts %4 back as it was before "
                                                       "that save (if it is not offered, close Seabass and start it "
-                                                      "again). If that does not work, put a full backup of the stick back: "
-                                                      "press Restore\u2026 in Manage Backups.")
+                                                      "again). If that does not work and you have a full backup of the "
+                                                      "stick, put that back: press Restore\u2026 in Manage Backups.")
                                            .arg(stickName, are, wroteNothing,
                                                 all.size() > 1 ? QStringLiteral("each") : QStringLiteral("the library"));
                         return result;
