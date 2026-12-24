@@ -42,6 +42,8 @@
 #include "domain/track.hpp"
 #include "gui/edit/changes/align_cues_change.hpp"
 #include "gui/edit/changes/cue_pad_change.hpp"
+#include "gui/edit/changes/import_track_change.hpp"
+#include "gui/edit/changes/reanalyse_track_change.hpp"
 #include "gui/edit/changes/track_field_edit_change.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
@@ -291,10 +293,22 @@ struct Stick
         }
         return {};
     }
+    // The analysis file OneLibrary's row names.
+    std::string oneLibraryAnalysis() const
+    {
+        return testing::oneLibraryRowWithCues(rootUtf8(), track.contentId).value().analysisFile;
+    }
     PadHeld held(int pad) const
     {
-        return {cueOnPad(cuesIn("rekordbox"), pad, "rekordbox"), cueOnPad(cuesIn("onelibrary"), pad, "onelibrary"),
-                cueOnPad(cuesIn("engine"), pad, "engine")};
+        PadHeld held;
+        if (has.rekordbox) {
+            held.rekordbox = rb::hotCuePadOf(pathToUtf8(pioneer), track.analysisFile, pad).value();
+        }
+        if (has.oneLibrary) {
+            held.oneLibrary = rb::hotCuePadOf(pathToUtf8(pioneer), oneLibraryAnalysis(), pad).value();
+        }
+        held.engine = cueOnPad(cuesIn("engine"), pad, "engine");
+        return held;
     }
 
     // Every file of the libraries and the record of where cues were first.
@@ -347,33 +361,90 @@ void sameContents(const Stick &stick, const std::map<std::string, std::string> &
     }
 }
 
-// The entries of the .EXT's cue lists by pad, or by time for a memory cue,
-// each in the bytes it has.
-std::map<std::string, std::string> entriesOf(const std::string &ext)
+std::uint32_t numberAt(const std::string &bytes, std::size_t at, int size = 4)
 {
-    std::map<std::string, std::string> out;
-    const auto number = [](const std::string &bytes, std::size_t at, int size) {
-        std::uint32_t value = 0;
-        for (int i = 0; i < size; ++i) {
-            value = (value << 8) | static_cast<unsigned char>(bytes.at(at + static_cast<std::size_t>(i)));
-        }
-        return value;
-    };
-    for (const auto &section : rb::AnlzFile::readRaw(ext).sections) {
-        if (section.fourcc != 0x50434F32u) {
+    std::uint32_t value = 0;
+    for (int i = 0; i < size; ++i) {
+        value = (value << 8) | static_cast<unsigned char>(bytes.at(at + static_cast<std::size_t>(i)));
+    }
+    return value;
+}
+
+constexpr std::uint32_t Pco2 = 0x50434F32u;
+constexpr std::uint32_t Pcob = 0x50434F42u;
+
+// What an analysis file holds, in its order: each entry of a cue list, the
+// rest of a list, and any other section, by a name, in the bytes it has. Of
+// a list's own bytes not its length and count, which follow its entries.
+using Lines = std::vector<std::pair<std::string, std::string>>;
+Lines linesOf(const std::string &file)
+{
+    Lines out;
+    for (const auto &section : rb::AnlzFile::readRaw(file).sections) {
+        const std::string &bytes = section.rawBytes;
+        if (section.fourcc != Pco2 && section.fourcc != Pcob) {
+            out.emplace_back(bytes.substr(0, 4), bytes);
             continue;
         }
-        const std::string &bytes = section.rawBytes;
-        const std::uint32_t count = number(bytes, 16, 2);
-        std::size_t at = 20;
-        for (std::uint32_t i = 0; i < count; ++i) {
-            const std::uint32_t length = number(bytes, at + 8, 4);
-            const std::uint32_t pad = number(bytes, at + 12, 4);
-            const std::string key =
-                pad ? "pad " + std::to_string(pad) : "memory cue at " + std::to_string(number(bytes, at + 20, 4));
-            check(out.emplace(key, bytes.substr(at, length)).second, "two entries for " + key);
+        const bool newer = section.fourcc == Pco2;
+        const std::string list = bytes.substr(0, 4) + " ";
+        const std::size_t countAt = newer ? 16 : 18;
+        std::size_t at = newer ? 20 : 24;
+        std::string header = bytes.substr(0, at);
+        testing::putBE(header, 8, 0);
+        testing::putBE(header, countAt, 0, 2);
+        out.emplace_back(list + "list " + std::to_string(numberAt(bytes, 12)), header);
+        for (std::uint32_t left = numberAt(bytes, countAt, 2); left > 0; --left) {
+            const std::uint32_t length = numberAt(bytes, at + 8);
+            const std::uint32_t pad = numberAt(bytes, at + 12);
+            out.emplace_back(list + (pad ? "pad " + std::to_string(pad) : "memory cue"), bytes.substr(at, length));
             at += length;
         }
+        check(at == bytes.size() && numberAt(bytes, 8) == bytes.size(), file + ": the list's length and count are its entries'");
+    }
+    return out;
+}
+
+// The one entry newer players have on the pad, in its bytes.
+std::string newerEntryOf(const Stick &stick, int pad)
+{
+    std::string out;
+    for (const auto &[name, bytes] : linesOf(stick.ext())) {
+        if (name == "PCO2 pad " + std::to_string(pad)) {
+            check(out.empty(), "two entries for " + name);
+            out = bytes;
+        }
+    }
+    check(!out.empty(), "an entry for pad " + std::to_string(pad));
+    return out;
+}
+
+// exportLibrary.db's cues and the bank lists they are in, whole, but for
+// the pad `pad` of the track's own rows.
+std::string oneLibraryBut(const Stick &stick, int pad)
+{
+    namespace ol = infrastructure::onelibrary;
+    const std::string file = pathToUtf8(stick.oneLibraryDb());
+    ol::SqlCipherLibrary lib;
+    ol::SqlCipherDb db(lib, file, /*readOnly=*/true);
+    db.exec(ol::oneLibraryKeyPragma(file));
+    const std::string edited = "SELECT cue_id FROM cue WHERE kind = " + std::to_string(pad)
+        + " AND content_id IN (SELECT content_id FROM content WHERE path = (SELECT path FROM content WHERE content_id = "
+        + stick.track.contentId + "))";
+    std::string out;
+    for (const auto &[sql, columns] :
+         {std::pair<std::string, int>{"SELECT cue_id, content_id, kind, inUsec, outUsec, colorTableIndex, isActiveLoop, "
+                                      "cueComment FROM cue WHERE cue_id NOT IN (" + edited + ") ORDER BY cue_id", 8},
+          std::pair<std::string, int>{"SELECT hotCueBankList_id, cue_id, sequenceNo FROM hotCueBankList_cue WHERE cue_id NOT IN ("
+                                      + edited + ") ORDER BY hotCueBankList_id, cue_id", 3}}) {
+        ol::SqlCipherStatement rows(db, sql);
+        while (rows.step()) {
+            for (int i = 0; i < columns; ++i) {
+                out += (rows.columnIsNull(i) ? "NULL" : rows.columnText(i)) + "|";
+            }
+            out += "\n";
+        }
+        out += "\n";
     }
     return out;
 }
@@ -405,15 +476,27 @@ std::vector<domain::CueOrigin> originsOf(const Stick &stick)
 
 struct Kept
 {
-    std::map<std::string, std::string> entries;
+    std::map<std::string, Lines> files;
+    std::string oneLibrary;
     std::string engine;
 };
 Kept allBut(const Stick &stick, int pad)
 {
     Kept kept;
-    if (stick.has.rekordbox || stick.has.oneLibrary) {
-        kept.entries = entriesOf(stick.ext());
-        kept.entries.erase("pad " + std::to_string(pad));
+    std::vector<std::string> analysis;
+    if (stick.has.rekordbox) {
+        analysis.push_back(stick.track.analysisFile);
+    }
+    if (stick.has.oneLibrary) {
+        analysis.push_back(stick.oneLibraryAnalysis());
+        kept.oneLibrary = oneLibraryBut(stick, pad);
+    }
+    for (const std::string &name : analysis) {
+        for (const std::string &file : {rb::extAnlzPath(pathToUtf8(stick.pioneer), name), rb::datAnlzPath(pathToUtf8(stick.pioneer), name)}) {
+            Lines lines = linesOf(file);
+            std::erase_if(lines, [&](const auto &line) { return line.first.ends_with(" pad " + std::to_string(pad)); });
+            kept.files[file] = std::move(lines);
+        }
     }
     if (stick.has.engine) {
         kept.engine = stick.engineBut(pad);
@@ -423,10 +506,18 @@ Kept allBut(const Stick &stick, int pad)
 void sameBut(const Stick &stick, const Kept &before, int pad, const std::string &what)
 {
     const Kept after = allBut(stick, pad);
-    check(after.entries.size() == before.entries.size(), what + ": as many other cues in the analysis file");
-    for (const auto &[key, bytes] : before.entries) {
-        check(after.entries.count(key) && after.entries.at(key) == bytes, what + ": " + key + " byte for byte");
+    for (const auto &[file, lines] : before.files) {
+        const auto now = after.files.find(file);
+        if (now == after.files.end() || now->second.size() != lines.size()) {
+            check(false, what + ": as many other cues and sections in " + file);
+            continue;
+        }
+        for (std::size_t i = 0; i < lines.size(); ++i) {
+            check(now->second[i] == lines[i], what + ": " + lines[i].first + " of " + file + " byte for byte, where it was");
+        }
     }
+    check(after.oneLibrary == before.oneLibrary,
+          what + ": OneLibrary's other cues and bank links\n" + before.oneLibrary + "became\n" + after.oneLibrary);
     check(after.engine == before.engine, what + ": Engine's other cues, loops and main cue\n" + before.engine + "became\n" + after.engine);
 }
 
@@ -445,14 +536,15 @@ void padIs(const Stick &stick, int pad, std::optional<double> ms, std::optional<
         return a.has_value() == b.has_value() && (!a || std::fabs(*a - *b) <= within);
     };
     if (stick.has.rekordbox) {
-        check(same(at(held.rekordbox), ms, 0.51), what + ": DeviceLibrary has " + said(at(held.rekordbox)));
+        check(same(at(held.rekordbox.newer), ms, 0.51), what + ": DeviceLibrary has " + said(at(held.rekordbox.newer)));
         const auto legacy = legacyPads(stick);
         const auto in = legacy.find(static_cast<std::uint32_t>(pad));
         check(same(in == legacy.end() ? std::nullopt : std::optional<double>(in->second), ms, 0.51),
               what + ": and the list older players read");
     }
     if (stick.has.oneLibrary) {
-        check(same(at(held.oneLibrary), ms, 0.51), what + ": OneLibrary has " + said(at(held.oneLibrary)));
+        check(same(at(held.oneLibrary.newer), ms, 0.51), what + ": OneLibrary has " + said(at(held.oneLibrary.newer)));
+        check(same(at(held.oneLibrary.older), ms, 0.51), what + ": and for older players " + said(at(held.oneLibrary.older)));
     }
     if (stick.has.engine) {
         const auto cue = stick.enginePad(pad);
@@ -535,7 +627,7 @@ void freePad()
     padIs(stick, 6, 8000.0, 8000.0 * 44.1, "free pad");
     sameBut(stick, others, 6, "free pad");
     const PadHeld now = stick.held(6);
-    check(now.rekordbox && now.rekordbox->color.empty() && now.rekordbox->comment.empty(), "free pad: no colour or name of its own");
+    check(now.rekordbox.newer && now.rekordbox.newer->color.empty() && now.rekordbox.newer->comment.empty(), "free pad: no colour or name of its own");
     check(stick.enginePad(6)->color == djinterop::pad_color(0x20, 0xc6, 0x70, 0xff), "free pad: Engine's own colour for pad 6");
     check(result.notes.isEmpty() && result.infoClauses.isEmpty(), "free pad: nothing to say");
     undone(stick, result, before, "free pad");
@@ -551,16 +643,16 @@ void takenPad()
     // Engine's loop 1 among them.
     sameBut(stick, others, 1, "taken pad");
     const PadHeld now = stick.held(1);
-    check(now.rekordbox && now.rekordbox->comment.empty() && now.rekordbox->color.empty(),
+    check(now.rekordbox.newer && now.rekordbox.newer->comment.empty() && now.rekordbox.newer->color.empty(),
           "taken pad: neither name nor colour of the cue that was there");
-    check(now.oneLibrary && now.oneLibrary->comment.empty() && now.oneLibrary->color.empty(), "taken pad: nor in OneLibrary");
+    check(now.oneLibrary.newer && now.oneLibrary.newer->comment.empty() && now.oneLibrary.newer->color.empty(), "taken pad: nor in OneLibrary");
     check(stick.enginePad(1)->label != "Eins", "taken pad: nor in Engine");
     undone(stick, result, before, "taken pad");
 
     // Where the old one is, in its colour: still a new cue, the bytes one gets
     // on a pad that was free, but for its number in the list.
     saved(stick, {staged(stick, set(1, 1000.0, {}, "#305AFF"))}, "same place");
-    const auto padOne = [&] { return entriesOf(stick.ext()).at("pad 1").replace(30, 2, "no"); };
+    const auto padOne = [&] { return newerEntryOf(stick, 1).replace(30, 2, "no"); };
     const std::string onTaken = padOne();
     saved(stick, {staged(stick, clear(1))}, "same place, cleared");
     saved(stick, {staged(stick, set(1, 1000.0, {}, "#305AFF"))}, "same place, on a free pad");
@@ -570,7 +662,7 @@ void takenPad()
     const auto named = saved(again, {staged(again, set(2, 2500.0, "Einstieg", "#305AFF"))}, "named");
     padIs(again, 2, 2500.0, 110250.0, "named");
     const PadHeld with = again.held(2);
-    check(with.rekordbox && with.rekordbox->comment == "Einstieg" && with.oneLibrary && with.oneLibrary->comment == "Einstieg"
+    check(with.rekordbox.newer && with.rekordbox.newer->comment == "Einstieg" && with.oneLibrary.newer && with.oneLibrary.newer->comment == "Einstieg"
               && with.engine && with.engine->comment == "Einstieg" && with.engine->color == "#305AFF",
           "named: a name and a colour that come with the edit are written");
     undone(again, named, beforeNamed, "named");
@@ -586,17 +678,13 @@ void movedPad()
     padIs(stick, 1, 3000.0, 132300.0, "move");
     sameBut(stick, others, 1, "move");
     const PadHeld now = stick.held(1);
-    check(now.rekordbox && now.rekordbox->comment == testing::DjName && now.rekordbox->color == was.rekordbox->color,
+    check(now.rekordbox.newer && now.rekordbox.newer->comment == testing::DjName && now.rekordbox.newer->color == was.rekordbox.newer->color,
           "move: DeviceLibrary keeps the name and the colour");
-    check(now.oneLibrary && now.oneLibrary->comment == testing::DjName && now.oneLibrary->color == was.oneLibrary->color,
+    check(now.oneLibrary.newer && now.oneLibrary.newer->comment == testing::DjName && now.oneLibrary.newer->color == was.oneLibrary.newer->color,
           "move: OneLibrary does");
     check(stick.enginePad(1)->label == "Eins" && stick.enginePad(1)->color == djinterop::pad_color(0x12, 0x34, 0x56, 0xff),
           "move: Engine does");
-    // rekordbox's libraries hold one cue list here: one line, and Engine's.
-    const auto origins = originsOf(stick);
-    check(origins.size() == 2 && origins[0].library.starts_with("rekordbox:") && origins[0].origin.positionMs == 1000.0
-              && origins[0].lastMs == 3000.0 && origins[1].library == "engine" && origins[1].lastMs == 3000.0,
-          "move: where the cue was first is recorded, once for each cue list");
+    check(stick.contents().at("cue origins") == "none", "move: a place chosen by hand is not recorded for Put Back");
     undone(stick, result, before, "move");
 }
 
@@ -616,10 +704,11 @@ void onlyOneHoldsIt()
 {
     const Stick stick("one-holds-it");
     stick.setEnginePad(3, 176400.0);
-    const auto entries = entriesOf(stick.ext());
+    const auto ext = bytesOf(pathFromUtf8(stick.ext()));
+    const auto dat = bytesOf(pathFromUtf8(stick.dat()));
     const auto result = saved(stick, {staged(stick, move(3, 5000.0))}, "one holds it");
     padIs(stick, 3, std::nullopt, 220500.0, "one holds it");
-    check(entriesOf(stick.ext()) == entries, "one holds it: the analysis file's cues as they were");
+    check(bytesOf(pathFromUtf8(stick.ext())) == ext && bytesOf(pathFromUtf8(stick.dat())) == dat, "one holds it: the analysis files as they were");
     check(result.infoClauses.join('\n').contains("no hot cue 3 in"), "one holds it: the others are named");
 }
 
@@ -639,7 +728,7 @@ void eachLibraryAlone()
             sameBut(stick, others, edit.pad, name);
             if (edit.kind == PadEdit::Kind::Set) {
                 const PadHeld now = stick.held(edit.pad);
-                for (const auto *cue : {&now.rekordbox, &now.oneLibrary, &now.engine}) {
+                for (const auto *cue : {&now.rekordbox.newer, &now.oneLibrary.newer, &now.engine}) {
                     check(!*cue || ((*cue)->comment != testing::DjName && (*cue)->comment != "Eins"),
                           name + ": a cue set has no name of the one before it");
                 }
@@ -657,7 +746,7 @@ void notListed()
     const std::string engine = bytesOf(pathFromUtf8(stick.mdb()));
     PadEdit edit = set(6, 8000.0);
     const TrackRows rows = findTrackRows(stick.pioneerQ(), stick.engineQ(), stick.file());
-    const PadHeld held{std::nullopt, std::nullopt, std::nullopt};
+    const PadHeld held;
     const auto change =
         std::make_shared<CuePadChange>(stick.pioneerQ(), stick.engineQ(), stick.file(), "Nachtfahrt", edit, rows, held);
     const auto result = saved(stick, {change}, "not listed");
@@ -681,11 +770,13 @@ void oneLibrarysOwnFiles()
     const auto own = testing::giveOneLibraryItsOwnAnalysis(stick.rootUtf8(), stick.track.rekordboxId, false);
     check(own && movePad(stick, 2, 250.0), "own files: OneLibrary's pad 2 moved");
     const auto before = stick.contents();
+    const Kept others = allBut(stick, 6);
     const auto result = saved(stick, {staged(stick, set(6, 8000.0))}, "own files");
     padIs(stick, 6, 8000.0, 352800.0, "own files");
+    sameBut(stick, others, 6, "own files");
     const PadHeld second = stick.held(2);
-    check(second.rekordbox && std::fabs(second.rekordbox->positionMs - 2000.0) < 0.51 && second.oneLibrary
-              && std::fabs(second.oneLibrary->positionMs - 2250.0) < 0.51,
+    check(second.rekordbox.newer && std::fabs(second.rekordbox.newer->positionMs - 2000.0) < 0.51 && second.oneLibrary.newer
+              && std::fabs(second.oneLibrary.newer->positionMs - 2250.0) < 0.51,
           "own files: each keeps its own pad 2");
     undone(stick, result, before, "own files");
 }
@@ -728,11 +819,10 @@ void severalOneLibraryRows()
         const auto result = saved(stick, {staged(stick, set(1, 1500.0))}, "rows together");
         padIs(stick, 1, 1500.0, 66150.0, "rows together");
         sameBut(stick, others, 1, "rows together");
-        const std::size_t cues = stick.cuesIn("onelibrary").size();
         for (const std::string &row : {stick.track.contentId, second.value_or("0")}) {
             const auto table = cueTableOf(stick, row);
             const auto has = [&](std::array<std::int64_t, 3> cue) { return std::count(table.begin(), table.end(), cue) == 1; };
-            check(table.size() == cues && has({1, 1500000, 0}) && has({2, 2000000, 7}),
+            check(table.size() == 2 && has({1, 1500000, 0}) && has({2, 2000000, 7}),
                   "rows together: row " + row + " has the new cue without the old one's colour, and the others with theirs");
         }
         undone(stick, result, before, "rows together");
@@ -748,16 +838,23 @@ void severalOneLibraryRows()
 // theirs, and everything goes back.
 void failingLibrary()
 {
-    for (const bool third : {false, true}) {
-        const std::string what = third ? "third library fails" : "second library fails";
-        const Stick stick(third ? "fails-third" : "fails-second");
+    for (const std::string which : {"second", "second-own-files", "third"}) {
+        const std::string what = which + " library fails";
+        const bool third = which == "third";
+        const Stick stick("fails-" + which);
+        if (which == "second-own-files") {
+            // Its analysis files are written before its table refuses.
+            check(testing::giveOneLibraryItsOwnAnalysis(stick.rootUtf8(), stick.track.rekordboxId, false).has_value(), what + ": own files");
+        }
         if (third) {
             check(sqlExec(stick.mdb(), "CREATE TRIGGER seabass_test_no_cues BEFORE UPDATE OF quickCues ON PerformanceData "
                                        "BEGIN SELECT RAISE(ABORT, 'refused by the test'); END;"),
                   what + ": the trigger");
         } else {
-            testing::execOnOneLibrary(stick.rootUtf8(), "CREATE TRIGGER seabass_test_no_cues BEFORE INSERT ON cue "
-                                                        "BEGIN SELECT RAISE(ABORT, 'refused by the test'); END;");
+            for (const std::string on : {"INSERT", "UPDATE"}) {
+                testing::execOnOneLibrary(stick.rootUtf8(), "CREATE TRIGGER seabass_test_no_" + on + " BEFORE " + on + " ON cue "
+                                                            "BEGIN SELECT RAISE(ABORT, 'refused by the test'); END;");
+            }
         }
         for (const PadEdit &edit : {set(1, 1500.0), move(1, 3000.0)}) {
             const auto change = staged(stick, edit);
@@ -767,30 +864,242 @@ void failingLibrary()
             const SaveLoopResult result = save(stick, {change});
             rb::RekordboxCueWriter::setAfterWriteForTesting({});
             check(written > 0, what + ": the first library was written");
-            check(result.rolledBack && result.failedId == change->id() && result.error.contains("refused by the test"),
+            check(result.rolledBack && result.failedId == change->id() && result.error.contains("could not be written in")
+                      && result.error.contains(third ? "Engine" : "OneLibrary") && !result.error.contains("refused by the test"),
                   what + ": the save fails and goes back: " + result.error.toStdString());
             sameContents(stick, before, what);
         }
     }
 }
 
-// The second library's cue list cannot be recorded, the first one's was: no
-// record is left of a cue that did not move.
-void secondNotRecorded()
+// The one hot list of a generation in an analysis file, changed by `change`,
+// as something other than Seabass's save leaves it.
+void changeList(const std::string &path, std::uint32_t fourcc, std::uint32_t type, const std::function<void(std::string &)> &change)
 {
-    const Stick stick("second-not-recorded");
-    check(testing::giveOneLibraryItsOwnAnalysis(stick.rootUtf8(), stick.track.rekordboxId, false).has_value(), "own files");
-    const auto change = staged(stick, move(1, 3000.0));
-    int written = 0;
-    // The second record does not read back; the save tidies the first after.
-    infrastructure::local::setCueOriginsAfterWriteHookForTesting([&](const std::string &file) {
-        if (++written == 2) {
-            std::ofstream(pathFromUtf8(file), std::ios::binary | std::ios::trunc) << "not a record\n";
+    rb::AnlzFile file = rb::AnlzFile::readRaw(path);
+    bool found = false;
+    for (auto &section : file.sections) {
+        if (!found && section.fourcc == fourcc && numberAt(section.rawBytes, 12) == type) {
+            change(section.rawBytes);
+            found = true;
+        }
+    }
+    check(found, "a list to change in " + path);
+    file.writeRaw(path);
+}
+// The pad's cue moved for older players alone.
+void moveOlder(const Stick &stick, int pad, int deltaMs)
+{
+    changeList(pad <= 3 ? stick.dat() : stick.ext(), Pcob, 1, [&](std::string &bytes) {
+        for (std::size_t at = 24; at + 56 <= bytes.size(); at += 56) {
+            if (numberAt(bytes, at + 12) == static_cast<std::uint32_t>(pad)) {
+                testing::putBE(bytes, at + 32, numberAt(bytes, at + 32) + static_cast<std::uint32_t>(deltaMs));
+            }
         }
     });
-    leftAlone(stick, change, {"could not be recorded"}, "second not recorded");
+}
+// The track with the analysis files of a real export.
+void useExport(const Stick &stick, const std::string &folder)
+{
+    const fs::path from = fixture.parent_path() / "anonymized_library" / "rekordbox" / "USBANLZ" / pathFromUtf8(folder);
+    for (const auto &[name, to] : {std::pair<const char *, std::string>{"ANLZ0000.EXT", stick.ext()},
+                                   std::pair<const char *, std::string>{"ANLZ0000.DAT", stick.dat()}}) {
+        fs::remove(pathFromUtf8(to));  // may be the fixture's own, linked
+        fs::copy_file(from / name, pathFromUtf8(to));
+    }
+}
+
+// Newer and older players' lists that disagree: only the edited pad's
+// entries change, in both, and neither list is made from the other.
+void differingLists()
+{
+    {
+        // Every pad some 52 ms later for older players, and a memory cue
+        // only newer ones have.
+        const Stick stick("lists-52ms");
+        useExport(stick, "P00E/000204C6");
+        const PadHeld was = stick.held(2);
+        check(was.rekordbox.newer && was.rekordbox.newer->positionMs == 1731.0 && was.rekordbox.older
+                  && was.rekordbox.older->positionMs == 1783.0, "52 ms: the export has pad 2 at two places");
+        const auto before = stick.contents();
+        for (const PadEdit &edit : {move(2, 3000.0), set(1, 1500.0), move(5, 20000.0), clear(2), clear(8)}) {
+            const std::string what = "52 ms: pad " + std::to_string(edit.pad);
+            const Kept others = allBut(stick, edit.pad);
+            const bool cleared = edit.kind == PadEdit::Kind::Clear;
+            // Engine has no pad 8.
+            const bool inEngine = !cleared && stick.held(edit.pad).engine.has_value();
+            const auto result = saved(stick, {staged(stick, edit)}, what);
+            padIs(stick, edit.pad, cleared ? std::nullopt : std::optional<double>(edit.positionMs),
+                  inEngine ? std::optional<double>(edit.positionMs * 44.1) : std::nullopt, what);
+            sameBut(stick, others, edit.pad, what);
+            undone(stick, result, before, what);
+        }
+    }
+    {
+        // Pads 2 and 5 at one place, for newer players only.
+        const Stick stick("lists-newer-only");
+        useExport(stick, "P02B/0000658F");
+        const PadHeld was = stick.held(2);
+        check(was.rekordbox.newer && !was.rekordbox.older, "newer only: the export has pad 2 in one list");
+        const auto before = stick.contents();
+        for (const PadEdit &edit : {move(2, 3000.0), set(5, 8000.0), set(6, 8000.0), clear(5)}) {
+            const std::string what = "newer only: pad " + std::to_string(edit.pad);
+            const Kept others = allBut(stick, edit.pad);
+            const bool cleared = edit.kind == PadEdit::Kind::Clear;
+            const auto result = saved(stick, {staged(stick, edit)}, what);
+            padIs(stick, edit.pad, cleared ? std::nullopt : std::optional<double>(edit.positionMs),
+                  cleared ? std::nullopt : std::optional<double>(edit.positionMs * 44.1), what);
+            sameBut(stick, others, edit.pad, what + ", the other one still in one list");
+            undone(stick, result, before, what);
+        }
+    }
+
+    // A memory cue only older players have, too near another for the reader
+    // to tell it from that one.
+    const Stick near("lists-memory");
+    changeList(near.dat(), Pcob, 0, [](std::string &bytes) {
+        auto cues = rb::AnlzLegacyCueCodec::decodeCues(bytes);
+        rb::LegacyCueEntry second;
+        second.timeMs = 4200;
+        cues.insert(cues.begin() + 1, second);
+        bytes = rb::AnlzLegacyCueCodec::encodeCues(cues, rb::CueListTypeMemory);
+    });
+    for (const PadEdit &edit : {set(6, 8000.0), move(1, 1500.0)}) {
+        const Kept others = allBut(near, edit.pad);
+        saved(near, {staged(near, edit)}, "a second memory cue");
+        sameBut(near, others, edit.pad, "a second memory cue");
+    }
+
+    // The edited pad itself at two places: one cue up to 500 ms, two above.
+    const Stick apart("lists-apart");
+    const auto noticed = staged(apart, move(2, 3000.0));
+    moveOlder(apart, 2, 500);
+    leftAlone(apart, noticed, {"hot cue 2 in", "Scan the stick again"}, "moved for older players only, since the edit");
+    const auto before = apart.contents();
+    const Kept others = allBut(apart, 2);
+    const auto result = saved(apart, {staged(apart, move(2, 3000.0))}, "500 ms apart");
+    padIs(apart, 2, 3000.0, 132300.0, "500 ms apart");
+    sameBut(apart, others, 2, "500 ms apart");
+    undone(apart, result, before, "500 ms apart");
+    moveOlder(apart, 2, 1);
+    const TrackRows rows = findTrackRows(apart.pioneerQ(), apart.engineQ(), apart.file());
+    for (const PadEdit &edit : {set(2, 3000.0), move(2, 3000.0), clear(2)}) {
+        leftAlone(apart, std::make_shared<CuePadChange>(apart.pioneerQ(), apart.engineQ(), apart.file(), "Nachtfahrt", edit, rows,
+                                                        apart.held(2)),
+                  {"two different cue points on pad 2", "newer players show a hot cue at 0:02.0", "older ones a hot cue at 0:02.5",
+                   "Export the track again"},
+                  "501 ms apart");
+    }
+
+    // The old list in the .EXT damaged: its pads are not known.
+    const Stick damaged("lists-damaged");
+    const auto onDamaged = staged(damaged, set(6, 8000.0));
+    changeList(damaged.ext(), Pcob, 1, [](std::string &bytes) { testing::putBE(bytes, 18, 7, 2); });
+    leftAlone(damaged, onDamaged, {"Analyse again repairs the file"}, "a damaged old list in the .EXT");
+}
+
+// OneLibrary's own table: the pad's row stays the row it is, with its bank
+// links, until it is cleared; no other row and link changes (sameBut()).
+void bankLinks()
+{
+    const Stick stick("bank-links");
+    const std::string row = stick.track.contentId;
+    testing::execOnOneLibrary(stick.rootUtf8(), "DELETE FROM cue WHERE content_id = " + row);
+    for (const char *cue : {"1, 5, 'Eins', 1000000, 1000000", "2, 7, 'Zwei', 2000000, 2000000", "0, 0, NULL, 4000000, 4000000"}) {
+        testing::execOnOneLibrary(stick.rootUtf8(), "INSERT INTO cue (content_id, isActiveLoop, kind, colorTableIndex, cueComment, "
+                                                    "inUsec, outUsec) VALUES (" + row + ", 0, " + cue + ")");
+    }
+    testing::execOnOneLibrary(stick.rootUtf8(), "INSERT INTO hotCueBankList_cue (hotCueBankList_id, cue_id, sequenceNo) "
+                                                "SELECT 1, cue_id, kind FROM cue WHERE kind > 0 AND content_id = " + row);
+    const auto rowsOf = [&](const std::string &sql, int columns) {
+        namespace ol = infrastructure::onelibrary;
+        const std::string file = pathToUtf8(stick.oneLibraryDb());
+        ol::SqlCipherLibrary lib;
+        ol::SqlCipherDb db(lib, file, /*readOnly=*/true);
+        db.exec(ol::oneLibraryKeyPragma(file));
+        ol::SqlCipherStatement query(db, sql);
+        std::vector<std::string> out;
+        while (query.step()) {
+            for (int i = 0; i < columns; ++i) {
+                out.push_back(query.columnIsNull(i) ? "NULL" : query.columnText(i));
+            }
+        }
+        return out;
+    };
+    const auto padRow = [&](int pad) {
+        return rowsOf("SELECT cue_id, inUsec, colorTableIndex, cueComment, (SELECT count(*) FROM hotCueBankList_cue AS bank "
+                      "WHERE bank.cue_id = cue.cue_id) FROM cue WHERE content_id = " + row + " AND kind = " + std::to_string(pad), 5);
+    };
+    const std::vector<std::string> was = padRow(1);
+    check(was.size() == 5 && was[4] == "1", "bank links: pad 1 is in a bank list");
+    const std::string id = was.empty() ? std::string() : was[0];
+    const auto before = stick.contents();
+    using Row = std::vector<std::string>;
+    for (const auto &[edit, after] : {std::pair<PadEdit, Row>{move(1, 3000.0), {id, "3000000", "5", "Eins", "1"}},
+                                      std::pair<PadEdit, Row>{set(1, 1500.0, "Neu"), {id, "1500000", "0", "Neu", "1"}},
+                                      std::pair<PadEdit, Row>{clear(1), {}}}) {
+        const Kept others = allBut(stick, 1);
+        const auto result = saved(stick, {staged(stick, edit)}, "bank links");
+        check(padRow(1) == after, "bank links: pad 1's row and link");
+        sameBut(stick, others, 1, "bank links");
+        undone(stick, result, before, "bank links");
+    }
+    // The cleared pad's link goes with its row, not left without one.
+    saved(stick, {staged(stick, clear(1))}, "bank links, cleared");
+    check(rowsOf("SELECT count(*) FROM hotCueBankList_cue WHERE cue_id = " + id, 1) == std::vector<std::string>{"0"},
+          "bank links: a cleared pad's link goes with it");
+}
+
+// Put Back offers no cue the user set, moved or cleared by hand, and the
+// pad's older lines go; those of other pads and of Engine's loop stay.
+void originsEnd()
+{
+    const Stick stick("origins");
+    const auto seed = [&](const std::string &format, const fs::path &catalog, const std::function<bool(const CuePoint &)> &moves) {
+        domain::Track row;
+        row.format = format;
+        row.filePath = stick.file();
+        row.analysisFile = format == "engine" ? std::string() : stick.track.analysisFile;
+        const std::vector<CuePoint> now = stick.cuesIn(format);
+        std::vector<CuePoint> first = now;
+        for (CuePoint &cue : first) {
+            if (moves(cue)) {
+                cue.positionMs += 20.0;
+                cue.loopEndMs += cue.isLoop ? 20.0 : 0.0;
+            }
+        }
+        infrastructure::local::recordCueMovesNow(pathToUtf8(catalog), row, first, now, "align-cues");
+    };
+    const auto hot = [](const CuePoint &cue, int pad) { return cue.kind == CuePoint::Kind::Hot && cue.hotCueNumber == pad; };
+    seed("rekordbox", stick.pioneer, [&](const CuePoint &cue) { return hot(cue, 1) || hot(cue, 2); });
+    seed("engine", stick.engine, [&](const CuePoint &cue) { return hot(cue, 1); });
+    // The lines as "library, pad, loop".
+    const auto lines = [&] {
+        std::vector<std::string> out;
+        for (const domain::CueOrigin &line : originsOf(stick)) {
+            out.push_back((line.library == "engine" ? "engine " : "rekordbox ") + std::to_string(line.origin.hotCueNumber)
+                          + (line.origin.isLoop ? " loop" : ""));
+        }
+        std::sort(out.begin(), out.end());
+        return out;
+    };
+    using Names = std::vector<std::string>;
+    check(lines() == Names{"engine 1", "engine 1 loop", "rekordbox 1", "rekordbox 2"}, "origins: Align's lines to start with");
+    const auto before = stick.contents();
+    for (const PadEdit &edit : {set(1, 1500.0), move(1, 3000.0), clear(1)}) {
+        const auto result = saved(stick, {staged(stick, edit)}, "origins");
+        check(lines() == Names{"engine 1 loop", "rekordbox 2"}, "origins: the pad's lines go, the others stay");
+        undone(stick, result, before, "origins");
+    }
+    // Nothing of the pad in the record: it is not written.
+    int written = 0;
+    infrastructure::local::setCueOriginsAfterWriteHookForTesting([&](const std::string &) { ++written; });
+    saved(stick, {staged(stick, set(6, 8000.0))}, "origins, another pad");
+    check(written == 0 && stick.contents().at("cue origins") == before.at("cue origins"), "origins: another pad's edit leaves the record alone");
+    // Both pads in one save, the last line of rekordbox's gone too.
+    saved(stick, {staged(stick, move(2, 2500.0)), staged(stick, clear(1))}, "origins, two pads");
     infrastructure::local::setCueOriginsAfterWriteHookForTesting({});
-    check(written >= 2, "second not recorded: the first was written before it");
+    check(lines() == Names{"engine 1 loop"}, "origins: two pads in one save");
 }
 
 // --- a pulled stick, through the session -------------------------------------
@@ -805,15 +1114,24 @@ QVariantMap finishOne(QSignalSpy &finished)
     return finished.takeFirst().at(0).toMap();
 }
 
-void pulledMidSave()
+// `atTheSecond`: with the first library written whole and OneLibrary's own
+// analysis file just written, before its table and Engine. Otherwise after the
+// very first file.
+void pulledMidSave(bool atTheSecond)
 {
-    const Stick stick("pulled", {}, true);
+    const Stick stick(atTheSecond ? "pulled-second" : "pulled", {}, true);
+    if (atTheSecond) {
+        check(testing::giveOneLibraryItsOwnAnalysis(stick.rootUtf8(), stick.track.rekordboxId, false).has_value(), "pulled: own files");
+    }
+    pulled = false;
     fs::path away = stick.root;
     away += ".away";
     const auto before = stick.contents();
-    const fs::path locks = testing::scratchRoot() / "cue_pad_change_test" / "locks";
+    const fs::path locks = testing::scratchRoot() / "cue_pad_change_test" / (atTheSecond ? "locks-second" : "locks");
     EditSessionRegistry::setStickIdentityProbeForTesting(
-        [](const QString &) { return EditSessionRegistry::ProbedIdentity{QStringLiteral("uuid-cue-pad"), true}; });
+        [atTheSecond](const QString &) {
+            return EditSessionRegistry::ProbedIdentity{atTheSecond ? QStringLiteral("uuid-cue-pad-2") : QStringLiteral("uuid-cue-pad"), true};
+        });
     infrastructure::setDurableStepFailureForTests(
         [](const std::string &, infrastructure::DurableStep) { return pulled ? EIO : 0; });
     EditSessionRegistry registry(std::make_unique<infrastructure::local::FileLibraryEditLockStore>(locks));
@@ -836,8 +1154,8 @@ void pulledMidSave()
 
     QSignalSpy finished(session, &LibraryEditSession::saveFinished);
     std::string pullFailed;
-    rb::RekordboxCueWriter::setAfterWriteForTesting([&](const std::string &) {
-        if (!pulled) {
+    rb::RekordboxCueWriter::setAfterWriteForTesting([&](const std::string &file) {
+        if (!pulled && (!atTheSecond || file.find("P0OW") != std::string::npos)) {
             pulled = true;
             pullFailed = testing::pullStick(stick.root, away);
         }
@@ -846,7 +1164,7 @@ void pulledMidSave()
     const QVariantMap cut = finishOne(finished);
     rb::RekordboxCueWriter::setAfterWriteForTesting({});
     session->setStickPresent(false, QStringLiteral("hardware"));
-    check(pulled && pullFailed.empty(), "pulled: after the first file: " + pullFailed);
+    check(pulled && pullFailed.empty(), "pulled: the stick is away: " + pullFailed);
     check(!cut.value("error").toString().isEmpty() && session->interruptedSave() && session->pendingCount() == 2,
           "pulled: the save says so and keeps both changes");
 
@@ -877,7 +1195,7 @@ void changedSinceStaged()
     const auto clears = staged(stick, clear(2));
     const auto fills = staged(stick, set(6, 8000.0));
     stick.setEnginePad(1, EnginePad1 + 441.0);
-    leftAlone(stick, sets, {"\"Nachtfahrt\"", "hot cue 1 in Engine", "Look at the track again"}, "pad moved in Engine");
+    leftAlone(stick, sets, {"\"Nachtfahrt\"", "hot cue 1 in Engine", "Scan the stick again"}, "pad moved in Engine");
     stick.setEnginePad(2, std::nullopt);
     leftAlone(stick, clears, {"hot cue 2 in Engine"}, "pad cleared in Engine");
     stick.setEnginePad(6, 44100.0);
@@ -926,13 +1244,13 @@ void engineTimelines()
     // LAME's lead-in is 2257 samples: Engine counts from after it.
     const Stick leadIn("lead-in");
     song(leadIn, "lame-cbr-44100.mp3");
-    const Kept others = allBut(leadIn, 6);
+    const auto cues = leadIn.cuesIn("rekordbox").size();
     saved(leadIn, {staged(leadIn, set(6, 8000.0)), staged(leadIn, move(1, 3000.0))}, "lead-in");
     padIs(leadIn, 6, 8000.0, 8000.0 * 44.1 - 2257.0, "lead-in, taken off once");
     padIs(leadIn, 1, 3000.0, 3000.0 * 44.1 - 2257.0, "lead-in, a moved cue");
     check(leadIn.enginePad(2)->sample_offset == EnginePad2 && leadIn.enginePad(5)->sample_offset == EnginePad5,
           "lead-in: the other cues at the very sample they were");
-    check(allBut(leadIn, 1).entries.size() == others.entries.size(), "lead-in: no cue lost");
+    check(leadIn.cuesIn("rekordbox").size() == cues + 1, "lead-in: no cue lost");
 
     // Inside the lead-in: at 0 in Engine, and the next edit of the pad lands.
     const Stick early("early");
@@ -942,10 +1260,7 @@ void engineTimelines()
     saved(early, {staged(early, move(6, 4000.0))}, "from inside the lead-in");
     padIs(early, 6, 4000.0, 4000.0 * 44.1 - 2257.0, "from inside the lead-in");
     saved(early, {staged(early, move(1, 20.0))}, "moved into the lead-in");
-    const auto origins = originsOf(early);
-    check(std::any_of(origins.begin(), origins.end(), [](const domain::CueOrigin &line) {
-              return line.library == "engine" && line.origin.hotCueNumber == 1 && std::fabs(line.lastMs) < 1e-6;
-          }), "moved into the lead-in: recorded where Engine has it");
+    padIs(early, 1, 20.0, 0.0, "moved into the lead-in");
 
     // A row Engine's rekordbox import marked: the player takes the lead-in
     // off itself, so it is stored as rekordbox has it.
@@ -1010,6 +1325,58 @@ void twoChanges()
               && testing::deviceLibraryRowWithCues(stick.rootUtf8(), stick.track.rekordboxId)->rating == std::optional<int>(4),
           "two pads and a rating: the rating too");
     undone(stick, result, before, "two pads and a rating");
+}
+
+// Analyse again on the track beside an edit of a pad, in either order: each
+// reads what the other left.
+void besideAnalyseAgain()
+{
+    for (const bool editFirst : {true, false}) {
+        const std::string what = editFirst ? "edit, then Analyse again" : "Analyse again, then edit";
+        const Stick stick(editFirst ? "analyse-after" : "analyse-before");
+        const fs::path song = pathFromUtf8(stick.file());
+        fs::create_directories(song.parent_path());
+        fs::copy_file(fixture.parent_path() / "mp3-lead-in" / "lame-cbr-44100.mp3", song, fs::copy_options::overwrite_existing);
+        auto analysis = std::make_shared<ImportAnalysis>();
+        analysis->waveform.sampleRateHz = 44100;
+        analysis->waveform.sampleCount = 10 * 44100;
+        analysis->waveform.entries.assign(1500, domain::WaveformEntry{0.5f, 0.5f, 0.5f, 0.5f});
+        for (int i = 0; i < 20; ++i) {
+            analysis->beats.push_back({i * 500.0, i % 4 + 1});
+        }
+        analysis->bpm = 120.0;
+        const auto again = std::make_shared<ReanalyseTrackChange>(
+            stick.file(), "/" + stick.track.relative, pathToQString(stick.root), stick.pioneerQ(), stick.engineQ(),
+            std::vector<ReanalyseTrackChange::AnalysisFileOf>{{QStringLiteral("rekordbox"), stick.track.analysisFile},
+                                                              {QStringLiteral("onelibrary"), stick.track.analysisFile}},
+            analysis, std::string(), QStringLiteral("Nachtfahrt"), QString(), 1);
+        const auto edit = staged(stick, set(6, 8000.0));
+        check(again->owner() == edit->owner(), what + ": can be staged beside it");
+        const auto before = stick.contents();
+        const auto grid = [&] {
+            std::string out;
+            for (const auto &section : rb::AnlzFile::readRaw(stick.dat()).sections) {
+                out += section.rawBytes.starts_with("PQTZ") ? section.rawBytes : std::string();
+            }
+            return out;
+        };
+        const std::string oldGrid = grid();
+        const auto result = editFirst ? saved(stick, {edit, again}, what) : saved(stick, {again, edit}, what);
+        check(grid() != oldGrid, what + ": the grid is the new one");
+        for (int pad = 1; pad <= 8; ++pad) {
+            const PadHeld held = stick.held(pad);
+            const bool there = pad == 1 || pad == 2 || (pad >= 4 && pad <= 6);
+            for (const rb::PadInLists *lists : {&held.rekordbox, &held.oneLibrary}) {
+                check(lists->newer.has_value() == there && lists->older.has_value() == there && !lists->twice
+                          && (!there || std::fabs(lists->newer->positionMs - lists->older->positionMs) <= 1.0),
+                      what + ": pad " + std::to_string(pad) + " once in each list, at one place");
+            }
+        }
+        if (!editFirst) {
+            padIs(stick, 6, 8000.0, 8000.0 * 44.1 - 2257.0, what);
+        }
+        undone(stick, result, before, what);
+    }
 }
 
 // --- refusals ------------------------------------------------------------------
@@ -1094,8 +1461,26 @@ void refusedAtTheSave()
     std::ofstream(old.engine / "m.db") << "an older library";
     leftAlone(old, onOld, {"Engine 1.x", "Let Engine DJ update"}, "Engine 1.x");
 
-    // A library that will not say what it holds: the save stops and nothing
-    // has been written.
+    // Engine's row cannot be asked for its cues: trouble while everything is
+    // still only read leaves the track alone, in words without the raw text.
+    const Stick asked("trouble-reading");
+    const auto onAsked = staged(asked, set(6, 8000.0));
+    check(sqlExec(asked.mdb(), "ALTER TABLE PerformanceData RENAME COLUMN quickCues TO quickCuesGone"), "the column");
+    leftAlone(asked, onAsked, {"\"Nachtfahrt\" was left alone in every library", "could not read all it has to know"}, "trouble reading Engine");
+
+    // A track no library lists, and one listed under two spellings: a next
+    // step that is not a scan alone.
+    TrackRows nowhere = findTrackRows(asked.pioneerQ(), asked.engineQ(), asked.rootUtf8() + "/Contents/none.mp3");
+    const QString unlisted = padEditRefusal(set(6, 8000.0), {}, nowhere);
+    check(unlisted.contains("no library on the stick lists its file") && unlisted.contains("Add it to the stick"),
+          "listed nowhere: " + unlisted.toStdString());
+    nowhere.oneLibrary.state = CatalogRows::State::Ambiguous;
+    const QString spelled = padEditRefusal(set(6, 8000.0), {}, nowhere);
+    check(spelled.contains("spelled in different ways") && spelled.contains("In rekordbox, remove the track"),
+          "two spellings: " + spelled.toStdString());
+
+    // A library that will not say what it holds: no undo copy can be made of
+    // it, so the save stops and nothing has been written.
     const Stick closed("unlookable");
     const auto onClosed = staged(closed, set(6, 8000.0));
     if (testing::makeUnlookable(closed.oneLibraryDb())) {
@@ -1140,11 +1525,15 @@ int main(int argc, char **argv)
              {"own-files", oneLibrarysOwnFiles},
              {"several-rows", severalOneLibraryRows},
              {"failing", failingLibrary},
-             {"second-not-recorded", secondNotRecorded},
-             {"pulled", pulledMidSave},
+             {"differing-lists", differingLists},
+             {"bank-links", bankLinks},
+             {"origins", originsEnd},
+             {"pulled", [] { pulledMidSave(false); }},
+             {"pulled-second", [] { pulledMidSave(true); }},
              {"since-staged", changedSinceStaged},
              {"timelines", engineTimelines},
              {"two-changes", twoChanges},
+             {"analyse-again", besideAnalyseAgain},
              {"refused-staging", refusedAtStaging},
              {"refused-save", refusedAtTheSave}}) {
         if (only && name != only) {
