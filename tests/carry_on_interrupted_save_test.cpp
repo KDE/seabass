@@ -61,6 +61,9 @@
 // - cases 23-25: a note that is there and cannot be read as one (damaged,
 //   empty, not a file) is not a note gone: refused, nothing written, Carry
 //   On kept, and carried on once the note reads again.
+// - cases 29f to 29j: Undo Last Save pulled before it moved a renamed song
+//   back: not asked while the song is as that save left it, asked once it
+//   is not, and no file is written over (#442).
 // - case 32: a plain save after a cut-off one nothing was put back for (its
 //   changes discarded, or found after a restart): refused over a damaged
 //   database, saved as before over a whole one (#418).
@@ -2911,6 +2914,189 @@ int main(int argc, char **argv)
             check(error.isEmpty() && stick->asBefore() && fs::exists(from) && !fs::exists(to),
                   "case 29e: pressed again, undone " + error.toStdString());
             std::cout << "case 29e (an undo pulled after it moved a song back: pressed again, undone) done\n";
+        }
+        // 29f to 29j: the undo of a save that moved a song, pulled before
+        // the song is back at its old name (#442).
+        // `renameLost`: pulled after the move back, which the stick had not
+        // kept: the undo has it noted, the song still has the new name.
+        // `whileOut` changes the stick before the session sees it again.
+        const auto movedThenPulled = [&](const std::string &name, const fs::path &oldPlace, const fs::path &newPlace,
+                                         const std::string &song, bool renameLost,
+                                         const std::function<void(const fs::path &, const fs::path &)> &whileOut) {
+            auto stick = std::make_unique<Stick>(scratch / name, Pullable::Yes);
+            const fs::path root = stick->root;
+            const fs::path from = root / oldPlace;
+            const fs::path to = root / newPlace;
+            fs::create_directories(to.parent_path());
+            write(from, song);
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-") + QString::fromStdString(name), *stick);
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            pulled = false;
+            session->stage(std::make_unique<MoveChange>(from, to, stick->files()));
+            session->save();
+            check(finishOne(finished).value("error").toString().isEmpty() && fs::exists(to) && !fs::exists(from),
+                  name + ": saved, the song moved");
+            std::atomic<bool> armed{false};
+            infrastructure::backup::FilesystemBackupStore::setBeforeRestoreMoveForTesting(
+                [&armed, root, renameLost](const std::string &, std::size_t) {
+                    armed = true;
+                    if (!renameLost && !pulled) {
+                        pull(root);
+                        pulled = true;
+                    }
+                });
+            infrastructure::setDurableStepFailureForTests(
+                [&armed, root](const std::string &path, infrastructure::DurableStep step) {
+                    const std::string stickRoot = pathToUtf8(root);
+                    if (armed && !pulled && step == infrastructure::DurableStep::Write && path.starts_with(stickRoot)
+                        && path.find("/Seabass/", stickRoot.size()) == std::string::npos) {
+                        pull(root);
+                        pulled = true;
+                    }
+                    return pulled ? EIO : 0;
+                });
+            const QString first = undo(session).value("error").toString();
+            infrastructure::backup::FilesystemBackupStore::setBeforeRestoreMoveForTesting({});
+            infrastructure::setDurableStepFailureForTests(
+                [](const std::string &, infrastructure::DurableStep) { return pulled ? EIO : 0; });
+            session->setStickPresent(false, QStringLiteral("hardware"));
+            putBack(root);
+            pulled = false;
+            if (renameLost) {
+                check(fs::exists(from) && !fs::exists(to), name + ": the song was moved back before the pull");
+                std::error_code ec;
+                fs::rename(from, to, ec);
+            }
+            check(armed && !first.isEmpty() && read(to) == song && !fs::exists(from)
+                      && stick->lines() == std::vector<int>{1, 1, 1},
+                  name + ": the undo was cut off, the song at its new name (lines " + said(stick->lines()) + "): "
+                      + first.toStdString());
+            if (whileOut) {
+                whileOut(from, to);
+            }
+            session->setStickPresent(true, QStringLiteral("hardware"));
+            session->discard();
+            check(session->interruptedSave() && session->canUndo(), name + ": Undo Last Save is still offered");
+            return std::make_tuple(std::move(stick), session, from, to);
+        };
+        const fs::path oldName = fs::path("Contents") / "old-name.mp3";
+        const fs::path newName = fs::path("Contents") / "new-name.mp3";
+        const std::string song(4096, 'm');
+        // One of 2 MB or more is known by its ends and its time.
+        const std::string longSong(3 << 20, 'm');
+        const QString AsksNewName = CannotTell + QStringLiteral("this was changed: new-name.mp3.") + PutBack;
+        const QString AsksOldName = CannotTell + QStringLiteral("this was changed: old-name.mp3.") + PutBack;
+
+        // 29f. Nothing changed: undone, and nothing asked. A yes is given if
+        //      it does ask, so what Put back does then is checked too.
+        {
+            struct Case
+            {
+                std::string name;
+                fs::path from;
+                fs::path to;
+                std::string song;
+                bool renameLost;
+            };
+            for (const Case &c : {Case{"twenty-three-f", oldName, newName, song, false},
+                                  Case{"twenty-three-f-folder", fs::path("Contents") / "Old Artist" / "song.mp3",
+                                       fs::path("Contents") / "New Artist" / "song.mp3", longSong, false},
+                                  Case{"twenty-three-f-lost", oldName, newName, song, true}}) {
+                auto [stick, session, from, to] = movedThenPulled(c.name, c.from, c.to, c.song, c.renameLost, {});
+                QString asked;
+                const QString error = undoAnsweringYes(session, &asked).value("error").toString();
+                check(asked.isEmpty(), "case 29f, " + c.name + ": not asked: " + asked.toStdString());
+                check(error.isEmpty() && read(from) == c.song && !fs::exists(to) && stick->asBefore() && !session->canUndo(),
+                      "case 29f, " + c.name + ": the song has its old name again, undone: " + error.toStdString());
+            }
+            std::cout << "case 29f (an undo pulled before it moved a song back: not asked, undone) done\n";
+        }
+        // 29g. The song was changed at its new name: asked about it alone,
+        //      also with its size the same. No leaves it; Put back moves it
+        //      to its old name as it is now.
+        {
+            std::string retagged = song;
+            retagged[10] = 'n';
+            std::string longRetagged = longSong;
+            longRetagged[longSong.size() / 2] = 'n';
+            struct Case
+            {
+                std::string name;
+                std::string song;
+                std::string changed;
+            };
+            for (const Case &c : {Case{"twenty-three-g", song, retagged},
+                                  Case{"twenty-three-g-longer", song, std::string(5000, 'n')},
+                                  Case{"twenty-three-g-middle", longSong, longRetagged}}) {
+                auto [stick, session, from, to] =
+                    movedThenPulled(c.name, oldName, newName, c.song, false, [&c](const fs::path &, const fs::path &at) {
+                        const auto time = fs::last_write_time(at);
+                        write(at, c.changed);
+                        fs::last_write_time(at, time + std::chrono::seconds(60));
+                    });
+                const QString question = undo(session).value("undoQuestion").toString();
+                check(question == AsksNewName, "case 29g, " + c.name + ": asked about the song: " + question.toStdString());
+                session->declineUndoQuestion();
+                check(read(to) == c.changed && !fs::exists(from) && stick->lines() == std::vector<int>{1, 1, 1}
+                          && session->canUndo(),
+                      "case 29g, " + c.name + ": no: nothing written, the offer stays");
+                const QString error = undoAnsweringYes(session).value("error").toString();
+                check(error.isEmpty() && read(from) == c.changed && !fs::exists(to) && stick->asBefore(),
+                      "case 29g, " + c.name + ": yes: moved back as it is now, undone: " + error.toStdString());
+            }
+            std::cout << "case 29g (the same, the song changed since: asked, yes keeps its new content) done\n";
+        }
+        // 29h. Another file has the old name, or half a copy of the song:
+        //      asked, and never written over, also after a yes.
+        for (const bool halfCopy : {false, true}) {
+            const std::string name = halfCopy ? "twenty-three-h-half" : "twenty-three-h";
+            const std::string other = halfCopy ? song.substr(0, song.size() / 2) : std::string("another song");
+            auto [stick, session, from, to] = movedThenPulled(
+                name, oldName, newName, song, false, [&other](const fs::path &at, const fs::path &) { write(at, other); });
+            QString asked;
+            const QString error = undoAnsweringYes(session, &asked).value("error").toString();
+            check(asked == AsksOldName, "case 29h, " + name + ": asked about the old name: " + asked.toStdString());
+            check(error.contains(QStringLiteral("there is a file in both places")) && read(from) == other && read(to) == song
+                      && stick->lines() == std::vector<int>{1, 1, 1} && session->canUndo(),
+                  "case 29h, " + name + ": yes: refused, both files as they were: " + error.toStdString());
+            fs::remove(from);
+            const QVariantMap again = undo(session);
+            check(again.value("error").toString().isEmpty() && read(from) == song && !fs::exists(to) && stick->asBefore(),
+                  "case 29h, " + name + ": the other file moved away, undone and not asked: "
+                      + again.value("error").toString().toStdString());
+            std::cout << "case 29h, " << name << " (the old name taken since: asked, never written over) done\n";
+        }
+        // 29i. The song is at neither name: asked about the new one, and
+        //      told where to put the song back.
+        {
+            auto [stick, session, from, to] = movedThenPulled("twenty-three-i", oldName, newName, song, false,
+                                                              [](const fs::path &, const fs::path &at) { fs::remove(at); });
+            QString asked;
+            const QString error = undoAnsweringYes(session, &asked).value("error").toString();
+            check(asked == AsksNewName, "case 29i: asked about the song: " + asked.toStdString());
+            check(error.contains(QStringLiteral("the file is in neither place"))
+                      && stick->lines() == std::vector<int>{1, 1, 1} && session->canUndo(),
+                  "case 29i: yes: refused, nothing written: " + error.toStdString());
+            std::cout << "case 29i (the song gone since: asked, then told where to put it back) done\n";
+        }
+        // 29j. Taken up after a restart: nothing tells what the save left,
+        //      and a size alone does not, so it asks. Put back undoes it.
+        {
+            auto [stick, session, from, to] =
+                movedThenPulled("twenty-three-j", oldName, newName, song, false, {});
+            registry.closeSession(QStringLiteral("lib-s5-twenty-three-j"));
+            LibraryEditSession *later = open(QStringLiteral("lib-s5-twenty-three-j-later"), *stick);
+            later->setStickPresent(false, QStringLiteral("hardware"));
+            later->setStickPresent(true, QStringLiteral("hardware"));
+            check(later->canUndo(), "case 29j: a later session takes the interrupted undo up");
+            QString asked;
+            const QString error = undoAnsweringYes(later, &asked).value("error").toString();
+            check(asked.startsWith(CannotTell + QStringLiteral("these were changed: the rekordbox library"))
+                      && asked.contains(QStringLiteral("old-name.mp3")),
+                  "case 29j: asked: " + asked.toStdString());
+            check(error.isEmpty() && read(from) == song && !fs::exists(to) && stick->asBefore(),
+                  "case 29j: yes: the song has its old name again, undone: " + error.toStdString());
+            std::cout << "case 29j (the same after a restart: asked, yes undoes) done\n";
         }
     }
 
