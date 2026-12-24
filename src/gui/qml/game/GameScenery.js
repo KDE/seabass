@@ -287,10 +287,15 @@ function kelpBack(ctx, cam, t, top, th) {
 }
 
 // A few thin stalks in front of the fish. Translucent, so play stays readable.
-function kelpFront(ctx, cam, t, top) {
+// None stand over the treasure cave (caveX is its world x, or far away), or
+// the hole would be hidden just where the player has to find it.
+function kelpFront(ctx, cam, t, top, caveX) {
     for (let i = 0; i < 4; i++) {
         const x = wrap(i * 231 + 90 - cam * 1.25, 920) - 60
         if (x < -10 || x > W + 4) {
+            continue
+        }
+        if (Math.abs(x - (caveX - cam)) < 50) {
             continue
         }
         const h = 70 + (hash(500 + i) % 70)

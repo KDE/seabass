@@ -824,6 +824,64 @@ TestCase {
         verify(Math.abs(s.fish.x + Logic.fishWidth / 2 - s.level.cave.x) < 30);
     }
 
+    function test_theWholeMouthOfTheCaveWorks_data() {
+        return [
+            { tag: "left edge", dx: -11, rise: 0, enters: true },
+            { tag: "right edge", dx: 11, rise: 0, enters: true },
+            { tag: "a little above the floor", dx: 0, rise: 12, enters: true },
+            { tag: "beside the mouth", dx: 14, rise: 0, enters: false },
+            { tag: "high above it", dx: 0, rise: 30, enters: false }
+        ];
+    }
+
+    function test_theWholeMouthOfTheCaveWorks(data) {
+        const s = Logic.newState(0, 0, 9, "normal");
+        clearField(s);
+        s.fish.x = s.level.cave.x + data.dx - Logic.fishWidth / 2;
+        s.fish.y = Logic.fishLowest - data.rise;
+        s.cam = s.level.cave.x - 160;
+        Logic.step(s, idle);
+        compare(!!(s.cave && s.cave.active), data.enters);
+    }
+
+    function test_theHintComesOnceWhenTheCaveScrollsIntoView() {
+        const s = Logic.newState(0, 0, 9, "normal");
+        clearField(s);
+        s.fish.x = 20;
+        s.cam = 0;
+        Logic.step(s, idle);
+        verify(!s.caveHinted);
+        const hinted = () => s.popups.filter(q => q.text.indexOf("glints") >= 0).length;
+        compare(hinted(), 0);
+        s.cam = s.level.cave.x - 200;
+        s.fish.x = s.cam + 40;
+        Logic.step(s, idle);
+        verify(s.caveHinted);
+        compare(hinted(), 1);
+        compare(s.popups[0].x, s.level.cave.x);
+        // Scrolling away and back says nothing more.
+        s.popups = [];
+        s.cam = 0;
+        s.fish.x = 20;
+        Logic.step(s, idle);
+        s.cam = s.level.cave.x - 200;
+        s.fish.x = s.cam + 40;
+        Logic.step(s, idle);
+        compare(hinted(), 0);
+    }
+
+    function test_aPopupLivesAsLongAsItWasGiven() {
+        const s = Logic.newState(0, 0, 9, "normal");
+        clearField(s);
+        Logic.addPopup(s, "long", 100, 100, 60);
+        Logic.addPopup(s, "short", 100, 100);
+        for (let i = 0; i < Logic.popupTicks + 2; ++i) {
+            Logic.step(s, idle);
+        }
+        compare(s.popups.length, 1);
+        compare(s.popups[0].text, "long");
+    }
+
     function test_theCaveIsEnteredOnlyOnce() {
         const s = caveState("normal");
         s.cave.active = false;

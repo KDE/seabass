@@ -780,6 +780,30 @@ FocusScope {
                 }
             }
 
+            // What gives a cave away from half a screen off: a gold glint that
+            // pulses, and every few seconds a small pearl bubble that rises out
+            // of the hole.
+            function paintCaveGlint(ctx, hx, y, t) {
+                const pulse = 0.5 + 0.5 * Math.sin(t / 7)
+                ctx.fillStyle = "rgba(255,216,74," + (0.12 + 0.18 * pulse) + ")"
+                ctx.fillRect(hx - 7, y - 3, 14, 7)
+                ctx.fillStyle = "rgba(255,216,74," + (0.4 + 0.6 * pulse) + ")"
+                ctx.fillRect(hx - 3 + ((t >> 4) % 3), y - 1, 4, 4)
+                ctx.fillStyle = "rgba(255,248,200," + (0.3 + 0.7 * pulse) + ")"
+                ctx.fillRect(hx - 5, y + 1, 2, 2)
+                ctx.fillRect(hx + 4, y - 2, 2, 2)
+                // The bubble: one in ninety ticks, rising about forty pixels.
+                const phase = t % 90
+                if (phase < 54) {
+                    const by = y - 4 - Math.round(phase * 0.75)
+                    const bx = hx + Math.round(Math.sin(phase / 6) * 2)
+                    ctx.fillStyle = "rgba(255,255,255,0.85)"
+                    ctx.fillRect(bx - 1, by - 1, 3, 3)
+                    ctx.fillStyle = "#c9f0ff"
+                    ctx.fillRect(bx, by, 1, 1)
+                }
+            }
+
             // The treasure room: one dark screen, the way out is the light on the left.
             // A wreck lying on the floor, tilted, half in the kelp, a broken hull
             // with a dark hole and a faint glint.
@@ -801,8 +825,7 @@ FocusScope {
                 ctx.fillStyle = "#2a1c10"
                 ctx.fillRect(hx - 8, top - 13, 3, 3)
                 ctx.fillRect(hx + 3, top - 13, 3, 2)
-                ctx.fillStyle = "rgba(255,216,74," + (0.25 + 0.25 * Math.sin(t / 9)) + ")"
-                ctx.fillRect(hx - 3 + ((t >> 4) % 3), top - 5, 2, 2)
+                paintCaveGlint(ctx, hx, top - 5, t)
                 // Kelp hiding the front of it.
                 for (const k of [-24, -14, 10, 20]) {
                     for (let s = 0; s < 6; s++) {
@@ -936,8 +959,8 @@ FocusScope {
                 ctx.font = "bold 8px monospace"
                 ctx.textAlign = "center"
                 for (const q of g.popups) {
-                    const py = Math.round(q.y - 8 - Logic.popupRise * q.age / Logic.popupTicks)
-                    ctx.globalAlpha = 1 - q.age / Logic.popupTicks
+                    const py = Math.round(q.y - 8 - Logic.popupRise * q.age / q.life)
+                    ctx.globalAlpha = 1 - q.age / q.life
                     ctx.fillStyle = "#04121e"
                     ctx.fillText(q.text, Math.round(q.x) + 1, py + 1)
                     ctx.fillStyle = "#ffd84a"
@@ -1096,9 +1119,8 @@ FocusScope {
                         } else {
                             // The cave mouth: a dark hole in the floor, a faint glint inside.
                             ctx.fillStyle = "#02080d"
-                            ctx.fillRect(hx - 9, Levels.floorTop - 2, 18, 8)
-                            ctx.fillStyle = "rgba(255,216,74," + (0.25 + 0.25 * Math.sin(t / 9)) + ")"
-                            ctx.fillRect(hx - 2 + ((t >> 4) % 3), Levels.floorTop + 1, 2, 2)
+                            ctx.fillRect(hx - 12, Levels.floorTop - 2, 24, 8)
+                            canvas.paintCaveGlint(ctx, hx, Levels.floorTop + 1, t)
                         }
                     }
                 }
@@ -1214,8 +1236,8 @@ FocusScope {
                 ctx.textAlign = "center"
                 for (const q of g.popups) {
                     const px = Math.round(q.x - cam)
-                    const py = Math.round(q.y - 8 - Logic.popupRise * q.age / Logic.popupTicks)
-                    ctx.globalAlpha = 1 - q.age / Logic.popupTicks
+                    const py = Math.round(q.y - 8 - Logic.popupRise * q.age / q.life)
+                    ctx.globalAlpha = 1 - q.age / q.life
                     ctx.fillStyle = "#04121e"
                     for (const d of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
                         ctx.fillText(q.text, px + d[0], py + d[1])
@@ -1226,7 +1248,7 @@ FocusScope {
                 ctx.globalAlpha = 1
                 ctx.textAlign = "left"
                 if (th.scenery === "kelp") {
-                    Scenery.kelpFront(ctx, cam, t, Levels.floorTop)
+                    Scenery.kelpFront(ctx, cam, t, Levels.floorTop, level.cave && !(g.cave && g.cave.done) ? level.cave.x : -1000)
                 }
                 // Bubbles from the fish.
                 if (t % 14 === 0 && g.status === "playing") {

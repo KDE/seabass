@@ -121,6 +121,7 @@ function newState(levelIndex, pearls, air, difficulty) {
         inks: [],             // ink pellets of squids and the kraken
         harpoons: difficulties[mode].startHarpoons,
         harpoonCooldown: 0,
+        caveHinted: false,    // the first glimpse of the cave has been announced (see caveHint)
         cave: null,           // the treasure cave, once the fish has found it (see enterCave)
         boss: null,           // the end of level boss, once the fish is near the end
         trawler: newTrawler(level),
@@ -128,7 +129,7 @@ function newState(levelIndex, pearls, air, difficulty) {
         mines: (level.mines || []).map(m => ({ x: m[0], y: m[1], loose: false })),
         charges: [],          // depth charges falling: {x, y, fuse}
         blasts: [],           // explosions for the view: {x, y, r, age}
-        popups: [],           // what a pickup did: {text, x, y, age in ticks}
+        popups: [],           // what a pickup did: {text, x, y, age in ticks, life in ticks}
         job: null,            // a long operation of the application the player waits for (see setJob)
         dying: 0,             // ticks left of the death sequence once air ran out (goes negative while it floats up)
         floating: 0,          // ticks the dead fish has lain at the surface
@@ -447,8 +448,8 @@ function stepJob(state, events) {
     }
 }
 
-function addPopup(state, text, x, y) {
-    state.popups.push({ text: text, x: x, y: y, age: 0 })
+function addPopup(state, text, x, y, life) {
+    state.popups.push({ text: text, x: x, y: y, age: 0, life: life || popupTicks })
     while (state.popups.length > maxPopups) {
         state.popups.shift()
     }
@@ -525,7 +526,13 @@ function dieFish(state, events) {
 // the fish enters by sinking into it. Inside is a room of one screen with a
 // chest and pearls, and a gap in the left wall. Staying longer than
 // caveTicks of the difficulty is the end of the fish, unless it is out in time.
-const caveEntry = 10
+// The mouth is about 24 px wide: anywhere over it works, as long as the fish
+// is low enough, so it has to be close to the floor but need not touch it.
+const caveEntry = 12
+const caveEntryHeight = 14
+// Seen from this far away (in screen px) the cave glints; the first time it
+// scrolls into view a popup says so.
+const caveHintTicks = 72
 const caveExitX = 6
 const caveChestX = 262
 
@@ -551,6 +558,19 @@ function enterCave(state) {
     state.fish.face = 1
     state.shots = []
     state.inks = []
+}
+
+// The first time the cave comes into view in a level, a short popup at the hole.
+function caveHint(state) {
+    const level = state.level
+    if (state.caveHinted || !level.cave || state.boss || (state.cave && state.cave.done)) {
+        return
+    }
+    const sx = level.cave.x - state.cam
+    if (sx > 24 && sx < Levels.width - 24) {
+        state.caveHinted = true
+        addPopup(state, "Something glints below…", level.cave.x, Levels.floorTop - 6, caveHintTicks)
+    }
 }
 
 function leaveCave(state) {
@@ -681,7 +701,7 @@ function stepDeath(state, events) {
     for (const q of state.popups) {
         q.age += 1
     }
-    state.popups = state.popups.filter(q => q.age < popupTicks)
+    state.popups = state.popups.filter(q => q.age < q.life)
 
     if (elapsed === shadesFallAt) {
         state.shades = { x: fish.x + 21, y: fish.y + 5, vx: 0.5, vy: -1.4 }
@@ -739,7 +759,7 @@ function step(state, input) {
     for (const q of state.popups) {
         q.age += 1
     }
-    state.popups = state.popups.filter(q => q.age < popupTicks)
+    state.popups = state.popups.filter(q => q.age < q.life)
 
     for (const k of ["shield", "fin", "magnet", "rapid"]) {
         if (state.timers[k] > 0) {
@@ -896,10 +916,11 @@ function step(state, input) {
 
     // The cave: sink into its mouth on the sea floor.
     if (level.cave && !state.boss && !(state.cave && state.cave.done) && state.status === "playing"
-            && Math.abs(fish.x + fishWidth / 2 - level.cave.x) < caveEntry && fish.y >= fishLowest - 6) {
+            && Math.abs(fish.x + fishWidth / 2 - level.cave.x) < caveEntry && fish.y >= fishLowest - caveEntryHeight) {
         enterCave(state)
         return events
     }
+    caveHint(state)
     if (!state.boss && fish.x >= level.length - arenaStart) {
         state.boss = makeBoss(state)
     }
