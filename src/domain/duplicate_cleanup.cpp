@@ -601,7 +601,9 @@ bool cueSourceUntold(const Track &survivor)
 
 // A copy that leaves with an export.pdb row and no OneLibrary row (#464):
 // the two are one Pioneer library, so the kept copy's OneLibrary row takes
-// from its export.pdb row what export.pdb's takes.
+// from its export.pdb row what export.pdb's takes. A copy listed only in
+// Engine gives OneLibrary nothing, by design: Engine is another library,
+// and settling it with OneLibrary is Sync's.
 bool givesOneLibrary(const Track &removed)
 {
     return !removed.isUnreferenced && rowIdIn(removed, "onelibrary").empty() && !rowIdIn(removed, "rekordbox").empty();
@@ -782,8 +784,6 @@ std::vector<std::string> catalogsWrittenBy(const DuplicateCleanupPlan &plan)
     }
     // The kept copy's OneLibrary row, when a copy leaving without one gives
     // it anything (#464): decided by that row, not by export.pdb's needs.
-    // The fields are filled only where the row has none at Save, so one
-    // that turns out to have them all is written nothing.
     if (const auto gifts = oneLibraryGiftsFor(plan)) {
         if (catalogNeedsMergedCues(plan, "onelibrary") || gifts->bpm > 0.0 || !gifts->key.empty()
             || !gifts->artworkPath.empty() || plan.playCountForSurvivor) {

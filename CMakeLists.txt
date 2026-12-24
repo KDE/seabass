@@ -6807,7 +6807,7 @@ endif()
     if(NOT WIN32)
         target_link_libraries(cleanup_onelibrary_kept_row_test PRIVATE ${CMAKE_DL_LIBS})
     endif()
-    foreach(_case cues fields tempo)
+    foreach(_case cues fields tempo unlisted)
         add_test(NAME cleanup_onelibrary_kept_row_${_case} COMMAND cleanup_onelibrary_kept_row_test ${_case})
         set_tests_properties(cleanup_onelibrary_kept_row_${_case} PROPERTIES LABELS "integration"
             ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")

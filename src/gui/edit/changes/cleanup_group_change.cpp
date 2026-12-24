@@ -1353,24 +1353,22 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
           }
         }
 
-        // OneLibrary's kept row: the removed copies' plays added onto the
-        // count it has at Save, and the tempo, key and cover of a copy
-        // leaving without a OneLibrary row only where the row has none then
-        // (#464), so a value a DJ set since the scan stays.
+        // OneLibrary's kept row: the plan's play count, as export.pdb's, and
+        // the tempo, key and cover of a copy leaving without a OneLibrary row
+        // only where the row has none at Save (#464).
         if (secondaryFormat == "onelibrary" && !targets.survivorSourceId.empty() && !plan.survivor.filePath.empty()) {
             const auto gifts = domain::oneLibraryGiftsFor(plan).value_or(domain::OneLibraryGifts{});
-            const int plays = plan.playCountForSurvivor
-                ? *plan.playCountForSurvivor - plan.survivor.playCount.value_or(0) : 0;
             std::error_code ec;
             const std::string cover = !gifts.artworkPath.empty()
                     && fs::is_regular_file(pathFromUtf8(gifts.artworkPath), ec) ? gifts.artworkPath : std::string();
             try {
-                if ((gifts.bpm > 0.0 || !gifts.key.empty() || !cover.empty() || plays > 0)
+                if ((gifts.bpm > 0.0 || !gifts.key.empty() || !cover.empty() || plan.playCountForSurvivor)
                     && sharedOneLibraryWriter(ctx, sw.effectiveRoot, sw.realStickRootForOneLib)
-                               .fillGapsForPath(plan.survivor.filePath, gifts.bpm, gifts.key, cover, plays) > 0) {
+                               .fillGapsForPath(plan.survivor.filePath, gifts.bpm, gifts.key, cover,
+                                                plan.playCountForSurvivor) > 0) {
                     sw.session.noteItemApplied();
                     log.record("cleanup: filled the OneLibrary survivor row id=" + targets.survivorSourceId
-                               + " where it had nothing, and added " + std::to_string(plays) + " play(s)");
+                               + " where it had nothing, and set its play count");
                 }
             } catch (const std::exception &e) {
                 log.record("cleanup: OneLibrary fields not written for \"" + plan.survivor.title + "\": " + e.what());

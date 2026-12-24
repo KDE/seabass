@@ -9,17 +9,23 @@
 // Save. Need is OneLibrary's own: a kept copy whose export.pdb row has a
 // tempo still gets one in OneLibrary when its row there has none.
 //
-// On the cue-offsets fixture stick, a copy of it, folded by Clean Up's scan;
-// the removed copy's OneLibrary row is taken out of the plan, which is what
-// the scan hands the change for a copy OneLibrary does not list.
+// On the cue-offsets fixture stick, a copy of it, folded by Clean Up's scan.
+// In cues, fields and tempo the removed copy's OneLibrary row is taken out
+// of the plan; unlisted takes it out of the library itself.
 //
 // Cases (argv[1]):
 //   cues    the removed copy's export.pdb row holds a cue the kept one lacks:
 //           it reaches OneLibrary's cue table of the kept row too, after the
 //           export.pdb write has put it in the shared analysis file
 //   fields  the kept OneLibrary row has no tempo, key or cover: it takes the
-//           removed copy's; a tempo set there after the scan stays; the plays
-//           are added onto the count it has at Save
+//           removed copy's; a tempo set there after the scan stays; its play
+//           count is the plan's, as export.pdb's is
+//   tempo   the kept row has no tempo in OneLibrary but one in export.pdb:
+//           OneLibrary's own row decides, and it takes the removed copy's
+//   unlisted the removed copy's OneLibrary row is deleted from the scratch
+//           library before the scan, and the real scan and planner make the
+//           plan: its cue reaches the kept OneLibrary row's cue table, and
+//           its tempo the row's empty tempo
 
 #include <QCoreApplication>
 #include <QString>
@@ -293,8 +299,7 @@ void fieldsCase()
     auto plan = planWithoutTwinInOneLibrary(*survivor, *doomed);
     plan.playCountForSurvivor = survivor->playCount.value_or(0) + 3;
 
-    // After the scan: a DJ sets the tempo in OneLibrary, and the track is
-    // played twice more there.
+    // After the scan: a DJ sets the tempo in OneLibrary, and plays the track.
     exec(stick, "UPDATE content SET bpmx100 = 12800, djPlayCount = 4 WHERE content_id = " + id);
 
     const SaveLoopResult result =
@@ -320,8 +325,9 @@ void fieldsCase()
     if (image != "/PIONEER/Artwork/00001/a464.jpg") {
         fail(caseName, "the kept OneLibrary row did not take the removed copy's cover: " + image);
     }
-    if (plays != "7") {
-        fail(caseName, "the plays were not added onto the count at Save (4 + 3): " + plays);
+    if (plays != std::to_string(*plan.playCountForSurvivor)) {
+        fail(caseName, "the play count is not the plan's " + std::to_string(*plan.playCountForSurvivor)
+                           + ", as export.pdb's: " + plays);
     }
 }
 
@@ -365,6 +371,112 @@ void tempoCase()
     }
 }
 
+// The copies the real scan folds, planned by Clean Up's own planner, the
+// two lined up (the fixture's tracks are one beat file in two cuts).
+domain::DuplicateCleanupPlan realPlan(const Stick &stick)
+{
+    const auto rows = cleanupScan(stick);
+    domain::DuplicateGroup group;
+    for (const char *file : {File, TwinFile}) {
+        if (const auto copy = scannedCopy(rows, file)) {
+            group.tracks.push_back(*copy);
+        }
+    }
+    group.cueShiftsMeasured = true;
+    group.cueShifts.assign(group.tracks.size(), domain::DuplicateGroup::CueShift{0, 0.0});
+    return domain::DuplicateCleanupPlanner::plan(group);
+}
+
+void unlistedCase()
+{
+    const std::string caseName = "unlisted";
+    const Stick stick = freshStick(caseName);
+    giveFullColumns(stick);
+    // Which copy the planner removes, and a cue on a free pad on it.
+    const auto first = realPlan(stick);
+    if (first.toRemove.size() != 1 || domain::rowIdIn(first.toRemove[0], "onelibrary").empty()
+        || domain::rowIdIn(first.survivor, "onelibrary").empty()) {
+        fail(caseName, "the scan did not fold the fixture's tracks across rekordbox and OneLibrary");
+        return;
+    }
+    const Track removed = first.toRemove[0];
+    const std::string keptId = domain::rowIdIn(first.survivor, "onelibrary");
+    const std::string removedId = domain::rowIdIn(removed, "onelibrary");
+    const auto keptRow = rekordboxRowOf(stick, pathToUtf8(pathFromUtf8(first.survivor.filePath).filename()).c_str());
+    const auto removedRow = rekordboxRowOf(stick, pathToUtf8(pathFromUtf8(removed.filePath).filename()).c_str());
+    if (!keptRow || !removedRow || keptRow->analysisFile == removedRow->analysisFile) {
+        fail(caseName, "the copies' export.pdb rows are missing or share an analysis file");
+        return;
+    }
+    int pad = 0;
+    for (int p = 8; p >= 1 && pad == 0; --p) {
+        if (std::none_of(keptRow->cues.begin(), keptRow->cues.end(),
+                         [p](const CuePoint &c) { return c.kind == CuePoint::Kind::Hot && c.hotCueNumber == p; })) {
+            pad = p;
+        }
+    }
+    CuePoint extra;
+    extra.kind = CuePoint::Kind::Hot;
+    extra.hotCueNumber = pad;
+    extra.positionMs = 9000.0;
+    std::vector<CuePoint> cues = removedRow->cues;
+    cues.push_back(extra);
+    infrastructure::rekordbox::RekordboxCueWriter(stick.pioneer()).writeCuesToAnalysisFile(removedRow->analysisFile,
+                                                                                         cues);
+    // The removed copy out of OneLibrary: its content row, every row naming
+    // it, and the library's count of its tracks.
+    {
+        const ol::SqlCipherLibrary lib;
+        ol::SqlCipherDb db(lib, stick.libraryDb(), /*readOnly=*/false);
+        db.exec(ol::oneLibraryKeyPragma(stick.libraryDb()));
+        std::vector<std::string> naming;
+        ol::SqlCipherStatement tables(db, "SELECT m.name FROM sqlite_master m, pragma_table_info(m.name) c WHERE "
+                                          "m.type = 'table' AND m.name != 'content' AND c.name = 'content_id'");
+        while (tables.step()) {
+            naming.push_back(tables.columnText(0));
+        }
+        for (const std::string &table : naming) {
+            db.exec("DELETE FROM " + table + " WHERE content_id = " + removedId);
+        }
+        db.exec("DELETE FROM content WHERE content_id = " + removedId);
+        db.exec("UPDATE property SET numberOfContents = numberOfContents - 1");
+    }
+    exec(stick, "UPDATE content SET bpmx100 = NULL WHERE content_id = " + keptId);
+
+    const auto plan = realPlan(stick);
+    if (plan.toRemove.size() != 1 || plan.toRemove[0].filePath != removed.filePath
+        || !domain::rowIdIn(plan.toRemove[0], "onelibrary").empty()
+        || domain::rowIdIn(plan.survivor, "onelibrary") != keptId) {
+        fail(caseName, "the scan after the deletion did not give a removed copy without a OneLibrary row");
+        return;
+    }
+    const SaveLoopResult result =
+        save(stick, {std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"), stick.pioneerQ(), plan, 1)});
+    if (!result.error.isEmpty() || result.appliedIds.size() != 1) {
+        fail(caseName, "the group was not cleaned: " + result.error.toStdString());
+        return;
+    }
+    ol::OneLibraryCueWriter writer(stick.pioneer());
+    const auto table = writer.cueTableOf(std::stoll(keptId));
+    const bool inTable = std::any_of(table.begin(), table.end(), [&](const domain::CueTableEntry &e) {
+        return e.understood() && e.cue.kind == CuePoint::Kind::Hot && e.cue.hotCueNumber == pad
+            && std::abs(e.cue.positionMs - 9000.0) < 2.0;
+    });
+    const std::string bpm = text(stick, "SELECT bpmx100 FROM content WHERE content_id = " + keptId);
+    const std::string wanted = std::to_string(static_cast<long long>(removedRow->bpm * 100.0 + 0.5));
+    std::cout << "case unlisted: pad " << pad << (inTable ? " in" : " NOT in") << " the kept OneLibrary row's cue "
+              << "table, bpmx100 " << bpm << " (removed copy's " << wanted << ")\n";
+    if (!inTable) {
+        fail(caseName, "the cue of the copy OneLibrary does not list did not reach the kept row's cue table");
+    }
+    if (removedRow->bpm > 0.0 && bpm != wanted) {
+        fail(caseName, "the kept OneLibrary row with no tempo did not take the unlisted copy's: " + bpm);
+    }
+    if (removedRow->bpm <= 0.0) {
+        fail(caseName, "the removed copy has no export.pdb tempo to give, so the tempo was not tested");
+    }
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -385,8 +497,10 @@ int main(int argc, char **argv)
         fieldsCase();
     } else if (which == "tempo") {
         tempoCase();
+    } else if (which == "unlisted") {
+        unlistedCase();
     } else {
-        std::cerr << "usage: cleanup_onelibrary_kept_row_test cues|fields|tempo\n";
+        std::cerr << "usage: cleanup_onelibrary_kept_row_test cues|fields|tempo|unlisted\n";
         return 2;
     }
     return failures ? 1 : 0;

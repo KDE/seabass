@@ -4456,7 +4456,7 @@ int OneLibraryCueWriter::setTempoAndKeyForPath(const std::string &filePath, doub
 }
 
 int OneLibraryCueWriter::fillGapsForPath(const std::string &filePath, double bpm, const std::string &key,
-                                         const std::string &imagePath, int addPlays)
+                                         const std::string &imagePath, std::optional<int> playCount)
 {
     if (!(bpm >= 0.0) || bpm >= 1000.0 || !domain::isStorableText(key)) {
         throw std::invalid_argument("onelibrary: not a tempo or key a content row holds");
@@ -4511,12 +4511,15 @@ int OneLibraryCueWriter::fillGapsForPath(const std::string &filePath, double bpm
                 set.run();
                 filled.push_back({contentId, column});
             }
-            if (addPlays > 0 && columns.count("djPlayCount") > 0) {
-                SqlCipherStatement add(db, "UPDATE content SET djPlayCount = coalesce(djPlayCount, 0) + ? "
-                                           "WHERE content_id = ?");
-                add.bindInt64(1, addPlays);
-                add.bindInt64(2, contentId);
-                add.run();
+            // Set, not filled: export.pdb's setTrackPlayCount() writes the
+            // plan's total over what the row holds, and the two match.
+            if (playCount && columns.count("djPlayCount") > 0) {
+                value["djPlayCount"] = std::max(0, *playCount);
+                SqlCipherStatement set(db, "UPDATE content SET djPlayCount = ? WHERE content_id = ?");
+                set.bindInt64(1, value["djPlayCount"]);
+                set.bindInt64(2, contentId);
+                set.run();
+                filled.push_back({contentId, "djPlayCount"});
             }
         }
         db.exec("COMMIT;");
@@ -4539,8 +4542,7 @@ int OneLibraryCueWriter::fillGapsForPath(const std::string &filePath, double bpm
         }
     });
     refreshStalenessBaseline();
-    return static_cast<int>(filled.size())
-        + (addPlays > 0 && columns.count("djPlayCount") > 0 ? static_cast<int>(contentIds.size()) : 0);
+    return static_cast<int>(filled.size());
 }
 
 std::vector<OneLibraryCueWriter::ContentTempoAndKey> OneLibraryCueWriter::tempoAndKeyIdsForPath(
