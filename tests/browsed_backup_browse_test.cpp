@@ -1206,6 +1206,37 @@ int main(int argc, char **argv)
         assert(std::abs(at - (5000.0 + shift)) < 0.001);
     });
 
+    // Loaded after another MP3, the extract tells of itself before this
+    // track's own shift is worked out: a place for a cue is not known then,
+    // neither by the last track's shift nor by none (#102).
+    runCase("case 23b (no place for a cue until the track's own shift is in)", [&] {
+        namespace audio = seabass::infrastructure::audio;
+        const double shift =
+            audio::playbackShiftFor(seabass::pathToUtf8(leadFixture), audio::GridTimeline::Rekordbox).cuesMs;
+        assert(shift != 0.0);
+        const auto load = [](PlaybackController &player, const fs::path &file) {
+            player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("lead"),
+                        QString::fromStdString(seabass::pathToUtf8(file)), QStringLiteral("lead"), QString(), QString(),
+                        QVariantList{}, QString(), false);
+        };
+        const fs::path onDisk = scratch / "lead.mp3";
+        fs::copy_file(leadFixture, onDisk, fs::copy_options::overwrite_existing);
+        std::vector<QVariant> told;
+        PlaybackController player;
+        load(player, onDisk);
+        assert(player.cuePositionAt(5000.0) == QVariant(std::round(5000.0 - shift)) && "the track on disk");
+        QObject::connect(&player, &PlaybackController::extractingAudioChanged, &player,
+                         [&] { told.push_back(player.cuePositionAt(5000.0)); });
+        seabass::infrastructure::local::holdExtractsMidStreamForTesting(true);
+        load(player, cache / "Contents/big-tag.mp3");
+        const std::vector<QVariant> whileLoading = told;
+        const QVariant loaded = player.cuePositionAt(5000.0);
+        seabass::infrastructure::local::holdExtractsMidStreamForTesting(false);
+        assert(whileLoading.size() == 1 && "told of the extract once, during load()");
+        assert(!whileLoading.front().isValid() && "not known during load()");
+        assert(loaded == QVariant(std::round(5000.0 - shift)) && "known once load() returns");
+    });
+
     // A removal that fails is retried, not left until the next start
     // (#226): on Windows the popup's decoder may still hold the extract
     // open when the track changes, so the remove fails. Forced here

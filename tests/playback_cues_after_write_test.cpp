@@ -26,6 +26,13 @@
 //              that is really gone goes
 //   analysed   Analyse Again and its undo, Restore Original Analysis and its
 //              undo, the track open in each library
+//   rekordbox-mp3-place  a cue set at a place of the player (cuePositionAt(),
+//              CuePadChange, #102) while DeviceLibrary's MP3 is loaded: at
+//              that sound in all three libraries
+//   engine-mp3-place  the same with Engine's MP3 loaded
+//   setting-off-place  the same with the correction of MP3s switched off:
+//              the player's own number in all three
+//   place-known  which files have such a place, and when it is not known
 //
 // usage: playback_cues_after_write_test FIXTURE_DIR CASE
 
@@ -52,10 +59,15 @@
 #include <QVariantMap>
 #include <sqlite3.h>
 
+#include <djinterop/djinterop.hpp>
+
 #include "application/path_key.hpp"
+#include "domain/matching_policy.hpp"
 #include "gui/async_request.hpp"
 #include "gui/cue_alignment_controller.hpp"
 #include "gui/cue_variants.hpp"
+#include "gui/edit/changes/cue_pad_change.hpp"
+#include "gui/edit/changes/track_field_edit_change.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/library_catalog_cache.hpp"
@@ -80,8 +92,10 @@ namespace testing = seabass::testing;
 using seabass::pathFromUtf8;
 using seabass::pathToUtf8;
 using seabass::domain::CuePoint;
+using seabass::domain::MatchingPolicy;
 using seabass::domain::Track;
 using seabass::gui::CueAlignmentController;
+using seabass::gui::CuePadChange;
 using seabass::gui::EditSessionRegistry;
 using seabass::gui::LibraryCatalogCache;
 using seabass::gui::LibraryEditSession;
@@ -1236,6 +1250,180 @@ void testAnalysed()
     follow("the restore undone", false);
 }
 
+// Where the player is when the cue is set, and the pad, which is free in
+// every library. The place written ends on a fraction above a half for each
+// of the files, so that cutting it off is not rounding it.
+constexpr double PressedMs = 5000.6;
+constexpr int Pad = 6;
+
+// Where that sound is, worked out by hand from the file's lead-in and not by
+// the code under test.
+struct Placed
+{
+    std::string file;
+    double ms;             // on rekordbox's timeline, whole
+    double engineSamples;  // as m.db stores it, on Engine's
+};
+
+// 2257 samples between the two timelines: a silent first frame of 1152, an
+// encoder delay of 576 and the decoder's 529. rekordbox skips that frame of a
+// file FFmpeg wrote, so 1105 there. Without a tag none.
+const Placed Lame44100{Lame, 5052.0, 5052.0 * 44.1 - 2257};
+const Placed Lame48000{"beats-D-lame-48000.mp3", 5048.0, 5048.0 * 48.0 - 2257};
+const Placed Lavc44100{Lavc, 5026.0, 5026.0 * 44.1 - 1105};
+const Placed NoTag44100{"beats-A-notag-44100.mp3", 5001.0, 5001.0 * 44.1};
+
+std::string analysisPathOf(const Stick &stick, const Row &row)
+{
+    for (const Track &track : browse(stick, row.format)) {
+        if (track.sourceId == row.id.toStdString()) {
+            return track.analysisFile;
+        }
+    }
+    return {};
+}
+
+void checkAt(double is, double expected, double within, const std::string &what)
+{
+    check(std::abs(is - expected) <= within,
+          what + ": at " + std::to_string(is) + ", expected " + std::to_string(expected));
+}
+
+// Each file loaded in the player as `loaded` lists it and a cue set there,
+// all in one save, then looked for in every library: as it is stored, and as
+// the player has it with that library's row loaded.
+void checkPlaces(const QString &loaded, const std::vector<Placed> &files, const std::string &name)
+{
+    const Stick stick = copyStick(name);
+    LibraryEditSession *session = sessionOf(stick);
+    for (const Placed &placed : files) {
+        const Row row = rowOf(stick, loaded, placed.file);
+        PlaybackController player;
+        load(player, stick, row, listedCues(stick, row));
+        const QVariant at = player.cuePositionAt(PressedMs);
+        check(at.isValid(), placed.file + ": the place pressed is known");
+        checkAt(at.toDouble(), placed.ms, 0.0, placed.file + ": the place pressed, as the write side holds it");
+        seabass::gui::PadEdit edit;
+        edit.pad = Pad;
+        edit.positionMs = at.toDouble();
+        const std::string file = row.file.toStdString();
+        check(session->stage(std::make_unique<CuePadChange>(
+                  stick.pioneer(), stick.engine(), file, placed.file, edit,
+                  seabass::gui::findTrackRows(stick.pioneer(), stick.engine(), file), seabass::gui::PadHeld{})),
+              placed.file + ": staged");
+    }
+    const QVariantMap summary = run(session, [&] { session->save(); });
+    check(summary.value("error").toString().isEmpty() && summary.value("written").toInt() == static_cast<int>(files.size()),
+          "every cue saved, written " + std::to_string(summary.value("written").toInt()) + ": "
+              + summary.value("error").toString().toStdString());
+
+    for (const Placed &placed : files) {
+        for (const QString &format : {Rekordbox, OneLibrary, Engine}) {
+            const Row row = rowOf(stick, format, placed.file);
+            const std::string where = placed.file + " in " + format.toStdString();
+            if (format == Engine) {
+                const auto track =
+                    djinterop::engine::load_database(stick.engine().toStdString()).track_by_id(row.id.toLongLong());
+                const auto pads = track->hot_cues();
+                check(pads.size() >= Pad && pads[Pad - 1], where + ": the pad has a cue");
+                checkAt(pads[Pad - 1]->sample_offset, placed.engineSamples, 0.01, where + ": the sample stored");
+            } else {
+                // Whole milliseconds, in the list of newer and of older players.
+                const auto lists = seabass::infrastructure::rekordbox::hotCuePadOf(stick.pioneer().toStdString(),
+                                                                                   analysisPathOf(stick, row), Pad);
+                check(lists && lists->newer && lists->older, where + ": the pad has a cue");
+                checkAt(lists->newer->positionMs, placed.ms, 0.0, where + ": the millisecond stored");
+                checkAt(lists->older->positionMs, placed.ms, 0.0, where + ": and for older players");
+            }
+            // The sound pressed: half a millisecond is the rounding.
+            bool shown = false;
+            for (const QVariant &value : freshCues(stick, row)) {
+                const QVariantMap cue = value.toMap();
+                if (cue.value("kind").toString() == QLatin1String("hot") && cue.value("hotCueNumber").toInt() == Pad) {
+                    shown = true;
+                    checkAt(cue.value("positionMs").toDouble(), PressedMs, 0.501, where + ": where it was pressed");
+                }
+            }
+            check(shown, where + ": the player has it");
+        }
+    }
+}
+
+void testRekordboxMp3Place()
+{
+    checkPlaces(Rekordbox, {Lame44100, Lame48000, Lavc44100, NoTag44100}, "rekordbox_mp3_place");
+}
+
+void testEngineMp3Place()
+{
+    checkPlaces(Engine, {Lame44100, Lame48000, Lavc44100, NoTag44100}, "engine_mp3_place");
+}
+
+void testSettingOffPlace()
+{
+    MatchingPolicy::setCorrectMp3CueTiming(false);
+    checkPlaces(Rekordbox, {{Lame, 5001.0, 5001.0 * 44.1}}, "setting_off_place");
+}
+
+void testPlaceKnown()
+{
+    const Stick stick = copyStick("place_known");
+    PlaybackController player;
+    const auto place = [&player](double ms) { return player.cuePositionAt(ms); };
+    const auto checkIs = [&](double ms, const std::string &what) {
+        const QVariant at = place(PressedMs);
+        check(at.isValid() && at.toDouble() == ms,
+              what + ": " + (at.isValid() ? std::to_string(at.toDouble()) : "not known") + ", expected " + std::to_string(ms));
+    };
+    const auto checkUnknown = [&](const std::string &what) {
+        const QVariant at = place(PressedMs);
+        check(!at.isValid(), what + ": not known" + (at.isValid() ? ", but given as " + std::to_string(at.toDouble()) : ""));
+    };
+    checkUnknown("nothing loaded");
+
+    const Row lame = rowOf(stick, Engine, Lame);
+    load(player, stick, lame, {});
+    checkIs(5052.0, "an MP3 with a lead-in");
+    check(place(-100.0) == QVariant(0.0), "never before the start");
+    // Preferences changed while it is loaded: a save goes by the new choice.
+    MatchingPolicy::setCorrectMp3CueTiming(false);
+    checkIs(5001.0, "the correction switched off after it was loaded");
+    load(player, stick, lame, {});
+    checkIs(5001.0, "loaded with the correction off");
+    MatchingPolicy::setCorrectMp3CueTiming(true);
+    checkIs(5052.0, "the correction switched on after it was loaded");
+
+    player.loadFile(Engine, stick.engine(), lame.file, QStringLiteral("recording"), QString());
+    checkUnknown("a file no library lists");
+
+    // The fixture's catalogs list a WAV whose file it leaves out; only its
+    // name is asked for.
+    const fs::path folder = pathFromUtf8(lame.file.toStdString()).parent_path();
+    std::ofstream(folder / "beats-ref-44100.wav", std::ios::binary) << "RIFF";
+    load(player, stick, rowOf(stick, Rekordbox, "beats-ref-44100.wav"), {});
+    checkIs(5001.0, "a file that is no MP3");
+
+    // After one whose shift is known, which must not stand in for its own.
+    const Row unreadable = rowOf(stick, Rekordbox, Lavc);
+    load(player, stick, lame, {});
+    std::ofstream(folder / Lavc, std::ios::binary | std::ios::trunc) << std::string(20000, 'x');
+    load(player, stick, unreadable, {});
+    checkUnknown("an MP3 whose start cannot be read");
+    MatchingPolicy::setCorrectMp3CueTiming(false);
+    checkIs(5001.0, "that MP3 with the correction off");
+    MatchingPolicy::setCorrectMp3CueTiming(true);
+
+    load(player, stick, lame, {});
+    Row gone = lame;
+    gone.file += QStringLiteral(".gone.mp3");
+    load(player, stick, gone, {});
+    checkUnknown("a file that is not there");
+
+    load(player, stick, lame, {});
+    player.stop();
+    checkUnknown("stopped");
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -1246,7 +1434,9 @@ int main(int argc, char **argv)
         {"writes", testWrites}, {"kept", testKept}, {"gone", testGone},
         {"save", testSave}, {"failed", testFailed}, {"another", testAnother},
         {"grid", testGrid}, {"grid-writes", testGridWrites}, {"grid-kept", testGridKept},
-        {"analysed", testAnalysed}};
+        {"analysed", testAnalysed},
+        {"rekordbox-mp3-place", testRekordboxMp3Place}, {"engine-mp3-place", testEngineMp3Place},
+        {"setting-off-place", testSettingOffPlace}, {"place-known", testPlaceKnown}};
     if (argc < 3) {
         std::cerr << "usage: playback_cues_after_write_test FIXTURE_DIR CASE\n";
         return 2;

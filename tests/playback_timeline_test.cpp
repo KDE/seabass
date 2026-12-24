@@ -103,16 +103,21 @@ int main(int argc, char **argv)
         assert(leadIn);
         const PlaybackShift rb = playbackShiftFor(leadIn, true, GridTimeline::Rekordbox);
         assert(rb.cuesMs == 0.0 && rb.beatsMs == 0.0);
+        assert(rb.known && "a file without a tag frame has a known shift, 0");
     }
 
     // The correction switched off leaves everything where the libraries
-    // hold it, and a file whose lead-in could not be read is not guessed at.
+    // hold it, and a file whose lead-in could not be read is not guessed at
+    // and says so.
     {
         const auto leadIn = readMp3LeadIn(dir + "lame-cbr-44100.mp3");
         const PlaybackShift off = playbackShiftFor(leadIn, false, GridTimeline::Rekordbox);
         assert(off.cuesMs == 0.0 && off.beatsMs == 0.0);
         const PlaybackShift unread = playbackShiftFor(std::nullopt, true, GridTimeline::Rekordbox);
         assert(unread.cuesMs == 0.0 && unread.beatsMs == 0.0);
+        assert(!unread.known && "an unread lead-in is not a known 0");
+        assert(off.known && playbackShiftFor(std::nullopt, false, GridTimeline::Rekordbox).known
+               && "switched off, the shift is a known 0");
     }
 
     // By path: the policy and the extension gate what is read.
@@ -122,8 +127,10 @@ int main(int argc, char **argv)
         assert(closeTo(byPath.beatsMs, Lame44100Ms));
         const PlaybackShift wav = playbackShiftFor(dir + "silence.wav", GridTimeline::Rekordbox);
         assert(wav.cuesMs == 0.0 && wav.beatsMs == 0.0);
+        assert(byPath.known && wav.known && "an MP3 that was read, and a file that is none");
         const PlaybackShift missing = playbackShiftFor(dir + "not-there.mp3", GridTimeline::Rekordbox);
         assert(missing.cuesMs == 0.0 && missing.beatsMs == 0.0);
+        assert(!missing.known && "an MP3 that is not there");
         MatchingPolicy::setCorrectMp3CueTiming(false);
         const PlaybackShift off = playbackShiftFor(dir + "lame-cbr-44100.mp3", GridTimeline::Rekordbox);
         assert(off.cuesMs == 0.0 && off.beatsMs == 0.0);
