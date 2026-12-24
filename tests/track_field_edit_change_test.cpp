@@ -21,6 +21,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <iostream>
 #include <map>
@@ -33,8 +34,11 @@
 #include "application/path_key.hpp"
 #include "application/use_cases/scan_library.hpp"
 #include "domain/track.hpp"
+#include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/track_field_edit_change.hpp"
+#include "gui/edit/format_write_session.hpp"
 #include "gui/edit/pending_change.hpp"
+#include "gui/edit/save_context.hpp"
 #include "gui/edit/save_loop.hpp"
 #include "gui/qt_path.hpp"
 #include "infrastructure/engine/engine_import_state.hpp"
@@ -52,6 +56,7 @@
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/system/process_liveness.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
+#include "infrastructure/engine/engine_track_rows.hpp"
 #include "infrastructure/backup/filesystem_backup_store.hpp"
 #include <chrono>
 #include "gui/edit/changes/playlist_edit_changes.hpp"
@@ -361,6 +366,29 @@ public:
     QString unit() const override { return QStringLiteral("tracks"); }
     QStringList formatsTouched() const override { return {}; }
     ChangeOutcome apply(SaveContext &) override { return ChangeOutcome::failure(QStringLiteral("failed for the test")); }
+};
+
+// A change that writes `format` before the edits of the same save.
+class EarlierChange : public PendingChange
+{
+public:
+    EarlierChange(QString format, std::function<void(SaveContext &)> write)
+        : m_format(std::move(format)), m_write(std::move(write))
+    {
+    }
+    QString id() const override { return QStringLiteral("test:earlier"); }
+    QString description() const override { return QStringLiteral("Writes first"); }
+    QString unit() const override { return QStringLiteral("tracks"); }
+    QStringList formatsTouched() const override { return {m_format}; }
+    ChangeOutcome apply(SaveContext &ctx) override
+    {
+        m_write(ctx);
+        return ChangeOutcome::success();
+    }
+
+private:
+    QString m_format;
+    std::function<void(SaveContext &)> m_write;
 };
 
 // The save went through with only change `id` left alone, a note holding
@@ -1505,6 +1533,59 @@ int main(int argc, char **argv)
             expectRatingEverywhere(s, file, 5);
         }
         std::cout << "case 23 (a OneLibrary rating that cannot be read is not no rating) OK\n";
+    }
+
+    // 24. As 22, by a change earlier in the same save: the look before the
+    //     save still found each library as it was when the edit was staged. A
+    //     library that gained the file, and one that lost it, though
+    //     OneLibrary is written before it. The rest of the save goes on.
+    if (runs(24)) {
+        {
+            FixtureStick s(fixture, "seabass_track_edit_listed_in_this_save");
+            const std::string file = s.threeCatalogTrack().filePath;
+            setRatings(s, file, 1, 2, 3);
+            oneLibraryExec(s, "UPDATE content SET path = '/Contents/not-yet.mp3' WHERE content_id = "
+                                  + s.copiesOf(file).at("onelibrary").sourceId);
+            const auto staged = ratingChange(s, file, 5);
+            const auto earlier = std::make_shared<EarlierChange>(QStringLiteral("onelibrary"), [&](SaveContext &ctx) {
+                ctx.backupOnce(s.oneLibraryDb(), "test");
+                const int moved = sharedOneLibraryWriter(ctx, pathToUtf8(s.pioneer))
+                                      .setTrackPath(pathToUtf8(s.stick / "Contents" / "not-yet.mp3"), file);
+                assert(moved == 1 && "OneLibrary lists the file now");
+                (void)moved;
+            });
+            const auto result = saveChanges({earlier, staged}, s.pioneerQ(), s.engineQ());
+            expectLeftAlone(result, staged->id(), true, QStringLiteral("OneLibrary lists it differently"));
+            expectRatings(s, file, 1, 2, 3);
+        }
+        {
+            FixtureStick s(fixture, "seabass_track_edit_gone_in_this_save");
+            const std::string file = s.threeCatalogTrack(0).filePath;
+            const std::string other = s.threeCatalogTrack(1).filePath;
+            setRatings(s, file, 1, 2, 3);
+            setRatings(s, other, 1, 2, 3);
+            const std::int64_t id = std::stoll(s.copiesOf(file).at("engine").sourceId);
+            const auto staged = ratingChange(s, file, 5);
+            const auto lands = ratingChange(s, other, 5);
+            const auto earlier = std::make_shared<EarlierChange>(QStringLiteral("engine"), [&](SaveContext &ctx) {
+                FormatWriteSession &session = sharedFormatWriteSession(ctx, "engine", pathToUtf8(s.engine), 1, "test");
+                std::string error;
+                const int removed = infrastructure::engine::removeEngineTrackRows(
+                    pathToUtf8(pathFromUtf8(session.writeRoot()) / "Database2" / "m.db"), {id}, &error);
+                assert(removed == 1 && "Engine's row is gone");
+                (void)removed;
+                session.noteItemApplied();
+            });
+            const auto result = saveChanges({earlier, staged, lands}, s.pioneerQ(), s.engineQ());
+            expectLeftAlone(result, staged->id(), false, QStringLiteral("Engine DJ no longer lists it"));
+            const Copies now = s.copiesOf(file);
+            assert(!now.count("engine"));
+            assert(now.at("rekordbox").rating == std::optional<int>(1) && now.at("onelibrary").rating == std::optional<int>(2)
+                   && "nothing of the edit is written, OneLibrary first as it goes");
+            assert(staged->rekordboxWrites().empty());
+            expectRatingEverywhere(s, other, 5);
+        }
+        std::cout << "case 24 (a library that gains or loses the file earlier in the save leaves the edit alone) OK\n";
     }
 
     return 0;

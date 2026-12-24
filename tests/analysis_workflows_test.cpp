@@ -17,6 +17,8 @@
 //                Engine's cues would stay off its beats, and says so (#414).
 //   grids-again  the same at the next sync, for a cue the first one copied
 //                to rekordbox; the player's own main cue holds nothing back.
+//   edits        A track's rating and comment typed in Browse and its Analyse
+//                again land in one save, whichever was staged first (#425).
 
 #undef NDEBUG
 #include <cassert>
@@ -33,6 +35,8 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -48,6 +52,7 @@
 #include "gui/beat_grids_controller.hpp"
 #include "gui/edit/changes/cue_origins_save.hpp"
 #include "gui/edit/changes/reanalyse_track_change.hpp"
+#include "gui/edit/changes/track_field_edit_change.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/library_catalog_cache.hpp"
@@ -298,7 +303,8 @@ void save(LibraryEditSession *session)
 }
 
 // Analyse again of every dressed track, staged, its cues to move with the grid.
-void stageAnalyseAgain(const Stick &stick, TrackImportController &importer)
+// `already` changes are staged before them.
+void stageAnalyseAgain(const Stick &stick, TrackImportController &importer, int already = 0)
 {
     importer.setExperimentalEnabled(true);
     for (const std::string &file : Files) {
@@ -316,7 +322,7 @@ void stageAnalyseAgain(const Stick &stick, TrackImportController &importer)
         assert(importer.lastReanalysis().value("cuesToMove").toInt() > 0);
         importer.setMoveCuesForAll(true);
     }
-    assert(sessionOf(stick)->pendingCount() == static_cast<int>(Files.size()));
+    assert(sessionOf(stick)->pendingCount() == static_cast<int>(Files.size()) + already);
 }
 
 std::string bytesOf(const fs::path &file)
@@ -468,6 +474,79 @@ void besideBeatCase(const fs::path &fixture)
         }
     }
     std::cout << "beside-beat OK\n";
+}
+
+// The rating and the comment of one track, before its Analyse again in the
+// save's order and after it.
+void editsCase(const fs::path &fixture)
+{
+    const Stick stick = freshStick(fixture, "analysis_workflows_edits", Files);
+    std::map<std::string, std::vector<Track>> before;
+    for (const std::string &file : Files) {
+        before[file] = rowsOf(stick, file);
+        assertDressed(before[file], file + " before");
+    }
+    auto *registry = EditSessionRegistry::instance();
+    LibraryEditSession *session = registry->openSession(registry->libraryIdForPath(stick.pioneerPath()),
+                                                        QStringLiteral("STICK"), stick.pioneerPath(), stick.enginePath());
+    assert(session == sessionOf(stick));
+    // Another rating than any of its rows has.
+    const auto newRating = [&](const std::string &file) {
+        int stars = 1;
+        while (std::any_of(before[file].begin(), before[file].end(),
+                           [&](const Track &row) { return row.rating == std::optional<int>(stars); })) {
+            ++stars;
+        }
+        assert(stars <= 5);
+        return stars;
+    };
+    const std::string text = "typed in the track details, and longer than any comment the export gave the row";
+    const auto stageEdits = [&](const std::string &file) {
+        const std::string path = before[file][0].filePath;
+        const auto found = seabass::gui::lookUpTrack(stick.pioneerPath(), stick.enginePath(), path);
+        assert(found.error.empty() && "the track can be edited");
+        assert(seabass::gui::commentLimitRefusal(text, found.limit).empty() && "and its comment is taken");
+        using seabass::gui::TrackField;
+        using seabass::gui::TrackFieldValue;
+        for (const TrackFieldValue &value : {TrackFieldValue{TrackField::Rating, newRating(file), {}},
+                                             TrackFieldValue{TrackField::Comment, std::nullopt, text}}) {
+            const bool staged = session->stage(std::make_unique<seabass::gui::TrackFieldEditChange>(
+                stick.pioneerPath(), stick.enginePath(), path, file, value, found.rows));
+            assert(staged);
+            (void)staged;
+        }
+    };
+    TrackImportController importer;
+    stageEdits(Files[0]);
+    stageAnalyseAgain(stick, importer, 2);
+    stageEdits(Files[1]);
+    assert(session->pendingCount() == static_cast<int>(Files.size()) + 4);
+    save(session);
+    assert(session->pendingCount() == 0 && "nothing is staged again");
+    if (!session->lastChangedSinceStagedIds().isEmpty()) {
+        std::cerr << session->lastSummary().value("notes").toString().toStdString() << "\n";
+        assert(false && "no change took another one's write for the player's");
+    }
+    invalidate(stick);
+
+    for (const std::string &file : Files) {
+        const std::vector<Track> after = rowsOf(stick, file);
+        assertDressed(after, file + " after the save");
+        const double moved = after[0].cues[0].positionMs - before[file][0].cues[0].positionMs;
+        assert(std::abs(moved) > 2.0 && "analysed again");
+        for (std::size_t i = 0; i < after.size(); ++i) {
+            Track expected = before[file][i];
+            expected.rating = newRating(file);
+            expected.comment = text;
+            sameCues(expected, after[i], moved, file + " after the save, " + Libraries[i]);
+            if (userFieldsOf(after[i]) != userFieldsOf(expected)) {
+                std::cerr << file << ", " << Libraries[i] << ": " << userFieldsOf(after[i]) << "\nnot "
+                          << userFieldsOf(expected) << "\n";
+                assert(false);
+            }
+        }
+    }
+    std::cout << "edits OK\n";
 }
 
 // The child of the interrupted case: saves the Analyse again, and dies right
@@ -1535,7 +1614,7 @@ int main(int argc, char **argv)
     seabass::tests::assumeNothingElseRunning();
     qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
     if (argc != 3 && argc != 4) {
-        std::cerr << "usage: analysis_workflows_test <tests/fixtures/cue-offsets> restore|interrupted|sync|plain-sync|grids|grids-again|grid-cues\n"
+        std::cerr << "usage: analysis_workflows_test <tests/fixtures/cue-offsets> restore|interrupted|sync|plain-sync|grids|grids-again|grid-cues|edits\n"
                      "       analysis_workflows_test <tests/fixtures/cue-offsets> grid-cues-stick|grid-cues-check <directory>\n";
         return 2;
     }
@@ -1578,6 +1657,8 @@ int main(int argc, char **argv)
         gridCuesForCli(fixture, pathFromUtf8(argv[3]));
     } else if (scope == "grid-cues-check" && argc == 4) {
         gridCuesCliCheck(pathFromUtf8(argv[3]));
+    } else if (scope == "edits") {
+        editsCase(fixture);
     } else {
         std::cerr << "unknown case " << scope << "\n";
         return 2;

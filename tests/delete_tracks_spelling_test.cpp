@@ -33,6 +33,7 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -46,6 +47,7 @@
 #include "domain/tracks_in_no_playlist.hpp"
 #include "gui/edit/changes/delete_tracks_change.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
+#include "gui/edit/changes/track_field_edit_change.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/edit/save_loop.hpp"
 #include "gui/library_catalog_cache.hpp"
@@ -483,6 +485,40 @@ int main(int argc, char **argv)
         require(onPendingDeletions(stick, odd) && onPendingDeletions(stick, absolute), "both files are queued");
     }
     std::cout << "case 5 (Engine rows stored out of normal form are found and deleted) OK\n";
+
+    // 6. A track deleted and rated in one save (#425). The session writes a
+    //    playlist's tracks' delete last, so the rating lands first and goes
+    //    with the row. The other way round the rating has no row left: it is
+    //    left alone and named, and does not take the delete back with it.
+    for (const bool ratedFirst : {true, false}) {
+        const std::string name = ratedFirst ? "r1.mp3" : "r2.mp3";
+        const std::string what = ratedFirst ? "rated, then deleted" : "deleted, then rated";
+        const std::string file = stick.file("Contents/Rated/" + name);
+        touchFile(stick, "Contents/Rated/" + name);
+        plantPdbRow(stick, "/Contents/Rated/" + name, "/Contents/Rated/" + name);
+        const std::int64_t engineRow = plantEngineRow(stick, "../Contents/Rated/" + name);
+        const auto entries = healthEntries(stick, {key(file)});
+        require(entries.front().rows.size() == 2, "precondition: " + file + " in rekordbox and Engine");
+        const auto rows = findTrackRows(stick.pioneer(), stick.engine(), file);
+        require(rows.refusal().empty(), "precondition: the track can be rated: " + rows.refusal());
+        const std::shared_ptr<PendingChange> rating = std::make_shared<TrackFieldEditChange>(
+            stick.pioneer(), stick.engine(), file, "Rated", TrackFieldValue{TrackField::Rating, 4, {}}, rows);
+        const std::shared_ptr<PendingChange> comment = std::make_shared<TrackFieldEditChange>(
+            stick.pioneer(), stick.engine(), file, "Rated", TrackFieldValue{TrackField::Comment, std::nullopt, "gone"}, rows);
+        const std::shared_ptr<PendingChange> deletes =
+            std::make_shared<DeleteTracksChange>(stick.pioneer(), stick.engine(), entries);
+        using Changes = std::vector<std::shared_ptr<PendingChange>>;
+        const auto result = save(stick, ratedFirst ? Changes{rating, comment, deletes} : Changes{deletes, rating, comment});
+        require(result.error.isEmpty(), what + ": the save lands: " + result.error.toStdString());
+        const QStringList left = ratedFirst ? QStringList() : QStringList{rating->id(), comment->id()};
+        require(result.leftAloneIds == left, what + ": the edits are left alone only with the row gone");
+        require(result.changedSinceStagedIds.isEmpty(), what + ": and not offered again, as there is no track to edit");
+        require(ratedFirst == !result.notes.join(QLatin1Char(' ')).contains(QStringLiteral("DeviceLibrary no longer lists it")),
+                what + ": the summary says why");
+        require(pdbRowsOf(stick, key(file)).empty() && engineIds(stick).count(engineRow) == 0, what + ": both rows are gone");
+        require(onPendingDeletions(stick, file), what + ": the file is queued");
+    }
+    std::cout << "case 6 (a track deleted and edited in one save) OK\n";
 
     std::cout << "delete_tracks_spelling_test: all cases passed\n";
     return 0;

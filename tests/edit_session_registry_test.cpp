@@ -74,6 +74,31 @@ namespace fs = std::filesystem;
 namespace
 {
 
+// Notes when it is applied, and may ask to be the last.
+class OrderedChange : public seabass::gui::PendingChange
+{
+public:
+    OrderedChange(QString id, bool last, std::shared_ptr<QStringList> applied)
+        : m_id(std::move(id)), m_last(last), m_applied(std::move(applied))
+    {
+    }
+    QString id() const override { return m_id; }
+    QString description() const override { return QStringLiteral("in order"); }
+    QString unit() const override { return QStringLiteral("things"); }
+    QStringList formatsTouched() const override { return {}; }
+    bool appliesLast() const override { return m_last; }
+    seabass::gui::ChangeOutcome apply(seabass::gui::SaveContext &) override
+    {
+        *m_applied << m_id;
+        return seabass::gui::ChangeOutcome::success();
+    }
+
+private:
+    QString m_id;
+    bool m_last;
+    std::shared_ptr<QStringList> m_applied;
+};
+
 // A staged change that writes nothing. apply() waits for `release` when
 // one is given, so a test can look at a session while its save is
 // really running.
@@ -3132,6 +3157,18 @@ int main(int argc, char **argv)
         assert(refused.value("notes").toString().contains(
             QStringLiteral("One edit that was staged again after the last save is not staged any more.")));
         session->discard();
+
+        // An edit staged again after a delete is still written before it: a
+        // playlist's tracks go last (PendingChange::appliesLast), and the
+        // edit would find its track gone.
+        const auto applied = std::make_shared<QStringList>();
+        const QString goesLast = QStringLiteral("test:goes-last");
+        assert(session->stage(std::make_unique<OrderedChange>(goesLast, true, applied)));
+        assert(session->stageAgain(std::make_unique<OrderedChange>(again, false, applied)));
+        session->save();
+        waitForSave(finished, session);
+        assert(finished.takeFirst().at(0).toMap().value("error").toString().isEmpty());
+        assert((*applied == QStringList{again, goesLast}));
         registry.closeSession(id);
         fs::remove_all(stick);
         std::cout << "case 36 (#425: Undo Last Save over an edit staged again) OK" << std::endl;
