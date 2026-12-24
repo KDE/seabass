@@ -843,6 +843,7 @@ void MetadataRestoreController::attachSession()
     }
     if (m_session) {
         disconnect(m_session, nullptr, this, nullptr);
+        m_model.clearChangedSinceChosen();  // another stick's
     }
     m_session = session;
     // The session may have a save to undo already, one kept from a page
@@ -877,6 +878,7 @@ void MetadataRestoreController::attachSession()
         }
     });
     connect(m_session, &LibraryEditSession::saveFinished, this, &MetadataRestoreController::takeAppliedChanges);
+    connect(m_session, &LibraryEditSession::changesDiscarded, this, [this]() { m_model.clearChangedSinceChosen(); });
 }
 
 void MetadataRestoreController::takeAppliedChanges()
@@ -886,10 +888,16 @@ void MetadataRestoreController::takeAppliedChanges()
         return;
     }
     const QSet<QString> applied = std::exchange(m_appliedChanges, {});
+    if (applied.contains(QStringLiteral("undo:last-save"))) {
+        m_model.clearChangedSinceChosen();
+    }
     // Applied and not written (ChangeOutcome::skip): no longer pending, and
     // still to offer.
     const QStringList skippedIds = m_session ? m_session->lastSkippedIds() : QStringList();
     const QSet<QString> skipped(skippedIds.begin(), skippedIds.end());
+    // Of those, the ones that had changed on the stick since they were
+    // chosen: Select All does not take them again (#425).
+    const QStringList changedIds = m_session ? m_session->lastChangedSinceStagedIds() : QStringList();
     // A proposal disappears once every change it staged has landed: the
     // stick now has what the store had, so there is nothing left to
     // offer it. One that landed only in part keeps what is still to go.
@@ -902,6 +910,11 @@ void MetadataRestoreController::takeAppliedChanges()
         }
         bool metadataSkipped = false;
         bool analysisSkipped = false;
+        if (std::any_of(changes.begin(), changes.end(), [&](const QString &changeId) {
+                return applied.contains(changeId) && changedIds.contains(changeId);
+            })) {
+            m_model.markChangedSinceChosen(index);
+        }
         changes.removeIf([&](const QString &changeId) {
             if (!applied.contains(changeId)) {
                 return false;
@@ -1191,6 +1204,9 @@ void MetadataRestoreController::stageAs(const std::vector<Wanted> &wanted, int i
     }
     AnalysisBatch batch(*this);
     for (const auto &[index, ids] : stagedByIndex) {
+        if (!ids.isEmpty()) {
+            m_model.forgetChangedSinceChosen(index);
+        }
         m_model.setStagedChanges(index, ids);
     }
     noteAnalysisChanged();
@@ -1223,6 +1239,10 @@ void MetadataRestoreController::stageAll()
         if (!m_model.inScope(index)) {
             continue;
         }
+        // Nor one that changed on the stick since it was chosen (#425).
+        if (m_model.changedSinceChosen(index)) {
+            continue;
+        }
         const MetadataRestoreProposal &proposal = m_model.proposals()[static_cast<std::size_t>(index)];
         const bool analysis = m_model.isAnalysisStaged(index)
                               || proposal.analysis.kind == domain::RestoreAnalysisOffer::Kind::FillsAGap;
@@ -1251,8 +1271,20 @@ void MetadataRestoreController::stageAll()
     // staged, and a popup for what the button's own name promised is one
     // more thing to dismiss. Only what it left out is said, first, so a
     // refusal of the stage itself is what stays on screen.
+    // In one message: a second would take the place of the first.
+    QStringList left;
     if (replacingLeft + unreadLeft > 0) {
-        emit actionFeedback(leftOutText(replacingLeft, unreadLeft, padTracks, gridTracks), false);
+        left << leftOutText(replacingLeft, unreadLeft, padTracks, gridTracks);
+    }
+    if (const int changed = m_model.changedSinceChosenInScope(); changed > 0) {
+        left << (changed == 1 ? QStringLiteral("1 track changed on the stick since you chose it. Look at it, then tick "
+                                               "it on its own.")
+                              : QStringLiteral("%1 tracks changed on the stick since you chose them. Look at them, then "
+                                               "tick each on its own.")
+                                    .arg(changed));
+    }
+    if (!left.isEmpty()) {
+        emit actionFeedback(left.join(QLatin1Char(' ')), false);
     }
     stageAs(all, static_cast<int>(all.size()));
 }

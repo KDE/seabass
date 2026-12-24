@@ -307,6 +307,7 @@ QHash<int, QByteArray> RestoreProposalListModel::roleNames() const
         {StagedRole, "staged"},
         {CuesRole, "cues"},
         {DurationMsRole, "durationMs"},
+        {ChangedSinceChosenRole, "changedSinceChosen"},
         {PlaylistNamesRole, "playlistNames"},
         {AnalysisOfferRole, "analysisOffer"},
         {AnalysisStagedRole, "analysisStaged"},
@@ -368,7 +369,8 @@ QVariant RestoreProposalListModel::data(const QModelIndex &index, int role) cons
                                     QStringLiteral(" Select All leaves this track for you to tick."));
     case LeftBySelectAllRole: {
         const bool withAnalysis = proposal.analysis.offered();
-        return proposal.replaced(withAnalysis).conflict || proposal.replacesUnreadCues(withAnalysis);
+        return proposal.replaced(withAnalysis).conflict || proposal.replacesUnreadCues(withAnalysis)
+            || changedSinceChosen(source);
     }
     case FillsAGapRole:
         return proposal.cuesFillAGap;
@@ -420,6 +422,8 @@ QVariant RestoreProposalListModel::data(const QModelIndex &index, int role) cons
         return metadataCueList(proposal.cuesOffered ? proposal.cuesShown() : proposal.stickTrack.cues);
     case DurationMsRole:
         return proposal.stickTrack.durationSeconds * 1000.0;
+    case ChangedSinceChosenRole:
+        return changedSinceChosen(source);
     case PlaylistNamesRole: {
         QStringList names;
         for (const auto &name : domain::restorePlaylistsOf(proposal)) {
@@ -564,7 +568,8 @@ void RestoreProposalListModel::setStagedChanges(int index, QStringList changeIds
     // different list.
     const int row = rowOfSourceIndex(index);
     if (row >= 0) {
-        emit dataChanged(this->index(row), this->index(row), {StagedRole, AnalysisStagedRole, TickableRole});
+        emit dataChanged(this->index(row), this->index(row),
+                         {StagedRole, AnalysisStagedRole, TickableRole, ChangedSinceChosenRole, LeftBySelectAllRole});
     }
 }
 
@@ -623,6 +628,64 @@ void RestoreProposalListModel::removeAll(std::vector<int> indices)
 bool RestoreProposalListModel::isStaged(int index) const
 {
     return !stagedChanges(index).isEmpty();
+}
+
+QStringList RestoreProposalListModel::markKeysAt(int index) const
+{
+    if (index < 0 || index >= static_cast<int>(m_proposals.size())) {
+        return {};
+    }
+    // Its rows, with the library, as the ids of two libraries are the same
+    // numbers; a track no library lists has its path alone.
+    const domain::Track &track = m_proposals[static_cast<std::size_t>(index)].stickTrack;
+    QStringList keys{QStringLiteral("file:") + QString::fromStdString(track.filePath)};
+    for (const auto &row : track.catalogRows) {
+        keys << QString::fromStdString(row.format + ":" + row.sourceId);
+    }
+    return keys;
+}
+
+bool RestoreProposalListModel::changedSinceChosen(int index) const
+{
+    return !m_changed.isEmpty() && !isStaged(index) && m_changed.hasAny(markKeysAt(index));
+}
+
+int RestoreProposalListModel::changedSinceChosenInScope() const
+{
+    int count = 0;
+    for (int index = 0; !m_changed.isEmpty() && index < totalCount(); ++index) {
+        count += inScope(index) && changedSinceChosen(index) ? 1 : 0;
+    }
+    return count;
+}
+
+void RestoreProposalListModel::markChangedSinceChosen(int index)
+{
+    m_changed.add(markKeysAt(index));
+    repaintChangedSinceChosen();
+}
+
+void RestoreProposalListModel::forgetChangedSinceChosen(int index)
+{
+    if (!m_changed.isEmpty() && m_changed.forget(markKeysAt(index))) {
+        repaintChangedSinceChosen();
+    }
+}
+
+void RestoreProposalListModel::clearChangedSinceChosen()
+{
+    if (!m_changed.isEmpty()) {
+        m_changed.clear();
+        repaintChangedSinceChosen();
+    }
+}
+
+void RestoreProposalListModel::repaintChangedSinceChosen()
+{
+    if (!m_visible.empty()) {
+        emit dataChanged(index(0), index(static_cast<int>(m_visible.size()) - 1),
+                         {ChangedSinceChosenRole, LeftBySelectAllRole});
+    }
 }
 
 bool RestoreProposalListModel::isAnalysisChange(const QString &changeId)

@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "domain/metadata_restore.hpp"
+#include "gui/edit/changed_since_chosen.hpp"
 
 namespace seabass::gui
 {
@@ -59,6 +60,9 @@ public:
         // are not on offer.
         CuesRole,
         DurationMsRole,
+        // A save left the track alone, changed on the stick since it was
+        // chosen (#425): Select All leaves it, until it is ticked by hand.
+        ChangedSinceChosenRole,
         // The playlists the row counts as in for the playlist picker,
         // joined for the opened-up detail.
         PlaylistNamesRole,
@@ -85,7 +89,7 @@ public:
         // stars", and as a sentence; empty where nothing goes.
         ReplacesTextRole,
         ReplacesNoteRole,
-        LeftBySelectAllRole,  // Select All leaves the row to be ticked by hand
+        LeftBySelectAllRole,  // Select All leaves the row to be ticked by hand (its values, or the mark)
         TickableRole,
     };
 
@@ -112,6 +116,15 @@ public:
     // and comment, and the beat grid and waveforms.
     bool isMetadataStaged(int index) const;
     bool isAnalysisStaged(int index) const;
+    // --- tracks whose choice no longer stands (#425) -------------------
+    // Known by the file on the stick, over every read of it. Not of a row
+    // that is staged, which was chosen again.
+    bool changedSinceChosen(int index) const;
+    // How many Select All leaves out for it.
+    int changedSinceChosenInScope() const;
+    void markChangedSinceChosen(int index);
+    void forgetChangedSinceChosen(int index);
+    void clearChangedSinceChosen();
     // Whether a staged change id is the analysis's
     // (RestoreBackedUpAnalysisChange::idFor()).
     static bool isAnalysisChange(const QString &changeId);
@@ -174,7 +187,10 @@ public:
 private:
     void rebuildVisible();
     void recountCopies();
+    QStringList markKeysAt(int index) const;
+    void repaintChangedSinceChosen();
 
+    ChangedSinceChosen m_changed;
     std::vector<domain::MetadataRestoreProposal> m_proposals;
     std::vector<QStringList> m_stagedChanges;  // parallel to m_proposals; empty = not staged
     // How many proposals each stored track has, for the row that says a
