@@ -38,13 +38,16 @@ public:
     void beforeSave(SaveContext &ctx) override;
     bool looksAtStickBeforeSave() const override { return true; }
     ChangeOutcome apply(SaveContext &ctx) override;
-    bool notesWhyLeftAlone() const override { return m_sinceStaged != SinceStaged::Same; }
+    bool notesWhyLeftAlone() const override { return m_sinceStaged != SinceStaged::Same || m_keptRowHeld; }
 
 private:
     QString m_path;
     domain::LibraryConsistencyIssue m_issue;
     int m_itemCountHint;
     SinceStaged m_sinceStaged = SinceStaged::Same;
+    // The last apply() left the repair alone for OneLibrary's row of the
+    // kept copy, and said why (#444).
+    bool m_keptRowHeld = false;
 };
 
 }  // namespace seabass::gui

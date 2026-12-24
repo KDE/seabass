@@ -374,6 +374,43 @@ KeptCopyFile keptCopyFile(const domain::DuplicateCleanupPlan &plan)
     return anotherMayPlay ? KeptCopyFile::Missing : KeptCopyFile::Fine;
 }
 
+infrastructure::onelibrary::KeptRowInPlus
+keptRowInPlusFor(const domain::DuplicateCleanupPlan &plan, const std::string &format, const std::string &pioneerRoot,
+                 const std::function<infrastructure::onelibrary::OneLibraryCueWriter &()> &plus)
+{
+    using Kept = infrastructure::onelibrary::KeptRowInPlus;
+    // The condition apply() takes a removed copy's row out of OneLibrary by
+    // path under: a rekordbox page, a plan that writes a catalog, a kept copy
+    // with a path, and OneLibrary not written as a catalog of its own (that
+    // removal goes by row id, with no kept row to ask about).
+    if (format != "rekordbox" || plan.survivor.filePath.empty() || !writesToCatalog(plan)) {
+        return Kept::NoWork;
+    }
+    for (const auto &catalog : domain::catalogsWrittenBy(plan)) {
+        if (catalog == "onelibrary" && !domain::hasNoWork(domain::writeTargetsFor(plan, catalog))) {
+            return Kept::NoWork;
+        }
+    }
+    if (!infrastructure::onelibrary::OneLibraryCueWriter::existsFor(pioneerRoot)) {
+        return Kept::NoWork;
+    }
+    for (const auto &removed : plan.toRemove) {
+        if (removed.isUnreferenced || removed.filePath.empty() || domain::rowIdsIn(removed, format).empty()) {
+            continue;
+        }
+        Kept answer = Kept::CannotTell;
+        try {
+            answer = plus().keptRowFor(removed.filePath, plan.survivor.filePath);
+        } catch (const std::exception &) {
+            // The database did not open.
+        }
+        if (keptRowInPlusHolds(answer)) {
+            return answer;
+        }
+    }
+    return Kept::Fine;
+}
+
 std::vector<BackupTarget> CleanupGroupChange::filesToBackup(SaveContext &ctx) const
 {
     if (!writesToCatalog(m_plan)) {
@@ -502,6 +539,7 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
     // the file may have gone since the scan (#434).
     const KeptCopyFile kept = keptCopyFile(plan);
     m_keptFileHeld = kept != KeptCopyFile::Fine;
+    m_keptRowHeld = false;
     if (m_keptFileHeld) {
         const QString title = QString::fromStdString(
             plan.survivor.title.empty() ? plan.survivor.filename : plan.survivor.title);
@@ -673,6 +711,23 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
                                 QStringLiteral("Its group was left as it was, so none of its copies was removed."));
             return ChangeOutcome::leaveAlone();
         }
+    }
+
+    // OneLibrary's row of the copy being kept, asked before anything of the
+    // group is recorded or written (#444): one that is missing, belongs to
+    // another file or cannot be read leaves the group alone, and the rest of
+    // the save goes on. Removing a copy's row there would move its playlist
+    // entries onto that row. The writer refuses it too, but by then this
+    // group has written and the whole save goes back.
+    if (const auto plus = keptRowInPlusFor(plan, primaryFormat, m_path.toStdString(),
+                                           [&]() -> infrastructure::onelibrary::OneLibraryCueWriter & {
+                                               return sharedOneLibraryWriter(ctx, m_path.toStdString());
+                                           });
+        keptRowInPlusHolds(plus)) {
+        noteKeptRowInPlusHeld(ctx, plan.survivor.title.empty() ? plan.survivor.filename : plan.survivor.title, plus,
+                              QStringLiteral("the others"), "cleanup");
+        m_keptRowHeld = true;
+        return ChangeOutcome::leaveAlone();
     }
 
     std::string key = "cleanup:" + primaryFormat;

@@ -31,8 +31,10 @@
 #include <algorithm>
 #include <cassert>
 #include <cctype>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <map>
@@ -257,6 +259,37 @@ SaveLoopResult runOne(const fs::path &pioneerRoot, const std::shared_ptr<Pending
     return runSaveLoop(changes, ctx);
 }
 
+// Several changes in one save, in order.
+SaveLoopResult runMany(const fs::path &pioneerRoot, std::vector<std::shared_ptr<PendingChange>> changes)
+{
+    auto &noProgress = seabass::application::NullProgressReporter::instance();
+    CancellationToken token;
+    SaveContext ctx(token, noProgress, {}, seabass::gui::pathToQString(pioneerRoot), {});
+    return runSaveLoop(changes, ctx);
+}
+
+// export.pdb's rows by id, as the stick has them now.
+std::map<std::string, Track> rekordboxRows(const fs::path &pioneerRoot)
+{
+    std::map<std::string, Track> rows;
+    for (Track &track : seabass::infrastructure::rekordbox::KaitaiRekordboxReader(seabass::pathToUtf8(pioneerRoot))
+                            .readAll()) {
+        rows.emplace(track.sourceId, std::move(track));
+    }
+    return rows;
+}
+
+bool sameCueCount(const Track &now, const Track &before)
+{
+    return now.cues.size() == before.cues.size();
+}
+
+bool hasCueAt(const Track &track, double ms)
+{
+    return std::any_of(track.cues.begin(), track.cues.end(),
+                       [ms](const CuePoint &cue) { return std::abs(cue.positionMs - ms) < 1.0; });
+}
+
 // tracks[0] is the track the change acts on; a clean-up also gets
 // tracks[1], the copy it removes.
 using MakeChange = std::function<std::shared_ptr<PendingChange>(const fs::path &, const std::vector<Track> &)>;
@@ -280,6 +313,10 @@ void bothWays(const std::string &what, std::size_t tracksNeeded, bool firstNeeds
         }
         assert(result.error.isEmpty() && "with a writable mirror the change must go through");
         assert(result.appliedIds.size() == 1);
+        if (snapshot(root) == before) {
+            std::cerr << what << " baseline wrote nothing; notes: "
+                      << result.notes.join(QStringLiteral(" | ")).toStdString() << "\n";
+        }
         assert(snapshot(root) != before && "and must actually write, or case 2 proves nothing");
         std::error_code ec;
         fs::remove_all(root.parent_path(), ec);
@@ -445,9 +482,9 @@ int main()
 
     // The other side of that one exception type: Device Library Plus
     // lists the copy being REMOVED and not the copy being kept. Nothing
-    // is written there, the doomed row stays, and this save schedules
-    // its file for deletion -- so it must refuse, with a writable
-    // mirror and all.
+    // can be written there, the doomed row would stay, and this save
+    // would schedule its file for deletion. The group is left alone,
+    // before anything of it is written, and the save says why (#444).
     {
         const fs::path root = freshCopy("seabass_cleanup_unlisted_survivor");
         const std::vector<Track> listed = mirroredTracks(root, 1, false);
@@ -459,18 +496,94 @@ int main()
         const std::string pendingBefore = pendingDeletionBytes(root);
         const SaveLoopResult result = runOne(root, cleanupChange(root, keptButUnlisted, {listed[0]}, false));
 
-        if (result.error.isEmpty()) {
-            std::cerr << "cleanup-unlisted-survivor: removed a copy whose Device Library Plus row stays behind\n";
+        if (!result.error.isEmpty() || result.leftAloneIds.size() != 1) {
+            std::cerr << "cleanup-unlisted-survivor: not left alone: " << result.error.toStdString() << "\n";
         }
-        assert(!result.error.isEmpty() && "a row left in Device Library Plus pointing at a doomed file is not a "
-                                          "success");
-        assert(result.error.contains(QStringLiteral("Device Library Plus")));
-        assert(result.appliedIds.isEmpty());
-        assert(snapshot(root) == before && "and every file goes back");
+        assert(result.error.isEmpty() && result.leftAloneIds.size() == 1 && "the group is left alone");
+        assert(snapshot(root) == before && "and nothing of it is written");
         assert(pendingDeletionBytes(root) == pendingBefore && "including the list of files waiting to be deleted");
         std::error_code ec;
         fs::remove_all(root.parent_path(), ec);
-        std::cout << "  cleanup-unlisted-survivor: the kept copy missing from the mirror is a refusal\n";
+        std::cout << "  cleanup-unlisted-survivor: the kept copy missing from the mirror leaves the group alone\n";
+    }
+
+    // #444: the question Clean Up's scan and its save both ask of a plan.
+    {
+        using Kept = seabass::infrastructure::onelibrary::OneLibraryCueWriter::KeptRowInPlus;
+        const fs::path root = freshCopy("seabass_cleanup_444_question");
+        const std::vector<Track> three = mirroredTracks(root, 3, false);
+        assert(three.size() == 3);
+        std::optional<seabass::infrastructure::onelibrary::OneLibraryCueWriter> plus;
+        const std::function<seabass::infrastructure::onelibrary::OneLibraryCueWriter &()> open =
+            [&]() -> seabass::infrastructure::onelibrary::OneLibraryCueWriter & {
+            if (!plus) {
+                plus.emplace(seabass::pathToUtf8(root));
+            }
+            return *plus;
+        };
+        const auto ask = [&](const DuplicateCleanupPlan &plan, const std::string &format) {
+            return keptRowInPlusFor(plan, format, seabass::pathToUtf8(root), open);
+        };
+        const Track keptButUnlisted = withAPathTheMirrorDoesNotKnow(three[2], "kept-444");
+        assert(ask(cleanupPlan(three[0], {three[1]}, false), "rekordbox") == Kept::Fine);
+        assert(ask(cleanupPlan(keptButUnlisted, {three[1]}, false), "rekordbox") == Kept::NotListed);
+        assert(ask(cleanupPlan(keptButUnlisted, {three[1]}, false), "engine") == Kept::NoWork
+               && "only a rekordbox clean-up takes rows out of OneLibrary by path");
+        assert(ask(cleanupPlan(three[0], {withAPathTheMirrorDoesNotKnow(three[1], "unlisted")}, false), "rekordbox")
+                   == Kept::Fine
+               && "a copy OneLibrary does not list holds nothing back");
+        std::error_code ec;
+        fs::remove_all(root.parent_path(), ec);
+        std::cout << "  cleanup-444-question: OneLibrary's answer for a plan\n";
+    }
+
+    // #444: two groups in one save, and Device Library Plus does not list
+    // the copy one of them keeps. That group is left alone, before any of
+    // it is written, with a note in words; the other is cleaned up. The
+    // held group merges a cue onto the copy it keeps, so a check that came
+    // after that write would leave the cue behind.
+    {
+        const fs::path root = freshCopy("seabass_cleanup_444_two_groups");
+        const std::vector<Track> four = mirroredTracks(root, 4, true);
+        assert(four.size() == 4);
+        const Track keptButUnlisted = withAPathTheMirrorDoesNotKnow(four[3], "kept-444");
+        const auto ordinary = cleanupChange(root, four[0], {four[1]}, false);
+        const auto held = cleanupChange(root, keptButUnlisted, {four[2]}, true);
+        const SaveLoopResult result = runMany(root, {ordinary, held});
+
+        const std::string notes = result.notes.join(QStringLiteral(" | ")).toStdString();
+        if (!result.error.isEmpty() || result.leftAloneIds != QStringList{held->id()}) {
+            std::cerr << "cleanup-444-two-groups: " << result.error.toStdString() << " notes: " << notes << "\n";
+        }
+        assert(result.error.isEmpty() && "one group OneLibrary would refuse does not stop the save");
+        assert(result.leftAloneIds == QStringList{held->id()} && "that group is left alone");
+        assert(held->notesWhyLeftAlone() && !ordinary->notesWhyLeftAlone()
+               && "and the summary points at its note, not at cue points");
+        assert(result.appliedIds.contains(ordinary->id()) && !result.skippedIds.contains(ordinary->id())
+               && "and the other is cleaned up");
+        const std::string title = keptButUnlisted.title.empty() ? keptButUnlisted.filename : keptButUnlisted.title;
+        assert(notes.find("Left \"" + title + "\" as it is: OneLibrary no longer lists the copy to keep, so removing "
+                          "the others could lose the track there. Everything else was saved. Scan again to see how "
+                          "the stick lists it now.")
+                   != std::string::npos
+               && "the note names it and says why");
+        assert(notes.find("onelibrary:") == std::string::npos && notes.find("not listed there") == std::string::npos
+               && "in words, not the database's");
+
+        const auto rows = rekordboxRows(root);
+        assert(rows.count(four[1].sourceId) == 0 && "the ordinary group's copy is gone");
+        assert(rows.count(four[2].sourceId) == 1 && "the held group's copy stays");
+        assert(sameCueCount(rows.at(four[3].sourceId), four[3]) && !hasCueAt(rows.at(four[3].sourceId), 13579.0)
+               && "and no cue reached the copy it keeps");
+        const std::string pending = pendingDeletionBytes(root);
+        assert(pending.find(four[1].filePath) != std::string::npos && pending.find(four[2].filePath) == std::string::npos
+               && "only the ordinary group's copy waits for deletion");
+        assert(seabass::infrastructure::onelibrary::OneLibraryCueWriter(seabass::pathToUtf8(root))
+                   .hasTrackAtPath(four[2].filePath)
+               && "and OneLibrary still lists the held group's copy");
+        std::error_code ec;
+        fs::remove_all(root.parent_path(), ec);
+        std::cout << "  cleanup-444-two-groups: the group OneLibrary would refuse is left alone, the other saved\n";
     }
 
     // A group with two copies to remove, failing on the second: the
@@ -600,6 +713,62 @@ int main()
         std::error_code ec;
         fs::remove_all(root.parent_path(), ec);
         std::cout << "  repair-unlisted-broken: a broken row the mirror never listed is not a refusal\n";
+    }
+
+    // #444 on Library Health's side: Repair All with one repair whose kept
+    // copy Device Library Plus does not list, beside an ordinary one. The
+    // held repair merges a cue onto the copy it keeps, so a check that came
+    // after that write would leave the cue behind.
+    {
+        const fs::path root = freshCopy("seabass_repair_444_mixed");
+        const std::vector<Track> four = mirroredTracks(root, 4, true);
+        assert(four.size() == 4);
+        LibraryConsistencyIssue ordinaryIssue;
+        ordinaryIssue.kind = LibraryConsistencyIssue::Kind::Repairable;
+        ordinaryIssue.survivor = four[0];
+        ordinaryIssue.brokenGroup = {four[1]};
+        LibraryConsistencyIssue heldIssue;
+        heldIssue.kind = LibraryConsistencyIssue::Kind::Repairable;
+        const Track keptButUnlisted = withAPathTheMirrorDoesNotKnow(four[3], "kept-444");
+        heldIssue.survivor = keptButUnlisted;
+        heldIssue.brokenGroup = {four[2]};
+        heldIssue.survivorCues = four[3].cues;
+        CuePoint extra;
+        extra.kind = CuePoint::Kind::Memory;
+        extra.positionMs = 24680.0;
+        heldIssue.survivorCues.push_back(extra);
+        const auto ordinary = std::make_shared<RepairIssueChange>(seabass::gui::pathToQString(root), ordinaryIssue, 2);
+        const auto held = std::make_shared<RepairIssueChange>(seabass::gui::pathToQString(root), heldIssue, 2);
+        const SaveLoopResult result = runMany(root, {held, ordinary});
+
+        const std::string notes = result.notes.join(QStringLiteral(" | ")).toStdString();
+        if (!result.error.isEmpty() || result.leftAloneIds != QStringList{held->id()}) {
+            std::cerr << "repair-444-mixed: " << result.error.toStdString() << " notes: " << notes << "\n";
+        }
+        assert(result.error.isEmpty() && "one repair OneLibrary would refuse does not stop the save");
+        assert(result.leftAloneIds == QStringList{held->id()} && "that repair is left alone");
+        assert(held->notesWhyLeftAlone() && !ordinary->notesWhyLeftAlone()
+               && "and the summary points at its note, not at cue points");
+        assert(result.appliedIds.contains(ordinary->id()) && !result.skippedIds.contains(ordinary->id())
+               && "and the ordinary one is done");
+        assert(notes.find("Left \"" + keptButUnlisted.title + "\" as it is: OneLibrary no longer lists the copy to "
+                          "keep, so removing the broken rows could lose the track there. Everything else was saved.")
+                   != std::string::npos
+               && "the note names it and says why");
+        assert(notes.find("onelibrary:") == std::string::npos && notes.find("content row") == std::string::npos
+               && "in words, not the database's");
+
+        const auto rows = rekordboxRows(root);
+        assert(rows.count(four[1].sourceId) == 0 && "the ordinary broken row is gone");
+        assert(rows.count(four[2].sourceId) == 1 && "the held one stays");
+        assert(sameCueCount(rows.at(four[3].sourceId), four[3]) && !hasCueAt(rows.at(four[3].sourceId), 24680.0)
+               && "and no cue reached the copy it keeps");
+        assert(seabass::infrastructure::onelibrary::OneLibraryCueWriter(seabass::pathToUtf8(root))
+                   .hasTrackAtPath(four[2].filePath)
+               && "and OneLibrary still lists the held broken row");
+        std::error_code ec;
+        fs::remove_all(root.parent_path(), ec);
+        std::cout << "  repair-444-mixed: the repair OneLibrary would refuse is left alone, the other done\n";
     }
 
     std::cout << "mirror_failure_fails_the_change_test passed\n";

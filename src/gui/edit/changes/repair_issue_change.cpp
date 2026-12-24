@@ -163,8 +163,69 @@ void RepairIssueChange::beforeSave(SaveContext &ctx)
     m_sinceStaged = cuesSinceStaged(ctx, m_path.toStdString(), row);
 }
 
+namespace
+{
+
+// The failure a repair ends in when the writer refuses the removal after all
+// (OneLibrarySurvivorMissing): plain words, not the database's.
+QString keptRowRefusedText(const domain::Track &survivor)
+{
+    return QStringLiteral("Could not remove the broken row of \"%1\" from Device Library Plus: the copy being kept "
+                          "has no entry there that leads to its file, so the broken row's playlist entries have "
+                          "nowhere to go. Nothing was written.")
+        .arg(QString::fromStdString(survivor.title.empty() ? survivor.filename : survivor.title));
+}
+
+// What OneLibrary says of the row of the copy `issue` keeps, for each broken
+// row the repair would take out of OneLibrary (#444): the first answer that
+// holds the repair back (keptRowInPlusHolds()), else Fine, or NoWork when it
+// takes none out. `root` is the repair's catalog path.
+infrastructure::onelibrary::KeptRowInPlus
+keptRowInPlusForRepair(SaveContext &ctx, RepairWriterContext &w, const std::string &root,
+                       const domain::LibraryConsistencyIssue &issue)
+{
+    using Kept = infrastructure::onelibrary::KeptRowInPlus;
+    using Row = infrastructure::onelibrary::OneLibraryCueWriter::ScannedRow;
+    const domain::Track &survivor = *issue.survivor;
+    const QString format = issueFormat(issue);
+    if (survivor.filePath.empty()) {
+        return Kept::NoWork;
+    }
+    std::set<std::string> asked;
+    try {
+        for (const auto &broken : issue.brokenGroup) {
+            Kept answer = Kept::NoWork;
+            if (format == "rekordbox") {
+                // The rows apply() takes out of OneLibrary by path below.
+                if (!w.hasOneLibrary || broken.filePath.empty() || !asked.insert(broken.filePath).second) {
+                    continue;
+                }
+                answer = sharedOneLibraryWriter(ctx, root).keptRowFor(broken.filePath, survivor.filePath);
+            } else if (format == "onelibrary") {
+                // The rows it removes by id: those still as scanned.
+                const std::int64_t contentId = std::stoll(broken.sourceId);
+                if (w.oneLibrary->scannedRow(contentId, broken.filePath) != Row::AsScanned) {
+                    continue;
+                }
+                answer = w.oneLibrary->keptRowForId(contentId, survivor.filePath);
+            } else {
+                return Kept::NoWork;
+            }
+            if (keptRowInPlusHolds(answer)) {
+                return answer;
+            }
+        }
+    } catch (const std::exception &) {
+        return Kept::CannotTell;  // the database did not open
+    }
+    return Kept::Fine;
+}
+
+}  // namespace
+
 ChangeOutcome RepairIssueChange::apply(SaveContext &ctx)
 {
+    m_keptRowHeld = false;
     if (!m_issue.survivor) {
         return ChangeOutcome::failure("This row has no survivor to repair onto.");
     }
@@ -184,6 +245,20 @@ ChangeOutcome RepairIssueChange::apply(SaveContext &ctx)
     RepairWriterContext &w = ctx.shared<RepairWriterContext>(
         "repair:" + format.toStdString(),
         [&]() { return std::make_unique<RepairWriterContext>(format, m_path, m_itemCountHint, ctx); });
+
+    // OneLibrary's row of the copy being kept, asked for every broken row
+    // the repair would take out of it, before anything of the repair is
+    // recorded or written (#444). One that is missing, belongs to another
+    // file or cannot be read leaves the whole repair alone, every broken row
+    // with it, and the rest of the save goes on: the writer refuses that
+    // removal too, but by then this repair has written and the whole save
+    // goes back.
+    if (const auto plus = keptRowInPlusForRepair(ctx, w, root, m_issue); keptRowInPlusHolds(plus)) {
+        noteKeptRowInPlusHeld(ctx, survivor.title.empty() ? survivor.filename : survivor.title, plus,
+                              QStringLiteral("the broken rows"), "consistency");
+        m_keptRowHeld = true;
+        return ChangeOutcome::leaveAlone();
+    }
 
     // Where the survivor's cues were first (#192), recorded before anything
     // of the repair is written. A record that cannot be written leaves the
@@ -272,6 +347,11 @@ ChangeOutcome RepairIssueChange::apply(SaveContext &ctx)
                     ctx.log().record(std::string("consistency: OneLibrary lists the broken row and the survivor "
                                                  "as one row, nothing to remove: ")
                                      + e.what());
+                } catch (const infrastructure::onelibrary::OneLibrarySurvivorMissing &e) {
+                    // The last guard behind the check at the top (#444): the
+                    // database's own words stay in the log.
+                    ctx.log().record(std::string("consistency: OneLibrary row removal refused: ") + e.what());
+                    return ChangeOutcome::failure(keptRowRefusedText(survivor));
                 } catch (const std::exception &e) {
                     // Was logged and carried on, which left the broken row
                     // gone from DeviceLibrary and still listed in Device
@@ -331,7 +411,12 @@ ChangeOutcome RepairIssueChange::apply(SaveContext &ctx)
                                  + "\" gone or changed since the scan, left as it is");
                 continue;
             }
-            w.oneLibrary->removeTrackByIdReplacingWithFile(contentId, survivor.filePath);
+            try {
+                w.oneLibrary->removeTrackByIdReplacingWithFile(contentId, survivor.filePath);
+            } catch (const infrastructure::onelibrary::OneLibrarySurvivorMissing &e) {
+                ctx.log().record(std::string("consistency: OneLibrary row removal refused: ") + e.what());
+                return ChangeOutcome::failure(keptRowRefusedText(survivor));
+            }
             didAnything = true;
             w.session.noteItemApplied();
             ctx.log().record("consistency: removed broken row \"" + broken.title + "\"");

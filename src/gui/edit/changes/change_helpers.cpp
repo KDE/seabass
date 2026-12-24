@@ -210,6 +210,57 @@ QString damagedCueFilesNote(const std::string &title, const QString &libraries, 
                          "again. Library Health looks for other broken files.");
 }
 
+bool keptRowInPlusHolds(infrastructure::onelibrary::KeptRowInPlus answer)
+{
+    using Kept = infrastructure::onelibrary::KeptRowInPlus;
+    return answer == Kept::NotListed || answer == Kept::RowOfAnotherFile || answer == Kept::CannotTell;
+}
+
+QString keptRowInPlusProblem(infrastructure::onelibrary::KeptRowInPlus answer)
+{
+    using Kept = infrastructure::onelibrary::KeptRowInPlus;
+    switch (answer) {
+    case Kept::RowOfAnotherFile:
+        return QStringLiteral("OneLibrary lists the copy to keep only under the name of another file");
+    case Kept::CannotTell:
+        return QStringLiteral("OneLibrary's entry for the copy to keep could not be read");
+    default:
+        return QStringLiteral("OneLibrary no longer lists the copy to keep");
+    }
+}
+
+QString keptRowInPlusRemedy(infrastructure::onelibrary::KeptRowInPlus answer, bool afterScan)
+{
+    using Kept = infrastructure::onelibrary::KeptRowInPlus;
+    switch (answer) {
+    case Kept::RowOfAnotherFile:
+        // The entry stays as it is until rekordbox writes the library
+        // again: a scan would only find it again.
+        return QStringLiteral("Scanning again would find the same, as OneLibrary keeps that entry until rekordbox "
+                              "exports the library to the stick again. Export it from rekordbox, then scan again.");
+    case Kept::CannotTell:
+        return QStringLiteral("Check the stick, then scan again.");
+    default:
+        return afterScan ? QStringLiteral("Export the library from rekordbox to the stick again, then scan again.")
+                         : QStringLiteral("Scan again to see how the stick lists it now.");
+    }
+}
+
+void noteKeptRowInPlusHeld(SaveContext &ctx, const std::string &title,
+                           infrastructure::onelibrary::KeptRowInPlus answer,
+                           const QString &others, const std::string &logTag)
+{
+    ctx.addSummaryNote(QStringLiteral("Left \"%1\" as it is: %2, so removing %3 could lose the track there. "
+                                      "Everything else was saved. %4")
+                           .arg(QString::fromStdString(title), keptRowInPlusProblem(answer), others,
+                                keptRowInPlusRemedy(answer, false)));
+    using Kept = infrastructure::onelibrary::KeptRowInPlus;
+    ctx.log().record(logTag + ": left \"" + title + "\" alone, OneLibrary's row of the copy to keep "
+                     + (answer == Kept::RowOfAnotherFile ? "belongs to another file"
+                        : answer == Kept::CannotTell     ? "could not be read"
+                                                         : "is not there"));
+}
+
 void noteCuesNotAsRead(SaveContext &ctx, const domain::Track &track, const std::string &side, bool unreadable,
                        const std::string &logTag)
 {

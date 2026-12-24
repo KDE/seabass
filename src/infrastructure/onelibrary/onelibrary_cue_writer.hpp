@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "infrastructure/onelibrary/kept_row_in_plus.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 #include "domain/onelibrary_cue_table.hpp"
 #include "domain/playlist_path.hpp"
@@ -467,7 +468,7 @@ public:
     // - CannotTell: the catalog or a file could not be read.
     // Reads only, through the write connection, without the staleness
     // check, as cueTableOf() does.
-    enum class KeptRowInPlus { NoWork, Fine, NotListed, RowOfAnotherFile, CannotTell };
+    using KeptRowInPlus = onelibrary::KeptRowInPlus;
     KeptRowInPlus keptRowFor(const std::string &removedFilePath, const std::string &keptFilePath);
     KeptRowInPlus keptRowForId(int64_t removedContentId, const std::string &keptFilePath);
 

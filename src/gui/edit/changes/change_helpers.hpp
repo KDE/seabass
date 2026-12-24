@@ -116,6 +116,27 @@ void noteDamagedCueFiles(SaveContext &ctx, const std::string &title, const std::
 // ("OneLibrary", "DeviceLibrary and OneLibrary"); none when empty.
 QString damagedCueFilesNote(const std::string &title, const QString &libraries, const QString &alsoLeft = {});
 
+// Whether OneLibrary's answer about the row of the copy a Clean Up group or a
+// repair keeps (OneLibraryCueWriter::keptRowFor()) holds the group or repair
+// back whole: its entry is missing, belongs to another file or cannot be
+// read (#444). Asked before anything of it is written, at planning time too.
+bool keptRowInPlusHolds(infrastructure::onelibrary::KeptRowInPlus answer);
+
+// The words for such a hold, never the database's own text: what is wrong
+// with the kept copy's entry ("OneLibrary lists the copy to keep only under
+// the name of another file"), and what helps. `afterScan` for a page that
+// says it right after a scan, where scanning again cannot be the advice
+// unless the answer may change. Only for an answer keptRowInPlusHolds().
+QString keptRowInPlusProblem(infrastructure::onelibrary::KeptRowInPlus answer);
+QString keptRowInPlusRemedy(infrastructure::onelibrary::KeptRowInPlus answer, bool afterScan);
+
+// The summary note and log line for a group or repair of the track `title`
+// (its file name when it has no title) left alone for that reason. `others`
+// names what was not removed ("the others", "the broken rows").
+void noteKeptRowInPlusHeld(SaveContext &ctx, const std::string &title,
+                           infrastructure::onelibrary::KeptRowInPlus answer,
+                           const QString &others, const std::string &logTag);
+
 // The summary note and log line for a `track` left alone because its cues on
 // `side` (a format) are not those its change was planned from, or, with
 // `unreadable`, could not be read.

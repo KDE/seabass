@@ -7,9 +7,18 @@
 #include <QString>
 #include <QStringList>
 
+#include <functional>
+#include <string>
+
 #include "domain/duplicate_cleanup.hpp"
 #include "gui/edit/changes/staged_track_check.hpp"
 #include "gui/edit/pending_change.hpp"
+#include "infrastructure/onelibrary/kept_row_in_plus.hpp"
+
+namespace seabass::infrastructure::onelibrary
+{
+class OneLibraryCueWriter;
+}
 
 namespace seabass::gui
 {
@@ -27,6 +36,17 @@ KeptCopyFile keptCopyFile(const domain::DuplicateCleanupPlan &plan);
 // page's catalog path.
 bool unfoldedWithOneLibraryUnsure(const domain::DuplicateCleanupPlan &plan, const QString &format,
                                   const QString &path);
+
+// What OneLibrary says of carrying a plan out on the page `format` at
+// `pioneerRoot` (#444), when the change takes the removed copies' rows out of
+// it by path (a rekordbox Clean Up on a stick with OneLibrary that does not
+// write it as a catalog of its own): the first answer of
+// OneLibraryCueWriter::keptRowFor() for a removed copy that holds the plan
+// back (keptRowInPlusHolds()), else Fine. NoWork when the plan takes nothing
+// out of OneLibrary by path. `plus` is opened only when it is asked.
+infrastructure::onelibrary::KeptRowInPlus
+keptRowInPlusFor(const domain::DuplicateCleanupPlan &plan, const std::string &format, const std::string &pioneerRoot,
+                 const std::function<infrastructure::onelibrary::OneLibraryCueWriter &()> &plus);
 
 // One duplicate group cleaned up: the doomed copies' cues merged onto the
 // survivor, its missing bpm/key/artwork filled in from whichever copy has
@@ -57,7 +77,10 @@ public:
     ChangeOutcome apply(SaveContext &ctx) override;
     // Either reason holds the whole group: the kept copy's file (#434), or a
     // copy that changed on the stick since it was chosen (#424).
-    bool notesWhyLeftAlone() const override { return m_keptFileHeld || !m_changedSinceStaged.empty(); }
+    bool notesWhyLeftAlone() const override
+    {
+        return m_keptFileHeld || m_keptRowHeld || !m_changedSinceStaged.empty();
+    }
     // The libraries the scan could not read, by format: an unfolded group
     // left alone names them, not OneLibrary by default.
     void setLibrariesUnread(std::vector<std::string> formats) { m_librariesUnread = std::move(formats); }
@@ -68,6 +91,9 @@ private:
     domain::DuplicateCleanupPlan m_plan;
     int m_itemCountHint;
     bool m_keptFileHeld = false;
+    // The last apply() left the group alone for OneLibrary's row of the
+    // kept copy, and said why (#444).
+    bool m_keptRowHeld = false;
     // The copies beforeSave() found changed on the stick since staging, or
     // could not read again (#424), with what it found.
     std::vector<RowSinceStaged> m_changedSinceStaged;
