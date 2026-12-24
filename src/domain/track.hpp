@@ -321,6 +321,12 @@ struct Track
     // opens nothing. Kept in a clean-up, the file would hand that row the
     // playlists of the copies removed.
     bool spellingMissing = false;
+    // Set by collapseCatalogRows() on a file with an export.pdb row and a
+    // OneLibrary row (the first of each): whether the two name one analysis
+    // file, by the writers' key for it, and are so one cue source (#466).
+    // nullopt when that could not be told (a row names no file), and for
+    // a file without both rows.
+    std::optional<bool> pioneerRowsShareAnalysisFile;
     // The analysis file the row names for its cues (.EXT) is not there: no
     // cues to read, and none can be written.
     bool cueFileMissing = false;

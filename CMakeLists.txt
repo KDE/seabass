@@ -6730,6 +6730,28 @@ endif()
             ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
     endforeach()
 
+    # Bug #466: Clean Up keeping a copy whose export.pdb and OneLibrary rows
+    # share one analysis file writes both libraries one union of cues.
+    add_executable(cleanup_shared_analysis_file_test
+        src/gui/stick_catalogs.hpp
+        src/gui/stick_catalogs.cpp
+        tests/cleanup_shared_analysis_file_test.cpp)
+    target_include_directories(cleanup_shared_analysis_file_test PRIVATE src tests)
+    target_compile_definitions(cleanup_shared_analysis_file_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(cleanup_shared_analysis_file_test PRIVATE seabass_gui_edit_session_testing seabass_edit
+        Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::Qml ZLIB::ZLIB SQLite::SQLite3)
+    if(TARGET seabass_taglib)
+        target_link_libraries(cleanup_shared_analysis_file_test PRIVATE seabass_taglib)
+    endif()
+    if(NOT WIN32)
+        target_link_libraries(cleanup_shared_analysis_file_test PRIVATE ${CMAKE_DL_LIBS})
+    endif()
+    foreach(_case three two apart untold)
+        add_test(NAME cleanup_shared_analysis_file_${_case} COMMAND cleanup_shared_analysis_file_test ${_case})
+        set_tests_properties(cleanup_shared_analysis_file_${_case} PROPERTIES LABELS "integration"
+            ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
+    endforeach()
+
     add_executable(align_playlist_change_test tests/align_playlist_change_test.cpp)
     target_include_directories(align_playlist_change_test PRIVATE src tests)
     target_link_libraries(align_playlist_change_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB DjInterop SQLite::SQLite3)

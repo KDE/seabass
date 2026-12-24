@@ -14,6 +14,7 @@
 #include "infrastructure/paths/presence.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/rekordbox/pdb_lookup.hpp"
 
 namespace seabass::application
 {
@@ -340,6 +341,26 @@ std::vector<domain::Track> collapseCatalogRows(const std::vector<domain::Track> 
                                              row.cueTimelineShiftMs, row.cuesDamaged, row.cueRateUnverified,
                                              {row.rating, row.comment}});
         fillGapsFrom(existing, row);
+    }
+
+    // Whether a file's export.pdb row and OneLibrary row name one analysis
+    // file, keyed as the writers find the rows naming one (#466).
+    for (domain::Track &file : files) {
+        const auto first = [&](const std::string &format) {
+            const auto it = std::find_if(file.catalogRows.begin(), file.catalogRows.end(),
+                                         [&](const domain::CatalogRowRef &r) { return r.format == format; });
+            return it == file.catalogRows.end() ? nullptr : &*it;
+        };
+        const domain::CatalogRowRef *pdb = first("rekordbox");
+        const domain::CatalogRowRef *plus = first("onelibrary");
+        if (pdb == nullptr || plus == nullptr) {
+            continue;
+        }
+        const auto pdbKeys = infrastructure::rekordbox::analysisFileSetKeys(pdb->analysisFile);
+        const auto plusKeys = infrastructure::rekordbox::analysisFileSetKeys(plus->analysisFile);
+        if (!pdbKeys.empty() && !plusKeys.empty()) {
+            file.pioneerRowsShareAnalysisFile = pdbKeys.front() == plusKeys.front();
+        }
     }
 
     return files;

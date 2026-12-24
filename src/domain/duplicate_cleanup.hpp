@@ -326,6 +326,13 @@ std::vector<CuePoint> mergedCuesFor(const DuplicateCleanupPlan &plan, const std:
 // toRemove[removed]: whether that copy gives any cue, or its place.
 bool removedCopyGivesCues(const DuplicateCleanupPlan &plan, std::size_t removed, const std::string &format);
 
+// Whether the kept copy's export.pdb and OneLibrary rows are one cue source
+// (Track::pioneerRowsShareAnalysisFile), so that mergedCuesFor() gives
+// both libraries one list (#466); and whether it has both rows and the scan
+// could not tell, so each library keeps its own list, which a save says.
+bool sharesOneCueSource(const Track &survivor);
+bool cueSourceUntold(const Track &survivor);
+
 // How many cues this plan keeps that would otherwise leave with the
 // copies being removed: distinct cues, not writes. A cue coming back
 // into a track with both a rekordbox row and an Engine row is written to

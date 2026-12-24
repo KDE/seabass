@@ -760,6 +760,11 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
         return ChangeOutcome::leaveAlone();
     }
 
+    if (domain::cueSourceUntold(plan.survivor)) {
+        ctx.log().record("cleanup: could not tell whether the export.pdb and OneLibrary rows of \"" + plan.survivor.filePath
+                         + "\" name one analysis file, so each library's cues were merged on their own (#466)");
+    }
+
     std::string key = "cleanup:" + primaryFormat;
     std::unordered_map<std::string, std::string> oneLibrarySourceIdToPath;
     if (m_format == "onelibrary") {

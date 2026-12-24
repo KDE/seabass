@@ -490,34 +490,69 @@ std::vector<CuePoint> mergedCuesFor(const DuplicateCleanupPlan &plan, const std:
         return {};
     }
 
+    // One cue source when the kept copy's export.pdb and OneLibrary rows
+    // name one analysis file (#466): writing either library's list writes
+    // that file whole, so both get the same list, whichever goes last. The
+    // export.pdb rows first, kept then removed, then the OneLibrary rows,
+    // so on a pad both fill export.pdb's cue stays, as with two copies.
+    // Not told (pioneerRowsShareAnalysisFile unset): each library its own.
+    std::vector<std::string> sources{format};
+    if (sharesOneCueSource(plan.survivor) && (format == "rekordbox" || format == "onelibrary")) {
+        sources = {"rekordbox", "onelibrary"};
+    }
+    // The first row's own list as it is, as before #466.
+    std::vector<CuePoint> wanted;
+    bool first = true;
+    for (const std::string &source : sources) {
+        const auto row = std::find_if(plan.survivor.catalogRows.begin(), plan.survivor.catalogRows.end(),
+                                      [&](const CatalogRowRef &r) { return r.format == source; });
+        wanted = first ? row->cues : LocalRestorePlanner::mergeCues(wanted, row->cues);
+        first = false;
+    }
+
     // Each removed copy's cues moved onto the survivor's timeline first,
     // as mergedCuesForSurvivor's are; a copy that could not be lined up
     // gives nothing (see hasCuesOnUnalignedCopy).
-    std::vector<CuePoint> wanted = survivorRow->cues;
-    for (size_t k = 0; k < plan.toRemove.size(); ++k) {
-        const Track &doomed = plan.toRemove[k];
-        const std::optional<double> shift = k < plan.removedShiftMs.size() ? plan.removedShiftMs[k] : 0.0;
-        if (!shift) {
-            continue;
-        }
-        auto onSurvivor = [&](const std::vector<CuePoint> &cues) {
-            return movedCues(cues, *shift, plan.survivor.durationSeconds).cues;
-        };
-        if (doomed.catalogRows.empty()) {
-            // An uncollapsed copy is still a row in its own catalog --
-            // the same fallback rowIdIn() and catalogsWrittenBy() make.
-            if (doomed.format == format) {
-                wanted = LocalRestorePlanner::mergeCues(wanted, onSurvivor(doomed.cues));
+    for (const std::string &source : sources) {
+        for (size_t k = 0; k < plan.toRemove.size(); ++k) {
+            const Track &doomed = plan.toRemove[k];
+            const std::optional<double> shift = k < plan.removedShiftMs.size() ? plan.removedShiftMs[k] : 0.0;
+            if (!shift) {
+                continue;
             }
-            continue;
-        }
-        for (const auto &row : doomed.catalogRows) {
-            if (row.format == format) {
-                wanted = LocalRestorePlanner::mergeCues(wanted, onSurvivor(row.cues));
+            auto onSurvivor = [&](const std::vector<CuePoint> &cues) {
+                return movedCues(cues, *shift, plan.survivor.durationSeconds).cues;
+            };
+            if (doomed.catalogRows.empty()) {
+                // An uncollapsed copy is still a row in its own catalog --
+                // the same fallback rowIdIn() and catalogsWrittenBy() make.
+                if (doomed.format == source) {
+                    wanted = LocalRestorePlanner::mergeCues(wanted, onSurvivor(doomed.cues));
+                }
+                continue;
+            }
+            for (const auto &row : doomed.catalogRows) {
+                if (row.format == source) {
+                    wanted = LocalRestorePlanner::mergeCues(wanted, onSurvivor(row.cues));
+                }
             }
         }
     }
     return wanted;
+}
+
+bool sharesOneCueSource(const Track &survivor)
+{
+    return survivor.pioneerRowsShareAnalysisFile.value_or(false);
+}
+
+bool cueSourceUntold(const Track &survivor)
+{
+    const auto has = [&](const char *format) {
+        return std::any_of(survivor.catalogRows.begin(), survivor.catalogRows.end(),
+                           [&](const CatalogRowRef &r) { return r.format == format; });
+    };
+    return has("rekordbox") && has("onelibrary") && !survivor.pioneerRowsShareAnalysisFile.has_value();
 }
 
 bool removedCopyGivesCues(const DuplicateCleanupPlan &plan, std::size_t removed, const std::string &format)
@@ -574,12 +609,14 @@ int cuesPreservedBy(const DuplicateCleanupPlan &plan)
     // catalogNeedsMergedCues().
     std::vector<CuePoint> distinct;
     for (const auto &row : plan.survivor.catalogRows) {
-        const std::vector<CuePoint> after = mergedCuesFor(plan, row.format);
+        // Folded onto the row's own list first: a list shared with the
+        // other Pioneer library (#466) starts with export.pdb's cues, not
+        // this row's. mergeCues() only ever appends, so everything past
+        // this row's own cue count is what the row gains.
+        const std::vector<CuePoint> after = LocalRestorePlanner::mergeCues(row.cues, mergedCuesFor(plan, row.format));
         if (after.size() <= row.cues.size()) {
             continue;
         }
-        // mergeCues() only ever appends, so everything past this row's
-        // own cue count is what the row gains.
         const std::vector<CuePoint> gained(after.begin() + static_cast<std::ptrdiff_t>(row.cues.size()), after.end());
         distinct = LocalRestorePlanner::mergeCues(distinct, gained);
     }
