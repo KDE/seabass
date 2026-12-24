@@ -71,7 +71,7 @@ std::string enginePadColour(int pad)
 
 QString redo()
 {
-    return QStringLiteral("Scan the stick again, look at the track, then make the change again.");
+    return QStringLiteral("Open Browse Library again, look at the track, then make the change again.");
 }
 
 QString changedSince(int pad, const QString &library)
@@ -83,15 +83,16 @@ QString changedSince(int pad, const QString &library)
 QString onceIn(const std::string &format)
 {
     return format == "engine"
-        ? QStringLiteral("Remove all but one of them in Engine DJ, scan the stick again, then make the change again.")
-        : QStringLiteral("In rekordbox, remove the track from the stick and export it again. Scan the stick again, then "
-                         "make the change again.");
+        ? QStringLiteral("Remove all but one of them in Engine DJ, open Browse Library again, then make the change again.")
+        : QStringLiteral("In rekordbox, remove the track from the stick and export it again. Open Browse Library "
+                         "again, then make the change again.");
 }
 
 QString engine1xRefusal()
 {
     return QStringLiteral("the stick has an Engine 1.x library, which Seabass does not write, and the libraries would "
-                          "disagree. Let Engine DJ update the library, scan the stick again, then make the change again.");
+                          "disagree. Let Engine DJ update the library, open Browse Library again, then make the change "
+                          "again.");
 }
 
 // Why the libraries' rows cannot be edited, with a next step of its own for
@@ -114,7 +115,7 @@ QString rowsRefusal(const TrackRows &rows)
     }
     if (!rows.listedAnywhere()) {
         return QStringLiteral("no library on the stick lists its file. Add it to the stick with rekordbox or Engine DJ and "
-                              "scan the stick again, then make the change again.");
+                              "open Browse Library again, then make the change again.");
     }
     return {};
 }
@@ -461,8 +462,8 @@ QString CuePadChange::plan(SaveContext &ctx, Plan &plan) const
         const bool wasListed = then->state == State::Listed;
         if (row->state == State::Ambiguous || wasListed != (row->state == State::Listed)
             || (wasListed && (row->spelling != then->spelling || row->ids.size() != then->ids.size()))) {
-            return QStringLiteral("%1 does not list it the way it did when you made this change. Scan the stick again, then "
-                                  "make the change again.")
+            return QStringLiteral("%1 does not list it the way it did when you made this change. Open Browse Library "
+                                  "again, then make the change again.")
                 .arg(formatLabel(format));
         }
         if (row->state == State::NotListed) {
@@ -549,7 +550,7 @@ QString CuePadChange::plan(SaveContext &ctx, Plan &plan) const
                 return cue.kind == CuePoint::Kind::Hot && !cue.isLoop && (cue.hotCueNumber < 1 || cue.hotCueNumber > Pads);
             })) {
             return QStringLiteral("%1 has a hot cue for it beyond pad %2, which this change would lose. Remove that one in "
-                                  "Engine DJ, scan the stick again, then make the change again.")
+                                  "Engine DJ, open Browse Library again, then make the change again.")
                 .arg(formatLabel("engine"))
                 .arg(Pads);
         }

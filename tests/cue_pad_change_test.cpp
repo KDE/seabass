@@ -984,7 +984,7 @@ void differingLists()
     const Stick apart("lists-apart");
     const auto noticed = staged(apart, move(2, 3000.0));
     moveOlder(apart, 2, 500);
-    leftAlone(apart, noticed, {"hot cue 2 in", "Scan the stick again"}, "moved for older players only, since the edit");
+    leftAlone(apart, noticed, {"hot cue 2 in", "Open Browse Library again"}, "moved for older players only, since the edit");
     const auto before = apart.contents();
     const Kept others = allBut(apart, 2);
     const auto result = saved(apart, {staged(apart, move(2, 3000.0))}, "500 ms apart");
@@ -1293,7 +1293,7 @@ void changedSinceStaged()
     const auto clears = staged(stick, clear(2));
     const auto fills = staged(stick, set(6, 8000.0));
     stick.setEnginePad(1, EnginePad1 + 441.0);
-    leftAlone(stick, sets, {"\"Nachtfahrt\"", "hot cue 1 in Engine", "Scan the stick again"}, "pad moved in Engine");
+    leftAlone(stick, sets, {"\"Nachtfahrt\"", "hot cue 1 in Engine", "Open Browse Library again"}, "pad moved in Engine");
     stick.setEnginePad(2, std::nullopt);
     leftAlone(stick, clears, {"hot cue 2 in Engine"}, "pad cleared in Engine");
     stick.setEnginePad(6, 44100.0);
