@@ -26,6 +26,7 @@
 #include "gui/async_request.hpp"
 #include "application/use_cases/real_file_sizes.hpp"
 #include "domain/duplicate_cleanup.hpp"
+#include "gui/edit/changed_since_chosen.hpp"
 #include "gui/qt_progress_reporter.hpp"
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
 #include "infrastructure/cleanup/unused_files_scan.hpp"
@@ -86,6 +87,10 @@ public:
         // copy that is shifted against the survivor, could not be lined up
         // with it, or would have cues land off its ends. Empty otherwise.
         AlignmentNoteRole,
+        // A save left this group alone because the stick had changed since
+        // it was chosen (#425): not ticked, and Select All leaves it out,
+        // until it is ticked on its own.
+        ChangedSinceChosenRole,
     };
 
     explicit CleanupPlanListModel(QObject *parent = nullptr);
@@ -122,7 +127,8 @@ public:
     // Sets every row's included flag at once (select all / deselect all) -
     // only the currently *visible* rows (see setFilter()), so selecting all
     // while a search is active doesn't silently touch groups scrolled out
-    // of view by the filter.
+    // of view by the filter. Nor does it select a group changed on the
+    // stick since it was chosen: that one is looked at on its own.
     void setAllIncluded(bool included);
 
     // Case-insensitive substring match against every track's title/artist
@@ -138,7 +144,23 @@ public:
     void setStaged(size_t rawIndex, bool staged, const QString &description);
     void clearStaged();
 
+    // --- groups whose choice no longer stands (#425) -------------------
+    // Kept by key over setPlans(), see ChangedSinceChosen. The keys of one:
+    // every track in it, survivor or not, as read again another copy may
+    // be the one kept, or one may be gone.
+    QStringList markKeysAt(size_t rawIndex) const;
+    // Not of a staged group, which was chosen again.
+    bool changedSinceChosen(size_t rawIndex) const;
+    // Of the groups the search shows: what Select All leaves out.
+    int changedSinceChosenVisibleCount() const;
+    // Unticks every group it marks.
+    void markChangedSinceChosen(const QStringList &keys);
+    void clearChangedSinceChosen();
+
 private:
+    void applyChangedMarks();
+
+    ChangedSinceChosen m_changed;
     std::vector<domain::DuplicateCleanupPlan> m_plans;
     std::vector<QString> m_stagedDescriptions;  // empty = not staged; parallel to m_plans
     // Parallel to m_plans, default true unless the plan differs, has
@@ -421,6 +443,9 @@ class CleanupController : public QObject
     // The included groups the search currently shows; equal to
     // includedCount without a search.
     Q_PROPERTY(int includedVisibleCount READ includedVisibleCount NOTIFY includedChanged)
+    // The groups the search shows that Select All leaves out, changed on
+    // the stick since they were chosen (#425).
+    Q_PROPERTY(int changedSinceChosenCount READ changedSinceChosenCount NOTIFY includedChanged)
     // The stray-file half of the last scan, for the page's own account
     // of what it looked at: {filesFound, bytesHuman, unreadable,
     // catalogsConsulted, walkIncomplete, pendingDeletionsUnreadable,
@@ -485,6 +510,7 @@ public:
     qlonglong stickFreeBytes() const;
     int includedCount() const { return m_model.includedCount(); }
     int includedVisibleCount() const { return m_model.includedVisibleCount(); }
+    int changedSinceChosenCount() const { return m_model.changedSinceChosenVisibleCount(); }
     QVariantMap unreferencedFiles() const;
     QVariantMap unusedFiles() const;
     QVariantList unusedFilesList() const;

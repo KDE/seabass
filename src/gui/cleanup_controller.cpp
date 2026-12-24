@@ -408,6 +408,8 @@ QVariant CleanupPlanListModel::data(const QModelIndex &index, int role) const
         return mixedFormatsNote(plan);
     case AlignmentNoteRole:
         return alignmentNote(plan);
+    case ChangedSinceChosenRole:
+        return changedSinceChosen(realIndex);
     default:
         return {};
     }
@@ -421,7 +423,11 @@ bool CleanupPlanListModel::setData(const QModelIndex &index, const QVariant &val
     if (role != IncludedRole) {
         return false;
     }
-    m_included[m_visibleIndices[static_cast<size_t>(index.row())]] = value.toBool();
+    const size_t realIndex = m_visibleIndices[static_cast<size_t>(index.row())];
+    if (value.toBool() && !m_changed.isEmpty() && m_changed.forget(markKeysAt(realIndex))) {
+        applyChangedMarks();  // taken again
+    }
+    m_included[realIndex] = value.toBool();
     emit dataChanged(index, index, {IncludedRole});
     return true;
 }
@@ -446,6 +452,7 @@ QHash<int, QByteArray> CleanupPlanListModel::roleNames() const
         {MixedFormatsRole, "mixedFormats"},
         {MixedFormatsNoteRole, "mixedFormatsNote"},
         {AlignmentNoteRole, "alignmentNote"},
+        {ChangedSinceChosenRole, "changedSinceChosen"},
     };
 }
 
@@ -477,7 +484,10 @@ void CleanupPlanListModel::setPlans(std::vector<domain::DuplicateCleanupPlan> pl
         // ::hasCuesOnUnalignedCopy, ::cuesLeftOut and ::mixedFormats' own doc comments
         // (deliberately separate flags/reasons).
         m_included[i] = !m_plans[i].differs && !m_plans[i].hasUnpreservableDataAtRisk
-            && !m_plans[i].hasCuesOnUnalignedCopy && m_plans[i].cuesLeftOut == 0 && !m_plans[i].mixedFormats;
+            && !m_plans[i].hasCuesOnUnalignedCopy && m_plans[i].cuesLeftOut == 0 && !m_plans[i].mixedFormats
+            // Read again after a save that left it alone: what the stick
+            // holds now, which nobody has chosen yet (#425).
+            && !changedSinceChosen(i);
     }
     m_visibleIndices.resize(m_plans.size());
     for (size_t i = 0; i < m_plans.size(); ++i) {
@@ -497,9 +507,76 @@ void CleanupPlanListModel::setAllIncluded(bool included)
         return;
     }
     for (size_t realIndex : m_visibleIndices) {
-        m_included[realIndex] = included;
+        if (!included || !changedSinceChosen(realIndex)) {
+            m_included[realIndex] = included;
+        }
     }
     emit dataChanged(index(0), index(static_cast<int>(m_visibleIndices.size()) - 1), {IncludedRole});
+}
+
+QStringList CleanupPlanListModel::markKeysAt(size_t rawIndex) const
+{
+    if (rawIndex >= m_plans.size()) {
+        return {};
+    }
+    const domain::DuplicateCleanupPlan &plan = m_plans[rawIndex];
+    QStringList keys;
+    // With the library: the ids of two libraries are the same numbers. A
+    // file no library lists has none, and its path.
+    const auto addTrack = [&keys](const domain::Track &track) {
+        if (track.sourceId.empty()) {
+            keys << QStringLiteral("file:") + QString::fromStdString(track.filePath);
+        } else {
+            keys << QString::fromStdString(track.format + ":" + track.sourceId);
+        }
+        for (const auto &row : track.catalogRows) {
+            keys << QString::fromStdString(row.format + ":" + row.sourceId);
+        }
+    };
+    addTrack(plan.survivor);
+    for (const auto &track : plan.toRemove) {
+        addTrack(track);
+    }
+    return keys;
+}
+
+bool CleanupPlanListModel::changedSinceChosen(size_t rawIndex) const
+{
+    return !m_changed.isEmpty() && rawIndex < m_plans.size() && m_stagedDescriptions[rawIndex].isEmpty()
+        && m_changed.hasAny(markKeysAt(rawIndex));
+}
+
+int CleanupPlanListModel::changedSinceChosenVisibleCount() const
+{
+    return static_cast<int>(std::count_if(m_visibleIndices.begin(), m_visibleIndices.end(),
+                                          [this](size_t index) { return changedSinceChosen(index); }));
+}
+
+void CleanupPlanListModel::markChangedSinceChosen(const QStringList &keys)
+{
+    m_changed.add(keys);
+    applyChangedMarks();
+}
+
+void CleanupPlanListModel::clearChangedSinceChosen()
+{
+    if (!m_changed.isEmpty()) {
+        m_changed.clear();
+        applyChangedMarks();
+    }
+}
+
+void CleanupPlanListModel::applyChangedMarks()
+{
+    for (size_t i = 0; i < m_plans.size(); ++i) {
+        if (changedSinceChosen(i)) {
+            m_included[i] = false;
+        }
+    }
+    if (!m_visibleIndices.empty()) {
+        emit dataChanged(index(0), index(static_cast<int>(m_visibleIndices.size()) - 1),
+                         {IncludedRole, ChangedSinceChosenRole});
+    }
 }
 
 int CleanupPlanListModel::includedCount() const
@@ -596,7 +673,7 @@ void CleanupPlanListModel::setStaged(size_t rawIndex, bool staged, const QString
     auto it = std::find(m_visibleIndices.begin(), m_visibleIndices.end(), rawIndex);
     if (it != m_visibleIndices.end()) {
         int row = static_cast<int>(std::distance(m_visibleIndices.begin(), it));
-        emit dataChanged(index(row), index(row), {StagedRole, StagedDescriptionRole});
+        emit dataChanged(index(row), index(row), {StagedRole, StagedDescriptionRole, ChangedSinceChosenRole});
     }
 }
 
@@ -1482,6 +1559,8 @@ void CleanupController::planManualMerge(const QString &format, const QString &pa
     // other group, so nothing is left ticked for "Merge These Tracks"
     // (#424).
     clearPlans();
+    // Picked just now, whatever a save left alone before.
+    m_model.clearChangedSinceChosen();
     // Also cleared here (unlike rescan(), which never needs to): a
     // second merge in the same page session must not have the previous
     // one's leftover success message hide this new plan's own preview
@@ -1819,6 +1898,8 @@ void CleanupController::attachSession()
     if (session != m_session) {
         if (m_session) {
             disconnect(m_session, nullptr, this, nullptr);
+            // Another stick: nothing a save left alone on the last one.
+            m_model.clearChangedSinceChosen();
         }
         m_session = session;
         // The session may have a save to undo already, one kept from a page
@@ -1829,6 +1910,7 @@ void CleanupController::attachSession()
             connect(m_session, &LibraryEditSession::canUndoChanged, this, &CleanupController::canUndoChanged);
             connect(m_session, &LibraryEditSession::changeApplied, this, [this](const QString &changeId) {
                 if (changeId == QStringLiteral("undo:last-save")) {
+                    m_model.clearChangedSinceChosen();
                     if (m_pendingOnly) {
                         refreshPendingDeletions();  // the lists are back as they were
                     } else if (m_handPicked) {
@@ -1853,6 +1935,12 @@ void CleanupController::attachSession()
                         // cues or row existence, so removing it can't change
                         // any other group's own classification.
                         int index = indexOfSurvivor(it->first);
+                        // Or left alone, changed on the stick since it was
+                        // chosen: known again when the stick is read below,
+                        // and not ticked then (#425).
+                        if (index >= 0 && m_session->lastChangedSinceStagedIds().contains(changeId)) {
+                            m_model.markChangedSinceChosen(m_model.markKeysAt(static_cast<size_t>(index)));
+                        }
                         m_stagedBySurvivor.erase(it);
                         if (index >= 0) {
                             m_model.removePlansAt({index});
@@ -1885,6 +1973,7 @@ void CleanupController::attachSession()
             connect(m_session, &LibraryEditSession::changesDiscarded, this, [this]() {
                 m_stagedBySurvivor.clear();
                 m_model.clearStaged();
+                m_model.clearChangedSinceChosen();
                 clearStagedStatusIfNothingStaged();
                 emit plansChanged();
                 emit includedChanged();
