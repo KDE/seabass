@@ -10,6 +10,7 @@
 #include "domain/metadata_restore.hpp"
 #include "gui/edit/changes/staged_track_check.hpp"
 #include "gui/edit/pending_change.hpp"
+#include "infrastructure/onelibrary/onelibrary_rating_as_read.hpp"
 
 namespace seabass::gui
 {
@@ -60,8 +61,18 @@ public:
     ChangeOutcome apply(SaveContext &ctx) override;
     bool notesWhyLeftAlone() const override
     {
-        return m_sinceStaged != SinceStaged::Same || m_annotationSinceStaged != SinceStaged::Same;
+        return m_sinceStaged != SinceStaged::Same || m_annotationSinceStaged != SinceStaged::Same
+            || m_ratingLeftAlone;
     }
+
+    // #440: for a rekordbox rating without cues, OneLibrary's rating of the
+    // track as the page read it (nullopt: it could not be read). At Save
+    // the mirror's rating is read again in the transaction that writes it:
+    // as read, the rating goes into export.pdb and OneLibrary; changed or
+    // unreadable, into neither, and the save's summary names the track.
+    // Not set, or for a proposal with cues, the rating is written as it
+    // always was.
+    void setOneLibraryRatingAsRead(std::optional<infrastructure::onelibrary::OneLibraryRatingsAsRead> asRead);
 
 private:
     QString m_format;
@@ -79,6 +90,12 @@ private:
     SinceStaged m_annotationSinceStaged = SinceStaged::Same;
     // Which of them changed (Changed).
     AnnotationFields m_annotationChanged;
+
+    // #440: see setOneLibraryRatingAsRead().
+    bool m_checkOneLibraryRating = false;
+    std::optional<infrastructure::onelibrary::OneLibraryRatingsAsRead> m_oneLibraryRatingAsRead;
+    // The last apply() left the rating alone, with a note saying why.
+    bool m_ratingLeftAlone = false;
 };
 
 }  // namespace seabass::gui

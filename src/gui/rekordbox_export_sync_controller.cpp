@@ -64,6 +64,7 @@
 #include "infrastructure/local/kept_engine_analysis_file.hpp"
 #include "infrastructure/local/kept_rekordbox_analysis_file.hpp"
 #include "infrastructure/local/rekordbox_analysis_source.hpp"
+#include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/rekordbox/anlz_analysis_merge.hpp"
 #include "infrastructure/rekordbox/anlz_file.hpp"
 #include "infrastructure/rekordbox/anlz_path_index.hpp"
@@ -129,6 +130,14 @@ struct RekordboxExportSyncAnalysis
     ReplacedAnalysis replacedAnalysis;
     // The tracks whose cues were left alone, unread (#263).
     std::vector<domain::Track> unreadCues;
+    // #440: OneLibrary's rating of each track whose rating the page may
+    // write onto rekordbox, by file path, as read now, so the save can tell
+    // a rating OneLibrary got since. `oneLibrary` false: the stick had no
+    // OneLibrary; `oneLibraryRatingsRead` false: it had one and it could
+    // not be read. A file missing from the map could not be told either.
+    std::map<std::string, infrastructure::onelibrary::OneLibraryRatingsAsRead> oneLibraryRatings;
+    bool oneLibrary = false;
+    bool oneLibraryRatingsRead = false;
     QString errorMessage;
     bool cancelled = false;
 };
@@ -739,6 +748,42 @@ void raiseAnalysisConflicts(domain::EngineUpdateProposal &proposal, const QStrin
 }
 
 
+// #440: OneLibrary's ratings of the tracks whose rating the proposal may
+// write onto rekordbox (a restore, or either side of a conflict), in one
+// query, and only when there is such a track: none, and nothing is read.
+void readOneLibraryRatings(RekordboxExportSyncAnalysis &result, const std::string &pioneer)
+{
+    std::vector<std::string> files;
+    const auto take = [&files](const domain::EngineUpdateEdit &edit) {
+        if (const auto *m = std::get_if<MetadataEdit>(&edit); m && m->field == MetadataEdit::Field::Rating
+            && m->direction == MetadataEdit::Direction::ToRekordbox && !m->rekordbox.filePath.empty()) {
+            files.push_back(m->rekordbox.filePath);
+        }
+    };
+    for (const auto &m : result.proposal.restoresToRekordbox) {
+        take(m);
+    }
+    for (const auto &c : result.proposal.conflicts) {
+        for (const auto &edit : c.rekordboxChoice) {
+            take(edit);
+        }
+        for (const auto &edit : c.engineChoice) {
+            take(edit);
+        }
+    }
+    if (files.empty() || !infrastructure::onelibrary::OneLibraryCueWriter::existsFor(pioneer)) {
+        return;
+    }
+    result.oneLibrary = true;
+    try {
+        result.oneLibraryRatings = infrastructure::onelibrary::oneLibraryRatingsOf(pioneer, files);
+        result.oneLibraryRatingsRead = true;
+    } catch (const std::exception &) {
+        // Not a failed analysis: the save leaves these ratings alone and
+        // says so (RestoreMetadataChange::setOneLibraryRatingAsRead()).
+    }
+}
+
 RekordboxExportSyncAnalysis runAnalysis(const QString &rekordboxPath, const QString &enginePath,
                                         const SyncAnalysisStaging &analysisStaging,
                                         const std::shared_ptr<QtProgressReporter> &reporter,
@@ -834,6 +879,7 @@ RekordboxExportSyncAnalysis runAnalysis(const QString &rekordboxPath, const QStr
                                result.rememberedAnalysisAnswers, result.uncomparedAnalysis, result.unkeepableAnalysis,
                                result.replacedAnalysis,
                                cancel);
+        readOneLibraryRatings(result, pioneer);
     } catch (const application::OperationCancelled &) {
         result.cancelled = true;
     } catch (const std::exception &e) {
@@ -2094,10 +2140,28 @@ void RekordboxExportSyncController::stageSelected()
             const QString description = describeMetadataWrite(edits, toEngine);
             const QString format = toEngine ? QStringLiteral("engine") : QStringLiteral("rekordbox");
             const QString path = toEngine ? enginePath : rekordboxPath;
+            // #440: a rating onto rekordbox goes into OneLibrary too, and
+            // only over the rating the scan read there. No OneLibrary when
+            // the page read the stick: it listed the track nowhere. Not
+            // read, or the track not told apart: nullopt.
+            const bool checkRating = !toEngine && proposal.ratingOffered;
+            std::optional<infrastructure::onelibrary::OneLibraryRatingsAsRead> ratingAsRead;
+            if (checkRating && !analysis.oneLibrary) {
+                ratingAsRead.emplace();
+            } else if (checkRating && analysis.oneLibraryRatingsRead) {
+                if (const auto found = analysis.oneLibraryRatings.find(proposal.stickTrack.filePath);
+                    found != analysis.oneLibraryRatings.end()) {
+                    ratingAsRead = found->second;
+                }
+            }
             planned.push_back({group, toEngine,
-                               [format, path, id, proposal, description](int hint) -> std::unique_ptr<PendingChange> {
+                               [format, path, id, proposal, description, checkRating,
+                                ratingAsRead](int hint) -> std::unique_ptr<PendingChange> {
                                    auto inner = std::make_unique<RestoreMetadataChange>(format, path, q(id), proposal,
                                                                                         hint);
+                                   if (checkRating) {
+                                       inner->setOneLibraryRatingAsRead(ratingAsRead);
+                                   }
                                    return std::make_unique<PageChange>(std::move(inner),
                                                                        PageChange::Said{{}, description, {}, {}});
                                }});

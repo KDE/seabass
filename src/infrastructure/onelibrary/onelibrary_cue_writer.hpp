@@ -20,6 +20,7 @@
 #include "domain/playlist_path.hpp"
 #include "domain/track.hpp"
 #include "infrastructure/database_read_copy.hpp"
+#include "infrastructure/onelibrary/onelibrary_rating_as_read.hpp"
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
 
 namespace seabass::infrastructure::onelibrary
@@ -475,6 +476,20 @@ public:
     // content_id, read as OneLibraryReader reads them into domain::Track
     // (1 to 5 stars, nothing otherwise; djComment, empty for NULL).
     std::map<int64_t, domain::TrackAnnotation> annotations();
+
+    // The rating alone, written only while the file's rows are as `asRead`
+    // says an earlier read found them (#440), compared inside the
+    // transaction that writes, so nothing can come between the look and
+    // the write. Written: every row took `stars`, read back. NotListed: no
+    // row lists the file now, nor did one then; nothing written. Changed:
+    // a row's rating, or which rows list the file, is not as read. Unreadable:
+    // a rating that is not a whole number, now or then, rows in two other
+    // spellings, or a read that failed. Changed and Unreadable write
+    // nothing. Throws when the write itself fails, as
+    // writeAnnotationForPath() does.
+    enum class RatingSinceRead { Written, NotListed, Changed, Unreadable };
+    RatingSinceRead writeRatingForPathIfAsRead(const std::string &filePath, int stars,
+                                               const OneLibraryRatingsAsRead &asRead);
 
     // Sets a content row's play count (djPlayCount). Clean Up's survivor
     // gets its duplicate copies' counts added up. Read back before it is

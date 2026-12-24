@@ -1607,6 +1607,93 @@ std::vector<OneLibraryContentRow> oneLibraryContentRows(const std::string &pione
     return rows;
 }
 
+namespace
+{
+// A row's rating from a statement whose columns `at` and `at + 1` are
+// typeof(rating) and rating (#440).
+OneLibraryRatingAsRead ratingAsReadFrom(int64_t contentId, SqlCipherStatement &read, int at)
+{
+    const std::string type = read.columnText(at);
+    if (type == "null") {
+        return {contentId, std::nullopt, true};
+    }
+    if (type == "integer") {
+        return {contentId, read.columnInt64(at + 1), true};
+    }
+    return {contentId, std::nullopt, false};
+}
+}  // namespace
+
+std::map<std::string, OneLibraryRatingsAsRead> oneLibraryRatingsOf(const std::string &pioneerRoot,
+                                                                   const std::vector<std::string> &filePaths)
+{
+    std::map<std::string, OneLibraryRatingsAsRead> found;
+    if (filePaths.empty()) {
+        return found;
+    }
+    const StickDatabaseRead read = oneLibraryDatabaseRead(pioneerRoot);
+    SqlCipherLibrary lib;
+    SqlCipherDb opened(lib, read.pathUtf8(), /*readOnly=*/true);
+    opened.exec(oneLibraryKeyPragma(read.pathUtf8()));
+    struct Stored
+    {
+        std::string path;
+        OneLibraryRatingAsRead rating;
+    };
+    std::vector<Stored> rows;
+    std::map<std::string, std::vector<std::size_t>> exact;
+    {
+        // The one query: every row, matched below as contentIdsMatching()
+        // matches, rather than one lookup per file.
+        SqlCipherStatement scan(opened, "SELECT content_id, path, typeof(rating), rating FROM content "
+                                        "WHERE path IS NOT NULL ORDER BY content_id");
+        while (scan.step()) {
+            rows.push_back({scan.columnText(1), ratingAsReadFrom(scan.columnInt64(0), scan, 2)});
+            exact[rows.back().path].push_back(rows.size() - 1);
+        }
+    }
+    // As the save's writer names the stick (sharedOneLibraryWriter()).
+    const std::string stickRoot = pathToUtf8(pathFromUtf8(pioneerRoot).parent_path());
+    // Keyed only when a file has no row in its exact spelling.
+    std::optional<std::map<std::string, std::vector<std::size_t>>> byKey;
+    for (const std::string &filePath : filePaths) {
+        if (found.count(filePath)) {
+            continue;
+        }
+        const std::string contentPath = toContentPath(stickRoot, filePath);
+        OneLibraryRatingsAsRead ratings;
+        if (const auto it = exact.find(contentPath); it != exact.end()) {
+            for (const std::size_t i : it->second) {
+                ratings.push_back(rows[i].rating);
+            }
+            found.emplace(filePath, std::move(ratings));
+            continue;
+        }
+        const std::string wanted = application::normalizedPathKey(contentPath);
+        if (!byKey) {
+            byKey.emplace();
+            for (std::size_t i = 0; i < rows.size(); ++i) {
+                (*byKey)[application::normalizedPathKey(rows[i].path)].push_back(i);
+            }
+        }
+        const auto it = wanted.empty() ? byKey->end() : byKey->find(wanted);
+        bool twoSpellings = false;
+        if (it != byKey->end()) {
+            for (const std::size_t i : it->second) {
+                if (rows[i].path != rows[it->second.front()].path) {
+                    twoSpellings = true;
+                    break;
+                }
+                ratings.push_back(rows[i].rating);
+            }
+        }
+        if (!twoSpellings) {
+            found.emplace(filePath, std::move(ratings));
+        }
+    }
+    return found;
+}
+
 std::vector<std::pair<int64_t, std::string>> OneLibraryCueWriter::contentPaths()
 {
     checkNotStale();
@@ -3470,6 +3557,91 @@ void OneLibraryCueWriter::writeAnnotationForPath(const std::string &filePath, co
     });
 
     refreshStalenessBaseline();
+}
+
+OneLibraryCueWriter::RatingSinceRead OneLibraryCueWriter::writeRatingForPathIfAsRead(
+    const std::string &filePath, int stars, const OneLibraryRatingsAsRead &asRead)
+{
+    checkNotStale();
+
+    const std::string contentPath = toContentPath(m_stickRoot, filePath);
+    SqlCipherDb &db = writeConnection();
+
+    std::vector<int64_t> contentIds;
+    db.exec("BEGIN IMMEDIATE;");
+    try {
+        // The rows and their ratings, read inside the transaction that
+        // writes: nothing can set a rating between this look and the write.
+        std::optional<RatingSinceRead> leave;
+        OneLibraryRatingsAsRead now;
+        try {
+            bool twoSpellings = false;
+            contentIds = contentIdsMatching(db, contentPath, &twoSpellings);
+            if (twoSpellings) {
+                leave = RatingSinceRead::Unreadable;
+            }
+            for (int64_t contentId : contentIds) {
+                SqlCipherStatement read(db, "SELECT typeof(rating), rating FROM content WHERE content_id = ?");
+                read.bindInt64(1, contentId);
+                if (!read.step()) {
+                    throw std::runtime_error("onelibrary: content row " + std::to_string(contentId) + " went while read");
+                }
+                now.push_back(ratingAsReadFrom(contentId, read, 0));
+            }
+        } catch (const std::exception &) {
+            leave = RatingSinceRead::Unreadable;
+        }
+        const auto unreadable = [](const OneLibraryRatingsAsRead &rows) {
+            return std::any_of(rows.begin(), rows.end(), [](const OneLibraryRatingAsRead &r) { return !r.readable; });
+        };
+        if (!leave && (unreadable(now) || unreadable(asRead))) {
+            leave = RatingSinceRead::Unreadable;
+        }
+        if (!leave && now != asRead) {
+            leave = RatingSinceRead::Changed;
+        }
+        if (!leave && now.empty()) {
+            leave = RatingSinceRead::NotListed;
+        }
+        if (leave) {
+            // Nothing was written. A failed read may have ended the
+            // transaction already, so a refused ROLLBACK is no failure.
+            try {
+                db.exec("ROLLBACK;");
+            } catch (...) {
+            }
+            return *leave;
+        }
+        for (int64_t contentId : contentIds) {
+            SqlCipherStatement set(db, "UPDATE content SET rating = ? WHERE content_id = ?");
+            set.bindInt64(1, stars);
+            set.bindInt64(2, contentId);
+            set.run();
+        }
+        db.exec("COMMIT;");
+    } catch (...) {
+        try {
+            db.exec("ROLLBACK;");
+        } catch (...) {
+        }
+        throw;
+    }
+
+    // Read back before it is trusted, as writeAnnotationForPath() does.
+    (void)runReadBack([&] {
+        for (int64_t contentId : contentIds) {
+            ReadBackStatement verify(readBackConnection(), "SELECT rating FROM content WHERE content_id = ?");
+            verify.bindInt64(1, contentId);
+            verify.step();
+            if (verify.columnIsNull(0) || verify.columnInt64(0) != stars) {
+                throw std::runtime_error("onelibrary: post-write verification failed, rating did not land for "
+                                         + contentPath);
+            }
+        }
+    });
+
+    refreshStalenessBaseline();
+    return RatingSinceRead::Written;
 }
 
 void OneLibraryCueWriter::writePlayCountForPath(const std::string &filePath, int playCount)

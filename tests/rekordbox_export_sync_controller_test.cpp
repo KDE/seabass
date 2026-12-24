@@ -65,6 +65,10 @@
 //     one that landed, and the page then says the two still staged
 //     (testAnalysisOffSaid; argv[2] "analysisoff" runs it alone).
 //
+// 18. #440: a rating onto rekordbox is written into OneLibrary only over
+//     the rating the page read there (testOneLibraryRatingSinceRead;
+//     argv[2] "rating" runs it alone).
+//
 // argv[1]: tests/fixtures/anonymized_library.
 
 #include <QCoreApplication>
@@ -86,6 +90,10 @@
 #include <variant>
 #include <vector>
 
+// Before sqlite3.h (engine_change_fixture.hpp): sqlcipher_dyn.hpp declares
+// SQLite's names of its own, which that header's macros would break.
+#include "onelibrary_rows_fixture.hpp"
+
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/progress_reporter.hpp"
 #include "application/sync_analysis_policy.hpp"
@@ -97,6 +105,8 @@
 #include "gui/edit/save_loop.hpp"
 #include "gui/rekordbox_export_sync_controller.hpp"
 #include "gui/rekordbox_export_sync_list_model.hpp"
+#include "gui/library_catalog_cache.hpp"
+#include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "application/use_cases/scan_library.hpp"
 #include "domain/track_matching.hpp"
 #include "infrastructure/engine/engine_import_state.hpp"
@@ -3134,6 +3144,191 @@ void testSlashNameCreate(const fs::path &fixture)
                  "OK\n";
 }
 
+// 18. #440: a rating onto rekordbox goes into OneLibrary only over the
+//     rating the page read there. One track's rating restored (the record
+//     says Seabass wrote 3 stars, Engine has them, the export dropped them),
+//     and between the page's read and Save OneLibrary's rating of it:
+//     Changed, set to 2 stars: left alone in both halves, the summary names
+//     the track; Same: written into both; Unreadable, a value that is no
+//     rating: left alone in both, and said; NoOneLibrary, the stick has none:
+//     written into export.pdb as before (testOneLibraryRatingSinceRead;
+//     argv[2] "rating" runs it alone).
+enum class RatingSince { Changed, Same, Unreadable, NoOneLibrary };
+
+void testOneLibraryRatingSinceRead(const fs::path &fixture, RatingSince since)
+{
+    namespace ol = seabass::infrastructure::onelibrary;
+    const std::map<RatingSince, std::string> names{{RatingSince::Changed, "changed"},
+                                                   {RatingSince::Same, "same"},
+                                                   {RatingSince::Unreadable, "unreadable"},
+                                                   {RatingSince::NoOneLibrary, "none"}};
+    const auto stick = testing::makeEngineChangeStick(fixture, "export_sync_onelibrary_rating_" + names.at(since));
+    const std::string stickRoot = pathToUtf8(stick.root);
+    const std::string pioneer = pathToUtf8(stick.pioneer);
+    if (since == RatingSince::NoOneLibrary) {
+        for (const char *file : {"exportLibrary.db", "exportLibrary.db-wal", "exportLibrary.db-shm"}) {
+            fs::remove(stick.pioneer / "rekordbox" / file);
+        }
+    }
+
+    // The track: a rekordbox row whose file Engine lists once, and
+    // OneLibrary too where the stick has it.
+    const auto candidates = testing::rekordboxTracks(stick, 60);
+    std::optional<seabass::domain::Track> chosen;
+    std::string engineId;
+    std::vector<std::int64_t> contentIds;
+    for (const auto &track : candidates) {
+        if (track.filename.empty() || track.filename.find('\'') != std::string::npos) {
+            continue;
+        }
+        const auto engine = testing::sqlRows(stick.db, "SELECT id FROM Track WHERE filename = '" + track.filename + "';");
+        if (engine.size() != 1) {
+            continue;
+        }
+        if (since != RatingSince::NoOneLibrary) {
+            const auto rows = ol::oneLibraryRatingsOf(pioneer, {track.filePath});
+            if (rows.count(track.filePath) == 0 || rows.at(track.filePath).size() != 1) {
+                continue;
+            }
+            contentIds = {rows.at(track.filePath).front().contentId};
+        }
+        chosen = track;
+        engineId = engine[0][0];
+        break;
+    }
+    assert(chosen && "the fixture has a track both catalogs list once");
+    const seabass::domain::Track track = *chosen;
+    const std::string inOneLibrary = contentIds.empty() ? std::string() : std::to_string(contentIds.front());
+    std::cout << "  track \"" << track.title << "\" (rekordbox " << track.sourceId << ", Engine " << engineId
+              << ", OneLibrary " << (inOneLibrary.empty() ? "none" : inOneLibrary) << ")\n";
+    const auto pdbRating = [&]() {
+        for (const auto &t : testing::rekordboxTracks(stick, 60)) {
+            if (t.sourceId == track.sourceId) {
+                return seabass::domain::effectiveRating(t.rating);
+            }
+        }
+        assert(false && "the track is still in export.pdb");
+        return std::optional<int>{};
+    };
+    const auto oneLibraryRating = [&]() {
+        const auto rows = ol::oneLibraryRatingsOf(pioneer, {track.filePath});
+        assert(rows.count(track.filePath) == 1 && rows.at(track.filePath).size() == 1);
+        return rows.at(track.filePath).front();
+    };
+
+    // A first save of nothing ticked, for a record.
+    RekordboxExportSyncController controller;
+    const auto untickAll = [&]() {
+        for (const char *section : {"playlists", "tracksToAdd", "tracksToRemove", "membership", "metadataToEngine",
+                                    "cuesToEngine", "restoresToRekordbox"}) {
+            controller.setSectionIncluded(QString::fromLatin1(section), false);
+        }
+    };
+    analyze(controller, stick);
+    assert(controller.errorMessage().isEmpty());
+    untickAll();
+    controller.stageSelected();
+    LibraryEditSession *session = sessionOf(stick);
+    const auto save = [&]() {
+        return saveAndWait(session, controller, [](LibraryEditSession *s, RekordboxExportSyncController &) { s->save(); });
+    };
+    assert(save().value("error").toString().isEmpty());
+
+    // The record says Seabass wrote 3 stars, Engine has them, and the
+    // export dropped them: the page restores them onto rekordbox.
+    {
+        seabass::infrastructure::rekordbox::PdbRowWriter rows(pathToUtf8(stick.pioneer / "rekordbox" / "export.pdb"));
+        assert(rows.setTrackRating(static_cast<std::uint32_t>(std::stoul(track.sourceId)), 0) && rows.commit());
+    }
+    seabass::infrastructure::engine::LibdjinteropEngineCueWriter(stick.engineUtf8()).writeRating(engineId, 3);
+    if (!inOneLibrary.empty()) {
+        testing::execOnOneLibrary(stickRoot, "UPDATE content SET rating = 0 WHERE content_id = " + inOneLibrary);
+    }
+    {
+        auto record = *testing::readBaseline(stick);
+        const std::string key = testing::keyOf(stick, track);
+        bool found = false;
+        for (auto &row : record.tracks) {
+            if (row.pathKey == key) {
+                row.rating = 3;
+                row.ratingOrigin = seabass::domain::ValueOrigin::Seabass;
+                found = true;
+            }
+        }
+        assert(found && "the record lists the track");
+        record.trackIndex.invalidate();
+        testing::plantBaseline(stick, record);
+    }
+    seabass::gui::LibraryCatalogCache::instance().invalidateEveryCatalogOn(stickRoot);
+    analyze(controller, stick);
+    assert(controller.errorMessage().isEmpty());
+    untickAll();
+    int ratingRow = -1;
+    const auto &rows = rowsOf(controller);
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        const auto *m = rows[i].edit ? std::get_if<seabass::domain::MetadataEdit>(&*rows[i].edit) : nullptr;
+        if (rows[i].section == Section::RestoresToRekordbox && m
+            && m->direction == seabass::domain::MetadataEdit::Direction::ToRekordbox
+            && m->field == seabass::domain::MetadataEdit::Field::Rating && m->rekordbox.sourceId == track.sourceId) {
+            ratingRow = static_cast<int>(i);
+        }
+    }
+    assert(ratingRow >= 0 && "the page restores the rating onto rekordbox");
+    controller.setIncluded(ratingRow, true);
+    assert(controller.checkedCount() == 1);
+    controller.stageSelected();
+    assert(controller.errorMessage().isEmpty() && session->pendingCount() >= 1);
+
+    // Between the page's read and Save.
+    if (since == RatingSince::Changed) {
+        testing::execOnOneLibrary(stickRoot, "UPDATE content SET rating = 2 WHERE content_id = " + inOneLibrary);
+    } else if (since == RatingSince::Unreadable) {
+        testing::execOnOneLibrary(stickRoot, "UPDATE content SET rating = 'x' WHERE content_id = " + inOneLibrary);
+    }
+    const QVariantMap summary = save();
+    const QString notes = summary.value("notes").toString();
+    std::cout << "  error \"" << summary.value("error").toString().toStdString() << "\"; notes \""
+              << notes.toStdString() << "\"\n";
+    assert(summary.value("error").toString().isEmpty());
+    const QString title = QString::fromStdString(track.title.empty() ? track.filename : track.title);
+    switch (since) {
+    case RatingSince::Changed:
+        assert(notes.contains(title + QStringLiteral(" was left alone: its rating changed on the stick after you "
+                                                     "chose this. Look at it again on this page and choose anew.")));
+        assert(oneLibraryRating().rating == 2 && "OneLibrary's own rating is kept");
+        assert(!pdbRating() && "export.pdb is left as it was, so the two halves agree");
+        break;
+    case RatingSince::Same:
+        assert(!notes.contains(QStringLiteral("left alone")));
+        assert(oneLibraryRating().rating == 3);
+        assert(pdbRating() == 3);
+        break;
+    case RatingSince::Unreadable:
+        assert(notes.contains(title + QStringLiteral(" was left alone: its rating could not be read again at Save, "
+                                                     "so Seabass cannot tell what changed on the stick. Look at it "
+                                                     "again on this page and choose anew.")));
+        assert(!oneLibraryRating().readable && "the value is left as it was");
+        assert(!pdbRating());
+        break;
+    case RatingSince::NoOneLibrary:
+        assert(!notes.contains(QStringLiteral("left alone")));
+        assert(!fs::exists(stick.pioneer / "rekordbox" / "exportLibrary.db"));
+        assert(pdbRating() == 3);
+        break;
+    }
+    // Left alone, the rating is still to do: the page offers it again.
+    if (since == RatingSince::Changed || since == RatingSince::Unreadable) {
+        bool offered = false;
+        for (const auto &row : rowsOf(controller)) {
+            const auto *m = row.edit ? std::get_if<seabass::domain::MetadataEdit>(&*row.edit) : nullptr;
+            offered = offered || (m && m->field == seabass::domain::MetadataEdit::Field::Rating
+                                  && m->rekordbox.sourceId == track.sourceId);
+        }
+        assert(offered && "the record does not count the rating as written");
+    }
+    std::cout << "case 18 (#440: a rating onto rekordbox, OneLibrary's " << names.at(since) << " since the page read it) OK\n";
+}
+
 int main(int argc, char **argv)
 {
     seabass::tests::assumeNothingElseRunning();
@@ -3164,6 +3359,13 @@ int main(int argc, char **argv)
         }
         if (which == "damaged") {
             testDamagedEngineRow(fixture);
+            return 0;
+        }
+        if (which == "rating") {
+            for (const auto since : {RatingSince::Changed, RatingSince::Same, RatingSince::Unreadable,
+                                     RatingSince::NoOneLibrary}) {
+                testOneLibraryRatingSinceRead(fixture, since);
+            }
             return 0;
         }
         if (which == "slash") {
@@ -3216,6 +3418,9 @@ int main(int argc, char **argv)
     testAnalysisOffSaid(fixture);
     testDamagedEngineRow(fixture);
     testSlashNameCreate(fixture);
+    for (const auto since : {RatingSince::Changed, RatingSince::Same, RatingSince::Unreadable, RatingSince::NoOneLibrary}) {
+        testOneLibraryRatingSinceRead(fixture, since);
+    }
     std::cout << "rekordbox_export_sync_controller_test: all cases OK\n";
     return 0;
 }

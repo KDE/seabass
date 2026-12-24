@@ -219,10 +219,17 @@ struct AnnotationOutcome
     // written into export.pdb" whatever had failed, which was the wrong
     // room as soon as the mirror could fail the change too.
     QString error;
+    // #440: OneLibrary's rating was not as the page read it (Changed), or
+    // could not be read (Unreadable): nothing was written, export.pdb
+    // included.
+    std::optional<infrastructure::onelibrary::OneLibraryCueWriter::RatingSinceRead> ratingLeftAlone;
 };
 
+// `ratingAsRead`, when given (#440), is OneLibrary's rating of the track as
+// the page read it, nullopt when it could not be read.
 AnnotationOutcome applyAnnotation(SaveContext &ctx, RestoreWriterContext &writer, const QString &format, const QString &path,
-                      const std::string &sourceId, const domain::MetadataRestoreProposal &proposal)
+                      const std::string &sourceId, const domain::MetadataRestoreProposal &proposal,
+                      const std::optional<infrastructure::onelibrary::OneLibraryRatingsAsRead> *ratingAsRead)
 {
     const std::optional<int> stars = proposal.ratingOffered ? proposal.rating : std::nullopt;
     const std::optional<std::string> comment =
@@ -260,6 +267,44 @@ AnnotationOutcome applyAnnotation(SaveContext &ctx, RestoreWriterContext &writer
 
     if (format == "rekordbox") {
         AnnotationOutcome outcome;
+        // #440: a rating the page read from export.pdb alone, OneLibrary's
+        // read with it. OneLibrary's is read again and written in one
+        // transaction, before export.pdb: as read, both take the rating;
+        // otherwise neither does, so the two halves of the library are not
+        // split over a rating the page never saw. `mirrorRatingDone`:
+        // OneLibrary's half done here, written or with no row to write.
+        bool mirrorRatingDone = false;
+        using RatingSinceRead = infrastructure::onelibrary::OneLibraryCueWriter::RatingSinceRead;
+        if (stars && ratingAsRead && writer.mirror && !proposal.stickTrack.filePath.empty()) {
+            RatingSinceRead since = RatingSinceRead::Unreadable;
+            try {
+                if (*ratingAsRead) {
+                    since = writer.mirror->writeRatingForPathIfAsRead(proposal.stickTrack.filePath, *stars,
+                                                                      **ratingAsRead);
+                }
+            } catch (const std::exception &e) {
+                // The write itself failed: as for the mirror below.
+                ctx.log().record(std::string(LogTag) + ": OneLibrary rating write failed: " + e.what());
+                outcome.ok = false;
+                outcome.error = QStringLiteral("Could not write the rating into Device Library Plus for \"%1\": "
+                                               "%2. The save stops here and puts back what it wrote.")
+                                    .arg(QString::fromStdString(proposal.stickTrack.title), QString::fromUtf8(e.what()));
+                return outcome;
+            }
+            switch (since) {
+            case RatingSinceRead::Written:
+                mirrorRatingDone = true;
+                break;
+            case RatingSinceRead::NotListed:
+                ctx.log().record(std::string(LogTag) + ": OneLibrary does not list this file; nothing to mirror");
+                mirrorRatingDone = true;
+                break;
+            case RatingSinceRead::Changed:
+            case RatingSinceRead::Unreadable:
+                outcome.ratingLeftAlone = since;
+                return outcome;
+            }
+        }
         // The rating is a one-byte field in export.pdb, which no cue
         // write touches, so it needs a writer of its own.
         //
@@ -314,7 +359,8 @@ AnnotationOutcome applyAnnotation(SaveContext &ctx, RestoreWriterContext &writer
         // that takes a comment at all, and giving up a write that had
         // nothing wrong with it helps nobody.
         bool mirrorTookIt = false;
-        if (writer.mirror && !proposal.stickTrack.filePath.empty()) {
+        const std::optional<int> mirrorStars = mirrorRatingDone ? std::nullopt : stars;
+        if (writer.mirror && !proposal.stickTrack.filePath.empty() && (mirrorStars || comment)) {
             try {
                 if (!writer.mirror->hasTrackAtPath(proposal.stickTrack.filePath)) {
                     // Not listed there at all, so there is no second copy
@@ -322,7 +368,7 @@ AnnotationOutcome applyAnnotation(SaveContext &ctx, RestoreWriterContext &writer
                     // inferred from the exception.
                     ctx.log().record(std::string(LogTag) + ": OneLibrary does not list this file; nothing to mirror");
                 } else {
-                    writer.mirror->writeAnnotationForPath(proposal.stickTrack.filePath, stars, comment);
+                    writer.mirror->writeAnnotationForPath(proposal.stickTrack.filePath, mirrorStars, comment);
                     mirrorTookIt = true;
                     // Deliberately NOT counted: this is exportLibrary.db,
                     // a different database from the one this session holds.
@@ -584,6 +630,32 @@ void RestoreMetadataChange::beforeSave(SaveContext &ctx)
     }
 }
 
+void RestoreMetadataChange::setOneLibraryRatingAsRead(
+    std::optional<infrastructure::onelibrary::OneLibraryRatingsAsRead> asRead)
+{
+    m_checkOneLibraryRating = true;
+    m_oneLibraryRatingAsRead = std::move(asRead);
+}
+
+namespace
+{
+// The note for a rating left alone (#440), in the words of #424's
+// changedSinceStagedNote() (staged_track_check.hpp), which this folds into
+// once that lands.
+QString ratingSinceReadNote(const std::string &title, bool unreadable)
+{
+    const QString name = QString::fromStdString(title);
+    if (unreadable) {
+        return QStringLiteral("%1 was left alone: its rating could not be read again at Save, so Seabass cannot "
+                              "tell what changed on the stick. Look at it again on this page and choose anew.")
+            .arg(name);
+    }
+    return QStringLiteral("%1 was left alone: its rating changed on the stick after you chose this. Look at it again "
+                          "on this page and choose anew.")
+        .arg(name);
+}
+}  // namespace
+
 ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
 {
     const domain::Track &track = m_proposal.stickTrack;
@@ -803,7 +875,27 @@ ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
         }
     }
 
-    const AnnotationOutcome annotation = applyAnnotation(ctx, writer, m_format, m_path, sourceId, m_proposal);
+    m_ratingLeftAlone = false;
+    const AnnotationOutcome annotation = applyAnnotation(ctx, writer, m_format, m_path, sourceId, m_proposal,
+                                                         m_checkOneLibraryRating && !m_proposal.cuesOffered
+                                                             ? &m_oneLibraryRatingAsRead
+                                                             : nullptr);
+    // #440: OneLibrary's rating changed since the page read it, or cannot be
+    // read: the rating is left alone in both halves, and the track named.
+    if (annotation.ratingLeftAlone) {
+        m_ratingLeftAlone = true;
+        const std::string title = track.title.empty() ? track.filename : track.title;
+        const bool unreadable =
+            *annotation.ratingLeftAlone == infrastructure::onelibrary::OneLibraryCueWriter::RatingSinceRead::Unreadable;
+        ctx.addSummaryNote(ratingSinceReadNote(title, unreadable));
+        ctx.log().record(std::string(LogTag) + ": left the rating of \"" + title + "\" (" + m_format.toStdString()
+                         + ", id=" + sourceId + ") alone: OneLibrary's rating "
+                         + (unreadable ? "could not be read again at Save" : "changed on the stick after it was staged"));
+        if (wroteIntoWriteRoot) {
+            writer.session.noteItemApplied();
+        }
+        return ChangeOutcome::leaveAlone();
+    }
     // Every format, rekordbox included: the rating goes into
     // session.writeRoot()/rekordbox/export.pdb, which IS the scratch
     // copy when this save has one. Only the cue write above is exempt
