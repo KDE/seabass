@@ -173,6 +173,8 @@ bool sqlExec(const fs::path &db, const std::string &sql)
 {
     sqlite3 *handle = nullptr;
     bool ok = sqlite3_open_v2(pathToUtf8(db).c_str(), &handle, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK;
+    // The store waits this long for another connection too.
+    sqlite3_busy_timeout(handle, 5000);
     char *message = nullptr;
     ok = ok && sqlite3_exec(handle, sql.c_str(), nullptr, nullptr, &message) == SQLITE_OK;
     if (!ok) {
