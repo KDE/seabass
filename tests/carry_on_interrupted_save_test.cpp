@@ -4106,8 +4106,10 @@ int main(int argc, char **argv)
         // 32h. m.db cannot be checked because it does not read, the rest of
         //      the stick does: damaged, and Undo is advised, not "press Save
         //      again" for ever (#428). When the backup does not read either,
-        //      it is the stick. SQLite is kept out by a lock here; the reads
-        //      that fail are the hook's.
+        //      it is the stick. SQLite is kept out by a folder where the
+        //      log would be: no copy to check can be made. Not by a lock:
+        //      on Windows a file somebody has open is never called damaged.
+        //      The reads that fail are the hook's.
         for (const bool stickFails : {false, true}) {
             const std::string name = stickFails ? "case 32h, the stick" : "case 32h, the file";
             Stick stick(scratch / (stickFails ? "thirty-two-h-stick" : "thirty-two-h"));
@@ -4115,10 +4117,8 @@ int main(int argc, char **argv)
             cutOffLeaving(name, stick, Left::Whole, session);
             const fs::path db = stick.engine / "Database2" / "m.db";
             stageNext(session, stick);
-            sqlite3 *other = nullptr;
-            check(sqlite3_open(pathToUtf8(db).c_str(), &other) == SQLITE_OK
-                      && sqlite3_exec(other, "BEGIN EXCLUSIVE", nullptr, nullptr, nullptr) == SQLITE_OK,
-                  name + ": SQLite cannot check it");
+            const fs::path inTheWay = stick.engine / "Database2" / "m.db-wal";
+            check(fs::create_directory(inTheWay), name + ": SQLite cannot check it");
             QSignalSpy finished(session, &LibraryEditSession::saveFinished);
             QVariantMap summary;
             {
@@ -4131,7 +4131,7 @@ int main(int argc, char **argv)
                 session->save();
                 summary = finishOne(finished);
             }
-            sqlite3_close(other);
+            fs::remove(inTheWay);
             if (!stickFails) {
                 refusedFor(name, summary, "the Engine library is damaged", stick, session);
             } else {
@@ -4149,9 +4149,44 @@ int main(int argc, char **argv)
             session->discard();
             std::cout << name << " (does not read) done\n";
         }
+#if defined(_WIN32)
+        // 32h2. The same reads fail, but another program holds m.db: said as
+        //       locked, with what to do, never as damaged. Windows only,
+        //       where it can be told that a file is open.
+        {
+            Stick stick(scratch / "thirty-two-h2");
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-32h2"), stick);
+            cutOffLeaving("case 32h2", stick, Left::Whole, session);
+            const fs::path db = stick.engine / "Database2" / "m.db";
+            const std::string whole = read(db);
+            stageNext(session, stick);
+            sqlite3 *other = nullptr;
+            check(sqlite3_open(pathToUtf8(db).c_str(), &other) == SQLITE_OK
+                      && sqlite3_exec(other, "BEGIN EXCLUSIVE", nullptr, nullptr, nullptr) == SQLITE_OK,
+                  "case 32h2: another program holds it");
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            std::string error;
+            {
+                const testing::ReadStops stops(db, 3);
+                session->save();
+                error = finishOne(finished).value("error").toString().toStdString();
+            }
+            sqlite3_close(other);
+            check(error.find("m.db could not be checked (database is locked)") != std::string::npos
+                      && error.find("Close any other program that uses the stick") != std::string::npos
+                      && error.find("then press Save again") != std::string::npos
+                      && error.find("damaged") == std::string::npos,
+                  "case 32h2: said as locked, with what to do: " + error);
+            check(read(db) == whole && stick.lines("the next save\n") == std::vector<int>{0, 0, 0}
+                      && session->pendingCount() == 1 && session->interruptedSave(),
+                  "case 32h2: nothing is written, the change stays staged");
+            session->discard();
+            std::cout << "case 32h2 (does not read while another program holds it: locked) done\n";
+        }
+#endif
         // 32j. m.db is damaged and the cut-off save never touched it: found
         //      by SQLite, and as a file that does not read (kept from SQLite
-        //      by a lock, as in 32h). Undo and the save after it do go
+        //      by a folder, as in 32h). Undo and the save after it do go
         //      through, as the text says.
         for (const bool unreadable : {false, true}) {
             const std::string name = unreadable ? "case 32j, does not read" : "case 32j, damaged";
@@ -4160,18 +4195,18 @@ int main(int argc, char **argv)
             cutOffLeaving(name, stick, unreadable ? Left::Whole : Left::MDbDamaged, session, false);
             const fs::path db = stick.engine / "Database2" / "m.db";
             stageNext(session, stick);
-            sqlite3 *other = nullptr;
+            const fs::path inTheWay = stick.engine / "Database2" / "m.db-wal";
             std::optional<testing::ReadStops> stops;
             if (unreadable) {
-                check(sqlite3_open(pathToUtf8(db).c_str(), &other) == SQLITE_OK
-                          && sqlite3_exec(other, "BEGIN EXCLUSIVE", nullptr, nullptr, nullptr) == SQLITE_OK,
-                      name + ": SQLite cannot check it");
+                check(fs::create_directory(inTheWay), name + ": SQLite cannot check it");
                 stops.emplace(db, 3);
             }
             QSignalSpy finished(session, &LibraryEditSession::saveFinished);
             session->save();
             const QVariantMap summary = finishOne(finished);
-            sqlite3_close(other);
+            if (unreadable) {
+                fs::remove(inTheWay);
+            }
             notInBackup(name, summary, QStringLiteral("the Engine library is"), QStringLiteral("can't repair it"), stick, session);
             const std::string before = read(db);
             session->discard();
