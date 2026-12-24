@@ -619,6 +619,8 @@ void RestoreMetadataChange::beforeSave(SaveContext &ctx)
     m_sinceStaged = SinceStaged::Same;
     m_annotationSinceStaged = SinceStaged::Same;
     m_annotationChanged = {};
+    // Set by apply() alone, which may not get that far this time (#440).
+    m_ratingLeftAlone = false;
     domain::Track row = m_proposal.stickTrack;
     row.format = m_format.toStdString();
     row.sourceId = m_sourceId.toStdString();
@@ -655,10 +657,9 @@ QString starsWords(const std::optional<int64_t> &stars)
     return *stars == 1 ? QStringLiteral("1 star") : QStringLiteral("%1 stars").arg(*stars);
 }
 
-// The note for a rating left alone (#440), in the words of #424's
-// changedSinceStagedNote() (staged_track_check.hpp), which this folds into
-// once that lands, naming the library and, where its rows hold one,
-// OneLibrary's rating now. "Its rating changed" only when it did: other
+// The note for a rating left alone (#440), naming the library and, where
+// its rows hold one, OneLibrary's rating now: more than #424's
+// changedSinceStagedNote() (staged_track_check.hpp) can say. "Its rating changed" only when it did: other
 // rows listing the track, or a rating that cannot be read, say that.
 QString ratingSinceReadNote(const std::string &title,
                             infrastructure::onelibrary::OneLibraryCueWriter::RatingSinceRead since,

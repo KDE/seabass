@@ -3187,6 +3187,11 @@ void testSlashNameCreate(const fs::path &fixture)
 //         row is unticked by Seabass, and a save of another track's rating
 //         past it leaves it offered, not declined: the next scan shows it
 //         again with its remark, and the remembered answer stays.
+//     This page's tracks carry no OneLibrary annotation, so the save's own
+//     look at the stick (#424, annotationSinceStaged()) finds OneLibrary
+//     "not checked here": Same shows that it is never taken for unreadable
+//     (the rating is written), Changed that the check above is the one that
+//     notices OneLibrary's newer rating.
 //     (testOneLibraryRatingSinceRead; argv[2] "rating" runs them alone, or
 //     argv[3] names one.)
 enum class RatingSince { Changed, Same, Unreadable, NoOneLibrary, NullToZero, ListedTwice, RowAdded, KnownBefore,
