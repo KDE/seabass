@@ -550,8 +550,8 @@ void TrackEditController::stageLeftAloneAgain()
     for (const auto &[id, edit] : leftAlone) {
         const TrackRows rows = m_index.rowsFor(edit.file.toStdString());
         const TrackField field = edit.value.field;
-        // Gone from the stick, or no longer to be written there: the
-        // save's own note stands.
+        // Gone from the stick, or listed there in a way Seabass does not
+        // write: the save's own note stands.
         if (!rows.refusal().empty()) {
             continue;
         }
@@ -571,9 +571,20 @@ void TrackEditController::stageLeftAloneAgain()
             settle(unreadableRatingNote(edit.name));
             continue;
         }
-        if (heldEverywhere(edit.value, rows)
-            || (field == TrackField::Comment && !commentLimitRefusal(edit.value.text, m_index.limitFor(rows)).empty())) {
+        if (heldEverywhere(edit.value, rows)) {
+            const bool none = field == TrackField::Rating ? !edit.value.rating : edit.value.text.empty();
+            settle(start
+                   + (none ? QStringLiteral("the stick has no ") + what + QStringLiteral(" for it, as you chose")
+                           : QStringLiteral("the stick has your ") + what + QStringLiteral(" already"))
+                   + QStringLiteral(", so there is nothing left to save."));
             continue;
+        }
+        if (field == TrackField::Comment) {
+            if (const QString why = commentNoLongerFits(edit.value.text, m_index.limitFor(rows)); !why.isEmpty()) {
+                settle(start + QStringLiteral("its comment changed on the stick after you chose this, and your new one "
+                                              "can no longer be written. ") + why);
+                continue;
+            }
         }
         if (!m_session->stageAgain(std::make_unique<TrackFieldEditChange>(m_rekordboxPath, m_enginePath,
                                                                           edit.file.toStdString(),
