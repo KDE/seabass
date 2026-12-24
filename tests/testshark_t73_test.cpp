@@ -6137,8 +6137,9 @@ void testOwnSaves()
                [&](const std::string &l) { return move(l, "B04", 3); });
     }
     // A record behind, and a change of rekordbox's that Sync cannot make
-    // yet, each for another reason. Saves in between leave it open: with
-    // the reason out of the way it is offered.
+    // yet, each for another reason. Saves in between, of Seabass's own or
+    // of the page syncing something else, leave it open: with the reason
+    // out of the way it is offered.
     const std::string added = [&] {
         const auto stick = makeStick("t73_open_key", "m-after-R3d.db", "rekordbox-baseline-export128.tsv.gz");
         return d::memberItemKey(5, seabass::gui::baselinePathKey(
@@ -6154,15 +6155,25 @@ void testOwnSaves()
             record.trackIndex.invalidate();
         }
     };
-    const auto offeredAfter = [&](const testing::EngineChangeStick &stick, const std::string &name, const auto &plant,
-                                  const auto &clear) {
+    const auto offeredAfter = [&](const testing::EngineChangeStick &stick, const std::string &reason, bool fromPage,
+                                  const auto &plant, const auto &clear) {
+        const std::string name = reason + (fromPage ? ", a sync between" : "");
         const Keys first = look(stick, name + ", nothing in the way");
         assert(std::count(first.begin(), first.end(), added) == 1 && "precondition: rekordbox's, and offered");
         plant();
         const Keys held = look(stick, name + ", in the way");
         assert(std::count(held.begin(), held.end(), added) == 0 && "precondition: Sync cannot make it");
-        save(stick, create("Beside It"), both);
-        save(stick, create("In Engine"), {QStringLiteral("engine")});
+        if (fromPage) {
+            save(stick, create("Only In rekordbox"), {QStringLiteral("rekordbox")});
+            RekordboxExportSyncController page;
+            analyze(page, stick);
+            page.stageSelected();
+            waitForSave(sessionOf(stick), page, false);
+            assert(page.checkedCount() == 0 && "the new playlist went in");
+        } else {
+            save(stick, create("Beside It"), both);
+            save(stick, create("In Engine"), {QStringLiteral("engine")});
+        }
         clear();
         if (look(stick, name + ", out of the way") != first) {
             wrong.push_back(name);
@@ -6173,30 +6184,32 @@ void testOwnSaves()
         assert(done);
         (void)done;
     };
-    {
-        const auto stick = makeStickBehind("t73_open_two_paths", [&](d::RekordboxBaseline &r) { withoutN2(r, false); });
-        sql(stick, "DELETE FROM PlaylistEntity WHERE listId = 6 AND trackId = 15;");
-        offeredAfter(stick, "two playlists at the path",
-                     [&] { sql(stick, "INSERT INTO Playlist (title, parentListId, isPersisted, nextListId, lastEditTime, "
-                                      "isExplicitlyExported) VALUES ('T73 Folder/T73 New', 0, 1, 0, '2026-12-20 10:00:00', 1);"); },
-                     [&] { sql(stick, "DELETE FROM Playlist WHERE title = 'T73 Folder/T73 New';"); });
-    }
-    {
-        const auto stick = makeStickBehind("t73_open_two_rows", [&](d::RekordboxBaseline &r) { withoutN2(r, false); });
-        sql(stick, "DELETE FROM PlaylistEntity WHERE listId = 6 AND trackId = 15;");
-        offeredAfter(stick, "two rows of the file",
-                     [&] { sql(stick, "INSERT INTO Track (path, filename, title, length) SELECT "
-                                      "replace(path, 'Contents', 'contents'), filename, title, length FROM Track WHERE id = 15;"); },
-                     [&] { sql(stick, "DELETE FROM Track WHERE path LIKE '../contents/%' AND id <> 15 AND "
-                                      "path = (SELECT replace(path, 'Contents', 'contents') FROM Track WHERE id = 15);"); });
-    }
-    {
-        const auto stick = makeStickBehind("t73_open_no_file", [&](d::RekordboxBaseline &r) { withoutN2(r, true); });
-        sql(stick, "DELETE FROM PlaylistEntity WHERE listId = 6 AND trackId = 15; DELETE FROM Track WHERE id = 15;");
-        const fs::path file = pathFromUtf8(fileOf(stick, "N2"));
-        fs::path away = file;
-        away += ".away";
-        offeredAfter(stick, "the file not there yet", [&] { fs::rename(file, away); }, [&] { fs::rename(away, file); });
+    for (const bool fromPage : {false, true}) {
+        {
+            const auto stick = makeStickBehind(std::string("t73_open_two_paths") + (fromPage ? "_page" : ""), [&](d::RekordboxBaseline &r) { withoutN2(r, false); });
+            sql(stick, "DELETE FROM PlaylistEntity WHERE listId = 6 AND trackId = 15;");
+            offeredAfter(stick, "two playlists at the path", fromPage,
+                         [&] { sql(stick, "INSERT INTO Playlist (title, parentListId, isPersisted, nextListId, lastEditTime, "
+                                          "isExplicitlyExported) VALUES ('T73 Folder/T73 New', 0, 1, 0, '2026-12-20 10:00:00', 1);"); },
+                         [&] { sql(stick, "DELETE FROM Playlist WHERE title = 'T73 Folder/T73 New';"); });
+        }
+        {
+            const auto stick = makeStickBehind(std::string("t73_open_two_rows") + (fromPage ? "_page" : ""), [&](d::RekordboxBaseline &r) { withoutN2(r, false); });
+            sql(stick, "DELETE FROM PlaylistEntity WHERE listId = 6 AND trackId = 15;");
+            offeredAfter(stick, "two rows of the file", fromPage,
+                         [&] { sql(stick, "INSERT INTO Track (path, filename, title, length) SELECT "
+                                          "replace(path, 'Contents', 'contents'), filename, title, length FROM Track WHERE id = 15;"); },
+                         [&] { sql(stick, "DELETE FROM Track WHERE path LIKE '../contents/%' AND id <> 15 AND "
+                                          "path = (SELECT replace(path, 'Contents', 'contents') FROM Track WHERE id = 15);"); });
+        }
+        {
+            const auto stick = makeStickBehind(std::string("t73_open_no_file") + (fromPage ? "_page" : ""), [&](d::RekordboxBaseline &r) { withoutN2(r, true); });
+            sql(stick, "DELETE FROM PlaylistEntity WHERE listId = 6 AND trackId = 15; DELETE FROM Track WHERE id = 15;");
+            const fs::path file = pathFromUtf8(fileOf(stick, "N2"));
+            fs::path away = file;
+            away += ".away";
+            offeredAfter(stick, "the file not there yet", fromPage, [&] { fs::rename(file, away); }, [&] { fs::rename(away, file); });
+        }
     }
     for (const auto &name : wrong) {
         std::cerr << "FAIL: " << name << "\n";

@@ -327,6 +327,7 @@ public:
         planCues();
         suppressDeclined();
         askWhereAuthorUnknown();
+        holdWhatIsRefused();
         // Held with the refusal they depend on (kindChanged's cascade).
         std::set<std::string> held(out.declinedSuppressed.begin(), out.declinedSuppressed.end());
         held.insert(heldBack.begin(), heldBack.end());
@@ -1728,6 +1729,9 @@ private:
             const std::string at = countAt(path) > 1 ? path : parent;
             claimedEnginePaths.insert(at);
             ambiguous(first.id, at, state);
+            for (const BaselinePlaylist *p : rest) {
+                holdPlaylist(p->id);
+            }
             settle(parentDeps);
             return;
         }
@@ -2875,6 +2879,9 @@ private:
 
             // Members only Engine's copy holds, of tracks rekordbox lists.
             for (const auto &key : em) {
+                if (duplicateKeys.count(key) && !rSet.count(key) && bSet.count(key)) {
+                    heldBack.insert(memberItemKey(r.id, key));
+                }
                 if (!eligible(key) || rSet.count(key)) {
                     continue;
                 }
@@ -2916,11 +2923,15 @@ private:
             // Members only rekordbox's copy holds.
             std::set<std::string> addSet;
             for (const auto &key : rm) {
+                if (!eligible(key) && !eSet.count(key)) {
+                    heldBack.insert(memberItemKey(r.id, key));
+                }
                 if (!eligible(key) || eSet.count(key)) {
                     continue;
                 }
                 // A track Engine neither lists nor gets: its own row says why.
                 if (!engineRow(key) && !addedKeys.count(key)) {
+                    heldBack.insert(memberItemKey(r.id, key));
                     continue;
                 }
                 if (bp && bSet.count(key)) {
@@ -3084,6 +3095,46 @@ private:
             }
             for (auto &edit : adds) {
                 out.membership.push_back(std::move(edit));
+            }
+        }
+    }
+
+    // The record keeps a playlist's members and order under this id.
+    void holdPlaylist(std::uint32_t id)
+    {
+        for (const BaselinePlaylist *list : {base ? base->findPlaylist(id) : nullptr, now.findPlaylist(id)}) {
+            for (const auto &member : list ? list->members : std::vector<std::string>()) {
+                heldBack.insert(memberItemKey(id, member));
+            }
+        }
+        heldBack.insert(orderItemKey(id));
+    }
+
+    // A refusal names the playlist or the file, and nothing of what is in
+    // it: rekordbox's changes there would go into the record with the next
+    // save of the page as if they were synced, and never be offered (#457).
+    void holdWhatIsRefused()
+    {
+        for (const auto &conflict : out.conflicts) {
+            const auto item = parseItemKey(conflict.header.key);
+            if (!item || !conflict.rekordboxChoice.empty() || !conflict.engineChoice.empty()) {
+                continue;
+            }
+            if (item->kind == ItemKey::Kind::Playlist) {
+                holdPlaylist(item->playlistId);
+            } else if (item->kind == ItemKey::Kind::Track) {
+                heldBack.insert(ratingItemKey(item->pathKey));
+                heldBack.insert(commentItemKey(item->pathKey));
+                if (const BaselineTrack *b = base ? base->findTrack(item->pathKey) : nullptr) {
+                    for (const auto &cue : b->cues) {
+                        heldBack.insert(cueItemKey(item->pathKey, cue.cue));
+                    }
+                }
+                if (const auto r = rByKey.find(item->pathKey); r != rByKey.end()) {
+                    for (const auto &cue : r->second->cues) {
+                        heldBack.insert(cueItemKey(item->pathKey, cue));
+                    }
+                }
             }
         }
     }

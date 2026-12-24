@@ -483,7 +483,9 @@ struct EngineUpdateProposal
     // Keys left out because the user declined them and rekordbox has not
     // changed them since, or because a row they depend on was left out.
     // Also the member and order items of a recorded playlist moved into
-    // a refused new folder (#124): the record keeps them as they were. A
+    // a refused new folder (#124), what is in a playlist or a file that a
+    // refusal names, and the members no row can put into Engine or take
+    // out of it (#457): the record keeps them as they were. A
     // conflict that holds items only while it is open lists them as its
     // own (EngineUpdateConflict::heldWhileOpen), not here.
     std::vector<std::string> declinedSuppressed;

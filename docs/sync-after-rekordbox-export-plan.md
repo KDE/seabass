@@ -353,7 +353,9 @@ undid what the player had done since. The save loop reads export.pdb
 before its first write and after its commit; when either read fails the
 save counts and the record stays whole as it was, its sequence too. The
 sequence moves on when a sync would touch nothing (#451), whatever items
-are still open.
+are still open. A sync from the page keeps what it refused out of the
+record in the same way: the members and order of a refused playlist, and
+the rating, comment and cues of a file Engine has twice.
 
 ## Domain
 
