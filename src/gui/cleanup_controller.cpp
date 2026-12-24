@@ -765,6 +765,26 @@ QString backupWhen(const QString &id)
     return when.toLocalTime().toString(QStringLiteral("d MMM yyyy, HH:mm"));
 }
 
+// "The Engine DJ library on this stick could not be read", for the catalogs
+// that could not be read, by format (#424). Empty for none.
+QString unreadLibrariesText(const std::vector<std::string> &formats)
+{
+    QStringList names;
+    for (const std::string &format : formats) {
+        const std::string_view engine = domain::product_names::kEngineDj;
+        names << (format == "engine"           ? QString::fromUtf8(engine.data(), static_cast<int>(engine.size()))
+                      : format == "onelibrary" ? QStringLiteral("OneLibrary")
+                                               : QStringLiteral("DeviceLibrary"));
+    }
+    if (names.isEmpty()) {
+        return {};
+    }
+    return names.size() == 1
+        ? QStringLiteral("The %1 library on this stick could not be read").arg(names.front())
+        : QStringLiteral("The %1 and %2 libraries on this stick could not be read")
+              .arg(names.mid(0, names.size() - 1).join(QStringLiteral(", ")), names.back());
+}
+
 // Runs on a worker thread: a record's size is a walk of its directory,
 // and over USB that is not something the window waits for.
 StaleBackupsListResult runListStaleBackupsTask(std::string backupDir, std::set<std::string> keep, int generation)
@@ -850,6 +870,9 @@ CleanupTaskResult runRescanTask(QString format, QString path, QString playlistNa
                                                                  std::move(tracks));
             tracks = std::move(scanRows.rows);
             result.collapsedAcrossCatalogs = scanRows.collapsedAcrossCatalogs;
+            if (!result.collapsedAcrossCatalogs) {
+                result.catalogsUnread = stickCatalogs.failed;
+            }
         }
 
         auto strays = infrastructure::cleanup::scanStrayFiles(
@@ -1194,6 +1217,16 @@ CleanupTaskResult runManualMergeTask(QString format, QString path, QString sourc
                                "file there in %2, then try again.")
                     .arg(library,
                          name(engine ? domain::product_names::kEngineDjDesktop : domain::product_names::kRekordbox));
+            return result;
+        }
+        // Unfolded, as a library could not be read: its save would leave the
+        // pair alone, so it is said now, naming that library (#424).
+        if (unfoldedWithOneLibraryUnsure(plan, format, path)) {
+            const QString unread = unreadLibrariesText(stickCatalogs.failed);
+            result.errorMessage =
+                (unread.isEmpty() ? QStringLiteral("A library on this stick could not be read") : unread)
+                + QStringLiteral(", so these tracks could not be compared across the libraries. Both were left as "
+                                 "they are. Check the stick, then try again.");
             return result;
         }
         result.plans = {std::move(plan)};
@@ -1595,6 +1628,30 @@ void CleanupController::onRescanFinished(CleanupTaskResult &&result)
                                        + result.spellingHeld.size() + result.missingHeld.size()
                                        + result.unreadableKeptHeld.size() + result.strandingHeld.size());
     m_model.setPlans(std::move(result.plans));
+    // Groups a library could not be compared for: offered, but not ticked,
+    // as their save would leave them alone, and said here with the library
+    // that could not be read rather than at Save (#424).
+    int notCompared = 0;
+    for (size_t i = 0; i < m_model.plans().size(); ++i) {
+        if (unfoldedWithOneLibraryUnsure(m_model.plans()[i], m_format, m_path)) {
+            m_model.setData(m_model.index(static_cast<int>(i)), false, CleanupPlanListModel::IncludedRole);
+            ++notCompared;
+        }
+    }
+    if (notCompared > 0) {
+        const QString unread = unreadLibrariesText(result.catalogsUnread);
+        if (!m_audioComparisonNote.isEmpty()) {
+            m_audioComparisonNote += QLatin1Char(' ');
+        }
+        m_audioComparisonNote += (unread.isEmpty() ? QStringLiteral("A library on this stick could not be read") : unread)
+            + (notCompared == 1
+                   ? QStringLiteral(", so 1 group of copies could not be compared across the libraries. It is not "
+                                    "ticked, as saving it would leave it as it is. Check the stick, then scan again.")
+                   : QStringLiteral(", so %1 groups of copies could not be compared across the libraries. They are "
+                                    "not ticked, as saving them would leave them as they are. Check the stick, then "
+                                    "scan again.")
+                         .arg(notCompared));
+    }
     // Groups staged before this rescan keep their mark if they are still
     // listed (the change itself lives in the session).
     for (const auto &[survivorId, info] : m_stagedBySurvivor) {

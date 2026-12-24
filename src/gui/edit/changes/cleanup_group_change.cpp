@@ -438,6 +438,22 @@ std::vector<BackupTarget> CleanupGroupChange::filesToBackup(SaveContext &ctx) co
     return targets;
 }
 
+bool unfoldedWithOneLibraryUnsure(const domain::DuplicateCleanupPlan &plan, const QString &format,
+                                  const QString &path)
+{
+    // An unfolded plan holds the browsed format's rows only, with
+    // OneLibrary's rating and comment left out, yet the save writes the
+    // kept copy's OneLibrary row and takes the others out of it by path. A
+    // file no catalog lists has no rows to fold, and no row to be unsure
+    // of: a group of those alone is not this case.
+    const auto folded = [](const domain::Track &copy) { return !copy.catalogRows.empty(); };
+    const auto listed = [](const domain::Track &copy) { return !copy.isUnreferenced; };
+    return !folded(plan.survivor) && std::none_of(plan.toRemove.begin(), plan.toRemove.end(), folded)
+        && (listed(plan.survivor) || std::any_of(plan.toRemove.begin(), plan.toRemove.end(), listed))
+        && (format == QLatin1String("rekordbox") || format == QLatin1String("onelibrary"))
+        && infrastructure::onelibrary::OneLibraryCueWriter::existsFor(path.toStdString());
+}
+
 void CleanupGroupChange::beforeSave(SaveContext &ctx)
 {
     m_changedSinceStaged.clear();
@@ -459,19 +475,8 @@ void CleanupGroupChange::beforeSave(SaveContext &ctx)
             m_changedSinceStaged.push_back(std::move(row));
         }
     };
-    // A plan the scan could not fold (a catalog unreadable then) holds the
-    // browsed format's rows only, with OneLibrary's rating and comment left
-    // out: nothing tells what OneLibrary held when you chose this, yet the
-    // save writes the kept copy's OneLibrary row and takes the others out
-    // of it by path. Unsure means conflict: the group is left alone. A
-    // file no catalog lists has no rows to fold, and no row to be unsure
-    // of: a group of those alone is not this case.
-    const auto folded = [](const domain::Track &copy) { return !copy.catalogRows.empty(); };
-    const auto listed = [](const domain::Track &copy) { return !copy.isUnreferenced; };
-    if (!folded(m_plan.survivor) && std::none_of(m_plan.toRemove.begin(), m_plan.toRemove.end(), folded)
-        && (listed(m_plan.survivor) || std::any_of(m_plan.toRemove.begin(), m_plan.toRemove.end(), listed))
-        && (m_format == QLatin1String("rekordbox") || m_format == QLatin1String("onelibrary"))
-        && infrastructure::onelibrary::OneLibraryCueWriter::existsFor(m_path.toStdString())) {
+    // Unsure means conflict: see unfoldedWithOneLibraryUnsure().
+    if (unfoldedWithOneLibraryUnsure(m_plan, m_format, m_path)) {
         domain::Track row = m_plan.survivor;
         row.format = "onelibrary";
         m_changedSinceStaged.push_back({std::move(row), SinceStaged::Unreadable, QStringLiteral("rating and comment")});

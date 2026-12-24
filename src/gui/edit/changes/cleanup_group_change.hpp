@@ -20,6 +20,14 @@ namespace seabass::gui
 enum class KeptCopyFile { Fine, Missing, CannotTell };
 KeptCopyFile keptCopyFile(const domain::DuplicateCleanupPlan &plan);
 
+// A plan the scan could not fold into files (a library unreadable then) on a
+// rekordbox or OneLibrary page of a stick with OneLibrary: nothing tells what
+// OneLibrary held when it was chosen, so its save leaves it alone (#424). The
+// one rule for the save and for the page that offers the plan. `path` is the
+// page's catalog path.
+bool unfoldedWithOneLibraryUnsure(const domain::DuplicateCleanupPlan &plan, const QString &format,
+                                  const QString &path);
+
 // One duplicate group cleaned up: the doomed copies' cues merged onto the
 // survivor, its missing bpm/key/artwork filled in from whichever copy has
 // each, the doomed rows removed with their playlists repointed at the

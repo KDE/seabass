@@ -28,9 +28,9 @@
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iterator>
 #include <map>
-#include <fstream>
 #include <iostream>
 #include <set>
 #include <string>
@@ -888,6 +888,57 @@ void handPickedPlansAsTheScan(const fs::path &scratch)
     std::cout << what << " is the same plan OK\n";
 }
 
+// #424: with Engine's library unreadable the scan cannot fold the rows into
+// files, and a save of such a group leaves it alone. The page says so before
+// anything is staged, naming Engine, and ticks none of those groups; a pair
+// picked by hand is refused for it.
+void unreadLibraryNamedBeforeStaging(const fs::path &scratch)
+{
+    const std::string what = "groups not compared for an unreadable Engine library";
+    const fs::path stick = fs::canonical(scratch) / "STICK-engine-unread";
+    stickWithOneTrack(stick);
+    const std::vector<Pair> pairs = addDuplicates(stick);
+    const fs::path database = stick / "Engine Library" / "Database2" / "m.db";
+    for (const char *side : {"-wal", "-shm", "-journal"}) {
+        fs::remove(fs::path(pathToUtf8(database) + side));
+    }
+    {
+        std::ofstream junk(database, std::ios::binary | std::ios::trunc);
+        junk << std::string(8192, 'x');
+    }
+    const fs::path pioneer = stick / "PIONEER";
+    auto *registry = EditSessionRegistry::instance();
+    LibraryEditSession *session =
+        registry->openSession(registry->libraryIdForPath(pathToQString(pioneer)), QStringLiteral("STICK"),
+                              pathToQString(pioneer), pathToQString(stick / "Engine Library"));
+
+    CleanupController scanned;
+    scanned.scan(QStringLiteral("rekordbox"), pathToQString(pioneer));
+    waitIdle(scanned);
+    const std::string note = scanned.audioComparisonNote().toStdString();
+    // The unfolded rows group two of the three pairs here, and the count is
+    // not this test's point: none of the groups offered may be ticked.
+    if (scanned.plansModel()->plans().empty() || scanned.includedCount() != 0
+        || note.find("The Engine DJ library on this stick could not be read") == std::string::npos
+        || note.find("not ticked") == std::string::npos) {
+        fail(what + ": the scan offers " + std::to_string(scanned.plansModel()->plans().size()) + " groups, "
+             + std::to_string(scanned.includedCount()) + " ticked, and says \"" + note + "\"");
+    }
+
+    const QStringList ids = rowsTitled(stick, pairs[0].title);
+    CleanupController byHand;
+    byHand.planManualMerge(QStringLiteral("rekordbox"), pathToQString(pioneer), ids[0], ids[1]);
+    waitIdle(byHand);
+    const std::string refusal = byHand.errorMessage().toStdString();
+    if (!byHand.plansModel()->plans().empty() || byHand.includedCount() != 0
+        || refusal.find("The Engine DJ library on this stick could not be read") == std::string::npos) {
+        fail(what + ": by hand it lists " + std::to_string(byHand.plansModel()->plans().size())
+             + " groups and says \"" + refusal + "\"");
+    }
+    (void)session;
+    std::cout << what << " is said before staging OK\n";
+}
+
 void addCopyToPlus(const fs::path &stick, const seabass::domain::Track &original)
 {
     namespace infra = seabass::infrastructure;
@@ -1297,6 +1348,7 @@ int main(int argc, char **argv)
     refusedPairListsNothing(scratch, false);
     refusedPairListsNothing(scratch, true);
     handPickedPlansAsTheScan(scratch);
+    unreadLibraryNamedBeforeStaging(scratch);
     strandingGroupIsTold(scratch);
     deadKeptRowInPlusRefused(scratch);
     return EXIT_SUCCESS;

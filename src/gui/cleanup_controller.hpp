@@ -289,6 +289,8 @@ struct CleanupTaskResult
     // the others hold -- see runRescanTask() for why that forbids
     // collapsing rather than merely reducing what is found.
     bool collapsedAcrossCatalogs = false;
+    // The catalogs that could not be read when it was false, by format.
+    std::vector<std::string> catalogsUnread;
 
     // Lining the copies up before their cues are merged (domain/
     // duplicate_cue_shift.hpp): pairs that could not be lined up, and
