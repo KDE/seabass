@@ -58,7 +58,7 @@ struct EngineUpdateStickFacts
     // and that it ran, so a second call changes nothing.
     std::vector<domain::PlaylistTracksChild> tracksChildrenGone;
     bool tracksChildrenFolded = false;
-    // And the renamed ones no record knows (#445), for the planner.
+    // And the renamed ones (#445), for the planner.
     std::vector<domain::RenamedTracksPlaylist> tracksChildrenRenamed;
 };
 

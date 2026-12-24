@@ -505,6 +505,9 @@ struct RenamedTracksPlaylist
     std::string childPath;
     std::string childName;
     bool folded = false;  // its tracks are the folder's now
+    // The record has the folder as Engine's playlist, so the ids are the
+    // pairing's: only what the child holds can still say otherwise.
+    bool recorded = false;
 };
 
 // One Engine playlist or folder as the stick has it.
@@ -561,8 +564,8 @@ struct EngineUpdateInput
     // another folder than rekordbox's. Without a record that says so the
     // planner refuses it, and never creates it a second time.
     std::vector<PlaylistTracksChild> tracksChildren;
-    // The children foldTracksChildren found renamed, with no record of
-    // them (#445): the planner folds on, or refuses the folder.
+    // The children foldTracksChildren found renamed (#445): the planner
+    // folds on, or refuses the folder.
     std::vector<RenamedTracksPlaylist> tracksChildrenRenamed;
 };
 
@@ -586,9 +589,11 @@ struct EngineUpdateInput
 // pair whose ids now name another folder's playlists (export.pdb reuses
 // the ids of deleted playlists, a re-export may number them anew):
 // tracksChildFits() tells them, for the record as for the stick.
-// A child under another name than Seabass gave it, that the baseline does
-// not know as its folder's own tracks, goes into `renamed`: only
-// Engine's playlists tell whether it is still that child (#445).
+// A child under another name than Seabass gave it goes into `renamed`: only
+// Engine's playlists, or the tracks the baseline has for the folder, tell
+// whether it is still that child (#445). One the baseline knows under
+// another name as well is a playlist of its own: it is not folded, on the
+// stick nor in the baseline.
 std::vector<PlaylistTracksChild> foldTracksChildren(std::vector<Track> &rekordbox,
                                                     std::vector<PlaylistInfo> &playlists,
                                                     RekordboxBaseline *baseline,

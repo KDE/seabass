@@ -5030,7 +5030,7 @@ int main()
             const auto again = folded(after, record, paired);
             assert(nothingWritten(again) && asked(again, 10) == 1 && again.conflicts.size() == 1);
 
-            // Settled in Library Health: the name Seabass gave it, or a
+            // Settled in Browse: the name Seabass gave it, or a
             // playlist of the user's own beside the folder.
             World named = after;
             named.rekordboxPlaylists[1] = {"X/X tracks", false, 11, 10, "X tracks"};
@@ -5126,6 +5126,93 @@ int main()
             const auto record = recordAfterSave(base, shown, p);
             assert(recorded(record, 10) && recorded(record, 10)->path == "Old"
                    && recorded(record, 10)->members == Deps{"music/c.mp3"});
+        }
+        // With a record of X as the one playlist, {A, B}: "Mine" refilled
+        // with D alone may be another playlist (rekordbox gives ids again).
+        // Asked, and neither A nor B goes out of Engine's X.
+        {
+            World before = mine();
+            auto base = baselineOf(before);
+            foldTracksChildren(before.rekordbox, before.rekordboxPlaylists, nullptr, paired);
+            base = baselineOf(before);
+            assert(recorded(base, 10) && !recorded(base, 10)->folder && recorded(base, 10)->members.size() == 2);
+            World w = withD(mine(), true);
+            w.rekordbox[0].playlists.clear();
+            w.rekordbox[1].playlists.clear();
+            const auto p = folded(w, base, paired);
+            assert(nothingWritten(p) && asked(p, 10) == 1 && p.conflicts.size() == 1);
+            assert(p.conflicts[0].header.reasonText.find("holds none of the 2 tracks") != std::string::npos);
+            std::cout << "  #445: " << p.conflicts[0].header.reasonText << "\n";
+            // The playlist inside goes on, and that save leaves X recorded
+            // as it was: asked again.
+            World more = w;
+            more.rekordbox[3].playlists.push_back({"X/Sub", 1, 12});
+            const auto q = folded(more, base, paired);
+            assert(asked(q, 10) == 1 && q.membership.size() == 1 && q.membership[0].playlistPath == "X/Sub"
+                   && q.membership[0].header.checkedByDefault);
+            World shown = more;
+            foldTracksChildren(shown.rekordbox, shown.rekordboxPlaylists, nullptr, paired);
+            const auto after = recordAfterSave(base, shown, q);
+            assert(recorded(after, 10) && recorded(after, 10)->members == recorded(base, 10)->members);
+            more.engine[3].playlists = {{"X/Sub", 1, 2}};
+            const auto again = folded(more, after, paired);
+            assert(nothingWritten(again) && asked(again, 10) == 1);
+            // Half of them kept: the same playlist, its changes as they come.
+            World half = withD(mine(), true);
+            half.rekordbox[1].playlists.clear();
+            const auto h = folded(half, base, paired);
+            assert(h.conflicts.empty() && removes(h) == 1 && h.membership.size() == 2);
+            for (const auto &m : h.membership) {
+                assert(m.playlistPath == "X" && m.header.checkedByDefault);
+            }
+            // Engine's X holds the same already: nothing to ask.
+            World same = w;
+            same.engine[0].playlists.clear();
+            same.engine[1].playlists.clear();
+            same.engine[3].playlists = {{"X", 0, 1}};
+            const auto s = folded(same, base, paired);
+            assert(nothingWritten(s) && s.conflicts.empty());
+        }
+        // A record by an older Seabass that synced "Mine" as a playlist of
+        // its own, in Engine too: a track added goes there, not into X.
+        {
+            World had = mine();
+            had.enginePlaylists.push_back({"X/Mine", false, 1});
+            had.enginePlaylists[2].id = 3;
+            had.engine[0].playlists = {{"X/Mine", 0, 3}};
+            had.engine[1].playlists = {{"X/Mine", 1, 3}};
+            const auto base = baselineOf(had);
+            const auto p = folded(withD(had, true), base, paired);
+            assert(p.conflicts.empty() && removes(p) == 0 && p.playlistsToDelete.empty() && p.playlistsToCreate.empty());
+            assert(p.membership.size() == 1 && p.membership[0].playlistPath == "X/Mine"
+                   && p.membership[0].pathKey == "music/d.mp3");
+            // Moved out, synced, and moved back in: still its own, and X,
+            // recorded with A, is asked about, not emptied.
+            World out = mine();
+            out.rekordboxPlaylists = {{"X", false, 10, 0, "X"}, {"Mine", false, 11, 0, "Mine"}};
+            out.rekordbox[0].playlists = {{"X", 0, 10}};
+            out.rekordbox[1].playlists = {{"Mine", 0, 11}};
+            out.rekordbox[2].playlists.clear();
+            World back = mine();
+            back.rekordbox[0].playlists.clear();
+            back.rekordbox[2].playlists.clear();
+            back.rekordboxPlaylists.pop_back();
+            back.enginePlaylists = {{"X", false, 1}, {"Mine", false, 1}};
+            back.enginePlaylists[0].id = 1;
+            back.enginePlaylists[1].id = 2;
+            back.engine[0].playlists = {{"X", 0, 1}};
+            back.engine[1].playlists = {{"Mine", 0, 2}};
+            back.engine[2].playlists.clear();
+            const auto q = folded(back, baselineOf(out), paired);
+            assert(removes(q) == 0 && q.playlistsToDelete.empty());
+            for (const auto &m : q.membership) {
+                assert(m.playlistPath != "X");
+            }
+            assert(q.playlistsToRename.size() == 1 && q.playlistsToRename[0].toPath == "X/Mine");
+            // X's own track is asked about, with the reason.
+            assert(std::count_if(q.conflicts.begin(), q.conflicts.end(), [](const EngineUpdateConflict &c) {
+                return c.header.reason == EngineUpdateReason::TracksChildGone && c.header.key == "member:10:music/a.mp3";
+            }) == 1);
         }
         // A re-export's ids at another folder, whose playlist shares nothing
         // with Engine's X: no concern of the pairing's, planned as it is.
