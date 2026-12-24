@@ -394,6 +394,25 @@ private Q_SLOTS:
         v.button(4, true);
         settle();
         QVERIFY(log.contains("pressed:pause"));
+        // A bouncing switch: up and down again within a poll or two is
+        // still the one press, on the way down and on the way up.
+        v.button(4, false);
+        c.poll();
+        v.button(4, true);
+        c.poll();
+        settle();
+        v.button(4, false);
+        c.poll();
+        v.button(4, true);
+        c.poll();
+        v.button(4, false);
+        c.poll();
+        QCOMPARE(log.count("pressed:pause"), 1);
+        // A real second press, after a steady release, counts.
+        settle(300);
+        v.button(4, true);
+        settle();
+        QCOMPARE(log.count("pressed:pause"), 2);
         v.button(4, false);
         settle();
     }

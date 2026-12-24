@@ -104,6 +104,12 @@ constexpr qint64 kRepeatNextMs = 120;
 
 constexpr int kPollIntervalMs = 16;
 
+// Pause and help count a press only once the button has been up this long
+// since its last release. A cheap stick's switch bounces: one push reads
+// as press, release, press a poll or two apart, and pause would pause and
+// resume at once.
+constexpr qint64 kRearmMs = 120;
+
 const char *const kHeldNames[] = {"left", "right", "up", "down", "fire", "harpoon"};
 
 } // namespace
@@ -137,6 +143,9 @@ struct GameController::Impl
     // does not act until it comes back.
     std::array<bool, InputCount> armed{{true, true, true, true}};
     std::array<qint64, InputCount> nextRepeat{};
+    // When pause / help last went up, for kRearmMs (-1: never).
+    qint64 pauseReleasedAt = -1;
+    qint64 helpReleasedAt = -1;
 
     // Per-device single-button and combo state, kept next to the device.
     struct Timing
@@ -399,9 +408,15 @@ struct GameController::Impl
                 }
             }
         }
-        if (now[Pause] && !prev[Pause])
+        auto steadyPress = [&](Input i, qint64 &releasedAt) {
+            const bool press = now[i] && !prev[i] && (releasedAt < 0 || nowMs - releasedAt >= kRearmMs);
+            if (!now[i] && prev[i])
+                releasedAt = nowMs;
+            return press;
+        };
+        if (steadyPress(Pause, pauseReleasedAt))
             Q_EMIT q->pressed(QStringLiteral("pause"));
-        if (now[Help] && !prev[Help])
+        if (steadyPress(Help, helpReleasedAt))
             Q_EMIT q->pressed(QStringLiteral("help"));
         prev = now;
     }
