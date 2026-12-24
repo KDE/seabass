@@ -5041,6 +5041,18 @@ if(TARGET seabass_edit)
         add_test(NAME carry_on_interrupted_save_test_${part} COMMAND carry_on_interrupted_save_test ${part})
         set_tests_properties(carry_on_interrupted_save_test_${part} PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 1200)
     endforeach()
+
+    # #102: one hot cue pad set, moved or cleared in all three libraries of
+    # a copy of the fixture, refused, rolled back, pulled and undone.
+    add_executable(cue_pad_change_test tests/cue_pad_change_test.cpp)
+    target_include_directories(cue_pad_change_test PRIVATE src tests)
+    target_link_libraries(cue_pad_change_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core Qt6::Concurrent Qt6::Qml Qt6::Test ZLIB::ZLIB DjInterop SQLite::SQLite3)
+    if(NOT WIN32)
+        target_link_libraries(cue_pad_change_test PRIVATE ${CMAKE_DL_LIBS})
+    endif()
+    add_test(NAME cue_pad_change_test COMMAND cue_pad_change_test
+        ${CMAKE_SOURCE_DIR}/tests/fixtures/one_stick_two_catalogs)
+    set_tests_properties(cue_pad_change_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 1200)
     set_tests_properties(cleanup_prune_stale_backups_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
 
     # Full Stick Backup's Name field through its controller, against real
