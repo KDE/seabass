@@ -565,6 +565,11 @@ void deadRowNotOffered(const fs::path &scratch, bool deadInDeviceLibrary)
 // #435: both libraries' spellings open the one file, which the folder lists
 // under a third. It is one file, so the group is offered: the other copy goes,
 // and the file both rows open stays.
+//
+// On a disk that tells letter case apart neither spelling opens anything:
+// "KEPT.mp3" is a file of its own that no library lists. The two rows still
+// fold into one copy, and that copy, the one a clean-up would keep, has no
+// file, so the group is not offered (#434).
 void thirdSpellingOffered(const fs::path &scratch)
 {
     const std::string what = "a third spelling on disk";
@@ -573,7 +578,14 @@ void thirdSpellingOffered(const fs::path &scratch)
     const fs::path folder = stick / "Contents" / "spellings";
     plantKeptAndCopy(stick, original, {"Kept.mp3", "kept.mp3", "KEPT.mp3"});
     if (!fs::exists(folder / "kept.mp3")) {
-        std::cout << "SKIPPED on a disk that tells letter case apart: " << what << std::endl;
+        if (!fs::exists(folder / "KEPT.mp3")) {
+            fail(what + ": the planted file is not there");
+        }
+        expectHeld(stick, what + ", where no library's spelling opens it",
+                   ": the file of the copy that would be kept is not on the stick.");
+        if (!fs::exists(folder / "KEPT.mp3") || !fs::exists(folder / "other copy.mp3")) {
+            fail(what + ": a file went from the stick");
+        }
         return;
     }
     const fs::path pioneer = stick / "PIONEER";
