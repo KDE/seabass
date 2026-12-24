@@ -383,6 +383,51 @@ bool carryCueOrigins(SaveContext &ctx, const std::string &stickRoot, const std::
     return true;
 }
 
+void endCueOrigins(SaveContext &ctx, const std::string &catalogPath, const domain::Track &row, int pad)
+{
+    using Status = CueOriginsLookup::Status;
+    const std::string key = cueOriginsKeyOf(catalogPath, row);
+    if (key.empty()) {
+        return;
+    }
+    const std::string stickRoot = infrastructure::paths::normalStickRootForCatalogPath(catalogPath);
+    SaveCueOrigins &save = saveOriginsOf(ctx, stickRoot);
+    SaveCueOrigins::Staged staged;
+    if (const auto it = save.thisChange.find(key); it != save.thisChange.end()) {
+        staged = it->second;
+    } else if (const auto landed = save.landed.find(key); landed != save.landed.end()) {
+        staged = landed->second;
+        staged.libraries.clear();
+        staged.inScratch = false;
+    } else {
+        staged.file = pathToUtf8(infrastructure::local::cueOriginsFile(pathFromUtf8(stickRoot), key));
+        const StickCueOriginsStore::File &file = save.fileAt(staged.file);
+        const CueOriginsLookup found = file.status == Status::Found
+            ? infrastructure::local::lookupCueOrigins(file.content, key)
+            : CueOriginsLookup{file.status, {}, file.error};
+        if (found.status != Status::Found) {
+            if (found.status != Status::None) {
+                ctx.log().record(std::string(Label) + ": no lines of " + key + " ended: " + found.error);
+            }
+            return;
+        }
+        staged.record = found.record;
+    }
+    const auto ended = std::erase_if(staged.record.cues, [&](const domain::CueOrigin &line) {
+        return line.origin.kind == domain::CuePoint::Kind::Hot && line.origin.hotCueNumber == pad
+            && !(line.library == "engine" && line.origin.isLoop);
+    });
+    if (ended == 0) {
+        return;
+    }
+    save.touch(key, staged.file);
+    protectFile(ctx, staged.file);
+    staged.title = titleOf(row);
+    staged.logs.push_back(std::string(Label) + ": ended " + std::to_string(ended) + " line(s) of hot cue "
+                          + std::to_string(pad) + " of " + staged.record.stickPath + ", set by hand");
+    save.thisChange[key] = std::move(staged);
+}
+
 void recordCueMoves(SaveContext &ctx, const std::string &catalogPath, const domain::Track &row,
                     const std::string &library, const std::vector<domain::CuePoint> &before,
                     const std::vector<domain::CuePoint> &after, const std::string &movedBy,

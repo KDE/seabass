@@ -84,6 +84,15 @@ std::optional<BackupTarget> cueOriginsBackupTargetAt(const std::string &file, co
 bool carryCueOrigins(SaveContext &ctx, const std::string &stickRoot, const std::string &oldKey,
                      const std::string &newKey, const std::string &newStickPath, bool rekordbox, bool engine);
 
+// The user sets, moves or clears hot cue `pad` of the catalog row `row` by
+// hand (#102): where it is, is their choice, so nothing is recorded, and
+// the lines of that pad in the row's record end, of every library, with
+// Put Back's offer. An Engine loop on the pad is not the pad's cue and keeps
+// its line. Written with the save's other records when it ends, backed up
+// before, so Undo Last Save has the lines back. A record without such a line
+// is not touched, nor one that cannot be read, which offers nothing.
+void endCueOrigins(SaveContext &ctx, const std::string &catalogPath, const domain::Track &row, int pad);
+
 // Just before a change writes `after` over `before` (one library's whole
 // cue list as the stick holds it, on its own timeline) for the catalog row
 // `row`, after every check that could still leave the track alone: the
