@@ -1650,6 +1650,37 @@ int main(int argc, char **argv)
         assert(!waitUntil([&] { return player.playing(); }, 1000));
         assert(!player.playWhenExtracted());
     });
+
+    // The other library's side picked while the extract runs, and again
+    // once it has landed (#397): one extract, which plays on.
+    runCase("case 30c (a side switch keeps the extract, under way or landed)", [&] {
+        const QString file = QString::fromStdString(seabass::pathToUtf8(cache / "Contents/big-tag.mp3"));
+        const auto switchTo = [&](PlaybackController &player, const QString &format) {
+            return player.switchSide(format, QString(), QStringLiteral("side"), file, format, QString(), QString(),
+                                     QVariantList{});
+        };
+        const auto before = extractFiles();
+        PlaybackController player;
+        seabass::infrastructure::local::holdExtractsMidStreamForTesting(true);
+        player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("side"), file, QStringLiteral("rekordbox"),
+                    QString(), QString(), QVariantList{});
+        assert(waitForPartialAbove(0));
+        const bool switched = switchTo(player, QStringLiteral("engine"));
+        const bool goesOn = player.extractingAudio() && player.playWhenExtracted();
+        seabass::infrastructure::local::holdExtractsMidStreamForTesting(false);
+        assert(switched && goesOn);
+        assert(waitUntil([&] { return player.playing() && player.position() > 0; }));
+        assert(player.currentFormat() == QStringLiteral("engine"));
+        assert(player.durationSerial() == player.trackSerial());
+        const fs::path extract = newExtractSince(before);
+        assert(!extract.empty());
+        int stops = 0;
+        QObject::connect(&player, &PlaybackController::playingChanged, &player, [&] { ++stops; });
+        const qint64 at = player.position();
+        assert(switchTo(player, QStringLiteral("rekordbox")));
+        assert(!player.extractingAudio() && player.playing() && player.position() >= at);
+        assert(stops == 0 && newExtractSince(before) == extract);
+    });
     runCase("case 31 (a backup whose archive is gone says so)", [&] {
         const fs::path moved = scratch / "damaged-moved.zip";
         fs::rename(damagedArchive, moved);

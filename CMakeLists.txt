@@ -8966,6 +8966,24 @@ if(TARGET seabass_audio_qt AND SEABASS_TESTS)
         ${CMAKE_SOURCE_DIR}/tests/fixtures/alignment)
     set_tests_properties(browsed_backup_browse_test PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 1200 LABELS "integration")
+
+    # The other library's side of the track that plays, shown without the
+    # player hearing of it (#397). On the real player, as above.
+    set(SEABASS_SWITCH_SIDE_TEST_SOURCES ${SEABASS_BROWSE_TEST_SOURCES})
+    list(REMOVE_ITEM SEABASS_SWITCH_SIDE_TEST_SOURCES tests/browsed_backup_browse_test.cpp)
+    add_executable(playback_switch_side_test tests/playback_switch_side_test.cpp ${SEABASS_SWITCH_SIDE_TEST_SOURCES})
+    target_include_directories(playback_switch_side_test PRIVATE src tests)
+    target_compile_options(playback_switch_side_test PRIVATE ${SEABASS_TESTING_LIBRARY_OPTIONS})
+    target_link_libraries(playback_switch_side_test PRIVATE
+        seabass_core_testing seabass_audio_qt
+        Qt6::Core Qt6::Gui Qt6::Multimedia Qt6::Qml Qt6::Concurrent)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_link_libraries(playback_switch_side_test PRIVATE Qt6::DBus)
+    endif()
+    add_test(NAME playback_switch_side_test COMMAND playback_switch_side_test
+        ${CMAKE_SOURCE_DIR}/tests/fixtures/beat-click)
+    set_tests_properties(playback_switch_side_test PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 1200 LABELS "integration")
 endif()
 
 add_executable(corpus_test tests/corpus_test.cpp tests/engine_edit_times.cpp)

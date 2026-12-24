@@ -2310,6 +2310,76 @@ TestCase {
         }
         player.stop();
     }
+    // #397: both libraries name one file, so the player plays on through
+    // the switch: no stop, no start, no seek, never back, and the view and
+    // the clock stay as they are. The last two picks come in one go.
+    function test_aSwitchOnOneFileLeavesThePlayerAlone_data() {
+        return [{tag: "playing, following", plays: true, scrolled: false},
+                {tag: "playing, scrolled", plays: true, scrolled: true},
+                {tag: "paused, following", plays: false, scrolled: false},
+                {tag: "paused, scrolled", plays: false, scrolled: true}];
+    }
+    function test_aSwitchOnOneFileLeavesThePlayerAlone(data) {
+        const open = openPaneOnRealFiles(true, data.plays, 20000);
+        const player = open.player;
+        const popup = open.popup;
+        tryVerify(() => popup.pxPerMs > 0, 5000, "laid out");
+        popup.zoomBy(2, popup.lineX);
+        if (data.scrolled) {
+            popup.scrollBy(400);
+        }
+        const span = popup.shownSpanMs;
+        const viewAt = popup.manualMs;
+        // The seek's own reports are not the switch's.
+        if (data.plays) {
+            tryVerify(() => player.position >= 20300, 10000, "playing on from the seek");
+        } else {
+            wait(200);
+        }
+        const heard = [];
+        let last = player.position;
+        const onPlaying = () => heard.push("playing " + player.playing);
+        const onSeeked = (ms) => heard.push("seek " + ms);
+        const onPosition = () => {
+            if (player.position < last) {
+                heard.push("back from " + last + " to " + player.position);
+            }
+            last = player.position;
+        };
+        player.playingChanged.connect(onPlaying);
+        player.seeked.connect(onSeeked);
+        player.positionChanged.connect(onPosition);
+        const box = findChild(popup.contentItem, "zoomSideBox");
+        for (const picks of [[1], [0], [1, 0]]) {
+            const before = player.position;
+            for (const side of picks) {
+                const clock = popup.smoothMs;
+                box.activated(side);
+                compare(player.currentFormat, side === 1 ? "engine" : "rekordbox", "that side is shown");
+                compare(popup.loadedSide, side);
+                compare(popup.pendingSideMs, -1, "nothing to wait for");
+                verify(popup.lengthKnown, "the length is still known");
+                compare(popup.smoothMs, clock, "the playhead does not jump");
+                compare(player.playing, data.plays, "as it was");
+            }
+            if (data.plays) {
+                tryVerify(() => player.position >= before + 300, 10000, "playing on");
+            } else {
+                wait(200);
+                compare(player.position, before, "still there");
+            }
+            fuzzyCompare(popup.shownSpanMs, span, 0.001, "at the same zoom");
+            compare(popup.attached, !data.scrolled, "following, or held, as before");
+            if (data.scrolled) {
+                compare(popup.manualMs, viewAt, "where it was scrolled to");
+            }
+        }
+        player.playingChanged.disconnect(onPlaying);
+        player.seeked.disconnect(onSeeked);
+        player.positionChanged.disconnect(onPosition);
+        compare(heard.join(", "), "", "the player hears nothing");
+        player.stop();
+    }
     // Picked back at once, before the first side's length came: the player
     // is at 0 and paused then, and neither is what the user had. A pick of
     // the side already on its way changes nothing.
