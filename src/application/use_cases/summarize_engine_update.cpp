@@ -36,6 +36,13 @@ bool engineUpdateTouchesLibrary(const domain::EngineUpdateProposal &p)
         || !p.tracksToRemove.empty() || !p.restoresToRekordbox.empty();
 }
 
+bool engineUpdateLeavesOpen(const domain::EngineUpdateProposal &p)
+{
+    return std::any_of(p.conflicts.begin(), p.conflicts.end(), [](const auto &c) {
+        return c.header.key.rfind("cue:", 0) != 0 && c.header.key.rfind("analysis:", 0) != 0;
+    });
+}
+
 std::set<std::string> engineUpdateItemKeys(const domain::EngineUpdateProposal &p)
 {
     std::set<std::string> keys(p.declinedSuppressed.begin(), p.declinedSuppressed.end());

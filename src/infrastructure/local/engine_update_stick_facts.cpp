@@ -45,6 +45,9 @@ application::EngineUpdateStickFacts readEngineUpdateStickFacts(const std::string
     if (!error.empty()) {
         throw std::runtime_error(error);
     }
+    if (facts.baseline && !facts.baseline->authorUnknown) {
+        facts.baseline->authorUnknown = savedSinceRecordInStep(pathFromUtf8(facts.stickRoot));
+    }
     // #361: which "<name> tracks" playlists are Engine playlists' own
     // tracks. Unread, they would plan as playlists of their own: a twin
     // "<name>/<name> tracks" in Engine.

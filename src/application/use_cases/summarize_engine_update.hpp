@@ -30,6 +30,10 @@ std::string engineUpdateNeedName(EngineUpdateNeed need);
 // the page shows them, and Sync can do nothing about them.
 bool engineUpdateTouchesLibrary(const domain::EngineUpdateProposal &proposal);
 
+// Whether a question or a refusal about the library stays open, whatever its
+// sides; not a cue's, a beat grid's or a waveform's.
+bool engineUpdateLeavesOpen(const domain::EngineUpdateProposal &proposal);
+
 // The item key of everything the plan names, refusals, Engine's own and
 // suppressed items included, with the cue items of a row and what a
 // conflict holds back: what a record must not move past while it is open.

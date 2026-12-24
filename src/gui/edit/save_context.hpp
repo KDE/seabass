@@ -723,6 +723,12 @@ public:
     // or puts it back from a backup (RestoreBackupsChange). The save loop's
     // own ledger step leaves the file alone.
     void noteRekordboxBaselineRecordedBySave() { m_baselineRecordedBySave = true; }
+    // Whether the record has every change Seabass made, as this save left
+    // it (RekordboxBaseline::authorUnknown); no unless said.
+    void noteRecordInStep(bool inStep) { m_recordInStep = inStep; }
+    bool recordInStep() const { return m_recordInStep; }
+    void noteUndoesASave() { m_undoesASave = true; }
+    bool undoesASave() const { return m_undoesASave; }
 
     // A sentence for the save's summary, beside its count: what part of
     // the save did that the count's unit cannot say (the beat grids and
@@ -1035,6 +1041,8 @@ private:
     std::vector<std::function<void(const AfterCommit &)>> m_afterCommitHooks;
     bool m_afterCommitRan = false;
     bool m_baselineRecordedBySave = false;
+    bool m_recordInStep = false;
+    bool m_undoesASave = false;
     QStringList m_summaryNotes;
     QStringList m_playlistOrderers;
     QStringList m_oneLibraryWrittenUnchecked;

@@ -51,6 +51,11 @@ struct BaselineAtSaveStart
     std::optional<std::uint64_t> baselineSequence;
     std::optional<std::uint64_t> pdbSequence;
     std::string error;  // the header could not be read
+    // The record has every change Seabass made so far
+    // (rekordboxBaselineInStep): a save that keeps it so says so in the log.
+    // Also asked of a save without a rekordbox path, which changes nothing
+    // the record holds.
+    bool inStep = false;
     // Whether the record is there could not be told (why): never taken
     // for no record, and never written over.
     std::string notLookedAt;
@@ -86,6 +91,10 @@ void readRekordboxBeforeSave(const SaveContext &ctx, BaselineAtSaveStart &start)
 // is, its sequence too, and the log says why: a record behind asks again,
 // a wrong one would undo what somebody did.
 //
+// A record not in step (an older Seabass saved and left its own changes out)
+// stays that way, and the plan asks instead of guessing, until a save finds
+// nothing left to ask: then it is levelled as above and in step from then on.
+//
 // Nothing when the stick had no baseline, or the save wrote nothing on the
 // rekordbox side and left export.pdb's sequence where it was (a failed
 // save among them). Written atomically, `label`'s record backing the file up
@@ -93,6 +102,15 @@ void readRekordboxBeforeSave(const SaveContext &ctx, BaselineAtSaveStart &start)
 // recorded or had nothing to record.
 QString recordOriginLedger(SaveContext &ctx, const BaselineAtSaveStart &start, const SaveContext::AfterCommit &after,
                            const std::string &label);
+// What Undo Last Save put back is in step when the record says so, and either
+// the save it took back found it so (`before`, from that save's line in the
+// log) or the record is at export.pdb's sequence.
+void noteRecordAfterUndo(SaveContext &ctx, bool before);
+// The last line of a save in the stick's log (RecordInStepLogLine), once its
+// record and everything else is written: when the save left the record in
+// step, or failed and went back to where it was. After Undo Last Save always
+// one line, the other one if the record is not in step.
+void logRecordInStep(SaveContext &ctx, const BaselineAtSaveStart &start, bool wentBack);
 
 // The remembered answers of `baseline` that stay in a record made from
 // `rekordbox` although their item was not offered: the analysis answers

@@ -152,6 +152,7 @@
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/local/kept_engine_analysis_file.hpp"
+#include "infrastructure/local/engine_update_stick_facts.hpp"
 #include "infrastructure/local/rekordbox_baseline_file.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
@@ -181,8 +182,10 @@ fs::path g_fixture;
 // A stick under the scratch root: the fixture's PIONEER (export 128) and
 // Contents, `engineDb` as Engine's m.db, `baseline` as Seabass's record.
 // An empty `baseline` leaves the stick without one.
+// `inStep`: the record as this Seabass keeps it, with every change of its
+// own; false: as an older one wrote it, which is what the fixture holds.
 testing::EngineChangeStick makeStick(const std::string &name, const std::string &engineDb,
-                                     const std::string &baseline)
+                                     const std::string &baseline, bool inStep = true)
 {
     testing::EngineChangeStick stick;
     stick.root = testing::scratchRoot() / name;
@@ -206,6 +209,18 @@ testing::EngineChangeStick makeStick(const std::string &name, const std::string 
     fs::create_directories(record.parent_path());
     fs::copy_file(g_fixture / "baseline" / baseline, record, ec);
     assert(!ec && "the record copies");
+    if (inStep) {
+        std::string error;
+        auto kept = seabass::infrastructure::local::readRekordboxBaseline(stick.root, &error);
+        assert(kept && kept->authorUnknown && "the fixture's record is an older Seabass's");
+        kept->authorUnknown = false;
+        const bool written = seabass::infrastructure::local::writeRekordboxBaseline(
+            stick.root, *kept, [](const std::string &) {}, &error);
+        assert(written);
+        (void)written;
+        std::ofstream(seabass::infrastructure::paths::stickOperationLog(stick.root))
+            << "2026-12-20T09:00:00  " << seabass::infrastructure::local::RecordInStepLogLine << "\n";
+    }
     return stick;
 }
 
@@ -5159,21 +5174,24 @@ void testReusedAtAPathEngineHas()
     std::cout << "reusedpath: the old playlist offered for deletion where Engine had the new path, saved OK\n";
 }
 
-// #124 on the page, saved: the record at 128 and Engine hold "T73 Old"
-// (B01) under the id rekordbox now gives the new folder "T73 NewF", which
-// holds "T73 NewF/T73 Kid" (B07); Engine's "T73 Old" also holds B02 since
-// the record. One refusal for the folder, one for the playlist in it;
-// saved with everything ticked, Engine has neither "T73 NewF" nor "T73
-// Kid" and keeps "T73 Old", and the next analysis refuses again.
-void testKindChangedRefused()
+struct KindChange
 {
-    const auto stick = makeStick("t73_kind_refused", "m-after-R3d.db", "rekordbox-baseline-export128.tsv.gz");
+    std::uint32_t folderId = 0;
+    std::uint32_t kidId = 0;
+    std::string b01;  // its path key
+};
+
+// The stick of testKindChangedRefused(). `rated`: with a change of its own,
+// so every round has a save.
+KindChange plantKindChange(const testing::EngineChangeStick &stick, bool rated)
+{
     std::string error;
     auto record = seabass::infrastructure::local::readRekordboxBaseline(stick.root, &error);
     assert(record && error.empty());
     const d::BaselineTrack *b01 = recordedTrack(*record, "b01");
     const d::BaselineTrack *b07 = recordedTrack(*record, "b07");
     assert(b01 && b07 && b07->pdbId);
+    const std::string b01Key = b01->pathKey;
     std::uint32_t folderId = 0;
     std::uint32_t kidId = 0;
     {
@@ -5182,8 +5200,9 @@ void testKindChangedRefused()
         kidId = pdb.createPlaylist(folderId, "T73 Kid", false);
         assert(folderId && kidId);
         assert(pdb.appendPlaylistEntries(kidId, {b07->pdbId}) == 1);
-        // A change of its own, so every round has a save.
-        assert(pdb.setTrackRating(b07->pdbId, b07->rating == 5 ? 3 : 5));
+        if (rated) {
+            assert(pdb.setTrackRating(b07->pdbId, b07->rating == 5 ? 3 : 5));
+        }
         assert(pdb.commit());
     }
     record->playlists.push_back(d::BaselinePlaylist{folderId, 0, false, "T73 Old", {b01->pathKey}});
@@ -5193,7 +5212,20 @@ void testKindChangedRefused()
     assert(seabass::infrastructure::engine::createEnginePlaylist(enginePath, std::vector<std::string>{"T73 Old"}) > 0);
     assert(seabass::infrastructure::engine::addToEnginePlaylistById(enginePath, seabass::infrastructure::engine::resolveEnginePlaylistId(enginePath, std::vector<std::string>{"T73 Old"}), trackIdOf(stick, "B01")));
     assert(seabass::infrastructure::engine::addToEnginePlaylistById(enginePath, seabass::infrastructure::engine::resolveEnginePlaylistId(enginePath, std::vector<std::string>{"T73 Old"}), trackIdOf(stick, "B02")));
+    return {folderId, kidId, b01Key};
+}
 
+// #124 on the page, saved: the record at 128 and Engine hold "T73 Old"
+// (B01) under the id rekordbox now gives the new folder "T73 NewF", which
+// holds "T73 NewF/T73 Kid" (B07); Engine's "T73 Old" also holds B02 since
+// the record. One refusal for the folder, one for the playlist in it;
+// saved with everything ticked, Engine has neither "T73 NewF" nor "T73
+// Kid" and keeps "T73 Old", and the next analysis refuses again.
+void testKindChangedRefused()
+{
+    const auto stick = makeStick("t73_kind_refused", "m-after-R3d.db", "rekordbox-baseline-export128.tsv.gz");
+    const auto [folderId, kidId, b01Key] = plantKindChange(stick, true);
+    std::string error;
     RekordboxExportSyncController controller;
     for (int round = 0; round < 2; ++round) {
         analyze(controller, stick);
@@ -5230,7 +5262,7 @@ void testKindChangedRefused()
     const auto after = seabass::infrastructure::local::readRekordboxBaseline(stick.root, &error);
     assert(after && error.empty());
     const auto *old = after->findPlaylist(folderId);
-    assert(old && old->path == "T73 Old" && !old->folder && old->members == std::vector<std::string>{b01->pathKey});
+    assert(old && old->path == "T73 Old" && !old->folder && old->members == std::vector<std::string>{b01Key});
     assert(!after->findPlaylist(kidId));
     std::cout << "kindrefused: nothing of a refused folder is made, and it is refused again OK\n";
 }
@@ -5450,6 +5482,18 @@ void saveOwn(const testing::EngineChangeStick &stick, Changes changes)
 }
 
 // Creates its playlist, then the user presses Cancel.
+class CancelAtTheLook : public seabass::gui::CreatePlaylistChange
+{
+public:
+    using CreatePlaylistChange::CreatePlaylistChange;
+    void beforeSave(seabass::gui::SaveContext &ctx) override
+    {
+        CreatePlaylistChange::beforeSave(ctx);
+        seabass::application::CancellationToken pressed = ctx.cancel();
+        pressed.cancel();
+    }
+};
+
 class CreateThenCancel : public seabass::gui::CreatePlaylistChange
 {
 public:
@@ -5503,11 +5547,13 @@ d::RekordboxBaseline recordNow(const testing::EngineChangeStick &stick)
 // Seabass changes a playlist in both libraries on a stick whose record is
 // current; the player then changes Engine's. Sync must take that for what
 // it is, Engine's own change: nothing may be ticked to take it back.
-bool ownSaveThenEngine(const std::string &name,
+// `older`: the save was an older Seabass's, which left the record alone.
+bool ownSaveThenEngine(const std::string &name, bool older,
                        const std::function<void(const testing::EngineChangeStick &, Changes &, const QStringList &)> &mine,
                        const std::function<void(const testing::EngineChangeStick &, Changes &, const QStringList &)> &player)
 {
-    const auto stick = makeStick("t73_own_" + name, "m-after-R3d.db", "rekordbox-baseline-export128.tsv.gz");
+    const auto stick = makeStick((older ? "t73_older_" : "t73_own_") + name, "m-after-R3d.db",
+                                 "rekordbox-baseline-export128.tsv.gz", !older);
     const QStringList both{QStringLiteral("rekordbox"), QStringLiteral("engine")};
     const std::string record = fileBytes(recordOf(stick));
     Changes changes;
@@ -5519,6 +5565,12 @@ bool ownSaveThenEngine(const std::string &name,
     changes.clear();
     mine(stick, changes, both);
     saveOwn(stick, std::move(changes));
+    const auto leaveRecord = [&] {
+        if (older) {
+            std::ofstream(recordOf(stick), std::ios::binary | std::ios::trunc) << record;
+        }
+    };
+    leaveRecord();
     RekordboxExportSyncController page;
     analyze(page, stick);
     sayBadgeAndPage(name + ", saved", stick, page);
@@ -5526,15 +5578,25 @@ bool ownSaveThenEngine(const std::string &name,
     Changes theirs;
     player(stick, theirs, {QStringLiteral("engine")});
     saveOwn(stick, std::move(theirs));
+    leaveRecord();
     analyze(page, stick);
     sayBadgeAndPage(name + ", then changed in Engine", stick, page);
     bool ticked = false;
+    bool blamed = false;
     for (const Row &row : page.rows()->rows()) {
-        ticked = ticked || row.included;
+        // An older Seabass's: what only adds may be ticked, and nothing
+        // says rekordbox did it.
+        const auto *member = row.edit ? std::get_if<d::MembershipEdit>(&*row.edit) : nullptr;
+        const bool adds = older && row.edit
+            && (std::holds_alternative<d::PlaylistCreate>(*row.edit)
+                || (member && member->kind == d::MembershipEdit::Kind::Add));
+        ticked = ticked || (row.included && !adds);
+        blamed = blamed || (older && row.header.reasonText.rfind("rekordbox ", 0) == 0
+                            && row.header.reasonText.rfind("rekordbox or ", 0) != 0);
     }
     std::cout << "RESULT " << name << ": level after the save " << level << ", ticked against the player " << ticked
-              << "\n";
-    return level && !ticked;
+              << ", rekordbox blamed " << blamed << "\n";
+    return level && !ticked && !blamed;
 }
 
 void testOwnSaves()
@@ -5580,8 +5642,10 @@ void testOwnSaves()
     };
     std::vector<std::string> wrong;
     const auto check = [&](const std::string &name, const auto &mine, const auto &player) {
-        if (!ownSaveThenEngine(name, mine, player)) {
-            wrong.push_back(name);
+        for (const bool older : {false, true}) {
+            if (!ownSaveThenEngine(name, older, mine, player)) {
+                wrong.push_back(older ? name + " (older Seabass)" : name);
+            }
         }
     };
     check("created", create("Made in Seabass"), drop("Made in Seabass"));
@@ -5644,6 +5708,167 @@ void testOwnSaves()
         return tickedKeys(page);
     };
     using Keys = std::vector<std::string>;
+    // An older Seabass's record asks; one save with nothing left to ask, or
+    // a sync that answers it all, and it is in step from then on.
+    {
+        const auto stick = makeStick("t73_older_answered", "m-after-R3d.db", "rekordbox-baseline-export128.tsv.gz", false);
+        const std::string record = fileBytes(recordOf(stick));
+        save(stick, rename(List, "T73 Older"), both);
+        std::ofstream(recordOf(stick), std::ios::binary | std::ios::trunc) << record;
+        save(stick, rename("T73 Older", List), {QStringLiteral("engine")});
+        assert(recordNow(stick).authorUnknown && "open: still not known");
+        // A new playlist beside it, saved with the question left open.
+        save(stick, create("Only In rekordbox"), {QStringLiteral("rekordbox")});
+        RekordboxExportSyncController page;
+        analyze(page, stick);
+        assert(page.conflictCount() == 1 && page.checkedCount() == 1);
+        page.stageSelected();
+        waitForSave(sessionOf(stick), page, false);
+        assert(recordNow(stick).authorUnknown && "one question open: not in step");
+        assert(page.conflictCount() == 1 && page.checkedCount() == 0);
+        const auto &rows = page.rows()->rows();
+        const auto at = std::find_if(rows.begin(), rows.end(), [](const Row &row) { return row.conflict.has_value(); });
+        assert(at != rows.end() && at->header.key == "playlist:7");
+        page.resolveConflict(static_cast<int>(at - rows.begin()), true);
+        page.stageSelected();
+        waitForSave(sessionOf(stick), page, false);
+        assert(page.proposalEmpty() && !recordNow(stick).authorUnknown && "answered: in step");
+        assert(look(stick, "answered").empty());
+        waitForSave(sessionOf(stick), page, true);
+        assert(recordNow(stick).authorUnknown && page.conflictCount() == 1 && "undone: asked again");
+    }
+    {
+        const auto stick = makeStick("t73_older_refused", "m-after-R3d.db", "rekordbox-baseline-export128.tsv.gz", false);
+        plantKindChange(stick, false);
+        save(stick, create("Engine Only"), {QStringLiteral("engine")});
+        assert(recordNow(stick).authorUnknown && "what Sync refuses is open too");
+    }
+    {
+        const auto stick = makeStick("t73_older_levelled", "m-after-R3d.db", "rekordbox-baseline-export128.tsv.gz", false);
+        save(stick, create("Engine Only"), {QStringLiteral("engine")});
+        assert(!recordNow(stick).authorUnknown && "nothing to ask: in step with the next save");
+        const auto unknown = [&] {
+            return seabass::infrastructure::local::savedSinceRecordInStep(stick.root);
+        };
+        assert(!unknown());
+        save(stick, create("Another"), {QStringLiteral("engine")});
+        assert(!unknown() && "a save that leaves rekordbox alone says so too");
+        save(stick, create("Third"), both);
+        undoOwn(stick);
+        assert(!unknown() && "so does Undo Last Save");
+        // An older Seabass saves: its backup is logged, the record left.
+        std::ofstream(seabass::infrastructure::paths::stickOperationLog(stick.root), std::ios::app)
+            << "2026-12-20T10:00:00  playlist-rename: backed up 4 file(s) -> x\n";
+        assert(unknown());
+        const auto facts = seabass::infrastructure::local::readEngineUpdateStickFacts(
+            pathToUtf8(stick.pioneer), pathToUtf8(stick.engine));
+        assert(facts.baseline && facts.baseline->authorUnknown);
+        save(stick, create("Fourth"), both);
+        assert(!recordNow(stick).authorUnknown && !unknown() && "and levelled again");
+    }
+    // A stick only this Seabass saves to: from the first record on, what
+    // rekordbox changed is ticked and nothing is asked, whatever comes
+    // between. A record at an older export stands for an export made since.
+    const auto authorKnown = [](const testing::EngineChangeStick &stick) {
+        const auto facts = seabass::infrastructure::local::readEngineUpdateStickFacts(
+            pathToUtf8(stick.pioneer), pathToUtf8(stick.engine));
+        assert(facts.baseline);
+        return !facts.baseline->authorUnknown;
+    };
+    const auto logOf = [](const testing::EngineChangeStick &stick) {
+        return seabass::infrastructure::paths::stickOperationLog(stick.root);
+    };
+    const auto rekordboxRenames = [&](const testing::EngineChangeStick &stick) {
+        d::RekordboxBaseline record = recordNow(stick);
+        const auto list = std::find_if(record.playlists.begin(), record.playlists.end(),
+                                       [](const auto &playlist) { return playlist.id == 7; });
+        assert(list != record.playlists.end());
+        list->path = "Before The Export";
+        record.pdbSequence -= 1;
+        std::string error;
+        const bool written = seabass::infrastructure::local::writeRekordboxBaseline(
+            stick.root, record, [](const std::string &) {}, &error);
+        assert(written);
+        (void)written;
+        const bool renamed = testing::sqlExec(
+            stick.db, std::string("UPDATE Playlist SET title = 'Before The Export' WHERE title = '") + List + "';");
+        assert(renamed);
+        (void)renamed;
+    };
+    {
+        const auto stick = makeStick("t73_own_firstrecord", "m-after-R3d.db", "");
+        {
+            // Gone before the edits below: it reads the stick again after each.
+            RekordboxExportSyncController page;
+            analyze(page, stick);
+            assert(page.canRememberExport());
+            page.rememberExport();
+            assert(seabass::tests::waitUntil([&] { return fs::exists(recordOf(stick)) && !sessionOf(stick)->writing(); }));
+            assert(seabass::tests::waitUntil([&] { return authorKnown(stick); }) && "known from the first record on");
+            waitUntilIdle(page);
+        }
+        save(stick, create("One"), both);
+        save(stick, create("Two"), {QStringLiteral("engine")});
+        undoOwn(stick);
+        assert(authorKnown(stick));
+        rekordboxRenames(stick);
+        const Keys renamed = look(stick, "renamed by an export");
+        assert(renamed == Keys{"playlist:7"} && "ticked, not asked");
+        // A save beside the open export, and its undo: still known.
+        save(stick, create("Three"), both);
+        assert(authorKnown(stick) && look(stick, "and a save") == renamed);
+        undoOwn(stick);
+        assert(authorKnown(stick) && look(stick, "and its undo") == renamed);
+        save(stick, create("Three"), both);
+        const std::string log = fileBytes(logOf(stick));
+        const std::size_t last = log.rfind(seabass::infrastructure::local::RecordInStepLogLine);
+        assert(last != std::string::npos && log.find(": backed up ", last) == std::string::npos
+               && "said after every backup of the save");
+        // The log gone, or cut within a line: nothing vouches for the record.
+        fs::remove(logOf(stick));
+        assert(!authorKnown(stick) && look(stick, "without a log").empty());
+        std::ofstream(logOf(stick), std::ios::binary) << log.substr(0, log.size() - 1);
+        assert(!authorKnown(stick) && look(stick, "a log cut short").empty());
+        std::ofstream(logOf(stick), std::ios::binary) << log;
+        assert(authorKnown(stick) && look(stick, "the log whole") == renamed);
+    }
+    // Two computers, the other with an older Seabass: it renames in both
+    // libraries and leaves the record, then the player renames back.
+    {
+        const auto stick = makeStick("t73_older_other", "m-after-R3d.db", "rekordbox-baseline-export128.tsv.gz");
+        save(stick, create("Ours"), both);
+        assert(authorKnown(stick));
+        const std::string record = fileBytes(recordOf(stick));
+        const std::string log = fileBytes(logOf(stick));
+        save(stick, rename(List, "T73 Older"), both);
+        std::ofstream(recordOf(stick), std::ios::binary | std::ios::trunc) << record;
+        std::ofstream(logOf(stick), std::ios::binary | std::ios::trunc)
+            << log << "2026-12-20T10:00:00  playlist-rename: backed up 4 file(s) -> x\n";
+        assert(!authorKnown(stick) && look(stick, "the other's save, alike").empty());
+        save(stick, create("Levels It"), both);
+        assert(authorKnown(stick));
+        undoOwn(stick);
+        assert(!recordNow(stick).authorUnknown && !authorKnown(stick) && "undone: the other's save is missing again");
+        save(stick, rename("T73 Older", List), {QStringLiteral("engine")});
+        RekordboxExportSyncController page;
+        analyze(page, stick);
+        assert(page.checkedCount() == 0 && page.conflictCount() == 1 && "asked");
+        assert(!authorKnown(stick) && "and still open");
+    }
+    // A record that could not be written is not said to be in step.
+    {
+        const auto stick = makeStick("t73_own_unwritten", "m-after-R3d.db", "rekordbox-baseline-export128.tsv.gz");
+        const std::string record = fileBytes(recordOf(stick));
+        fs::path temporary = recordOf(stick);
+        temporary += ".tmp-seabass-write";
+        fs::create_directories(temporary / "in the way");
+        save(stick, create("Unrecorded"), both);
+        assert(fileBytes(recordOf(stick)) == record && "precondition: the record could not be written");
+        assert(!authorKnown(stick));
+        fs::remove_all(temporary);
+        save(stick, create("Recorded"), both);
+        assert(authorKnown(stick) && look(stick, "recorded with the next").empty());
+    }
     // Changed in rekordbox's library alone: still to be synced, and the
     // same playlist changed in both beside it is not (the mixed case).
     {
@@ -5672,7 +5897,48 @@ void testOwnSaves()
         assert(recordNow(stick).pdbSequence == pdb.librarySequence && "any save brings the record up to date");
         assert(badgeOf(stick).empty() && look(stick, "after a save") == cues && "the cues are asked again");
     }
-    // The same with a track of a rekordbox export still to come: the
+    // Cancelled while it looks at the stick, before its first change, a save
+    // writes nothing: the record stays behind too, as nothing could undo it.
+    {
+        const auto stick = makeStickBehind("t73_own_cancelled_first");
+        const std::string record = fileBytes(recordOf(stick));
+        SaveContext ctx(seabass::application::CancellationToken{}, seabass::application::NullProgressReporter::instance(), nullptr, stick.pioneerPath(),
+                        stick.enginePath());
+        const SaveLoopResult result = runSaveLoop(
+            {std::make_shared<CancelAtTheLook>(stick.pioneerPath(), stick.enginePath(), "Never Made", both)}, ctx);
+        assert(result.cancelled && result.appliedIds.isEmpty() && result.error.isEmpty());
+        assert(fileBytes(recordOf(stick)) == record && "nothing written, the record neither");
+    }
+    // Tracks the record does not have, with the same cues in both libraries:
+    // they go into it with those, or a cue changed on the player next would
+    // read as one changed on both sides.
+    {
+        std::map<std::string, std::size_t> cues;
+        const auto stick = makeStickBehind("t73_own_newcues", [&](d::RekordboxBaseline &record) {
+            for (const auto &track : record.tracks) {
+                if (!track.cues.empty()) {
+                    cues[track.pathKey] = track.cues.size();
+                }
+            }
+            std::erase_if(record.tracks, [&](const auto &track) { return cues.count(track.pathKey) > 0; });
+            for (auto &list : record.playlists) {
+                std::erase_if(list.members, [&](const auto &member) { return cues.count(member) > 0; });
+            }
+        });
+        assert(!cues.empty());
+        look(stick, "tracks the record does not have");
+        save(stick, create("Made in Seabass"), both);
+        look(stick, "and a save");
+        const auto record = recordNow(stick);
+        for (const auto &[key, count] : cues) {
+            const auto *track = record.findTrack(key);
+            // N2's differ: Engine has one as a hot cue that rekordbox has as
+            // a memory cue. Recorded without, for the next sync to compare.
+            const bool differ = key.find("t73-n2") != std::string::npos;
+            assert(track && track->cues.size() == (differ ? 0 : count) && "recorded with its cues");
+        }
+    }
+    // Behind as above, with a track of a rekordbox export still to come: the
     // record stays behind it, and the badge with it.
     {
         const auto stick = makeStickBehind("t73_own_newtrack", [](d::RekordboxBaseline &record) {

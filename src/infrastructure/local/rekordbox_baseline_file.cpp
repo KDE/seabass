@@ -45,6 +45,7 @@ using stick_backup::unescapeManifestField;
 constexpr std::string_view Magic = "seabass-rekordbox-baseline";
 constexpr std::string_view TrailerPrefix = "#sha256\t";
 constexpr std::size_t HeaderFieldCount = 6;
+constexpr std::string_view RecordsOwnSaves = ", records its own saves";
 
 // What the full read inflates at most. A 1500-track stick is well under
 // a megabyte; this only stops a damaged or hostile file from taking the
@@ -180,6 +181,10 @@ bool parseHeader(std::string_view line, RekordboxBaseline &out, std::string *pro
     }
     out.engineUuid = std::move(*uuid);
     out.writer = std::move(*writer);
+    out.authorUnknown = !out.writer.ends_with(RecordsOwnSaves);
+    if (!out.authorUnknown) {
+        out.writer.resize(out.writer.size() - RecordsOwnSaves.size());
+    }
     return true;
 }
 
@@ -375,7 +380,7 @@ std::optional<std::string> serialize(const RekordboxBaseline &b, std::string *pr
     out += '\t' + std::to_string(b.pdbSequence);
     out += '\t' + escapeManifestField(b.engineUuid);
     out += '\t' + std::to_string(b.recordedAtUnix);
-    out += '\t' + escapeManifestField(b.writer);
+    out += '\t' + escapeManifestField(b.authorUnknown ? b.writer : b.writer + std::string(RecordsOwnSaves));
     out += '\n';
 
     for (const BaselinePlaylist &p : b.playlists) {
@@ -456,6 +461,33 @@ bool openBaseline(const fs::path &file, std::ifstream &in, std::string *error)
     return true;
 }
 
+// The header's fields alone; the error rules of readRekordboxBaselineSequence.
+std::optional<RekordboxBaseline> readHeader(const fs::path &stickRoot, std::string *error)
+{
+    const fs::path file = paths::stickRekordboxBaseline(stickRoot);
+    std::ifstream in;
+    if (!openBaseline(file, in, error)) {
+        return std::nullopt;
+    }
+    std::string text;
+    std::string problem;
+    if (!gunzip(in, true, MaxHeaderBytes, &text, &problem)) {
+        *error = pathToUtf8(file) + ": " + problem;
+        return std::nullopt;
+    }
+    const std::size_t newline = text.find('\n');
+    if (newline == std::string::npos) {
+        *error = pathToUtf8(file) + ": it has no complete header line";
+        return std::nullopt;
+    }
+    RekordboxBaseline header;
+    if (!parseHeader(std::string_view(text).substr(0, newline), header, &problem)) {
+        *error = pathToUtf8(file) + ": line 1: " + problem;
+        return std::nullopt;
+    }
+    return header;
+}
+
 }  // namespace
 
 std::optional<domain::RekordboxBaseline> readRekordboxBaseline(const std::filesystem::path &stickRoot,
@@ -488,28 +520,63 @@ std::optional<std::uint64_t> readRekordboxBaselineSequence(const std::filesystem
     if (error == nullptr) {
         throw std::invalid_argument("readRekordboxBaselineSequence: the error out-parameter is required");
     }
-    const fs::path file = paths::stickRekordboxBaseline(stickRoot);
-    std::ifstream in;
-    if (!openBaseline(file, in, error)) {
-        return std::nullopt;
+    const auto header = readHeader(stickRoot, error);
+    return header ? std::optional<std::uint64_t>(header->pdbSequence) : std::nullopt;
+}
+
+bool rekordboxBaselineInStep(const std::filesystem::path &stickRoot)
+{
+    std::string error;
+    const auto header = readHeader(stickRoot, &error);
+    return header && !header->authorUnknown && !savedSinceRecordInStep(stickRoot);
+}
+
+bool savedSinceRecordInStep(const std::filesystem::path &stickRoot, bool *before)
+{
+    if (before != nullptr) {
+        *before = false;
     }
-    std::string text;
-    std::string problem;
-    if (!gunzip(in, true, MaxHeaderBytes, &text, &problem)) {
-        *error = pathToUtf8(file) + ": " + problem;
-        return std::nullopt;
+    std::ifstream in(paths::stickOperationLog(stickRoot), std::ios::binary | std::ios::ate);
+    if (!in) {
+        return true;
     }
-    const std::size_t newline = text.find('\n');
-    if (newline == std::string::npos) {
-        *error = pathToUtf8(file) + ": it has no complete header line";
-        return std::nullopt;
+    // From the end: the last line of either kind decides, and a stick's log
+    // only grows.
+    constexpr std::streamoff Block = 64 * 1024;
+    std::string tail;  // the start of what was read last, whose line may begin in the next block
+    const std::streamoff size = in.tellg();
+    for (std::streamoff end = size; end > 0;) {
+        const std::streamoff from = end > Block ? end - Block : 0;
+        std::string text(static_cast<std::size_t>(end - from), '\0');
+        in.seekg(from);
+        if (!in.read(text.data(), end - from)) {
+            return true;
+        }
+        text += tail;
+        if (end == size && !text.ends_with('\n')) {
+            return true;  // cut short: what else it lost is not known
+        }
+        const std::size_t firstWhole = from == 0 ? 0 : text.find('\n');
+        if (firstWhole != std::string::npos) {
+            const std::string_view whole = std::string_view(text).substr(firstWhole);
+            const std::size_t inStep = whole.rfind(RecordInStepLogLine);
+            std::size_t save = whole.rfind(": backed up ");
+            if (const std::size_t undone = whole.rfind(RecordNotInStepLogLine);
+                undone != std::string_view::npos && (save == std::string_view::npos || undone > save)) {
+                save = undone;
+            }
+            if (before != nullptr && inStep != std::string_view::npos) {
+                *before = whole.substr(inStep + std::string_view(RecordInStepLogLine).size()).starts_with(RecordInStepBefore);
+            }
+            if (inStep != std::string_view::npos || save != std::string_view::npos) {
+                return inStep == std::string_view::npos || (save != std::string_view::npos && save > inStep);
+            }
+            text.resize(firstWhole);
+        }
+        tail = std::move(text);
+        end = from;
     }
-    RekordboxBaseline header;
-    if (!parseHeader(std::string_view(text).substr(0, newline), header, &problem)) {
-        *error = pathToUtf8(file) + ": line 1: " + problem;
-        return std::nullopt;
-    }
-    return header.pdbSequence;
+    return true;
 }
 
 bool writeRekordboxBaseline(const std::filesystem::path &stickRoot, const domain::RekordboxBaseline &baseline,

@@ -827,6 +827,67 @@ int main()
         std::cout << "Engine DJ's own kept OK\n";
     }
 
+    // A record an older Seabass left behind: what differs on rekordbox's
+    // side may be Seabass's own, and Engine's the DJ's since. What takes out,
+    // renames or reorders is asked, what adds is ticked, and rekordbox is
+    // never named alone.
+    {
+        World w;
+        w.rekordbox = {rb("1", "Music/A.mp3", {{"Old", 0}, {"Mix", 0}, {"Row", 0}}),
+                       rb("2", "Music/B.mp3", {{"Mix", 1}, {"Row", 1}}), rb("3", "Music/C.mp3", {{"Row", 2}}),
+                       rb("4", "Music/D.mp3", {{"Gone", 0}})};
+        w.engine = {en("e1", "Music/A.mp3", {{"Old", 0}, {"Mix", 0}, {"Row", 0}}),
+                    en("e2", "Music/B.mp3", {{"Mix", 1}, {"Row", 1}}), en("e3", "Music/C.mp3", {{"Row", 2}}),
+                    en("e4", "Music/D.mp3", {{"Gone", 0}})};
+        w.rekordboxPlaylists = {{"Old", false, 1}, {"Mix", false, 2}, {"Row", false, 3}, {"Gone", false, 4}};
+        w.enginePlaylists = {{"Old", false, 1}, {"Mix", false, 1}, {"Row", false, 1}, {"Gone", false, 1}};
+        auto base = baselineOf(w);
+        w.rekordbox = {rb("1", "Music/A.mp3", {{"New", 0}, {"Mix", 0}, {"Row", 2}}),
+                       rb("2", "Music/B.mp3", {{"Row", 0}}), rb("3", "Music/C.mp3", {{"Row", 1}, {"Mix", 1}}),
+                       rb("5", "Music/E.mp3", {{"Made", 0}})};
+        w.rekordboxPlaylists = {{"New", false, 1}, {"Mix", false, 2}, {"Row", false, 3}, {"Made", false, 5}};
+        const auto known = plan(w, base);
+        assert(known.conflicts.empty() && !known.authorUnknown);
+        assert(known.playlistsToRename.size() == 1 && known.playlistsToDelete.size() == 1
+               && known.tracksToRemove.size() == 1);
+        base.authorUnknown = true;
+        const auto p = plan(w, base);
+        assert(p.authorUnknown);
+        assert(p.playlistsToRename.empty() && p.playlistsToDelete.empty() && p.tracksToRemove.empty());
+        assert(p.playlistsToCreate.size() == 1 && p.playlistsToCreate[0].header.checkedByDefault);
+        assert(p.tracksToAdd.size() == 1 && p.tracksToAdd[0].header.checkedByDefault);
+        assert(p.membership.size() == 2);
+        for (const auto &edit : p.membership) {
+            assert(edit.kind == MembershipEdit::Kind::Add && edit.header.checkedByDefault);
+        }
+        std::map<std::string, const EngineUpdateConflict *> asked;
+        for (const auto &conflict : p.conflicts) {
+            assert(conflict.header.reason == EngineUpdateReason::OriginUnknown && conflict.header.conflict);
+            assert(!conflict.header.checkedByDefault && conflict.engineChoice.empty());
+            assert(!conflict.rekordboxSide.empty() && !conflict.engineSide.empty());
+            assert(conflict.header.reasonText.rfind("rekordbox ", 0) != 0
+                   || conflict.header.reasonText.rfind("rekordbox or an older Seabass ", 0) == 0);
+            asked[conflict.header.key] = &conflict;
+        }
+        assert(asked.size() == 5 && p.conflicts.size() == 5);
+        assert(std::holds_alternative<PlaylistRename>(asked.at("playlist:1")->rekordboxChoice.at(0)));
+        assert(std::holds_alternative<PlaylistDelete>(asked.at("playlist:4")->rekordboxChoice.at(0)));
+        assert(std::holds_alternative<TrackToRemove>(asked.at("track:music/d.mp3")->rekordboxChoice.at(0)));
+        assert(asked.at("track:music/d.mp3")->pathKey == "music/d.mp3");
+        const auto &member = *asked.at("member:2:music/b.mp3");
+        assert(member.rekordboxChoice.size() == 1 && member.pathKey == "music/b.mp3");
+        // One question for the playlist's order, with every move of it.
+        const auto &order = *asked.at("order:3");
+        assert(order.rekordboxChoice.size() == 2);
+        assert(std::get<MembershipEdit>(order.rekordboxChoice[0]).kind == MembershipEdit::Kind::Remove);
+        assert(std::get<MembershipEdit>(order.rekordboxChoice[1]).kind == MembershipEdit::Kind::Add);
+        // Left out once, a question stays out as any other.
+        base.declined["playlist:1"] = asked.at("playlist:1")->header.rekordboxState;
+        const auto again = plan(w, base);
+        assert(again.conflicts.size() == 4);
+        std::cout << "a record that cannot say who changed something asks OK\n";
+    }
+
     // A playlist renamed in rekordbox, by its id; a renamed folder takes
     // its playlist along without a row of its own.
     {

@@ -190,6 +190,11 @@ void RecordRekordboxBaselineChange::beforeSave(SaveContext &ctx)
                                   std::chrono::system_clock::now().time_since_epoch())
                                   .count();
         next.writer = baselineWriter();
+        // The page left nothing open (m_next says so), but something of it
+        // did not land: open after all, unless the record was in step.
+        if (m_replacesRecordNotInStep && !notLanded.empty()) {
+            next.authorUnknown = true;
+        }
 
         const std::string label = rekordboxExportSyncOwner().toStdString();
         if (!infrastructure::local::writeRekordboxBaseline(
@@ -203,6 +208,7 @@ void RecordRekordboxBaselineChange::beforeSave(SaveContext &ctx)
                          + std::to_string(notLanded.size()) + " item(s) of " + std::to_string(changesNotLanded)
                          + " change(s) that did not land kept as before; " + std::to_string(writes.size() - unlisted.size())
                          + " of Seabass's own write(s) merged");
+        ctx.noteRecordInStep(!next.authorUnknown);
     });
 }
 

@@ -61,10 +61,11 @@ std::vector<domain::SeabassWrite> seabassWritesFor(const std::string &stickRoot,
 BaselineAtSaveStart readBaselineAtSaveStart(const SaveContext &ctx)
 {
     BaselineAtSaveStart start;
+    const std::string stickRoot = ctx.stickRoot();
+    start.inStep = !stickRoot.empty() && infrastructure::local::rekordboxBaselineInStep(pathFromUtf8(stickRoot));
     if (ctx.rekordboxPath().isEmpty()) {
         return start;  // a save that cannot write the rekordbox side keeps out of it
     }
-    const std::string stickRoot = ctx.stickRoot();
     const fs::path file = infrastructure::paths::stickRekordboxBaseline(pathFromUtf8(stickRoot));
     std::error_code ec;
     const bool there = infrastructure::existsAsWindowsSaysIt(file, ec);
@@ -234,6 +235,7 @@ domain::RekordboxBaseline levelRecord(const domain::RekordboxBaseline &record, c
         }
     }
     next.trackIndex.invalidate();
+    next.authorUnknown = record.authorUnknown;
     // A cue the DJ said no to stays a no: its value is kept with it.
     for (const auto &[key, state] : record.declined) {
         const auto item = domain::parseItemKey(key);
@@ -323,8 +325,13 @@ std::string baselineWriter()
     return std::string("Seabass ") + version::Number;
 }
 
-QString recordOriginLedger(SaveContext &ctx, const BaselineAtSaveStart &start, const SaveContext::AfterCommit &after,
-                           const std::string &label)
+namespace
+{
+
+// recordOriginLedger's work. `inStep`: whether the record has every change
+// Seabass made once this returns; as at save start when it comes in.
+QString recordSave(SaveContext &ctx, const BaselineAtSaveStart &start, const SaveContext::AfterCommit &after,
+                   const std::string &label, bool &inStep)
 {
     if (!start.exists && start.notLookedAt.empty()) {
         return {};
@@ -341,6 +348,7 @@ QString recordOriginLedger(SaveContext &ctx, const BaselineAtSaveStart &start, c
         : QStringLiteral("The record of this stick's last %2 export could not be moved on with this save (%1). The "
                          "next Sync after %2 Export compares with the older record.");
 
+    const bool wasInStep = std::exchange(inStep, false);  // until the end says otherwise
     // A record that could not be looked at is said when the save had
     // something for it, and nothing is written over it.
     if (!start.notLookedAt.empty()) {
@@ -368,7 +376,8 @@ QString recordOriginLedger(SaveContext &ctx, const BaselineAtSaveStart &start, c
         }
         nowSequence = now.librarySequence;
     }
-    if (!hasWrites && nowSequence && *nowSequence == *start.pdbSequence) {
+    if (!hasWrites && nowSequence && *nowSequence == *start.pdbSequence && start.inStep) {
+        inStep = true;
         return {};  // nothing written and nothing to follow
     }
 
@@ -394,8 +403,9 @@ QString recordOriginLedger(SaveContext &ctx, const BaselineAtSaveStart &start, c
     const bool moved = pdbNow && start.pdbSequence && *pdbNow != *start.pdbSequence;
     bool tookOver = false;
     // Also on a save that left export.pdb alone while the record is behind:
-    // Engine may be level with it by now (#451).
-    if (pdbNow && start.pdbSequence && (moved || !current) && !ctx.enginePath().isEmpty()) {
+    // Engine may be level with it by now (#451). And on one while the record
+    // does not have all of Seabass's own changes, for the same reason.
+    if (pdbNow && start.pdbSequence && (moved || !current || !start.inStep) && !ctx.enginePath().isEmpty()) {
         try {
             if (moved && !start.side) {
                 throw std::runtime_error("export.pdb was not read before the save"
@@ -410,6 +420,7 @@ QString recordOriginLedger(SaveContext &ctx, const BaselineAtSaveStart &start, c
             if (side.facts.baseline) {
                 *baseline = *side.facts.baseline;  // folded, as the sides are
             }
+            baseline->authorUnknown = !start.inStep;  // the log has this save's own backups by now
             domain::RekordboxBaseline now = asRecord(side);
             fillCuesOfNewTracks(ctx, now, *baseline, side, paired);
             const auto adopted = moved
@@ -418,7 +429,7 @@ QString recordOriginLedger(SaveContext &ctx, const BaselineAtSaveStart &start, c
             tookOver = adopted.taken > 0;
             itemsNote = "; took over " + std::to_string(adopted.taken) + " playlist and track change(s) of this save, "
                 + std::to_string(adopted.left.size()) + " left for the next sync";
-            if (!current) {
+            if (!current || !start.inStep) {
                 application::EngineUpdateStickFacts facts = side.facts;
                 facts.baseline = *baseline;
                 const auto plan = domain::EngineUpdatePlanner::plan(
@@ -426,6 +437,8 @@ QString recordOriginLedger(SaveContext &ctx, const BaselineAtSaveStart &start, c
                 if (!application::engineUpdateTouchesLibrary(plan)) {
                     tookOver = true;
                     *baseline = levelRecord(*baseline, side, now, application::engineUpdateItemKeys(plan));
+                    // A refusal is still open, and the record keeps its item.
+                    baseline->authorUnknown = baseline->authorUnknown && application::engineUpdateLeavesOpen(plan);
                     sequenceNote = "Engine has all of the export, sequence now " + std::to_string(baseline->pdbSequence);
                 }
             }
@@ -433,10 +446,12 @@ QString recordOriginLedger(SaveContext &ctx, const BaselineAtSaveStart &start, c
             // The save counts; the record stays whole as it was.
             ctx.log().record(std::string("rekordbox baseline: left as it was, at sequence ")
                              + std::to_string(baseline->pdbSequence) + ": " + e.what());
+            inStep = wasInStep && !moved && !hasWrites;
             return {};
         }
     }
-    if (!hasWrites && !nowSequence && !tookOver) {
+    if (!hasWrites && !tookOver && (!nowSequence || *nowSequence == *start.pdbSequence)) {
+        inStep = wasInStep;
         return {};  // behind, and nothing of this save's to add
     }
     const auto writes = seabassWritesFor(stickRoot, after.rekordboxWrites);
@@ -457,7 +472,55 @@ QString recordOriginLedger(SaveContext &ctx, const BaselineAtSaveStart &start, c
     ctx.log().record("rekordbox baseline: recorded " + std::to_string(writes.size() - unlisted.size())
                      + " of Seabass's own write(s), " + std::to_string(unlisted.size()) + " for tracks it does not list; "
                      + sequenceNote + itemsNote);
+    inStep = !baseline->authorUnknown;
     return {};
+}
+
+}  // namespace
+
+QString recordOriginLedger(SaveContext &ctx, const BaselineAtSaveStart &start, const SaveContext::AfterCommit &after,
+                           const std::string &label)
+{
+    bool inStep = start.inStep;
+    const QString warning = recordSave(ctx, start, after, label, inStep);
+    ctx.noteRecordInStep(inStep);
+    return warning;
+}
+
+void noteRecordAfterUndo(SaveContext &ctx, bool before)
+{
+    const std::string stickRoot = ctx.stickRoot();
+    if (stickRoot.empty() || ctx.rekordboxPath().isEmpty()) {
+        return;
+    }
+    std::string error;
+    const auto record = infrastructure::local::readRekordboxBaseline(pathFromUtf8(stickRoot), &error);
+    const auto pdb = infrastructure::engine::readRekordboxImportState({}, ctx.rekordboxPath().toStdString());
+    ctx.noteRecordInStep(record && !record->authorUnknown
+                         && (before || (pdb.hasRekordboxLibrary && pdb.librarySequence == record->pdbSequence)));
+}
+
+void logRecordInStep(SaveContext &ctx, const BaselineAtSaveStart &start, bool wentBack)
+{
+    const std::string stickRoot = ctx.stickRoot();
+    if (stickRoot.empty()) {
+        return;
+    }
+    const bool inStep = ctx.saveFailed() ? wentBack && start.inStep : ctx.recordInStep();
+    if (ctx.undoesASave() && !(ctx.saveFailed() && wentBack)) {
+        // Always said: the line there is the undone save's.
+        ctx.log().record(inStep ? infrastructure::local::RecordInStepLogLine
+                                : infrastructure::local::RecordNotInStepLogLine);
+        return;
+    }
+    if (!inStep || !infrastructure::local::savedSinceRecordInStep(pathFromUtf8(stickRoot))) {
+        return;  // the last also for a save that took no backup, which nothing needs to be said of
+    }
+    std::string line = infrastructure::local::RecordInStepLogLine;
+    if (start.inStep && !ctx.saveFailed()) {
+        line += infrastructure::local::RecordInStepBefore;
+    }
+    ctx.log().record(line);
 }
 
 }  // namespace seabass::gui

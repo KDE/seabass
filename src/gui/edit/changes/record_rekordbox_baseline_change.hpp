@@ -71,6 +71,10 @@ public:
     RecordRekordboxBaselineChange(std::string stickRoot, domain::RekordboxBaseline next, AppliedBy appliedBy,
                                   std::set<std::string> reusedIds = {});
 
+    // The record this one replaces does not have all of Seabass's own
+    // changes: a change that does not land keeps the new one like that.
+    void replacesRecordNotInStep() { m_replacesRecordNotInStep = true; }
+
     static QString idString();
 
     QString id() const override;
@@ -89,6 +93,7 @@ private:
     domain::RekordboxBaseline m_next;
     AppliedBy m_appliedBy;
     std::set<std::string> m_reusedIds;
+    bool m_replacesRecordNotInStep = false;
 };
 
 }  // namespace seabass::gui

@@ -1231,6 +1231,26 @@ RecordPlan recordPlanOf(const std::vector<Row> &rows, const RekordboxExportSyncA
     return record;
 }
 
+// Whether something of the library stays as it was after this save, neither
+// applied nor declined: a record that could not say who changed what still
+// cannot (RekordboxBaseline::authorUnknown). Not cues and analysis, whose
+// writes a record has always had.
+bool leavesOpen(const std::vector<Row> &rows, const RecordPlan &record)
+{
+    const auto open = [&](const std::string &key) {
+        return key.rfind("cue:", 0) != 0 && key.rfind("analysis:", 0) != 0 && !record.applied.count(key)
+            && !record.declined.count(key);
+    };
+    return std::any_of(rows.begin(), rows.end(), [&](const Row &row) {
+        if (row.section == Section::Conflicts) {
+            const auto conflicts = RekordboxExportSyncListModel::conflictsOf(row);
+            return std::any_of(conflicts.begin(), conflicts.end(),
+                               [&](const auto *conflict) { return open(conflict->header.key); });
+        }
+        return RekordboxExportSyncListModel::writable(row.section) && open(row.header.key);
+    });
+}
+
 // The tracks a save writes to or creates on the Engine side, for
 // "Copy beat grids/waveforms from rekordbox to Engine when syncing": the
 // ticked adds (rows the save creates, found by rekordbox's file, which is
@@ -2522,6 +2542,7 @@ void RekordboxExportSyncController::stageSelected()
         domain::nextBaseline(analysis.baseline ? &*analysis.baseline : nullptr, analysis.rekordbox,
                              analysis.rekordboxPlaylists, analysis.currentSequence, offered, applied, declined,
                              stickRelativeOf, pathKeyOf);
+    next.authorUnknown = analysis.baseline && analysis.baseline->authorUnknown && leavesOpen(rows, record);
     const int changeCount = static_cast<int>(changes.size() - riderCount);
     std::set<std::string> reusedIds;
     for (const auto &key : offered) {
@@ -2559,8 +2580,12 @@ void RekordboxExportSyncController::stageSelected()
             }
         }
     }
-    std::unique_ptr<PendingChange> recordChange = std::make_unique<RecordRekordboxBaselineChange>(
-        analysis.stickRoot, std::move(next), std::move(appliedBy), std::move(reusedIds));
+    auto ownRecord = std::make_unique<RecordRekordboxBaselineChange>(analysis.stickRoot, std::move(next),
+                                                                     std::move(appliedBy), std::move(reusedIds));
+    if (analysis.baseline && analysis.baseline->authorUnknown) {
+        ownRecord->replacesRecordNotInStep();
+    }
+    std::unique_ptr<PendingChange> recordChange = std::move(ownRecord);
     std::vector<QStringList> leftOutForPage = analysisLeftOut;
     if (!analysisLeftOut.empty()) {
         recordChange = std::make_unique<AnalysisOffNoteChange>(std::move(recordChange), std::move(analysisLeftOut),

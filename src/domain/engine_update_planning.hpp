@@ -453,6 +453,7 @@ struct EngineOwnItem
 struct EngineUpdateProposal
 {
     bool hasBaseline = false;
+    bool authorUnknown = false;  // the record's own (RekordboxBaseline::authorUnknown)
     std::uint64_t baselineSequence = 0;
     std::uint64_t currentSequence = 0;
 

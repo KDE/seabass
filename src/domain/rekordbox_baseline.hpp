@@ -129,6 +129,12 @@ struct RekordboxBaseline
     std::string engineUuid;
     std::int64_t recordedAtUnix = 0;  // for the reader of the file; never decides anything
     std::string writer;               // the Seabass version that wrote it, same
+    // Seabass saved to the stick without recording what it changed, or may
+    // have: a Seabass from before #457 wrote the record or saved after it.
+    // What differs from the record on rekordbox's side is then rekordbox's
+    // or Seabass's own, and the planner asks before it takes anything out
+    // of Engine or renames it there.
+    bool authorUnknown = false;
     std::vector<BaselineTrack> tracks;
     std::vector<BaselinePlaylist> playlists;
     // Items the user declined, by itemKey, each with a hash of rekordbox's

@@ -29,6 +29,8 @@
 #include <vector>
 
 #include "gui/edit/carry_on_check.hpp"
+#include "gui/edit/rekordbox_baseline_ledger.hpp"
+#include "infrastructure/local/rekordbox_baseline_file.hpp"
 #include "gui/edit/save_context.hpp"
 #include "infrastructure/backup/filesystem_backup_store.hpp"
 #include "infrastructure/backup/stick_locks.hpp"
@@ -918,6 +920,13 @@ std::vector<std::string> RestoreBackupsChange::otherFilesReplaced() const
 void RestoreBackupsChange::beforeSave(SaveContext &ctx)
 {
     ctx.noteRekordboxBaselineRecordedBySave();
+    ctx.noteUndoesASave();
+    bool before = false;
+    const std::string stickRoot = ctx.stickRoot();
+    if (!stickRoot.empty() && infrastructure::local::savedSinceRecordInStep(pathFromUtf8(stickRoot), &before)) {
+        before = false;
+    }
+    ctx.onAfterCommit([&ctx, before](const SaveContext::AfterCommit &) { noteRecordAfterUndo(ctx, before); });
 }
 
 namespace

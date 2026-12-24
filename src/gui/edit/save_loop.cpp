@@ -814,7 +814,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         for (const QString &warning : ctx.runAfterCommitHooks(after)) {
             afterCommitWarnings << warning;
         }
-        if (!ctx.rekordboxBaselineRecordedBySave()) {
+        if (!ctx.rekordboxBaselineRecordedBySave() && !nothingRun) {
             const QString ledger = recordOriginLedger(ctx, baselineAtStart, after, baselineLabel);
             if (!ledger.isEmpty()) {
                 ctx.log().record("save: " + ledger.toStdString());
@@ -822,6 +822,8 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             }
         }
     }
+    // Last, after every backup of this save, its hooks' own included.
+    logRecordInStep(ctx, baselineAtStart, !rollbackError);
     // Everything this save left for the kernel to write later (the backup
     // archive, the log) is written now, while the dialog still says the
     // stick is being committed, and not at eject. See flushFilesystemOf().

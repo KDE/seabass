@@ -226,6 +226,7 @@ void assertSameBaseline(const RekordboxBaseline &a, const RekordboxBaseline &b)
     assert(a.engineUuid == b.engineUuid);
     assert(a.recordedAtUnix == b.recordedAtUnix);
     assert(a.writer == b.writer);
+    assert(a.authorUnknown == b.authorUnknown);
     assert(a.tracks.size() == b.tracks.size());
     for (std::size_t i = 0; i < a.tracks.size(); ++i) {
         const BaselineTrack &x = a.tracks[i];
@@ -308,6 +309,76 @@ void testRoundTripKeepsEveryField()
     const fs::path again = freshStick("round trip again");
     assert(writeRekordboxBaseline(again, *read, NoHook, &error));
     assert(gunzip(readBytes(paths::stickRekordboxBaseline(again))) == text);
+}
+
+// Whether the record has every change Seabass made: said in the writer
+// field, which an older Seabass reads as text and replaces with its own.
+void testInStepIsKeptAndLostWithAnOlderWriter()
+{
+    using namespace seabass::infrastructure::local;
+    const fs::path stick = freshStick("in step");
+    assert(!rekordboxBaselineInStep(stick) && "no record");
+    RekordboxBaseline b;
+    b.pdbSequence = 7;
+    b.writer = "Seabass 1.1.0";
+    std::string error;
+    const fs::path log = paths::stickOperationLog(stick);
+    const std::string save = "2026-12-20T10:00:00  playlist-rename: backed up export.pdb -> x\n";
+    const std::string inStep = std::string("2026-12-20T10:00:01  ") + RecordInStepLogLine + "\n";
+    const std::string other = "2026-12-20T10:00:02  playlist-rename: renamed \"a\" to \"b\"\n";
+    writeBytes(log, save + inStep);
+    const auto reread = [&] {
+        const bool written = writeRekordboxBaseline(stick, b, NoHook, &error);
+        assert(written);
+        (void)written;
+        auto back = readRekordboxBaseline(stick, &error);
+        assert(back && back->writer == "Seabass 1.1.0");
+        return back->authorUnknown;
+    };
+    assert(!reread() && rekordboxBaselineInStep(stick));
+    b.authorUnknown = true;
+    assert(reread() && !rekordboxBaselineInStep(stick));
+    b.authorUnknown = false;
+    assert(!reread());
+
+    // The stick's log: the last line of either kind decides.
+    fs::remove(log);
+    assert(savedSinceRecordInStep(stick) && !rekordboxBaselineInStep(stick) && "no log");
+    writeBytes(log, "");
+    assert(savedSinceRecordInStep(stick) && "an empty one");
+    writeBytes(log, other);
+    assert(savedSinceRecordInStep(stick) && "its start gone");
+    writeBytes(log, save + inStep + other + "2026-12-20T10:00:03  playlist-re");
+    assert(savedSinceRecordInStep(stick) && "cut short");
+    const std::string undone = std::string("2026-12-20T10:00:03  ") + RecordNotInStepLogLine + "\n";
+    writeBytes(log, save + inStep + undone);
+    assert(savedSinceRecordInStep(stick) && "an undo that left it behind");
+    writeBytes(log, save + inStep + undone + save + inStep);
+    assert(!savedSinceRecordInStep(stick));
+    bool before = true;
+    writeBytes(log, save + inStep);
+    assert(!savedSinceRecordInStep(stick, &before) && !before);
+    writeBytes(log, save + inStep + save + "2026-12-20T10:00:04  " + RecordInStepLogLine + RecordInStepBefore + "\n");
+    assert(!savedSinceRecordInStep(stick, &before) && before);
+    writeBytes(log, save + inStep + other);
+    assert(!savedSinceRecordInStep(stick) && rekordboxBaselineInStep(stick));
+    writeBytes(log, save + inStep + save + other);
+    assert(savedSinceRecordInStep(stick) && !rekordboxBaselineInStep(stick));
+    writeBytes(log, save + other);
+    assert(savedSinceRecordInStep(stick) && "a save, and never in step");
+    // Far from the end, and across the ends of what is read at once.
+    for (std::size_t padding = 65536 - 80; padding < 65536 + 80; ++padding) {
+        const std::string rest = std::string(padding, '.') + "\n";
+        writeBytes(log, inStep + save + rest);
+        assert(savedSinceRecordInStep(stick));
+        writeBytes(log, save + inStep + rest);
+        assert(!savedSinceRecordInStep(stick));
+    }
+    // One that cannot be read says nothing, so nothing is taken from it.
+    fs::remove(log);
+    fs::create_directories(log);
+    assert(savedSinceRecordInStep(stick));
+    std::cout << "in step: kept in the record, lost to an older writer or save OK\n";
 }
 
 void testSequenceReadAgreesAndReadsOnlyTheHeader()
@@ -672,6 +743,7 @@ int main()
     testPathIsBesideTheCachesNotInThem();
     testMissingFileIsNoBaselineAndNoError();
     testRoundTripKeepsEveryField();
+    testInStepIsKeptAndLostWithAnOlderWriter();
     testSequenceReadAgreesAndReadsOnlyTheHeader();
     testHashMismatchIsRefusedNamingTheFile();
     testTruncatedFileIsRefused();

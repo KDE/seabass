@@ -113,7 +113,11 @@ std::string engineUpdateIntroText(const domain::EngineUpdateProposal &proposal)
 {
     if (proposal.hasBaseline) {
         return "Compared with how this stick looked when Seabass last saved it, export "
-               + std::to_string(proposal.baselineSequence) + ".";
+               + std::to_string(proposal.baselineSequence) + "."
+               + (proposal.authorUnknown && !proposal.empty()
+                      ? " An older Seabass may have saved to this stick since without recording it. Where Seabass "
+                        "cannot tell who changed something, it asks."
+                      : "");
     }
     return "No earlier record of this stick. What rekordbox has and " + std::string(domain::product_names::kEngineDj)
            + " lacks is taken as added in rekordbox "
