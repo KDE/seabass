@@ -989,16 +989,18 @@ void CueAlignmentController::attachSession()
         const QString prefix = QStringLiteral("align-cues:");
         const QString key = changeId.startsWith(prefix) ? changeId.mid(prefix.size()) : QString();
         if (!key.isEmpty() && m_staged.contains(key)) {
+            // Told of a track the save skipped too: nothing of it moved.
+            const bool written = !m_session->lastSkippedIds().contains(changeId);
             // The cue points its change moved: every listed one when its
             // tick staged it, else the ones placed by hand.
             for (const auto *rows : {&m_model.rows(), &std::as_const(m_hidden)}) {
                 for (const auto &row : *rows) {
-                    if (m_model.trackOf(row).key == key) {
+                    if (written && m_model.trackOf(row).key == key) {
                         m_savingCues += static_cast<int>(row.alignAll ? row.listed.size() : row.placed.size());
                     }
                 }
             }
-            ++m_savingTracks;
+            m_savingTracks += written ? 1 : 0;
             m_staged.remove(key);
             m_placed.remove(key);
             m_alignAll.remove(key);
