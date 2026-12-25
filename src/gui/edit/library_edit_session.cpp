@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <map>
 #include <set>
+#include <system_error>
 
 #include "gui/edit/changes/restore_backups_change.hpp"
 #include "gui/edit/edit_session_registry.hpp"
@@ -491,8 +492,22 @@ void LibraryEditSession::save()
         }
         try {
             const QString &any = rekordboxPath.isEmpty() ? enginePath : rekordboxPath;
-            auto locks = infrastructure::backup::acquireStickLocks(
-                {infrastructure::backup::backupDirForCatalogPath(any.toStdString())});
+            std::vector<std::unique_ptr<infrastructure::backup::StickWriteLock>> locks;
+            try {
+                locks = infrastructure::backup::acquireStickLocks(
+                    {infrastructure::backup::backupDirForCatalogPath(any.toStdString())});
+            } catch (const std::system_error &e) {
+                // The lock makes its folder: on a stick with nothing free
+                // that is the first write to fail (#470).
+                if (e.code() != std::errc::no_space_on_device) {
+                    throw;
+                }
+                result.error = QStringLiteral(
+                    "Not saved: the stick is full. Nothing was changed. Make room on it, then save again. If it seems "
+                    "to have room enough, take the stick out and put it back in first: after a write found it full, a "
+                    "stick can go on refusing until then.");
+                return result;
+            }
             auto status = [bridge](const QString &text) { bridge->warn(text.toStdString()); };
             SaveContext ctx(cancel, *bridge, status, rekordboxPath, enginePath);
             result = runSaveLoop(changes, ctx);
