@@ -577,7 +577,9 @@ TestCase {
         controller.busyChanged.connect(function() { announced += 1; });
         const started = Date.now();
         controller.refresh();
-        tryVerify(function() { return announced === 2; }, 30000);
+        // How long the listing takes is not the check, so this limit is
+        // generous too: a slow Windows laptop needed more than 30 s.
+        tryVerify(function() { return announced === 2; }, 600000);
         const listingMs = Date.now() - started;
         compare(JSON.stringify(shown), JSON.stringify([true, false]),
                 "shown while listing and hidden after (listing took " + listingMs + " ms)");
