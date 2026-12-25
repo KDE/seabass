@@ -1796,4 +1796,30 @@ void OneLibraryCueWriter::finishWriting()
                          "reading it would not see them");
 }
 
+std::map<std::int64_t, std::string> oneLibraryAnalysisPaths(const std::string &pioneerRoot)
+{
+    SqlCipherLibrary lib;
+    SqlCipherDb db(lib, OneLibraryCueWriter::dbPathFor(pioneerRoot), /*readOnly=*/true);
+    db.exec("PRAGMA key = '" + deriveOneLibraryKey() + "';");
+    std::map<std::int64_t, std::string> paths;
+    bool hasColumn = false;
+    {
+        SqlCipherStatement columns(db, "PRAGMA table_info(content)");
+        while (columns.step()) {
+            hasColumn = hasColumn || columns.columnText(1) == "analysisDataFilePath";
+        }
+    }
+    if (!hasColumn) {
+        return paths;
+    }
+    SqlCipherStatement scan(db, "SELECT content_id, analysisDataFilePath FROM content WHERE analysisDataFilePath IS NOT NULL");
+    while (scan.step()) {
+        std::string path = scan.columnText(1);
+        if (!path.empty()) {
+            paths.emplace(scan.columnInt64(0), std::move(path));
+        }
+    }
+    return paths;
+}
+
 }  // namespace seabass::infrastructure::onelibrary

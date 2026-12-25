@@ -491,4 +491,10 @@ private:
     std::uint32_t m_originalChecksum = 0;
 };
 
+// The analysis file each row of exportLibrary.db names, by its content id,
+// as the database spells them, from one query. Rows that name none are left
+// out, all of them for a database without the column. Throws when it cannot
+// be read.
+std::map<std::int64_t, std::string> oneLibraryAnalysisPaths(const std::string &pioneerRoot);
+
 }  // namespace seabass::infrastructure::onelibrary

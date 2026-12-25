@@ -282,6 +282,16 @@ bool writesMergedCues(const domain::DuplicateCleanupPlan &plan)
                        });
 }
 
+// What a clean-up writes to the survivor's row in `format`. OneLibrary's
+// analysis files only where cues are merged into that row: a clean-up of
+// many groups would otherwise back up files that it never touches.
+WriteScope scopeFor(const domain::DuplicateCleanupPlan &plan, const std::string &format)
+{
+    return {.cueData = format != "onelibrary" || domain::catalogNeedsMergedCues(plan, format),
+            .catalogRows = true,
+            .oneLibraryMirror = true};
+}
+
 // True when applying this plan would write nothing to any catalog: no row
 // to remove, no cue to merge onto the survivor, no field to fill in.
 //
@@ -322,10 +332,9 @@ std::vector<BackupTarget> CleanupGroupChange::filesToBackup(SaveContext &ctx) co
     if (!writesToCatalog(m_plan)) {
         return {};
     }
-    const WriteScope scope{.cueData = true, .catalogRows = true, .oneLibraryMirror = true};
     std::vector<BackupTarget> targets;
     auto declare = [&](const std::string &format, const std::string &survivorSourceId, const QString &root) {
-        for (const auto &file : filesWrittenFor(scope, {format, survivorSourceId}, root, ctx)) {
+        for (const auto &file : filesWrittenFor(scopeFor(m_plan, format), {format, survivorSourceId}, root, ctx)) {
             targets.push_back({file, "duplicate-file-cleanup"});
         }
     };
@@ -486,7 +495,7 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
     // same way so it cannot disagree with it -- and so it costs no second
     // export.pdb parse.
     for (const auto &f :
-         filesWrittenFor({.cueData = true, .catalogRows = true, .oneLibraryMirror = true},
+         filesWrittenFor(scopeFor(plan, primaryFormat),
                          {primaryFormat, survivorId}, m_path, ctx)) {
         ctx.backupOnce(f, "duplicate-file-cleanup");
     }
@@ -902,7 +911,7 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
         // backupOnce(), and anything it could not is covered here before
         // this catalog is touched.
         for (const auto &f :
-             filesWrittenFor({.cueData = true, .catalogRows = true, .oneLibraryMirror = true},
+             filesWrittenFor(scopeFor(plan, secondaryFormat),
                              {secondaryFormat, targets.survivorSourceId}, secondaryPath, ctx)) {
             ctx.backupOnce(f, "duplicate-file-cleanup");
         }
