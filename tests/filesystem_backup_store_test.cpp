@@ -20,6 +20,7 @@
 #include "application/path_key.hpp"
 #include "infrastructure/backup/filesystem_backup_store.hpp"
 #include "infrastructure/backup/interrupted_save.hpp"
+#include "infrastructure/backup/stick_space.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/file_clock.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -1896,6 +1897,14 @@ int main()
         FilesystemBackupStore::setRoomForTesting(both);
         assert(store.mayRestoreAll({newer, older}, goOn, &refusedAt));
         FilesystemBackupStore::setRoomForTesting(std::nullopt);
+        // Measured as every other write measures it. A volume that cannot
+        // say how much is free is not a full one.
+        using namespace seabass::infrastructure::backup;
+        spaceMeterForTesting() = [](const fs::path &, std::error_code &) { return SpaceFigures{0}; };
+        assert(!store.mayRestoreAll({newer, older}, goOn, &refusedAt) && store.lastRestoreShortOfRoom()->available == 0);
+        spaceMeterForTesting() = [](const fs::path &, std::error_code &) -> std::optional<SpaceFigures> { return std::nullopt; };
+        assert(store.mayRestoreAll({newer, older}, goOn, &refusedAt));
+        spaceMeterForTesting() = {};
         assert(seabass::testing::wholeStick(stick) == before && "the check writes nothing");
         assert(store.restore(newer) && store.restore(older) && readFile(file) == std::string(3000, '1'));
         std::cout << "case 29 (the room for two restores together) OK\n";

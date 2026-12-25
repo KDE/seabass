@@ -62,8 +62,7 @@ StickSpace measureStickFreeSpace(const std::filesystem::path &stickRoot);
 // What availableBytes() goes by.
 struct SpaceFigures
 {
-    // Free on the filesystem. None for a tmpfs or ramfs mounted without a
-    // size limit, which reports a size of zero.
+    // Free on the filesystem. None when it does not say: filesystemBytesOf().
     std::optional<std::uint64_t> filesystemBytes;
     // A filesystem that keeps its files in memory (Linux: tmpfs, ramfs).
     bool inMemory = false;
@@ -73,7 +72,14 @@ struct SpaceFigures
     std::uint64_t swapBytes = 0;
 };
 
-// Asked of the system; nullopt and `ec` set when the volume cannot be asked.
+// What is free by the system's answer; none when that is a size of zero with
+// nothing free. It is how a tmpfs without a size limit answers, and a file
+// system that does not know (some FUSE and network ones). A stick that is
+// full says how large it is.
+std::optional<std::uint64_t> filesystemBytesOf(const std::filesystem::space_info &info);
+
+// Asked of the system; nullopt and `ec` set when the volume cannot be asked,
+// or does not know.
 std::optional<SpaceFigures> measureSpaceFigures(const std::filesystem::path &folder, std::error_code &ec);
 
 // The bytes a write there can use. On a filesystem kept in memory the

@@ -165,6 +165,11 @@ int main()
         assert(usableBytes({std::nullopt, true, 1 * Gb}) == 1 * Gb);
         assert(!usableBytes({std::nullopt, true, std::nullopt}));
 
+        // A size of zero with nothing free is no answer; a full stick has one.
+        assert(!filesystemBytesOf({0, 0, 0}));
+        assert(filesystemBytesOf({16 * Gb, 0, 0}) == 0u);
+        assert(filesystemBytesOf({16 * Gb, 2 * Gb, 1 * Gb}) == 1 * Gb);
+
         // The figures reach the one measurement everybody asks.
         spaceMeterForTesting() = [](const fs::path &, std::error_code &) { return SpaceFigures{10 * Gb, true, 3 * Mb}; };
         assert(availableBytes("anywhere") == 3 * Mb);

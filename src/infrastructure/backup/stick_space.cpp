@@ -99,6 +99,14 @@ Medium mediumOf(const fs::path &folder)
 
 }  // namespace
 
+std::optional<std::uint64_t> filesystemBytesOf(const fs::space_info &info)
+{
+    if (info.capacity == 0 && info.available == 0) {
+        return std::nullopt;
+    }
+    return static_cast<std::uint64_t>(info.available);
+}
+
 std::optional<SpaceFigures> measureSpaceFigures(const fs::path &folder, std::error_code &ec)
 {
     const fs::space_info info = fs::space(folder, ec);
@@ -108,8 +116,10 @@ std::optional<SpaceFigures> measureSpaceFigures(const fs::path &folder, std::err
     SpaceFigures figures;
     const Medium medium = mediumOf(folder);
     figures.inMemory = medium != Medium::Disk;
-    if (!figures.inMemory || info.capacity != 0) {
-        figures.filesystemBytes = info.available;
+    figures.filesystemBytes = filesystemBytesOf(info);
+    if (!figures.filesystemBytes && !figures.inMemory) {
+        ec = std::make_error_code(std::errc::not_supported);
+        return std::nullopt;
     }
     if (figures.inMemory) {
         figures.memoryBytes = system::availableMemoryBytes();
