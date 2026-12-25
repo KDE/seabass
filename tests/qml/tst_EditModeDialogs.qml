@@ -220,6 +220,27 @@ TestCase {
         dialog.close();
     }
 
+    // Gone back whole, a save's changes are still staged; after an undo
+    // nothing is, and what its error says to do is all there is to do.
+    function test_summaryDialogAfterAnUndoSaysNothingIsStaged() {
+        const dialog = createTemporaryObject(summaryComponent, testCase);
+        dialog.show({written: 0, total: 1, unit: "backups", verb: "restored", cancelled: false, rolledBack: true,
+                     error: "disk gone"});
+        tryCompare(dialog, "opened", true);
+        compare(findByObjectName(dialog, "countLabel").text, "Nothing was saved. The stick is as it was before.");
+        compare(findByObjectName(dialog, "detailLabel").text, "The save stopped because: disk gone. "
+                + "Your changes are still staged, so you can save again once that is fixed.");
+        dialog.close();
+
+        dialog.show({written: 0, total: 1, unit: "backups", verb: "restored", cancelled: false, rolledBack: true,
+                     undo: true, error: "Make room on the stick, then press Undo Last Save again."});
+        tryCompare(dialog, "opened", true);
+        compare(findByObjectName(dialog, "countLabel").text, "Nothing was undone. The stick is as it was before.");
+        compare(findByObjectName(dialog, "detailLabel").text, "Make room on the stick, then press Undo Last Save again.");
+        compare(dialog.title, "Nothing was changed");
+        dialog.close();
+    }
+
     // Everything was written and something after it was not finished -- a
     // write-ahead log that would not fold. The save is NOT reported as
     // failed (that would have the user save again and apply the same

@@ -28,6 +28,7 @@
 #include <iostream>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <utility>
@@ -38,6 +39,7 @@
 #include "gui/edit/pending_change.hpp"
 #include "gui/media_controller.hpp"
 #include "gui/qt_path.hpp"
+#include "infrastructure/backup/stick_space.hpp"
 #include "infrastructure/local/browsed_backup_root.hpp"
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -100,6 +102,52 @@ private:
     fs::path m_file;
     std::function<void()> m_write;
 };
+
+// Writes `files`, each with a backup record of its own.
+class WriteFilesChange : public seabass::gui::PendingChange
+{
+public:
+    explicit WriteFilesChange(std::vector<fs::path> files) : m_files(std::move(files)) {}
+    QString id() const override { return QStringLiteral("test:write"); }
+    QString description() const override { return QStringLiteral("write files"); }
+    QString unit() const override { return QStringLiteral("things"); }
+    QStringList formatsTouched() const override { return {}; }
+    std::vector<seabass::gui::BackupTarget> filesToBackup(seabass::gui::SaveContext &) const override
+    {
+        std::vector<seabass::gui::BackupTarget> targets;
+        for (const fs::path &file : m_files) {
+            targets.push_back({seabass::pathToUtf8(file), "write-" + std::to_string(targets.size())});
+        }
+        return targets;
+    }
+    seabass::gui::ChangeOutcome apply(seabass::gui::SaveContext &) override
+    {
+        for (const fs::path &file : m_files) {
+            std::ofstream(file, std::ios::binary) << "after";
+        }
+        return seabass::gui::ChangeOutcome::success();
+    }
+
+private:
+    std::vector<fs::path> m_files;
+};
+
+std::string contentOf(const fs::path &file)
+{
+    std::ifstream in(file, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+}
+
+// What the session says at the end of the save, or the undo, `start` begins.
+QVariantMap summaryOf(LibraryEditSession *session, const std::function<void()> &start)
+{
+    QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+    start();
+    assert(finished.wait(20000));
+    const QVariantMap summary = finished.takeFirst().at(0).toMap();
+    std::cerr << "  it reported: " << summary.value("error").toString().toStdString() << "\n";
+    return summary;
+}
 
 std::unique_ptr<FileLibraryEditLockStore> lockStoreIn(const fs::path &dir,
                                                       FileLibraryEditLockStore::LivenessFn liveness = {})
@@ -471,6 +519,61 @@ int main(int argc, char **argv)
         assert(std::string(std::istreambuf_iterator<char>(in), {}) == "before");
     }
     std::cout << "case 12 (a save that could not go back is offered for undo next time, one that did is not) OK\n";
+
+    // Case 13: an undo that was refused for room, stopped halfway or was
+    // cancelled is no edit left to save, and Undo Last Save runs again (#470).
+    for (const std::string how : {"refused", "stopped", "cancelled"}) {
+        std::cerr << "  an undo that is " << how << "\n";
+        const fs::path stick = scratch / ("stick-undo-" + how);
+        const fs::path pdb = stick / "PIONEER" / "rekordbox" / "export.pdb";
+        const fs::path folder = stick / "PIONEER" / "other";
+        const fs::path other = folder / "OTHER.DAT";
+        for (const fs::path &file : {pdb, other}) {
+            fs::create_directories(file.parent_path());
+            std::ofstream(file, std::ios::binary) << "before";
+        }
+        EditSessionRegistry registry(lockStoreIn(locks));
+        LibraryEditSession *session = registry.openSession(QStringLiteral("lib-m"), QStringLiteral("M"),
+                                                           seabass::gui::pathToQString(stick / "PIONEER"));
+        assert(session->stage(std::make_unique<WriteFilesChange>(std::vector<fs::path>{other, pdb})));
+        assert(summaryOf(session, [&] { session->save(); }).value("error").toString().isEmpty());
+        assert(contentOf(pdb) == "after" && contentOf(other) == "after" && session->canUndo());
+
+        const auto undo = [&] { session->undoLastSave(); };
+        QVariantMap first;
+        if (how == "refused") {
+            seabass::infrastructure::backup::setFreeBytesMeterForTesting(
+                [](const fs::path &) { return std::optional<std::uint64_t>(0); });
+            first = summaryOf(session, undo);
+            assert(first.value("error").toString().contains(QLatin1String("then press Undo Last Save again")));
+            assert(first.value("rolledBack").toBool());
+            seabass::infrastructure::backup::setFreeBytesMeterForTesting({});
+        } else if (how == "stopped") {
+            // A file where the folder of the record restored last goes.
+            fs::rename(folder, stick / "aside");
+            std::ofstream(folder, std::ios::binary) << "in the way";
+            first = summaryOf(session, undo);
+            assert(first.value("error").toString().contains(QLatin1String("Undo Last Save stopped at backup")));
+            fs::remove(folder);
+            fs::rename(stick / "aside", folder);
+        } else {
+            const auto cancel = QObject::connect(session, &LibraryEditSession::stateChanged, session, [session] {
+                session->cancelWrite();
+            });
+            first = summaryOf(session, undo);
+            QObject::disconnect(cancel);
+            assert(first.value("cancelled").toBool() && first.value("error").toString().isEmpty());
+        }
+        assert(first.value("undo").toBool());
+        assert(contentOf(pdb) == "after" && contentOf(other) == "after");
+        assert(!session->dirty() && session->canUndo());
+
+        const QVariantMap again = summaryOf(session, undo);
+        assert(again.value("error").toString().isEmpty() && again.value("undo").toBool());
+        assert(contentOf(pdb) == "before" && contentOf(other) == "before");
+        assert(!session->dirty() && !session->canUndo());
+    }
+    std::cout << "case 13 (an undo that did not go through can be pressed again) OK\n";
 
     std::cout << "edit_session_registry_test: all cases passed\n";
     return 0;
