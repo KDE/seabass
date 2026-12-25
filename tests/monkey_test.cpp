@@ -650,6 +650,12 @@ std::string rowKey(const Row &row)
         + row.header.key + "|" + (ticked(row) ? "ticked" : "unticked");
 }
 
+// The row's key with its reason, ticked or not.
+std::string reasonKey(const Row &row)
+{
+    return row.kind.toStdString() + "|" + row.header.key + "|" + std::to_string(static_cast<int>(row.header.reason));
+}
+
 std::vector<std::string> keysOf(const Row &row)
 {
     std::vector<std::string> keys = {row.header.key};
@@ -797,6 +803,7 @@ private:
             }
         }
         for (const Row &row : m_controller->rows()->rows()) {
+            m_setupReasons.insert(reasonKey(row));
             if (proposing(row)) {
                 m_residue.insert(rowKey(row));
                 if (ticked(row)) {
@@ -1700,7 +1707,11 @@ private:
                 }
             }
             const std::string where = when + ": " + section + " row " + row.kind.toStdString() + " " + row.header.key;
-            if (authors == std::set<std::string>{"rekordbox"} && row.header.reason == EngineUpdateReason::EngineOwn) {
+            // A playlist exemption covers every member key of that playlist,
+            // so a reason the row already had at the setup is no blame.
+            const bool sameAsSetup = m_setupReasons.contains(reasonKey(row));
+            if (authors == std::set<std::string>{"rekordbox"} && row.header.reason == EngineUpdateReason::EngineOwn
+                && !sameAsSetup) {
                 return fail(3, where + " blames Engine for a rekordbox change");
             }
             if (!proposing(row)) {
@@ -1715,7 +1726,7 @@ private:
             if (authors.empty()) {
                 return fail(3, where + " (" + row.header.reasonText + ") is proposed though nothing outside changed it");
             }
-            if (authors == std::set<std::string>{"engine"} && isRekordboxReason(row.header.reason)) {
+            if (authors == std::set<std::string>{"engine"} && isRekordboxReason(row.header.reason) && !sameAsSetup) {
                 return fail(3, where + " blames rekordbox for a change made on the player");
             }
         }
@@ -1886,6 +1897,7 @@ private:
     std::int64_t m_dangling = 0;
     std::set<std::string> m_residue;
     std::set<std::string> m_residueTickedKeys;
+    std::set<std::string> m_setupReasons;  // reasonKey of every row the setup look showed
     std::vector<Pending> m_pending;
     std::optional<Pending> m_outsideLanded;
     std::vector<Exemption> m_exemptions;
