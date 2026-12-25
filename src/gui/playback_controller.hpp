@@ -107,7 +107,12 @@ class PlaybackController : public QObject
     Q_PROPERTY(QString waveformLook READ waveformLook NOTIFY loadedAnalysisChanged)
     // Its own signal, not trackChanged: the cues of the loaded track can
     // arrive after it (see takeCues()), and that is not a new track.
+    // With the staged pads laid over them (setStagedPads()): a cue from
+    // those has `unsaved` true.
     Q_PROPERTY(QVariantList cues READ cues NOTIFY cuesChanged)
+    // The same without the staged pads: what the stick has, for a view
+    // that is not to show them (the original analysis).
+    Q_PROPERTY(QVariantList stickCues READ stickCues NOTIFY cuesChanged)
     // The loaded track's beat grid as rekordbox or Engine analysed it:
     // when each beat falls, in milliseconds, and its place in the bar (1
     // to 4, 1 the downbeat, 0 unknown), index for index. Empty for a
@@ -246,7 +251,8 @@ public:
     QString fallbackArtworkPath() const { return m_fallbackArtworkPath; }
     QVariantList waveform() const { return m_waveform; }
     QString waveformLook() const { return m_waveformLook; }
-    QVariantList cues() const { return m_cues; }
+    QVariantList cues() const { return m_shownCues; }
+    QVariantList stickCues() const { return m_cues; }
     QList<qreal> beatTimesMs() const { return m_beatTimesMs; }
     QList<int> beatNumbers() const { return m_beatNumbers; }
     bool hasDrawnBeats() const { return m_drawnBeatsRateRecorded && m_drawnBeats.size() > 1; }
@@ -336,6 +342,29 @@ public:
     // were taken.
     Q_INVOKABLE bool takeCues(const QString &format, const QString &libraryPath, const QString &sourceId,
                               const QVariantList &cues);
+
+    // Hot cue pads of the loaded track edited and not saved yet (#102),
+    // each {pad, kind, positionMs, name, color}, pad 1 to 8, kind:
+    //
+    //   "set"    a new cue, on a free pad or over the one there
+    //   "move"   the pad's cue at another place; name and color where given
+    //   "label"  the pad's cue where it is, with name and color where given
+    //   "clear"  the pad free
+    //
+    // positionMs is on the timeline cues are held on (cuePositionAt()). A
+    // move, a label and a clear do nothing on a side whose library has no cue
+    // on that pad, and none touches a loop.
+    //
+    // They replace the pads given before, an empty list takes them off, and
+    // they show in `cues` and jumpToHotCue(). Nothing is written, and
+    // `stickCues` stays what the stick has. They belong to the file: another
+    // track loaded or stop() drops them; another side of the track, or its
+    // row read again after a write, keeps them. A browsed backup's side does
+    // not show them.
+    //
+    // Returns false, with nothing changed, where `filePath` is not the loaded
+    // track's or no library lists what plays.
+    Q_INVOKABLE bool setStagedPads(const QString &filePath, const QVariantList &pads);
 
     // Reads a track's waveform preview without touching playback state --
     // for a read-only preview (e.g. the Library page's per-track info
@@ -593,8 +622,20 @@ private:
     // On the playback timeline: the page's list moved by m_cueShiftMs
     // (infrastructure/audio/playback_timeline.hpp), as are the beat
     // times below. 0 for anything but an MP3 with a readable lead-in.
+    // The stick's alone, never the staged pads.
     QVariantList m_cues;
     double m_cueShiftMs = 0.0;
+    // As setStagedPads() was given them.
+    QVariantList m_stagedPads;
+    // m_cues with those laid over them.
+    QVariantList m_shownCues;
+    // Either differs from what the last cuesChanged told.
+    bool m_cuesUntold = false;
+    // `stick` with the staged pads over them: the only place that lays them.
+    QVariantList withStagedPads(const QVariantList &stick) const;
+    // Sets both lists; tellOfCues() says so, once, if there is news.
+    void takeStickCues(const QVariantList &cues);
+    void tellOfCues();
     // How placeOnTimeline() came to that shift; nothing until it has. For
     // cuePositionAt().
     struct CueShiftFrom

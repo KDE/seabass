@@ -31,6 +31,7 @@
 #include "application/path_key.hpp"
 #include "domain/track.hpp"
 #include "domain/beat_grid.hpp"
+#include "domain/engine_pad_colours.hpp"
 #include "domain/matching_policy.hpp"
 #include "gui/cue_variants.hpp"
 #include "gui/stick_events.hpp"
@@ -181,6 +182,15 @@ QVariantList shiftedCues(const QVariantList &cues, double shiftMs)
         shifted.append(cue);
     }
     return shifted;
+}
+
+// Whether the cue is the one on hot cue pad `pad`. Engine keeps a loop on the
+// same pad beside it, which no pad edit touches.
+bool isCueOnPad(const QVariant &value, int pad)
+{
+    const QVariantMap cue = value.toMap();
+    return cue.value(QStringLiteral("kind")).toString() == QLatin1String("hot")
+        && cue.value(QStringLiteral("hotCueNumber")).toInt() == pad && !cue.value(QStringLiteral("isLoop")).toBool();
 }
 
 // A detail waveform as detailWaveform hands it to QML: three bytes a
@@ -787,11 +797,14 @@ void PlaybackController::load(const QString &format, const QString &libraryPath,
     dropExtractedAudioFile();
 
     m_loadedAs = {{format, libraryPath, sourceId}};
+    if (!m_hasTrack || !application::samePath(m_currentFilePath.toStdString(), filePath.toStdString())) {
+        m_stagedPads.clear();
+    }
     takeTrackInfo(format, libraryPath, sourceId, filePath, title, artist, artworkPath, fallbackArtworkPath, bpm, key);
     m_cueShiftMs = 0.0;
     m_cueShiftFrom.reset();
     m_beatShiftMs = 0.0;
-    m_cues = cues;
+    takeStickCues(cues);
 
     // A track of a browsed stick backup has its audio only in the
     // backup's archive: extract the one file off the GUI thread and play
@@ -837,9 +850,10 @@ void PlaybackController::load(const QString &format, const QString &libraryPath,
         }
     }
 
+    m_cuesUntold = true;
     emit loadedAnalysisChanged();
     emit trackChanged();
-    emit cuesChanged();
+    tellOfCues();
     emit queueChanged();
 }
 
@@ -911,7 +925,7 @@ void PlaybackController::placeOnTimeline(const QVariantList &cues)
     m_cueShiftMs = shift.cuesMs;
     m_cueShiftFrom = CueShiftFrom{domain::MatchingPolicy::correctMp3CueTiming(), shift.known};
     m_beatShiftMs = shift.beatsMs;
-    m_cues = shiftedCues(cues, m_cueShiftMs);
+    takeStickCues(shiftedCues(cues, m_cueShiftMs));
     // No library path, no analysis to read: a stored backup row plays
     // a file no catalog row stands behind, and an empty path would
     // resolve against the working directory.
@@ -982,6 +996,7 @@ bool PlaybackController::switchSide(const QString &format, const QString &librar
     }
     takeTrackInfo(format, libraryPath, sourceId, filePath, title, artist, artworkPath, fallbackArtworkPath, bpm, key);
     placeOnTimeline(cues);
+    m_cuesUntold = true;
     emit loadedAnalysisChanged();
     m_switchingSide = true;
     emit trackChanged();
@@ -989,7 +1004,7 @@ bool PlaybackController::switchSide(const QString &format, const QString &librar
     if (lengthKnown) {
         emit durationSerialChanged();
     }
-    emit cuesChanged();
+    tellOfCues();
     emit queueChanged();
     return true;
 }
@@ -1095,7 +1110,8 @@ void PlaybackController::loadFile(const QString &format, const QString &libraryP
     m_fallbackArtworkPath.clear();
     m_bpm = 0.0;
     m_musicKey.clear();
-    m_cues.clear();
+    m_stagedPads.clear();
+    takeStickCues({});
     m_cueShiftMs = 0.0;
     m_cueShiftFrom.reset();
     m_beatShiftMs = 0.0;
@@ -1129,9 +1145,10 @@ void PlaybackController::loadFile(const QString &format, const QString &libraryP
         beginPlayback(filePath, true);
     }
 
+    m_cuesUntold = true;
     emit loadedAnalysisChanged();
     emit trackChanged();
-    emit cuesChanged();
+    tellOfCues();
     emit queueChanged();
 }
 
@@ -1142,11 +1159,111 @@ bool PlaybackController::takeCues(const QString &format, const QString &libraryP
         sourceId != m_currentSourceId) {
         return false;
     }
-    const QVariantList shifted = shiftedCues(cues, m_cueShiftMs);
-    if (shifted != m_cues) {
-        m_cues = shifted;
+    takeStickCues(shiftedCues(cues, m_cueShiftMs));
+    tellOfCues();
+    return true;
+}
+
+QVariantList PlaybackController::withStagedPads(const QVariantList &stick) const
+{
+    // A stored backup's row (no library) and a browsed backup have none to
+    // save to.
+    if (m_stagedPads.isEmpty() || m_currentLibraryPath.isEmpty()
+        || infrastructure::local::BrowsedBackupRoot::atOrAbove(pathFromUtf8(m_currentLibraryPath.toStdString()))) {
+        return stick;
+    }
+    QVariantList shown = stick;
+    for (const QVariant &value : m_stagedPads) {
+        const QVariantMap edit = value.toMap();
+        const QString kind = edit.value(QStringLiteral("kind")).toString();
+        const int pad = edit.value(QStringLiteral("pad")).toInt();
+        const auto at = std::find_if(shown.begin(), shown.end(), [pad](const QVariant &cue) { return isCueOnPad(cue, pad); });
+        const bool taken = at != shown.end();
+        if (kind == QLatin1String("clear")) {
+            if (taken) {
+                shown.erase(at);
+            }
+            continue;
+        }
+        const bool sets = kind == QLatin1String("set");
+        const bool moves = kind == QLatin1String("move");
+        if (pad < 1 || pad > 8 || (!sets && !(taken && (moves || kind == QLatin1String("label"))))) {
+            continue;
+        }
+        // No place (cuePositionAt() knew none) is not 0:00.
+        bool placed = false;
+        const double positionMs = edit.value(QStringLiteral("positionMs")).toDouble(&placed);
+        if ((sets || moves) && !(placed && std::isfinite(positionMs))) {
+            continue;
+        }
+        // A new cue in the shape every other has (cuesToVariant()).
+        QVariantMap cue;
+        if (sets) {
+            domain::CuePoint fresh;
+            fresh.kind = domain::CuePoint::Kind::Hot;
+            fresh.hotCueNumber = pad;
+            cue = cuesToVariant({fresh}).first().toMap();
+        } else {
+            cue = at->toMap();
+        }
+        if (sets || moves) {
+            // Where load() puts a cue of that place.
+            const QVariantMap place{{QStringLiteral("positionMs"), positionMs}};
+            cue.insert(QStringLiteral("positionMs"),
+                       shiftedCues({place}, m_cueShiftMs).first().toMap().value(QStringLiteral("positionMs")));
+        }
+        if (const QVariant name = edit.value(QStringLiteral("name")); name.isValid()) {
+            cue.insert(QStringLiteral("comment"), name.toString());
+        }
+        if (const QVariant color = edit.value(QStringLiteral("color")); color.isValid()) {
+            cue.insert(QStringLiteral("color"), color.toString());
+        }
+        // The colour the save gives an Engine cue without one.
+        if (m_currentFormat == QLatin1String("engine") && cue.value(QStringLiteral("color")).toString().isEmpty()) {
+            const domain::PadColour own = domain::engineDefaultPadColour(pad);
+            cue.insert(QStringLiteral("color"), QString::asprintf("#%02X%02X%02X", own.r, own.g, own.b));
+        }
+        cue.insert(QStringLiteral("unsaved"), true);
+        if (taken) {
+            *at = cue;
+        } else {
+            // Ahead of a loop on its pad, as the readers list them: the first
+            // of a pad is the one jumpToHotCue() goes to.
+            const auto loop = std::find_if(shown.begin(), shown.end(), [pad](const QVariant &other) {
+                const QVariantMap map = other.toMap();
+                return map.value(QStringLiteral("kind")).toString() == QLatin1String("hot")
+                    && map.value(QStringLiteral("hotCueNumber")).toInt() == pad;
+            });
+            shown.insert(loop, cue);
+        }
+    }
+    return shown;
+}
+
+void PlaybackController::takeStickCues(const QVariantList &cues)
+{
+    const QVariantList shown = withStagedPads(cues);
+    m_cuesUntold = m_cuesUntold || cues != m_cues || shown != m_shownCues;
+    m_cues = cues;
+    m_shownCues = shown;
+}
+
+void PlaybackController::tellOfCues()
+{
+    if (std::exchange(m_cuesUntold, false)) {
         emit cuesChanged();
     }
+}
+
+bool PlaybackController::setStagedPads(const QString &filePath, const QVariantList &pads)
+{
+    if (!m_hasTrack || m_currentSourceId.startsWith(QLatin1String("recording:"))
+        || !application::samePath(filePath.toStdString(), m_currentFilePath.toStdString())) {
+        return false;
+    }
+    m_stagedPads = pads;
+    takeStickCues(m_cues);
+    tellOfCues();
     return true;
 }
 
@@ -1867,8 +1984,9 @@ void PlaybackController::takeLoadedRow(LoadedRow &&row)
         emit tempoAndKeyChanged();
     }
     if (row.cues) {
-        takeCues(m_currentFormat, m_currentLibraryPath, m_currentSourceId, *row.cues);
+        takeStickCues(shiftedCues(*row.cues, m_cueShiftMs));
     }
+    tellOfCues();
 }
 
 void PlaybackController::readAgainAfterWrite(bool loadedTrackWritten)
@@ -2124,7 +2242,7 @@ bool PlaybackController::jumpToHotCue(int number)
         // and seek() would only report a move that never happened.
         return false;
     }
-    for (const QVariant &value : std::as_const(m_cues)) {
+    for (const QVariant &value : std::as_const(m_shownCues)) {
         const QVariantMap cue = value.toMap();
         if (cue.value(QStringLiteral("kind")).toString() == QLatin1String("hot") &&
             cue.value(QStringLiteral("hotCueNumber")).toInt() == number) {
@@ -2165,14 +2283,16 @@ void PlaybackController::stop()
     clearLoadedAnalysis();
     ++m_trackSerial;
     dropDetailWaveform();
-    m_cues.clear();
+    m_stagedPads.clear();
+    takeStickCues({});
     m_cueShiftMs = 0.0;
     m_cueShiftFrom.reset();
     m_beatShiftMs = 0.0;
+    m_cuesUntold = true;
     emit loadedAnalysisChanged();
     emit trackChanged();
     markDurationKnown();
-    emit cuesChanged();
+    tellOfCues();
     emit queueChanged();
 }
 
