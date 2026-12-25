@@ -65,8 +65,8 @@ RowLayout {
     // About the longest the line usually has to say: its room is kept, so
     // that the waveform stays where it is when there is something to say.
     readonly property string roomFor: root.cuePads
-        ? "Seabass could not read where this MP3 starts, so it cannot put a cue at the same place in every library. "
-          + "Export the track again from rekordbox, then scan the stick."
+        ? "Seabass could not read where this MP3 starts, so it does not know the exact place for a cue. "
+          + "The file may be damaged. Replace it with a good copy, then play another track and this one again."
         : root.elsewhereText
 
     // ---- Which track --------------------------------------------------

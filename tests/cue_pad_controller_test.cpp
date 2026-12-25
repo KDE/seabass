@@ -518,6 +518,12 @@ public:
     ChangeOutcome apply(SaveContext &) override { return {}; }
 };
 
+std::string bytesOf(const fs::path &file)
+{
+    std::ifstream in(file, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), {}};
+}
+
 void testRefusals()
 {
     const Stick stick = copyStick("pads_refusals");
@@ -623,19 +629,20 @@ void testRefusals()
     check(page.pads.rename(3, QStringLiteral("Kick")), "a name needs no place");
     page.session->discard();
     const fs::path audio = pathFromUtf8(row.file.toStdString());
+    const std::string good = bytesOf(audio);
     std::ofstream(audio, std::ios::binary | std::ios::trunc) << std::string(20000, 'x');
     page.play(Lavc);
     check(!page.pads.setAt(5, PressedMs) && page.session->pendingCount() == 0, "an MP3 whose start is not known: refused");
     checkIs(page.pads.message(),
-            QStringLiteral("Seabass could not read where this MP3 starts, so it cannot put a cue at the same place in every "
-                           "library. Export the track again from rekordbox, then scan the stick."),
+            QStringLiteral("Seabass could not read where this MP3 starts, so it does not know the exact place for a cue. The "
+                           "file may be damaged. Replace it with a good copy, then play another track and this one again."),
             "with the reason");
-}
-
-std::string bytesOf(const fs::path &file)
-{
-    std::ifstream in(file, std::ios::binary);
-    return {std::istreambuf_iterator<char>(in), {}};
+    // And that does help: the start is read when a track is loaded.
+    std::ofstream(audio, std::ios::binary | std::ios::trunc) << good;
+    check(!page.pads.setAt(5, PressedMs), "not while the track stays loaded");
+    page.play(Lame);
+    page.play(Lavc);
+    check(page.pads.setAt(5, PressedMs), "a good copy, loaded again: " + page.pads.message().toStdString());
 }
 
 void putBytes(const fs::path &file, const std::string &bytes)

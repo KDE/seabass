@@ -708,8 +708,8 @@ std::optional<double> CuePadController::placeAt(double playerMs, QString &why) c
     }
     const QVariant at = m_player->cuePositionAt(playerMs);
     if (!at.isValid()) {
-        why = QStringLiteral("Seabass could not read where this MP3 starts, so it cannot put a cue at the same place in every "
-                             "library. Export the track again from rekordbox, then scan the stick.");
+        why = QStringLiteral("Seabass could not read where this MP3 starts, so it does not know the exact place for a cue. "
+                             "The file may be damaged. Replace it with a good copy, then play another track and this one again.");
         return std::nullopt;
     }
     return at.toDouble();
