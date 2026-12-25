@@ -96,7 +96,7 @@ int main(int argc, char **argv)
 
     // On a disk folding case the third spellings open, and no file is missing.
     const bool folds = std::filesystem::exists(stick.root / pathFromUtf8("Contents/Twins/UNSURE\xC3\xA9.mp3"));
-    const QString twoFiles = QStringLiteral("is not deleted: two files on the stick have almost the same name");
+    const QString twoFiles = QStringLiteral("stays: two files on the stick have almost the same name");
     const QString missingFile = QStringLiteral("is not deleted: the stick may have more than one file of this name");
 
     auto *registry = gui::EditSessionRegistry::instance();
@@ -174,7 +174,7 @@ int main(int argc, char **argv)
         check(health.noPlaylistStagedCount() == 0, "it is not staged");
         QString said = health.errorMessage();
         check(said.contains(QStringLiteral("\"Pair composed\" ") + twoFiles)
-                  && said.contains(QStringLiteral("Rename or remove one of them on your computer, then check the stick again")),
+                  && said.contains(QStringLiteral("\n1. Rename or remove one of them on your computer.\n2. Check the stick again")),
               "and the page says the way out: " + said.toStdString());
         if (!folds) {
             health.deleteTracksInNoPlaylist({listed["Unsure composed"].first, pairFile});

@@ -2662,12 +2662,6 @@ Page {
                 lines.push(staying === 1 ? qsTr("1 track stays on the stick: another playlist holds it.")
                                          : qsTr("%1 tracks stay on the stick: other playlists hold them.").arg(staying));
             }
-            if (twoFiles > 0) {
-                lines.push(twoFiles === 1
-                    ? qsTr("1 track stays on the stick: two files there have almost the same name, with other accents or capitals, and Seabass cannot tell which one the track means. To delete it too, rename or remove one of them on your computer and check the stick again. Library Health lists any entry whose file is gone: settle it and Save first.")
-                    : qsTr("%1 tracks stay on the stick: for each of them two files there have almost the same name, with other accents or capitals, and Seabass cannot tell which one the track means. To delete them too, rename or remove one of the two on your computer and check the stick again. Library Health lists any entry whose file is gone: settle it and Save first.")
-                        .arg(twoFiles));
-            }
             const missing = unsure - twoFiles;
             if (missing > 0) {
                 lines.push(missing === 1
@@ -2680,7 +2674,13 @@ Page {
                                              : qsTr("%1 streaming tracks have no file here to delete.").arg(withoutFile));
             }
             lines.push(qsTr("Nothing changes until you Save."));
-            return lines.join(" ");
+            // Last, and on lines of their own: the order of the steps matters.
+            const steps = twoFiles === 0 ? ""
+                : twoFiles === 1
+                    ? qsTr("1 track stays: two files on the stick have almost the same name, and Seabass cannot tell which one it means.\n1. Rename or remove one of them on your computer.\n2. Check the stick again, settle what Library Health lists as missing, and Save.\n3. Then delete the track.")
+                    : qsTr("%1 tracks stay: for each, two files on the stick have almost the same name, and Seabass cannot tell which one it means.\n1. Rename or remove one of the two on your computer.\n2. Check the stick again, settle what Library Health lists as missing, and Save.\n3. Then delete the tracks.")
+                        .arg(twoFiles);
+            return lines.join(" ") + (steps.length > 0 ? "\n" + steps : "");
         }
         standardButtons: Dialog.Ok | Dialog.Cancel
         // With the number agreed to: more than that by the time it is
