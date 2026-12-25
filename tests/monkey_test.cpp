@@ -595,6 +595,9 @@ struct ListPending
     std::string path;
     std::optional<std::vector<std::string>> members;
     std::string followsRename;  // rekordbox's new name, which Sync may give it
+    // The player put tracks it already had in a new order, and no Sync
+    // has written since.
+    bool reordered = false;
 };
 
 // An outside playlist change Sync has not taken over yet, by the
@@ -638,7 +641,27 @@ struct ReplayResult
 {
     std::optional<Failure> failure;
     std::vector<int> did = std::vector<int>(KindCount, 0);
+    // Saves that changed the order the player gave a playlist since the
+    // last Sync (#468): counted, not failed, until that is decided.
+    int overPlayerOrder = 0;
 };
+
+// Whether the tracks two states of a playlist share stand in another
+// order in one than in the other.
+bool sharedOrderDiffers(const std::optional<std::vector<std::string>> &a,
+                        const std::optional<std::vector<std::string>> &b)
+{
+    if (!a || !b) {
+        return false;
+    }
+    const std::set<std::string> inA(a->begin(), a->end());
+    const std::set<std::string> inB(b->begin(), b->end());
+    std::vector<std::string> x;
+    std::vector<std::string> y;
+    std::copy_if(a->begin(), a->end(), std::back_inserter(x), [&](const std::string &m) { return inB.contains(m); });
+    std::copy_if(b->begin(), b->end(), std::back_inserter(y), [&](const std::string &m) { return inA.contains(m); });
+    return x != y;
+}
 
 bool isRekordboxReason(EngineUpdateReason reason)
 {
@@ -750,6 +773,7 @@ public:
                 ++result.did[static_cast<int>(steps[i].kind)];
             }
         }
+        result.overPlayerOrder = m_overPlayerOrder;
         return result;
     }
 
@@ -1041,12 +1065,21 @@ private:
         }
         if (step.kind == Kind::PlayerList || step.kind == Kind::RekordboxList) {
             if (*did) {
+                std::set<std::pair<std::string, std::string>> reordered;
+                for (const ListPending &p : m_listPending) {
+                    if (p.reordered) {
+                        reordered.insert({p.catalog, p.path});
+                    }
+                }
                 std::erase_if(m_listPending, [&](const ListPending &p) {
                     return m_allowed.listCatalogs.contains(p.catalog) && m_allowed.playlists.contains(p.path);
                 });
                 for (const auto &catalog : m_allowed.listCatalogs) {
                     for (const auto &path : m_allowed.playlists) {
-                        m_listPending.push_back(ListPending{catalog, path, listState(after, catalog, path)});
+                        ListPending pending{catalog, path, listState(after, catalog, path)};
+                        pending.reordered = reordered.contains({catalog, path})
+                            || (catalog == "engine" && sharedOrderDiffers(listState(before, catalog, path), pending.members));
+                        m_listPending.push_back(std::move(pending));
                     }
                 }
                 if (m_listLanded) {
@@ -1073,7 +1106,17 @@ private:
                 const bool renamed = !p.followsRename.empty() && m_allowed.playlists.contains(p.followsRename);
                 const std::string &at = renamed ? p.followsRename : p.path;
                 if (m_allowed.playlists.contains(at)) {
-                    p.members = listState(after, p.catalog, at);
+                    auto now = listState(after, p.catalog, at);
+                    // The record still holds the order from before the
+                    // player's reorder, so the save may take it for its
+                    // own (#468). Counted and logged until that is decided.
+                    if (p.reordered && sharedOrderDiffers(p.members, now)) {
+                        ++m_overPlayerOrder;
+                        p.reordered = false;
+                        std::cout << "monkey: step " << (m_index + 1) << " saved over the order the player gave '" << at
+                                  << "': " << membersText(p.members) << " became " << membersText(now) << "\n";
+                    }
+                    p.members = std::move(now);
                 }
             }
         }
@@ -1351,6 +1394,11 @@ private:
                 m_note += ", save said: " + error.toStdString();
             }
             // What Sync wrote is no longer an outside change waiting.
+            if (*did) {
+                for (ListPending &p : m_listPending) {
+                    p.reordered = false;
+                }
+            }
             for (const auto &key : stagedKeys) {
                 if (const auto id = listKeyId(key)) {
                     std::erase_if(m_listExemptions, [&](const ListExemption &e) { return e.id == *id; });
@@ -1952,6 +2000,7 @@ private:
     std::optional<Pending> m_outsideLanded;
     std::vector<Exemption> m_exemptions;
     std::vector<ListPending> m_listPending;
+    int m_overPlayerOrder = 0;
     std::optional<std::pair<std::string, std::string>> m_rekordboxRename;  // this step's, from and to
     std::map<std::vector<std::string>, std::uint32_t> m_renamedInRekordbox;  // old titles, rekordbox id
     std::map<std::string, std::string> m_renamedPaths;  // rekordbox renames: old path, new path
@@ -2086,6 +2135,7 @@ int main(int argc, char **argv)
     const int count = envInt("SEABASS_MONKEY_STEPS", 25);
     const int first = envInt("SEABASS_MONKEY_FIRST_SEED", 1);
     std::vector<int> did(KindCount, 0);
+    int overPlayerOrder = 0;
     for (int s = 0; s < seeds; ++s) {
         const auto seed = static_cast<std::uint64_t>(first + s);
         const auto steps = generateSteps(seed, count);
@@ -2101,6 +2151,7 @@ int main(int argc, char **argv)
         for (int k = 0; k < KindCount; ++k) {
             did[k] += result.did[k];
         }
+        overPlayerOrder += result.overPlayerOrder;
     }
 
     bool idle = false;
@@ -2110,6 +2161,7 @@ int main(int argc, char **argv)
         idle = idle || did[k] == 0;
     }
     std::cout << "\n";
+    std::cout << "monkey: saves over an order the player gave since the last sync: " << overPlayerOrder << "\n";
     if (idle) {
         std::cout << "MONKEY FAILURE rule=0 a kind of step never did anything in the whole run; "
                      "raise SEABASS_MONKEY_STEPS or look at its precondition\n";
