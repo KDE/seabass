@@ -535,6 +535,29 @@ void fits()
     check(error.empty() && testing::fileBytes(pathFromUtf8(file)) == "changed\n", "no database: saved: " + error);
 }
 
+// An undo asks for its own room, which is less than a save has to have: one
+// that fits is not held to a save's.
+void undoFits()
+{
+    Stick stick("undo-fits");
+    const auto before = stick.contents();
+    Editing editing(stick, "undo-fits");
+    check(editing.session->stage(rating(stick)), "undo fits: staged");
+    const std::string saved = editing.save();
+    check(saved.empty(), "undo fits: saved: " + saved);
+    constexpr std::uint64_t Room = 1650 * Kib;
+    const fs::path rekordbox = stick.pioneer / "rekordbox";
+    check(SaveContext::roomToPutBack({{pathToUtf8(rekordbox / "export.pdb"), {}},
+                                      {pathToUtf8(rekordbox / "exportLibrary.db"), {}},
+                                      {pathToUtf8(stick.engine / "Database2" / "m.db"), {}}})
+              > Room,
+          "undo fits: a save would need more room than this, or the case shows nothing");
+    stick.leave(Room);
+    const std::string undone = editing.undo();
+    check(undone.empty(), "undo fits: undone: " + undone);
+    same(before, stick.contents(), "undo fits: undone");
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -587,6 +610,7 @@ int main(int argc, char **argv)
              {"room-for-one-copy",
               [&] { refused("one-copy", rating, false, backupBytesOf(rating, false) + 400 * Kib, shortOfRoom); }},
              {"fits", fits},
+             {"undo-fits", undoFits},
              {"filled-rating-undo", [] { filledMeanwhile("filled-rating-undo", rating, false, false); }},
              {"filled-rating-carry-on", [] { filledMeanwhile("filled-rating-carry-on", rating, false, true); }},
              {"filled-playlist-undo", [] { filledMeanwhile("filled-playlist-undo", playlistAdd, true, false); }},
