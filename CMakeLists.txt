@@ -6925,6 +6925,29 @@ endif()
     set_tests_properties(record_rekordbox_baseline_change_test PROPERTIES LABELS "integration"
         ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
 
+    # #476: a stick backup restored over a younger Sync after Rekordbox
+    # Export record. Sync then asks as with no record (a rating, a cue, a
+    # playlist); a failed music file still takes the record away, and a
+    # backup without a database leaves it.
+    add_executable(restore_rekordbox_record_test
+        src/gui/rekordbox_export_sync_controller.hpp
+        src/gui/rekordbox_export_sync_controller.cpp
+        src/gui/rekordbox_export_sync_list_model.hpp
+        src/gui/rekordbox_export_sync_list_model.cpp
+        src/gui/staged_cue_edit_controller.hpp
+        src/gui/staged_cue_edit_controller.cpp
+        src/gui/sync_plan_list_model.hpp
+        src/gui/sync_plan_list_model.cpp
+        tests/restore_rekordbox_record_test.cpp
+    )
+    target_include_directories(restore_rekordbox_record_test PRIVATE src tests)
+    target_link_libraries(restore_rekordbox_record_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core
+        Qt6::Gui Qt6::Concurrent Qt6::Qml Qt6::Test)
+    add_test(NAME restore_rekordbox_record_test COMMAND restore_rekordbox_record_test
+        ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
+    set_tests_properties(restore_rekordbox_record_test PROPERTIES LABELS "integration" TIMEOUT 900
+        ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
+
     add_executable(rekordbox_baseline_ledger_test tests/rekordbox_baseline_ledger_test.cpp)
     target_include_directories(rekordbox_baseline_ledger_test PRIVATE src tests)
     target_link_libraries(rekordbox_baseline_ledger_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB DjInterop

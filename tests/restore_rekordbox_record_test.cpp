@@ -1,0 +1,592 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// #476: a stick backup restored over a stick whose Sync after Rekordbox
+// Export record (<stick>/Seabass/rekordbox-baseline.tsv.gz) is younger
+// than the backup. The record describes the libraries as a later Sync
+// left them; the restore brings back older ones. Left on the stick, the
+// record makes Sync read the restored rekordbox values as "rekordbox
+// changed it" and tick them over what the player wrote. On copies of
+// tests/fixtures/anonymized_library only.
+//
+// 1. Through the planner (RekordboxExportSyncController): one track's
+//    rating and hot cue, and one playlist.
+//      At backup time rekordbox's export has the rating 4 stars, pad 1 at
+//      60 s and no "Playlist 006"; Engine has the player's 2 stars, pad 1
+//      at 30 s and "Playlist 006".
+//      Then an export that agrees with the player (the fixture's own
+//      export.pdb and analysis files back, 2 stars, pad 1 at 30 s), and a
+//      Sync saved: the record holds 2 stars, pad 1 at 30 s and the
+//      playlist.
+//      The backup restored (overlay, the default). Sync is asked again:
+//      what it offers must be what it offers with no record at all. The
+//      rating a question, not ticked; the cue not ticked onto Engine; the
+//      playlist not ticked for deletion from Engine.
+// 2. A restore whose music file fails (a folder in its way) still takes
+//    the record away: the databases came back.
+// 3. A backup that holds no database (music only) leaves the record.
+// 4. A backup of the rekordbox library alone takes it away all the same.
+// 5. A record that cannot be removed is a warning, and the restore goes on.
+//
+// argv[1]: tests/fixtures/anonymized_library. argv[2] (optional): 1 to 5,
+// one case alone.
+
+#include <QCoreApplication>
+#include <QSignalSpy>
+#include <QTest>
+
+#include <algorithm>
+#include <chrono>
+#include <cassert>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <set>
+#include <string>
+#include <tuple>
+#include <vector>
+
+// Before sqlite3.h (engine_change_fixture.hpp), as in
+// rekordbox_export_sync_controller_test.cpp.
+#include "onelibrary_rows_fixture.hpp"
+
+#include "application/use_cases/backup_stick.hpp"
+#include "application/use_cases/restore_stick_backup.hpp"
+#include "domain/rekordbox_baseline.hpp"
+#include "engine_change_fixture.hpp"
+#include "gui/edit/edit_session_registry.hpp"
+#include "gui/edit/library_edit_session.hpp"
+#include "gui/library_catalog_cache.hpp"
+#include "gui/rekordbox_export_sync_controller.hpp"
+#include "gui/rekordbox_export_sync_list_model.hpp"
+#include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "infrastructure/rekordbox/pdb_row_writer.hpp"
+#include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
+#include "nothing_else_running.hpp"
+#include "progress_wait.hpp"
+#include "rekordbox_baseline_fixture.hpp"
+#include "scratch_path.hpp"
+
+using seabass::pathFromUtf8;
+using seabass::pathToUtf8;
+using seabass::gui::EditSessionRegistry;
+using seabass::gui::LibraryEditSession;
+using seabass::gui::RekordboxExportSyncController;
+using seabass::gui::RekordboxExportSyncListModel;
+using Section = RekordboxExportSyncListModel::Section;
+using Row = RekordboxExportSyncListModel::Row;
+namespace fs = std::filesystem;
+namespace testing = seabass::testing;
+namespace app = seabass::application;
+namespace d = seabass::domain;
+
+namespace
+{
+
+constexpr const char *EngineTrack = "6";  // EngineTrackId, analysed
+constexpr const char *PlaylistName = "Playlist 006";
+
+void analyze(RekordboxExportSyncController &controller, const testing::EngineChangeStick &stick)
+{
+    seabass::gui::LibraryCatalogCache::instance().invalidateEveryCatalogOn(testing::stickRootOf(stick));
+    controller.analyze(QStringLiteral("TEST"), stick.pioneerPath(), stick.enginePath());
+    assert(seabass::tests::waitUntil([&] { return !controller.busy(); }));
+    if (!controller.errorMessage().isEmpty()) {
+        std::cerr << "analysis: " << controller.errorMessage().toStdString() << "\n";
+    }
+    assert(controller.errorMessage().isEmpty() && controller.analyzed());
+}
+
+LibraryEditSession *sessionOf(const testing::EngineChangeStick &stick)
+{
+    auto *registry = EditSessionRegistry::instance();
+    LibraryEditSession *session = registry->sessionFor(registry->libraryIdForPath(stick.pioneerPath()));
+    assert(session);
+    return session;
+}
+
+const char *sectionName(Section section)
+{
+    switch (section) {
+    case Section::Conflicts: return "conflicts";
+    case Section::Playlists: return "playlists";
+    case Section::TracksToAdd: return "tracksToAdd";
+    case Section::TracksToRemove: return "tracksToRemove";
+    case Section::Membership: return "membership";
+    case Section::MetadataToEngine: return "metadataToEngine";
+    case Section::CuesToEngine: return "cuesToEngine";
+    case Section::RestoresToRekordbox: return "restoresToRekordbox";
+    case Section::EngineOwnKept: return "engineOwnKept";
+    case Section::EngineOnlyPlaylists: return "engineOnlyPlaylists";
+    default: return "other";
+    }
+}
+
+// What the page shows of one subject: each row's section, kind, whether
+// it is ticked and whether it is a question.
+using Shown = std::multiset<std::tuple<std::string, std::string, bool, bool>>;
+
+struct Subject
+{
+    std::string ratingKey;
+    std::string cuePathKey;  // cue:*:<pathKey>
+    std::uint32_t playlistId = 0;
+    std::string playlistName;
+};
+
+bool isCueKeyOf(const std::string &key, const std::string &pathKey)
+{
+    const auto parsed = d::parseItemKey(key);
+    return parsed && parsed->pathKey == pathKey
+        && (parsed->kind == d::ItemKey::Kind::HotCue || parsed->kind == d::ItemKey::Kind::MemoryCue
+            || parsed->kind == d::ItemKey::Kind::MemoryLoop);
+}
+
+bool isPlaylistKeyOf(const std::string &key, std::uint32_t id)
+{
+    const auto parsed = d::parseItemKey(key);
+    return parsed && parsed->playlistId == id
+        && (parsed->kind == d::ItemKey::Kind::Playlist || parsed->kind == d::ItemKey::Kind::Order);
+}
+
+struct Offer
+{
+    Shown rating;
+    Shown cue;
+    Shown playlist;
+    bool hasBaseline = false;
+    std::vector<std::string> reasons;  // each row's reason, as the page says it
+};
+
+void add(Offer &offer, Shown &shown, const Row &row)
+{
+    offer.reasons.push_back(std::string(sectionName(row.section)) + ": " + row.header.reasonText);
+    shown.emplace(sectionName(row.section), row.kind.toStdString(), row.included, row.conflict.has_value() || !row.group.empty());
+}
+
+Offer offerOf(RekordboxExportSyncController &controller, const Subject &subject)
+{
+    Offer offer;
+    offer.hasBaseline = controller.hasBaseline();
+    for (const Row &row : controller.rows()->rows()) {
+        if (row.header.key == subject.ratingKey) {
+            add(offer, offer.rating, row);
+        }
+        bool cue = isCueKeyOf(row.header.key, subject.cuePathKey);
+        for (const auto &item : row.header.cueItems) {
+            cue = cue || isCueKeyOf(item.key, subject.cuePathKey);
+        }
+        if (cue) {
+            add(offer, offer.cue, row);
+        }
+        if (isPlaylistKeyOf(row.header.key, subject.playlistId)
+            || (row.section == Section::EngineOnlyPlaylists && row.title.toStdString() == subject.playlistName)) {
+            add(offer, offer.playlist, row);
+        }
+    }
+    return offer;
+}
+
+void print(const char *what, const Shown &shown)
+{
+    std::cout << "    " << what << ":";
+    if (shown.empty()) {
+        std::cout << " (nothing)";
+    }
+    for (const auto &[section, kind, ticked, question] : shown) {
+        std::cout << " [" << section << " " << kind << (ticked ? " TICKED" : " not ticked")
+                  << (question ? " question" : "") << "]";
+    }
+    std::cout << "\n";
+}
+
+void print(const char *title, const Offer &offer)
+{
+    std::cout << "  " << title << " (record: " << (offer.hasBaseline ? "yes" : "no") << ")\n";
+    print("rating", offer.rating);
+    print("cue", offer.cue);
+    print("playlist", offer.playlist);
+    for (const std::string &reason : offer.reasons) {
+        std::cout << "      why: " << reason << "\n";
+    }
+}
+
+bool anyTicked(const Shown &shown)
+{
+    return std::any_of(shown.begin(), shown.end(), [](const auto &row) { return std::get<2>(row); });
+}
+
+app::BackupStickOptions backupOptions(const fs::path &stickRoot, const fs::path &archive)
+{
+    app::BackupStickOptions options;
+    options.stickRoot = stickRoot;
+    options.archivePath = archive;
+    options.stickIdentifier = "uuid-476";
+    options.stickLabel = "STICK";
+    return options;
+}
+
+void backUp(const fs::path &stickRoot, const fs::path &archive)
+{
+    fs::create_directories(archive.parent_path());
+    const app::BackupStickOutcome outcome = app::BackupStick::execute(backupOptions(stickRoot, archive));
+    if (outcome.status != app::BackupOutcomeStatus::Complete) {
+        std::cerr << "backup: status " << static_cast<int>(outcome.status) << "\n";
+    }
+    assert(outcome.status == app::BackupOutcomeStatus::Complete);
+}
+
+app::RestoreSummary restore(const fs::path &archive, const fs::path &stickRoot)
+{
+    app::RestoreOptions options;
+    options.archivePath = archive;
+    options.targetRoot = stickRoot;  // overlay: exact stays false, the page's default
+    app::RestoreSummary summary = app::RestoreStickBackup::execute(options);
+    std::cout << "  restore: status " << static_cast<int>(summary.status) << ", " << summary.filesWritten
+              << " written, " << summary.writeErrors.size() << " write errors, " << summary.rejected.size()
+              << " rejected, " << summary.warnings.size() << " warnings\n";
+    for (const std::string &error : summary.writeErrors) {
+        std::cout << "    write error: " << error << "\n";
+    }
+    for (const std::string &warning : summary.warnings) {
+        std::cout << "    warning: " << warning << "\n";
+    }
+    return summary;
+}
+
+d::Track rekordboxTrackOf(const testing::EngineChangeStick &stick, const std::string &filename)
+{
+    seabass::infrastructure::rekordbox::KaitaiRekordboxReader reader(pathToUtf8(stick.pioneer));
+    for (const auto &track : reader.readAll()) {
+        if (track.filename == filename) {
+            return track;
+        }
+    }
+    assert(false && "rekordbox lists Engine's track");
+    return {};
+}
+
+std::vector<d::CuePoint> withPadOneAt(const std::vector<d::CuePoint> &cues, double ms)
+{
+    std::vector<d::CuePoint> out;
+    for (const d::CuePoint &cue : cues) {
+        if (cue.kind != d::CuePoint::Kind::Hot) {
+            out.push_back(cue);
+        }
+    }
+    out.push_back(d::CuePoint{d::CuePoint::Kind::Hot, 1, ms, "", ""});
+    return out;
+}
+
+std::uint32_t rekordboxPlaylistId(const testing::EngineChangeStick &stick, const std::string &name)
+{
+    seabass::infrastructure::rekordbox::PdbRowWriter pdb(pathToUtf8(stick.pioneer / "rekordbox" / "export.pdb"));
+    for (const auto &node : pdb.playlistTree()) {
+        if (node.parentId == 0 && !node.isFolder && node.name == name) {
+            return node.id;
+        }
+    }
+    assert(false && "rekordbox has the playlist at the top level");
+    return 0;
+}
+
+void setRekordboxRating(const testing::EngineChangeStick &stick, const d::Track &track, int stars)
+{
+    seabass::infrastructure::rekordbox::PdbRowWriter pdb(pathToUtf8(stick.pioneer / "rekordbox" / "export.pdb"));
+    assert(pdb.setTrackRating(static_cast<std::uint32_t>(std::stoul(track.sourceId)), stars));
+    assert(pdb.commit());
+}
+
+// 1.
+void testPlannerAfterRestore(const fs::path &fixture)
+{
+    std::cout << "case 1: Sync after a restore of a backup older than the record\n";
+    const auto stick = testing::makeEngineChangeStick(fixture, "restore_record_476_planner");
+    const fs::path archive = testing::scratchRoot() / "restore_record_476_planner_backups" / "STICK.zip";
+    fs::remove_all(archive.parent_path());
+    const std::string pioneer = pathToUtf8(stick.pioneer);
+
+    const std::string filename = testing::sqlRows(stick.db, std::string("SELECT filename FROM Track WHERE id = ") + EngineTrack + ";")
+                                     .at(0)
+                                     .at(0);
+    const d::Track track = rekordboxTrackOf(stick, filename);
+    const std::uint32_t playlistId = rekordboxPlaylistId(stick, PlaylistName);
+    assert(testing::sqlRows(stick.db, std::string("SELECT id FROM Playlist WHERE parentListId = 0 AND title = '") + PlaylistName + "';")
+               .size()
+           == 1);
+    const Subject subject{d::ratingItemKey(testing::keyOf(stick, track)), testing::keyOf(stick, track), playlistId,
+                          PlaylistName};
+    std::cout << "  track \"" << track.title << "\" (rekordbox " << track.sourceId << ", Engine " << EngineTrack
+              << "), playlist " << PlaylistName << " (rekordbox " << playlistId << ")\n";
+
+    // The fixture's own export, kept for the later export below.
+    const fs::path aside = testing::scratchRoot() / "restore_record_476_planner_export";
+    fs::remove_all(aside);
+    fs::create_directories(aside);
+    const fs::path pdbFile = stick.pioneer / "rekordbox" / "export.pdb";
+    fs::copy_file(pdbFile, aside / "export.pdb");
+    const std::vector<std::string> cueFiles = seabass::infrastructure::rekordbox::rekordboxCueFilesFor(pioneer, track.analysisFile);
+    for (std::size_t i = 0; i < cueFiles.size(); ++i) {
+        fs::copy_file(pathFromUtf8(cueFiles[i]), aside / std::to_string(i));
+    }
+
+    // Backup time: rekordbox's export has A, Engine the player's B.
+    {
+        seabass::infrastructure::rekordbox::PdbRowWriter pdb(pathToUtf8(pdbFile));
+        assert(pdb.setTrackRating(static_cast<std::uint32_t>(std::stoul(track.sourceId)), 4));
+        assert(pdb.deletePlaylist(playlistId) == 1);
+        assert(pdb.commit());
+    }
+    seabass::infrastructure::rekordbox::RekordboxCueWriter(pioneer).writeHotCues(track.sourceId, withPadOneAt(track.cues, 60000.0));
+    {
+        seabass::infrastructure::engine::LibdjinteropEngineCueWriter engine(stick.engineUtf8());
+        engine.writeRating(EngineTrack, 2);
+        engine.writeHotCues(EngineTrack, {d::CuePoint{d::CuePoint::Kind::Hot, 1, 30000.0, "", ""}});
+    }
+    assert(!fs::exists(testing::baselineFileOf(stick)) && "no record at backup time");
+    RekordboxExportSyncController controller;
+    analyze(controller, stick);
+    const Offer atBackup = offerOf(controller, subject);
+    print("Sync at backup time", atBackup);
+    backUp(stick.root, archive);
+
+    // A later export that agrees with the player: the fixture's export
+    // back, with the player's rating; and a Sync saved, for the record.
+    fs::copy_file(aside / "export.pdb", pdbFile, fs::copy_options::overwrite_existing);
+    for (std::size_t i = 0; i < cueFiles.size(); ++i) {
+        fs::copy_file(aside / std::to_string(i), pathFromUtf8(cueFiles[i]), fs::copy_options::overwrite_existing);
+    }
+    setRekordboxRating(stick, track, 2);
+    seabass::infrastructure::rekordbox::RekordboxCueWriter(pioneer).writeHotCues(track.sourceId, withPadOneAt(track.cues, 30000.0));
+    analyze(controller, stick);
+    print("Sync after the later export", offerOf(controller, subject));
+    for (const char *section : {"playlists", "tracksToAdd", "tracksToRemove", "membership", "metadataToEngine",
+                                "cuesToEngine", "restoresToRekordbox"}) {
+        controller.setSectionIncluded(QString::fromLatin1(section), false);
+    }
+    controller.stageSelected();
+    LibraryEditSession *session = sessionOf(stick);
+    {
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        session->save();
+        assert(seabass::tests::waitUntil([&] { return !finished.isEmpty(); }) && "the save finished");
+        assert(seabass::tests::waitUntil([&] { return !controller.busy(); }));
+        const QVariantMap summary = finished.takeFirst().at(0).toMap();
+        if (!summary.value("error").toString().isEmpty()) {
+            std::cerr << "save: " << summary.value("error").toString().toStdString() << "\n";
+        }
+        assert(summary.value("error").toString().isEmpty());
+    }
+    {
+        const auto record = testing::readBaseline(stick);
+        assert(record && "the Sync recorded the stick");
+        const d::BaselineTrack *row = record->findTrack(testing::keyOf(stick, track));
+        assert(row && row->rating == 2 && "the record holds the player's rating, agreed");
+        assert(std::any_of(record->playlists.begin(), record->playlists.end(),
+                           [&](const d::BaselinePlaylist &p) { return p.id == playlistId; })
+               && "and the playlist");
+        std::cout << "  record at sequence " << record->pdbSequence << ": " << record->tracks.size() << " tracks, "
+                  << record->playlists.size() << " playlists; the track at " << *row->rating << " stars, "
+                  << row->cues.size() << " cue(s)\n";
+    }
+
+    // The backup restored, the page's default.
+    const app::RestoreSummary summary = restore(archive, stick.root);
+    assert(summary.status == app::RestoreSummary::Status::Restored);
+    std::cout << "  record after the restore: " << (fs::exists(testing::baselineFileOf(stick)) ? "still there" : "gone")
+              << "\n";
+
+    analyze(controller, stick);
+    const Offer after = offerOf(controller, subject);
+    print("Sync after the restore", after);
+    // What Sync offers with no record at all, on the same stick.
+    Offer reference = after;
+    const fs::path record = testing::baselineFileOf(stick);
+    if (fs::exists(record)) {
+        const fs::path moved = aside / "record.tsv.gz";
+        fs::rename(record, moved);
+        analyze(controller, stick);
+        reference = offerOf(controller, subject);
+        fs::rename(moved, record);
+    }
+    print("Sync with no record", reference);
+
+    assert(!reference.hasBaseline);
+    assert(!anyTicked(reference.rating) && !anyTicked(reference.cue) && !anyTicked(reference.playlist)
+           && "with no record nothing of the three is ticked over the player's");
+    int failed = 0;
+    const auto expect = [&failed](bool ok, const char *what) {
+        if (!ok) {
+            std::cout << "  FAIL: " << what << "\n";
+            ++failed;
+        }
+    };
+    expect(!anyTicked(after.rating), "the restored rekordbox rating is not ticked over the player's");
+    expect(after.rating == reference.rating, "the rating is offered as with no record");
+    expect(!anyTicked(after.cue), "the restored rekordbox cue is not ticked over the player's");
+    expect(after.cue == reference.cue, "the cue is offered as with no record");
+    expect(!anyTicked(after.playlist), "Engine's playlist is not ticked for deletion");
+    expect(after.playlist == reference.playlist, "the playlist is offered as with no record");
+    expect(!after.hasBaseline, "Sync reads the stick as having no record");
+    assert(failed == 0);
+    std::cout << "case 1 (#476: rating, cue and playlist after the restore, as with no record) OK\n";
+}
+
+d::RekordboxBaseline someRecord(const testing::EngineChangeStick &stick)
+{
+    d::RekordboxBaseline record;
+    record.pdbSequence = testing::pdbSequence(stick);
+    return record;
+}
+
+void writeFile(const fs::path &file, const std::string &content)
+{
+    fs::create_directories(file.parent_path());
+    std::ofstream out(file, std::ios::binary);
+    out << content;
+}
+
+// 2.
+void testMusicFails(const fs::path &fixture)
+{
+    std::cout << "case 2: a restore whose music file fails\n";
+    const auto stick = testing::makeEngineChangeStick(fixture, "restore_record_476_music_fails");
+    const fs::path archive = testing::scratchRoot() / "restore_record_476_music_fails_backups" / "STICK.zip";
+    fs::remove_all(archive.parent_path());
+    const fs::path music = stick.root / "Contents" / "fails.mp3";
+    writeFile(music, std::string(5000, 'm'));
+    backUp(stick.root, archive);
+    // A save since the backup: export.pdb changed, and the record.
+    setRekordboxRating(stick, testing::rekordboxTracks(stick, 1).front(), 5);
+    {
+        // A minute later, as a save that is not in the same second as the
+        // backup: the restore tells files apart by size and time.
+        const fs::path pdb = stick.pioneer / "rekordbox" / "export.pdb";
+        fs::last_write_time(pdb, fs::last_write_time(pdb) + std::chrono::minutes(1));
+    }
+    testing::plantBaseline(stick, someRecord(stick));
+    assert(fs::exists(testing::baselineFileOf(stick)));
+    // The music file gone, and a folder at its place: its write fails.
+    fs::remove(music);
+    writeFile(music / "in the way", "x");
+    const app::RestoreSummary summary = restore(archive, stick.root);
+    assert(!summary.writeErrors.empty() && "the music file could not be written");
+    const bool gone = !fs::exists(testing::baselineFileOf(stick));
+    std::cout << "  record after the restore: " << (gone ? "gone" : "still there") << "\n";
+    assert(gone && "the databases came back, so the record the backup lacks goes, whatever else failed");
+    std::cout << "case 2 (a failed music file does not keep the record) OK\n";
+}
+
+// 3.
+void testNoDatabases(const fs::path &fixture)
+{
+    std::cout << "case 3: a backup that holds no database\n";
+    const auto stick = testing::makeEngineChangeStick(fixture, "restore_record_476_no_databases");
+    const fs::path musicOnly = testing::scratchRoot() / "restore_record_476_music_only";
+    fs::remove_all(musicOnly);
+    writeFile(musicOnly / "Contents" / "only.mp3", std::string(7000, 'o'));
+    const fs::path archive = testing::scratchRoot() / "restore_record_476_no_databases_backups" / "STICK.zip";
+    fs::remove_all(archive.parent_path());
+    backUp(musicOnly, archive);
+    testing::plantBaseline(stick, someRecord(stick));
+    const app::RestoreSummary summary = restore(archive, stick.root);
+    assert(summary.status == app::RestoreSummary::Status::Restored);
+    assert(fs::exists(stick.root / "Contents" / "only.mp3"));
+    const bool kept = fs::exists(testing::baselineFileOf(stick));
+    std::cout << "  record after the restore: " << (kept ? "still there" : "gone") << "\n";
+    assert(kept && "no library came back, so the record still describes the stick");
+    assert(testing::readBaseline(stick).has_value());
+    fs::remove_all(musicOnly);
+    std::cout << "case 3 (a backup without a database leaves the record) OK\n";
+}
+
+// 4. A backup of the rekordbox library alone: one library comes back,
+//    and the record goes all the same.
+void testOneLibrary(const fs::path &fixture)
+{
+    std::cout << "case 4: a backup that holds only the rekordbox library\n";
+    const auto stick = testing::makeEngineChangeStick(fixture, "restore_record_476_one_library");
+    const fs::path rekordboxOnly = testing::scratchRoot() / "restore_record_476_rekordbox_only";
+    fs::remove_all(rekordboxOnly);
+    fs::create_directories(rekordboxOnly);
+    fs::copy(stick.pioneer, rekordboxOnly / "PIONEER", fs::copy_options::recursive);
+    const fs::path archive = testing::scratchRoot() / "restore_record_476_one_library_backups" / "STICK.zip";
+    fs::remove_all(archive.parent_path());
+    backUp(rekordboxOnly, archive);
+    testing::plantBaseline(stick, someRecord(stick));
+    const app::RestoreSummary summary = restore(archive, stick.root);
+    assert(summary.status == app::RestoreSummary::Status::Restored);
+    const bool gone = !fs::exists(testing::baselineFileOf(stick));
+    std::cout << "  record after the restore: " << (gone ? "gone" : "still there") << "\n";
+    assert(gone && "the rekordbox library came back, so the record goes");
+    fs::remove_all(rekordboxOnly);
+    std::cout << "case 4 (one library back takes the record away too) OK\n";
+}
+
+// 5. The record cannot be removed (a folder with a file in it stands at
+//    its place): the restore goes on and says so.
+void testRecordStays(const fs::path &fixture)
+{
+    std::cout << "case 5: a record that cannot be removed\n";
+    const auto stick = testing::makeEngineChangeStick(fixture, "restore_record_476_cannot_remove");
+    const fs::path archive = testing::scratchRoot() / "restore_record_476_cannot_remove_backups" / "STICK.zip";
+    fs::remove_all(archive.parent_path());
+    backUp(stick.root, archive);
+    const fs::path record = testing::baselineFileOf(stick);
+    writeFile(record / "in the way", "x");
+    const app::RestoreSummary summary = restore(archive, stick.root);
+    assert(summary.status == app::RestoreSummary::Status::RestoredWithProblems);
+    assert(summary.writeErrors.empty());
+    assert(std::any_of(summary.warnings.begin(), summary.warnings.end(),
+                       [](const std::string &w) {
+                           return w.find("Seabass/rekordbox-baseline.tsv.gz, the record of the last Sync after "
+                                         "Rekordbox Export, is newer than this backup and could not be removed: ")
+                               == 0;
+                       })
+           && "the warning names the record");
+    assert(fs::exists(record));
+    std::cout << "case 5 (a record that stays is a warning) OK\n";
+}
+
+}  // namespace
+
+int main(int argc, char **argv)
+{
+    std::cout << std::unitbuf;  // every line out before a failed assert ends the run
+    seabass::tests::assumeNothingElseRunning();
+    if (argc < 2) {
+        std::cerr << "usage: restore_rekordbox_record_test <tests/fixtures/anonymized_library> [1-5]\n";
+        return 2;
+    }
+    qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
+    const fs::path fixture = pathFromUtf8(argv[1]);
+    const fs::path scratch = testing::scratchRoot() / "restore_rekordbox_record_test";
+    fs::remove_all(scratch);
+    fs::create_directories(scratch);
+    testing::sandboxSeabassHome(scratch / "home");
+    testing::sandboxSettings(scratch / "config");
+    testing::everyScratchFolderIsAStick();
+    QCoreApplication app(argc, argv);
+
+    const std::string which = argc >= 3 ? argv[2] : "";
+    if (which.empty() || which == "1") {
+        testPlannerAfterRestore(fixture);
+    }
+    if (which.empty() || which == "2") {
+        testMusicFails(fixture);
+    }
+    if (which.empty() || which == "3") {
+        testNoDatabases(fixture);
+    }
+    if (which.empty() || which == "4") {
+        testOneLibrary(fixture);
+    }
+    if (which.empty() || which == "5") {
+        testRecordStays(fixture);
+    }
+    std::cout << "restore_rekordbox_record_test: all cases OK\n";
+    return 0;
+}
