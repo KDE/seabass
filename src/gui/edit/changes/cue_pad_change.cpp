@@ -518,8 +518,7 @@ domain::Track CuePadChange::rowOf(const std::string &format, const CatalogRows &
 }
 
 // The files of the rows as they were staged. The rows are found again in
-// apply(), which backs up what it then writes, OneLibrary's own analysis
-// files among it: which they are takes opening the database.
+// apply(), which backs up what it then writes and is not among these.
 std::vector<BackupTarget> CuePadChange::filesToBackup(SaveContext &ctx) const
 {
     using State = CatalogRows::State;
@@ -534,6 +533,11 @@ std::vector<BackupTarget> CuePadChange::filesToBackup(SaveContext &ctx) const
     }
     if (m_rows.oneLibrary.state == State::Listed && hasOneLibrary(pioneer)) {
         targets.push_back({infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), Label});
+        for (const std::int64_t row : m_rows.oneLibrary.ids) {
+            for (const std::string &file : oneLibraryCueFiles(ctx, pioneer, std::to_string(row))) {
+                targets.push_back({file, Label});
+            }
+        }
     }
     if (m_rows.engine.state == State::Listed && !engine.empty() && mayBeThere(engineDbOf(engine))) {
         targets.push_back({engineDbOf(engine), Label});
