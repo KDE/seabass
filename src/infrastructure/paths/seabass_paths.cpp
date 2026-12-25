@@ -409,13 +409,16 @@ std::optional<bool> isRowOfFile(const std::string &rowFile, const std::string &f
     try {
         const fs::path first = fs::absolute(storedPath(rowFile)).lexically_normal();
         const fs::path second = fs::absolute(storedPath(file)).lexically_normal();
-        if (const auto told = sameFileOnStick(pathToUtf8(first), pathToUtf8(second), folders)) {
+        const std::optional<bool> told = sameFileOnStick(pathToUtf8(first), pathToUtf8(second), folders);
+        if (told == std::optional<bool>(false)) {
             return told;
         }
-        const Looked row = lookAt(first);
-        const Looked wanted = lookAt(second);
-        if (row.cannotTell() || wanted.cannotTell() || (!row.notThere() && !wanted.notThere())) {
-            return std::nullopt;
+        if (!told) {
+            const Looked row = lookAt(first);
+            const Looked wanted = lookAt(second);
+            if (row.cannotTell() || wanted.cannotTell() || (!row.notThere() && !wanted.notThere())) {
+                return std::nullopt;
+            }
         }
         const auto partsOf = [](const fs::path &path) {
             std::vector<fs::path> parts;
@@ -447,7 +450,9 @@ std::optional<bool> isRowOfFile(const std::string &rowFile, const std::string &f
             start = start.parent_path();
             --depth;
         }
-        // What the folders below hold under the key, level by level.
+        // What the folders below hold under the key, level by level. Also
+        // where both open: a disk folding case opens a third spelling as
+        // one of two files, and may be read as the other elsewhere.
         std::vector<fs::path> held{start};
         for (; depth < ours.size(); ++depth) {
             const std::string one = pathToUtf8(ours[depth]);
@@ -468,6 +473,10 @@ std::optional<bool> isRowOfFile(const std::string &rowFile, const std::string &f
                 }
                 if (one != other && names->count(one) > 0 && names->count(other) > 0) {
                     return false;
+                }
+                if (one == other && names->count(one) > 0) {
+                    below.push_back(folder / ours[depth]);
+                    continue;
                 }
                 for (const std::string &name : *names) {
                     if (name == one || name == other || application::normalizedPathKey(name) == key) {
