@@ -821,6 +821,18 @@ void RestoreProposalListModel::setPadAnswer(int index, MetadataRestoreProposal::
     }
 }
 
+void RestoreProposalListModel::setGridOverCuesWithCues(int index, domain::RestoreAnalysisOffer::OverCues over,
+                                                       int cuesOffBeat)
+{
+    auto &offer = m_proposals[static_cast<std::size_t>(index)].analysis;
+    offer.gridOverCuesWithCues = over;
+    offer.cuesOffBeatWithCues = over == domain::RestoreAnalysisOffer::OverCues::OffTheBeat ? cuesOffBeat : 0;
+    const int row = rowOfSourceIndex(index);
+    if (row >= 0) {
+        emit dataChanged(this->index(row), this->index(row));
+    }
+}
+
 void RestoreProposalListModel::setGridOverCuesAnswered(int index, bool answered)
 {
     // To the question the row asks now: with the cues where they are staged.

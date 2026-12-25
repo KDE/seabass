@@ -246,16 +246,18 @@ MetadataRestoreAnalysisResult runAnalysisTask(QString libraryPath, int stickTrac
         application::PhasedProgress progress(*reporter, "Reading this stick",
                                              readUnits ? *readUnits + static_cast<size_t>(stickTrackCount) : 0);
         const auto read = readAllStickCatalogs(libraryPath.toStdString(), progress, cancel);
-        const auto stickTracks = filesOf(read.catalogs);
+        auto stickTracks = std::make_shared<const std::vector<domain::Track>>(filesOf(read.catalogs));
+        result.stickTracks = stickTracks;
+        result.from = from;
         MetadataStore store;
         if (store.analysisTablesFromNewerBuild()) {
             result.errorMessage = QString::fromUtf8(MetadataStore::NewerAnalysisTables);
             return result;
         }
         const auto sources = store.stickSourcesByTrackId();
-        auto matched = domain::planMetadataRestore(stickTracks, store.readAll(),
+        auto matched = domain::planMetadataRestore(*stickTracks, store.readAll(),
                                                    catalogsLastModified(libraryPath.toStdString()), true);
-        infrastructure::local::AnalysisRestorePlanner planner(store, stickTracks,
+        infrastructure::local::AnalysisRestorePlanner planner(store, *stickTracks,
                                                               pathFromQString(libraryPath).parent_path(), from, cancel);
         result.sticks = store.analysisSticks();
         const auto cueOrigins = store.cueOrigins(from.only ? *from.only : from.stick, !from.only);
@@ -264,7 +266,7 @@ MetadataRestoreAnalysisResult runAnalysisTask(QString libraryPath, int stickTrac
         // Only this stick's choice when one stick alone is asked.
         const auto otherSticks = from.only ? MetadataStore::CueOriginsBlockLists{}
                                            : store.cueOriginsOfOtherSticks(from.stick);
-        const auto namesOnStick = cueOriginsKeysOf(stickTracks, libraryPath);
+        const auto namesOnStick = cueOriginsKeysOf(*stickTracks, libraryPath);
         progress.start("Comparing beat grids and waveforms", matched.size());
         for (std::size_t i = 0; i < matched.size(); ++i) {
             if (cancel.cancelled()) {
@@ -299,6 +301,44 @@ MetadataRestoreAnalysisResult runAnalysisTask(QString libraryPath, int stickTrac
         result.cancelled = true;
     } catch (const std::exception &e) {
         result.errorMessage = userFacingReadError(QString::fromUtf8(e.what()));
+    }
+    return result;
+}
+
+// The grids of `proposals` measured again under the cue points the save
+// leaves now (#453): after a pad answer, which decides where the cues go.
+// On a background thread, as the comparison.
+MetadataRestoreGridMeasure measureGridsAgain(QString libraryPath,
+                                             std::shared_ptr<const std::vector<domain::Track>> stickTracks,
+                                             MetadataStore::AnalysisFrom from,
+                                             std::vector<MetadataRestoreProposal> proposals,
+                                             application::CancellationToken cancel)
+{
+    MetadataRestoreGridMeasure result;
+    MetadataStore store;
+    infrastructure::local::AnalysisRestorePlanner planner(store, *stickTracks, pathFromQString(libraryPath).parent_path(),
+                                                          from, cancel);
+    for (const MetadataRestoreProposal &proposal : proposals) {
+        cancel.throwIfCancelled();
+        std::int64_t rowId = 0;
+        try {
+            rowId = std::stoll(proposal.storedId);
+        } catch (const std::exception &) {
+            continue;
+        }
+        const auto cuesAfter = proposal.cuesOffered ? std::optional(cuesAfterRestore(proposal)) : std::nullopt;
+        const auto offer = planner.offerFor(proposal.stickTrack, rowId, cuesAfter ? &*cuesAfter : nullptr);
+        // Only for the very grid the row offers: another record (the
+        // backup or the stick changed since) is the next comparison's.
+        const auto &was = proposal.analysis.parts;
+        const bool same = offer.kind == proposal.analysis.kind && offer.parts.size() == was.size()
+                          && std::equal(offer.parts.begin(), offer.parts.end(), was.begin(), [](const auto &a, const auto &b) {
+                                 return a.library == b.library && a.recordId == b.recordId && a.contentSha == b.contentSha;
+                             });
+        if (same) {
+            result.rows.push_back({proposal.storedId, proposal.stickTrack.filePath, proposal.answer,
+                                   offer.gridOverCuesWithCues, offer.cuesOffBeatWithCues});
+        }
     }
     return result;
 }
@@ -555,6 +595,9 @@ void MetadataRestoreController::applyScanResult(MetadataRestoreTaskResult result
     // depends on every stick the store recorded under its label.
     domain::resolveRestoreSources(result.proposals, result.recordedIdsByLabel);
     m_model.setAnalysesCompared(false);
+    m_offers++;
+    m_measureAgain.clear();
+    m_gridMeasure.cancel();
     m_model.setProposals(std::move(result.proposals));
     m_stickTrackCount = result.stickTrackCount;
     m_storedTrackCount = result.storedTrackCount;
@@ -823,6 +866,11 @@ void MetadataRestoreController::applyAnalysisResult(MetadataRestoreAnalysisResul
         }
     }
     m_analysisSticks = std::move(result.sticks);
+    m_analysisTracks = std::move(result.stickTracks);
+    m_analysisFrom = std::move(result.from);
+    m_offers++;
+    m_measureAgain.clear();
+    m_gridMeasure.cancel();
     std::map<std::string, int> refusals;
     m_analysesRefusedCount = 0;
     for (const auto &proposal : result.proposals) {
@@ -863,6 +911,10 @@ void MetadataRestoreController::clearAnalysisOffers()
         }
     }
     stageAs(without, static_cast<int>(without.size()));
+    m_offers++;
+    m_measureAgain.clear();
+    m_gridMeasure.cancel();
+    m_analysisTracks.reset();
     m_model.setAnalysesCompared(false);
     m_model.setAnalysisOffers({});
     m_analysesRefused.clear();
@@ -1009,9 +1061,13 @@ void MetadataRestoreController::search(const QString &text)
 void MetadataRestoreController::stage(int row)
 {
     const int index = m_model.sourceIndexOfRow(row);
-    if (index < 0) {
-        return;
+    if (index >= 0) {
+        stageIndex(index);
     }
+}
+
+void MetadataRestoreController::stageIndex(int index)
+{
     // One track staged on its own is one track's worth of writing, and
     // saying otherwise is not the safe direction.
     //
@@ -1051,6 +1107,8 @@ void MetadataRestoreController::answerPads(int row, bool engine)
     if (index < 0 || writing()) {
         return;
     }
+    // As it was before the answer, for the row staged again once measured.
+    const bool analysisTicked = m_model.isAnalysisStaged(index);
     // Off first: what is staged was made with the answer before.
     stageAs({{index, false, m_model.isAnalysisStaged(index)}}, 1);
     if (m_model.isMetadataStaged(index)) {
@@ -1062,10 +1120,127 @@ void MetadataRestoreController::answerPads(int row, bool engine)
     const bool same = m_model.proposals()[static_cast<std::size_t>(index)].answer == answer;
     m_model.setPadAnswer(index, same ? Answer::Open : answer);
     if (!same) {
-        stage(row);
+        stageIndex(index);
+    }
+    // The answer moves the cues the grid was measured under: measured
+    // again, off this thread, and the row asks again with what it finds.
+    const auto &proposal = m_model.proposals()[static_cast<std::size_t>(index)];
+    if (proposal.analysis.offered() && proposal.cuesOffered) {
+        m_measureAgain[{proposal.storedId, proposal.stickTrack.filePath}] = {m_model.stagedChanges(index), analysisTicked};
+        measureGridAgain(index);
     }
     refreshScope();
     emit analysisChanged();
+}
+
+std::shared_ptr<PendingChange> MetadataRestoreController::stagedChangeForTesting(const QString &id) const
+{
+    if (!m_session) {
+        return nullptr;
+    }
+    for (const auto &change : m_session->pendingChanges()) {
+        if (change->id() == id) {
+            return change;
+        }
+    }
+    return nullptr;
+}
+
+void MetadataRestoreController::measureGridAgain(int index)
+{
+    if (!m_gridMeasurer && !m_analysisTracks) {
+        return;
+    }
+    // Every row still waiting, so a request that supersedes another leaves
+    // none of them unmeasured.
+    std::vector<MetadataRestoreProposal> rows;
+    for (int i = 0; i < m_model.totalCount(); ++i) {
+        const auto &proposal = m_model.proposals()[static_cast<std::size_t>(i)];
+        if (i == index || m_measureAgain.count({proposal.storedId, proposal.stickTrack.filePath}) > 0) {
+            rows.push_back(proposal);
+        }
+    }
+    MetadataRestoreGridMeasurer measure = m_gridMeasurer;
+    if (!measure) {
+        measure = [libraryPath = m_libraryPath, tracks = m_analysisTracks, from = m_analysisFrom](
+                      std::vector<MetadataRestoreProposal> proposals, application::CancellationToken cancel) {
+            return measureGridsAgain(libraryPath, tracks, from, std::move(proposals), cancel);
+        };
+    }
+    const std::uint64_t offers = m_offers;
+    // A key of its own each time: the rows' answers are what is new.
+    static std::uint64_t requests = 0;
+    m_gridMeasure.restart(
+        QStringLiteral("grids-again-%1").arg(++requests), stickRootOf(m_libraryPath),
+        [measure, rows = std::move(rows), offers](application::CancellationToken cancel) {
+            auto result = measure(rows, cancel);
+            result.offers = offers;
+            return result;
+        },
+        {
+            [this](MetadataRestoreGridMeasure &&result) { applyGridMeasure(std::move(result)); },
+            // Not measured: the row keeps what the comparison found, and
+            // the save measures again in any case.
+            [](const QString &) {},
+            []() {},
+        });
+}
+
+void MetadataRestoreController::applyGridMeasure(MetadataRestoreGridMeasure &&result)
+{
+    if (result.offers != m_offers) {
+        return;
+    }
+    AnalysisBatch batch(*this);
+    for (const auto &row : result.rows) {
+        int index = -1;
+        for (int i = 0; i < m_model.totalCount() && index < 0; ++i) {
+            const auto &proposal = m_model.proposals()[static_cast<std::size_t>(i)];
+            if (proposal.storedId == row.storedId && proposal.stickTrack.filePath == row.filePath) {
+                index = i;
+            }
+        }
+        if (index < 0) {
+            continue;
+        }
+        const auto waiting = m_measureAgain.find({row.storedId, row.filePath});
+        // Answered otherwise since: that answer's own measure is coming.
+        if (m_model.proposals()[static_cast<std::size_t>(index)].answer != row.answer) {
+            continue;
+        }
+        m_model.setGridOverCuesWithCues(index, row.withCues, row.cuesOffBeatWithCues);
+        if (waiting != m_measureAgain.end()) {
+            const MeasureAgain again = waiting->second;
+            m_measureAgain.erase(waiting);
+            // Nothing changed the row since the answer staged it: staged
+            // again as the answer would have with this finding.
+            if (!writing() && m_model.stagedChanges(index) == again.stagedByAnswer) {
+                stageAs({{index, false, again.analysisTicked}}, 1);
+                if (row.answer != MetadataRestoreProposal::PadAnswer::Open) {
+                    stageIndex(index);
+                }
+            }
+        }
+        askGridAgain(index);
+    }
+    refreshScope();
+    noteAnalysisChanged();
+}
+
+void MetadataRestoreController::askGridAgain(int index)
+{
+    if (writing()) {
+        return;
+    }
+    const auto &proposal = m_model.proposals()[static_cast<std::size_t>(index)];
+    const bool metadata = m_model.isMetadataStaged(index);
+    const bool cuesToo = metadata && proposal.cuesOffered;
+    if (proposal.analysis.gridOverCuesAnswered && !proposal.analysis.answerHolds(cuesToo)) {
+        m_model.setGridOverCuesAnswered(index, false);
+    }
+    if (m_model.isAnalysisStaged(index) && proposal.analysis.leftOverCues(cuesToo)) {
+        stageAs({{index, metadata, false}}, 1);
+    }
 }
 
 void MetadataRestoreController::restoreGridAnyway(int row, bool anyway)
@@ -1089,19 +1264,6 @@ void MetadataRestoreController::restoreGridAnyway(int row, bool anyway)
     }
     refreshScope();
     emit analysisChanged();
-}
-
-std::shared_ptr<PendingChange> MetadataRestoreController::stagedChangeForTesting(const QString &id) const
-{
-    if (!m_session) {
-        return nullptr;
-    }
-    for (const auto &change : m_session->pendingChanges()) {
-        if (change->id() == id) {
-            return change;
-        }
-    }
-    return nullptr;
 }
 
 void MetadataRestoreController::stageAnalysis(int row)

@@ -6205,6 +6205,34 @@ public:
         }
         return out;
     }
+    // Grids measured again after a pad answer (S1 of #453) find `finding`
+    // ("GoesIn", "OffTheBeat", "CannotTell") with `count` under the cue
+    // points the save leaves, in place of the stick and the backup.
+    Q_INVOKABLE bool measureGridsAgainAs(QObject *controller, const QString &finding, int count)
+    {
+        auto *restore = qobject_cast<seabass::gui::MetadataRestoreController *>(controller);
+        if (restore == nullptr) {
+            return false;
+        }
+        using OverCues = seabass::domain::RestoreAnalysisOffer::OverCues;
+        const OverCues over = finding == QLatin1String("OffTheBeat")   ? OverCues::OffTheBeat
+                              : finding == QLatin1String("CannotTell") ? OverCues::CannotTell
+                                                                       : OverCues::GoesIn;
+        restore->setGridMeasurerForTesting([over, count](std::vector<seabass::domain::MetadataRestoreProposal> proposals,
+                                                         seabass::application::CancellationToken) {
+            seabass::gui::MetadataRestoreGridMeasure measured;
+            for (const auto &proposal : proposals) {
+                measured.rows.push_back({proposal.storedId, proposal.stickTrack.filePath, proposal.answer, over, count});
+            }
+            return measured;
+        });
+        return true;
+    }
+    Q_INVOKABLE bool measuringGridsAgain(QObject *controller)
+    {
+        auto *restore = qobject_cast<seabass::gui::MetadataRestoreController *>(controller);
+        return restore != nullptr && restore->measuringGridsAgain();
+    }
 
     // The second track: only rekordbox lists it, and its .EXT is gone.
     Q_INVOKABLE bool loseACueFile(QObject *controller)

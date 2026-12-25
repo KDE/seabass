@@ -13,6 +13,8 @@
 #include <QVariantList>
 #include <QVariantMap>
 
+#include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -38,9 +40,36 @@ struct MetadataRestoreAnalysisResult
     std::vector<domain::MetadataRestoreProposal> proposals;
     // The sticks with a beat grid in the backup, to pick one of.
     std::vector<infrastructure::local::MetadataStore::AnalysisStick> sticks;
+    // The stick's tracks it was compared with, and from which backup: for
+    // measuring a grid again (MetadataRestoreGridMeasure).
+    std::shared_ptr<const std::vector<domain::Track>> stickTracks;
+    infrastructure::local::MetadataStore::AnalysisFrom from;
     QString errorMessage;
     bool cancelled = false;
 };
+
+// A grid measured again under the cue points the save leaves (#453): the
+// rows whose pads were answered since the comparison, which leaves the
+// cues where the answer puts them (MetadataRestoreProposal::cuesGoTo()
+// gives no row while a pad is in question).
+struct MetadataRestoreGridMeasure
+{
+    struct Row
+    {
+        std::string storedId;
+        std::string filePath;
+        // The answer it was measured with.
+        domain::MetadataRestoreProposal::PadAnswer answer = domain::MetadataRestoreProposal::PadAnswer::Open;
+        domain::RestoreAnalysisOffer::OverCues withCues = domain::RestoreAnalysisOffer::OverCues::GoesIn;
+        int cuesOffBeatWithCues = 0;
+    };
+    // The list of offers it was measured for (applyAnalysisResult()).
+    std::uint64_t offers = 0;
+    std::vector<Row> rows;
+};
+// The measure, on the thread pool: what a test puts in its place.
+using MetadataRestoreGridMeasurer = std::function<MetadataRestoreGridMeasure(
+    std::vector<domain::MetadataRestoreProposal> proposals, application::CancellationToken cancel)>;
 
 struct MetadataRestoreTaskResult
 {
@@ -253,6 +282,10 @@ public:
     void applyScanResult(MetadataRestoreTaskResult result);
     // And what choosing beat grids and waveforms found.
     void applyAnalysisResult(MetadataRestoreAnalysisResult result);
+    // A grid measured again after a pad answer is under way.
+    bool measuringGridsAgain() const { return m_gridMeasure.busy(); }
+    // What measures them in place of the stick and the backup.
+    void setGridMeasurerForTesting(MetadataRestoreGridMeasurer measurer) { m_gridMeasurer = std::move(measurer); }
     // A change this page staged, by its id; null where it is not staged.
     std::shared_ptr<PendingChange> stagedChangeForTesting(const QString &id) const;
 
@@ -351,10 +384,31 @@ private:
     int m_analysisStickIndex = 0;
     // stickKeyOf() of the stick compared last.
     std::string m_thisStick;
+    // Measuring a grid again after a pad answer (#453).
+    void measureGridAgain(int index);
+    void applyGridMeasure(MetadataRestoreGridMeasure &&result);
+    // The row's staging, where a finding that changed asks another question.
+    void askGridAgain(int index);
+    void stageIndex(int index);
+    std::shared_ptr<const std::vector<domain::Track>> m_analysisTracks;
+    infrastructure::local::MetadataStore::AnalysisFrom m_analysisFrom;
+    MetadataRestoreGridMeasurer m_gridMeasurer;
+    // Bumped wherever the list of offers is replaced.
+    std::uint64_t m_offers = 0;
+    // Rows to measure again, by stored id and file, with what the pad
+    // answer staged (staged again with the new finding where nothing
+    // changed it since) and whether the grid was ticked before it.
+    struct MeasureAgain
+    {
+        QStringList stagedByAnswer;
+        bool analysisTicked = false;
+    };
+    std::map<std::pair<std::string, std::string>, MeasureAgain> m_measureAgain;
 
     // Last, so it is destroyed first. See docs/async-requests.md.
     AsyncRequest<MetadataRestoreAnalysisResult> m_analyses{this, [this]() { emit busyChanged(); }};
     AsyncRequest<MetadataRestoreTaskResult> m_scan{this, [this]() { emit busyChanged(); }};
+    AsyncRequest<MetadataRestoreGridMeasure> m_gridMeasure{this, [this]() { emit analysisChanged(); }};
 };
 
 }  // namespace seabass::gui

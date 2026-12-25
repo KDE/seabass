@@ -116,6 +116,8 @@ public:
     void setStagedChanges(int index, QStringList changeIds);
     void setPadAnswer(int index, domain::MetadataRestoreProposal::PadAnswer answer);
     void setGridOverCuesAnswered(int index, bool answered);
+    // The grid measured again under the cue points the save leaves (#453).
+    void setGridOverCuesWithCues(int index, domain::RestoreAnalysisOffer::OverCues over, int cuesOffBeat);
     QStringList stagedChanges(int index) const;
     bool isStaged(int index) const;
     // The two halves of it, each with a tick of its own: the cues, rating

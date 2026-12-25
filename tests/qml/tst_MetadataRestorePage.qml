@@ -1051,6 +1051,41 @@ TestCase {
         verify(told.staged && told.answered, "fewer than answered for: the answer stands");
         compare(told.upTo, 3, "as far as the answer went");
     }
+    // A pad answer moves the cue points the grid goes under (SHOULD 1 of
+    // #453, round 3): the grid is measured again, off the GUI thread, and
+    // the row asks with what that finds.
+    function test_aPadAnswerMeasuresTheGridAgain() {
+        const page = make();
+        tryVerify(() => !page.controller.busy, 5000);
+        verify(metadataRestoreFixture.fillWithAPadQuestion(page.controller));
+        verify(metadataRestoreFixture.offerAnalyses(page.controller));
+        // While the pads are in question no cue point of the backup's is
+        // counted: "with cues" is today's.
+        verify(metadataRestoreFixture.setGridOverCuesWithCues(page.controller, 0, "OffTheBeat", 2, "OffTheBeat", 2));
+        verify(metadataRestoreFixture.measureGridsAgainAs(page.controller, "GoesIn", 0));
+        waitForRendering(page);
+        const list = findChild(page, "proposalList");
+        const asked = list.itemAtIndex(0);
+        const note = findChild(asked, "gridOverCuesLabel");
+        verify(note.visible, "today's cue points: the row asks");
+        page.controller.answerPads(0, true);
+        tryVerify(() => !metadataRestoreFixture.measuringGridsAgain(page.controller), 5000, "measured again");
+        waitForRendering(page);
+        compare(note.visible, false, "under the cue points the answer leaves, the grid goes in");
+        const tick = findChild(asked, "analysisCheckBox");
+        compare(tick.enabled, true, "and the grid's tick is free");
+        mouseClick(tick);
+        const told = metadataRestoreFixture.stagedAnyway(page.controller, 0);
+        verify(told.staged && !told.answered, "staged with nothing answered: the save measures it again");
+
+        // The answer taken back: pads in question again, today's again.
+        verify(metadataRestoreFixture.measureGridsAgainAs(page.controller, "OffTheBeat", 2));
+        page.controller.answerPads(0, true);
+        tryVerify(() => !metadataRestoreFixture.measuringGridsAgain(page.controller), 5000, "measured again");
+        waitForRendering(page);
+        compare(metadataRestoreFixture.stagedAnyway(page.controller, 0).staged, false,
+                "the grid over today's cue points is not staged unanswered");
+    }
     function test_aRowSaysWhatOfTheStickGoes() {
         const page = make();
         tryVerify(() => !page.controller.busy, 5000);
