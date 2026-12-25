@@ -84,6 +84,7 @@
 #if defined(SEABASS_HAVE_TAGLIB)
 #include "infrastructure/audio/taglib_metadata_probe.hpp"
 #endif
+#include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "scratch_path.hpp"
 
@@ -816,7 +817,8 @@ int main(int argc, char **argv)
         // and "Café Ä.wav" with the accent as a combining mark; SQLite's
         // NOCASE folds neither. On a filesystem that tells the spellings
         // apart (ext4) each is a separate file, written here and removed
-        // after. On one that does not (APFS folds case and composition,
+        // after, with the folder listing the first alone, as exFAT does
+        // (case 12b has them as the files they are). On one that does not (APFS folds case and composition,
         // NTFS case) the spelling already names "Café Ä.wav" itself, and
         // writing or removing it would overwrite or delete that file,
         // which case 14 still needs (#200, #212): the refusal is checked
@@ -831,8 +833,15 @@ int main(int argc, char **argv)
                     written.push_back(spelling);
                 }
             }
+            infrastructure::paths::setFolderListingRuleForTesting(
+                [&written](const fs::path &, std::set<std::string> &names) {
+                    for (const fs::path &spelling : written) {
+                        names.erase(pathToUtf8(spelling.filename()));
+                    }
+                });
             refused(libUtf8, makeTrack(lowerUmlaut, "Lower umlaut", rate44), "already names ../Music/Caf\xc3\xa9 \xc3\x84.wav");
             refused(libUtf8, makeTrack(decomposed, "Decomposed", rate44), "already names ../Music/Caf\xc3\xa9 \xc3\x84.wav");
+            infrastructure::paths::setFolderListingRuleForTesting({});
             for (const fs::path &spelling : written) {
                 fs::remove(spelling);
             }
@@ -884,6 +893,38 @@ int main(int argc, char **argv)
                    && "the memory cue outside the lead-in is the main cue, moved onto Engine's timeline");
         }
         std::cout << "case 12 (an existing path in any case or composition, no library, a missing file, no rate: refused, nothing added) OK\n";
+
+        // 12b. Two files whose names differ only in how the accent is
+        //      written are two tracks (#474): each gets a row, and neither a
+        //      second one.
+        {
+            const fs::path decomposed = root / "Music" / pathFromUtf8("Cafe\xcc\x81 \xc3\x84.wav");
+            if (fs::exists(decomposed)) {
+                std::cout << "case 12b SKIPPED on a disk that takes both forms of an accent for one name\n";
+            } else {
+                writeWav(decomposed, 44100, 1);
+                const fs::path lib5 = root / "Engine Library 5";
+                fs::copy(fixture / "engine", lib5, fs::copy_options::recursive);
+                const std::string lib5Utf8 = pathToUtf8(lib5);
+                const std::string db5 = pathToUtf8(lib5 / "Database2" / "m.db");
+                const std::int64_t before = scalar(db5, "SELECT count(*) FROM Track;");
+                for (const fs::path &file : {wav44, decomposed}) {
+                    NewEngineTrack t = makeTrack(file, "Twin", rate44);
+                    t.realEngineLibraryPath = lib5Utf8;
+                    EngineTrackCover c;
+                    std::string e;
+                    const std::int64_t id = createEngineTrack(lib5Utf8, t, &c, &e);
+                    if (id < 0) {
+                        std::cerr << "createEngineTrack (twin): " << e << "\n";
+                    }
+                    assert(id > 0 && e.empty());
+                    assert(createEngineTrack(lib5Utf8, t, &c, &e) == -1 && e.find("already names") != std::string::npos);
+                }
+                assert(scalar(db5, "SELECT count(*) FROM Track;") == before + 2);
+                fs::remove(decomposed);
+                std::cout << "case 12b (two files under one path key: a row each) OK\n";
+            }
+        }
 
         // 13. markForDeviceAnalysis refuses an unknown or repeated id, and
         //     a refused call rolls back the good id in it.

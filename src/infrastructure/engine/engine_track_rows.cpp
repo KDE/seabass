@@ -23,6 +23,7 @@
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/engine/rekordbox_key_parser.hpp"
 #include "infrastructure/engine/require_lookable_database.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
 namespace seabass::infrastructure::engine
@@ -564,7 +565,11 @@ std::int64_t createEngineTrack(const std::string &writeRoot, const NewEngineTrac
         // "ä/ö.mp3" are the same file, and SQLite's NOCASE folds the 26
         // ASCII letters only, so every path is compared by
         // normalizedPathKey, as the OneLibrary and DeviceLibrary writers
-        // do (#140). The table is a few thousand rows.
+        // do (#140). The table is a few thousand rows. Two files can share
+        // that key, an accent written in two ways: the stick is asked where
+        // one does, and only its word for two files makes a second row
+        // (#474).
+        paths::FolderNames folders;
         Connection db(databaseFile, SQLITE_OPEN_READONLY);
         if (!db.ok()) {
             *error = "could not open " + databaseFile + ": " + db.why();
@@ -583,7 +588,11 @@ std::int64_t createEngineTrack(const std::string &writeRoot, const NewEngineTrac
         while ((step = sqlite3_step(stmt)) == SQLITE_ROW) {
             const auto *existing = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 1));
             const std::string existingPath = existing ? existing : "";
-            if (application::normalizedPathKey(existingPath) == wanted) {
+            if (application::normalizedPathKey(existingPath) == wanted
+                && paths::sameFileOnStick(
+                       pathToUtf8((pathFromUtf8(track.realEngineLibraryPath) / pathFromUtf8(existingPath)).lexically_normal()),
+                       source.filePath, folders)
+                       != std::optional<bool>(false)) {
                 *error = "track id=" + std::to_string(sqlite3_column_int64(stmt, 0)) + " already names "
                     + existingPath + "; not adding a second row for " + relativePath;
                 break;
