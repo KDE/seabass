@@ -406,13 +406,14 @@ TestCase {
         return t;
     }
 
-    // The track search opened with its icon, and grown to its full width.
+    // The track search opened with its icon, and done growing: how much
+    // of its full width it gets is up to the header row.
     function openSearch(page) {
         const search = findChild(page, "searchField");
         if (!page.searchExpanded) {
             mouseClick(findChild(page, "searchButton"));
         }
-        tryCompare(search, "width", search.openWidth);
+        tryCompare(search, "shownWidth", search.openWidth);
         return search;
     }
 
@@ -581,7 +582,7 @@ TestCase {
         compare(t.page.searchExpanded, true);
         compare(t.search.visible, true);
         tryCompare(t.search, "activeFocus", true);
-        tryCompare(t.search, "width", t.search.openWidth);
+        tryCompare(t.search, "shownWidth", t.search.openWidth);
         compare(t.search.parent, button.parent, "beside its icon");
         verify(t.search.x > button.x);
         for (const ch of "1004") {
@@ -607,7 +608,7 @@ TestCase {
         tryCompare(t.search, "activeFocus", false);
         wait(Theme.shortTransitionDuration * 2);
         compare(t.search.visible, true, "a search in force stays in sight");
-        compare(t.search.width, t.search.openWidth);
+        compare(t.search.shownWidth, t.search.openWidth);
         compare(t.tracks.count, 1);
 
         // Text put there by anything else opens it too.
