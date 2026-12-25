@@ -3058,13 +3058,14 @@ Page {
         target: editHost.session
         ignoreUnknownSignals: true
         // dirty notifies through pendingChanged, writing through stateChanged.
+        // Without a root the page is going: the session lets go of its lock.
         function onPendingChanged() {
-            if (!root.leftOverEditsChecked) {
+            if (root && !root.leftOverEditsChecked) {
                 root.offerLeftOverEdits();
             }
         }
         function onStateChanged() {
-            if (!root.leftOverEditsChecked) {
+            if (root && !root.leftOverEditsChecked) {
                 root.offerLeftOverEdits();
             }
         }
