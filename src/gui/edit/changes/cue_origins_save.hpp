@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "domain/cue_label.hpp"
 #include "domain/cue_origins.hpp"
 #include "domain/track.hpp"
 #include "gui/edit/pending_change.hpp"
@@ -92,6 +93,15 @@ bool carryCueOrigins(SaveContext &ctx, const std::string &stickRoot, const std::
 // before, so Undo Last Save has the lines back. A record without such a line
 // is not touched, nor one that cannot be read, which offers nothing.
 void endCueOrigins(SaveContext &ctx, const std::string &catalogPath, const domain::Track &row, int pad);
+
+// The user gives hot cue `pad` of the row another name or colour by hand
+// (#102), as `label` has them for its library: where the cue was first stays
+// on offer, and the row's lines of the pad get them, so that Put Back does not
+// bring back a name taken away. Which lines, how they are written and undone:
+// as endCueOrigins(), but the row's own library's only. `label` as the
+// library then reads: the colour in capitals, the name no longer than it keeps.
+void labelCueOrigins(SaveContext &ctx, const std::string &catalogPath, const domain::Track &row, int pad,
+                     const domain::CueLabel &label);
 
 // Just before a change writes `after` over `before` (one library's whole
 // cue list as the stick holds it, on its own timeline) for the catalog row

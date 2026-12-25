@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -383,7 +384,15 @@ bool carryCueOrigins(SaveContext &ctx, const std::string &stickRoot, const std::
     return true;
 }
 
-void endCueOrigins(SaveContext &ctx, const std::string &catalogPath, const domain::Track &row, int pad)
+namespace
+{
+
+// The row's record with its lines changed by `edit`, which says how many it
+// changed; `did` is the log's word for it. None: the record is not touched,
+// nor one that is not there or cannot be read. Written with the save's other
+// records when it ends.
+void editCueOrigins(SaveContext &ctx, const std::string &catalogPath, const domain::Track &row, int pad,
+                    const std::string &did, const std::function<std::size_t(std::vector<domain::CueOrigin> &)> &edit)
 {
     using Status = CueOriginsLookup::Status;
     const std::string key = cueOriginsKeyOf(catalogPath, row);
@@ -407,25 +416,57 @@ void endCueOrigins(SaveContext &ctx, const std::string &catalogPath, const domai
             : CueOriginsLookup{file.status, {}, file.error};
         if (found.status != Status::Found) {
             if (found.status != Status::None) {
-                ctx.log().record(std::string(Label) + ": no lines of " + key + " ended: " + found.error);
+                ctx.log().record(std::string(Label) + ": no lines of " + key + " " + did + ": " + found.error);
             }
             return;
         }
         staged.record = found.record;
     }
-    const auto ended = std::erase_if(staged.record.cues, [&](const domain::CueOrigin &line) {
-        return line.origin.kind == domain::CuePoint::Kind::Hot && line.origin.hotCueNumber == pad
-            && !(line.library == "engine" && line.origin.isLoop);
-    });
-    if (ended == 0) {
+    const std::size_t changed = edit(staged.record.cues);
+    if (changed == 0) {
         return;
     }
     save.touch(key, staged.file);
     protectFile(ctx, staged.file);
     staged.title = titleOf(row);
-    staged.logs.push_back(std::string(Label) + ": ended " + std::to_string(ended) + " line(s) of hot cue "
+    staged.logs.push_back(std::string(Label) + ": " + did + " " + std::to_string(changed) + " line(s) of hot cue "
                           + std::to_string(pad) + " of " + staged.record.stickPath + ", set by hand");
     save.thisChange[key] = std::move(staged);
+}
+
+// An Engine loop on the pad is not the pad's cue.
+bool isOfPad(const domain::CueOrigin &line, int pad)
+{
+    return line.origin.kind == domain::CuePoint::Kind::Hot && line.origin.hotCueNumber == pad
+        && !(line.library == "engine" && line.origin.isLoop);
+}
+
+}  // namespace
+
+void endCueOrigins(SaveContext &ctx, const std::string &catalogPath, const domain::Track &row, int pad)
+{
+    editCueOrigins(ctx, catalogPath, row, pad, "ended", [&](std::vector<domain::CueOrigin> &lines) {
+        return std::erase_if(lines, [&](const domain::CueOrigin &line) { return isOfPad(line, pad); });
+    });
+}
+
+void labelCueOrigins(SaveContext &ctx, const std::string &catalogPath, const domain::Track &row, int pad,
+                     const domain::CueLabel &label)
+{
+    const std::string library = cueOriginsLibraryOf(row.format, row.analysisFile);
+    editCueOrigins(ctx, catalogPath, row, pad, "named", [&](std::vector<domain::CueOrigin> &lines) {
+        std::size_t changed = 0;
+        for (domain::CueOrigin &line : lines) {
+            if (line.library != library || !isOfPad(line, pad)) {
+                continue;
+            }
+            const domain::CueOrigin was = line;
+            line.origin.comment = label.name.value_or(line.origin.comment);
+            line.origin.color = label.color.value_or(line.origin.color);
+            changed += line == was ? 0 : 1;
+        }
+        return changed;
+    });
 }
 
 void recordCueMoves(SaveContext &ctx, const std::string &catalogPath, const domain::Track &row,

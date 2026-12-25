@@ -24,6 +24,7 @@
 #include "gui/library_catalog_cache.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/engine/engine_blob_check.hpp"
+#include "infrastructure/engine/engine_cue_label.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -212,6 +213,19 @@ QString cueFilesRefusal(const std::string &format, const std::vector<std::string
             .arg(formatLabel(format));
     }
     return {};
+}
+
+// The label as the library reads once it is written.
+domain::CueLabel asRead(domain::CueLabel label, const std::string &format)
+{
+    if (label.name && format == "engine") {
+        label.name = infrastructure::engine::engineCueLabel(*label.name);
+    }
+    if (label.color) {
+        std::transform(label.color->begin(), label.color->end(), label.color->begin(),
+                       [](char c) { return c >= 'a' && c <= 'z' ? static_cast<char>(c - 'a' + 'A') : c; });
+    }
+    return label;
 }
 
 }  // namespace
@@ -737,8 +751,14 @@ QString CuePadChange::plan(SaveContext &ctx, Plan &plan) const
     // Here, not in write(): a record that cannot be backed up leaves the
     // track alone. A cue that only has another name is where it was.
     for (const std::optional<Library> *part : {&plan.rekordbox, &plan.oneLibrary, &plan.engine}) {
-        if (*part && m_edit.kind != PadEdit::Kind::Label) {
+        if (!*part) {
+            continue;
+        }
+        if (m_edit.kind != PadEdit::Kind::Label) {
             endCueOrigins(ctx, (*part)->root, (*part)->row, m_edit.pad);
+        } else if ((*part)->changes) {
+            const std::string &format = (*part)->row.format;
+            labelCueOrigins(ctx, (*part)->root, (*part)->row, m_edit.pad, asRead(labelFor(format), format));
         }
     }
     return {};

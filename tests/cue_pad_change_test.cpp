@@ -49,6 +49,7 @@
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/cue_pad_change.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
+#include "gui/edit/changes/put_back_cues_change.hpp"
 #include "gui/edit/changes/reanalyse_track_change.hpp"
 #include "gui/edit/changes/track_field_edit_change.hpp"
 #include "gui/edit/changes/track_rows.hpp"
@@ -1269,7 +1270,7 @@ std::string placesOf(const Stick &stick, int pad)
 }
 
 // The cue on the pad in another name or colour: no library's place for it
-// changes, nor what was not chosen, nor the record of where it first was.
+// changes, nor what was not chosen, nor where the record has it first.
 void labelKeepsPlace()
 {
     using Text = std::optional<std::string>;
@@ -1286,7 +1287,8 @@ void labelKeepsPlace()
         alignMoved(stick, "rekordbox", {1, 2});
         alignMoved(stick, "engine", {1});
         const auto before = stick.contents();
-        check(before.at("cue origins") != "none", "label: a record to start with");
+        const std::vector<domain::CueOrigin> lines = originsOf(stick);
+        check(lines.size() == 4, "label: a record to start with");
         const PadHeld was = stick.held(1);
         const std::string places = placesOf(stick, 1);
         const Lines older = olderEntriesOf(stick, 1);
@@ -1334,7 +1336,17 @@ void labelKeepsPlace()
             if (!one.edit.color) {
                 check(afterName(newerEntryOf(stick, 1)) == afterName(entry), what + ": and the colour's bytes");
             }
-            check(stick.contents().at("cue origins") == before.at("cue origins"), what + ": the record of where it first was stays");
+            // The places of the record stay, its lines of the pad's cue get
+            // what was chosen.
+            std::vector<domain::CueOrigin> expected = lines;
+            for (domain::CueOrigin &line : expected) {
+                const bool engine = line.library == "engine";
+                if (line.origin.hotCueNumber == 1 && !(engine && line.origin.isLoop)) {
+                    line.origin.comment = one.name.value_or(line.origin.comment);
+                    line.origin.color = (engine ? one.engineColor : one.color).value_or(line.origin.color);
+                }
+            }
+            check(originsOf(stick) == expected, what + ": the record keeps where it first was, with the new name and colour");
             undone(stick, result, before, what);
         }
 
@@ -1464,6 +1476,101 @@ void labelKeepsSamplePlace()
         sameBut(stick, others, 1, what);
         undone(stick, result, before, what);
     }
+}
+
+// Align moves a cue, the user gives it another name or takes its name away,
+// and Put Back then brings the place back alone, never the older name.
+void labelThenPutBack()
+{
+    const Stick stick("label-put-back");
+    // A cue Seabass wrote: without its name nothing in it tells that the
+    // user took it away, and Put Back would take it for lost.
+    saved(stick, {staged(stick, set(1, 1500.0, "Alt", "#E62828"))}, "put back: set");
+    struct Row
+    {
+        QString path;
+        domain::Track track;
+        std::string library;
+        std::vector<CuePoint> cues;  // on the library's own timeline
+    };
+    const auto shiftOf = [](const Row &row) { return row.track.format == "engine" ? row.track.cueTimelineShiftMs : 0.0; };
+    const auto rows = [&] {
+        std::vector<Row> out;
+        out.push_back({stick.pioneerQ(), testing::deviceLibraryRowWithCues(stick.rootUtf8(), stick.track.rekordboxId).value(), {}, {}});
+        for (const domain::Track &row : infrastructure::engine::LibdjinteropEngineReader(pathToUtf8(stick.engine)).readAll()) {
+            if (row.sourceId == stick.engineId) {
+                out.push_back({stick.engineQ(), row, {}, {}});
+            }
+        }
+        check(out.size() == 2, "put back: a row in each library");
+        for (Row &row : out) {
+            row.library = infrastructure::local::cueOriginsLibraryOf(row.track.format, row.track.analysisFile);
+            row.cues = infrastructure::local::onEngineTimeline(row.track.cues, shiftOf(row));
+        }
+        return out;
+    };
+    std::vector<std::shared_ptr<PendingChange>> aligned;
+    for (const Row &row : rows()) {
+        std::vector<CuePoint> cues = row.cues;
+        for (CuePoint &cue : cues) {
+            cue.positionMs += cue.kind == CuePoint::Kind::Hot && !cue.isLoop && cue.hotCueNumber == 1 ? 30.0 : 0.0;
+        }
+        aligned.push_back(std::make_shared<AlignCuesChange>(row.path, row.track, cues, shiftOf(row), 1));
+    }
+    saved(stick, aligned, "put back: Align");
+    padIs(stick, 1, 1530.0, 67473.0, "put back: aligned");
+    const std::vector<domain::CueOrigin> lines = originsOf(stick);
+    check(lines.size() == 2 && lines[0].origin.comment == "Alt" && lines[1].origin.comment == "Alt", "put back: a line in each library");
+
+    // A colour in small letters is the same one.
+    for (const auto &[edit, name, color] :
+         {std::tuple<PadEdit, std::string, std::string>{label(1, ""), "", "#E62828"},
+          std::tuple<PadEdit, std::string, std::string>{label(1, "Neu", "#10b176"), "Neu", "#10B176"}}) {
+        const std::string what = "put back after the name \"" + name + "\"";
+        const auto before = stick.contents();
+        const auto labelled = saved(stick, {staged(stick, edit)}, what);
+        std::vector<domain::CueOrigin> expected = lines;
+        for (domain::CueOrigin &line : expected) {
+            line.origin.comment = name;
+            line.origin.color = color;
+        }
+        check(originsOf(stick) == expected, what + ": the lines stay, with the new name and colour");
+        undone(stick, labelled, before, what);
+
+        saved(stick, {staged(stick, edit)}, what + ", again");
+        const domain::CueOrigins record{{}, {}, originsOf(stick)};
+        std::vector<std::shared_ptr<PendingChange>> back;
+        for (const Row &row : rows()) {
+            for (const domain::CueOriginLineState &state : domain::cueOriginStandings(record, row.library, row.cues)) {
+                check(state.changes && !state.offersName && !state.offersColour, what + ": " + row.library + " offers the place alone");
+            }
+            // With all that a person can ask for.
+            const domain::CueOriginsRestore restored = domain::restoredCues(
+                record, row.library, row.cues, {}, [](std::size_t) { return domain::CueOriginLook{true, true}; });
+            check(restored.restored == 1, what + ": " + row.library + " offers one cue");
+            back.push_back(std::make_shared<PutBackCuesChange>(row.path, row.track, restored.cues, shiftOf(row), restored.restored));
+        }
+        const auto result = saved(stick, back, what);
+        padIs(stick, 1, 1500.0, 66150.0, what);
+        const PadHeld held = stick.held(1);
+        for (const std::optional<CuePoint> &cue : {held.rekordbox.newer, held.oneLibrary.newer, held.engine}) {
+            check(cue && domain::withoutTrailingNuls(cue->comment) == name && cue->color == color,
+                  what + ": named " + (cue ? "\"" + cue->comment + "\", " + cue->color : "nothing"));
+        }
+        // To Align's end again, for the next.
+        testing::undoSave(result, stick.pioneerQ(), stick.engineQ());
+        saved(stick, {staged(stick, label(1, "Alt", "#E62828"))}, what + ", as before");
+        check(originsOf(stick) == lines, what + ": and the lines with it");
+    }
+
+    // A record that does not read offers nothing: the cue is named all the
+    // same, and the record stays.
+    domain::Track row;
+    row.filePath = stick.file();
+    const fs::path record = pathFromUtf8(infrastructure::local::cueOriginsFileOf(pathToUtf8(stick.pioneer), row));
+    std::ofstream(record, std::ios::binary | std::ios::trunc) << "no record";
+    saved(stick, {staged(stick, label(1, "Neu"))}, "label, record damaged");
+    check(stick.held(1).rekordbox.newer->comment == "Neu" && bytesOf(record) == "no record", "label, record damaged: named, the record as it was");
 }
 
 // --- all pads at once ---------------------------------------------------------
@@ -2429,6 +2536,7 @@ int main(int argc, char **argv)
              {"origins", originsEnd},
              {"labelKeepsPlace", labelKeepsPlace},
              {"label-flac", labelKeepsSamplePlace},
+             {"label-put-back", labelThenPutBack},
              {"allPadsAsOneByOne", allPadsAsOneByOne},
              {"pulled", [] { pulledMidSave(false); }},
              {"pulled-second", [] { pulledMidSave(true); }},

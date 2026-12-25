@@ -60,8 +60,8 @@ TrackPads readTrackPads(const QString &pioneerRoot, const QString &enginePath, c
 //
 // Where a cue set by hand is, the user chose: the record of where cues were
 // first gets no line of it, and loses the pad's older ones (endCueOrigins()).
-// A new name or colour alone leaves the record as it is, and every library's
-// own place too.
+// A new name or colour alone leaves every library's own place, and the
+// record's: its lines only get the name and colour too (labelCueOrigins()).
 //
 // Two edits of a track on two pads are two changes and both land. Two of one
 // pad are one: the later takes the earlier's place (id()), so it has to be
