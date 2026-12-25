@@ -1,0 +1,286 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// Sync after rekordbox Export beside two files that share a path key (#474):
+// "Café" with é as one character, and as e plus an accent. Each is a track of
+// its own, whichever of them rekordbox, Engine and the record of the last
+// export name; one file in two spellings stays one track; and where the stick
+// cannot tell, it is asked and nothing is ticked. On real files, so it skips
+// itself where the disk takes both forms for one name.
+
+#include "application/path_key.hpp"
+#include "application/use_cases/plan_engine_update.hpp"
+#include "domain/engine_update_planning.hpp"
+#include "domain/rekordbox_baseline.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+#include "scratch_path.hpp"
+
+#include <algorithm>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <optional>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace seabass;
+using namespace seabass::domain;
+namespace fs = std::filesystem;
+
+namespace
+{
+
+const std::string Composed = "Contents/Caf\xC3\xA9.mp3";
+const std::string Decomposed = "Contents/Cafe\xCC\x81.mp3";
+const std::string Capitals = "Contents/CAF\xC3\x89.mp3";  // a third spelling of the key
+const std::string Alone = "Contents/alone.mp3";
+
+void require(bool ok, const std::string &what)
+{
+    if (!ok) {
+        std::cerr << "FAIL: " << what << std::endl;
+        std::exit(1);
+    }
+}
+
+fs::path stickRoot()
+{
+    return testing::scratchRoot() / "sync_twin_files";
+}
+
+void putFiles(const std::vector<std::string> &files)
+{
+    fs::remove_all(stickRoot());
+    fs::create_directories(stickRoot() / "Contents");
+    for (const std::string &file : files) {
+        std::ofstream(stickRoot() / pathFromUtf8(file)) << file;
+    }
+}
+
+Track row(const std::string &format, const std::string &id, const std::string &file, int rating,
+          std::vector<PlaylistMembership> playlists = {})
+{
+    Track t;
+    t.format = format;
+    t.sourceId = id;
+    t.filePath = pathToUtf8(stickRoot() / pathFromUtf8(file));
+    t.filename = file.substr(file.rfind('/') + 1);
+    t.title = "Title of " + id;  // no two alike: only the files pair them
+    t.artist = "Artist";
+    t.durationSeconds = 200.0;
+    t.bpm = 120.0;
+    t.fileSizeBytes = 1000;
+    t.rating = rating;
+    t.comment = "comment of " + id;
+    t.cues = {CuePoint{CuePoint::Kind::Hot, 1, rating * 10000.0, "", ""}};
+    t.playlists = std::move(playlists);
+    return t;
+}
+
+// The record of an export that had these files, under the key alone, as
+// every Seabass before #474 wrote it.
+RekordboxBaseline recordOf(const std::vector<std::string> &files, int rating)
+{
+    RekordboxBaseline record;
+    record.pdbSequence = 5;
+    for (const std::string &file : files) {
+        const Track was = row("rekordbox", "1", file, rating);
+        BaselineTrack t;
+        t.pathKey = application::normalizedPathKey(file);
+        t.stickRelativePath = file;
+        t.rating = was.rating;
+        t.comment = was.comment;
+        t.bpm = was.bpm;
+        t.durationMs = 200000;
+        t.cues = {BaselineCue{was.cues[0], ValueOrigin::Rekordbox}};
+        record.tracks.push_back(std::move(t));
+    }
+    return record;
+}
+
+EngineUpdateInput inputOf(const std::vector<Track> &rekordbox, const std::vector<Track> &engine,
+                          std::optional<RekordboxBaseline> record = std::nullopt,
+                          std::vector<PlaylistInfo> playlists = {})
+{
+    application::EngineUpdateStickFacts facts;
+    facts.stickRoot = pathToUtf8(stickRoot());
+    facts.currentSequence = 6;
+    facts.baseline = std::move(record);
+    for (const PlaylistInfo &playlist : playlists) {
+        facts.enginePlaylists.push_back({playlist.path, false, 1});
+    }
+    facts.rekordboxPlaylists = std::move(playlists);
+    for (const Track &track : engine) {
+        facts.enginePdbImportKey[track.sourceId] = 0;
+    }
+    facts.fileExists = application::fileExistsUnder(facts.stickRoot);
+    return application::buildEngineUpdateInput(rekordbox, engine, std::move(facts));
+}
+
+// Nothing of a rating, a comment or a cue goes from one row to the other,
+// and nothing about them is asked.
+bool nothingCrosses(const EngineUpdateProposal &p)
+{
+    return p.metadataToEngine.empty() && p.cuesToEngine.empty() && p.cueMovesToEngine.empty()
+        && p.cuesToRekordbox.empty() && p.restoresToRekordbox.empty()
+        && std::none_of(p.conflicts.begin(), p.conflicts.end(), [](const EngineUpdateConflict &c) {
+               return c.header.key.rfind("track:", 0) != 0;
+           });
+}
+
+bool nothingTicked(const EngineUpdateProposal &p)
+{
+    const auto none = [](const auto &rows) {
+        return std::none_of(rows.begin(), rows.end(), [](const auto &r) { return r.header.checkedByDefault; });
+    };
+    return none(p.tracksToAdd) && none(p.tracksToRemove) && none(p.metadataToEngine) && none(p.cuesToEngine)
+        && none(p.cuesToRekordbox) && none(p.membership) && none(p.restoresToRekordbox) && none(p.conflicts);
+}
+
+}  // namespace
+
+int main()
+{
+    putFiles({Composed, Decomposed, Alone});
+    if (std::distance(fs::directory_iterator(stickRoot() / "Contents"), fs::directory_iterator()) != 3) {
+        std::cout << "SKIPPED on a disk that takes both forms of an accent for one name\n";
+        return 0;
+    }
+
+    for (const auto &[ours, theirs] : {std::pair(Composed, Decomposed), std::pair(Decomposed, Composed)}) {
+        const std::string way = ours == Composed ? " (rekordbox has the composed one)" : " (rekordbox has the decomposed one)";
+        const Track r = row("rekordbox", "1", ours, 5);
+        const Track e = row("engine", "10", theirs, 2);
+
+        // a. rekordbox lists one of the files, Engine the other.
+        {
+            const auto p = EngineUpdatePlanner::plan(inputOf({r}, {e}));
+            require(nothingCrosses(p), "rating, comment and cues stay off the other file's row" + way);
+            require(p.tracksToAdd.size() == 1 && p.tracksToAdd[0].stickRelativePath == ours
+                        && p.tracksToAdd[0].header.checkedByDefault,
+                    "rekordbox's file is a track to add" + way);
+            require(p.tracksToRemove.empty() && p.conflicts.empty() && p.engineOwnKept.size() == 1
+                        && p.engineOwnKept[0].engine.sourceId == "10",
+                    "and the other is Engine's own" + way);
+            const auto known = EngineUpdatePlanner::plan(inputOf({r}, {e}, recordOf({ours}, 1)));
+            require(nothingCrosses(known) && known.tracksToRemove.empty(), "nor with a record of the last export" + way);
+        }
+        // b. rekordbox dropped the file the record has.
+        {
+            const auto p = EngineUpdatePlanner::plan(inputOf({}, {e}, recordOf({ours}, 1)));
+            require(p.tracksToRemove.empty() && p.conflicts.empty() && nothingTicked(p),
+                    "a file rekordbox dropped does not take the other's row along" + way);
+        }
+        // Both in both: each with its own row, and no advice to clean up.
+        {
+            const Track r2 = row("rekordbox", "2", theirs, 2);
+            const Track e2 = row("engine", "11", ours, 5);
+            const auto level = EngineUpdatePlanner::plan(inputOf({r, r2}, {e, e2}));
+            require(level.tracksToAdd.empty() && level.tracksToRemove.empty(), "both files are in both libraries" + way);
+            require(std::none_of(level.conflicts.begin(), level.conflicts.end(),
+                                 [](const auto &c) { return c.header.reason == EngineUpdateReason::DuplicateEngineRows; }),
+                    "two files are not one file listed twice" + way);
+            RekordboxBaseline before = recordOf({ours, theirs}, 1);
+            before.tracks[1].rating = 2;
+            const auto changed = EngineUpdatePlanner::plan(inputOf({r, r2}, {e, row("engine", "11", ours, 1)}, before));
+            const auto rating = std::find_if(changed.metadataToEngine.begin(), changed.metadataToEngine.end(),
+                                             [](const MetadataEdit &m) { return m.field == MetadataEdit::Field::Rating; });
+            require(rating != changed.metadataToEngine.end() && rating->engine.sourceId == "11" && rating->rating == 5
+                        && std::none_of(changed.metadataToEngine.begin(), changed.metadataToEngine.end(),
+                                        [](const MetadataEdit &m) { return m.engine.sourceId == "10"; }),
+                    "a new rating goes to its own file's row" + way);
+            // A record with both under one key: the one rekordbox dropped goes.
+            const auto dropped = EngineUpdatePlanner::plan(inputOf({r}, {e, e2}, recordOf({ours, theirs}, 1)));
+            require(dropped.tracksToRemove.size() == 1 && dropped.tracksToRemove[0].engine.sourceId == "10",
+                    "of two files the record has, the dropped one is offered for removal" + way);
+            // A playlist of rekordbox's with one of them.
+            const auto listed = EngineUpdatePlanner::plan(inputOf({row("rekordbox", "1", ours, 5, {{"Peak", 1, 7}}), r2},
+                                                                  {e, e2}, std::nullopt, {{"Peak", false, 7}}));
+            require(listed.membership.size() == 1 && listed.membership[0].track.sourceId == "1",
+                    "a playlist takes its own one of them" + way);
+        }
+        // The record made after such a sync holds both, and reads as level.
+        {
+            const Track r2 = row("rekordbox", "2", theirs, 2);
+            const std::vector<Track> engine = {row("engine", "10", theirs, 2), row("engine", "11", ours, 5)};
+            const auto in = inputOf({r, r2}, engine);
+            const auto next = nextBaseline(nullptr, {r, r2}, {}, 6, {}, {}, {}, in.stickRelativeOf, in.pathKeyOf);
+            require(next.tracks.size() == 2 && next.tracks[0].pathKey != next.tracks[1].pathKey,
+                    "the record holds each file under a key of its own" + way);
+            const auto dropped = EngineUpdatePlanner::plan(inputOf({r2}, engine, next));
+            require(dropped.tracksToRemove.size() == 1 && dropped.tracksToRemove[0].engine.sourceId == "11",
+                    "and a file dropped later is that one" + way);
+        }
+    }
+
+    // c. It cannot be told: a third spelling beside two files may mean either.
+    for (const std::string &ours : {Composed, Decomposed}) {
+        const Track r = row("rekordbox", "1", ours, 5);
+        const Track e = row("engine", "10", Capitals, 2);
+        const auto p = EngineUpdatePlanner::plan(inputOf({r}, {e}));
+        require(p.conflicts.size() == 1 && nothingTicked(p) && nothingCrosses(p), "a row that may mean either is asked about: " + ours);
+        require(p.tracksToAdd.empty() && p.tracksToRemove.empty() && p.metadataToEngine.empty(), "and nothing is planned for it: " + ours);
+        const auto gone = EngineUpdatePlanner::plan(inputOf({}, {e}, recordOf({ours}, 1)));
+        require(gone.tracksToRemove.empty() && gone.conflicts.size() == 1 && nothingTicked(gone),
+                "nor is it removed unasked: " + ours);
+    }
+    // The dropped file is off the stick, and the one there is spelled
+    // otherwise: the same file, or the other one?
+    for (const auto &[was, there] : {std::pair(Composed, Decomposed), std::pair(Decomposed, Composed)}) {
+        putFiles({there, Alone});
+        const auto p = EngineUpdatePlanner::plan(inputOf({}, {row("engine", "10", there, 2)}, recordOf({was}, 1)));
+        require(p.tracksToRemove.empty() && p.conflicts.size() == 1 && nothingTicked(p),
+                "with the dropped file gone, a removal is asked about: " + there);
+        require(p.conflicts[0].rekordboxChoice.size() == 1 && p.conflicts[0].engineChoice.empty()
+                    && !p.conflicts[0].rekordboxSide.empty() && !p.conflicts[0].engineSide.empty(),
+                "with both answers to pick: " + there);
+    }
+
+    // d. One file in two spellings, and none at all, are one track.
+    for (const std::vector<std::string> &files : {std::vector<std::string>{Composed, Alone}, std::vector<std::string>{Decomposed, Alone},
+                                                std::vector<std::string>{Alone}}) {
+        putFiles(files);
+        for (const auto &[ours, theirs] : {std::pair(Composed, Decomposed), std::pair(Decomposed, Composed)}) {
+            const auto p = EngineUpdatePlanner::plan(
+                inputOf({row("rekordbox", "1", ours, 5)}, {row("engine", "10", theirs, 1)}, recordOf({ours}, 1)));
+            require(p.tracksToAdd.empty() && p.tracksToRemove.empty()
+                        && std::any_of(p.metadataToEngine.begin(), p.metadataToEngine.end(),
+                                       [](const MetadataEdit &m) {
+                                           return m.engine.sourceId == "10" && m.field == MetadataEdit::Field::Rating
+                                               && m.rating == 5 && m.header.checkedByDefault;
+                                       }),
+                    "one file in two spellings is one track: " + ours + ", " + files.front());
+        }
+    }
+    // In another letter case, no stick holds two: removed as before.
+    putFiles({Composed, Alone});
+    {
+        const auto p = EngineUpdatePlanner::plan(inputOf({}, {row("engine", "10", Composed, 2)}, recordOf({Capitals}, 1)));
+        require(p.tracksToRemove.size() == 1 && p.tracksToRemove[0].header.checkedByDefault,
+                "a dropped track in another letter case is removed as before");
+    }
+
+    // A path spelled the same everywhere costs no look at the stick, also
+    // beside another file of its key.
+    putFiles({Composed, Decomposed, Alone});
+    {
+        int listed = 0;
+        infrastructure::paths::setFolderListingRuleForTesting([&listed](const fs::path &, std::set<std::string> &) { ++listed; });
+        const auto same = EngineUpdatePlanner::plan(inputOf({row("rekordbox", "1", Composed, 5), row("rekordbox", "3", Alone, 3)},
+                                                            {row("engine", "10", Composed, 5), row("engine", "12", Alone, 3)},
+                                                            recordOf({Composed, Alone}, 5)));
+        infrastructure::paths::setFolderListingRuleForTesting({});
+        require(listed == 0, "nothing is asked where every path has one spelling");
+        require(same.tracksToAdd.empty() && same.tracksToRemove.empty(), "and nothing is to do for them");
+    }
+    fs::remove_all(stickRoot());
+
+    std::cout << "sync_twin_files_test: all cases passed\n";
+    return 0;
+}

@@ -3054,6 +3054,12 @@ target_include_directories(tracks_to_delete_test PRIVATE src tests)
 target_link_libraries(tracks_to_delete_test PRIVATE seabass_core)
 add_test(NAME tracks_to_delete_test COMMAND tracks_to_delete_test)
 
+# Sync after rekordbox Export beside two files that share a path key (#474).
+add_executable(sync_twin_files_test tests/sync_twin_files_test.cpp)
+target_include_directories(sync_twin_files_test PRIVATE src tests)
+target_link_libraries(sync_twin_files_test PRIVATE seabass_core)
+add_test(NAME sync_twin_files_test COMMAND sync_twin_files_test)
+
 add_executable(unreferenced_tracks_test tests/unreferenced_tracks_test.cpp)
 target_include_directories(unreferenced_tracks_test PRIVATE src)
 target_link_libraries(unreferenced_tracks_test PRIVATE seabass_core)
