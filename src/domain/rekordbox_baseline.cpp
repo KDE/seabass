@@ -1349,8 +1349,13 @@ private:
             } else if (clear && was && (!open || own) && takeOwnMoves(*mine, *was, now, theirs, shared)) {
                 // Engine's own order stays its own: nothing for rekordbox to
                 // say on it, and only something left if rekordbox's still is.
+                // Either way the record changed, which the count says, or a
+                // save over a record that is not current would not write it.
                 if (onlyThose(mine->members, kept) != onlyThose(playlist.members, kept)) {
+                    ++m_result.taken;
                     note(false, orderItemKey(playlist.id));
+                } else {
+                    note(true, orderItemKey(playlist.id));
                 }
             } else {
                 note(false, orderItemKey(playlist.id));

@@ -43,6 +43,12 @@
 //    warned, the save stands.
 // 13. export.pdb unreadable then, after an Engine-only save: warned without
 //    claiming that export.pdb changed.
+// 14. A record nothing vouches for and a save without Engine: it records
+//    what it wrote and does not vouch for the rest.
+// 15. A move in a playlist the player had reordered, over a record that is
+//    not current (rekordbox exported since, #468): the record takes the
+//    order the save left, though no cue, rating or sequence moved, or the
+//    next Sync would put the old order over the player's.
 
 #include <QCoreApplication>
 
@@ -51,12 +57,17 @@
 #include <iostream>
 #include <fstream>
 #include <memory>
+#include <set>
+#include <map>
+#include <algorithm>
 
 #include "domain/metadata_restore.hpp"
 #include "domain/rekordbox_baseline.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "gui/edit/changes/restore_metadata_change.hpp"
 #include "gui/edit/changes/track_field_edit_change.hpp"
+#include "infrastructure/engine/engine_playlists.hpp"
+#include "infrastructure/local/engine_update_stick_facts.hpp"
 #include "rekordbox_baseline_fixture.hpp"
 
 using namespace seabass;
@@ -530,6 +541,119 @@ int main(int argc, char **argv)
         assert(b->authorUnknown && "still not known who changed what");
         assert(!infrastructure::local::rekordboxBaselineInStep(pathFromUtf8(testing::stickRootOf(p.stick))));
         std::cout << "case 14 (a record in doubt stays so after a save without Engine) OK\n";
+    }
+
+    // 15. Seabass's own move over the player's order, the record not current.
+    {
+        // A list Seabass made in both, four tracks, over a current record.
+        const Planted p = plantedStick(fixture, "ledger_own_move_open", testing::FixtureSequence);
+        const std::string pioneer = pathToUtf8(p.stick.pioneer);
+        const std::string engine = p.stick.engineUtf8();
+        const QStringList both{QStringLiteral("rekordbox"), QStringLiteral("engine")};
+        const std::string path = "Own Moves";
+        const auto four = testing::rekordboxTracks(p.stick, 4);
+        const auto lower = [](std::string text) {
+            std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            return text;
+        };
+        std::map<std::string, std::int64_t> engineIdOfName;
+        for (const auto &[id, trackPath] : infrastructure::engine::engineTrackPaths(engine)) {
+            engineIdOfName[lower(pathToUtf8(pathFromUtf8(trackPath).filename()))] = id;
+        }
+        std::vector<std::int64_t> engineOrder;
+        for (const auto &track : four) {
+            engineOrder.push_back(engineIdOfName.at(lower(pathToUtf8(pathFromUtf8(track.filePath).filename()))));
+        }
+        // The fixture's Engine rows name their files "Contents/...", which
+        // is not where they lie seen from Engine's folder: the four get the
+        // path Engine writes, "../Contents/...", so the save finds them.
+        for (std::size_t i = 0; i < four.size(); ++i) {
+            const std::string name = pathToUtf8(pathFromUtf8(four[i].filePath).filename());
+            const bool fixed = testing::sqlExec(p.stick.db, "UPDATE Track SET path = '../Contents/" + name
+                                                                                   + "' WHERE id = " + std::to_string(engineOrder[i]));
+            assert(fixed);
+            (void)fixed;
+        }
+        const SaveLoopResult createSaved = testing::saveChanges(
+            {std::make_shared<CreatePlaylistChange>(p.stick.pioneerPath(), p.stick.enginePath(), path, both)}, p.stick.pioneerPath(),
+            p.stick.enginePath());
+        reportError(createSaved, "making the list");
+        assert(createSaved.error.isEmpty());
+        std::vector<std::shared_ptr<PendingChange>> made;
+        for (const auto &track : four) {
+            made.push_back(std::make_shared<AddToPlaylistChange>(p.stick.pioneerPath(), p.stick.enginePath(), path, track.filePath,
+                                                                 QString::fromStdString(track.title), both));
+        }
+        const SaveLoopResult madeSaved = testing::saveChanges(made, p.stick.pioneerPath(), p.stick.enginePath());
+        reportError(madeSaved, "filling the list");
+        assert(madeSaved.error.isEmpty() && madeSaved.appliedIds.size() == made.size());
+        // Then rekordbox exports: the record, with the list as both have
+        // it, is no longer current.
+        const auto relative = [&](const std::string &path) {
+            return baselineStickRelativePath(testing::stickRootOf(p.stick), path);
+        };
+        auto record = *testing::readBaseline(p.stick);
+        record.playlists = domain::baselineFrom(infrastructure::rekordbox::KaitaiRekordboxReader(pioneer).readTracks(),
+                                                infrastructure::local::readEngineUpdateStickFacts(pioneer, engine).rekordboxPlaylists,
+                                                100, relative, [](const std::string &path) { return baselinePathKey(path); })
+                               .playlists;
+        record.pdbSequence = 100;
+        testing::plantBaseline(p.stick, record);
+        const domain::BaselinePlaylist *list = nullptr;
+        for (const auto &playlist : record.playlists) {
+            if (playlist.path == path) {
+                list = &playlist;
+            }
+        }
+        std::vector<std::string> members;
+        for (const auto &track : four) {
+            members.push_back(testing::keyOf(p.stick, track));
+        }
+        assert(list && list->members == members && "the record holds the list as Seabass made it");
+        const auto engineIds = infrastructure::engine::enginePlaylistIdsAtPath(engine, path);
+        assert(engineIds.size() == 1);
+        const std::int64_t engineList = engineIds[0];
+        assert(infrastructure::engine::engineTrackIdsInPlaylistById(engine, engineList) == engineOrder);
+        const std::size_t n = members.size();
+        // The player reorders it: A B C D ... becomes C A B D ...
+        std::vector<std::int64_t> played = engineOrder;
+        std::rotate(played.begin(), played.begin() + 2, played.begin() + 3);
+        const bool reordered = infrastructure::engine::reorderEnginePlaylistById(engine, engineList, played);
+        assert(reordered);
+        (void)reordered;
+        // Seabass moves A to the end in both: rekordbox B C D ... A, Engine
+        // C B D ... A, A beside D in both.
+        const domain::Track &moved = four[0];
+        const SaveLoopResult saved = testing::saveChanges(
+            {std::make_shared<MoveInPlaylistChange>(p.stick.pioneerPath(), p.stick.enginePath(), path, moved.filePath,
+                                                    QString::fromStdString(moved.title), static_cast<int>(n - 1), both)},
+            p.stick.pioneerPath(), p.stick.enginePath());
+        reportError(saved, "save");
+        assert(saved.error.isEmpty() && saved.appliedIds.size() == 1);
+        std::vector<std::int64_t> wantEngine = played;
+        wantEngine.erase(std::find(wantEngine.begin(), wantEngine.end(), engineOrder[0]));
+        wantEngine.push_back(engineOrder[0]);
+        assert(infrastructure::engine::engineTrackIdsInPlaylistById(engine, engineList) == wantEngine);
+        std::vector<std::string> want(members.begin() + 1, members.end());
+        want.push_back(members[0]);
+        const auto b = testing::readBaseline(p.stick);
+        assert(b && b->pdbSequence == 100 && "the record stays behind rekordbox's export");
+        const domain::BaselinePlaylist *after = nullptr;
+        for (const auto &playlist : b->playlists) {
+            if (playlist.path == path) {
+                after = &playlist;
+            }
+        }
+        assert(after);
+        if (after->members != want) {
+            std::cerr << "  the record's order:";
+            for (const auto &key : after->members) {
+                std::cerr << " " << (std::find(members.begin(), members.end(), key) - members.begin());
+            }
+            std::cerr << "\n";
+        }
+        assert(after->members == want && "the record takes the order Seabass's move left");
+        std::cout << "case 15 (Seabass's move over the player's order is recorded over a record not current) OK\n";
     }
 
     std::cout << "rekordbox_baseline_ledger_test: all passed\n";
