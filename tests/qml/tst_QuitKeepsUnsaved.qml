@@ -376,7 +376,7 @@ QuitTestCase {
         const saved = createTemporaryObject(signalSpyComponent, testCase, {target: pads, signalName: "padsSaved"});
         sessionOf(root).save();
         tryCompare(saved, "count", 1, 60000);
-        tryVerify(() => !scan.busy && !scan.cuesPending, 60000, "the list is read again");
+        tryVerify(() => scan.tracks.trackAt(trackRow).cueCount === track.cueCount + 1, 60000, "its row is read again");
         verify(!sessionOf(root).dirty);
         compare(dots(), 0);
         compare(panel.pendingPads.length, 0);

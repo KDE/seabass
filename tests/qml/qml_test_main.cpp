@@ -1828,6 +1828,25 @@ public:
     // A check of analysis files waits at the first one it reads.
     Q_INVOKABLE void holdAnalysisReads(bool held) { seabass::tests::AnalysisReadHold::instance().set(held); }
 
+    // Browse's reads of the rows a save wrote (ScanController::
+    // readRowsAgain()) wait, on their own thread, before they read. False
+    // lets them go and takes the hold away.
+    Q_INVOKABLE void holdRowReads(bool held)
+    {
+        s_rowReadsHeld = held;
+        if (!held) {
+            seabass::gui::ScanController::setRowReadGateForTesting({});
+            return;
+        }
+        s_rowReadsWaiting = 0;
+        seabass::gui::ScanController::setRowReadGateForTesting([] {
+            ++s_rowReadsWaiting;
+            seabass::tests::holdUntil("a read of the rows a save wrote", [] { return !s_rowReadsHeld; }, QmlHold);
+        });
+    }
+    // How many came to the hold since it was set.
+    Q_INVOKABLE int rowReadsHeld() const { return s_rowReadsWaiting; }
+
     // One of the track's analysis files in a stick copy, damaged:
     // ".EXT" (the default) leaves its cues unreadable, ".DAT" leaves its
     // waveform undrawable, so no view that draws one starts no check.
@@ -3701,6 +3720,8 @@ private:
     static constexpr std::int64_t CannotBeMeasured = -2;
     static inline std::atomic<std::int64_t> s_bytesFree{MeasureTheDisk};
     static inline bool s_meterSet = false;
+    static inline std::atomic<bool> s_rowReadsHeld{false};
+    static inline std::atomic<int> s_rowReadsWaiting{0};
     QStringList m_roots;
     struct Held
     {
