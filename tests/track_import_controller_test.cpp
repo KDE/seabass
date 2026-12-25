@@ -4027,6 +4027,7 @@ int main(int argc, char **argv)
                     || row.value("title").toString().toStdString() != track.title
                     || row.value("artist").toString().toStdString() != track.artist
                     || row.value("album").toString().toStdString() != track.album
+                    || row.value("genre").toString().toStdString() != track.genre
                     || row.value("durationSeconds").toDouble() != track.durationSeconds
                     || row.value("bpm").toDouble() != track.bpm
                     || row.value("key").toString().toStdString() != track.key) {
@@ -4065,6 +4066,7 @@ int main(int argc, char **argv)
             writeWavWithCover(in / "r one.wav", 44100, 62, png.toStdString());
         }
         writeBeatWav(in / "r two.wav", 8, 124.0);
+        appendId3Frame(in / "r two.wav", "TCON", std::string(1, '\0') + "Techno");
         writeChordWav(in / "r three.wav", 6);
         shown.setAnalyserForTesting(nullptr);
         assert(offerRows(QVariantList{pathToQString(in / "r one.wav"), pathToQString(in / "r two.wav"),
@@ -4073,6 +4075,14 @@ int main(int argc, char **argv)
         assert(rowsMatchTheChanges());
         assert(barWentWell() && "one bar from the drop to the staging, never back, at the end once");
         QVariantList rows = rowsOf("rows");
+        {
+            // The genre in the file's tag is on the pending row.
+            int withGenre = 0;
+            for (const QVariant &candidate : rows) {
+                withGenre += candidate.toMap().value("genre").toString() == QStringLiteral("Techno") ? 1 : 0;
+            }
+            assert(withGenre == 1 && "the tagged file's pending row shows its genre");
+        }
         assert(rows.size() == 3 && shown.stagedImport().value("isNew").toBool());
         assert(shown.stagedImport().value("playlist").toString() == QLatin1String("Rows"));
         assert(nameOfRow(rows[0]) == "r one.wav" && nameOfRow(rows[1]) == "r two.wav" && nameOfRow(rows[2]) == "r three.wav");
