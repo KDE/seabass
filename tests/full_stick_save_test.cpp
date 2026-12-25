@@ -801,7 +801,7 @@ void undoFits()
     check(editing.session->stage(rating(stick)), "undo fits: staged");
     const std::string saved = editing.save();
     check(saved.empty(), "undo fits: saved: " + saved);
-    constexpr std::uint64_t Room = 1650 * Kib;
+    constexpr std::uint64_t Room = 1900 * Kib;
     const fs::path rekordbox = stick.pioneer / "rekordbox";
     check(SaveContext::roomToPutBack({{pathToUtf8(rekordbox / "export.pdb"), {}},
                                       {pathToUtf8(rekordbox / "exportLibrary.db"), {}},

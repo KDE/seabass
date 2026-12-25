@@ -1101,10 +1101,10 @@ int main()
             // The peak's upper bound: the copy of what is there now (30
             // bytes), one temporary the size of the largest entry, the
             // clusters both files grow by, at most with 512 bytes each: 127
-            // for the one, 1 for the other. And the margin: five clusters
+            // for the one, 1 for the other. And the margin: seven clusters
             // of 128 KB, 1 KB a file.
             assert(*spaceStore.restoreSpaceNeeded(record.id)
-                       == (10 + 20) + 64 * 1024 + (127 + 1) * 512 + 5 * 128 * 1024 + 2 * 1024
+                       == (10 + 20) + 64 * 1024 + (127 + 1) * 512 + 7 * 128 * 1024 + 2 * 1024
                    && "what the restore can need at its peak");
 
             // The files that come back are bigger than the write limit,
@@ -1872,7 +1872,7 @@ int main()
         std::cout << "case 28 (a place the newer undo empties is free for the older) OK\n";
     }
     // The room for both together, to the byte: per record the files there now,
-    // the largest that comes back, the clusters they grow by, 640 KB and 1 KB a
+    // the largest that comes back, the clusters they grow by, 896 KB and 1 KB a
     // file.
     // The first one's temporary file is gone by the second.
     {
@@ -1885,7 +1885,7 @@ int main()
         const std::string newer = store.backup({pathToUtf8(file)}, "newer").id;
         writeFile(file, std::string(5000, '3'));
 
-        const std::uint64_t margin = (640 + 1) * 1024;
+        const std::uint64_t margin = (896 + 1) * 1024;
         // First 5000 bytes are copied and stay; then 1000 are, 3000 come
         // back in a temporary file, 4 clusters of 512 bytes more than there.
         const std::uint64_t both = (5000 + margin) + (1000 + 3000 + 4 * 512 + margin);

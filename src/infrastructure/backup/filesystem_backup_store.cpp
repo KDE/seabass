@@ -2478,10 +2478,11 @@ std::uint64_t FilesystemBackupStore::restoreSpaceNeeded(const std::vector<std::p
     //
     // For each file its two entries in the archive and its line in the
     // manifest, well under 1 KB. Once: a cluster each for the record's folder,
-    // the end of its archive, its manifest, the note of the undo, and the end
-    // of the temporary file.
+    // the end of its archive, its manifest, the note of the undo, the lock
+    // that keeps others from writing, the end of the log, and the end of the
+    // temporary file.
     constexpr std::uint64_t HeadroomPerFile = 1024;
-    constexpr std::uint64_t HeadroomBase = 5 * ClusterGrowth::LargestCluster;
+    constexpr std::uint64_t HeadroomBase = 7 * ClusterGrowth::LargestCluster;
     std::error_code ec;
     std::uint64_t current = 0;
     std::uint64_t largest = 0;
