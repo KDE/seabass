@@ -25,6 +25,7 @@
 #include "domain/track_import_plan.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
+#include "gui/edit/save_context.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/stick_catalogs.hpp"
 #include "infrastructure/cleanup/audio_file_walk.hpp"
@@ -388,18 +389,18 @@ PreparedImport prepareTrackImportOn(const ImportRequest &request, const applicat
     stick.freeBytes = storage.isValid() && storage.bytesAvailable() > 0 ? static_cast<std::uint64_t>(storage.bytesAvailable()) : 0;
     stick.clusterBytes = storage.isValid() && storage.blockSize() > 0 ? static_cast<std::uint64_t>(storage.blockSize()) : 0;
     stick.maxFileBytes = domain::maxFileBytesFor(QString::fromLatin1(storage.fileSystemType()).toLower().toStdString());
-    // The save copies each library before it writes it, and may write a
-    // copy beside it: twice their size, and a little for what grows.
-    std::uint64_t libraries = 0;
+    // What the save asks for once the files are copied (#470), and 32 MB for
+    // what grows with the tracks.
+    std::vector<BackupTarget> libraries;
     if (!target.pioneerRoot.isEmpty()) {
         const std::string pioneer = target.pioneerRoot.toStdString();
-        libraries += sizeOf(pathFromUtf8(pioneer) / "rekordbox" / "export.pdb");
-        libraries += sizeOf(pathFromUtf8(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer)));
+        libraries.push_back({pathToUtf8(pathFromUtf8(pioneer) / "rekordbox" / "export.pdb"), {}});
+        libraries.push_back({infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), {}});
     }
     if (!target.enginePath.isEmpty()) {
-        libraries += sizeOf(pathFromUtf8(target.enginePath.toStdString()) / "Database2" / "m.db");
+        libraries.push_back({pathToUtf8(pathFromUtf8(target.enginePath.toStdString()) / "Database2" / "m.db"), {}});
     }
-    stick.reserveBytes = 2 * libraries + 32ull * 1024 * 1024;
+    stick.reserveBytes = SaveContext::roomToSave(libraries) + 32ull * 1024 * 1024;
     if (request.roomForTracksForTesting) {
         stick.freeBytes = stick.reserveBytes + *request.roomForTracksForTesting;
     }

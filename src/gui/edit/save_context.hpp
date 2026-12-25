@@ -461,6 +461,10 @@ public:
     // put back, so one that could be written can go back, and a save that
     // only deletes files is how a full stick gets room.
     static std::uint64_t roomToPutBack(const std::vector<BackupTarget> &targets);
+    // That and the undo copy: what a save of `targets` asks before it starts.
+    // Also for an import, which copies its audio files first and must not be
+    // refused after that.
+    static std::uint64_t roomToSave(const std::vector<BackupTarget> &targets);
     // Set when the stick has less than that free now. `withUndoCopy`: the
     // undo copy is still to come, counted at the files' own size.
     // A stick that cannot be measured is not short: a write that fails says so.

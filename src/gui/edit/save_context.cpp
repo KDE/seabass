@@ -8,6 +8,7 @@
 #include "gui/edit/changes/restore_backups_change.hpp"
 #include "gui/edit/stick_full.hpp"
 #include <QStandardPaths>
+#include "domain/track_import_plan.hpp"
 #include "infrastructure/backup/cluster_growth.hpp"
 #include "infrastructure/backup/interrupted_save.hpp"
 
@@ -873,6 +874,9 @@ std::uint64_t sizeAfterSave(const std::string &file, std::optional<std::uint64_t
     if (!now && extension == ".DAT") {
         return 85 * Kib;
     }
+    if (!now && (extension == ".JPG" || extension == ".JPEG" || extension == ".PNG")) {
+        return 64 * Kib;  // a cover
+    }
     if (extension == ".EXT") {
         return size + 8 * Kib;
     }
@@ -880,6 +884,25 @@ std::uint64_t sizeAfterSave(const std::string &file, std::optional<std::uint64_t
         return size + Kib;
     }
     return size + 2 * Kib * std::max<std::uint64_t>(changes, 2);
+}
+
+std::string asciiLower(std::string text)
+{
+    std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return text;
+}
+
+// The size of the backup of `files`, before it is made: as they are, though
+// they are packed. Of one that is not there, nothing.
+std::uint64_t bytesOf(const std::vector<std::string> &files)
+{
+    std::uint64_t bytes = 0;
+    for (const std::string &file : files) {
+        std::error_code ec;
+        const std::uintmax_t size = fs::file_size(infrastructure::longPathSafe(pathFromUtf8(file)), ec);
+        bytes += ec ? 0 : static_cast<std::uint64_t>(size);
+    }
+    return bytes;
 }
 
 }  // namespace
@@ -905,11 +928,16 @@ std::uint64_t SaveContext::roomToPutBack(const std::vector<BackupTarget> &target
     std::uint64_t largest = 0;
     std::uint64_t largestDatabase = 0;
     infrastructure::backup::ClusterGrowth growth;
+    const std::set<std::string> audio = domain::importableExtensions({"engine"});  // the library that takes the most
     for (const auto &[key, written] : files) {
         std::error_code ec;
         const std::uintmax_t found = fs::file_size(infrastructure::longPathSafe(pathFromUtf8(written.file)), ec);
         if (ec && !written.created) {
             continue;  // not there, and not made either
+        }
+        if (ec && written.file.rfind('.') != std::string::npos
+            && audio.contains(asciiLower(written.file.substr(written.file.rfind('.'))))) {
+            continue;  // an import counts what it copies, which may be on the stick already
         }
         const std::uint64_t size = ec ? 0 : static_cast<std::uint64_t>(found);
         largest = std::max(largest, size);
@@ -931,6 +959,23 @@ std::uint64_t SaveContext::roomToPutBack(const std::vector<BackupTarget> &target
     return largestDatabase == 0 ? 0 : largestDatabase + largest + growth.bytes() + Base;
 }
 
+std::uint64_t SaveContext::roomToSave(const std::vector<BackupTarget> &targets)
+{
+    std::map<std::string, std::string> copied;
+    for (const BackupTarget &target : targets) {
+        copied[application::normalizedPathKey(target.file)] = target.file;
+        for (const std::string &sidecar : walSidecarsOf(target.file)) {
+            copied[application::normalizedPathKey(sidecar)] = sidecar;
+        }
+    }
+    std::vector<std::string> files;
+    for (const auto &[key, file] : copied) {
+        files.push_back(file);
+    }
+    const std::uint64_t back = roomToPutBack(targets);
+    return back == 0 ? 0 : back + bytesOf(files);
+}
+
 std::optional<SaveContext::ShortOfRoom> SaveContext::shortOfRoomToPutBack(const std::vector<BackupTarget> &targets,
                                                                          bool withUndoCopy) const
 {
@@ -941,11 +986,7 @@ std::optional<SaveContext::ShortOfRoom> SaveContext::shortOfRoomToPutBack(const 
     }
     if (withUndoCopy) {
         for (const auto &[label, files] : planBackup(targets).byLabel) {
-            for (const std::string &file : files) {
-                std::error_code ec;
-                const std::uintmax_t size = fs::file_size(infrastructure::longPathSafe(pathFromUtf8(file)), ec);
-                room.needed += ec ? 0 : static_cast<std::uint64_t>(size);
-            }
+            room.needed += bytesOf(files);
         }
     }
     const auto free = infrastructure::backup::availableBytes(pathFromUtf8(stickRoot()));

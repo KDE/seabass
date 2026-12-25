@@ -820,6 +820,31 @@ void leftoverWal()
           "leftover -wal: counted: " + std::to_string(without) + " and " + std::to_string(with));
 }
 
+// An import copies its audio first and is held to the room after that: it has
+// to have counted the same.
+void askedAhead()
+{
+    Stick stick("asked-ahead");
+    std::ofstream(stick.engine / "Database2" / "m.db-wal", std::ios::binary) << std::string(Mib, 'w');
+    std::vector<BackupTarget> libraries{{pathToUtf8(stick.pioneer / "rekordbox" / "export.pdb"), {}},
+                                        {pathToUtf8(stick.pioneer / "rekordbox" / "exportLibrary.db"), {}},
+                                        {pathToUtf8(stick.engine / "Database2" / "m.db"), {}}};
+    const std::uint64_t ahead = SaveContext::roomToSave(libraries);
+    // The files it brings are its own to count.
+    BackupTarget song{pathToUtf8(stick.root / "Contents" / "New" / "song.MP3"), {}};
+    song.removeOnRestoreIfAbsent = true;
+    libraries.push_back(song);
+    application::CancellationToken token;
+    SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, stick.pioneerQ(), stick.engineQ());
+    backup::spaceMeterForTesting() = [](const fs::path &, std::error_code &) {
+        backup::SpaceFigures figures;
+        figures.filesystemBytes = 0;
+        return std::optional<backup::SpaceFigures>(figures);
+    };
+    const auto asked = ctx.shortOfRoomToPutBack(libraries, true);
+    check(asked && asked->needed == ahead, "asked ahead: an import counts what its save asks");
+}
+
 // Writes many analysis files and one database, each as much larger as the look
 // at the room counts on, and then fails when told to.
 class GrowMany : public PendingChange
@@ -1068,6 +1093,7 @@ int main(int argc, char **argv)
               }},
              {"onelibrary-tracks", manyOneLibraryTracks},
              {"leftover-wal", leftoverWal},
+             {"asked-ahead", askedAhead},
              {"many-files", [] { manyFiles("many-files", Block); }},
              {"many-files-large-clusters",
               [] {

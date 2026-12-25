@@ -32,6 +32,7 @@
 #include "domain/track_import_plan.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
+#include "gui/edit/save_context.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/stick_catalogs.hpp"
@@ -1411,16 +1412,17 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
     stick.freeBytes = storage.isValid() && storage.bytesAvailable() > 0 ? static_cast<std::uint64_t>(storage.bytesAvailable()) : 0;
     stick.clusterBytes = storage.isValid() && storage.blockSize() > 0 ? static_cast<std::uint64_t>(storage.blockSize()) : 0;
     stick.maxFileBytes = domain::maxFileBytesFor(QString::fromLatin1(storage.fileSystemType()).toLower().toStdString());
-    std::uint64_t libraryBytes = 0;
+    // As for an import: what the save asks for once the files are copied.
+    std::vector<BackupTarget> savedFiles;
     if (!targetPioneer.isEmpty()) {
         const std::string pioneer = targetPioneer.toStdString();
-        libraryBytes += sizeOf(pathFromUtf8(pioneer) / "rekordbox" / "export.pdb");
-        libraryBytes += sizeOf(pathFromUtf8(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer)));
+        savedFiles.push_back({pathToUtf8(pathFromUtf8(pioneer) / "rekordbox" / "export.pdb"), {}});
+        savedFiles.push_back({infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), {}});
     }
     if (!targetEngine.isEmpty()) {
-        libraryBytes += sizeOf(pathFromUtf8(targetEngine.toStdString()) / "Database2" / "m.db");
+        savedFiles.push_back({pathToUtf8(pathFromUtf8(targetEngine.toStdString()) / "Database2" / "m.db"), {}});
     }
-    stick.reserveBytes = 2 * libraryBytes + 32ull * 1024 * 1024;
+    stick.reserveBytes = SaveContext::roomToSave(savedFiles) + 32ull * 1024 * 1024;
     stick.sideWrites = domain::importSideWrites(formats, true, true);
     stick.acceptedExtensions = domain::importableExtensions(formats);
     prepared.freeBytes = stick.freeBytes;
