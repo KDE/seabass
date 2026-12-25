@@ -3410,8 +3410,10 @@ void engineCases(const fs::path &fixture)
         // none, so a stand-in of some size, taken away at the end.
         const fs::path audio = pathFromUtf8(track->filePath);
         const bool standIn = audioBytesOf(*track) == 0;
-        const std::string under = pathToUtf8(s.root);
-        if (!require(pathToUtf8(audio).rfind(under, 0) == 0, "engine over cues: the audio is on the stick copy: "
+        // With one kind of slash: on Windows the scratch folder comes from
+        // CMake with the other one.
+        const std::string under = pathToGenericUtf8(s.root);
+        if (!require(pathToGenericUtf8(audio).rfind(under, 0) == 0, "engine over cues: the audio is on the stick copy: "
                                                                   + pathToUtf8(audio))) {
             return;
         }

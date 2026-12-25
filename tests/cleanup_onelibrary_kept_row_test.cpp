@@ -294,11 +294,13 @@ bool givePdbKey(const Stick &stick, const Track &pdbRow, const std::string &key)
         && writer.commit();
 }
 
-// A path below the stick's root as OneLibrary's tables store it.
+// A path below the stick's root as OneLibrary's tables store it: with
+// forward slashes on Windows too.
 std::string onStick(const Stick &stick, const std::string &path)
 {
-    const std::string root = pathToUtf8(stick.root);
-    return path.rfind(root, 0) == 0 ? path.substr(root.size()) : path;
+    const std::string root = pathToGenericUtf8(stick.root);
+    const std::string whole = pathToGenericUtf8(pathFromUtf8(path));
+    return whole.rfind(root, 0) == 0 ? whole.substr(root.size()) : whole;
 }
 
 std::string bpmx100Of(double bpm)
