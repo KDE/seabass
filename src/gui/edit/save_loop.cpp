@@ -953,9 +953,12 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                                              undo ? QStringLiteral("this undo") : QStringLiteral("this save"));
                 }
                 if (!undo) {
+                    // Saved again first, the undo would go back only to what
+                    // this save left, where the stick has no Carry On.
                     result.error += QStringLiteral(". To put it back, make sure that the stick is plugged in and has "
                                                    "some room free, then press Discard and Undo Last Save. It "
-                                                   "discards your changes and restores this save's backup");
+                                                   "discards your changes and restores this save's backup. Don't save "
+                                                   "again before that");
                 } else if (!undo->isCarryOnsPutBack()) {
                     result.error += QStringLiteral(". Make sure that the stick is plugged in and has some room free, "
                                                    "then press Undo Last Save again. It restores the backup made "
