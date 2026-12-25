@@ -583,6 +583,7 @@ struct ListPending
     std::string catalog;
     std::string path;
     std::optional<std::vector<std::string>> members;
+    std::string followsRename;  // rekordbox's new name, which Sync may give it
 };
 
 // An outside playlist change Sync has not taken over yet, by the
@@ -1039,8 +1040,18 @@ private:
                 if (m_listLanded) {
                     m_listExemptions.push_back(*m_listLanded);
                 }
+                // Sync may carry rekordbox's rename over to the player's
+                // playlist, and that keeps its members.
+                if (m_rekordboxRename) {
+                    for (ListPending &p : m_listPending) {
+                        if (p.catalog == "engine" && p.path == m_rekordboxRename->first) {
+                            p.followsRename = m_rekordboxRename->second;
+                        }
+                    }
+                }
             }
             m_listLanded.reset();
+            m_rekordboxRename.reset();
         } else if (*did && !m_allowed.playlists.empty()) {
             // A Browse playlist save is Seabass's own: what it left is
             // what stays now.
@@ -1602,6 +1613,7 @@ private:
             return std::nullopt;
         }
         m_allowed.playlists = {path, renamed};
+        m_rekordboxRename = {path, renamed};
         for (const auto &catalog : m_stick.catalogs) {
             if (catalog != "engine") {
                 m_allowed.listCatalogs.insert(catalog);
@@ -1812,7 +1824,10 @@ private:
             }
         }
         for (const ListPending &p : m_listPending) {
-            const auto now = listState(after, p.catalog, p.path);
+            auto now = listState(after, p.catalog, p.path);
+            if (!now && !p.followsRename.empty()) {
+                now = listState(after, p.catalog, p.followsRename);
+            }
             if (now != p.members) {
                 return fail(2, "the playlist '" + p.path + "' in " + p.catalog + ", as a change outside Seabass left it, "
                                    + "was overwritten: " + membersText(p.members) + " became " + membersText(now));
@@ -1902,6 +1917,7 @@ private:
     std::optional<Pending> m_outsideLanded;
     std::vector<Exemption> m_exemptions;
     std::vector<ListPending> m_listPending;
+    std::optional<std::pair<std::string, std::string>> m_rekordboxRename;  // this step's, from and to
     std::optional<ListExemption> m_listLanded;
     std::vector<ListExemption> m_listExemptions;
     Allowed m_allowed;
