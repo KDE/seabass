@@ -622,8 +622,8 @@ RestorePlan planRestore(const Zip64Reader &reader, const BackupManifest &manifes
                         plan.setsAsRestored.insert(entry.name);
                         for (const std::string &file : recorded->second.files) {
                             plan.filesAsRestored.insert(normalizedPathKey(file));
-                            for (std::size_t slash = file.rfind('/'); slash != std::string::npos && slash > 0;
-                                 slash = file.rfind('/', slash - 1)) {
+                            for (std::size_t slash = file.rfind('/'); slash != std::string::npos && slash > 0;  // path-ok: a file path
+                                 slash = file.rfind('/', slash - 1)) {  // path-ok: a file path
                                 plan.foldersAsRestored.insert(normalizedPathKey(file.substr(0, slash)));
                             }
                         }
@@ -856,7 +856,7 @@ std::vector<std::string> extrasOnTarget(const fs::path &targetRoot, const Restor
         // A -wal or -journal beside a database the target holds as a
         // restore of this backup left it is part of that database.
         if (!entry.isDirectory && !asRestoredKeys.empty()) {
-            const std::size_t slash = path.rfind('/');
+            const std::size_t slash = path.rfind('/');  // path-ok: a file path
             const std::string dir = slash == std::string::npos ? std::string() : path.substr(0, slash + 1);
             const auto main = engine::dbSetMainFile(seabass::pathFromUtf8(path.substr(dir.size())));
             if (main && asRestoredKeys.count(normalizedPathKey(dir + pathToGenericUtf8(*main))) != 0) {
@@ -1911,7 +1911,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                                     [&](const std::string &extra) {
                                         // Stick-relative, forward slashes, UTF-8: split
                                         // as a string, not through fs::path.
-                                        const std::size_t slash = extra.rfind('/');
+                                        const std::size_t slash = extra.rfind('/');  // path-ok: a file path
                                         const std::string dir =
                                             slash == std::string::npos ? std::string() : extra.substr(0, slash + 1);
                                         const auto main = engine::dbSetMainFile(
@@ -2022,8 +2022,8 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         std::set<std::string> foldersHoldingKept;
         for (const std::string &path : kept) {
             std::string key = normalizedPathKey(path);
-            for (std::size_t slash = key.rfind('/'); slash != std::string::npos && slash > 0;
-                 slash = key.rfind('/', slash - 1)) {
+            for (std::size_t slash = key.rfind('/'); slash != std::string::npos && slash > 0;  // path-ok: a file path
+                 slash = key.rfind('/', slash - 1)) {  // path-ok: a file path
                 if (!foldersHoldingKept.insert(key.substr(0, slash)).second) {
                     break;
                 }
@@ -2371,7 +2371,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         std::vector<Leftover> sorted;
         for (const std::string &leftover : leftovers) {
             Leftover item{leftover, Kind::Other, {}};
-            const std::size_t slash = leftover.rfind('/');
+            const std::size_t slash = leftover.rfind('/');  // path-ok: a file path
             const std::size_t at = leftover.rfind(SidecarAsideSuffix);
             if (engine::endsWith(leftover, TempSuffix)) {
                 item.kind = Kind::Temp;
