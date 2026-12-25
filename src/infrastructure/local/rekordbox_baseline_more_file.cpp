@@ -517,9 +517,10 @@ bool rewriteRecordedGenres(const std::filesystem::path &stickRoot, const std::ma
     }
     const std::map<GenreTrack, std::string> genres = genresToRecord(tracks, counted, agreed);
     if (genres.empty()) {
+        // The error_code overload sets `ec` for a file that is not there
+        // too: the type says it.
         std::error_code ec;
-        const bool there = fs::exists(fs::symlink_status(paths::stickRekordboxBaselineMore(stickRoot), ec));
-        if (!ec && !there) {
+        if (fs::symlink_status(paths::stickRekordboxBaselineMore(stickRoot), ec).type() == fs::file_type::not_found) {
             return true;  // nothing to record and no companion to rebind
         }
     }
