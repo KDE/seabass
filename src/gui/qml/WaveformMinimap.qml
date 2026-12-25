@@ -8,7 +8,7 @@ import SeabassGui
 
 // The whole track in one strip above the zoomed waveform (WaveformZoomPopup):
 // its overview, the part already played tinted, a rectangle for the stretch
-// the zoomed view shows, the hot cues as marks with their letters, the time
+// the zoomed view shows, the hot cues as marks with their numbers, the time
 // played at the left end and the time left at the right end. A click or a
 // drag on the strip asks to seek there (seekRequested); the popup does the
 // seeking, the strip only says where.
@@ -55,11 +55,6 @@ Item {
     readonly property string playedText: Theme.trackTime(Math.max(0, Math.min(root.durationMs, root.shownMs)))
     readonly property string leftText: "-" + Theme.trackTime(Math.max(0, root.durationMs - Math.max(0, root.shownMs)))
 
-    // Hot cue 1 is A, 2 is B, and so on.
-    function cueLetter(cue) {
-        const n = cue.hotCueNumber;
-        return n >= 1 && n <= 26 ? String.fromCharCode(64 + n) : String(n);
-    }
     function msAt(x) {
         // Not quite the end: a drag to the edge must not end the track.
         return root.pxPerMs > 0 ? Math.round(Math.max(0, Math.min(root.durationMs - 1, x / root.pxPerMs))) : 0;
@@ -143,7 +138,7 @@ Item {
                 id: mark
                 required property var modelData
                 objectName: "minimapCue"
-                readonly property string letter: root.cueLetter(mark.modelData)
+                readonly property string label: String(mark.modelData.hotCueNumber)
                 readonly property real ms: mark.modelData.positionMs
                 x: Theme.snap(mark.ms * root.pxPerMs)
                 height: strip.height
@@ -155,14 +150,14 @@ Item {
                 Rectangle {
                     id: flag
                     // At the line's right, flipped to its left at the end of
-                    // the strip so the letter stays on it.
+                    // the strip so the number stays on it.
                     x: mark.x + flag.width + Theme.scaled(2) > strip.width ? -flag.width : mark.width
                     width: Theme.scaled(12)
                     height: Theme.scaled(12)
                     color: Theme.cueColor(mark.modelData)
                     Text {
                         anchors.centerIn: parent
-                        text: mark.letter
+                        text: mark.label
                         color: "#000"
                         font.pixelSize: Theme.scaled(10)
                         font.bold: true

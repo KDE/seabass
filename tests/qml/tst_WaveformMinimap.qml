@@ -8,7 +8,7 @@ import QtTest
 import SeabassGui
 
 // The overview strip of the waveform zoom popup (WaveformMinimap): the
-// stretch the zoomed view shows, the hot cues with their letters, the time
+// stretch the zoomed view shows, the hot cues with their numbers, the time
 // played and left, and a click or drag that seeks. A fake player, no audio.
 TestCase {
     id: testCase
@@ -210,7 +210,7 @@ TestCase {
         compare(popup.attached, true, "seek takes hold again");
     }
 
-    function test_cueMarksAndLetters() {
+    function test_cueMarksAndNumbers() {
         const player = createTemporaryObject(fakePlayer, testCase);
         player.cues = [{kind: "hot", hotCueNumber: 1, positionMs: 60000, color: "#ff0000", isLoop: false},
                        {kind: "hot", hotCueNumber: 3, positionMs: 180000, color: "#00ff00", isLoop: false},
@@ -228,12 +228,14 @@ TestCase {
             return marks.length === 2;
         }, 2000, "two hot marks, no memory cue");
         marks.sort((a, b) => a.x - b.x);
-        compare(marks[0].letter, "A");
+        // As the flags and the pads under them have it.
+        const shown = (mark) => mark.children[1].children[0].text;
+        compare(shown(marks[0]), "1");
         compare(String(marks[0].children[0].color), "#ff0000");
         compare(String(marks[1].children[0].color), "#00ff00");
-        compare(marks[1].letter, "C");
-        verify(Math.abs(marks[0].x - 60000 / testCase.trackMs * strip.width) <= 2, "A at " + marks[0].x);
-        verify(Math.abs(marks[1].x - 180000 / testCase.trackMs * strip.width) <= 2, "C at " + marks[1].x);
+        compare(shown(marks[1]), "3");
+        verify(Math.abs(marks[0].x - 60000 / testCase.trackMs * strip.width) <= 2, "1 at " + marks[0].x);
+        verify(Math.abs(marks[1].x - 180000 / testCase.trackMs * strip.width) <= 2, "3 at " + marks[1].x);
     }
 
     function test_detachedViewKeepsRealPosition() {
