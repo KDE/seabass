@@ -1551,6 +1551,46 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
 }
 
 namespace {
+// Sync after Rekordbox Export's record of the stick (#476): what the
+// libraries were when a Sync last saved. A backup without one was taken
+// before that Sync, so once it brings back a library database (either
+// one alone too) the record describes libraries the stick no longer
+// has, and Sync would take the restored rekordbox values for changes made
+// in rekordbox and tick them over the player's. It goes before the first
+// file is written: a file that fails, or a run that stops part way,
+// leaves libraries the record does not describe either. Sync then asks
+// as on a stick it never recorded. A failed removal is a warning.
+void removeRecordTheBackupLacks(const fs::path &targetRoot, const RestorePlan &plan, RestoreSummary &summary)
+{
+    const fs::path record = infrastructure::paths::stickRekordboxBaseline(targetRoot);
+    const std::string recordKey = normalizedPathKey(pathToGenericUtf8(record.lexically_relative(targetRoot)));
+    std::set<std::string> databases;
+    for (const char *database : {"PIONEER/rekordbox/export.pdb", "PIONEER/rekordbox/exportLibrary.db"}) {
+        databases.insert(normalizedPathKey(database));
+    }
+    databases.insert(normalizedPathKey(pathToGenericUtf8(engine::engineMainDatabasePath(targetRoot).lexically_relative(targetRoot))));
+    bool bringsDatabase = false;
+    for (const PlannedEntry &file : plan.files) {
+        const std::string key = normalizedPathKey(pathToGenericUtf8(file.relative));
+        if (key == recordKey) {
+            return;  // the backup's own record is restored with its libraries
+        }
+        bringsDatabase = bringsDatabase || databases.count(key) != 0;
+    }
+    std::error_code ec;
+    if (!bringsDatabase || !fs::exists(fs::symlink_status(longPathSafe(record), ec))) {
+        return;
+    }
+    std::string failure;
+    if (!infrastructure::removeEntry(record, failure)) {
+        summary.warnings.push_back(pathToGenericUtf8(record.lexically_relative(targetRoot))
+                                   + ", the record of the last Sync after Rekordbox Export, is newer than this backup "
+                                     "and could not be removed: "
+                                   + failure + ". Sync may take the restored rekordbox values for changes made in "
+                                               "rekordbox; remove the file before you sync.");
+    }
+}
+
 RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &reporter, RunFailures &failures)
 {
     RestoreSummary summary;
@@ -1768,6 +1808,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                          + std::to_string(plan.bytesToWrite + options.freeSpaceMarginBytes) + " bytes, "
                          + std::to_string(*freeBytes) + " available");
     }
+    removeRecordTheBackupLacks(options.targetRoot, plan, summary);
 
     // The folders of what is restored are made only while the target is there (execute() refused one that
     // was not, above): a target pulled during the restore (a stick, or a folder that went with it) must not be
