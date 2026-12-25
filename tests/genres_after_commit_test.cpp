@@ -88,6 +88,7 @@
 #include "application/genre_spelling.hpp"
 #include "application/use_cases/plan_engine_update.hpp"
 #include "gui/edit/changes/owned_change.hpp"
+#include "gui/edit/changes/restore_metadata_change.hpp"
 #include "gui/edit/changes/record_rekordbox_baseline_change.hpp"
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/progress_reporter.hpp"
@@ -865,6 +866,33 @@ int main(int argc, char **argv)
                && "Undo puts the companion back with m.db");
         std::cout << "case 14 (Undo of an Engine-only save puts the companion back; "
                   << (withRekordbox ? "with" : "without") << " the rekordbox path) OK\n";
+    }
+
+    // 14b. Sync's own genre write (RestoreMetadataChange) says what it wrote:
+    //      without the rekordbox path that alone gets the genre recorded.
+    {
+        GenreStick s = genreStick(fixture, "genres_restore_change");
+        setEngineGenre(s, s.t, std::string("Old"));
+        plantGenres(s, {{s.t.genreTrack, "Old"}});
+        domain::MetadataRestoreProposal proposal;
+        for (const auto &track : infrastructure::engine::LibdjinteropEngineReader(s.stick.engineUtf8()).readTracks()) {
+            if (track.sourceId == s.t.engineId) {
+                proposal.stickTrack = track;
+            }
+        }
+        assert(proposal.stickTrack.genre == "Old");
+        proposal.genreOffered = true;
+        proposal.genre = s.t.genre;
+        const auto change = std::make_shared<RestoreMetadataChange>(QStringLiteral("engine"), s.stick.enginePath(),
+                                                                    QString::fromStdString(s.t.engineId), proposal);
+        assert(change->genresWritten().empty());
+        const SaveLoopResult saved = save(s, {change}, false);
+        report(saved, "restore change");
+        assert(saved.error.isEmpty() && engineGenre(s, s.t) == s.t.genre);
+        assert(change->genresWritten() == std::vector<std::string>{proposal.stickTrack.filePath});
+        assert(recorded(s, s.t) == std::optional<std::string>(s.t.genre) && "recorded from what the change said");
+        std::cout << "case 14b (Sync's genre write reports its track; without the rekordbox path it is recorded "
+                     "from that) OK\n";
     }
 
     // 15. A genre a library could not read.

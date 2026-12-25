@@ -198,6 +198,13 @@ public:
     void writeAnnotation(const std::string &trackSourceId, const std::optional<int> &stars,
                           const std::optional<std::string> &comment);
 
+    // The track's genre (#368), as given: "" stores NULL, Engine's "no
+    // genre" (the reader reads NULL and "" alike as none). Throws if the
+    // track doesn't exist.
+    void writeGenre(const std::string &trackSourceId, const std::string &genre);
+    // The genre stored now, "" for none; nullopt when the track is gone.
+    std::optional<std::string> storedGenre(const std::string &trackSourceId);
+
     // A rating set or cleared on purpose (#105, the Browse track details):
     // stars 1 to 5 as writeAnnotation() writes them (20 per star), and
     // nullopt for "no stars", which Engine stores as 0, the one value it

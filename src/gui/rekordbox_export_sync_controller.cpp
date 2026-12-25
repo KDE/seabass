@@ -1982,6 +1982,8 @@ QString RekordboxExportSyncController::describeMetadataWrite(const std::vector<d
             fields << QStringLiteral("rating");
             ratingText = e.rating && *e.rating > 0 ? QStringLiteral("%1 star(s)").arg(*e.rating)
                                                    : QStringLiteral("unrated");
+        } else if (e.field == MetadataEdit::Field::Genre) {
+            fields << QStringLiteral("genre");
         } else {
             fields << QStringLiteral("comment");
         }
@@ -2289,6 +2291,9 @@ void RekordboxExportSyncController::stageSelected()
                     // 0 stars is unrated to every writer: a cleared rating
                     // is written as one.
                     proposal.rating = e.rating.value_or(0);
+                } else if (e.field == MetadataEdit::Field::Genre) {
+                    proposal.genreOffered = true;
+                    proposal.genre = e.genre;
                 } else {
                     proposal.commentOffered = true;
                     proposal.comment = e.comment;

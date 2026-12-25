@@ -97,7 +97,8 @@ namespace seabass::infrastructure::engine
 struct NewEngineTrack
 {
     // What the row is made from: title, artist, bpm, key, durationSeconds,
-    // bitrate, rating (stars), comment, fileSizeBytes, filePath (absolute,
+    // bitrate, rating (stars), comment, genre (#368, unless fileTags is
+    // set), fileSizeBytes, filePath (absolute,
     // on the stick as it is mounted now), cues (the rekordbox side's, hot
     // and memory; translated for Engine here) and artworkPath (the image
     // the rekordbox side resolved, or empty). Playlists are not this

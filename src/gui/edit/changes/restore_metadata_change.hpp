@@ -53,6 +53,8 @@ public:
     // track. The comment is not recorded: the baseline has no origin for
     // it.
     std::vector<RekordboxWrite> rekordboxWrites() const override;
+    // The Engine track's file, when this save wrote its genre (#368).
+    std::vector<std::string> genresWritten() const override;
     // Reads the track's cues in this catalog again, before the save writes
     // anything, when it is to write them (#424): the list it writes was
     // made from what the page read. Its rating and comment likewise, by
@@ -102,6 +104,8 @@ private:
         infrastructure::onelibrary::OneLibraryRatingNever::No;
     // The last apply() left the rating alone, with a note saying why.
     bool m_ratingLeftAlone = false;
+    // Set by apply(): the genre went into Engine (#368).
+    bool m_genreWritten = false;
 };
 
 }  // namespace seabass::gui

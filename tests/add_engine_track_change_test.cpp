@@ -127,6 +127,7 @@ domain::Track rekordboxRow(const testing::EngineChangeStick &stick, const std::s
     t.durationSeconds = 4.0;
     t.rating = 3;
     t.comment = "planted";
+    t.genre = "Deep House";
     t.filePath = pathToUtf8(wav);
     t.fileSizeBytes = static_cast<std::int64_t>(fs::file_size(wav));
     domain::CuePoint hot{domain::CuePoint::Kind::Hot, 1, 1000.0, "", "one"};
@@ -189,6 +190,7 @@ int main(int argc, char **argv)
         assert(change->owner() == QStringLiteral("rekordbox-export-sync"));
         assert(change->unit() == QStringLiteral("tracks") && change->verb() == QStringLiteral("added"));
         assert(change->description() == QStringLiteral("Add \"Added Track, Hand Built\" to Engine"));
+        assert(change->genresWritten().empty() && "nothing written before the save");
         const SaveLoopResult saved = testing::saveChanges({change}, stick.pioneerPath(), stick.enginePath());
         if (!saved.error.isEmpty()) {
             std::cerr << "save: " << saved.error.toStdString() << "\n";
@@ -196,6 +198,10 @@ int main(int argc, char **argv)
         assert(saved.error.isEmpty() && saved.warning.isEmpty() && saved.skippedIds.isEmpty());
         assert(saved.appliedIds == QStringList{change->id()});
         assert(change->createdId() == 1575 && "the next id after the fixture's 1574");
+        // rekordbox's genre in the row, and said written for the record (#368).
+        assert(testing::sqlRows(stick.db, "SELECT genre FROM Track WHERE id = 1575;")
+                   == std::vector<std::vector<std::string>>{{"Deep House"}});
+        assert(change->genresWritten() == std::vector<std::string>{pathToUtf8(stick.root / "Music" / "Added Track.wav")});
         assert(change->coverProblem().empty());
 
         const std::string id = "1575";
@@ -270,7 +276,7 @@ int main(int argc, char **argv)
             assert(false && "only the new row, its cover, the sequences and the counter changed");
         }
         assert(information(stick.db) == "15132" && "levelled with export.pdb by the save");
-        std::cout << "case 1 (the row lands as id 1575, unanalysed, cues at 48 kHz, cover in; nothing else changed "
+        std::cout << "case 1 (the row lands as id 1575, unanalysed, cues at 48 kHz, cover in, rekordbox's genre in and reported; nothing else changed "
                      "but the counter the save levels) OK\n";
 
         const SaveLoopResult undone = testing::undoSave(saved, stick.pioneerPath(), stick.enginePath());

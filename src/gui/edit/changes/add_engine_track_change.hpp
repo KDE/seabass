@@ -65,6 +65,9 @@ public:
     QStringList targetPaths() const override { return {m_enginePath}; }
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
     ChangeOutcome apply(SaveContext &ctx) override;
+    // The file, once its row is made: the row holds rekordbox's genre, or
+    // none (#368), and the record learns it from the stick after the save.
+    std::vector<std::string> genresWritten() const override;
 
     // After an apply() that succeeded: the new row's id. -1 before, or
     // after one that failed.

@@ -200,6 +200,24 @@ void LibdjinteropEngineCueWriter::writeAnnotation(const std::string &trackSource
     }
 }
 
+void LibdjinteropEngineCueWriter::writeGenre(const std::string &trackSourceId, const std::string &genre)
+{
+    auto track = database().track_by_id(std::stoll(trackSourceId));
+    if (!track) {
+        throw std::runtime_error("no Engine track with id=" + trackSourceId);
+    }
+    track->set_genre(genre.empty() ? std::nullopt : std::optional<std::string>(genre));
+}
+
+std::optional<std::string> LibdjinteropEngineCueWriter::storedGenre(const std::string &trackSourceId)
+{
+    auto track = database().track_by_id(std::stoll(trackSourceId));
+    if (!track) {
+        return std::nullopt;
+    }
+    return track->genre().value_or("");
+}
+
 std::optional<domain::TrackAnnotation> LibdjinteropEngineCueWriter::storedAnnotation(const std::string &trackSourceId)
 {
     auto track = database().track_by_id(std::stoll(trackSourceId));

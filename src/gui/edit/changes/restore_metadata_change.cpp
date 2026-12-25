@@ -226,6 +226,10 @@ struct AnnotationOutcome
     // the track as the save read them.
     std::optional<infrastructure::onelibrary::OneLibraryCueWriter::RatingSinceRead> ratingLeftAlone;
     infrastructure::onelibrary::OneLibraryRatingsAsRead ratingFound;
+    // #368: the genre went into Engine; or Engine's genre was not the one
+    // the page read, and was left as it is.
+    bool genreWritten = false;
+    bool genreLeftAlone = false;
 };
 
 // `ratingAsRead`, when given (#440), is OneLibrary's rating of the track as
@@ -237,7 +241,8 @@ AnnotationOutcome applyAnnotation(SaveContext &ctx, RestoreWriterContext &writer
     const std::optional<int> stars = proposal.ratingOffered ? proposal.rating : std::nullopt;
     const std::optional<std::string> comment =
         proposal.commentOffered ? std::optional<std::string>(proposal.comment) : std::nullopt;
-    if (!stars && !comment) {
+    const bool genre = proposal.genreOffered && format == "engine";
+    if (!stars && !comment && !genre) {
         return {};
     }
 
@@ -247,6 +252,30 @@ AnnotationOutcome applyAnnotation(SaveContext &ctx, RestoreWriterContext &writer
             ctx.log().record(std::string(LogTag) + ": no Engine writer for \"" + proposal.stickTrack.title +
                              "\"; its rating and comment were not written");
             return {};
+        }
+        AnnotationOutcome outcome;
+        if (genre) {
+            // #368: only over the genre the page read, so a genre set on the
+            // player since is never written over. Read and written in this
+            // save's copy of m.db; a throw leaves it unwritten, logged.
+            try {
+                const std::optional<std::string> now = engine->storedGenre(sourceId);
+                if (!now || *now != proposal.stickTrack.genre || proposal.stickTrack.genreUnread) {
+                    outcome.genreLeftAlone = true;
+                    ctx.log().record(std::string(LogTag) + ": left the genre of \"" + proposal.stickTrack.title
+                                     + "\" alone: Engine's is not the one the page read");
+                } else {
+                    engine->writeGenre(sourceId, proposal.genre);
+                    outcome.genreWritten = true;
+                    outcome.wroteToWriteRoot = true;
+                }
+            } catch (const std::exception &e) {
+                ctx.log().record(std::string(LogTag) + ": Engine genre write failed for \""
+                                 + proposal.stickTrack.title + "\": " + e.what());
+            }
+        }
+        if (!stars && !comment) {
+            return outcome;
         }
         // writeAnnotation throws when the track has gone from the
         // database since the scan. The cues for this track are already
@@ -260,12 +289,12 @@ AnnotationOutcome applyAnnotation(SaveContext &ctx, RestoreWriterContext &writer
         // another change wrote to the real m.db.
         try {
             engine->writeAnnotation(sourceId, stars, comment);
-            return {.ok = true, .wroteToWriteRoot = true};
+            outcome.wroteToWriteRoot = true;
         } catch (const std::exception &e) {
             ctx.log().record(std::string(LogTag) + ": Engine annotation write failed for \"" +
                              proposal.stickTrack.title + "\": " + e.what());
         }
-        return {};
+        return outcome;
     }
 
     if (format == "rekordbox") {
@@ -521,6 +550,9 @@ QString RestoreMetadataChange::description() const
         if (m_proposal.commentOffered) {
             fields << QStringLiteral("comment");
         }
+        if (m_proposal.genreOffered && m_format == "engine") {
+            fields << QStringLiteral("genre");
+        }
         return QStringLiteral("Put the stored %1 back on \"%2\"").arg(fields.join(QStringLiteral(" and ")), title);
     }
     if (m_proposal.cuesFillAGap) {
@@ -599,6 +631,14 @@ std::vector<RekordboxWrite> RestoreMetadataChange::rekordboxWrites() const
         return {};
     }
     return {std::move(write)};
+}
+
+std::vector<std::string> RestoreMetadataChange::genresWritten() const
+{
+    if (!m_genreWritten || m_proposal.stickTrack.filePath.empty()) {
+        return {};
+    }
+    return {m_proposal.stickTrack.filePath};
 }
 
 // Every cue writer replaces the track's whole set, and the set this one
@@ -950,6 +990,7 @@ ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
     }
 
     m_ratingLeftAlone = false;
+    m_genreWritten = false;
     const AnnotationOutcome annotation = applyAnnotation(ctx, writer, m_format, m_path, sourceId, m_proposal,
                                                          m_checkOneLibraryRating && !m_proposal.cuesOffered
                                                              ? &m_oneLibraryRatingAsRead
@@ -981,6 +1022,20 @@ ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
     // for rekordbox, and only because ANLZ files are not the session's.
     if (annotation.wroteToWriteRoot) {
         wroteIntoWriteRoot = true;
+    }
+    m_genreWritten = annotation.genreWritten;
+    if (annotation.genreLeftAlone) {
+        const std::string title = track.title.empty() ? track.filename : track.title;
+        ctx.addSummaryNote(QStringLiteral("The genre of \"%1\" was left alone: it changed in Engine DJ after you chose this. "
+                                          "Look at it again on this page and choose anew.")
+                               .arg(QString::fromStdString(title)));
+        // The genre was all it had to write: left alone, offered again.
+        if (!m_proposal.ratingOffered && !m_proposal.commentOffered && !m_proposal.cuesOffered) {
+            if (wroteIntoWriteRoot) {
+                writer.session.noteItemApplied();
+            }
+            return ChangeOutcome::leaveAlone(LeftAloneReason::ChangedSinceStaged);
+        }
     }
 
     // Once per track, not once per write. FormatWriteSession throws a

@@ -161,4 +161,12 @@ ChangeOutcome AddEngineTrackChange::apply(SaveContext &ctx)
     return ChangeOutcome::success();
 }
 
+std::vector<std::string> AddEngineTrackChange::genresWritten() const
+{
+    if (m_createdId < 0 || m_track.filePath.empty()) {
+        return {};
+    }
+    return {m_track.filePath};
+}
+
 }  // namespace seabass::gui

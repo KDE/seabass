@@ -641,6 +641,11 @@ std::int64_t createEngineTrack(const std::string &writeRoot, const NewEngineTrac
         snapshot.file_bytes = source.fileSizeBytes;
     }
     snapshot.relative_path = relativePath;
+    // rekordbox's genre (#368), as it spells it; a row made from a file
+    // takes the file's tag below instead, as it always did.
+    if (!source.genre.empty() && !track.fileTags) {
+        snapshot.genre = source.genre;
+    }
     if (track.fileTags) {
         const domain::TrackTags &tags = *track.fileTags;
         const auto said = [](const std::string &text) {

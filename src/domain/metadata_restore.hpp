@@ -237,6 +237,12 @@ struct MetadataRestoreProposal
     bool commentOffered = false;
     bool commentConflict = false;
 
+    // The genre to write, "" for none (#368). Set only by Sync after
+    // Rekordbox Export so far, and written into Engine alone: a rekordbox
+    // or OneLibrary restore ignores it.
+    std::string genre;
+    bool genreOffered = false;
+
     // Apart from the fields above: filled in, and offered, only once the
     // person chooses beat grids and waveforms.
     RestoreAnalysisOffer analysis;
@@ -257,7 +263,7 @@ struct MetadataRestoreProposal
 
     // Cues, rating or comment: what there is to restore. Whether it can be
     // is metadataGoes().
-    bool offersAnything() const { return cuesOffered || ratingOffered || commentOffered; }
+    bool offersAnything() const { return cuesOffered || ratingOffered || commentOffered || genreOffered; }
     // A rekordbox row's write goes into OneLibrary too, so a OneLibrary row
     // beside one is never written by itself.
     bool writesRow(const CatalogRowRef &row) const;
