@@ -2848,21 +2848,24 @@ int64_t membershipRows(SqlCipherDb &db, int64_t playlistId, const std::vector<in
 }
 
 // sequenceNo 1, 2, 3... in the playlist's current order, as rekordbox
-// leaves a playlist after taking an entry out.
+// leaves a playlist after taking an entry out. A row that has its number
+// already is not written.
 void renumberPlaylistContent(SqlCipherDb &db, int64_t playlistId)
 {
-    std::vector<int64_t> rowids;
+    std::vector<std::pair<int64_t, int64_t>> wrong;  // rowid, its number
     {
-        SqlCipherStatement read(db, "SELECT rowid FROM playlist_content WHERE playlist_id = ? ORDER BY sequenceNo, rowid");
+        SqlCipherStatement read(db, "SELECT rowid, sequenceNo FROM playlist_content WHERE playlist_id = ? ORDER BY sequenceNo, rowid");
         read.bindInt64(1, playlistId);
-        while (read.step()) {
-            rowids.push_back(read.columnInt64(0));
+        for (int64_t number = 1; read.step(); ++number) {
+            if (read.columnIsNull(1) || read.columnInt64(1) != number) {
+                wrong.emplace_back(read.columnInt64(0), number);
+            }
         }
     }
-    for (size_t i = 0; i < rowids.size(); ++i) {
+    for (const auto &[rowid, number] : wrong) {
         SqlCipherStatement update(db, "UPDATE playlist_content SET sequenceNo = ? WHERE rowid = ?");
-        update.bindInt64(1, static_cast<int64_t>(i + 1));
-        update.bindInt64(2, rowids[i]);
+        update.bindInt64(1, number);
+        update.bindInt64(2, rowid);
         update.run();
     }
 }

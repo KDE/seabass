@@ -28,6 +28,8 @@
 #include <vector>
 
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
+#include "infrastructure/onelibrary/onelibrary_key.hpp"
+#include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "scratch_path.hpp"
 
@@ -344,6 +346,64 @@ int main(int argc, char **argv)
         assert((w.playlistContentById(second) == Rows{{id3, 1}, {id1, 2}}));
     }
     std::cout << "step 9 (a deleted track leaves no gap in its playlists) OK\n";
+
+    // 10. Only the entries whose number changes are written: those behind
+    //     the deleted track, and those of a playlist that had a gap and a
+    //     number twice. A playlist without the track keeps what it has.
+    {
+        namespace ol = seabass::infrastructure::onelibrary;
+        const std::string a01 = file("Tone Artist 01", "Tone Album 01", "a01.mp3");
+        const std::string a03 = file("Tone Artist 03", "Tone Album 03", "a03.mp3");
+        const std::string a07 = file("Tone Artist 02", "Tone Album 03", "a07.mp3");
+        const std::string a08 = file("Tone Artist 03", "Tone Album 04", "a08.mp3");
+        const std::int64_t whole = w.createPlaylist("", "Whole", false);
+        const std::int64_t gaps = w.createPlaylist("", "Gaps", false);
+        const std::int64_t without = w.createPlaylist("", "Without", false);
+        for (const auto &f : {a01, a03, a07, a08}) {
+            assert(w.addToPlaylistById(whole, f) && w.addToPlaylistById(gaps, f));
+        }
+        assert(w.addToPlaylistById(without, a01) && w.addToPlaylistById(without, a03));
+        const auto ids = w.playlistContentById(whole);
+        assert(ids.size() == 4);
+        writer.reset();
+        const std::string database = OneLibraryCueWriter::dbPathFor(seabass::pathToUtf8(stick / "PIONEER"));
+        const auto onDatabase = [&](const std::vector<std::string> &statements, const std::string &question = "SELECT 0") {
+            ol::SqlCipherLibrary lib;
+            ol::SqlCipherDb db(lib, database, /*readOnly=*/false);
+            db.exec(ol::oneLibraryKeyPragma(database));
+            for (const std::string &statement : statements) {
+                db.exec(statement);
+            }
+            ol::SqlCipherStatement ask(db, question);
+            const bool answered = ask.step();
+            assert(answered);
+            (void)answered;
+            return ask.columnInt64(0);
+        };
+        const auto number = [](std::int64_t playlist, std::int64_t content, int is) {
+            return "UPDATE playlist_content SET sequenceNo = " + std::to_string(is) + " WHERE playlist_id = " + std::to_string(playlist)
+                + " AND content_id = " + std::to_string(content);
+        };
+        onDatabase({number(gaps, ids[0].first, 2), number(gaps, ids[1].first, 2), number(gaps, ids[2].first, 7),
+                    number(gaps, ids[3].first, 9), number(without, ids[0].first, 4), number(without, ids[1].first, 4),
+                    "CREATE TABLE written (playlist INTEGER)",
+                    "CREATE TRIGGER noteWritten AFTER UPDATE ON playlist_content BEGIN INSERT INTO written VALUES (new.playlist_id); END"});
+        writer = std::make_unique<OneLibraryCueWriter>(seabass::pathToUtf8(stick / "PIONEER"));
+        writer->removeTracksByContentIds({ids[2].first});
+        using Rows = std::vector<std::pair<int64_t, int64_t>>;
+        const Rows numbered{{ids[0].first, 1}, {ids[1].first, 2}, {ids[3].first, 3}};
+        assert(writer->playlistContentById(whole) == numbered);
+        assert(writer->playlistContentById(gaps) == numbered);
+        assert((writer->playlistContentById(without) == Rows{{ids[0].first, 4}, {ids[1].first, 4}}));
+        writer.reset();
+        const auto written = [&](const std::string &where) {
+            return onDatabase({}, "SELECT count(*) FROM written" + where);
+        };
+        assert(written(" WHERE playlist = " + std::to_string(whole)) == 1 && "the one behind the deleted track");
+        assert(written(" WHERE playlist = " + std::to_string(gaps)) == 2 && "the first and the last, not the one at 2");
+        assert(written("") == 3 && "and nothing else");
+    }
+    std::cout << "step 10 (only the numbers that change are written) OK\n";
 
     writer.reset();
     std::error_code ignored;
