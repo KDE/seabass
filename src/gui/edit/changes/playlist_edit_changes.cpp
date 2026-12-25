@@ -1850,6 +1850,59 @@ bool PairedPlaylists::allowsRename(const std::string &from, const std::string &t
     return (nodesAt(engine, to).empty() && nodesAt(rekordbox, to).empty() && nodesAt(oneLibrary, to).empty()) || joins(from, to);
 }
 
+std::map<std::string, QString> tracksChildrenFurtherDown(const PairedPlaylists &stick)
+{
+    // By where the folder and its tracks playlist are: the same in both
+    // Pioneer libraries is said once.
+    struct Down
+    {
+        QStringList libraries;
+        QString name;
+    };
+    std::map<std::pair<std::string, std::string>, Down> found;
+    for (const auto &pair : stick.pairs) {
+        const auto &nodes = pair.format == "onelibrary" ? stick.oneLibrary : stick.rekordbox;
+        const auto byId = [&](std::int64_t id) {
+            return std::find_if(nodes.begin(), nodes.end(), [id](const auto &node) { return node.id == id; });
+        };
+        const auto folder = byId(pair.folderId);
+        const auto child = byId(pair.childId);
+        if (folder == nodes.end() || child == nodes.end() || !folder->folder || child->folder || folder->path != pair.enginePath
+            || child->titles.size() < folder->titles.size() + 2
+            || !std::equal(folder->titles.begin(), folder->titles.end(), child->titles.begin())
+            || child->titles.back() != domain::playlistTracksChildName(folder->titles.back())) {
+            continue;
+        }
+        // Another one in its old place: following Engine is refused there.
+        auto place = folder->titles;
+        place.push_back(child->titles.back());
+        const bool replaced = std::any_of(nodes.begin(), nodes.end(), [&](const auto &node) { return node.titles == place; });
+        if (replaced || nodesAt(stick.engine, folder->path).empty() || !nodesAt(stick.engine, child->path).empty()) {
+            continue;
+        }
+        Down &down = found[{folder->path, child->path}];
+        down.name = QString::fromStdString(child->titles.back());
+        const QString library = pair.format == "onelibrary" ? QStringLiteral("OneLibrary")
+                                                            : productName(domain::product_names::kRekordbox);
+        if (!down.libraries.contains(library)) {
+            down.libraries << library;
+        }
+    }
+    std::map<std::string, QString> held;
+    for (const auto &[places, down] : found) {
+        const QString folder = QString::fromStdString(places.first);
+        const QString text =
+            QStringLiteral("In %1 the playlist Seabass made for the tracks of \"%2\" is further down now: \"%3\". Made to "
+                           "match, the libraries would have those tracks in two playlists. If it is still that playlist, move it "
+                           "back into \"%2\" in Browse. If it is one of your own now, give it another name than \"%4\" in "
+                           "Browse. Then check the library again.")
+                .arg(down.libraries.join(QStringLiteral(" and ")), folder, QString::fromStdString(places.second), down.name);
+        held.emplace(places.first, text);
+        held.emplace(places.second, text);
+    }
+    return held;
+}
+
 std::string typedPlaylistName(const std::vector<std::string> &titles, const std::string &name)
 {
     const std::string composed = application::composedPathSpelling(name);

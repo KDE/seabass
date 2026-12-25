@@ -863,8 +863,16 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                 // What the conflicts say to do, and what waits for them, goes
                 // by what every library has.
                 const bool accents = std::any_of(differences.begin(), differences.end(), [](const auto &d) { return holdsAccents(d.name); });
-                const PairedPlaylists stick =
-                    unsure.empty() && !accents ? PairedPlaylists{} : PairedPlaylists::read(rekordboxPath, enginePath);
+                std::error_code pairsUnknown;
+                const bool pairs = !differences.empty() && !rekordboxPath.isEmpty()
+                    && std::filesystem::exists(
+                        infrastructure::paths::stickPlaylistTracksChildren(pathFromUtf8(
+                            infrastructure::paths::normalStickRootForCatalogPath(rekordboxPath.toStdString()))),
+                        pairsUnknown);
+                const PairedPlaylists stick = unsure.empty() && !accents && !pairs
+                                                  ? PairedPlaylists{}
+                                                  : PairedPlaylists::read(rekordboxPath, enginePath);
+                heldBy = tracksChildrenFurtherDown(stick);
                 for (const TracksChildConflict &conflict : tracksChildConflicts(unsure, stick)) {
                     for (const auto &path : conflict.holds) {
                         heldBy[path] = QStringLiteral("Seabass cannot make the libraries match here yet: the conflict for "

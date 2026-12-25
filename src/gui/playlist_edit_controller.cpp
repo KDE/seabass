@@ -19,6 +19,7 @@
 #include "application/ports/cancellation_token.hpp"
 #include "application/use_cases/tracks_to_delete.hpp"
 #include "domain/playlist_choice.hpp"
+#include "domain/playlist_tracks_child.hpp"
 #include "gui/edit/changes/delete_tracks_change.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
 #include "gui/unsupported_schema.hpp"
@@ -787,7 +788,16 @@ bool PlaylistEditController::movePlaylistWithRefusal(const QString &rekordboxPat
                    refuse(refusal);
                    return;
                }
-               if (const QString refusal = moveTargetRefusal(target, into); !refusal.isEmpty()) {
+               // Where Engine has the target as a playlist with tracks and
+               // does not have this one, "<folder> tracks" goes back to where
+               // Seabass had made it for those (#361, #443). Engine is not
+               // written then.
+               PlaylistWhereabouts accepting = into;
+               if (!parent.empty() && playlist.back() == domain::playlistTracksChildName(parent.back())
+                   && !into.folders.isEmpty() && !where.having.contains(QLatin1String("engine"))) {
+                   accepting.holdingTracks.removeAll(QStringLiteral("engine"));
+               }
+               if (const QString refusal = moveTargetRefusal(target, accepting); !refusal.isEmpty()) {
                    refuse(refusal);
                    return;
                }

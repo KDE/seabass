@@ -271,6 +271,13 @@ struct PairedPlaylists
     // joins two.
     bool allowsRename(const std::string &from, const std::string &to) const;
 };
+// #443. The playlists that wait because the tracks playlist Seabass made
+// (#361) was moved from its folder into one inside that, its name kept: the
+// folder's, which would get a second one, and the moved one, which Engine
+// would get beside its own. By path, with why and what to do. Not where it
+// left the folder altogether: that says it is the person's own.
+std::map<std::string, QString> tracksChildrenFurtherDown(const PairedPlaylists &stick);
+
 // #443. A new name as Browse takes it for the playlist or folder these
 // titles name: its accents composed, as typing gives them, so that a name
 // confirmed as it is ends stored that way. In a folder whose own name is
