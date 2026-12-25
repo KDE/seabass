@@ -503,12 +503,7 @@ Offer AnalysisRestorePlanner::offerFor(const domain::Track &track, std::int64_t 
     using OverCues = domain::RestoreAnalysisOffer::OverCues;
     application::RestoredGridFinding today;
     application::RestoredGridFinding withCues;
-    const auto add = [](application::RestoredGridFinding &worst, const application::RestoredGridFinding &one) {
-        if (one.over == GridOverCues::CannotTell || (one.over == GridOverCues::OffTheBeat && worst.over == GridOverCues::GoesIn)) {
-            worst.over = one.over;
-        }
-        worst.cuesOffBeat = std::max(worst.cuesOffBeat, one.cuesOffBeat);
-    };
+    const auto add = &application::addFinding;
     std::set<std::string> setsAsked;
     for (const Found &one : found) {
         if (one.standing.kind != Kind::Replaces) {

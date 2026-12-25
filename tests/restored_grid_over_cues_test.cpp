@@ -23,9 +23,11 @@
 // 7. No grid on the row: GoesIn. Only the untouched main cue: GoesIn.
 // 8. The count of cue points off the beat (cuesOffBeat(), shared with
 //    #454), and the reason a row and a log give.
+// 9. anywayCovers() and addFinding(), the worst of several.
 
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -212,6 +214,36 @@ int main()
         const auto after = application::restoredGridFinding(row, "1", {}, asBeats(later),
                                                             std::vector<domain::CuePoint>{hotAt(beat + 40.0)});
         check(after.over == GridOverCues::GoesIn, "8: measured where the cue points will be, not where they are");
+    }
+
+    // 9. "Restore the grid anyway" covers what it was said for, and the
+    // worst of several findings keeps "no grid" only where every one off
+    // the beat has none (round 3 of #453).
+    {
+        constexpr int Any = std::numeric_limits<int>::max();
+        check(application::anywayCovers({GridOverCues::OffTheBeat, 2}, 2), "9: as many as told of");
+        check(!application::anywayCovers({GridOverCues::OffTheBeat, 3}, 2), "9: more than told of");
+        check(application::anywayCovers({GridOverCues::CannotTell, 0}, Any), "9: cannot be told, as told");
+        check(!application::anywayCovers({GridOverCues::CannotTell, 0}, 2),
+              "9: cannot be told after a count is another question");
+        check(application::gridOverCuesReason({GridOverCues::CannotTell, 0}, "x", 2) == std::string("it ") + NotCompared,
+              "9: and says so without a count");
+        application::RestoredGridFinding worst;
+        application::RestoredGridFinding noGrid{GridOverCues::OffTheBeat, 2, true};
+        application::addFinding(worst, noGrid);
+        check(worst.over == GridOverCues::OffTheBeat && worst.cuesOffBeat == 2 && worst.restoredHasNoGrid,
+              "9: one set without a grid: said so");
+        application::RestoredGridFinding withGrid{GridOverCues::OffTheBeat, 1, false};
+        application::addFinding(worst, withGrid);
+        check(worst.cuesOffBeat == 2 && !worst.restoredHasNoGrid, "9: one with a grid beside it: not said");
+        application::RestoredGridFinding both;
+        application::addFinding(both, {GridOverCues::GoesIn, 0, false});
+        application::addFinding(both, noGrid);
+        application::addFinding(both, {GridOverCues::OffTheBeat, 1, true});
+        check(both.restoredHasNoGrid && both.cuesOffBeat == 2, "9: every one off the beat without a grid: said");
+        application::addFinding(both, {GridOverCues::CannotTell, 0});
+        check(both.over == GridOverCues::CannotTell && both.cuesOffBeat == 0 && !both.restoredHasNoGrid,
+              "9: cannot be told above all");
     }
 
     if (failures) {

@@ -1208,15 +1208,7 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
                     finding = infrastructure::local::anlzSetGridOverCues(pathFromUtf8(pioneer), set.datPath,
                                                                         dat->current->toBytes(), *set.dat, after, {});
                 }
-                if (finding.over == application::GridOverCues::CannotTell
-                    || (finding.over == application::GridOverCues::OffTheBeat
-                        && worst.over == application::GridOverCues::GoesIn)) {
-                    worst.over = finding.over;
-                }
-                worst.cuesOffBeat = std::max(worst.cuesOffBeat, finding.cuesOffBeat);
-            }
-            if (worst.over != application::GridOverCues::OffTheBeat) {
-                worst.cuesOffBeat = 0;
+                application::addFinding(worst, finding);
             }
             if (worst.over != application::GridOverCues::GoesIn
                 && !(anyway && application::anywayCovers(worst, anywayUpTo))) {

@@ -289,17 +289,6 @@ std::string otherAnalysisFileOf(const PlaylistFile &file, const infrastructure::
     return {};
 }
 
-// The worse of two findings (#453): CannotTell over OffTheBeat over
-// GoesIn, the larger count.
-void addFinding(application::RestoredGridFinding &worst, const application::RestoredGridFinding &one)
-{
-    using application::GridOverCues;
-    if (one.over == GridOverCues::CannotTell || (one.over == GridOverCues::OffTheBeat && worst.over == GridOverCues::GoesIn)) {
-        worst.over = one.over;
-    }
-    worst.cuesOffBeat = worst.over == GridOverCues::OffTheBeat ? std::max(worst.cuesOffBeat, one.cuesOffBeat) : 0;
-}
-
 // The original grids going back under the cue points as the stick has them
 // (#453), as RestoreAnalysisChange measures them at the save for a track
 // whose cue switch the dialog does not show: rekordbox's sets from their
@@ -332,7 +321,7 @@ public:
             } catch (const std::exception &) {
                 // A path that names no .DAT: cannot be told.
             }
-            addFinding(worst, finding);
+            application::addFinding(worst, finding);
         }
         if (engineKept && !file.engineIds.empty()) {
             try {
@@ -344,15 +333,15 @@ public:
                     const auto result =
                         writer.restoreEngineAnalysis(id, key, preview, application::CuesToMeasure::rowsNow());
                     if (result.outcome == Outcome::CuesOffBeat) {
-                        addFinding(worst, {application::GridOverCues::OffTheBeat, std::max(result.cuesOffBeat, 1)});
+                        application::addFinding(worst, {application::GridOverCues::OffTheBeat, std::max(result.cuesOffBeat, 1)});
                     } else if (result.outcome == Outcome::CuesNotCompared) {
-                        addFinding(worst, {application::GridOverCues::CannotTell, 0});
+                        application::addFinding(worst, {application::GridOverCues::CannotTell, 0});
                     }
                 }
             } catch (const application::OperationCancelled &) {
                 throw;
             } catch (const std::exception &) {
-                addFinding(worst, {application::GridOverCues::CannotTell, 0});
+                application::addFinding(worst, {application::GridOverCues::CannotTell, 0});
             }
         }
         return worst;

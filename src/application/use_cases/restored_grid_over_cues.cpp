@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <exception>
+#include <limits>
 #include <utility>
 
 #include "domain/cue_tolerance.hpp"
@@ -160,13 +161,38 @@ std::string gridOverCuesReason(const RestoredGridFinding &finding, const std::st
 
 bool anywayCovers(const RestoredGridFinding &finding, int upTo)
 {
-    return finding.over != GridOverCues::OffTheBeat || finding.cuesOffBeat <= upTo;
+    switch (finding.over) {
+    case GridOverCues::GoesIn:
+        return true;
+    case GridOverCues::OffTheBeat:
+        return finding.cuesOffBeat <= upTo;
+    case GridOverCues::CannotTell:
+        return upTo == std::numeric_limits<int>::max();
+    }
+    return false;
+}
+
+void addFinding(RestoredGridFinding &worst, const RestoredGridFinding &one)
+{
+    if (one.over == GridOverCues::OffTheBeat) {
+        worst.restoredHasNoGrid =
+            (worst.over == GridOverCues::OffTheBeat ? worst.restoredHasNoGrid : true) && one.restoredHasNoGrid;
+    }
+    if (one.over == GridOverCues::CannotTell || (one.over == GridOverCues::OffTheBeat && worst.over == GridOverCues::GoesIn)) {
+        worst.over = one.over;
+    }
+    if (worst.over == GridOverCues::OffTheBeat) {
+        worst.cuesOffBeat = std::max(worst.cuesOffBeat, one.over == GridOverCues::OffTheBeat ? one.cuesOffBeat : 0);
+    } else {
+        worst.cuesOffBeat = 0;
+        worst.restoredHasNoGrid = false;
+    }
 }
 
 std::string gridOverCuesReason(const RestoredGridFinding &finding, const std::string &whose, int upTo)
 {
     std::string reason = gridOverCuesReason(finding, whose);
-    if (!anywayCovers(finding, upTo)) {
+    if (finding.over == GridOverCues::OffTheBeat && !anywayCovers(finding, upTo)) {
         reason += ", more than the " + std::to_string(upTo) + " it was to be restored anyway for";
     }
     return reason;
