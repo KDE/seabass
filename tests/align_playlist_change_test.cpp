@@ -2400,11 +2400,13 @@ std::vector<AdvisedAct> actsNamedIn(const CrateStick &stick, const QString &text
     const auto whereIs = [](const CrateStick &s, const std::string &path) {
         return playlistWhereabouts(pathToQString(s.pioneer), pathToQString(s.engine), path);
     };
-    // A rename in Browse, as PlaylistEditController decides it.
-    const auto inBrowse = [&](const std::string &from, const std::string &to, bool folder) {
+    // A rename in Browse, as PlaylistEditController decides it. What is
+    // typed has its accents composed (#443), and the name it has is none.
+    const auto inBrowse = [&](const std::string &from, const std::string &typed, bool folder) {
+        const std::string to = parentOf(typed) + application::composedPathSpelling(leafOf(typed));
         const auto reach = renameReach(pathToQString(stick.pioneer), pathToQString(stick.engine), from, to, titlesOf(from), folder);
         const auto here = whereIs(stick, from);
-        const bool accepted = parentOf(from) == parentOf(to) && !here.having.isEmpty() && here.several.isEmpty()
+        const bool accepted = from != to && parentOf(from) == parentOf(to) && !here.having.isEmpty() && here.several.isEmpty()
                               && reach.unreadable.isEmpty() && reach.taken.isEmpty()
                               && (whereIs(stick, to).having.isEmpty() || reach.joinsPaired);
         acts.push_back({"Browse: " + from + " to " + to, accepted, [=](const CrateStick &s) {
@@ -2444,6 +2446,11 @@ std::vector<AdvisedAct> actsNamedIn(const CrateStick &stick, const QString &text
         each(one, R"x(give the folder "([^"]+)" and "([^"]+)" in Engine DJ the same name in Browse)x", [&](const auto &f, const auto &e) {
             inBrowse(f, e, true);
             inBrowse(e, f, whereIs(stick, e).holdingOthers.contains(QStringLiteral("engine")));
+        });
+        each(one, R"x(open Rename for the folder "([^"]+)" in Browse and confirm the name as it is)x",
+             [&](const auto &f, const auto &) { inBrowse(f, f, true); });
+        each(one, R"x(open Rename for "([^"]+)" of Engine DJ in Browse and confirm the name as it is)x", [&](const auto &e, const auto &) {
+            inBrowse(e, e, whereIs(stick, e).holdingOthers.contains(QStringLiteral("engine")));
         });
         each(one, R"x(give "([^"]+)" the name and place of the folder "([^"]+)" in Engine DJ)x",
              [&](const auto &e, const auto &f) { inEngineDj(e, true, f); });
@@ -2545,6 +2552,20 @@ int adviceIsAccepted(const fs::path &pdbFixtures, const fs::path &olFixture, std
                    [](CrateStick &s) { s.makeTwinInCrate("Mine"); }, {}});
     all.push_back({"two playlists Crate/Crate tracks", {"same", "renamed", "one more", "same", "", ""},
                    [](CrateStick &s) { s.makeBoth("Crate", "Crate tracks", false); s.makeTwinInCrate("Crate tracks"); }, {}});
+    // #443: one name with its accent stored in two ways, "e" with a mark
+    // after it and the one letter that typing gives.
+    const std::string inTwo = "Cafe\xCC\x81";
+    const std::string inOne = "Caf\xC3\xA9";
+    for (const bool folderInTwo : {true, false}) {
+        all.push_back({std::string("the accent of ") + (folderInTwo ? "the folder" : "Engine's") + " stored in two",
+                       {"same", "renamed", "one more", "same", "", ""},
+                       [=](CrateStick &s) {
+                           s.renameFolder(folderInTwo ? inTwo : inOne);
+                           auto db = djinterop::engine::load_database(pathToUtf8(s.engine));
+                           db.root_playlist_by_name("Crate")->set_name(folderInTwo ? inOne : inTwo);
+                       },
+                       {}});
+    }
     CrateStick base(pdbFixtures, olFixture, "advice_base", CrateStick::Pioneer::Folder);
     base.makeBoth("Crate", "Inner", false);
     base.makeBoth("", "A", true);

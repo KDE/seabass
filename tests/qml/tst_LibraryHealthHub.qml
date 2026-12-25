@@ -1398,6 +1398,149 @@ TestCase {
         }
     }
 
+    // #443: "é" as one letter and as "e" with a mark after it look the same,
+    // and are two names. One conflict in place of the two rows that would
+    // each call the other's missing, and what it says to do ends it.
+    function test_anAccentStoredInTwoWaysIsAConflict_data() {
+        return [
+            {tag: "Engine's in two", engineInTwo: true, folder: false, where: "Engine DJ"},
+            {tag: "rekordbox's in two", engineInTwo: false, folder: false, where: "rekordbox and OneLibrary"},
+            {tag: "a folder's", engineInTwo: false, folder: true, where: "rekordbox and OneLibrary"},
+        ];
+    }
+    function test_anAccentStoredInTwoWaysIsAConflict(data) {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture must copy");
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const both = ["rekordbox", "onelibrary"];
+        const inOne = "Caf\u00e9";
+        const inTwo = "Cafe\u0301";
+        const pioneerName = data.engineInTwo ? inOne : inTwo;
+        const engineName = data.engineInTwo ? inTwo : inOne;
+        const titlesOf = (name) => data.folder ? [name, "Sets"] : [name];
+        const files = stickFixture.plantPlaylist(stick, titlesOf(pioneerName).join("/"), both, 2, titlesOf(pioneerName));
+        compare(files.length, 2);
+        verify(stickFixture.plantEnginePlaylistOf(stick, titlesOf(engineName), files, []), "Engine's");
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer), "TESTSTICK");
+        session.discard();
+        const check = () => {
+            const page = createTemporaryObject(stickPageComponent, testCase, {rekordboxPath: pioneer, enginePath: engine});
+            const controller = page.consistencyController;
+            tryVerify(() => !controller.busy, 300000, "the check finishes");
+            compare(controller.playlistsError, "");
+            return controller;
+        };
+        const rowsIn = (controller) => controller.playlistDifferences.filter((d) => d.name.normalize("NFC").indexOf(inOne) === 0);
+        const controller = check();
+        const rows = rowsIn(controller);
+        compare(rows.length, 1, JSON.stringify(rows.map((d) => d.name)));
+        compare(rows[0].name, inOne);
+        compare(rows[0].references.length, 0, "nothing to follow");
+        compare(rows[0].staged, "", "nothing chosen");
+        verify(rows[0].conflict.indexOf("open Rename for the one in " + data.where + " in Browse and confirm the name as it is") > 0,
+               rows[0].conflict);
+        controller.alignPlaylist(inOne, "engine");
+        compare(controller.errorMessage, rows[0].conflict, "it says why");
+        compare(session.pendingCount, 0, "nothing staged");
+
+        const browse = createTemporaryObject(browseEditComponent, testCase);
+        verify(data.folder ? browse.renameFolder(pioneer, engine, [inTwo], inTwo)
+                           : browse.renamePlaylist(pioneer, engine, inTwo, inTwo, [inTwo]), browse.errorMessage);
+        tryCompare(browse, "busy", false, 60000);
+        compare(browse.errorMessage, "");
+        compare(session.pendingCount, 1, "staged");
+        let summary = null;
+        const done = (result) => { summary = result; };
+        session.saveFinished.connect(done);
+        session.save();
+        tryVerify(() => summary !== null, 120000, "the save finishes");
+        session.saveFinished.disconnect(done);
+        compare(session.pendingCount, 0, JSON.stringify(summary));
+        compare(rowsIn(check()).length, 0, "the same in every library");
+        for (const library of ["rekordbox", "onelibrary", "engine"]) {
+            const there = stickFixture.playlistsIn(stick, library);
+            verify(there.indexOf(titlesOf(inOne).join("/")) >= 0, library);
+            verify(!there.some((p) => p.indexOf(inTwo) === 0), library + " has the other no more");
+        }
+    }
+
+    // #443: both of them in rekordbox: which one another library's is, only
+    // the person knows. Another name for one of them ends it.
+    function test_bothWaysToStoreAnAccentInOneLibrary() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture must copy");
+        const inOne = "Caf\u00e9";
+        const inTwo = "Cafe\u0301";
+        const files = stickFixture.plantPlaylist(stick, inOne, ["rekordbox", "onelibrary"], 2);
+        compare(files.length, 2);
+        compare(stickFixture.plantPlaylist(stick, inTwo, ["rekordbox"], 1).length, 1);
+        verify(stickFixture.plantEnginePlaylistOf(stick, [inOne], files, []), "Engine's");
+        const rows = () => {
+            const page = createTemporaryObject(stickPageComponent, testCase,
+                                               {rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
+            const controller = page.consistencyController;
+            tryVerify(() => !controller.busy, 300000, "the check finishes");
+            return controller.playlistDifferences;
+        };
+        const conflicts = rows().filter((d) => d.name.normalize("NFC") === inOne);
+        compare(conflicts.length, 1, JSON.stringify(conflicts.map((d) => d.name)));
+        verify(conflicts[0].conflict.indexOf("give one of them another name in Browse") > 0, conflicts[0].conflict);
+        verify(conflicts[0].conflict.indexOf("rekordbox has it twice") > 0, conflicts[0].conflict);
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(stick + "/PIONEER"), "TESTSTICK");
+        session.discard();
+        const browse = createTemporaryObject(browseEditComponent, testCase);
+        verify(browse.renamePlaylist(stick + "/PIONEER", stick + "/Engine Library", inTwo, "Cellar", [inTwo]), browse.errorMessage);
+        tryCompare(browse, "busy", false, 60000);
+        compare(browse.errorMessage, "", "Browse can tell them apart");
+        compare(session.pendingCount, 1);
+        session.discard();
+    }
+
+    // #443: the folder's name has its accent in two everywhere, so typing
+    // never gave the tracks playlist the very name Seabass had given it, and
+    // the conflict about it never ended.
+    function test_theTracksPlaylistGetsItsNameBackWithTheFoldersAccent() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture must copy");
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const both = ["rekordbox", "onelibrary"];
+        const inTwo = "Cafe\u0301";
+        for (const library of both) {
+            verify(stickFixture.plantFolder(stick, inTwo, library), library);
+        }
+        const files = stickFixture.plantPlaylist(stick, inTwo + "/" + inTwo + " tracks", both, 3, [inTwo, inTwo + " tracks"]);
+        compare(files.length, 3);
+        verify(stickFixture.plantEnginePlaylistOf(stick, [inTwo], [files[0]], []), "Engine's");
+        verify(stickFixture.pairTracksChild(stick, inTwo, inTwo, inTwo), "paired");
+        verify(stickFixture.renamePlaylistIn(stick, both, [inTwo, inTwo + " tracks"], "Mine"));
+        const conflicts = () => {
+            const page = createTemporaryObject(stickPageComponent, testCase, {rekordboxPath: pioneer, enginePath: engine});
+            const controller = page.consistencyController;
+            tryVerify(() => !controller.busy, 300000, "the check finishes");
+            compare(controller.playlistsError, "");
+            return controller.playlistDifferences.filter((d) => d.conflict !== "").map((d) => d.conflict);
+        };
+        const before = conflicts();
+        compare(before.length, 1, JSON.stringify(before));
+        verify(before[0].indexOf("rename \"Mine\" to \"" + inTwo + " tracks\" in Browse") > 0, before[0]);
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer), "TESTSTICK");
+        session.discard();
+        const browse = createTemporaryObject(browseEditComponent, testCase);
+        verify(browse.renamePlaylist(pioneer, engine, inTwo + "/Mine", "Caf\u00e9 tracks", [inTwo, "Mine"]), browse.errorMessage);
+        tryCompare(browse, "busy", false, 60000);
+        compare(browse.errorMessage, "");
+        let summary = null;
+        const done = (result) => { summary = result; };
+        session.saveFinished.connect(done);
+        session.save();
+        tryVerify(() => summary !== null, 120000, "the save finishes");
+        session.saveFinished.disconnect(done);
+        compare(session.pendingCount, 0, JSON.stringify(summary));
+        compare(conflicts().length, 0, "told by its name again");
+    }
+
     // #443: Save would refuse these, and with them everything that waits, so
     // Browse says it at once. An order within the folder writes no path.
     function test_aPlaylistWithASmartPlaylistUnderItIsNotStaged() {
