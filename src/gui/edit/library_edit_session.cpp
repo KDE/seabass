@@ -2360,6 +2360,8 @@ void LibraryEditSession::onSaveFinished()
     }
     if (m_carryOn == CarryOn::Saving) {
         m_carryOn = CarryOn::None;
+        // More changed on the stick than this save's own edits.
+        summary[QStringLiteral("putBackFirst")] = true;
         const QString notes = summary.value(QStringLiteral("notes")).toString();
         summary[QStringLiteral("notes")] =
             std::exchange(m_carryOnNote, {}) + (notes.isEmpty() ? QString() : QLatin1Char('\n') + notes);

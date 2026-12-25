@@ -166,8 +166,10 @@ signals:
     void padsChanged();
     void messageChanged();
     // A save or Undo Last Save ended that may have changed the cues of a
-    // track: a list of the stick's tracks is out of date.
-    void padsSaved();
+    // track: a list of the stick's tracks is out of date. `files` are those
+    // whose pads it wrote or left alone; none when others can have changed
+    // too, and the list is to be read whole.
+    void padsSaved(const QStringList &files);
 
 private:
     using Change = std::shared_ptr<const CuePadChange>;
@@ -254,8 +256,8 @@ private:
     std::map<QString, Change> m_saved;
     std::map<QString, QString> m_leftAlone;
     int m_pendingRevision = 0;
-    // The save under way took edits, or left some alone.
-    bool m_saveTookPads = false;
+    // The files whose edits the save under way took, or left alone.
+    QStringList m_savedFiles;
     // A save took edits of the loaded track: they stay over the player's cues
     // until it has read them itself (PlaybackController::rowReadAgain()).
     bool m_playerReads = false;

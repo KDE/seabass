@@ -1124,6 +1124,7 @@ int main(int argc, char **argv)
         LibraryEditSession::setFollowUpHookForTesting({});
         check(summary.value("error").toString().isEmpty(),
               c9 + ": the save ends well: " + summary.value("error").toString().toStdString());
+        check(summary.value("putBackFirst").toBool(), c9 + ": and says that it put something back first");
         // The cut-off half's record is the newest automatic one as the
         // put-back ends, which the tidy-up keeps there in any case; it may
         // go once Carry On's own save has made its record, the first

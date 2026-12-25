@@ -249,6 +249,7 @@ void CuePadController::attachSession()
             disconnect(m_session, nullptr, this, nullptr);
         }
         m_session = session;
+        m_savedFiles.clear();
         m_playerReads = false;
         if (m_session) {
             connect(m_session, &LibraryEditSession::pendingChanged, this, &CuePadController::takeStaged);
@@ -261,7 +262,9 @@ void CuePadController::attachSession()
                 const Change change = at->second;
                 m_staged.erase(at);
                 ++m_pendingRevision;
-                m_saveTookPads = true;
+                if (const QString file = QString::fromStdString(change->filePath()); !m_savedFiles.contains(file)) {
+                    m_savedFiles << file;
+                }
                 if (m_session->lastSkippedIds().contains(id)) {
                     const QString why = change->whyLeftAlone();
                     m_leftAlone[id] = QStringLiteral("Hot cue %1 was left alone: ").arg(change->staged().edit.pad)
@@ -279,8 +282,12 @@ void CuePadController::attachSession()
                 // Saved or put back or undone: the catalogs may be others now.
                 m_index = {};
                 read();
-                if (std::exchange(m_saveTookPads, false) || summary.value(QStringLiteral("undo")).toBool()) {
-                    emit padsSaved();
+                const QStringList files = std::exchange(m_savedFiles, {});
+                const bool undone = summary.value(QStringLiteral("undo")).toBool();
+                if (undone || !files.isEmpty()) {
+                    // Both put other tracks back too, as they were before.
+                    const bool more = undone || summary.value(QStringLiteral("putBackFirst")).toBool();
+                    emit padsSaved(more ? QStringList() : files);
                 }
             });
             connect(m_session, &LibraryEditSession::stateChanged, this, [this]() {
