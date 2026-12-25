@@ -989,6 +989,8 @@ bool PlaybackController::switchSide(const QString &format, const QString &librar
         m_durationSerial = m_trackSerial;
     }
     clearLoadedAnalysis();
+    // The row being read after a write is the last side's: that read ends here.
+    const bool readingRow = m_rowRequest.busy();
     dropDetailWaveform();
     m_analysisPending = false;
     if (loadedIdIn(format, libraryPath).isEmpty()) {
@@ -1003,6 +1005,10 @@ bool PlaybackController::switchSide(const QString &format, const QString &librar
     m_switchingSide = false;
     if (lengthKnown) {
         emit durationSerialChanged();
+    }
+    if (readingRow) {
+        // Nobody else would say so, and no other answer comes.
+        emit rowReadAgain(false);
     }
     tellOfCues();
     emit queueChanged();
@@ -1917,13 +1923,8 @@ bool PlaybackController::readLoadedRowAgain()
         return false;
     }
     const int serial = m_trackSerial;
-    const auto taken = [this, serial, file = m_currentFilePath](std::optional<LoadedRow> &&row) {
+    const auto taken = [this, serial](std::optional<LoadedRow> &&row) {
         if (serial != m_trackSerial) {
-            // Another side of the track since then: this answer is the last
-            // side's, and no other comes.
-            if (m_hasTrack && application::samePath(file.toStdString(), m_currentFilePath.toStdString())) {
-                emit rowReadAgain(false);
-            }
             return;
         }
         const bool read = row.has_value();
