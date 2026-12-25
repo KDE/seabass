@@ -18,7 +18,8 @@
 // how a real file system fails SQLite's own writes and the backup archive's,
 // which land here whatever they take. full_stick_save_docker.sh runs the same
 // cases on a small file system of their own, FULL_STICK_ROOT, with nothing
-// made up. Clusters of FAT and exFAT are in the made-up one alone (manyFiles()).
+// made up. Large clusters are made up in manyFiles(), and real where
+// FULL_STICK_ROOT is an exFAT or FAT file system that has them.
 
 #include <QCoreApplication>
 #include <QSignalSpy>
@@ -42,6 +43,10 @@
 #include <system_error>
 #include <utility>
 #include <vector>
+
+#if defined(__unix__) || defined(__APPLE__)
+#include <sys/statvfs.h>
+#endif
 
 #include "application/path_key.hpp"
 #include "application/use_cases/scan_library.hpp"
@@ -106,7 +111,8 @@ fs::path sticks;
 bool realFileSystem = false;
 
 constexpr std::uint64_t Block = 4096;
-// What a file of the made-up stick takes is a multiple of this.
+// What a file of the stick takes is a multiple of this. That of the file
+// system where it is a real one.
 std::uint64_t cluster = Block;
 constexpr std::uint64_t Kib = 1024;
 constexpr std::uint64_t Mib = 1024 * Kib;
@@ -120,6 +126,11 @@ bool isUnder(const fs::path &path, const fs::path &folder)
     return application::pathIsAtOrUnder(pathToUtf8(path), pathToUtf8(folder));
 }
 
+std::uint64_t wholeClusters(std::uint64_t bytes)
+{
+    return (bytes + cluster - 1) / cluster * cluster;
+}
+
 // What the made-up stick takes, in whole clusters.
 std::uint64_t usedBytes(const fs::path &root)
 {
@@ -128,7 +139,7 @@ std::uint64_t usedBytes(const fs::path &root)
     for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
         std::error_code entryEc;
         const std::uintmax_t size = it->is_regular_file(entryEc) ? it->file_size(entryEc) : 0;
-        used += entryEc ? 0 : (static_cast<std::uint64_t>(size) + cluster - 1) / cluster * cluster;
+        used += entryEc ? 0 : wholeClusters(static_cast<std::uint64_t>(size));
     }
     return used;
 }
@@ -198,22 +209,26 @@ struct Stick
         const std::uint64_t used = usedBytes(root);
         return used >= capacity ? 0 : capacity - used;
     }
+    // In whole clusters, which is all a stick has: the fewest that hold it.
     void leave(std::uint64_t bytes)
     {
+        const std::uint64_t wanted = wholeClusters(bytes);
         if (!realFileSystem) {
-            capacity = usedBytes(root) + bytes;
+            capacity = usedBytes(root) + wanted;
             backup::FilesystemBackupStore::setRoomForTesting(freeBytes());
             return;
         }
         std::error_code ec;
         fs::remove(root / Ballast, ec);
-        const std::string block(Block, 'b');
+        const std::string block(cluster, 'b');
         std::ofstream out(root / Ballast, std::ios::binary);
-        for (std::uint64_t left = freeBytes(); left >= bytes + Block; left -= Block) {
+        for (std::uint64_t left = freeBytes(); left >= wanted + cluster; left -= cluster) {
             out.write(block.data(), static_cast<std::streamsize>(block.size()));
         }
         out.close();
-        check(freeBytes() <= bytes + 4 * Block, "the stick is as full as the case wants it");
+        const std::uint64_t left = freeBytes();
+        check(left < wanted + cluster, "the stick is as full as the case wants it: " + std::to_string(left) + " and not "
+                  + std::to_string(wanted) + " bytes free");
     }
     void makeRoom()
     {
@@ -221,8 +236,8 @@ struct Stick
         fs::remove(root / Ballast, ec);
         if (!realFileSystem) {
             capacity = std::uint64_t{1} << 40;
-            backup::FilesystemBackupStore::setRoomForTesting({});
         }
+        backup::FilesystemBackupStore::setRoomForTesting({});
         check(freeBytes() > 8 * Mib, "there is room again");
     }
 
@@ -1035,12 +1050,13 @@ void lateFile()
 }
 
 // Writes many analysis files and one database, each as much larger as the look
-// at the room counts on, and then fails when told to.
+// at the room counts on, with `leaves` free before the first of them, and then
+// fails when told to.
 class GrowMany : public PendingChange
 {
 public:
-    GrowMany(std::vector<std::string> files, std::string database, bool fails)
-        : m_files(std::move(files)), m_database(std::move(database)), m_fails(fails)
+    GrowMany(Stick &stick, std::vector<std::string> files, std::string database, std::uint64_t leaves, bool fails)
+        : m_stick(stick), m_files(std::move(files)), m_database(std::move(database)), m_leaves(leaves), m_fails(fails)
     {
     }
     QString id() const override { return QStringLiteral("test:many"); }
@@ -1057,6 +1073,8 @@ public:
     }
     ChangeOutcome apply(SaveContext &ctx) override
     {
+        // The backup is made: what is free now is all there is for the rest.
+        m_stick.leave(m_leaves);
         // The database first, by what a save may add to it before the rest.
         bool written = grow(ctx, m_database, fs::file_size(pathFromUtf8(m_database)) + 60 * Kib);
         for (const std::string &file : m_files) {
@@ -1072,21 +1090,24 @@ private:
         ctx.backupOnce(file, "full-stick-many");
         return infrastructure::writeFileDurablyAtomic(file, testing::fileBytes(pathFromUtf8(file)) + std::string(by, 'g'));
     }
+    Stick &m_stick;
     std::vector<std::string> m_files;
     std::string m_database;
+    std::uint64_t m_leaves;
     bool m_fails;
 };
 
-// Many files on a stick with clusters of `size`: what is asked is far from
-// 64 KB for each, and still enough when every one of them grows and then all
-// go back. The same for its undo.
+// Many files on a stick with clusters of `size`, or those it has: what is
+// asked is far from 64 KB for each, and still enough, to the cluster, when
+// every one of them grows and then all go back. The same for its undo.
 void manyFiles(const std::string &name, std::uint64_t size)
 {
     constexpr std::size_t Files = 400;
     const struct Cluster
     {
-        explicit Cluster(std::uint64_t bytes) { cluster = bytes; }
-        ~Cluster() { cluster = Block; }
+        explicit Cluster(std::uint64_t bytes) { cluster = realFileSystem ? cluster : bytes; }
+        ~Cluster() { cluster = was; }
+        const std::uint64_t was = cluster;
     } clusters(size);
     Stick stick(name);
     const fs::path folder = stick.pioneer / "USBANLZ" / "MANY";
@@ -1097,24 +1118,23 @@ void manyFiles(const std::string &name, std::uint64_t size)
         std::ofstream(file, std::ios::binary) << std::string(Kib + i * 7919 % (130 * Kib), static_cast<char>('a' + i % 26));
         files.push_back(pathToUtf8(file));
     }
-    const std::string database = pathToUtf8(stick.pioneer / "rekordbox" / "exportLibrary.db");
+    // Not OneLibrary's: the room for its log would hide growth not counted.
+    const std::string database = pathToUtf8(stick.engine / "Database2" / "m.db");
     const auto before = stick.contents();
     std::uint64_t asked = 0;
     {
         application::CancellationToken token;
         SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, stick.pioneerQ(), stick.engineQ());
-        asked = SaveContext::roomToPutBack(GrowMany(files, database, false).filesToBackup(ctx));
+        asked = SaveContext::roomToPutBack(GrowMany(stick, files, database, 0, false).filesToBackup(ctx));
     }
-    std::cout << "  " << name << ": asks " << asked / Kib << " KB for " << Files << " files\n";
+    std::cout << "  " << name << ": asks " << asked / Kib << " KB for " << Files << " files, in clusters of " << cluster / Kib
+              << " KB\n";
     check(asked < 8 * Mib, name + ": not 64 KB for each file");
-    const std::uint64_t slack = 4 * cluster;  // the lock and the log
 
     Editing editing(stick, name);
-    const std::uint64_t backups = stick.backupBytes();
-    check(editing.session->stage(std::make_unique<GrowMany>(files, database, false)), name + ": staged");
+    check(editing.session->stage(std::make_unique<GrowMany>(stick, files, database, asked, false)), name + ": staged");
     const std::string saved = editing.save();
-    check(saved.empty() && stick.contents() != before, name + ": saved: " + saved);
-    const std::uint64_t record = stick.backupBytes() - backups;
+    check(saved.empty() && stick.contents() != before, name + ": saved with the room it asks for: " + saved);
 
     std::optional<std::uint64_t> undoAsks;
     std::error_code ec;
@@ -1125,14 +1145,15 @@ void manyFiles(const std::string &name, std::uint64_t size)
         }
     }
     check(undoAsks.has_value(), name + ": the record says what its undo needs");
-    stick.leave(undoAsks.value_or(0) + slack);
+    stick.leave(undoAsks.value_or(0));
+    // As it was asked: its lock and its log are in the figure.
+    backup::FilesystemBackupStore::setRoomForTesting(stick.freeBytes());
     const std::string undone = editing.undo();
     check(undone.empty(), name + ": undone with the room it asks for: " + undone);
     same(before, stick.contents(), name + ": undone");
 
     stick.makeRoom();
-    check(editing.session->stage(std::make_unique<GrowMany>(files, database, true)), name + ": staged again");
-    stick.leave(record + asked + slack);
+    check(editing.session->stage(std::make_unique<GrowMany>(stick, files, database, asked, true)), name + ": staged again");
     const std::string failed = editing.save();
     std::cout << "  " << name << " says: " << failed << "\n";
     check(has(failed, "failed at the end"), name + ": there is room to write them all: " + failed);
@@ -1406,6 +1427,14 @@ int main(int argc, char **argv)
             std::cerr << "FULL_STICK_ROOT is not a small file system of its own\n";
             return 2;
         }
+#if defined(__unix__) || defined(__APPLE__)
+        struct statvfs info = {};
+        if (::statvfs(sticks.c_str(), &info) != 0) {
+            std::cerr << "the clusters of FULL_STICK_ROOT cannot be told\n";
+            return 2;
+        }
+        cluster = info.f_frsize != 0 ? info.f_frsize : info.f_bsize;
+#endif
     }
     fs::remove_all(scratch);
     fs::create_directories(scratch);
@@ -1461,12 +1490,7 @@ int main(int argc, char **argv)
              {"late-file", lateFile},
              {"new-files", newFiles},
              {"many-files", [] { manyFiles("many-files", Block); }},
-             {"many-files-large-clusters",
-              [] {
-                  if (!realFileSystem) {  // whose blocks are what they are
-                      manyFiles("many-files-large", 128 * Kib);
-                  }
-              }},
+             {"many-files-large-clusters", [] { manyFiles("many-files-large", 128 * Kib); }},
              {"second-half", secondHalf},
              {"fits", fits},
              {"undo-fits", undoFits},

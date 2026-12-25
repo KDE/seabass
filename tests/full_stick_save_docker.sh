@@ -14,6 +14,10 @@
 # save goes through with ("SMALLEST ROOM"), for tools/rig-shakedown.sh. Its
 # clusters are 4 KB; exFAT's 32 KB can add one for each file written.
 #
+# For the clusters of a real stick, run the test itself on an exFAT image of
+# at most 256 MB, mounted at FULL_STICK_ROOT, with
+# FULL_STICK_CASE=many-files-large-clusters: it takes the image's own.
+#
 # IMAGE names the image, which has to be here already: nothing is pulled.
 # It lends only its root folder: this computer's /usr is mounted over it,
 # read only, so the test runs with the libraries it was built with.
