@@ -28,6 +28,10 @@ struct TrackInNoPlaylist
     // The stick has two files whose paths the libraries' spellings of this
     // one could mean, and cannot tell which: not to be deleted (#473).
     bool fileUnsure = false;
+    // With fileUnsure: every spelling opens a file, so none is missing and
+    // Library Health has nothing to settle. One of the two files has to get
+    // another name, or go.
+    bool twoFiles = false;
     // The paths of the other files under this one's path key, each a track
     // of its own, for the delete to ask about again at Save.
     std::vector<std::string> otherFiles;

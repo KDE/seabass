@@ -8,6 +8,7 @@
 // every disk runs all of it.
 
 #include "application/use_cases/tracks_to_delete.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "scratch_path.hpp"
 
@@ -17,6 +18,7 @@
 #include <iostream>
 #include <iterator>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -130,6 +132,26 @@ int main()
             noPlaylist[0].tracks[0].playlists.clear();
             const auto scan = application::tracksInNoPlaylist(noPlaylist);
             require(scan.tracks.size() == 1 && scan.tracks[0].fileUnsure, "and so does one in no playlist: " + named);
+            const bool allThere = fs::exists(pathFromUtf8(named)) && fs::exists(pathFromUtf8(third));
+            require(scan.tracks[0].twoFiles == allThere && plan.unsure[0].twoFiles == allThere,
+                    "a file that is missing is not two files that are there: " + named);
+        }
+        // As exFAT has it: the third spelling opens as one of the two, and
+        // the folder lists only those. No library names a missing file.
+        const bool made = !fs::exists(pathFromUtf8(third));
+        if (made) {
+            std::ofstream(pathFromUtf8(third)) << "one of the two";
+        }
+        infrastructure::paths::setFolderListingRuleForTesting([&](const fs::path &, std::set<std::string> &names) {
+            names.erase(pathToUtf8(pathFromUtf8(third).filename()));
+        });
+        const auto scan = application::tracksInNoPlaylist({{"rekordbox", {row("rekordbox", composed, "Named")}},
+                                                           {"engine", {row("engine", third, "Third")}}});
+        require(scan.tracks.size() == 1 && scan.tracks[0].fileUnsure && scan.tracks[0].twoFiles,
+                "two files that are there, and a spelling that may be either: the track says so");
+        infrastructure::paths::setFolderListingRuleForTesting({});
+        if (made) {
+            fs::remove(pathFromUtf8(third));
         }
     } else {
         std::cout << "SKIPPED on a disk that takes both forms of an accent for one name\n";

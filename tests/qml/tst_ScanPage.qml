@@ -1503,6 +1503,24 @@ TestCase {
                      + "one file of its name, with other accents or capitals, and Seabass cannot tell which one each "
                      + "library means. To delete it too, settle its missing files in Library Health and Save first. "
                      + "Nothing changes until you Save."},
+            {tag: "one of two files that are there, and one whose file is in doubt",
+             plan: {libraries: ["Engine DJ"], going: 0, staying: 0, unsure: 2, twoFiles: 1, withoutFile: 0, megabytes: 0},
+             headline: "Delete \"Peak\"? None of its tracks would go with it.",
+             detail: "The playlist is deleted from Engine DJ. 1 track stays on the stick: two files there have almost the "
+                     + "same name, with other accents or capitals, and Seabass cannot tell which one the track means. To "
+                     + "delete it too, rename or remove one of them on your computer and check the stick again. Library "
+                     + "Health lists any entry whose file is gone: settle it and Save first. 1 track stays on the stick: "
+                     + "there may be more than one file of its name, with other accents or capitals, and Seabass cannot "
+                     + "tell which one each library means. To delete it too, settle its missing files in Library Health "
+                     + "and Save first. Nothing changes until you Save."},
+            {tag: "two that each have two files",
+             plan: {libraries: ["Engine DJ"], going: 0, staying: 0, unsure: 2, twoFiles: 2, withoutFile: 0, megabytes: 0},
+             headline: "Delete \"Peak\"? None of its tracks would go with it.",
+             detail: "The playlist is deleted from Engine DJ. 2 tracks stay on the stick: for each of them two files there "
+                     + "have almost the same name, with other accents or capitals, and Seabass cannot tell which one the "
+                     + "track means. To delete them too, rename or remove one of the two on your computer and check the "
+                     + "stick again. Library Health lists any entry whose file is gone: settle it and Save first. Nothing "
+                     + "changes until you Save."},
             {tag: "a library left alone",
              plan: {libraries: ["Engine DJ"], going: 2, staying: 0, withoutFile: 0, megabytes: 0,
                     leftAlone: "In rekordbox it is a folder, not a playlist, and it stays with everything in it."},
