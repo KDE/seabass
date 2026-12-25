@@ -38,9 +38,11 @@ namespace seabass::gui
 //
 // At Save a library's rows for a file are the rows its reader would list
 // for it: every row whose stored path, joined as that reader joins it,
-// has the file's application::normalizedPathKey. However many spellings
-// a library has of the file, all are the file: it stays when any of them
-// is in a playlist, and goes from all of them otherwise.
+// has the file's application::normalizedPathKey and is the file's by what
+// the stick holds (paths::isRowOfFile()). However many spellings a library
+// has of the file, all are the file: it stays when any of them is in a
+// playlist, and goes from all of them otherwise. Where the stick cannot
+// tell whose a row is, the track is left alone and the summary names it.
 class DeleteTracksChange : public PendingChange
 {
 public:
@@ -57,8 +59,8 @@ public:
         std::vector<std::string> standIns;
         // Paths of other files the stick held under this one's path key
         // when the plan was read (#473). Where one can no longer be told
-        // from this file at Save (it was removed since), the lookups by
-        // path would take its rows too, so the track is left alone.
+        // from this file at Save (it was removed since), its rows could be
+        // either's, so the track is left alone.
         std::vector<std::string> otherFiles;
     };
 

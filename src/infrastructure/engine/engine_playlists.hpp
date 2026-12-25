@@ -192,8 +192,9 @@ public:
         // file is gone, or that the folders cannot tell, is in neither.
         std::vector<std::int64_t> sameFileElsewhere;
     };
-    // The same, and in `spellings` how they are spelled.
-    std::vector<std::int64_t> idsForFile(const std::string &filePath, Spellings &spellings);
+    // The same, and in `spellings` how they are spelled. For a delete,
+    // `unsure`: PdbRowWriter::trackIdsForFile()'s, by the same rule.
+    std::vector<std::int64_t> idsForFile(const std::string &filePath, Spellings &spellings, bool *unsure = nullptr);
 
 private:
     std::string m_databaseRoot;

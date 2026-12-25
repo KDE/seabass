@@ -4130,7 +4130,7 @@ std::vector<uint32_t> PdbRowWriter::trackIdsWithFilePath(const std::string &path
     return ids;
 }
 
-std::vector<uint32_t> PdbRowWriter::trackIdsForFile(const std::string &pioneerRoot, const std::string &file) const
+std::vector<uint32_t> PdbRowWriter::trackIdsForFile(const std::string &pioneerRoot, const std::string &file, bool *unsure) const
 {
     // The readers' spelling of the stick root, so a row joins to the
     // same path here as there.
@@ -4165,7 +4165,12 @@ std::vector<uint32_t> PdbRowWriter::trackIdsForFile(const std::string &pioneerRo
             return;
         }
         if (!paths::spelledAlike(joined, file)) {
-            const std::optional<bool> same = paths::sameFileOnStick(joined, file, folders);
+            const std::optional<bool> same = unsure ? paths::isRowOfFile(joined, file, folders)
+                                                    : paths::sameFileOnStick(joined, file, folders);
+            if (unsure && !same) {
+                *unsure = true;
+                return;
+            }
             if (same && !*same) {
                 return;
             }

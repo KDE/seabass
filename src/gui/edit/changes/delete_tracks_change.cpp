@@ -212,16 +212,15 @@ ChangeOutcome DeleteTracksChange::apply(SaveContext &ctx)
         // as here. export.pdb and Engine through the lookups every change
         // finds a file's rows by (PdbRowWriter::trackIdsForFile(),
         // EngineTrackFileIndex), OneLibrary by its rows' paths here. All
-        // three leave out a row in another spelling whose file the stick's
-        // folders say is another one (a case-sensitive stick holding
-        // "A.mp3" beside "a.mp3", paths::sameFileOnStick()), by one rule,
-        // so the three agree on such a row wherever the folders can
-        // answer; where they cannot, all three go by the key.
+        // three take a row in another spelling only while the stick says it
+        // is the file's (paths::isRowOfFile(), #473): one of another file is
+        // left out, and where that cannot be told the track is left alone
+        // and named.
         //
         // One rule for all three libraries, before anything is removed:
-        // every row of the file's key is the file, however many spellings
-        // a library has of it. The file stays when any of them is in a
-        // playlist, and goes from all of them otherwise. A stand-in row
+        // every row found is the file, however many spellings a library has
+        // of it. The file stays when any of them is in a playlist, and goes
+        // from all of them otherwise. A stand-in row
         // (Browse names the file in every library on the stick, see
         // Entry::standIns) with no row of the key now has nothing to
         // remove; a library the plan read a row from that has none now
@@ -246,20 +245,16 @@ ChangeOutcome DeleteTracksChange::apply(SaveContext &ctx)
                 }
             }
         }
-        // OneLibrary's rows of a file: those of its key, but for one in
-        // another spelling the stick's folders say is another file, as the
-        // other two lookups leave it out.
+        // OneLibrary's rows of a file, by the other two lookups' rule.
         infrastructure::paths::FolderNames folders;
-        const auto oneLibraryRowsOf = [&](const std::string &key, const std::string &file) {
+        const auto oneLibraryRowsOf = [&](const std::string &key, const std::string &file, bool &unsure) {
             std::vector<std::int64_t> ids;
             for (const auto &[id, joined] : rowsOf(oneLibraryByKey, key)) {
-                if (!infrastructure::paths::spelledAlike(joined, file)) {
-                    const std::optional<bool> same = infrastructure::paths::sameFileOnStick(joined, file, folders);
-                    if (same && !*same) {
-                        continue;
-                    }
+                const std::optional<bool> same = infrastructure::paths::isRowOfFile(joined, file, folders);
+                unsure = unsure || !same;
+                if (same == std::optional<bool>(true)) {
+                    ids.push_back(id);
                 }
-                ids.push_back(id);
             }
             return ids;
         };
@@ -277,20 +272,23 @@ ChangeOutcome DeleteTracksChange::apply(SaveContext &ctx)
         };
         std::vector<Resolved> doomed;
         for (const auto &e : m_entries) {
-            if (std::any_of(e.otherFiles.begin(), e.otherFiles.end(), [&](const std::string &other) {
-                    return infrastructure::paths::sameFileOnStick(e.filePath, other, folders) != std::optional<bool>(false);
-                })) {
-                ctx.log().record(std::string(Label) + ": \"" + e.filePath
-                                 + "\" can no longer be told from another file of its path key, left alone");
-                ctx.addSummaryNote(QStringLiteral("\"%1\" was not deleted: the stick had another file of almost the same "
-                                                  "name, and Seabass can no longer tell which of the two each library "
-                                                  "means. Check the stick again, then delete the track again.")
-                                       .arg(QString::fromStdString(e.title.empty() ? e.filePath : e.title)));
-                continue;
-            }
             Resolved r;
             r.entry = &e;
+            // The files the plan told apart are still apart, and the
+            // spellings it took for one file still are one.
+            bool unsure = std::any_of(e.otherFiles.begin(), e.otherFiles.end(),
+                                      [&](const std::string &other) {
+                                          return infrastructure::paths::isRowOfFile(other, e.filePath, folders)
+                                              != std::optional<bool>(false);
+                                      })
+                || std::any_of(e.rows.begin(), e.rows.end(), [&](const domain::Track &row) {
+                       return !row.filePath.empty()
+                           && infrastructure::paths::isRowOfFile(row.filePath, e.filePath, folders) != std::optional<bool>(true);
+                   });
             for (const auto &row : e.rows) {
+                if (unsure) {
+                    break;
+                }
                 if (row.filePath.empty()) {
                     continue;
                 }
@@ -298,21 +296,31 @@ ChangeOutcome DeleteTracksChange::apply(SaveContext &ctx)
                 const bool standIn = std::find(e.standIns.begin(), e.standIns.end(), row.format) != e.standIns.end();
                 bool found = true;
                 if (row.format == "rekordbox" && pdb) {
-                    const auto ids = pdb->trackIdsForFile(pioneer, row.filePath);
+                    const auto ids = pdb->trackIdsForFile(pioneer, row.filePath, &unsure);
                     found = !ids.empty();
                     r.rekordboxIds.insert(ids.begin(), ids.end());
                 } else if (row.format == "onelibrary" && oneLibrary) {
-                    const auto ids = oneLibraryRowsOf(key, row.filePath);
+                    const auto ids = oneLibraryRowsOf(key, row.filePath, unsure);
                     found = !ids.empty();
                     r.oneLibraryIds.insert(ids.begin(), ids.end());
                 } else if (row.format == "engine" && engineSession) {
-                    const auto ids = sharedEngineTrackFiles(ctx, *engineSession).idsForFile(row.filePath);
+                    infrastructure::engine::EngineTrackFileIndex::Spellings spellings;
+                    const auto ids = sharedEngineTrackFiles(ctx, *engineSession).idsForFile(row.filePath, spellings, &unsure);
                     found = !ids.empty();
                     r.engineIds.insert(ids.begin(), ids.end());
                 }
-                if (!found && !standIn) {
+                if (!found && !standIn && !unsure) {
                     throw changedSince(e, row.format);
                 }
+            }
+            if (unsure) {
+                ctx.log().record(std::string(Label) + ": \"" + e.filePath
+                                 + "\" cannot be told from another file of its path key, left alone");
+                ctx.addSummaryNote(QStringLiteral("\"%1\" was not deleted: the stick may have another file of almost the "
+                                                  "same name, and Seabass cannot tell which of the two each library "
+                                                  "means. Check the stick again, then delete the track again.")
+                                       .arg(QString::fromStdString(e.title.empty() ? e.filePath : e.title)));
+                continue;
             }
             bool listed = std::any_of(r.rekordboxIds.begin(), r.rekordboxIds.end(),
                                       [&](uint32_t id) { return pdb->trackInAnyPlaylist(id); })

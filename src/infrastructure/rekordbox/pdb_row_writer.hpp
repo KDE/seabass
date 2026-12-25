@@ -614,7 +614,11 @@ public:
     // is kept and follows the rows this writer adds or removes after.
     // Throws as trackIdsWithFilePath() does when a row's file_path cannot
     // be read.
-    std::vector<uint32_t> trackIdsForFile(const std::string &pioneerRoot, const std::string &file) const;
+    //
+    // For a delete, `unsure`: a row in another spelling is then taken only
+    // while the stick says it is the file's (paths::isRowOfFile(), #473),
+    // and one it cannot tell is left out and sets `unsure`.
+    std::vector<uint32_t> trackIdsForFile(const std::string &pioneerRoot, const std::string &file, bool *unsure = nullptr) const;
     // The ids of the present track rows whose analyze_path names the
     // analysis file `analyzePath` ("/PIONEER/USBANLZ/P01E/00009ECC/
     // ANLZ0000.DAT") or one of its siblings: rekordbox writes a track's

@@ -318,7 +318,7 @@ std::vector<std::int64_t> EngineTrackFileIndex::idsForFile(const std::string &fi
     return idsForFile(filePath, spellings);
 }
 
-std::vector<std::int64_t> EngineTrackFileIndex::idsForFile(const std::string &filePath, Spellings &spellings)
+std::vector<std::int64_t> EngineTrackFileIndex::idsForFile(const std::string &filePath, Spellings &spellings, bool *unsure)
 {
     spellings = {};
     // Live for a save, else from the shared read copy when a read would
@@ -390,7 +390,12 @@ std::vector<std::int64_t> EngineTrackFileIndex::idsForFile(const std::string &fi
                         }
                         // Another spelling: not the file's where the stick's
                         // folders say it is another file, both there.
-                        const std::optional<bool> same = paths::sameFileOnStick(joined, filePath, m_folders);
+                        const std::optional<bool> same = unsure ? paths::isRowOfFile(joined, filePath, m_folders)
+                                                                : paths::sameFileOnStick(joined, filePath, m_folders);
+                        if (unsure && !same) {
+                            *unsure = true;
+                            return;
+                        }
                         if (same != std::optional<bool>(false)) {
                             ids.insert(id);
                         }
