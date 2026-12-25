@@ -622,4 +622,68 @@ TestCase {
         tryVerify(() => badge.visible, 60000, "the badge shows on the panel's waveform once its check lands");
         compare(badge.damageState, "damaged");
     }
+
+    // Hot cue pads edited in the zoomed waveform (#102), as CuePadController
+    // tells of them.
+    Component {
+        id: fakeCuePads
+        QtObject {
+            property int pendingRevision: 0
+            property var edits: ({})
+            property var notes: ({})
+            property var taken: []
+            function unsavedOn(file) { return edits[file] || []; }
+            function leftAloneOn(file) { return notes[file] || []; }
+            function withUnsaved(format, file, cues) {
+                return cues.concat([{kind: "hot", hotCueNumber: 6, positionMs: 5000, isLoop: false, color: "#20c670", comment: ""}]);
+            }
+            function takeBackOn(file, pad) {
+                taken = taken.concat([[file, pad]]);
+                edits = ({});
+                ++pendingRevision;
+                return true;
+            }
+        }
+    }
+    function test_padsNotSavedAreListed() {
+        const panel = makePanel();
+        const file = "/media/MAIN/Contents/a.mp3";
+        const pads = createTemporaryObject(fakeCuePads, testCase);
+        panel.cuePadController = pads;
+        const track = makeDelegate();
+        track.filePath = file;
+        panel.showFor(track);
+        const list = findChild(panel, "unsavedCues");
+        const waveform = findChild(panel, "trackDetailPanelWaveform");
+        compare(list.visible, false);
+        compare(waveform.cueData.length, 1);
+
+        pads.edits = {[file]: [{pad: 6, change: "Hot cue 6 set at 0:05"}], "/other.mp3": [{pad: 1, change: "Another track's"}]};
+        ++pads.pendingRevision;
+        compare(list.visible, true);
+        compare(findChild(panel, "unsavedCuesTitle").text, "Unsaved on this track");
+        compare(waveform.cueData.length, 2, "the waveform shows it too");
+        tryVerify(() => findChild(panel, "unsavedPad6") !== null);
+        compare(findChild(panel, "unsavedPad1"), null, "only this track's");
+        const row = findChild(panel, "unsavedPad6");
+        compare(findChild(row, "unsavedPadText").text, "Hot cue 6 set at 0:05");
+        const button = findChild(row, "unsavedPadTakeBack");
+        compare(button.text, "Take Back");
+        waitForPolish(testCase.Window.window);
+        if (screenshotDir && screenshotDir.length > 0) {
+            grabImage(panel).save(screenshotDir + "/track-panel-unsaved-pads.png");
+        }
+        button.clicked();
+        compare(pads.taken, [[file, 6]]);
+        compare(list.visible, false);
+        compare(waveform.cueData.length, 1);
+
+        // What a save left alone, and why.
+        pads.notes = {[file]: ["Hot cue 6 was changed on the stick meanwhile and was left alone."]};
+        ++pads.pendingRevision;
+        compare(list.visible, true);
+        compare(findChild(panel, "unsavedCuesTitle").visible, false, "that is not unsaved");
+        tryVerify(() => findChild(panel, "padLeftAlone") !== null);
+        compare(findChild(panel, "padLeftAlone").text, "Hot cue 6 was changed on the stick meanwhile and was left alone.");
+    }
 }

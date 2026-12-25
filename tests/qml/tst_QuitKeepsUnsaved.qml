@@ -246,4 +246,96 @@ QuitTestCase {
         verify(dialog.detailText.indexOf("To try again, close") < 0, dialog.detailText);
         dialog.close();
     }
+
+    // A hot cue set in the zoomed waveform (#102), all the way: Browse Library
+    // open on a stick, a free pad pressed in the player bar's popup, the row
+    // and the details say it is not saved, the window asks before it closes,
+    // and the page's Save puts it on the stick.
+    function test_aHotCueNotSavedKeepsTheWindowOpen() {
+        const url = Qt.resolvedUrl("../fixtures/cue-offsets/stick").toString();
+        const root = stickFixture.wholeStickCopy(
+            decodeURIComponent(url.replace(/^file:\/\//, "").replace(/^\/([A-Za-z]:)/, "$1")));
+        verify(root.length > 0, "the fixture must copy");
+        testCase.sticks.push(root);
+        const w = openWindow();
+        const stack = findChild(w, "stackView");
+        stack.currentItem.browseRequested("STICKA", root + "/PIONEER", root + "/Engine Library");
+        tryVerify(() => stack.currentItem.editsHotCues === true && !stack.busy, 10000, "Browse Library");
+        const page = stack.currentItem;
+        const panel = findChild(page, "trackDetailPanel");
+        const scan = panel.scanController;
+        tryVerify(() => !scan.busy && !scan.cuesPending && scan.tracks.trackCount() > 0, 120000, "scanned");
+        let track = null;
+        for (let i = 0; i < scan.tracks.trackCount(); ++i) {
+            const row = scan.tracks.trackAt(i);
+            if (/beats-D-lame-44100\.mp3$/.test(row.filePath)) {
+                track = row;
+            }
+        }
+        verify(track !== null, "the track is listed");
+
+        const bar = findChild(w, "playerBar");
+        bar.controller.load(page.format, page.currentPath(), track.sourceId, track.filePath, track.title, track.artist, "",
+                            track.cues, "", false);
+        const popup = findChild(bar, "waveformZoomPopup");
+        popup.settings.snapCuesToBeat = false;
+        popup.openLoaded();
+        tryCompare(popup, "opened", true, 5000);
+        tryVerify(() => popup.lengthKnown, 30000, "the audio is loaded");
+        const pads = popup.cuePads;
+        verify(pads !== null);
+        tryVerify(() => pads.state !== "reading", 60000, "the pads are read");
+        compare(pads.state, "ready", pads.statusText);
+        const number = pads.pads.findIndex((pad) => pad.state === "free") + 1;
+        verify(number > 0, "a free pad");
+        popup.detach();
+        popup.manualMs = 3000;
+        waitForPolish(w);
+        mouseClick(findChild(popup.contentItem, "cuePad" + number));
+        compare(pads.unsavedCount, 1, pads.message);
+        compare(findChild(popup.contentItem, "cuePad" + number).unsaved, true);
+        compare(findChild(popup.contentItem, "cuePadStatus").text, pads.unsavedText);
+        if (screenshotDir && screenshotDir.length > 0) {
+            grabImage(popup.parent).save(screenshotDir + "/cue-pads-real-stick.png");
+        }
+        popup.close();
+        tryCompare(popup, "visible", false);
+        popup.settings.snapCuesToBeat = true;
+        verify(sessionOf(root).dirty, "staged on the page's session");
+
+        const dots = () => {
+            const list = findChild(page, "trackListView");
+            let count = 0;
+            for (let i = 0; i < list.count; ++i) {
+                const row = list.itemAtIndex(i);
+                count += row !== null && row.cuesUnsaved ? 1 : 0;
+            }
+            return count;
+        };
+        compare(dots(), 1, "one row has the dot");
+        panel.showFor(track);
+        compare(panel.pendingPads.length, 1, "and the details list it");
+
+        w.close();
+        const question = findChild(w, "quitDialog");
+        tryVerify(() => question.opened, 5000, "the window asks");
+        verify(!w.quitting);
+        question.close();
+        tryVerify(() => !question.visible, 5000);
+        verify(sessionOf(root).dirty, "still there after Cancel");
+
+        const saved = createTemporaryObject(signalSpyComponent, testCase, {target: pads, signalName: "padsSaved"});
+        sessionOf(root).save();
+        tryCompare(saved, "count", 1, 60000);
+        tryVerify(() => !scan.busy && !scan.cuesPending, 60000, "the list is read again");
+        verify(!sessionOf(root).dirty);
+        compare(dots(), 0);
+        compare(panel.pendingPads.length, 0);
+        const on = stickFixture.cuesOnStick(root, page.format, track.sourceId).filter((cue) => cue.hot && cue.number === number);
+        compare(on.length, 1, "on the stick");
+        if (page.format !== "engine") {
+            // 2257 samples of lead-in later than the player has it.
+            fuzzyCompare(on[0].positionMs, 3051, 1.5);
+        }
+    }
 }

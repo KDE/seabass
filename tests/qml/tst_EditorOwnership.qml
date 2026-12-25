@@ -200,4 +200,25 @@ TestCase {
         // Free Up Space's Save (#388), by the name on its breadcrumb.
         compare(t.host.pageNameFor("free-up-space"), "Free Up Space");
     }
+
+    // Hot cues are set from Browse Library only (#102): on every other page
+    // the player bar's popup gets no pads to edit with.
+    Component { id: otherPageComponent; Page {} }
+    Component { id: editingPageComponent; Page { readonly property bool editsHotCues: true } }
+    function test_thePlayerBarEditsOnlyOverBrowse() {
+        const comp = Qt.createComponent("qrc:/qt/qml/SeabassGui/src/gui/qml/Main.qml");
+        compare(comp.status, Component.Ready, comp.errorString());
+        const w = createTemporaryObject(comp, null, {});
+        verify(w !== null);
+        const bar = findChild(w, "playerBar");
+        const stack = findChild(w, "stackView");
+        const popup = findChild(bar, "waveformZoomPopup");
+        verify(bar !== null && stack !== null && popup !== null);
+        compare(popup.cuePads, null, "home");
+        stack.push(editingPageComponent);
+        tryVerify(() => popup.cuePads !== null, 5000, "Browse Library");
+        tryCompare(stack, "busy", false);
+        stack.push(otherPageComponent);
+        tryVerify(() => popup.cuePads === null, 5000, "a page over it");
+    }
 }
