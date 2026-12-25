@@ -15,6 +15,7 @@
 #include <utility>
 
 #include "application/path_key.hpp"
+#include "application/use_cases/find_unreferenced_files.hpp"
 #include "domain/sync_planning.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
@@ -236,6 +237,7 @@ std::vector<BackupTarget> DeleteTracksChange::filesToBackup(SaveContext &) const
 void DeleteTracksChange::beforeSave(SaveContext &ctx)
 {
     m_playlistsNotNamed.clear();
+    m_unreadRows.clear();
     if (!m_playlistsNamed) {
         return;
     }
@@ -251,6 +253,10 @@ void DeleteTracksChange::beforeSave(SaveContext &ctx)
             for (const domain::Track &row : LibraryCatalogCache::instance().tracksFor(
                      format, path.toStdString(), LibraryCatalogCache::Detail::Tracks,
                      application::NullProgressReporter::instance(), ctx.cancel())) {
+                if (row.pathUnread && row.streamingSource.empty()) {
+                    m_unreadRows.push_back(row);
+                    continue;
+                }
                 if (application::normalizedPathKey(row.filePath) != key
                     || (!infrastructure::paths::spelledAlike(row.filePath, file)
                         && infrastructure::paths::sameFileOnStick(row.filePath, file, folders) == std::optional<bool>(false))) {
@@ -556,6 +562,16 @@ ChangeOutcome DeleteTracksChange::apply(SaveContext &ctx)
             ctx.addSummaryNote(QStringLiteral("\"%1\" had got into %2 since you chose to delete it, and was taken out of there "
                                               "too. Undo Last Save brings it back.")
                                    .arg(title, names.join(QStringLiteral(", "))));
+        }
+        if (m_deleted > 0 && !m_unreadRows.empty()) {
+            std::vector<application::CatalogTracks::UnreadPath> unread;
+            for (const domain::Track &row : m_unreadRows) {
+                unread.push_back({row.format, &row});
+            }
+            ctx.addSummaryNote(QStringLiteral("\"%1\" was deleted, but %2, so Seabass could not check whether that one is the "
+                                              "same track. %3.")
+                                   .arg(title, QString::fromStdString(application::unreadPathProblem(unread)),
+                                        QString::fromStdString(application::unreadPathRemedy(unread))));
         }
     }
     return m_deleted > 0 ? ChangeOutcome::success() : ChangeOutcome::skip();

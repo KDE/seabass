@@ -27,6 +27,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -51,6 +52,7 @@
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/paths/track_path_hook.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
@@ -1089,6 +1091,30 @@ int main(int argc, char **argv)
             std::cout << "case 13 (two files under one path key) OK\n";
         }
     }
+
+    // 14. Another row whose path cannot be read, which may be the same
+    //     track: it stays, and the summary names it once. Not said when
+    //     every path was read.
+    {
+        Stick stick = freshStick(fixture, "unread");
+        infrastructure::pathUnreadableForTesting = [&](std::string_view format, std::string_view id) {
+            return format == "onelibrary" && id == std::to_string(stick.oneLibrary[3]);
+        };
+        const TrackDeletePlan chosen = choose(stick, stick.files[1]);
+        const SaveLoopResult result = save(stick, {deleteOne(stick, chosen)});
+        infrastructure::pathUnreadableForTesting = nullptr;
+        requireLanded(result, "a path unread");
+        require(having(stick, 1).isEmpty() && having(stick, 3) == AllLibraries, "a path unread: the chosen track goes, that one stays");
+        const QString notes = result.notes.join(QLatin1Char('\n'));
+        require(result.notes.size() == 1 && notes.contains(QStringLiteral("\"Title d3.mp3\""))
+                    && notes.contains(QStringLiteral("could not be read")) && notes.contains(QStringLiteral("rekordbox")),
+                "a path unread: said: " + notes.toStdString());
+
+        const SaveLoopResult plain = save(stick, {deleteOne(stick, choose(stick, stick.files[2]))});
+        requireLanded(plain, "every path read");
+        require(plain.notes.isEmpty(), "every path read: nothing to say: " + plain.notes.join(QLatin1Char(' ')).toStdString());
+    }
+    std::cout << "case 14 (a row whose path cannot be read) OK\n";
 
     std::cout << "delete_track_from_stick_test: all cases passed\n";
     return 0;

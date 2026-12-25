@@ -110,7 +110,8 @@ public:
     // find its rows, and its playlists are looked up as those edits left them.
     bool appliesLast() const override { return !m_playlist.empty() || m_playlistsNamed; }
     // forTrack() only: the playlists the stick has the track in as the save
-    // starts, before the save's own edits, to say which were not named.
+    // starts, before the save's own edits, to say which were not named; and
+    // the rows that could not be compared with it.
     void beforeSave(SaveContext &ctx) override;
     bool looksAtStickBeforeSave() const override { return m_playlistsNamed.has_value(); }
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
@@ -128,6 +129,8 @@ private:
     // Set for one track (forTrack()).
     std::optional<std::set<std::string>> m_playlistsNamed;
     std::set<std::string> m_playlistsNotNamed;
+    // The rows whose path could not be read, any of which may be the file.
+    std::vector<domain::Track> m_unreadRows;
     int m_deleted = 0;
 };
 
