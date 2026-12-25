@@ -2064,8 +2064,8 @@ TestCase {
         // the open panel takes the list's column down to a sliver.
         page.height = 480;
         page.trackPanelOpen = true;
-        waitForRendering(page);
-        verify(list.width < 300, "the open panel leaves the list narrow, at " + list.width);
+        // One rendered frame does not promise that the layout has settled.
+        tryVerify(() => list.width < 300, 5000, "the open panel leaves the list narrow");
         page.showSaved({written: 12, total: 12, skipped: 0, unit: "cues",
                         verb: "added to \"Peak\" and 2 more playlists", error: "", cancelled: false});
         compare(toast.showing, true);
