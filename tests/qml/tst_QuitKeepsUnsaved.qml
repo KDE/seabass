@@ -266,10 +266,12 @@ QuitTestCase {
         const scan = panel.scanController;
         tryVerify(() => !scan.busy && !scan.cuesPending && scan.tracks.trackCount() > 0, 120000, "scanned");
         let track = null;
+        let trackRow = -1;
         for (let i = 0; i < scan.tracks.trackCount(); ++i) {
             const row = scan.tracks.trackAt(i);
             if (/beats-D-lame-44100\.mp3$/.test(row.filePath)) {
                 track = row;
+                trackRow = i;
             }
         }
         verify(track !== null, "the track is listed");
@@ -303,8 +305,11 @@ QuitTestCase {
         popup.settings.snapCuesToBeat = true;
         verify(sessionOf(root).dirty, "staged on the page's session");
 
+        // Its row is made only in sight.
+        const list = findChild(page, "trackListView");
+        list.positionViewAtIndex(trackRow, ListView.Center);
+        tryVerify(() => list.itemAtIndex(trackRow) !== null, 5000, "the row is made");
         const dots = () => {
-            const list = findChild(page, "trackListView");
             let count = 0;
             for (let i = 0; i < list.count; ++i) {
                 const row = list.itemAtIndex(i);
@@ -313,6 +318,7 @@ QuitTestCase {
             return count;
         };
         compare(dots(), 1, "one row has the dot");
+        compare(list.itemAtIndex(trackRow).cuesUnsaved, true, "the track's");
         if (screenshotDir && screenshotDir.length > 0) {
             const width = w.width;
             for (const size of [["", width], ["-narrow", 700]]) {
