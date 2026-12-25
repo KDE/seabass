@@ -12,6 +12,9 @@
 //    with its comment, and every other cue's bytes are as they were;
 //  - not named, the writer sees it is the same cue and keeps it too (#239);
 //  - another cue on that pad, far from it, does not get its comment.
+//
+// And one that stays, with bytes after its colour as a FLAC cue has them,
+// keeps those in another colour, without one and under another name.
 
 #include <cassert>
 #include <filesystem>
@@ -23,6 +26,8 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/anlz_cue_codec.hpp"
 #include "infrastructure/rekordbox/anlz_file.hpp"
+#include "infrastructure/rekordbox/anlz_source_for_root.hpp"
+#include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 #include "scratch_path.hpp"
@@ -216,6 +221,93 @@ int main(int argc, char **argv)
         assert(b.timeMs == placeBefore + 10000);
         assert(u32(b.rawBytes, 40) == 0 && "another cue: without the comment");
         std::cout << "case 3 (another cue on the pad does not take the comment) OK\n";
+    }
+
+    // 4. Hot cue B stays where it is and gets another look, names on, as Put
+    //    Back writes: the forty bytes after its colour are not cut off.
+    {
+        std::string rest;
+        for (char c = 1; c <= 40; ++c) {
+            rest.push_back(c);
+        }
+        // Its entry with this comment and these colour bytes.
+        const auto entryB = [&rest](const RawHotCueEntry &b, const std::string &name, const std::string &colour, char id) {
+            std::string raw = b.rawBytes.substr(0, 44) + name + colour + rest;
+            putU32(raw, 40, static_cast<uint32_t>(name.size()));
+            putU32(raw, 8, static_cast<uint32_t>(raw.size()));
+            raw[28] = id;
+            return raw;
+        };
+        const std::string zeros(4, '\0');
+        const std::string blue("\x05\x00\xC4\xFF", 4);
+        const std::string green("\x00\x00\xFF\x00", 4);
+        const std::string breakName("\0B\0r\0e\0a\0k\0\0", 12);
+        struct Look
+        {
+            std::string color, comment, name, colour;
+            char id;
+        };
+        const std::vector<Look> looks = {
+            {"", "", {}, zeros, 0},
+            {"#000000", "", {}, zeros, 0},
+            {"#00FF00", "", {}, green, 0},
+            {"3", "", {}, zeros, 3},
+            {"#00C4FF", "Break", breakName, blue, 0},
+            {"", "Break", breakName, zeros, 0},
+        };
+        for (const Look &look : looks) {
+            AnlzFile file = AnlzFile::readRaw(ext);
+            AnlzRawSection *section = cueSection(file, CueListTypeHot);
+            std::vector<RawHotCueEntry> entries = AnlzCueCodec::decodeHotCues(section->rawBytes, CueListTypeHot);
+            for (RawHotCueEntry &entry : entries) {
+                if (entry.hotCueNumber == 2) {
+                    entry.rawBytes = entryB(entry, {}, blue, 0);
+                }
+            }
+            section->rawBytes = AnlzCueCodec::encodeHotCues(entries, CueListTypeHot);
+            file.writeRaw(ext);
+
+            const auto read = [&] {
+                const auto source = anlzSourceForPioneerRoot(root);
+                return readAnalysisFileCues(*source, *analyzePath).value_or(std::vector<domain::CuePoint>{});
+            };
+            const auto isB = [](const domain::CuePoint &cue) {
+                return cue.kind == domain::CuePoint::Kind::Hot && cue.hotCueNumber == 2;
+            };
+            const std::vector<RawHotCueEntry> hotWas = entriesOf(ext, CueListTypeHot);
+            const std::vector<RawHotCueEntry> memoryWas = entriesOf(ext, CueListTypeMemory);
+            std::vector<domain::CuePoint> list = read();
+            int found = 0;
+            for (domain::CuePoint &cue : list) {
+                if (isB(cue)) {
+                    assert(cue.color == "#00C4FF" && cue.comment.empty());
+                    cue.color = look.color;
+                    cue.comment = look.comment;
+                    ++found;
+                }
+            }
+            assert(found == 1);
+            RekordboxCueWriter writer(root);
+            writer.setWritesCueNames(true);
+            writer.writeCuesToAnalysisFile(*analyzePath, list);
+
+            const std::vector<RawHotCueEntry> hotNow = entriesOf(ext, CueListTypeHot);
+            assert(hotNow.size() == hotWas.size());
+            for (std::size_t i = 0; i < hotWas.size(); ++i) {
+                const std::string want = hotWas[i].hotCueNumber == 2 ? entryB(hotWas[i], look.name, look.colour, look.id)
+                                                                     : hotWas[i].rawBytes;
+                assert(hotNow[i].rawBytes == want && "the look alone, and the others byte for byte");
+            }
+            const std::vector<RawHotCueEntry> memoryNow = entriesOf(ext, CueListTypeMemory);
+            assert(memoryNow.size() == memoryWas.size());
+            for (std::size_t i = 0; i < memoryWas.size(); ++i) {
+                assert(memoryNow[i].rawBytes == memoryWas[i].rawBytes);
+            }
+            for (const domain::CuePoint &cue : read()) {
+                assert(!isB(cue) || (cue.color == (look.color == "#000000" ? "" : look.color) && cue.comment == look.comment));
+            }
+        }
+        std::cout << "case 4 (another colour, none, or another name keeps what follows the colour) OK\n";
     }
 
     fs::remove_all(stick);

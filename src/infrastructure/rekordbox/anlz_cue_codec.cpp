@@ -360,19 +360,35 @@ std::string commentOf(const RawHotCueEntry &entry)
 
 std::string colourOf(const RawHotCueEntry &entry)
 {
+    const std::string &raw = entry.rawBytes;
+    const int id = raw.size() > ColourIdAt ? static_cast<unsigned char>(raw[ColourIdAt]) : 0;
     if (entry.color) {
         const auto [r, g, b] = *entry.color;
-        char text[8];
-        std::snprintf(text, sizeof(text), "#%02X%02X%02X", r, g, b);
-        return text;
+        const bool longHot = entry.hotCueNumber != 0 && raw.size() >= WithColorEntrySize
+            && raw.size() - WithColorEntrySize > readU32BE(raw, FixedEntrySize);
+        if (r != 0 || g != 0 || b != 0 || (id == 0 && !longHot)) {
+            char text[8];
+            std::snprintf(text, sizeof(text), "#%02X%02X%02X", r, g, b);
+            return text;
+        }
     }
-    const int id = entry.rawBytes.size() > ColourIdAt ? static_cast<unsigned char>(entry.rawBytes[ColourIdAt]) : 0;
     return id == 0 ? std::string() : std::to_string(id);
 }
 
+namespace
+{
+
+// rekordbox's black is its "no colour".
+std::string noneForBlack(std::string colour)
+{
+    return colour == "#000000" ? std::string() : colour;
+}
+
+}  // namespace
+
 RawHotCueEntry withColour(RawHotCueEntry entry, const std::string &wanted)
 {
-    const std::string colour = inUpperCase(wanted);
+    const std::string colour = noneForBlack(inUpperCase(wanted));
     std::string &raw = entry.rawBytes;
     const bool id = !colour.empty() && colour.find_first_not_of("0123456789") == std::string::npos && colour.size() <= 3;
     if (raw.empty()) {
@@ -380,16 +396,19 @@ RawHotCueEntry withColour(RawHotCueEntry entry, const std::string &wanted)
         entry.colourId = static_cast<uint8_t>(id ? std::stoi(colour) : 0);
         return entry;
     }
-    if (colour == colourOf(entry) || raw.size() < NoCommentEntrySize) {
+    if (colour == noneForBlack(colourOf(entry)) || raw.size() < NoCommentEntrySize) {
         return entry;
     }
     const std::size_t at = NoCommentEntrySize + std::min<std::size_t>(readU32BE(raw, FixedEntrySize), raw.size() - NoCommentEntrySize);
     const bool rgb = colour.size() == 7 && colour[0] == '#';
     // The four colour bytes: the palette code, which no longer names this
-    // colour (0, as on a fresh entry), and the RGB. They are all that
-    // follows, or go with what follows, when the cue is to have no RGB.
-    if (rgb) {
-        const auto value = static_cast<uint32_t>(std::stoul(colour.substr(1), nullptr, 16));
+    // colour (0, as on a fresh entry), and the RGB. What rekordbox 6 and 7
+    // write after them is no part of the colour and stays: of a FLAC cue it
+    // says the place again (movedTo()). So "none" is zeros there, and an
+    // entry that ends with its colour ends before it, as older rekordboxes
+    // write a cue without one.
+    if (rgb || raw.size() - at > 4) {
+        const auto value = rgb ? static_cast<uint32_t>(std::stoul(colour.substr(1), nullptr, 16)) : 0;
         std::string bytes;
         appendU32BE(bytes, value);
         raw.replace(at, std::min<std::size_t>(4, raw.size() - at), bytes);

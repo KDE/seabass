@@ -37,9 +37,10 @@ constexpr uint32_t PcobFourcc = 0x50434f42;  // "PCOB"
 constexpr uint32_t Pco2Fourcc = 0x50434f32;  // "PCO2"
 namespace domain = seabass::domain;
 
-std::string rekordboxCueColor(bool hasRgb, unsigned char r, unsigned char g, unsigned char b, int colorId)
+std::string rekordboxCueColor(bool hasRgb, unsigned char r, unsigned char g, unsigned char b, int colorId,
+                              bool longHotEntry)
 {
-    if (hasRgb) {
+    if (hasRgb && (r != 0 || g != 0 || b != 0 || (colorId == 0 && !longHotEntry))) {
         char buf[8];
         std::snprintf(buf, sizeof(buf), "#%02X%02X%02X", r, g, b);
         return buf;
@@ -72,8 +73,10 @@ namespace
 std::string cueColor(Anlz::cue_extended_entry_t &cue)
 {
     bool hasRgb = !cue._is_null_color_red() && !cue._is_null_color_green() && !cue._is_null_color_blue();
+    const bool longHotEntry = hasRgb && cue.hot_cue() != 0
+        && cue.len_entry() > std::uint64_t{48} + cue.len_comment();
     return rekordboxCueColor(hasRgb, hasRgb ? cue.color_red() : 0, hasRgb ? cue.color_green() : 0,
-                              hasRgb ? cue.color_blue() : 0, static_cast<int>(cue.color_id()));
+                              hasRgb ? cue.color_blue() : 0, static_cast<int>(cue.color_id()), longHotEntry);
 }
 
 // isBareSeabassEntry() on a parsed entry: its stored bytes, put together

@@ -3978,6 +3978,15 @@ void replacedCueKeepsItsOwn()
     std::vector<CuePoint> home = movedBy(other, -59000.0);
     check(domain::giveLostNamesBack(record, "rekordbox", again, home) == 1 && exactly(home, intro),
           "one that goes to Intro's place does: " + describe(home));
+
+    // Black on an entry Seabass encoded is no colour, as the record's none
+    // is: only the place is put back.
+    const std::vector<CuePoint> plain{hot(1, 1000.0, "", "Intro")};
+    std::vector<CuePoint> black = movedBy(plain, 5.0);
+    record = domain::withCueMoves(CueOrigins{"key", "/Contents/a.mp3", {}}, "rekordbox", plain, black, "align-cues", 100);
+    black.front().color = "#000000";
+    black.front().bareSeabassEntry = true;
+    check(domain::restoredCues(record, "rekordbox", black).cues.front().color == "#000000", "black is no other colour than none");
 }
 
 // Align 990 to 1000, the DJ moves the cue to 1020, Align to 1000 again: two

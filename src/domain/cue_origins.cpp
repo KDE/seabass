@@ -396,8 +396,7 @@ bool otherName(const CueOrigin &line, const CuePoint &cue)
 
 bool otherColour(const CueOrigin &line, const CuePoint &cue)
 {
-    return cue.color != line.origin.color
-        && (cue.bareSeabassEntry || hasColour(cue.color) || hasColour(line.origin.color));
+    return cue.color != line.origin.color && (hasColour(cue.color) || hasColour(line.origin.color));
 }
 
 // `cue`, which `line` left where it is, put back.

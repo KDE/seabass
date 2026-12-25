@@ -75,13 +75,19 @@ RawHotCueEntry movedTo(RawHotCueEntry entry, uint32_t timeMs, uint32_t loopEndMs
 std::string inUpperCase(std::string colour);
 
 // An entry's name as text, and its colour as the reader spells one:
-// "#RRGGBB", a memory cue's colour id ("3"), or "" for none.
+// "#RRGGBB", a memory cue's colour id ("3"), or "" for none. An RGB of
+// zeros beside a colour id is that id. Without one it is "" on a hot cue
+// with more after its colour (rekordbox 6 and 7: the bytes are always
+// there, and no hot cue of theirs is black), else "#000000", which is no
+// colour either (domain::hasColour()).
 std::string commentOf(const RawHotCueEntry &entry);
 std::string colourOf(const RawHotCueEntry &entry);
 
-// `entry` in `colour` (spelled as colourOf() gives it), every other byte
-// kept: the name, the loop's length in beats, what follows the colour. One
-// without stored bytes takes a colour id for its fresh encoding.
+// `entry` in `colour` (spelled as colourOf() gives it; black is none),
+// every other byte kept: the name, the loop's length in beats, what follows
+// the colour. One that has it already, or has none when none is wanted,
+// keeps every byte. One without stored bytes takes a colour id for its
+// fresh encoding.
 RawHotCueEntry withColour(RawHotCueEntry entry, const std::string &colour);
 
 // Whether an entry's stored bytes are the ones encodeHotCues() gives a

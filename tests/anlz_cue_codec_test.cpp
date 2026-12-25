@@ -486,6 +486,83 @@ int main()
     }
     std::cout << "case 15 (a new entry takes a colour id) OK\n";
 
+    // Another colour or name leaves what follows the colour: the real
+    // coloured entry of case 2, with forty bytes there as a FLAC cue has
+    // (its sample number, an offset into the file, the block size).
+    {
+        std::string rest;
+        for (char c = 1; c <= 40; ++c) {
+            rest.push_back(c);
+        }
+        std::string section = fromHex(
+            "50434f32000000140000006c000000010001000050435032000000100000005800000001010003e800002c"
+            "45ffffffff000101a80000000000000000000000002bff001700000000000000000000000000000000000000"
+            "000000000000000000000000000000000000000000");
+        section.replace(20 + 48, rest.size(), rest);
+        assert(section.size() == 20 + 88);
+        const RawHotCueEntry flac = AnlzCueCodec::decodeHotCues(section).at(0);
+        const std::string raw = flac.rawBytes;
+        // Written and read again, so that the lengths have to be right.
+        const auto stored = [](const RawHotCueEntry &entry) {
+            const auto back = AnlzCueCodec::decodeHotCues(AnlzCueCodec::encodeHotCues({entry}));
+            assert(back.size() == 1 && back[0].rawBytes == entry.rawBytes);
+            assert(colourOf(back[0]) == colourOf(entry) && "as it says before it is written");
+            return back[0];
+        };
+        const auto with = [&raw](const std::string &colourBytes, char id) {
+            std::string bytes = raw;
+            bytes.replace(44, 4, colourBytes);
+            bytes[28] = id;
+            return bytes;
+        };
+        const std::string zeros(4, '\0');
+
+        const RawHotCueEntry none = stored(withColour(flac, ""));
+        assert(none.rawBytes == with(zeros, 0) && "no colour: only the colour goes");
+        assert(colourOf(none).empty() && "and it reads as none, not as black");
+        assert(stored(withColour(flac, "#000000")).rawBytes == none.rawBytes && "black is no colour");
+        const RawHotCueEntry green = stored(withColour(flac, "#00ff00"));
+        assert(green.rawBytes == with(fromHex("0000ff00"), 0) && colourOf(green) == "#00FF00");
+        const RawHotCueEntry three = stored(withColour(flac, "3"));
+        assert(three.rawBytes == with(zeros, 3) && colourOf(three) == "3");
+        assert(stored(withColour(three, "")).rawBytes == none.rawBytes && "an id goes too");
+        assert(stored(withColour(none, "#00FF00")).rawBytes == green.rawBytes && "and a colour comes back");
+
+        const RawHotCueEntry named = stored(withComment(flac, "Break"));
+        assert(commentOf(named) == "Break" && named.rawBytes.size() == raw.size() + 12);
+        assert(named.rawBytes.substr(44 + 12) == raw.substr(44) && "a name: the colour and the rest stay");
+        const RawHotCueEntry namedNone = stored(withColour(named, ""));
+        assert(commentOf(namedNone) == "Break" && colourOf(namedNone).empty());
+        assert(namedNone.rawBytes.substr(44 + 12) == zeros + rest);
+
+        // Nothing to do, no byte changed: none on none, however it is asked.
+        for (const char *noColour : {"", "#000000"}) {
+            RawHotCueEntry odd = none;
+            odd.rawBytes[44] = 7;  // a palette code nobody asked to change
+            assert(withColour(odd, noColour).rawBytes == odd.rawBytes);
+            // A memory cue's zeros read as black, and are no colour as well.
+            RawHotCueEntry memory = odd;
+            memory.hotCueNumber = 0;
+            assert(colourOf(memory) == "#000000" && withColour(memory, noColour).rawBytes == odd.rawBytes);
+        }
+
+        // An entry that ends with its colour ends before it without one,
+        // and a black one of that size is left as it is.
+        RawHotCueEntry fresh;
+        fresh.hotCueNumber = 1;
+        fresh.timeMs = 1'000;
+        fresh.color = std::make_tuple<uint8_t, uint8_t, uint8_t>(1, 2, 3);
+        const RawHotCueEntry small = stored(AnlzCueCodec::decodeHotCues(AnlzCueCodec::encodeHotCues({fresh})).at(0));
+        for (const char *noColour : {"", "#000000"}) {
+            const RawHotCueEntry bare = stored(withColour(small, noColour));
+            assert(bare.rawBytes.size() == 44 && colourOf(bare).empty());
+        }
+        fresh.color = std::make_tuple<uint8_t, uint8_t, uint8_t>(0, 0, 0);
+        const RawHotCueEntry black = AnlzCueCodec::decodeHotCues(AnlzCueCodec::encodeHotCues({fresh})).at(0);
+        assert(black.rawBytes.size() == 48 && withColour(black, "").rawBytes == black.rawBytes);
+        std::cout << "case 16 (what follows a cue's colour stays when the colour or the name changes) OK\n";
+    }
+
     std::cout << "all cases passed\n";
     return 0;
 }

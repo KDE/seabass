@@ -29,8 +29,11 @@ namespace seabass::infrastructure::rekordbox
 // coverage. See kaitai_rekordbox_reader.cpp's own comment on why
 // color_id == 0 -> "" specifically matters: it's what makes an
 // uncolored rekordbox cue compare equal to an uncolored Engine cue in
-// domain::cueSetsEqual().
-std::string rekordboxCueColor(bool hasRgb, unsigned char r, unsigned char g, unsigned char b, int colorId);
+// domain::cueSetsEqual(). `longHotEntry`: a hot cue with more after its
+// colour, where an RGB of zeros is no colour; see colourOf() in
+// anlz_cue_codec.hpp, which spells an entry's colour the same way.
+std::string rekordboxCueColor(bool hasRgb, unsigned char r, unsigned char g, unsigned char b, int colorId,
+                              bool longHotEntry = false);
 
 // One track's cues from its analysis files, keyed by the path a catalog
 // names for them rather than by a catalog's own row id: export.pdb's

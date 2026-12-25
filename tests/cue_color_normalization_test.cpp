@@ -44,6 +44,18 @@ int main()
         std::cout << "case 3 (rekordbox: RGB present -> real hex color) OK\n";
     }
 
+    // Rekordbox: an RGB of zeros is the colour id beside it, no colour on a
+    // hot cue with more after its colour, and black, as ever, elsewhere.
+    {
+        using infrastructure::rekordbox::rekordboxCueColor;
+        assert(rekordboxCueColor(true, 0, 0, 0, 3) == "3");
+        assert(rekordboxCueColor(true, 0, 0, 0, 3, true) == "3");
+        assert(rekordboxCueColor(true, 0, 0, 0, 0, true).empty());
+        assert(rekordboxCueColor(true, 0, 0, 0, 0) == "#000000");
+        assert(rekordboxCueColor(true, 0, 0, 1, 3, true) == "#000001");
+        std::cout << "case 3b (rekordbox: an RGB of zeros) OK\n";
+    }
+
     // Engine: default-constructed pad_color (alpha == 0) -> no color at
     // all, not the misleading "#000000" it used to produce.
     {
