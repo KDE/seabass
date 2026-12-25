@@ -29,6 +29,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -56,6 +57,7 @@
 #include "gui/qt_path.hpp"
 #include "gui/stick_catalogs.hpp"
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
+#include "infrastructure/file_clock.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
@@ -646,6 +648,42 @@ int main(int argc, char **argv)
                     == testing::withoutTitle(testing::withoutTitle(before, "Split composed"), "Split decomposed"),
                 "takes both rows");
         std::cout << "case 10 (one file read, two at Save) OK\n";
+    }
+
+    // 11. Two tracks deleted in one save, a second file of the second one's
+    //     key turning up between the two while the folder's time stands
+    //     still, as FAT32 and exFAT leave it. What the first delete saw in
+    //     the folder is no answer for the second one.
+    if (const auto twins = testing::makeTwinFiles(stick.at.root, "freshb")) {
+        const std::string first = "Contents/Twins/fresha\xC3\xA9.mp3";
+        touchFile(stick, first);
+        testing::plantEngineRowFor(stick.at, first, "Fresh goes", "Fresh A");
+        testing::plantEngineRowFor(stick.at, "Contents/Twins/FRESHA\xC3\xA9.mp3", "Fresh goes");
+        testing::plantRekordboxRow(stick.at, twins->composed, "Fresh stays", "Fresh B");
+        const std::string late = pathToUtf8(pathFromUtf8(twins->decomposed).filename());
+        infrastructure::paths::setFolderListingRuleForTesting([&](const fs::path &, std::set<std::string> &names) {
+            if (!onPendingDeletions(stick, stick.file(first))) {
+                names.erase(late);
+            }
+        });
+        auto goes = browseEntries(stick, "Fresh A", 1);
+        require(goes.front().rows.size() == 4, "precondition: both Engine rows are the first track's, and two stand-ins");
+        auto stays = browseEntries(stick, "Fresh B", 1);
+        testing::plantEngineRowFor(stick.at, "Contents/Twins/FRESHB\xC3\xA9.mp3", "Fresh third");
+        const auto before = testing::rowsOnStick(stick.at);
+        fs::last_write_time(stick.at.root / "Contents" / "Twins",
+                            infrastructure::toFileClock(std::chrono::system_clock::now() - std::chrono::seconds(10)));
+        const auto result = save(stick, {deletePlaylist(stick, "Fresh A", QStringList{QStringLiteral("engine")}),
+                                         deletePlaylist(stick, "Fresh B", RekordboxOnly),
+                                         deletePlaylistWithTracks(stick, "Fresh A", std::move(goes)),
+                                         deletePlaylistWithTracks(stick, "Fresh B", std::move(stays))});
+        infrastructure::paths::setFolderListingRuleForTesting({});
+        require(result.error.isEmpty(), "the save lands: " + result.error.toStdString());
+        require(onPendingDeletions(stick, stick.file(first)), "the first track's file waits to be deleted");
+        require(result.skippedIds == QStringList{DeleteTracksChange::idForPlaylist("Fresh B")}, "the second track's delete is a skip");
+        require(result.notes.join(QLatin1Char(' ')).contains(QStringLiteral("\"Fresh stays\" was not deleted")), "and the summary names it");
+        require(testing::rowsOnStick(stick.at) == testing::withoutTitle(before, "Fresh goes"), "only the first track's rows are gone");
+        std::cout << "case 11 (the folder is listed again for each delete) OK\n";
     }
 
     std::cout << "delete_tracks_spelling_test: all cases passed\n";
