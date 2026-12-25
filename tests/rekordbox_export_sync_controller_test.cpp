@@ -89,6 +89,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <map>
@@ -3873,11 +3874,49 @@ void testOneLibraryRatingSinceRead(const fs::path &fixture, RatingSince since)
     std::cout << "case 18 (#440: a rating onto rekordbox, OneLibrary's " << name << ") OK\n";
 }
 
-void testOneLibraryRatingsSinceRead(const fs::path &fixture)
+// Every case of a whole run, in its order. Each builds its own stick, so
+// they run apart as well: CTest runs them in parts, side by side.
+std::vector<std::pair<std::string, std::function<void()>>> allCases(const fs::path &fixture)
 {
+    std::vector<std::pair<std::string, std::function<void()>>> cases{
+        {"testOrderAndDetails", [&] { testOrderAndDetails(); }},
+        {"testWaitingAnswers", [&] { testWaitingAnswers(); }},
+        {"testChangedSinceChosen", [&] { testChangedSinceChosen(); }},
+        {"testMetadataWords", [&] { testMetadataWords(); }},
+        {"testProposalTicksAndAnswers", [&] { testProposalTicksAndAnswers(fixture); }},
+        {"testSmallSave", [&] { testSmallSave(fixture); }},
+        {"testOrderOnFirstRun", [&] { testOrderOnFirstRun(fixture); }},
+        {"testDeclinedByDependency", [&] { testDeclinedByDependency(fixture); }},
+        {"testMarkedIsNotDeclined", [&] { testMarkedIsNotDeclined(fixture); }},
+        {"testCancelUnits", [&] { testCancelUnits(fixture); }},
+        {"testEmptyAnswerWithARecord", [&] { testEmptyAnswerWithARecord(fixture); }},
+        {"testReusedPlaylistId(Members)", [&] { testReusedPlaylistId(fixture, ReusedSave::Members); }},
+        {"testReusedPlaylistId(Bare)", [&] { testReusedPlaylistId(fixture, ReusedSave::Bare); }},
+        {"testReusedPlaylistId(OldLeft)", [&] { testReusedPlaylistId(fixture, ReusedSave::OldLeft); }},
+        {"testReusedPlaylistId(NewLeft)", [&] { testReusedPlaylistId(fixture, ReusedSave::NewLeft); }},
+        {"testReusedPlaylistId(Declined)", [&] { testReusedPlaylistId(fixture, ReusedSave::Declined); }},
+        {"testReusedPlaylistId(RenameDeclined)", [&] { testReusedPlaylistId(fixture, ReusedSave::RenameDeclined); }},
+        {"testReusedPlaylistId(MemberDeclined)", [&] { testReusedPlaylistId(fixture, ReusedSave::MemberDeclined); }},
+        {"testReusedPlaylistId(CancelAfterDelete)", [&] { testReusedPlaylistId(fixture, ReusedSave::CancelAfterDelete); }},
+        {"testReusedPlaylistId(CancelBeforeBoth)", [&] { testReusedPlaylistId(fixture, ReusedSave::CancelBeforeBoth); }},
+        {"testReusedPlaylistId(CancelAfterDeleteMemberUnticked)", [&] { testReusedPlaylistId(fixture, ReusedSave::CancelAfterDeleteMemberUnticked); }},
+        {"testReusedPlaylistId(CancelBeforeBothMemberUnticked)", [&] { testReusedPlaylistId(fixture, ReusedSave::CancelBeforeBothMemberUnticked); }},
+        {"testReusedPlaylistId(CancelBeforeBothCreateUnticked)", [&] { testReusedPlaylistId(fixture, ReusedSave::CancelBeforeBothCreateUnticked); }},
+        {"testReusedAtASharedPath", [&] { testReusedAtASharedPath(fixture); }},
+        {"testUnsureReuse(Rekordbox)", [&] { testUnsureReuse(fixture, UnsureSave::Rekordbox); }},
+        {"testUnsureReuse(Engine)", [&] { testUnsureReuse(fixture, UnsureSave::Engine); }},
+        {"testUnsureReuse(CancelAfterCreate)", [&] { testUnsureReuse(fixture, UnsureSave::CancelAfterCreate); }},
+        {"testUnsureReuse(CancelAfterDelete)", [&] { testUnsureReuse(fixture, UnsureSave::CancelAfterDelete); }},
+        {"testUnsureReuse(EngineAdded)", [&] { testUnsureReuse(fixture, UnsureSave::EngineAdded); }},
+        {"testUnsureReuse(EngineAddedCancel)", [&] { testUnsureReuse(fixture, UnsureSave::EngineAddedCancel); }},
+        {"testAnalysisOffSaid", [&] { testAnalysisOffSaid(fixture); }},
+        {"testDamagedEngineRow", [&] { testDamagedEngineRow(fixture); }},
+        {"testSlashNameCreate", [&] { testSlashNameCreate(fixture); }},
+    };
     for (const auto &[since, name] : ratingSinceNames()) {
-        testOneLibraryRatingSinceRead(fixture, since);
+        cases.emplace_back("rating " + name, [&fixture, since = since] { testOneLibraryRatingSinceRead(fixture, since); });
     }
+    return cases;
 }
 
 int main(int argc, char **argv)
@@ -3889,7 +3928,10 @@ int main(int argc, char **argv)
     }
     qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
     const fs::path fixture = pathFromUtf8(argv[1]);
-    const fs::path scratch = testing::scratchRoot() / "rekordbox_export_sync_controller_test";
+    // "part N M": every Mth case from the Nth on.
+    const bool part = argc >= 5 && std::string(argv[2]) == "part";
+    const fs::path scratch = testing::scratchRoot()
+        / (part ? "rekordbox_export_sync_controller_test_" + std::string(argv[3]) : "rekordbox_export_sync_controller_test");
     fs::remove_all(scratch);
     fs::create_directories(scratch);
     testing::sandboxSeabassHome(scratch / "home");
@@ -3898,6 +3940,22 @@ int main(int argc, char **argv)
 
     // One case alone, for a quick red/green run (argv[2]: a to f of
     // 14, or "waiting" for 15).
+    if (part) {
+        const std::size_t first = std::stoul(argv[3]);
+        const std::size_t parts = std::stoul(argv[4]);
+        const auto cases = allCases(fixture);
+        if (parts == 0 || first >= parts) {
+            std::cerr << "no part " << first << " of " << parts << "\n";
+            return 2;
+        }
+        for (std::size_t i = first; i < cases.size(); i += parts) {
+            std::cout << "running " << cases[i].first << std::endl;
+            cases[i].second();
+        }
+        std::cout << "rekordbox_export_sync_controller_test: part " << first << " of " << parts << " OK\n";
+        return 0;
+    }
+
     if (argc >= 3) {
         const std::string which = argv[2];
         if (which == "waiting") {
@@ -3928,7 +3986,9 @@ int main(int argc, char **argv)
                 std::cerr << "unknown rating case " << argv[3] << "\n";
                 return 2;
             }
-            testOneLibraryRatingsSinceRead(fixture);
+            for (const auto &[since, name] : ratingSinceNames()) {
+                testOneLibraryRatingSinceRead(fixture, since);
+            }
             return 0;
         }
         if (which == "slash") {
@@ -3950,40 +4010,9 @@ int main(int argc, char **argv)
         return 0;
     }
 
-    testOrderAndDetails();
-    testWaitingAnswers();
-    testChangedSinceChosen();
-    testMetadataWords();
-    testProposalTicksAndAnswers(fixture);
-    testSmallSave(fixture);
-    testOrderOnFirstRun(fixture);
-    testDeclinedByDependency(fixture);
-    testMarkedIsNotDeclined(fixture);
-    testCancelUnits(fixture);
-    testEmptyAnswerWithARecord(fixture);
-    testReusedPlaylistId(fixture, ReusedSave::Members);
-    testReusedPlaylistId(fixture, ReusedSave::Bare);
-    testReusedPlaylistId(fixture, ReusedSave::OldLeft);
-    testReusedPlaylistId(fixture, ReusedSave::NewLeft);
-    testReusedPlaylistId(fixture, ReusedSave::Declined);
-    testReusedPlaylistId(fixture, ReusedSave::RenameDeclined);
-    testReusedPlaylistId(fixture, ReusedSave::MemberDeclined);
-    testReusedPlaylistId(fixture, ReusedSave::CancelAfterDelete);
-    testReusedPlaylistId(fixture, ReusedSave::CancelBeforeBoth);
-    testReusedPlaylistId(fixture, ReusedSave::CancelAfterDeleteMemberUnticked);
-    testReusedPlaylistId(fixture, ReusedSave::CancelBeforeBothMemberUnticked);
-    testReusedPlaylistId(fixture, ReusedSave::CancelBeforeBothCreateUnticked);
-    testReusedAtASharedPath(fixture);
-    testUnsureReuse(fixture, UnsureSave::Rekordbox);
-    testUnsureReuse(fixture, UnsureSave::Engine);
-    testUnsureReuse(fixture, UnsureSave::CancelAfterCreate);
-    testUnsureReuse(fixture, UnsureSave::CancelAfterDelete);
-    testUnsureReuse(fixture, UnsureSave::EngineAdded);
-    testUnsureReuse(fixture, UnsureSave::EngineAddedCancel);
-    testAnalysisOffSaid(fixture);
-    testDamagedEngineRow(fixture);
-    testSlashNameCreate(fixture);
-    testOneLibraryRatingsSinceRead(fixture);
+    for (const auto &[name, run] : allCases(fixture)) {
+        run();
+    }
     std::cout << "rekordbox_export_sync_controller_test: all cases OK\n";
     return 0;
 }

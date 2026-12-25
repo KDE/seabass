@@ -5294,19 +5294,16 @@ if(TARGET seabass_edit)
     target_include_directories(rekordbox_export_sync_controller_test PRIVATE src tests)
     target_link_libraries(rekordbox_export_sync_controller_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core Qt6::Gui
         Qt6::Concurrent Qt6::Qml Qt6::Test)
-    add_test(NAME rekordbox_export_sync_controller_test COMMAND rekordbox_export_sync_controller_test
-        ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
-    set_tests_properties(rekordbox_export_sync_controller_test PROPERTIES LABELS "integration"
-        ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
-    if(WIN32)
-        # 795 to 832 s in an MSVC Debug build on a two-core laptop with two
-        # tests beside it (2026-11-21, processor at full speed): too near
-        # the rig's 900 s to stay under it with five beside it.
-        set_tests_properties(rekordbox_export_sync_controller_test PROPERTIES TIMEOUT 2400)
-    else()
+    # Its cases in four parts, side by side: whole, it took 820 s on a Mac
+    # mini and over 2400 s on a two-core Windows laptop.
+    foreach(part RANGE 3)
+        add_test(NAME rekordbox_export_sync_controller_test_${part} COMMAND rekordbox_export_sync_controller_test
+            ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library part ${part} 4)
+        set_tests_properties(rekordbox_export_sync_controller_test_${part} PROPERTIES LABELS "integration"
+            ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
         # Longer than its waits, as in the list near this file's end.
-        set_tests_properties(rekordbox_export_sync_controller_test PROPERTIES TIMEOUT 1200)
-    endif()
+        set_tests_properties(rekordbox_export_sync_controller_test_${part} PROPERTIES TIMEOUT 1200)
+    endforeach()
 
     # The monkey test, stage 1: seeded random steps on a scratch copy of
     # the two-catalog fixture (playlist edits saved through the session,
