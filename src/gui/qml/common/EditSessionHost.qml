@@ -73,16 +73,15 @@ Item {
     readonly property bool ownsStagedChanges: host.dirty && host.editorOwner === host.feature
     readonly property bool writing: internal.session !== null && internal.session.writing === true
 
-    // --- Where this session's backups will go -----------------------------
-    // A cue backup is written before anything on the stick changes and it
-    // stays there afterwards, so a stick that cannot hold one sends its
-    // backups to local disk instead -- and undo stops being portable. That
-    // is worth knowing before staging the first change rather than after
-    // doing the work, so the question is asked here, on entering edit mode.
+    // --- Whether this session's backups will fit --------------------------
+    // A cue backup is written to the stick before anything there changes and
+    // it stays there afterwards, so a save the stick has no room for is
+    // refused. That is worth knowing before staging the first change rather
+    // than after doing the work, so it is said here, on entering edit mode.
     //
-    // The rule itself lives in C++ (infrastructure/backup/stick_space.hpp)
-    // because the save has to make the same decision for real when it picks
-    // where to write; this only displays it. The numbers are here for the
+    // The rule itself lives in C++ (infrastructure/backup/stick_space.hpp);
+    // this only displays it. It goes by the largest backup this library can
+    // need, and a save looks for itself. The numbers are here for the
     // message, which has to name them -- "low on space" alone does not let
     // anyone decide.
     //
@@ -97,14 +96,14 @@ Item {
     readonly property bool backupWouldGoLocal: internal.session
         && internal.session.backupGoesLocal === true
 
-    // Accepted: edit anyway, backups land on this computer. Declined: the
+    // Accepted: edit anyway, a save that does not fit is refused. Declined: the
     // page takes the user back where they came from, as it does for Back.
     //
     // Every page has to act on Declined itself -- the host cannot pop a
     // StackView it is not the pushed item of -- and for a long time none
     // did, so Cancel on this question closed the dialog and changed
     // nothing: the user carried on editing a stick they had just said
-    // not to back up locally. edit_session_decline_wiring_test now fails
+    // not to edit. edit_session_decline_wiring_test now fails
     // for any page that hosts a session without handling it.
     signal backupLocationAccepted()
     signal backupLocationDeclined()
@@ -421,24 +420,24 @@ Item {
         id: lowSpaceDialog
         objectName: "lowSpaceDialog"
         severity: SeabassDialog.Warning
-        title: host.stickLabel.length > 0 ? "Not enough room on " + host.stickLabel
-                                          : "Not enough room on the stick"
-        headline: "Editing this library needs to back up "
+        title: host.stickLabel.length > 0 ? "Little room on " + host.stickLabel
+                                          : "Little room on the stick"
+        headline: "Editing this library can need to back up "
             + host.humanSize(host.backupBytesWorstCase) + " before anything changes, and "
             + (host.stickLabel.length > 0 ? host.stickLabel : "the stick") + " has "
             + host.humanSize(host.stickBytesFree) + " free."
-        detailText: "The backup will be written to this computer instead. Undo will then work only "
-            + "here, not from another machine with the stick."
+        detailText: "Small edits may still fit. If a save does not, Seabass says so before it changes "
+            + "anything on the stick. Free Up Space can make room."
             + (host.ownsStagedChanges && host.session
                ? " The " + host.session.pendingCount + " change" + (host.session.pendingCount === 1 ? "" : "s")
-                 + " already staged can only be saved with that backup."
+                 + " already staged can only be saved if the backup fits."
                : "")
-        acceptText: "Back up here and edit"
+        acceptText: "Edit anyway"
         // With nothing of this page's staged, declining costs nothing and
         // says so. With this page's changes staged it cannot: they only save
         // with the backup being asked about. A plain Cancel used to send the
         // user through the unsaved-changes dialog, whose default is Save --
-        // writing exactly the local backup they had just declined. So the
+        // the very thing they had just declined. So the
         // choice is named for what it does, and it does that. Another page's
         // staged changes are left alone either way.
         rejectText: host.ownsStagedChanges ? "Discard changes and leave" : "Cancel"

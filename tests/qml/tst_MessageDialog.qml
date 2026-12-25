@@ -362,12 +362,12 @@ TestCase {
                 detailText: "The stick may have been removed, or the file may be damaged."}},
             {name: "dialog-lowspace", props: {
                 severity: SeabassDialog.Warning,
-                title: "Not enough room on WHALESHARK",
-                headline: "Editing this library needs to back up 812 MB before anything changes, "
+                title: "Little room on WHALESHARK",
+                headline: "Editing this library can need to back up 812 MB before anything changes, "
                     + "and WHALESHARK has 1.2 GB free.",
-                detailText: "The backup will be written to this computer instead. Undo will then "
-                    + "work only here, not from another machine with the stick.",
-                acceptText: "Back up here and edit"}}
+                detailText: "Small edits may still fit. If a save does not, Seabass says so before it "
+                    + "changes anything on the stick. Free Up Space can make room.",
+                acceptText: "Edit anyway"}}
         ];
         for (var i = 0; i < shots.length; ++i) {
             var dialog = createTemporaryObject(messageComponent, testCase, shots[i].props);
@@ -414,10 +414,12 @@ TestCase {
 
         // The numbers have to be in the message: "low on space" alone does
         // not let anyone decide.
-        compare(dialog.title, "Not enough room on WHALESHARK");
+        compare(dialog.title, "Little room on WHALESHARK");
         verify(dialog.headline.indexOf("812 MB") >= 0);
         verify(dialog.headline.indexOf("1.2 GB") >= 0);
-        verify(dialog.detailText.indexOf("only") >= 0);
+        // No backup goes to this computer, so nothing may promise it (#470).
+        verify(dialog.detailText.indexOf("this computer") < 0);
+        verify(dialog.detailText.indexOf("before it changes anything on the stick") >= 0);
     }
 
     // The measurement arrives late now -- it walks the analysis tree on a
