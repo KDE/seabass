@@ -2589,6 +2589,36 @@ void caseLocalCueRestore(const DataSet &set, const fs::path &scratch, const Cata
 
 // Matrix: Library Health repair. The broken row's cues merge onto the
 // survivor, the broken row goes, and the survivor keeps its playlists.
+// #449: RepairIssueChange::apply() leaves a repair alone when the file of the
+// copy it would keep is not on the stick, and the committed fixtures hold no
+// audio. Put a small file where the change looks for it, which is in the
+// SCRATCH copy the set was scanned from (never the committed fixture), and
+// refuse a path that would land outside the scratch root.
+bool putKeptFileOnStick(const std::string &audioPath)
+{
+    const fs::path file = pathFromUtf8(audioPath);
+    const auto rel = file.lexically_relative(seabass::testing::scratchRoot());
+    if (!check(!rel.empty() && *rel.begin() != "..",
+               "the kept copy's file lies inside the test scratch root: " + audioPath)) {
+        return false;
+    }
+    std::error_code ec;
+    fs::create_directories(file.parent_path(), ec);
+    std::ofstream(file, std::ios::binary) << "fake audio data";
+    return check(fs::is_regular_file(file), "the kept copy's file was put on the stick: " + audioPath);
+}
+
+// A repair left alone names itself here, not as a dozen later failures.
+bool repairWasApplied(const gui::SaveLoopResult &result, const char *what)
+{
+    std::string why;
+    for (const auto &n : result.notes) {
+        why += " [" + n.toStdString() + "]";
+    }
+    return check(result.leftAloneIds.isEmpty() && result.skippedIds.isEmpty(),
+                 std::string(what) + ": the repair was left alone, not applied; notes:" + (why.empty() ? " none" : why));
+}
+
 void caseLibraryHealthRepair(const DataSet &set, const fs::path &scratch, const Catalogs &catalogs,
                              Expectations &expected)
 {
@@ -2631,10 +2661,18 @@ void caseLibraryHealthRepair(const DataSet &set, const fs::path &scratch, const 
     issue.brokenGroup = {*broken};
     issue.survivorCues = broken->cues;
 
+    if (!putKeptFileOnStick(survivor->filePath)) {
+        fs::remove_all(root);
+        return;
+    }
     WorkCounters::instance().reset();
     auto change = std::make_shared<gui::RepairIssueChange>(pathToQString(root), issue, 1);
     auto result = runChanges({change}, root, {});
     const auto counts = WorkCounters::instance().snapshot();
+    if (!repairWasApplied(result, "matrix/repair")) {
+        fs::remove_all(root);
+        return;
+    }
     if (!check(result.error.isEmpty(), "the repair save reported no error: " + result.error.toStdString())) {
         fs::remove_all(root);
         return;
@@ -2832,10 +2870,20 @@ void caseLibraryHealthRepairOnBothCatalogs(const DataSet &set, const fs::path &s
 
     // In the order Repair All stages them: rekordbox's issues are listed
     // before OneLibrary's.
+    if (!putKeptFileOnStick(inRekordbox.survivor->filePath)
+        || (inOneLibrary.survivor->filePath != inRekordbox.survivor->filePath
+            && !putKeptFileOnStick(inOneLibrary.survivor->filePath))) {
+        fs::remove_all(root);
+        return;
+    }
     const QString path = pathToQString(root);
     auto result = runChanges({std::make_shared<gui::RepairIssueChange>(path, inRekordbox, 1),
                               std::make_shared<gui::RepairIssueChange>(path, inOneLibrary, 1)},
                              root, {});
+    if (!repairWasApplied(result, "matrix/repair both catalogs")) {
+        fs::remove_all(root);
+        return;
+    }
     if (!check(result.error.isEmpty(), "repairing one file in both catalogs saved without error: "
                                            + result.error.toStdString())) {
         fs::remove_all(root);
