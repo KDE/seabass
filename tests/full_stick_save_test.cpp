@@ -67,7 +67,9 @@
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/rekordbox/anlz_file.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "infrastructure/rekordbox/pdb_lookup.hpp"
 
 #include "fixture_copy.hpp"
 #include "hang_limit.hpp"
@@ -688,6 +690,83 @@ void secondHalf()
     check(stick.contents() != before, "second half: and on the stick");
 }
 
+// Adds a section no writer looks at, so that the file is `bytes` larger and
+// its backup as well.
+void enlarge(const std::string &analysisFile, std::size_t bytes)
+{
+    using infrastructure::rekordbox::AnlzFile;
+    std::string section = "PWV9" + std::string("\0\0\0\x0c", 4);
+    const auto length = static_cast<std::uint32_t>(12 + bytes);
+    for (int shift = 24; shift >= 0; shift -= 8) {
+        section += static_cast<char>((length >> shift) & 0xff);
+    }
+    section += testing::incompressible(bytes, std::hash<std::string>{}(analysisFile) | 1);
+    AnlzFile file = AnlzFile::readRaw(analysisFile);
+    file.sections.push_back({0x50575639, section});
+    file.writeRaw(analysisFile);
+}
+
+// Cues of many tracks, on OneLibrary's own rows. The analysis files they are
+// written to hold most of what the save backs up, and are named in no row a
+// page has: not counted, the backup filled the stick halfway through.
+void manyOneLibraryTracks()
+{
+    const std::string name = "onelibrary-tracks";
+    constexpr std::size_t Tracks = 20;
+    constexpr std::uint64_t Room = 4 * Mib;  // for the database, not for the analysis files
+    Stick stick(name);
+    const std::string pioneer = pathToUtf8(stick.pioneer);
+    std::vector<domain::Track> tracks;
+    std::set<std::string> files;
+    for (const domain::Track &track : infrastructure::onelibrary::OneLibraryReader(pioneer).readAll()) {
+        const std::string ext =
+            track.analysisFile.empty() ? std::string() : infrastructure::rekordbox::extAnlzPath(pioneer, track.analysisFile);
+        if (tracks.size() == Tracks || track.cues.empty() || ext.empty() || !fs::exists(pathFromUtf8(ext))
+            || !files.insert(application::normalizedPathKey(ext)).second) {
+            continue;
+        }
+        enlarge(ext, 512 * Kib);
+        tracks.push_back(track);
+    }
+    check(tracks.size() == Tracks, name + ": the fixture has enough tracks with cues in OneLibrary");
+    const auto before = stick.contents();
+    const int records = stick.records();
+    Editing editing(stick, name);
+    for (const domain::Track &track : tracks) {
+        std::vector<domain::CuePoint> cues = track.cues;
+        for (domain::CuePoint &cue : cues) {
+            cue.positionMs += 5.0;
+            cue.loopEndMs += cue.isLoop ? 5.0 : 0.0;
+        }
+        check(editing.session->stage(std::make_unique<AlignCuesChange>(stick.pioneerQ(), track, cues, 0.0,
+                                                                       static_cast<int>(cues.size()))),
+              name + ": staged");
+    }
+    const int staged = editing.session->pendingCount();
+    stick.leave(Room);
+    const std::string error = editing.save();
+    std::cout << "  " << name << " says: " << error << "\n";
+    check(has(error, "not enough room on the stick") && has(error, "Nothing was changed"), name + ": refused before it writes");
+    same(before, stick.contents(), name + ": refused");
+    check(stick.records() == records, name + ": no backup of it is left");
+    check(editing.session->pendingCount() == staged && !editing.session->interruptedSave(), name + ": all still staged");
+    if (editing.session->interruptedSave()) {
+        return;
+    }
+    stick.makeRoom();
+    const std::string again = editing.save();
+    check(again.empty() && editing.session->pendingCount() == 0, name + ": saved once there is room: " + again);
+    std::size_t changed = 0;
+    const auto after = stick.contents();
+    for (const auto &[file, bytes] : before) {
+        changed += file.ends_with(".EXT") && after.count(file) && after.at(file) != bytes ? 1 : 0;
+    }
+    check(changed == Tracks, name + ": and every track's analysis file is written");
+    const std::string undone = editing.undo();
+    check(undone.empty(), name + ": Undo ends well: " + undone);
+    same(before, stick.contents(), name + ": undone");
+}
+
 // An undo asks for its own room, which is less than a save has to have: one
 // that fits is not held to a save's.
 void undoFits()
@@ -850,6 +929,7 @@ int main(int argc, char **argv)
                   };
                   refused("rest", rest, false, backupBytesOf(rest, false) + ForAJournalOnly, shortOfRoom);
               }},
+             {"onelibrary-tracks", manyOneLibraryTracks},
              {"second-half", secondHalf},
              {"fits", fits},
              {"undo-fits", undoFits},
