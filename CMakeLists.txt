@@ -118,7 +118,6 @@ endif()
 # cmake/dependency-submodules.txt instead; this step regenerates the
 # real .gitmodules from it and initializes the submodules below on
 # every configure, so a fresh checkout just works with plain `cmake`.
-find_package(Git QUIET)
 if(GIT_EXECUTABLE)
     execute_process(
         COMMAND ${CMAKE_COMMAND} -E copy
@@ -9770,7 +9769,6 @@ endforeach()
 # test requires a fixture this one cleans up, which makes ctest run it
 # after all of them, and add it to a -R subset too. Only in a git checkout:
 # a source tarball has no record of what is tracked.
-find_package(Git QUIET)
 if(GIT_EXECUTABLE AND EXISTS "${CMAKE_SOURCE_DIR}/.git")
     foreach(_seabass_test IN LISTS _seabass_registered_tests)
         set_property(TEST ${_seabass_test} APPEND PROPERTY FIXTURES_REQUIRED seabass_fixture_tree)
