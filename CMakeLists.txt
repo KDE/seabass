@@ -741,6 +741,7 @@ add_library(seabass_core_testing STATIC
     src/domain/track_matching.cpp
     src/domain/usb_filesystem.cpp
     src/infrastructure/backup/filesystem_backup_store.cpp
+    src/infrastructure/backup/stick_space.cpp
     src/infrastructure/utc_timestamp.cpp
     src/infrastructure/backup/stick_write_lock.cpp
     src/infrastructure/benchmark/stick_performance_probe.cpp

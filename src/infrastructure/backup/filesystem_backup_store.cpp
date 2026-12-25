@@ -1025,16 +1025,14 @@ bool FilesystemBackupStore::restore(const std::string &id)
     // (issue #27). Measured on every volume involved -- the backups
     // directory's, and each target's, since a recorded path can be
     // absolute and off the stick -- and the smallest counts.
-    // A volume that cannot be measured is left out rather than read as
-    // full: before this check existed such a restore simply ran, and a
-    // write that then fails still says so.
+    // A volume that cannot be measured, or says 0 free of 0, is left out
+    // rather than read as full: before this check existed such a restore
+    // simply ran, and a write that then fails still says so.
     const std::uint64_t needed = restoreSpaceNeeded(manifest.entries, opened);
     std::optional<std::uint64_t> available;
     const auto measure = [&](const fs::path &path) {
-        std::error_code spaceEc;
-        const fs::space_info space = fs::space(path, spaceEc);
-        if (!spaceEc) {
-            available = std::min<std::uint64_t>(available.value_or(space.available), space.available);
+        if (const auto free = freeBytesIfKnown(path)) {
+            available = std::min(available.value_or(*free), *free);
         }
     };
     measure(m_baseDirectory);

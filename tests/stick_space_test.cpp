@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <string>
 
 #include "infrastructure/backup/stick_space.hpp"
@@ -119,6 +120,26 @@ int main()
         assert(measured.worstCaseBackupBytes == 3000 + 5000 + 7000 + 1000);
         std::cout << "case 4 (analysis files of both kinds and catalogs counted, audio not) OK\n";
 
+        fs::remove_all(root);
+    }
+
+    // ---- the bytes a save may use ----------------------------------------
+    {
+        const fs::path root = seabass::testing::scratchRoot() / "seabass-stick-space-free";
+        fs::remove_all(root);
+        fs::create_directories(root);
+        assert(freeBytesIfKnown(root).has_value() && "a disk that is there says how much it has");
+        const auto nowhere = freeBytesIfKnown(root / "not-there");
+        assert(!nowhere && "a volume that cannot be asked is not one with 0 bytes free");
+        assert(availableBytes(root / "not-there") == 0);
+
+        setFreeBytesMeterForTesting([](const fs::path &) { return std::optional<std::uint64_t>(12345); });
+        assert(freeBytesIfKnown(root) == 12345u && availableBytes(root) == 12345);
+        setFreeBytesMeterForTesting([](const fs::path &) { return std::optional<std::uint64_t>(); });
+        assert(!freeBytesIfKnown(root) && availableBytes(root) == 0);
+        setFreeBytesMeterForTesting({});
+        assert(freeBytesIfKnown(root).has_value());
+        std::cout << "case 5 (free bytes are known or not, and not known is not 0) OK\n";
         fs::remove_all(root);
     }
 

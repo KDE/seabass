@@ -5,6 +5,8 @@
 #include "infrastructure/backup/stick_space.hpp"
 
 #include <algorithm>
+#include <system_error>
+#include <utility>
 
 #include "infrastructure/paths/utf8_path.hpp"
 
@@ -37,6 +39,12 @@ bool isAnalysisFile(const fs::path &path)
     // EditSessionHost's "Not enough room" dialog quotes at the user.
     // Understating there says a backup fits when it does not.
     return ext == ".EXT" || ext == ".DAT";
+}
+
+FreeBytesMeter &meterForTesting()
+{
+    static FreeBytesMeter meter;
+    return meter;
 }
 
 // The catalogs a save can rewrite whole. Small next to the analysis
@@ -79,6 +87,29 @@ bool StickSpace::backupGoesLocal() const
         return true;  // it would not fit at all
     }
     return freeBytes - worstCaseBackupBytes < headroomBytes();
+}
+
+void setFreeBytesMeterForTesting(FreeBytesMeter meter)
+{
+    meterForTesting() = std::move(meter);
+}
+
+std::optional<std::uint64_t> freeBytesIfKnown(const fs::path &path)
+{
+    if (meterForTesting()) {
+        return meterForTesting()(path);
+    }
+    std::error_code ec;
+    const fs::space_info info = fs::space(path, ec);
+    if (ec || (info.capacity == 0 && info.available == 0)) {
+        return std::nullopt;
+    }
+    return static_cast<std::uint64_t>(info.available);
+}
+
+std::uint64_t availableBytes(const fs::path &path)
+{
+    return freeBytesIfKnown(path).value_or(0);
 }
 
 StickSpace measureStickSpace(const fs::path &stickRoot)

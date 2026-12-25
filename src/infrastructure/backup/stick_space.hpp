@@ -6,6 +6,8 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
+#include <optional>
 #include <system_error>
 
 namespace seabass::infrastructure::backup
@@ -14,11 +16,11 @@ namespace seabass::infrastructure::backup
 // Whether a stick can afford to hold this library's backups, and the
 // numbers a person needs to decide what to do about it.
 //
-// A cue backup is written before anything on the stick changes and it
-// stays there afterwards, so on a stick with no room the backup goes to
-// local disk instead and undo stops being portable. That is worth saying
-// before the first change is staged rather than after the work is done,
-// which is why this is measured when an edit session opens.
+// A backup is written to the stick before anything on it changes and it
+// stays there afterwards, so a stick with no room for it cannot be saved
+// to: such a save is refused (SaveContext::shortOfRoom()). That is worth
+// saying before the first change is staged rather than after the work is
+// done, which is why this is measured when an edit session opens.
 struct StickSpace
 {
     std::uint64_t capacityBytes = 0;
@@ -42,7 +44,8 @@ struct StickSpace
     // 318 MB of analysis files, and at the same ~160 KB per track a
     // ten-thousand-track library is about 1.6 GB. So the question is never
     // "is this stick low" on its own, but "will it still have room once
-    // this backup is on it".
+    // this backup is on it". The name is from when such a backup was to go
+    // to this computer; none ever does.
     bool backupGoesLocal() const;
 };
 
@@ -51,15 +54,19 @@ struct StickSpace
 // warning nobody can act on.
 StickSpace measureStickSpace(const std::filesystem::path &stickRoot);
 
-// The bytes a write at `path` can use, 0 when the volume cannot be asked:
-// for a caller that would rather refuse than write on a guess. The one
-// measurement for the whole write side -- restore, clone, compact and the
-// backup store all call this.
-inline std::uint64_t availableBytes(const std::filesystem::path &path)
-{
-    std::error_code ec;
-    const std::filesystem::space_info info = std::filesystem::space(path, ec);
-    return ec ? 0 : info.available;
-}
+// The bytes a write at `path` can use, or nothing when the volume cannot
+// say: the call fails, or it answers 0 free of a capacity of 0, as some
+// network and phone mounts do. For a check that must not read "could not be
+// asked" as "full".
+std::optional<std::uint64_t> freeBytesIfKnown(const std::filesystem::path &path);
+
+// The same, 0 when the volume cannot say: for a caller that would rather
+// refuse than write on a guess, and for the texts.
+std::uint64_t availableBytes(const std::filesystem::path &path);
+
+// Test seam: while set, freeBytesIfKnown() answers with it, so a test can have
+// a stick of any size without filling a disk.
+using FreeBytesMeter = std::function<std::optional<std::uint64_t>(const std::filesystem::path &)>;
+void setFreeBytesMeterForTesting(FreeBytesMeter meter);
 
 }  // namespace seabass::infrastructure::backup
