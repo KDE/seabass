@@ -2080,6 +2080,9 @@ void restateNumberOfContents(SqlCipherDb &db)
     }
 }
 
+// Defined with the playlist edits below.
+void renumberPlaylistContent(SqlCipherDb &db, int64_t playlistId);
+
 }  // namespace
 
 void OneLibraryCueWriter::removeTrackByPath(const std::string &filePath)
@@ -2109,7 +2112,15 @@ void OneLibraryCueWriter::removeTracksByContentIds(const std::vector<int64_t> &c
             // order, exactly like writeCuesForPath()'s own
             // hotCueBankList_cue -> cue ordering, extended one level up
             // to content itself.
+            std::set<int64_t> playlists;
             for (int64_t contentId : contentIds) {
+                {
+                    SqlCipherStatement in(db, "SELECT DISTINCT playlist_id FROM playlist_content WHERE content_id = ?");
+                    in.bindInt64(1, contentId);
+                    while (in.step()) {
+                        playlists.insert(in.columnInt64(0));
+                    }
+                }
                 {
                     SqlCipherStatement delBank(db,
                                                 "DELETE FROM hotCueBankList_cue WHERE cue_id IN "
@@ -2133,6 +2144,10 @@ void OneLibraryCueWriter::removeTracksByContentIds(const std::vector<int64_t> &c
                     delContent.bindInt64(1, contentId);
                     delContent.run();
                 }
+            }
+            // No gap where the track was, as when an entry is taken out.
+            for (int64_t playlistId : playlists) {
+                renumberPlaylistContent(db, playlistId);
             }
             restateNumberOfContents(db);
             db.exec("COMMIT;");

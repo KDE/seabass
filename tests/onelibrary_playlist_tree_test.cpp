@@ -319,6 +319,32 @@ int main(int argc, char **argv)
     }
     std::cout << "step 8 (a removal by id between two of one path) OK\n";
 
+    // 9. A track deleted from the library leaves no gap in any playlist it
+    //    was in, and every other entry in its order.
+    {
+        const std::string a01 = file("Tone Artist 01", "Tone Album 01", "a01.mp3");
+        const std::string a02 = file("Tone Artist 02", "Tone Album 02", "a02.mp3");
+        const std::string a03 = file("Tone Artist 03", "Tone Album 03", "a03.mp3");
+        const std::int64_t first = w.createPlaylist("", "First", false);
+        const std::int64_t second = w.createPlaylist("", "Second", false);
+        for (const auto &f : {a01, a02, a03}) {
+            assert(w.addToPlaylistById(first, f));
+        }
+        for (const auto &f : {a02, a03, a01}) {
+            assert(w.addToPlaylistById(second, f));
+        }
+        const auto before = w.playlistContentById(first);
+        assert(before.size() == 3);
+        const std::int64_t id1 = before[0].first;
+        const std::int64_t id2 = before[1].first;
+        const std::int64_t id3 = before[2].first;
+        w.removeTracksByContentIds({id2});
+        using Rows = std::vector<std::pair<int64_t, int64_t>>;
+        assert((w.playlistContentById(first) == Rows{{id1, 1}, {id3, 2}}));
+        assert((w.playlistContentById(second) == Rows{{id3, 1}, {id1, 2}}));
+    }
+    std::cout << "step 9 (a deleted track leaves no gap in its playlists) OK\n";
+
     writer.reset();
     std::error_code ignored;
     fs::remove_all(stick, ignored);
