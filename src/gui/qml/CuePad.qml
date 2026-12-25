@@ -35,12 +35,14 @@ AbstractButton {
     // There is a menu for this pad: a long press opens it, and does not press
     // the pad as well.
     property bool hasMenu: false
+    // The pad last used, which Delete and the Menu key are for.
+    property bool ringed: false
 
     // The pad went down: the moment a press is taken at.
     signal pressBegan()
     // Clicked, tapped, or Return on it.
     signal activated()
-    // Right click, long press or the Menu key.
+    // Right click or long press.
     signal menuRequested()
 
     readonly property bool filled: root.padState === "taken" || root.padState === "loop"
@@ -79,7 +81,6 @@ AbstractButton {
     }
     Keys.onReturnPressed: (event) => root.pressedByKey(event)
     Keys.onEnterPressed: (event) => root.pressedByKey(event)
-    Keys.onMenuPressed: root.menuRequested()
     function pressedByKey(event) {
         if (!event.isAutoRepeat) {
             root.pressBegan();
@@ -96,6 +97,11 @@ AbstractButton {
     }
     TapHandler {
         acceptedButtons: Qt.RightButton
+        onPressedChanged: {
+            if (pressed) {
+                root.pressBegan();
+            }
+        }
         onTapped: root.menuRequested()
     }
 
@@ -146,10 +152,10 @@ AbstractButton {
         border.color: root.holdsCue ? (root.filled && root.hovered ? Theme.text : root.cueColor) : Theme.border
     }
 
-    // The keyboard's ring, off the pad's own colour.
+    // Off the pad's own colour.
     Rectangle {
         objectName: "cuePadRing"
-        visible: root.visualFocus
+        visible: root.ringed || root.visualFocus
         anchors.fill: parent
         anchors.margins: -Theme.snap(2)
         color: "transparent"
