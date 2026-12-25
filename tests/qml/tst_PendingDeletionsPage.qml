@@ -69,6 +69,7 @@ TestCase {
     }
     function cleanup() {
         stickFixture.setSavesFindTheStickTight(false);
+        stickFixture.measureBytesFreeAgain();
         controllerFixture.restoreStickIdentityProbe();
     }
 
@@ -250,6 +251,55 @@ TestCase {
             page.cleanupController.refreshPendingDeletions();
         }
         tryCompare(list, "count", 0, 10000, "after Undo too, no deleted file is listed again");
+    }
+
+    // With no room for the undo copy the question says so before the click,
+    // once, and nothing of it when there is room or nobody can tell (#471).
+    function test_f_saysBeforehandThatThereIsNoUndoCopy() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(backupFixture.orphanFile(stick, "rekordbox", "Contents/orphan-a.mp3", "Left Behind", "RB"));
+        const page = makePage(stick);
+        const list = findChild(page, "pendingListView");
+        tryCompare(list, "count", 1, 10000);
+        const session = sessionOf(page);
+        tryVerify(() => session.stickSpaceMeasured, 10000);
+        mouseClick(findChild(page, "selectAllButton"));
+        tryCompare(page.cleanupController, "pendingDeletionsIncludedCount", 1, 5000);
+        const confirm = findChild(page, "saveConfirmDialog");
+        const button = findChild(page, "saveButton");
+        tryVerify(() => button.visible && button.enabled, 5000);
+        const looked = createTemporaryObject(signalSpyComponent, testCase,
+                                             {target: session, signalName: "undoCopyLeftOutChanged"});
+        const usual = "Undo Last Save cannot bring these back.\n\n";
+        // Asks, waits for the look at the room, and declines.
+        const detailOnceLooked = () => {
+            looked.clear();
+            mouseClick(button);
+            tryVerify(() => confirm.opened, 5000, "Save asks first");
+            tryVerify(() => looked.count > 0, 5000, "and looks at the room");
+            const detail = confirm.detailText;
+            mouseClick(findChild(confirm, "keepEditingBeforeSaveButton"));
+            tryVerify(() => !confirm.visible, 5000);
+            return detail;
+        };
+        stickFixture.setBytesFree(64 * 1024 * 1024);
+        let detail = detailOnceLooked();
+        verify(detail.startsWith(usual), "with room: " + detail);
+        stickFixture.setBytesFree(0);
+        detail = detailOnceLooked();
+        verify(detail.startsWith("Undo Last Save cannot bring these back, and this time it is not offered afterwards: "
+                                 + "the stick has no room for the copy it needs.\n\n"), "full: " + detail);
+        compare(detail.split("Undo Last Save").length, 2, "said once: " + detail);
+        stickFixture.setBytesFreeCannotBeMeasured();
+        detail = detailOnceLooked();
+        verify(detail.startsWith(usual), "not measured: " + detail);
+
+        // And as it says, so it is.
+        stickFixture.setBytesFree(0);
+        const result = saveFromThePage(page);
+        compare(result.summary.error, "", JSON.stringify(result.summary));
+        verify(!stickFixture.fileExists(stick + "/Contents/orphan-a.mp3"), "the file is deleted");
+        verify(!session.canUndo, "and Undo Last Save is not offered");
     }
 
     // Leaving with something staged asks, and does not leave.

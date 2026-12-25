@@ -42,6 +42,7 @@
 #include "infrastructure/local/rekordbox_baseline_file.hpp"
 #include "infrastructure/paths/read_access.hpp"
 #include "infrastructure/backup/stick_locks.hpp"
+#include "infrastructure/backup/stick_space.hpp"
 #include "infrastructure/backup/interrupted_save.hpp"
 #include "infrastructure/backup/filesystem_backup_store.hpp"
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
@@ -777,7 +778,36 @@ class StickFixture : public QObject
 {
     Q_OBJECT
 public:
-    using QObject::QObject;
+    // Asks the system like the original until a test says otherwise. Set here
+    // once, before anything measures: later only what it answers changes.
+    explicit StickFixture(QObject *parent = nullptr) : QObject(parent)
+    {
+        if (std::exchange(s_meterSet, true)) {
+            return;
+        }
+        namespace backup = seabass::infrastructure::backup;
+        backup::spaceMeterForTesting() = [](const std::filesystem::path &path,
+                                            std::error_code &ec) -> std::optional<backup::SpaceFigures> {
+            const std::int64_t bytes = s_bytesFree;
+            if (bytes == MeasureTheDisk) {
+                return backup::measureSpaceFigures(path, ec);
+            }
+            if (bytes == CannotBeMeasured) {
+                ec = std::make_error_code(std::errc::not_supported);
+                return std::nullopt;
+            }
+            backup::SpaceFigures figures;
+            figures.filesystemBytes = static_cast<std::uint64_t>(bytes);
+            return figures;
+        };
+    }
+
+    // What a write finds free from now on, on every disk: for a save on a full
+    // stick. Bytes, or one of the two below. A look at the room only: a write
+    // itself does not fail.
+    Q_INVOKABLE void setBytesFree(double bytes) { s_bytesFree = static_cast<std::int64_t>(bytes); }
+    Q_INVOKABLE void setBytesFreeCannotBeMeasured() { s_bytesFree = CannotBeMeasured; }
+    Q_INVOKABLE void measureBytesFreeAgain() { s_bytesFree = MeasureTheDisk; }
 
     ~StickFixture() override
     {
@@ -3626,6 +3656,10 @@ private:
         return p;
     }
 
+    static constexpr std::int64_t MeasureTheDisk = -1;
+    static constexpr std::int64_t CannotBeMeasured = -2;
+    static inline std::atomic<std::int64_t> s_bytesFree{MeasureTheDisk};
+    static inline bool s_meterSet = false;
     QStringList m_roots;
     struct Held
     {

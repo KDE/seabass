@@ -793,6 +793,190 @@ void oldBackupsAtZero()
     same(before, stick.contents(), "old backups");
 }
 
+// A file of 1 MB no library names, on the stick's list of files to delete.
+infrastructure::cleanup::PendingDeletion orphan(const Stick &stick, const std::string &name)
+{
+    const fs::path file = stick.root / "Contents" / name;
+    fs::create_directories(file.parent_path());
+    std::ofstream(file, std::ios::binary) << std::string(Mib, 'a');
+    infrastructure::cleanup::PendingDeletion entry;
+    entry.format = "rekordbox";
+    entry.filePath = pathToUtf8(file);
+    entry.title = "Left Behind";
+    entry.fileSizeBytes = Mib;
+    infrastructure::cleanup::PendingDeletionManifest(
+        pathToUtf8(infrastructure::paths::stickPendingDeletions(stick.root)), pathToUtf8(stick.root))
+        .append(entry);
+    return entry;
+}
+
+using Orphans = std::vector<infrastructure::cleanup::PendingDeletion>;
+
+bool isThere(const infrastructure::cleanup::PendingDeletion &entry)
+{
+    return fs::exists(pathFromUtf8(entry.filePath));
+}
+
+// Fails after what was staged before it, and needs no undo copy either.
+class FailsLast : public PendingChange
+{
+public:
+    explicit FailsLast(QString owner) : m_owner(std::move(owner)) {}
+    QString id() const override { return QStringLiteral("test:fails-last"); }
+    QString owner() const override { return m_owner; }
+    QString description() const override { return QStringLiteral("fail"); }
+    QString unit() const override { return QStringLiteral("things"); }
+    QStringList formatsTouched() const override { return {}; }
+    bool savesWithoutUndoCopy() const override { return true; }
+    ChangeOutcome apply(SaveContext &) override { return ChangeOutcome::failure(QStringLiteral("the test's failure")); }
+
+private:
+    QString m_owner;
+};
+
+// Undo Last Save after Free Up Space without a copy: there is none for it,
+// and an earlier save's is not offered in its place (#471).
+void earlierSaveAtZero()
+{
+    const std::string name = "earlier-save";
+    Stick stick(name);
+    const Orphans files{orphan(stick, "orphan.mp3")};
+    const auto nothingOffered = [&name](const LibraryEditSession *session, const std::string &when) {
+        check(!session->canUndo() && !session->interruptedSave(), name + ": no undo is offered " + when);
+    };
+    {
+        Editing editing(stick, name);
+        check(editing.session->stage(rating(stick)), name + ": the rating is staged");
+        const std::string first = editing.save();
+        check(first.empty() && editing.session->canUndo(), name + ": the earlier save can be undone: " + first);
+        check(editing.session->stage(std::make_unique<DeletePendingFilesChange>(stick.pioneerQ(), files)), name + ": staged");
+        stick.leave(0);
+        const std::string error = editing.save();
+        check(error.empty() && !isThere(files.front()), name + ": the file is deleted: " + error);
+        nothingOffered(editing.session, "after it");
+
+        editing.session->setStickPresent(false, QStringLiteral("hardware"));
+        editing.session->setStickPresent(true, QStringLiteral("hardware"));
+        nothingOffered(editing.session, "with the stick put in again");
+
+        const QString library = QStringLiteral("lib-") + QString::fromStdString(name);
+        editing.registry.closeSession(library);
+        nothingOffered(editing.registry.openSession(library, QStringLiteral("FULL"), stick.pioneerQ(), stick.engineQ()),
+                       "on the next page");
+    }
+    const Editing again(stick, name);
+    nothingOffered(again.session, "with Seabass started again");
+}
+
+// The same where it does not end well: the file is gone, and what is on the
+// stick is no longer what the earlier save left.
+void earlierSaveThenFailureAtZero()
+{
+    const std::string name = "earlier-failure";
+    Stick stick(name);
+    const Orphans files{orphan(stick, "orphan.mp3")};
+    Editing editing(stick, name);
+    check(editing.session->stage(rating(stick)), name + ": the rating is staged");
+    const std::string first = editing.save();
+    check(first.empty() && editing.session->canUndo(), name + ": the earlier save can be undone: " + first);
+    auto deletes = std::make_unique<DeletePendingFilesChange>(stick.pioneerQ(), files);
+    const QString owner = deletes->owner();
+    check(editing.session->stage(std::move(deletes)), name + ": staged");
+    check(editing.session->stage(std::make_unique<FailsLast>(owner)), name + ": the failure is staged");
+    stick.leave(0);
+    const std::string error = editing.save();
+    check(has(error, "the test's failure") && !isThere(files.front()), name + ": failed with the file deleted: " + error);
+    check(!editing.session->canUndo() && !editing.session->interruptedSave(), name + ": no undo is offered");
+}
+
+// An earlier save that never finished is offered by its note on the stick.
+// Once Free Up Space without a copy deletes something the note must be gone,
+// not only at its end: the stick may be pulled before that. Until then the
+// offer stands.
+void earlierCutOffAtZero()
+{
+    const std::string name = "earlier-cut-off";
+    Stick stick(name);
+    withPlaylist(stick);
+    std::vector<std::string> ids;
+    for (const auto &entry : fs::directory_iterator(pathFromUtf8(stick.backups()))) {
+        if (entry.is_directory()) {
+            ids.push_back(pathToUtf8(entry.path().filename()));
+        }
+    }
+    const Orphans files{orphan(stick, "orphan one.mp3"), orphan(stick, "orphan two.mp3")};
+    infrastructure::cleanup::PendingDeletion used = files.front();
+    used.filePath = stick.file;
+    infrastructure::cleanup::PendingDeletionManifest(
+        pathToUtf8(infrastructure::paths::stickPendingDeletions(stick.root)), pathToUtf8(stick.root))
+        .append(used);
+    check(!ids.empty() && backup::noteSaveInProgress(stick.backups(), ids), name + ": the note is written");
+    {
+        const Editing editing(stick, name);
+        check(editing.session->canUndo() && editing.session->interruptedSave(), name + ": the earlier save is offered");
+    }
+    stick.leave(0);
+    // Without the session, which clears the note when the save has ended.
+    const auto run = [&](const Orphans &staged, std::function<bool()> stickWentAway) {
+        application::CancellationToken token;
+        SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, stick.pioneerQ(), stick.engineQ());
+        ctx.setStickWentAway(std::move(stickWentAway));
+        const std::vector<std::shared_ptr<PendingChange>> changes{
+            std::make_shared<DeletePendingFilesChange>(stick.pioneerQ(), staged)};
+        return runSaveLoop(changes, ctx).error.toStdString();
+    };
+    const std::string kept = run({used}, [] { return false; });
+    check(kept.empty() && isThere(used), name + ": the file a track uses is left: " + kept);
+    check(backup::interruptedSaveRecords(stick.backups()) == ids, name + ": nothing deleted: the earlier save is still offered");
+
+    const std::string pulled = run(files, [&] { return !isThere(files.front()); });
+    check(!isThere(files.front()) && isThere(files.back()), name + ": pulled after the first file: " + pulled);
+    const Editing again(stick, name);
+    check(!again.session->canUndo() && !again.session->interruptedSave(), name + ": no undo is offered afterwards");
+}
+
+// What the page says before Save about the copy, and what Save then does, go
+// by one reckoning: said too when a small copy might just have fitted.
+void saidBeforeSave()
+{
+    const std::string name = "said-before";
+    Stick stick(name);
+    const Orphans files{orphan(stick, "orphan.mp3")};
+    Editing editing(stick, name);
+    const auto leftOut = [&](const std::string &when) {
+        QSignalSpy looked(editing.session, SIGNAL(undoCopyLeftOutChanged()));
+        QMetaObject::invokeMethod(editing.session, "lookAtRoomForUndoCopy");
+        check(looked.isValid() && (!looked.isEmpty() || looked.wait(tests::HangLimitMs)), name + ": looked at " + when);
+        return editing.session->property("undoCopyLeftOut").toBool();
+    };
+    check(editing.session->stage(std::make_unique<DeletePendingFilesChange>(stick.pioneerQ(), files)), name + ": staged");
+    check(!leftOut("with room"), name + ": there is room");
+    stick.leave(0);
+    check(leftOut("with nothing free"), name + ": no room with nothing free");
+    // The session's own measurement is over before the meter is changed.
+    QSignalSpy measured(editing.session, &LibraryEditSession::stickSpaceChanged);
+    check(editing.session->stickSpaceMeasured() || measured.wait(tests::HangLimitMs), name + ": the stick is measured");
+    const backup::SpaceMeter meter = std::exchange(
+        backup::spaceMeterForTesting(), [](const fs::path &, std::error_code &) { return std::optional<backup::SpaceFigures>(); });
+    check(!leftOut("without a measurement"), name + ": nothing is said when it cannot be measured");
+    backup::spaceMeterForTesting() = meter;
+    stick.makeRoom();
+    stick.leave(500 * Kib);
+    check(leftOut("with 500 KB free"), name + ": no room with 500 KB free");
+    const int records = stick.records();
+    const std::string error = editing.save();
+    check(error.empty() && !isThere(files.front()), name + ": saved: " + error);
+    check(stick.records() == records && !editing.session->canUndo(), name + ": without a copy, as was said");
+    check(has(editing.session->lastSummary().value(QStringLiteral("notes")).toString().toStdString(), "no room for a copy"),
+          name + ": and said again at the end");
+
+    // A save that has to have its copy is not one of these: it is refused.
+    stick.makeRoom();
+    check(editing.session->stage(rating(stick)), name + ": the rating is staged");
+    stick.leave(0);
+    check(!leftOut("with a rating staged"), name + ": not said of an edit");
+}
+
 // Done without the copy only where every change of the save can be: with one
 // among them that writes something Undo has to bring back, nothing is.
 void mixedAtZero()
@@ -1600,6 +1784,10 @@ int main(int argc, char **argv)
              {"free-up-space-zero", freeUpSpaceAtZero},
              {"old-backups-zero", oldBackupsAtZero},
              {"mixed-zero", mixedAtZero},
+             {"earlier-save-zero", earlierSaveAtZero},
+             {"earlier-failure-zero", earlierSaveThenFailureAtZero},
+             {"earlier-cut-off-zero", earlierCutOffAtZero},
+             {"said-before-save", saidBeforeSave},
              {"tight-rating", [&] { tight("tight-rating", rating, false); }},
              {"tight-playlist", [&] { tight("tight-playlist", playlistAdd, true); }},
              // Enough to put it back, not with the backup as well: a playlist
