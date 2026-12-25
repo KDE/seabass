@@ -276,6 +276,13 @@ public:
     // is stored once. For the room the save asks for before it starts.
     virtual void imagesForEngineDatabase(std::map<std::string, std::uint64_t> &images) const { (void)images; }
 
+    // Whether a save of only such changes may go on when the stick is too
+    // full for its undo copy (#471). For Free Up Space, which makes the room:
+    // what it removes is in no undo copy, and what it leaves on the stick,
+    // stopped at any point, needs none to be put right. False for everything
+    // that writes something Undo Last Save has to bring back.
+    virtual bool savesWithoutUndoCopy() const { return false; }
+
     // Files it replaces without declaring them above: Undo Last Save's.
     // The save waits for another program to close them before it starts.
     virtual std::vector<std::string> otherFilesReplaced() const { return {}; }

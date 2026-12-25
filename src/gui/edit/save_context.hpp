@@ -478,6 +478,10 @@ public:
     };
     std::optional<ShortOfRoom> shortOfRoomToPutBack(const std::vector<BackupTarget> &targets,
                                                     bool withUndoCopy = false) const;
+    // The same for a save whose undo copy did not fit, one that writes no
+    // database too (#471). Not set either when the stick seems to have the
+    // room: one that was found full can go on refusing.
+    std::optional<ShortOfRoom> shortOfRoomForUndoCopy(const std::vector<BackupTarget> &targets) const;
     // What that was asked for, before the first change is applied. A file
     // backed up later that is not among them was missing in some change's
     // filesToBackup(): it is written to the log and kept in the list, and

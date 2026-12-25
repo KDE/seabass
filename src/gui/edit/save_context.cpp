@@ -1070,6 +1070,24 @@ std::optional<SaveContext::ShortOfRoom> SaveContext::shortOfRoomToPutBack(const 
     return room;
 }
 
+std::optional<SaveContext::ShortOfRoom> SaveContext::shortOfRoomForUndoCopy(const std::vector<BackupTarget> &targets) const
+{
+    ShortOfRoom room;
+    room.needed = roomToPutBack(targets);
+    if (room.needed == 0) {
+        room.needed = LateBackupReserve;
+    }
+    for (const auto &[label, files] : planBackup(targets).byLabel) {
+        room.needed += bytesOf(files);
+    }
+    const auto free = infrastructure::backup::availableBytes(pathFromUtf8(stickRoot()));
+    if (!free || *free >= room.needed) {
+        return std::nullopt;
+    }
+    room.free = *free;
+    return room;
+}
+
 void SaveContext::backupAllNow(const std::vector<BackupTarget> &targets, bool tickProgress,
                                std::optional<std::uint64_t> progressCap)
 {

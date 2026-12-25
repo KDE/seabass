@@ -39,6 +39,13 @@ namespace seabass::gui
 // fails a save: a failed save puts back what it backed up, and the lists
 // put back while the files stay deleted would be the one thing worse than
 // a note.
+//
+// A stick with no room even for that small backup is saved without it
+// (savesWithoutUndoCopy(), #471): this is how a full stick gets room. A
+// file only goes once every library on the stick was read again and none
+// names it, and the list is written after the files are gone. Stopped in
+// between, by a pull or a crash, it still names files that are gone, and
+// the next pass takes those entries out.
 
 inline const QString FreeUpSpaceOwner = QStringLiteral("free-up-space");
 
@@ -99,6 +106,7 @@ public:
     QStringList formatsTouched() const override { return {}; }
     QStringList targetPaths() const override { return {m_libraryPath}; }
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
+    bool savesWithoutUndoCopy() const override { return true; }
     ChangeOutcome apply(SaveContext &ctx) override;
 
     const std::vector<infrastructure::cleanup::PendingDeletion> &files() const { return m_files; }
@@ -137,6 +145,7 @@ public:
     QStringList formatsTouched() const override { return {}; }
     QStringList targetPaths() const override { return {m_libraryPath}; }
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
+    bool savesWithoutUndoCopy() const override { return true; }
     ChangeOutcome apply(SaveContext &ctx) override;
 
     const std::vector<std::string> &ids() const { return m_ids; }
@@ -181,6 +190,7 @@ public:
     QStringList formatsTouched() const override { return {}; }
     QStringList targetPaths() const override { return {m_libraryPath}; }
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
+    bool savesWithoutUndoCopy() const override { return true; }
     ChangeOutcome apply(SaveContext &ctx) override;
 
     const std::vector<KeptAnalysisToRemove> &entries() const { return m_entries; }

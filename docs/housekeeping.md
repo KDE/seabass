@@ -16,7 +16,8 @@ so nothing irreversible sits one stray click from a read-only view.
   keeps the best one. The audio files it orphans are not deleted; they
   are listed for the next tool.
 - **Free Up Space**: deletes the audio files earlier cleanups took
-  out of every library, after checking again that nothing uses them.
+  out of every library, after checking again that nothing uses them. It
+  also works on a stick with nothing free.
 - **Clean Up Stray Cues**: removes cues sitting at 0:00.
 - **Clean Up Recordings**: deletes set recordings the players left on the stick, below.
 

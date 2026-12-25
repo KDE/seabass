@@ -40,19 +40,34 @@ inline std::string stickFullMessage(bool nothingChanged)
           "in first: after a write found it full, a stick can go on refusing until then.";
 }
 
-// The same before anything is written, where what is missing is known
-// (SaveContext::shortOfRoomToPutBack()). Rounded away from each other, so
-// the two never read the same.
-inline std::string shortOfRoomMessage(std::uint64_t needed, std::uint64_t free)
+// The room a save needs and the room there is. Rounded away from each
+// other, so the two never read the same.
+inline std::string roomNeededSentence(std::uint64_t needed, std::uint64_t free)
 {
     const auto megabytes = [](std::uint64_t bytes, bool up) {
         constexpr std::uint64_t Tenth = 1024 * 1024 / 10;
         const std::uint64_t tenths = bytes / Tenth + (up ? 1 : 0);
         return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + " MB";
     };
-    return "Not saved: there is not enough room on the stick. This save needs " + megabytes(needed, true)
+    return "This save needs " + megabytes(needed, true)
         + " free, for its backup and to put everything back should a write fail, and " + megabytes(free, false)
-        + " is free. Nothing was changed. Make room on the stick, then save again.";
+        + " is free.";
+}
+
+// The same before anything is written, where what is missing is known
+// (SaveContext::shortOfRoomToPutBack()).
+inline std::string shortOfRoomMessage(std::uint64_t needed, std::uint64_t free)
+{
+    return "Not saved: there is not enough room on the stick. " + roomNeededSentence(needed, free)
+        + " Nothing was changed. Make room on the stick, then save again.";
+}
+
+// The backup itself met the full stick, and what is missing is known
+// (SaveContext::shortOfRoomForUndoCopy(), #471).
+inline std::string stickFullMessage(std::uint64_t needed, std::uint64_t free)
+{
+    return "Not saved: the stick is full. Nothing was changed. " + roomNeededSentence(needed, free)
+        + " Make room on the stick, then save again.";
 }
 
 }  // namespace seabass::gui

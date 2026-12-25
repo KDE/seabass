@@ -445,9 +445,25 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             const std::string why = what.rfind(prefix, 0) == 0 ? what : prefix + what;
             ctx.log().record("save: " + why);
             result.noRoom = isStickFull(e);
-            result.error = result.noRoom ? QString::fromStdString(stickFullMessage(true)) : QString::fromUtf8(why);
-            ctx.progress().finish();
-            return result;
+            // Free Up Space goes on (#471): it is how a full stick gets room.
+            if (!result.noRoom || !std::all_of(changes.begin(), changes.end(), [](const auto &change) {
+                    return change->savesWithoutUndoCopy();
+                })) {
+                const auto room = result.noRoom ? ctx.shortOfRoomForUndoCopy(mayWrite) : std::nullopt;
+                result.error = !result.noRoom ? QString::fromUtf8(why)
+                    : QString::fromStdString(room ? stickFullMessage(room->needed, room->free) : stickFullMessage(true));
+                ctx.progress().finish();
+                return result;
+            }
+            result.noRoom = false;
+            ctx.log().record("save: goes on without an undo copy, to make room");
+            ctx.onAfterCommit([&ctx](const SaveContext::AfterCommit &after) {
+                if (after.appliedIds.size() > after.skippedIds.size()) {
+                    ctx.addSummaryNote(QStringLiteral("The stick had no room for a copy of Seabass's own lists, so this "
+                                                      "was done without one. Undo Last Save could not have brought back "
+                                                      "what was removed in any case."));
+                }
+            });
         }
     }
 
