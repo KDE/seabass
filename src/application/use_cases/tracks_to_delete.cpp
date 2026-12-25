@@ -37,11 +37,14 @@ bool allThere(const std::vector<std::string> &spellings, infrastructure::paths::
     }
 }
 
-SameFile orAskTheStick(const SameFile &same, infrastructure::paths::FolderNames &folders)
+// tellFilesApart() for a delete, which also asks about files no library names.
+std::vector<SpelledFile> tellApartToDelete(const std::vector<std::string> &spellings, const SameFile &same,
+                                           infrastructure::paths::FolderNames &folders)
 {
-    return same ? same : SameFile([&folders](const std::string &a, const std::string &b) {
-        return infrastructure::paths::sameFileOnStick(a, b, folders);
-    });
+    const SameFile rowOf = [&folders](const std::string &rowFile, const std::string &file) {
+        return infrastructure::paths::isRowOfFile(rowFile, file, folders);
+    };
+    return tellFilesApart(spellings, same ? same : rowOf, rowOf);
 }
 
 bool anyUnsure(const std::vector<SpelledFile> &told)
@@ -70,10 +73,6 @@ public:
             }
         }
         infrastructure::paths::FolderNames folders;
-        const SameFile rowOf = [&folders](const std::string &rowFile, const std::string &file) {
-            return infrastructure::paths::isRowOfFile(rowFile, file, folders);
-        };
-        const SameFile sameFile = same ? same : rowOf;
         for (auto &[key, spellings] : spelled) {
             if (spellings.size() < 2) {
                 continue;
@@ -81,7 +80,7 @@ public:
             if (stop) {
                 stop();
             }
-            const std::vector<SpelledFile> told = tellFilesApart(spellings, sameFile, rowOf);
+            const std::vector<SpelledFile> told = tellApartToDelete(spellings, same, folders);
             if (anyUnsure(told)) {
                 m_unsure.emplace(key, allThere(spellings, folders));
                 continue;
@@ -168,7 +167,7 @@ std::optional<std::vector<std::string>> spellingsOfOtherFiles(const std::string 
         return others;
     }
     infrastructure::paths::FolderNames folders;
-    const std::vector<SpelledFile> told = tellFilesApart(distinct, orAskTheStick(same, folders));
+    const std::vector<SpelledFile> told = tellApartToDelete(distinct, same, folders);
     if (anyUnsure(told)) {
         return std::nullopt;
     }

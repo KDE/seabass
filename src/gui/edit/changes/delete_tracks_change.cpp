@@ -44,16 +44,15 @@ constexpr const char *Label = "delete-unplaylisted-tracks";
 constexpr const char *DeletedKey = "delete-tracks:deleted";
 using DeletedFiles = std::multimap<std::string, std::string>;
 
-// `entry`'s file is one of `deleted`: not when the stick says they are two
-// under one key, nor when it did and can no longer say.
+// `entry`'s file is one of `deleted`, by what the stick says: not when it
+// cannot tell, nor when it said they are two and can no longer say.
 bool deletedAlready(const DeletedFiles &deleted, const DeleteTracksChange::Entry &entry, infrastructure::paths::FolderNames &folders)
 {
     const auto [first, last] = deleted.equal_range(application::normalizedPathKey(entry.filePath));
     return std::any_of(first, last, [&](const auto &one) {
         const std::string &path = one.second;
-        return infrastructure::paths::spelledAlike(path, entry.filePath)
-               || (std::find(entry.otherFiles.begin(), entry.otherFiles.end(), path) == entry.otherFiles.end()
-                   && infrastructure::paths::sameFileOnStick(path, entry.filePath, folders) != std::optional<bool>(false));
+        return std::find(entry.otherFiles.begin(), entry.otherFiles.end(), path) == entry.otherFiles.end()
+               && infrastructure::paths::isRowOfFile(path, entry.filePath, folders) == std::optional<bool>(true);
     });
 }
 
@@ -258,8 +257,7 @@ void DeleteTracksChange::beforeSave(SaveContext &ctx)
                     continue;
                 }
                 if (application::normalizedPathKey(row.filePath) != key
-                    || (!infrastructure::paths::spelledAlike(row.filePath, file)
-                        && infrastructure::paths::sameFileOnStick(row.filePath, file, folders) == std::optional<bool>(false))) {
+                    || infrastructure::paths::isRowOfFile(row.filePath, file, folders) != std::optional<bool>(true)) {
                     continue;
                 }
                 for (const auto &membership : row.playlists) {
