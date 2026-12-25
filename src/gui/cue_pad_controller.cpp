@@ -596,6 +596,18 @@ CuePadController::Shown CuePadController::shown(int pad) const
     return {!cue ? QStringLiteral("free") : here ? QStringLiteral("taken") : QStringLiteral("elsewhere"), cue, engines};
 }
 
+bool CuePadController::hasOwnColour(int pad, const Shown &is) const
+{
+    if (!is.cue || !is.engines) {
+        return false;
+    }
+    const Change change = stagedOn(pad);
+    if (change && !change->staged().edit.color.value_or(std::string()).empty()) {
+        return false;
+    }
+    return QString::fromStdString(is.cue->color).compare(QString::fromStdString(enginePadColour(pad)), Qt::CaseInsensitive) == 0;
+}
+
 QString CuePadController::whyNot(int pad) const
 {
     if (!m_held) {
@@ -653,6 +665,7 @@ QVariantMap CuePadController::padMap(int pad) const
             {QStringLiteral("color"),
              is.cue && domain::hasColour(is.cue->color) ? QString::fromStdString(is.cue->color) : QString()},
             {QStringLiteral("defaultColor"), QString::fromStdString(enginePadColour(pad))},
+            {QStringLiteral("ownColor"), hasOwnColour(pad, is)},
             {QStringLiteral("positionMs"), is.cue ? is.cue->positionMs : -1.0},
             {QStringLiteral("unsaved"), change != nullptr},
             {QStringLiteral("change"), change ? change->description() : QString()},
@@ -822,9 +835,7 @@ bool CuePadController::setInEveryLibrary(int pad)
         edit.positionMs = std::round(is.cue->positionMs);
         edit.name = is.cue->comment;
         // Engine's own colour for the pad is what a cue without one gets there.
-        const QString color = QString::fromStdString(is.cue->color);
-        const bool own = is.engines && color.compare(QString::fromStdString(enginePadColour(pad)), Qt::CaseInsensitive) == 0;
-        edit.color = own ? std::string() : is.cue->color;
+        edit.color = hasOwnColour(pad, is) ? std::string() : is.cue->color;
     }
     return stage(edit);
 }

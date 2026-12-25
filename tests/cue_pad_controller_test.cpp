@@ -414,6 +414,19 @@ void testMerged()
     page.session->discard();
     check(page.pads.unsavedCount() == 0 && !page.unsaved(1), "Discard Changes takes it");
     checkIs(page.state(1), QStringLiteral("taken"), "pad 1 after Discard Changes");
+
+    // Engine's own colour for a pad, and the same one chosen, which the other
+    // libraries get too.
+    page.show(Lavc, Engine);
+    page.ready();
+    check(page.pads.setAt(6, PressedMs) && page.pad(6).value("ownColor").toBool(), "nobody chose a colour");
+    check(page.pads.setInEveryLibrary(6) && page.pad(6).value("ownColor").toBool(), "nor by setting it in every library");
+    const QString own = page.pad(6).value("defaultColor").toString();
+    check(page.pads.recolor(6, own) && !page.pad(6).value("ownColor").toBool(), "chosen");
+    check(page.pads.setInEveryLibrary(6), "in every library: " + page.pads.message().toStdString());
+    page.show(Lavc);
+    page.ready();
+    checkIs(page.pad(6).value("color").toString(), own, "pad 6 in DeviceLibrary keeps the colour chosen");
 }
 
 void testLeftAlone()

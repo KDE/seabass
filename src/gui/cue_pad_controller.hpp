@@ -70,6 +70,7 @@ class CuePadController : public QObject
     //                  saved yet) or "unknown"
     //   name, color    of the cue shown; color empty where the library has none
     //   defaultColor   Engine's own for the pad
+    //   ownColor       color is that one, as a cue nobody chose one for gets it
     //   positionMs     on the timeline cues are held on; -1 without a cue
     //   unsaved        an edit of it is staged
     //   change         that edit in words
@@ -213,6 +214,8 @@ private:
         bool engines = false;
     };
     Shown shown(int pad) const;
+    // Whether its colour is Engine's own for the pad, and nobody chose it.
+    bool hasOwnColour(int pad, const Shown &is) const;
     std::optional<double> placeAt(double playerMs, QString &why) const;
     bool stage(const PadEdit &edit);
     bool refuse(const QString &why);
