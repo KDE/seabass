@@ -97,6 +97,14 @@ TestCase {
     // are counts of what they include and a narrowing takes off whatever
     // staged tracks it leaves out.
 
+    // The list makes a row only once it is in view, and how many fit goes by
+    // the font: brought into view first, then waited for.
+    function shownRow(list, index) {
+        list.positionViewAtIndex(index, ListView.Contain);
+        tryVerify(() => list.itemAtIndex(index) !== null, 5000, "row " + index + " is there");
+        return list.itemAtIndex(index);
+    }
+
     // A page filled through the controller's scan-result door, with five
     // proposals: two from one NO NAME stick, one from another NO NAME
     // stick, two from RV2, across the playlists Warm Up, Closing and Peak
@@ -932,33 +940,32 @@ TestCase {
         verify(metadataRestoreFixture.setGridOverCues(page.controller, 2, "CannotTell", 0));
         waitForRendering(page);
         const list = findChild(page, "proposalList");
-        const first = list.itemAtIndex(0);
-        const note = findChild(first, "gridOverCuesLabel");
+        const note = findChild(shownRow(list, 0), "gridOverCuesLabel");
         verify(note && note.visible, "the row says it");
         compare(note.text,
                 "Analysis left as it is: the backup's beat grid would move the beat under 2 cue points set on today's grid.");
-        const unsure = findChild(list.itemAtIndex(2), "gridOverCuesLabel");
+        const unsure = findChild(shownRow(list, 2), "gridOverCuesLabel");
         compare(unsure.text, "Analysis left as it is: it could not be compared with the cue points on the track.");
 
         // Its tick is disabled, and the controller asked straight out
         // stages nothing either.
-        compare(findChild(list.itemAtIndex(2), "analysisCheckBox").enabled, false, "the beat grid's tick waits");
+        compare(findChild(shownRow(list, 2), "analysisCheckBox").enabled, false, "the beat grid's tick waits");
         page.controller.stageAnalysis(2);
-        compare(findChild(list.itemAtIndex(2), "analysisCheckBox").checked, false, "nor does asking for it");
+        compare(findChild(shownRow(list, 2), "analysisCheckBox").checked, false, "nor does asking for it");
         compare(page.controller.stagedCount, 0, "nothing staged");
 
         // Select All leaves both rows unticked.
         mouseClick(findChild(page, "selectAllButton"));
-        compare(findChild(first, "analysisCheckBox").checked, false, "Select All does not tick it");
-        compare(findChild(list.itemAtIndex(2), "analysisCheckBox").checked, false, "nor the one that cannot be told");
+        compare(findChild(shownRow(list, 0), "analysisCheckBox").checked, false, "Select All does not tick it");
+        compare(findChild(shownRow(list, 2), "analysisCheckBox").checked, false, "nor the one that cannot be told");
 
         // The row's own control does.
-        const anyway = findChild(first, "restoreAnywayCheckBox");
+        const anyway = findChild(shownRow(list, 0), "restoreAnywayCheckBox");
         verify(anyway && anyway.visible);
         compare(anyway.text, "Restore the grid anyway (2 cue points end up off the beat)");
         mouseClick(anyway);
         compare(anyway.checked, true);
-        compare(findChild(first, "analysisCheckBox").checked, true, "now it goes back");
+        compare(findChild(shownRow(list, 0), "analysisCheckBox").checked, true, "now it goes back");
     }
     // S1 of #453: with the row's cue points ticked too, the grid is
     // measured against the cues the same save restores, which sit on the
