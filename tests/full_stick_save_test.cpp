@@ -1689,6 +1689,7 @@ void coversInDatabase()
     // The same answer all through the save, so what the backup takes is no
     // part of it.
     const std::uint64_t enough = SaveContext::roomToPutBack({{database, {}}}) + Covers * 256 * Kib;
+    check(enough >= 2 * fs::file_size(pathFromUtf8(database)) + Covers * 256 * Kib + Mib, name + ": the database counts twice");
     backup::spaceMeterForTesting() = [enough](const fs::path &, std::error_code &) {
         backup::SpaceFigures figures;
         figures.filesystemBytes = enough - 64 * Kib;

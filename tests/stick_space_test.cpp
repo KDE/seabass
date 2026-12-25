@@ -18,6 +18,7 @@
 #include <iostream>
 #include <string>
 
+#include "infrastructure/backup/cluster_growth.hpp"
 #include "infrastructure/backup/stick_space.hpp"
 #include "infrastructure/system/available_memory.hpp"
 
@@ -169,6 +170,17 @@ int main()
         assert(!filesystemBytesOf({0, 0, 0}));
         assert(filesystemBytesOf({16 * Gb, 0, 0}) == 0u);
         assert(filesystemBytesOf({16 * Gb, 2 * Gb, 1 * Gb}) == 1 * Gb);
+
+        // What files grow by, for the cluster that asks for the most: the
+        // largest one past the end of a cluster, the smallest inside one.
+        ClusterGrowth past, inside, none;
+        past.add(128 * 1024, 128 * 1024 + 1);
+        assert(past.bytes() == 128 * 1024);
+        inside.add(1, 64 * 1024);
+        assert(inside.bytes() == 127 * 512);
+        none.add(100, 200);
+        none.add(5000, 1);
+        assert(none.bytes() == 0);
 
         // The figures reach the one measurement everybody asks.
         spaceMeterForTesting() = [](const fs::path &, std::error_code &) { return SpaceFigures{10 * Gb, true, 3 * Mb}; };
