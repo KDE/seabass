@@ -593,6 +593,7 @@ struct ListExemption
 {
     std::string catalog;  // "engine" for a player change, "rekordbox" for rekordbox's
     std::uint32_t id = 0;
+    bool nameOnly = false;  // a rename: only the playlist: key is its change
 };
 
 std::optional<std::vector<std::string>> listState(const Snapshot &snap, const std::string &catalog,
@@ -1043,10 +1044,11 @@ private:
                 // Sync may carry rekordbox's rename over to the player's
                 // playlist, and that keeps its members.
                 if (m_rekordboxRename) {
-                    for (ListPending &p : m_listPending) {
-                        if (p.catalog == "engine" && p.path == m_rekordboxRename->first) {
-                            p.followsRename = m_rekordboxRename->second;
-                        }
+                    m_renamedPaths[m_rekordboxRename->first] = m_rekordboxRename->second;
+                }
+                for (ListPending &p : m_listPending) {
+                    if (p.catalog == "engine" && m_renamedPaths.contains(p.path)) {
+                        p.followsRename = m_renamedPaths.at(p.path);
                     }
                 }
             }
@@ -1056,8 +1058,11 @@ private:
             // A Browse playlist save is Seabass's own: what it left is
             // what stays now.
             for (ListPending &p : m_listPending) {
-                if (m_allowed.playlists.contains(p.path)) {
-                    p.members = listState(after, p.catalog, p.path);
+                // Under rekordbox's new name once Sync carried it over.
+                const bool renamed = !p.followsRename.empty() && m_allowed.playlists.contains(p.followsRename);
+                const std::string &at = renamed ? p.followsRename : p.path;
+                if (m_allowed.playlists.contains(at)) {
+                    p.members = listState(after, p.catalog, at);
                 }
             }
         }
@@ -1660,7 +1665,7 @@ private:
             }
         }
         if (*did && rekordboxId) {
-            m_listLanded = ListExemption{side, *rekordboxId};
+            m_listLanded = ListExemption{side, *rekordboxId, side == "rekordbox"};
         }
         return std::nullopt;
     }
@@ -1705,8 +1710,10 @@ private:
             std::set<std::string> authors;
             for (const auto &key : keysOf(row)) {
                 if (const auto id = listKeyId(key)) {
+                    const auto parsed = domain::parseItemKey(key);
+                    const bool playlistKey = parsed && parsed->kind == domain::ItemKey::Kind::Playlist;
                     for (const ListExemption &e : m_listExemptions) {
-                        if (e.id == *id) {
+                        if (e.id == *id && (playlistKey || !e.nameOnly)) {
                             authors.insert(e.catalog);
                         }
                     }
@@ -1924,6 +1931,7 @@ private:
     std::vector<ListPending> m_listPending;
     std::optional<std::pair<std::string, std::string>> m_rekordboxRename;  // this step's, from and to
     std::map<std::vector<std::string>, std::uint32_t> m_renamedInRekordbox;  // old titles, rekordbox id
+    std::map<std::string, std::string> m_renamedPaths;  // rekordbox renames: old path, new path
     std::optional<ListExemption> m_listLanded;
     std::vector<ListExemption> m_listExemptions;
     Allowed m_allowed;
