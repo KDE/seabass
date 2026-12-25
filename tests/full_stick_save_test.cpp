@@ -50,6 +50,8 @@
 #include "infrastructure/backup/stick_space.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/engine/engine_import_state.hpp"
+#include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
+#include "infrastructure/onelibrary/onelibrary_key.hpp"
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/anlz_file.hpp"
@@ -477,6 +479,48 @@ void manyOneLibraryTracks()
     same(before, stick.contents(), "many tracks: undone");
 }
 
+// Two OneLibrary rows for one audio file, each with an analysis file of its
+// own: cues go into both, and the change declares its own row's only. The
+// other is backed up on the way, and not onto a stick that could then not put
+// everything back.
+void secondRowOfAFile()
+{
+    namespace ol = infrastructure::onelibrary;
+    Stick stick("second-row");
+    const auto tracks = oneLibraryTracks(stick, 2);
+    const std::string pioneer = pathToUtf8(stick.pioneer);
+    {
+        ol::SqlCipherLibrary lib;
+        ol::SqlCipherDb db(lib, ol::OneLibraryCueWriter::dbPathFor(pioneer), /*readOnly=*/false);
+        db.exec("PRAGMA key = '" + ol::deriveOneLibraryKey() + "';");
+        db.exec("UPDATE content SET path = (SELECT path FROM content WHERE content_id = " + tracks[0].sourceId
+                + ") WHERE content_id = " + tracks[1].sourceId + ";");
+    }
+    const std::string own = infrastructure::rekordbox::extAnlzPath(pioneer, tracks[0].analysisFile);
+    const std::string late = infrastructure::rekordbox::extAnlzPath(pioneer, tracks[1].analysisFile);
+    enlarge(late, 6 * Mib);
+    const auto before = stick.contents();
+    const std::string ownBefore = testing::fileBytes(pathFromUtf8(own));
+    const std::string lateBefore = testing::fileBytes(pathFromUtf8(late));
+    const int records = stick.records();
+    stick.leave(7 * Mib);  // for what is declared
+    const auto full = save(stick, {cuesLater(stick, tracks[0])});
+    std::cout << "  second-row says: " << full.error.toStdString() << "\n";
+    check(has(full.error.toStdString(), "not enough room left on the stick") && has(full.error.toStdString(), "make room"),
+          "second row: stopped, and says what next");
+    check(full.rolledBack && full.appliedIds.isEmpty() && stick.records() == records, "second row: gone back whole");
+    same(before, stick.contents(), "second row: stopped");
+
+    stick.makeRoom();
+    const auto saved = save(stick, {cuesLater(stick, tracks[0])});
+    check(saved.error.isEmpty(), "second row: saved once there is room: " + saved.error.toStdString());
+    check(testing::fileBytes(pathFromUtf8(own)) != ownBefore && testing::fileBytes(pathFromUtf8(late)) != lateBefore,
+          "second row: both analysis files are written");
+    const auto undone = undo(stick, saved);
+    check(undone.error.isEmpty(), "second row: Undo ends well: " + undone.error.toStdString());
+    same(before, stick.contents(), "second row: undone");
+}
+
 // Engine's database is written by a save of OneLibrary cues too, when its
 // record of the last import is not level with export.pdb: counted then.
 void importRecordNotLevel()
@@ -701,6 +745,7 @@ int main(int argc, char **argv)
         {"a small OneLibrary's log is counted", [] { refused("small-onelibrary", rating, false, 3584 * Kib); }},
         {"a save that fits goes on", fits},
         {"cues of many OneLibrary tracks", manyOneLibraryTracks},
+        {"a second row of the file", secondRowOfAFile},
         {"the import record is not level", importRecordNotLevel},
         {"a sync counts export.pdb", syncCountsExportPdb},
         {"covers and the rest of a batch", covers},
