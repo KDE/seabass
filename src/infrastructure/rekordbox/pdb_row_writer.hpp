@@ -101,10 +101,12 @@ public:
 
     // Copies key/tempo/artwork_id directly from donorTrackId's row onto
     // targetTrackId's row, for whichever of copyKey/copyTempo/
-    // copyArtwork is true -- used to fill in a Clean Up survivor's
-    // missing bpm/key/artwork from another copy in its duplicate group
-    // (see domain::DuplicateCleanupPlan). Returns how many fields were
-    // actually copied. Throws if either track id doesn't exist.
+    // copyArtwork is true, each only where the target's field is 0 at
+    // this moment and the donor's is not -- used to fill in a Clean Up
+    // survivor's missing bpm/key/artwork from another copy in its
+    // duplicate group (see domain::DuplicateCleanupPlan). Returns how many
+    // fields were actually copied; with none, nothing is marked edited.
+    // Throws if either track id doesn't exist.
     size_t copyTrackFieldsIfMissing(uint32_t donorTrackId, uint32_t targetTrackId, bool copyKey, bool copyTempo,
                                      bool copyArtwork);
 

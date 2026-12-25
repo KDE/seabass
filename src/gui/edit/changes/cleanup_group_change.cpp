@@ -1003,28 +1003,42 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
             std::string pdbPath = w.effectiveRoot + "/rekordbox/export.pdb";
             infrastructure::rekordbox::PdbRowWriter fieldWriter(pdbPath);
             uint32_t survivorRow = static_cast<uint32_t>(std::stoul(survivorId));
+            // Each field only where the kept row still has none: an earlier
+            // change of this save may have given it one.
+            std::size_t edits = 0;
             if (plan.keyForSurvivor) {
-                fieldWriter.copyTrackFieldsIfMissing(static_cast<uint32_t>(std::stoul(idIn(plan.keyDonorSourceId))),
-                                                     survivorRow, true, false, false);
+                edits += fieldWriter.copyTrackFieldsIfMissing(
+                    static_cast<uint32_t>(std::stoul(idIn(plan.keyDonorSourceId))), survivorRow, true, false, false);
             }
             if (plan.bpmForSurvivor) {
-                fieldWriter.copyTrackFieldsIfMissing(static_cast<uint32_t>(std::stoul(idIn(plan.bpmDonorSourceId))),
-                                                     survivorRow, false, true, false);
+                edits += fieldWriter.copyTrackFieldsIfMissing(
+                    static_cast<uint32_t>(std::stoul(idIn(plan.bpmDonorSourceId))), survivorRow, false, true, false);
             }
             if (plan.artworkPathForSurvivor) {
-                fieldWriter.copyTrackFieldsIfMissing(static_cast<uint32_t>(std::stoul(idIn(plan.artworkDonorSourceId))),
-                                                     survivorRow, false, false, true);
+                edits += fieldWriter.copyTrackFieldsIfMissing(
+                    static_cast<uint32_t>(std::stoul(idIn(plan.artworkDonorSourceId))), survivorRow, false, false, true);
             }
             // Merged, not filled: the copies' counts added up. See
             // DuplicateCleanupPlan::playCountForSurvivor.
-            if (plan.playCountForSurvivor && !fieldWriter.setTrackPlayCount(survivorRow, *plan.playCountForSurvivor)) {
-                log.record("cleanup: no rekordbox row id=" + survivorId + " to merge the play count onto");
+            if (plan.playCountForSurvivor) {
+                if (fieldWriter.setTrackPlayCount(survivorRow, *plan.playCountForSurvivor)) {
+                    ++edits;
+                } else {
+                    log.record("cleanup: no rekordbox row id=" + survivorId + " to merge the play count onto");
+                }
             }
-            if (!fieldWriter.commit()) {
-                return ChangeOutcome::failure("failed to write " + QString::fromStdString(pdbPath));
+            // A writer with no edit refuses to commit: nothing left to fill
+            // is no failure.
+            if (edits == 0) {
+                log.record("cleanup: the rekordbox survivor row id=" + survivorId
+                           + " had every field the plan would fill already");
+            } else {
+                if (!fieldWriter.commit()) {
+                    return ChangeOutcome::failure("failed to write " + QString::fromStdString(pdbPath));
+                }
+                w.session.noteItemApplied();
+                log.record("cleanup: propagated missing bpm/key/artwork onto survivor track id=" + survivorId);
             }
-            w.session.noteItemApplied();
-            log.record("cleanup: propagated missing bpm/key/artwork onto survivor track id=" + survivorId);
         } else if (format == "engine") {
             // Artwork is deliberately not offered here -- Engine track
             // artwork isn't writable through libdjinterop today, see

@@ -1136,23 +1136,27 @@ size_t PdbRowWriter::copyTrackFieldsIfMissing(uint32_t donorTrackId, uint32_t ta
     // string/double -- simpler and exact, no risk of picking a
     // different keys-table row for an enharmonically-equivalent
     // spelling the way a fresh string parse could.
+    // Each field only where the target has none at this moment (0) and the
+    // donor has one: an earlier edit in the same save, or the DJ, may
+    // have given the kept row its own since the plan was made.
     size_t affected = 0;
-    if (copyKey) {
-        uint32_t keyId = readU32LE(m_buffer, donor->rowBodyOffset + TrackKeyIdOffset);
-        writeU32LE(m_buffer, target->rowBodyOffset + TrackKeyIdOffset, keyId);
+    const auto fill = [&](bool wanted, size_t offset) {
+        if (!wanted) {
+            return;
+        }
+        const uint32_t value = readU32LE(m_buffer, donor->rowBodyOffset + offset);
+        if (value == 0 || readU32LE(m_buffer, target->rowBodyOffset + offset) != 0) {
+            return;
+        }
+        writeU32LE(m_buffer, target->rowBodyOffset + offset, value);
         ++affected;
+    };
+    fill(copyKey, TrackKeyIdOffset);
+    fill(copyTempo, TrackTempoOffset);
+    fill(copyArtwork, TrackArtworkIdOffset);
+    if (affected > 0) {
+        m_editedPageIndices.insert(target->pageIndex);
     }
-    if (copyTempo) {
-        uint32_t tempo = readU32LE(m_buffer, donor->rowBodyOffset + TrackTempoOffset);
-        writeU32LE(m_buffer, target->rowBodyOffset + TrackTempoOffset, tempo);
-        ++affected;
-    }
-    if (copyArtwork) {
-        uint32_t artworkId = readU32LE(m_buffer, donor->rowBodyOffset + TrackArtworkIdOffset);
-        writeU32LE(m_buffer, target->rowBodyOffset + TrackArtworkIdOffset, artworkId);
-        ++affected;
-    }
-    m_editedPageIndices.insert(target->pageIndex);
     return affected;
 }
 

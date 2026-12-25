@@ -515,6 +515,35 @@ int main()
         std::cout << "case 11 (copyTrackFieldsIfMissing: unknown track id throws, no edit) OK\n";
     }
 
+    // copyTrackFieldsIfMissing: a field the target already has (an earlier
+    // edit of the same save gave it one) stays, and a field the donor
+    // lacks is not copied as 0: nothing written, nothing marked edited.
+    {
+        constexpr size_t HeapStart = 40;
+        constexpr size_t TrackRowSize = 136;
+        constexpr size_t TrackArtworkIdOffset = 28;
+        constexpr size_t TrackKeyIdOffset = 32;
+        constexpr size_t TrackTempoOffset = 56;
+        size_t page1 = LenPage * 1;
+        size_t targetRowStart = page1 + HeapStart;                // track id=100
+        size_t donorRowStart = page1 + HeapStart + TrackRowSize;  // track id=101
+
+        std::string fields = pristine;
+        writeU32LE(fields, donorRowStart + TrackKeyIdOffset, 7);
+        writeU32LE(fields, donorRowStart + TrackTempoOffset, 12800);
+        writeU32LE(fields, targetRowStart + TrackKeyIdOffset, 3);
+        writeU32LE(fields, targetRowStart + TrackTempoOffset, 9000);
+        writeFile(pdbPath, fields);
+
+        PdbRowWriter writer(seabass::pathToUtf8(pdbPath));
+        const size_t copied = writer.copyTrackFieldsIfMissing(101, 100, true, true, true);
+        std::cout << "case 11b: copied " << copied << "\n";
+        assert(copied == 0);
+        assert(!writer.commit());
+        assert(readFile(pdbPath) == fields);
+        std::cout << "case 11b (copyTrackFieldsIfMissing: a field the target has stays, none copied as 0) OK\n";
+    }
+
     {
         // zeroUnusedSpace() and a page that has had a row deleted from
         // the middle of it. num_row_offsets (slots ever allocated) and
