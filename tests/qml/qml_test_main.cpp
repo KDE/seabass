@@ -2790,6 +2790,43 @@ public:
         return result.error.isEmpty() && result.appliedIds.size() == 1;
     }
 
+    // A playlist put last into another folder in one Pioneer library of a
+    // stick copy, both named by their titles, as another program does it.
+    // False on failure.
+    Q_INVOKABLE bool movePlaylistIn(const QString &stickRoot, const QString &library, const QStringList &titles,
+                                    const QStringList &into)
+    {
+        const std::string pioneer = (stickRoot + QStringLiteral("/PIONEER")).toStdString();
+        const auto idOf = [](const auto &tree, const QStringList &path) {
+            std::int64_t at = 0;
+            for (const QString &title : path) {
+                const auto node = std::find_if(tree.begin(), tree.end(), [&](const auto &n) {
+                    return static_cast<std::int64_t>(n.parentId) == at && n.name == title.toStdString();
+                });
+                if (node == tree.end()) {
+                    return std::int64_t{0};
+                }
+                at = static_cast<std::int64_t>(node->id);
+            }
+            return at;
+        };
+        try {
+            if (library == QStringLiteral("rekordbox")) {
+                seabass::infrastructure::rekordbox::PdbRowWriter rows(pioneer + "/rekordbox/export.pdb");
+                const auto tree = rows.playlistTree();
+                return rows.movePlaylist(static_cast<std::uint32_t>(idOf(tree, titles)),
+                                         static_cast<std::uint32_t>(idOf(tree, into)))
+                       && rows.commit();
+            }
+            seabass::infrastructure::onelibrary::OneLibraryCueWriter writer(pioneer);
+            const auto tree = writer.playlistTree();
+            return writer.movePlaylistUnder(idOf(tree, titles), idOf(tree, into));
+        } catch (const std::exception &e) {
+            qWarning() << "movePlaylistIn:" << e.what();
+        }
+        return false;
+    }
+
     // Playlists made in one library of a stick copy in the order given, each
     // last among its siblings, so the library's own order is the order given
     // (#350). A path with one "/" is "<folder>/<playlist>": the folder is made

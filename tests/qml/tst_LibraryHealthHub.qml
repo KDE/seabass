@@ -1541,6 +1541,83 @@ TestCase {
         compare(conflicts().length, 0, "told by its name again");
     }
 
+    // #443: the tracks playlist Seabass made is one folder further down.
+    // Following Engine would make a second one, and following the moved one
+    // would make it in Engine as well: both rows wait and say so, and either
+    // way the text names ends it.
+    function test_aTracksPlaylistFurtherDownWaits_data() {
+        return [
+            {tag: "moved back", moved: ["rekordbox", "onelibrary"], back: true},
+            {tag: "moved back, in rekordbox alone", moved: ["rekordbox"], back: true},
+            {tag: "given another name", moved: ["rekordbox", "onelibrary"], back: false},
+        ];
+    }
+    function test_aTracksPlaylistFurtherDownWaits(data) {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture must copy");
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const both = ["rekordbox", "onelibrary"];
+        const child = ["Holder", "Holder tracks"];
+        const deeper = ["Holder", "Old", "Holder tracks"];
+        for (const library of both) {
+            verify(stickFixture.plantFolder(stick, "Holder", library), library);
+        }
+        const files = stickFixture.plantPlaylist(stick, child.join("/"), both, 2, child);
+        compare(files.length, 2);
+        compare(stickFixture.plantPlaylist(stick, "Holder/Old/Sets", both, 1, ["Holder", "Old", "Sets"]).length, 1);
+        verify(stickFixture.plantEnginePlaylistOf(stick, ["Holder"], files, []), "Engine's Holder");
+        verify(stickFixture.pairTracksChild(stick, "Holder", "Holder", "Holder"), "paired");
+        for (const library of data.moved) {
+            verify(stickFixture.movePlaylistIn(stick, library, child, ["Holder", "Old"]), library);
+        }
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer), "TESTSTICK");
+        session.discard();
+        const check = () => {
+            const page = createTemporaryObject(stickPageComponent, testCase, {rekordboxPath: pioneer, enginePath: engine});
+            const controller = page.consistencyController;
+            tryVerify(() => !controller.busy, 300000, "the check finishes");
+            compare(controller.playlistsError, "");
+            return controller;
+        };
+        const rowOf = (controller, name) => controller.playlistDifferences.find((d) => d.name === name);
+        const controller = check();
+        for (const name of ["Holder", deeper.join("/")]) {
+            const row = rowOf(controller, name);
+            verify(row !== undefined, name + " differs");
+            compare(row.conflict, "");
+            compare(row.staged, "", "nothing chosen");
+            verify(row.heldBy.indexOf("\"Holder/Old/Holder tracks\"") > 0, name + ": " + row.heldBy);
+            verify(row.heldBy.indexOf("move it back into \"Holder\" in Browse") > 0, row.heldBy);
+            controller.alignPlaylist(name, name === "Holder" ? "engine" : "rekordbox");
+            compare(controller.errorMessage, row.heldBy, "it says why");
+            compare(session.pendingCount, 0, "nothing staged");
+        }
+        compare(rowOf(controller, "Holder/Old/Sets").heldBy, "", "another playlist there does not wait");
+
+        const browse = createTemporaryObject(browseEditComponent, testCase);
+        verify(data.back ? browse.movePlaylist(pioneer, engine, deeper, ["Holder"], "")
+                         : browse.renamePlaylist(pioneer, engine, deeper.join("/"), "Mine", deeper), browse.errorMessage);
+        tryCompare(browse, "busy", false, 60000);
+        compare(browse.errorMessage, "");
+        compare(session.pendingCount, 1, "staged");
+        let summary = null;
+        const done = (result) => { summary = result; };
+        session.saveFinished.connect(done);
+        session.save();
+        tryVerify(() => summary !== null, 120000, "the save finishes");
+        session.saveFinished.disconnect(done);
+        compare(session.pendingCount, 0, JSON.stringify(summary));
+        const after = check();
+        verify(rowOf(after, deeper.join("/")) === undefined, "not there any more");
+        if (data.back) {
+            verify(rowOf(after, "Holder") === undefined, "the same in every library");
+        } else {
+            compare(rowOf(after, "Holder").heldBy, "", "Holder can be followed");
+            compare(rowOf(after, "Holder/Old/Mine").heldBy, "", "and so can the person's own");
+        }
+    }
+
     // #443: Save would refuse these, and with them everything that waits, so
     // Browse says it at once. An order within the folder writes no path.
     function test_aPlaylistWithASmartPlaylistUnderItIsNotStaged() {
