@@ -37,6 +37,10 @@ struct PlaylistTracksDeletion
     std::vector<TrackInNoPlaylist> going;
     // In another playlist in some library: these stay. Same order.
     std::vector<TrackInNoPlaylist> staying;
+    // Would go, but the stick cannot tell which of two files the libraries
+    // mean (TrackInNoPlaylist::fileUnsure): these stay too. Same order;
+    // filled by application::playlistTracksDeletion().
+    std::vector<TrackInNoPlaylist> unsure;
     // Tracks of the playlist with no file (streaming), as many as the
     // library with the most of them has: nothing to delete.
     int withoutFile = 0;

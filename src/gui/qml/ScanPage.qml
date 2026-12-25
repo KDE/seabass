@@ -2625,6 +2625,8 @@ Page {
         property var libraries: []
         property int going: 0
         property int staying: 0
+        // Stay because the stick cannot tell which file is meant (#473).
+        property int unsure: 0
         property int withoutFile: 0
         property int megabytes: 0
         // Where it stays (a folder of its name, or an Engine playlist
@@ -2638,7 +2640,8 @@ Page {
         messageObjectName: "deleteWithTracksHeadline"
         detailObjectName: "deleteWithTracksDetail"
         headline: going === 0 ? qsTr("Delete \"%1\"? None of its tracks would go with it.").arg(playlist)
-            : staying > 0 ? qsTr("Delete \"%1\" and %2 of its %3 tracks from this stick?").arg(playlist).arg(going).arg(going + staying)
+            : staying + unsure > 0 ? qsTr("Delete \"%1\" and %2 of its %3 tracks from this stick?").arg(playlist).arg(going)
+                .arg(going + staying + unsure)
             : going === 1 ? qsTr("Delete \"%1\" and its track from this stick?").arg(playlist)
             : qsTr("Delete \"%1\" and its %2 tracks from this stick?").arg(playlist).arg(going)
         detailText: {
@@ -2656,6 +2659,12 @@ Page {
             if (staying > 0) {
                 lines.push(staying === 1 ? qsTr("1 track stays on the stick: another playlist holds it.")
                                          : qsTr("%1 tracks stay on the stick: other playlists hold them.").arg(staying));
+            }
+            if (unsure > 0) {
+                lines.push(unsure === 1
+                    ? qsTr("1 track stays on the stick: there may be more than one file of its name, with other accents or capitals, and Seabass cannot tell which one each library means. To delete it too, settle its missing files in Library Health and Save first.")
+                    : qsTr("%1 tracks stay on the stick: there may be more than one file of their names, with other accents or capitals, and Seabass cannot tell which one each library means. To delete them too, settle their missing files in Library Health and Save first.")
+                        .arg(unsure));
             }
             if (withoutFile > 0) {
                 lines.push(withoutFile === 1 ? qsTr("1 streaming track has no file here to delete.")
@@ -2940,6 +2949,7 @@ Page {
             deleteWithTracksDialog.libraries = plan.libraries ?? [];
             deleteWithTracksDialog.going = plan.going ?? 0;
             deleteWithTracksDialog.staying = plan.staying ?? 0;
+            deleteWithTracksDialog.unsure = plan.unsure ?? 0;
             deleteWithTracksDialog.withoutFile = plan.withoutFile ?? 0;
             deleteWithTracksDialog.megabytes = plan.megabytes ?? 0;
             deleteWithTracksDialog.leftAlone = plan.leftAlone ?? "";

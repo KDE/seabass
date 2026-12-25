@@ -5,6 +5,7 @@
 #include "application/use_cases/tracks_to_delete.hpp"
 
 #include <algorithm>
+#include <iterator>
 #include <optional>
 #include <set>
 #include <string>
@@ -87,6 +88,21 @@ domain::NoPlaylistScan tracksInNoPlaylist(const std::vector<domain::PlaylistCata
     domain::NoPlaylistScan scan = domain::findTracksInNoPlaylist(catalogs, [&keys](const std::string &path) { return keys(path); });
     keys.mark(scan.tracks);
     return scan;
+}
+
+domain::PlaylistTracksDeletion playlistTracksDeletion(const std::vector<domain::PlaylistCatalog> &catalogs,
+                                                      const std::string &playlist,
+                                                      const std::vector<std::string> &leftAlone, const SameFile &same)
+{
+    const FileKeys keys(catalogs, same, {});
+    domain::PlaylistTracksDeletion plan = domain::planPlaylistTracksDeletion(
+        catalogs, [&keys](const std::string &path) { return keys(path); }, playlist, leftAlone);
+    keys.mark(plan.going);
+    const auto unsure = std::stable_partition(plan.going.begin(), plan.going.end(),
+                                              [](const domain::TrackInNoPlaylist &track) { return !track.fileUnsure; });
+    plan.unsure.assign(std::make_move_iterator(unsure), std::make_move_iterator(plan.going.end()));
+    plan.going.erase(unsure, plan.going.end());
+    return plan;
 }
 
 }  // namespace seabass::application

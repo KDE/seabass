@@ -99,6 +99,23 @@ int main()
         require(scan.tracks.size() == 2 && scan.tracks[1].rows.size() == 2 && !scan.tracks[1].fileUnsure,
                 "it goes with the one file that is there");
     }
+    // A playlist's tracks: the composed file in "Peak", the other in no
+    // playlist.
+    {
+        std::vector<domain::PlaylistCatalog> peak = catalogs;
+        peak[0].tracks[0].playlists.push_back({"Peak", 0});
+        const auto one = application::playlistTracksDeletion(peak, "Peak", {}, saying(true));
+        require(one.going.size() == 1 && one.going[0].rows.size() == 2 && one.unsure.empty(), "one file goes with both its rows");
+        const auto two = application::playlistTracksDeletion(peak, "Peak", {}, saying(false));
+        require(two.going.size() == 1 && two.going[0].rows.size() == 1 && two.going[0].filePath == composed && two.unsure.empty(),
+                "of two files only the playlist's goes");
+        const auto unsure = application::playlistTracksDeletion(peak, "Peak", {}, saying(std::nullopt));
+        require(unsure.going.empty() && unsure.unsure.size() == 1 && unsure.staying.empty(), "one in doubt does not go, and is counted");
+        // The other file in another playlist does not keep this one.
+        peak[1].tracks[0].playlists.push_back({"Kept", 0});
+        const auto apart = application::playlistTracksDeletion(peak, "Peak", {}, saying(false));
+        require(apart.going.size() == 1 && apart.staying.empty(), "the other file's playlist is not this one's");
+    }
     // A stop is heard while the paths are read.
     {
         bool stopped = false;

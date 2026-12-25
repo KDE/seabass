@@ -5,10 +5,12 @@
 #pragma once
 
 #include <functional>
+#include <string>
 #include <vector>
 
 #include "application/use_cases/collapse_catalog_rows.hpp"
 #include "domain/playlist_sync.hpp"
+#include "domain/playlist_tracks_deletion.hpp"
 #include "domain/tracks_in_no_playlist.hpp"
 
 namespace seabass::application
@@ -23,5 +25,12 @@ namespace seabass::application
 // may throw to end it.
 domain::NoPlaylistScan tracksInNoPlaylist(const std::vector<domain::PlaylistCatalog> &catalogs, const SameFile &same = {},
                                           const std::function<void()> &stop = {});
+
+// domain::planPlaylistTracksDeletion() over the files on the stick, by the
+// same rule: tracks whose file is unsure are in `unsure`, not in `going`.
+domain::PlaylistTracksDeletion playlistTracksDeletion(const std::vector<domain::PlaylistCatalog> &catalogs,
+                                                      const std::string &playlist,
+                                                      const std::vector<std::string> &leftAlone = {},
+                                                      const SameFile &same = {});
 
 }  // namespace seabass::application

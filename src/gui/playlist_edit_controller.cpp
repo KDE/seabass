@@ -17,6 +17,7 @@
 
 #include "application/path_key.hpp"
 #include "application/ports/cancellation_token.hpp"
+#include "application/use_cases/tracks_to_delete.hpp"
 #include "domain/playlist_choice.hpp"
 #include "gui/edit/changes/delete_tracks_change.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
@@ -286,8 +287,7 @@ std::shared_ptr<const PlaylistTracksRead> readPlaylistTracks(const QString &reko
         for (const QString &library : leftAlone) {
             alone.push_back(library.toStdString());
         }
-        read->plan = domain::planPlaylistTracksDeletion(
-            catalogs, [](const std::string &file) { return application::normalizedPathKey(file); }, playlist, alone);
+        read->plan = application::playlistTracksDeletion(catalogs, playlist, alone);
     } catch (const std::exception &e) {
         read->error = userFacingReadError(QString::fromUtf8(e.what()));
     }
@@ -2924,6 +2924,7 @@ bool PlaylistEditController::planDeleteWithTracks(const QString &rekordboxPath, 
         said["leftAlone"] = reach.why;
         said["going"] = static_cast<int>(plan.going.size());
         said["staying"] = static_cast<int>(plan.staying.size());
+        said["unsure"] = static_cast<int>(plan.unsure.size());
         said["withoutFile"] = plan.withoutFile;
         said["megabytes"] = static_cast<int>((bytes + 1024 * 1024 - 1) / (1024 * 1024));
         emit deleteWithTracksPlanned(said);
