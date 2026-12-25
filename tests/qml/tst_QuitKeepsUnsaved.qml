@@ -313,6 +313,16 @@ QuitTestCase {
             return count;
         };
         compare(dots(), 1, "one row has the dot");
+        if (screenshotDir && screenshotDir.length > 0) {
+            const width = w.width;
+            for (const size of [["", width], ["-narrow", 700]]) {
+                w.width = size[1];
+                waitForPolish(w);
+                grabImage(page).save(screenshotDir + "/cue-pads-row-dot" + size[0] + ".png");
+            }
+            w.width = width;
+            waitForPolish(w);
+        }
         panel.showFor(track);
         compare(panel.pendingPads.length, 1, "and the details list it");
 
