@@ -124,7 +124,7 @@ private:
 class GenresAfterRecord : public PendingChange
 {
 public:
-    GenresAfterRecord(std::string stickRoot, std::map<std::string, std::string> genres)
+    GenresAfterRecord(std::string stickRoot, std::map<infrastructure::local::GenreTrack, std::string> genres)
         : m_stickRoot(std::move(stickRoot)), m_genres(std::move(genres))
     {
     }
@@ -150,14 +150,22 @@ public:
 
 private:
     std::string m_stickRoot;
-    std::map<std::string, std::string> m_genres;
+    std::map<infrastructure::local::GenreTrack, std::string> m_genres;
 };
 
-std::optional<std::string> genreOn(const testing::EngineChangeStick &stick, const std::string &key)
+std::optional<std::string> genreOn(const testing::EngineChangeStick &stick,
+                                   const infrastructure::local::GenreTrack &track)
 {
     return infrastructure::local::recordedGenres(
                infrastructure::local::readRekordboxBaselineMore(pathFromUtf8(testing::stickRootOf(stick))))
-        .genreOf(key);
+        .genreOf(track.first, track.second);
+}
+
+// A track as the record keys it: its pathKey and exact stick-relative path.
+infrastructure::local::GenreTrack genreTrackOf(const testing::EngineChangeStick &stick, const domain::Track &track)
+{
+    const domain::BaselineTrack row = testing::baselineRow(stick, track, 1, ValueOrigin::Rekordbox, 4000.0);
+    return {row.pathKey, row.stickRelativePath};
 }
 
 fs::path companionFileOf(const testing::EngineChangeStick &stick)
@@ -625,7 +633,7 @@ int main(int argc, char **argv)
         const auto stick = testing::makeEngineChangeStick(fixture, "record_companion_undo");
         testing::levelImportCounter(stick);
         const auto tracks = testing::rekordboxTracks(stick, 1);
-        const std::string k1 = testing::keyOf(stick, tracks[0]);
+        const infrastructure::local::GenreTrack k1 = genreTrackOf(stick, tracks[0]);
         const fs::path root = pathFromUtf8(testing::stickRootOf(stick));
         domain::RekordboxBaseline previous;
         previous.pdbSequence = 100;
@@ -646,7 +654,7 @@ int main(int argc, char **argv)
         next.tracks = {testing::baselineRow(stick, tracks[0], 5, ValueOrigin::Unknown, 4000.0)};
         const SaveLoopResult saved = testing::saveChanges(
             {owned(testing::syncOntoEngine(stick)), record(stick, next, {}),
-             std::make_shared<GenresAfterRecord>(testing::stickRootOf(stick), std::map<std::string, std::string>{{k1, "Techno"}})},
+             std::make_shared<GenresAfterRecord>(testing::stickRootOf(stick), std::map<infrastructure::local::GenreTrack, std::string>{{k1, "Techno"}})},
             stick.pioneerPath(), stick.enginePath());
         reportError(saved, "save");
         assert(saved.error.isEmpty() && saved.warning.isEmpty());
@@ -671,12 +679,12 @@ int main(int argc, char **argv)
         const auto stick = testing::makeEngineChangeStick(fixture, "record_companion_first");
         testing::levelImportCounter(stick);
         const auto tracks = testing::rekordboxTracks(stick, 1);
-        const std::string k1 = testing::keyOf(stick, tracks[0]);
+        const infrastructure::local::GenreTrack k1 = genreTrackOf(stick, tracks[0]);
         domain::RekordboxBaseline next;
         next.tracks = {testing::baselineRow(stick, tracks[0], 2, ValueOrigin::Rekordbox, 4000.0)};
         const SaveLoopResult saved = testing::saveChanges(
             {owned(testing::syncOntoEngine(stick)), record(stick, next, {}),
-             std::make_shared<GenresAfterRecord>(testing::stickRootOf(stick), std::map<std::string, std::string>{{k1, ""}})},
+             std::make_shared<GenresAfterRecord>(testing::stickRootOf(stick), std::map<infrastructure::local::GenreTrack, std::string>{{k1, ""}})},
             stick.pioneerPath(), stick.enginePath());
         reportError(saved, "save");
         assert(saved.error.isEmpty() && saved.warning.isEmpty());
@@ -696,7 +704,7 @@ int main(int argc, char **argv)
         const auto stick = testing::makeEngineChangeStick(fixture, "record_companion_saved_along");
         testing::levelImportCounter(stick);
         const auto tracks = testing::rekordboxTracks(stick, 1);
-        const std::string k1 = testing::keyOf(stick, tracks[0]);
+        const infrastructure::local::GenreTrack k1 = genreTrackOf(stick, tracks[0]);
         domain::RekordboxBaseline previous;
         previous.pdbSequence = 100;
         previous.tracks = {testing::baselineRow(stick, tracks[0], 1, ValueOrigin::Rekordbox, 4000.0)};

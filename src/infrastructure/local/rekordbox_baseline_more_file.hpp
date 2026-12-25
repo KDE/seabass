@@ -11,6 +11,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // The companion of the rekordbox record (#368):
@@ -41,9 +42,19 @@
 // kept, byte for byte, when the file is written again.
 //
 // Kinds:
-//   g b pathKey genre   -- the track's genre as both libraries had it
-//                          (#368). An empty genre is "no genre"; a track
-//                          without a g line is "not recorded".
+//   g b pathKey genre stickRelativePath
+//                       -- the track's genre as both libraries had it
+//                          (#368), for the file at that exact path from the
+//                          stick root (the record's t line spelling). An
+//                          empty genre is "no genre"; a track without a g
+//                          line, or whose g line has no path, is "not
+//                          recorded". The path decides, byte for byte (no
+//                          Unicode normalisation, no case folding): two
+//                          files under one pathKey ("Café" in NFC and in
+//                          NFD side by side, #473) each have their own
+//                          genre, and a file asked under another spelling
+//                          than the one recorded (FAT: "É" and "é") has no
+//                          line, so it is not recorded, never "no genre".
 //   d f pathKey date artist title length
 //                       -- reserved for the deleted-tracks record of
 //                          another branch; its meaning is not read here,
@@ -137,25 +148,31 @@ struct BaselineMoreReading
 // kind, binding or pathKey, or a binding other than b and f).
 BaselineMoreReading readRekordboxBaselineMore(const std::filesystem::path &stickRoot);
 
+// A track as the record keys it: its pathKey and its exact stick-relative
+// path (BaselineTrack::pathKey and stickRelativePath).
+using GenreTrack = std::pair<std::string, std::string>;
+
 // The genres recorded, as the planner asks: per track, nullopt for "not
 // recorded" and "" for "recorded, no genre".
 struct RecordedGenres
 {
     // g is recorded: the companion and the record read and fit.
     bool recorded = false;
-    std::map<std::string, std::string> byPathKey;
+    std::map<GenreTrack, std::string> byTrack;
 
-    std::optional<std::string> genreOf(const std::string &pathKey) const
+    std::optional<std::string> genreOf(const std::string &pathKey, const std::string &stickRelativePath) const
     {
         if (!recorded) {
             return std::nullopt;
         }
-        const auto at = byPathKey.find(pathKey);
-        return at == byPathKey.end() ? std::nullopt : std::optional<std::string>(at->second);
+        const auto at = byTrack.find({pathKey, stickRelativePath});
+        return at == byTrack.end() ? std::nullopt : std::optional<std::string>(at->second);
     }
 };
-// A g line with no genre field, with an empty pathKey, with the binding f,
-// or whose pathKey has a second g line, records nothing for its track.
+// genreOf compares the path byte for byte. Counts none of: a g line with
+// no genre or no path field, with an empty pathKey or path, or with the
+// binding f; two g lines of one pathKey and exact path. Fields after the
+// path are ignored.
 RecordedGenres recordedGenres(const BaselineMoreReading &reading);
 
 // What a write did beside writing.
@@ -183,8 +200,8 @@ struct BaselineMoreWriteNote
 // False with `error` set and nothing written when: a line is not of
 // `kind`, `kind` is empty or holds anything but lowercase ASCII letters, a
 // line is bound while the stick has no record (there is nothing to bind
-// to), a g line has an empty pathKey, the binding f or other than one
-// field, two g lines share a pathKey; the record or the companion cannot
+// to), a g line has an empty pathKey or path, the binding f or other than
+// two fields (genre, path), two g lines share a pathKey and path; the record or the companion cannot
 // be read from the stick (an unreadable record, a companion of another
 // version, which a newer Seabass wrote); the stick root is not a directory;
 // the write fails. A companion that is damaged in any other way is
@@ -195,10 +212,10 @@ bool writeRekordboxBaselineMoreKind(const std::filesystem::path &stickRoot, std:
                                     const std::function<void(const std::string &)> &beforeWrite, std::string *error,
                                     BaselineMoreWriteNote *note = nullptr);
 
-// writeRekordboxBaselineMoreKind for g: one bound line per track, "" for a
-// track recorded with no genre.
+// writeRekordboxBaselineMoreKind for g: one bound line per track (pathKey,
+// stickRelativePath), "" for a track recorded with no genre.
 bool writeRekordboxBaselineGenres(const std::filesystem::path &stickRoot,
-                                  const std::map<std::string, std::string> &genreByPathKey,
+                                  const std::map<GenreTrack, std::string> &genreByTrack,
                                   const std::function<void(const std::string &)> &beforeWrite, std::string *error,
                                   BaselineMoreWriteNote *note = nullptr);
 

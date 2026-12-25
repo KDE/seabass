@@ -289,18 +289,23 @@ RecordedGenres recordedGenres(const BaselineMoreReading &reading)
         return out;
     }
     out.recorded = true;
-    std::set<std::string> twice;
+    // Keyed by pathKey and the exact path, byte for byte: no Unicode form,
+    // no case folded. A file asked under another spelling has no line.
+    std::set<GenreTrack> twice;
     for (const BaselineMoreLine &line : reading.lines) {
-        if (line.kind != GenreKind || !line.bound || line.pathKey.empty() || line.fields.empty()) {
+        // fields: genre, stickRelativePath, and what a later Seabass adds.
+        if (line.kind != GenreKind || !line.bound || line.pathKey.empty() || line.fields.size() < 2
+            || line.fields[1].empty()) {
             continue;
         }
-        if (twice.count(line.pathKey) != 0) {
+        const GenreTrack track{line.pathKey, line.fields[1]};
+        if (twice.count(track) != 0) {
             continue;
         }
-        if (!out.byPathKey.emplace(line.pathKey, line.fields[0]).second) {
-            // Two values for one track: neither is believed.
-            out.byPathKey.erase(line.pathKey);
-            twice.insert(line.pathKey);
+        if (!out.byTrack.emplace(track, line.fields[0]).second) {
+            // Two lines for one file: neither is believed.
+            out.byTrack.erase(track);
+            twice.insert(track);
         }
     }
     return out;
@@ -333,7 +338,7 @@ bool writeRekordboxBaselineMoreKind(const std::filesystem::path &stickRoot, std:
         return refuse("the kind \"" + escapeManifestField(std::string(kind)) + "\" is not lowercase letters");
     }
     bool anyBound = false;
-    std::set<std::string> genreKeys;
+    std::set<GenreTrack> genreTracks;
     for (const BaselineMoreLine &line : lines) {
         if (line.kind != kind) {
             return refuse("a line of kind \"" + escapeManifestField(line.kind) + "\" among the lines of \""
@@ -341,11 +346,11 @@ bool writeRekordboxBaselineMoreKind(const std::filesystem::path &stickRoot, std:
         }
         anyBound = anyBound || line.bound;
         if (kind == GenreKind) {
-            if (line.pathKey.empty() || !line.bound || line.fields.size() != 1) {
-                return refuse("a genre line needs a pathKey, the binding b and one field");
+            if (line.pathKey.empty() || !line.bound || line.fields.size() != 2 || line.fields[1].empty()) {
+                return refuse("a genre line needs a pathKey, the binding b, a genre and a path");
             }
-            if (!genreKeys.insert(line.pathKey).second) {
-                return refuse("two genre lines for " + line.pathKey);
+            if (!genreTracks.insert({line.pathKey, line.fields[1]}).second) {
+                return refuse("two genre lines for " + line.fields[1]);
             }
         }
     }
@@ -427,14 +432,14 @@ bool writeRekordboxBaselineMoreKind(const std::filesystem::path &stickRoot, std:
 }
 
 bool writeRekordboxBaselineGenres(const std::filesystem::path &stickRoot,
-                                  const std::map<std::string, std::string> &genreByPathKey,
+                                  const std::map<GenreTrack, std::string> &genreByTrack,
                                   const std::function<void(const std::string &)> &beforeWrite, std::string *error,
                                   BaselineMoreWriteNote *note)
 {
     std::vector<BaselineMoreLine> lines;
-    lines.reserve(genreByPathKey.size());
-    for (const auto &[pathKey, genre] : genreByPathKey) {
-        lines.push_back({std::string(GenreKind), true, pathKey, {genre}, {}});
+    lines.reserve(genreByTrack.size());
+    for (const auto &[track, genre] : genreByTrack) {
+        lines.push_back({std::string(GenreKind), true, track.first, {genre, track.second}, {}});
     }
     return writeRekordboxBaselineMoreKind(stickRoot, GenreKind, lines, beforeWrite, error, note);
 }
