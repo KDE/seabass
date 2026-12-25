@@ -35,11 +35,12 @@
 //    of them is written back.
 // 9. A backup with an older record of its own whose write fails leaves no
 //    record, not the stick's later one.
+// 10. A record that cannot be looked at is a warning (not on Windows).
 //
 // In 2, 4, 5 and 7 export.pdb changed since the backup, so the restore
 // writes it.
 //
-// argv[1]: tests/fixtures/anonymized_library. argv[2] (optional): 1 to 9,
+// argv[1]: tests/fixtures/anonymized_library. argv[2] (optional): 1 to 10,
 // one case alone.
 
 #include <QCoreApplication>
@@ -724,6 +725,35 @@ void testBackupRecordFails(const fs::path &fixture)
     std::cout << "case 9 (a failed write of the backup's record leaves no record) OK\n";
 }
 
+
+#ifndef _WIN32
+// 10. The record cannot be looked at (its folder a link to itself, so
+//     every look inside it fails): a warning, as when it cannot be
+//     removed. Not on Windows, where making a link needs a privilege.
+void testRecordUnreadable(const fs::path &fixture)
+{
+    std::cout << "case 10: a record that cannot be looked at\n";
+    const auto stick = testing::makeEngineChangeStick(fixture, "restore_record_476_cannot_look");
+    const fs::path archive = testing::scratchRoot() / "restore_record_476_cannot_look_backups" / "STICK.zip";
+    fs::remove_all(archive.parent_path());
+    backUp(stick.root, archive);
+    rekordboxChangedSinceBackup(stick);
+    const fs::path folder = testing::baselineFileOf(stick).parent_path();
+    fs::remove_all(folder);
+    fs::create_directory_symlink(folder.filename(), folder);
+    const app::RestoreSummary summary = restore(archive, stick.root);
+    const bool warned = std::any_of(summary.warnings.begin(), summary.warnings.end(), [](const std::string &w) {
+        return w.find("Seabass/rekordbox-baseline.tsv.gz, the record of the last Sync after Rekordbox Export, does not "
+                      "describe the libraries this backup brings back and could not be looked at: ")
+            == 0;
+    });
+    std::cout << "  warned: " << (warned ? "yes" : "no") << "\n";
+    assert(warned && "a record that cannot be looked at is said");
+    fs::remove(folder);
+    std::cout << "case 10 (a record that cannot be looked at is a warning) OK\n";
+}
+#endif
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -731,7 +761,7 @@ int main(int argc, char **argv)
     std::cout << std::unitbuf;  // every line out before a failed assert ends the run
     seabass::tests::assumeNothingElseRunning();
     if (argc < 2) {
-        std::cerr << "usage: restore_rekordbox_record_test <tests/fixtures/anonymized_library> [1-9]\n";
+        std::cerr << "usage: restore_rekordbox_record_test <tests/fixtures/anonymized_library> [1-10]\n";
         return 2;
     }
     qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
@@ -772,6 +802,11 @@ int main(int argc, char **argv)
     if (which.empty() || which == "9") {
         testBackupRecordFails(fixture);
     }
+#ifndef _WIN32
+    if (which.empty() || which == "10") {
+        testRecordUnreadable(fixture);
+    }
+#endif
     std::cout << "restore_rekordbox_record_test: all cases OK\n";
     return 0;
 }

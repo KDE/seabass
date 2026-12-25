@@ -1595,18 +1595,30 @@ void removeRecordTheBackupLacks(const fs::path &targetRoot, const RestorePlan &p
     // backup's that fails must not leave the later one over the older
     // libraries.
     const bool removes = backupRecord != nullptr ? !backupRecord->unchanged : writesLibrary;
+    if (!removes) {
+        return;
+    }
+    const std::string name = pathToGenericUtf8(record.lexically_relative(targetRoot));
+    const std::string what = ", the record of the last Sync after Rekordbox Export, does not describe the libraries "
+                             "this backup brings back and could not be ";
+    const std::string advice = ". Sync may take the restored rekordbox values for changes made in rekordbox; remove "
+                               "the file before you sync.";
     std::error_code ec;
-    if (!removes || !fs::exists(fs::symlink_status(longPathSafe(record), ec))) {
+    const fs::file_status status = fs::symlink_status(longPathSafe(record), ec);
+    if (status.type() == fs::file_type::not_found) {
+        return;
+    }
+    if (ec) {
+        summary.warnings.push_back(name + what + "looked at: " + ec.message() + advice);
         return;
     }
     std::string failure;
     if (!infrastructure::removeEntry(record, failure)) {
-        summary.warnings.push_back(pathToGenericUtf8(record.lexically_relative(targetRoot))
-                                   + ", the record of the last Sync after Rekordbox Export, does not describe the "
-                                     "libraries this backup brings back and could not be removed: "
-                                   + failure + ". Sync may take the restored rekordbox values for changes made in "
-                                               "rekordbox; remove the file before you sync.");
+        summary.warnings.push_back(name + what + "removed: " + failure + advice);
+        return;
     }
+    // On the drive before the libraries are.
+    infrastructure::fsyncDirectoryContaining(seabass::pathToUtf8(record));
 }
 
 RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &reporter, RunFailures &failures)
