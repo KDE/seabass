@@ -1917,8 +1917,23 @@ void ScanController::applyFilters(bool inPlace)
         }
         if (m_sortField == "genre") {
             // Tracks without a genre sort first when ascending, as the
-            // empty string does for title and artist.
-            return a.genre < b.genre;
+            // empty string does for title and artist. "House" and
+            // "house" (and " house ") are one genre, so within it the
+            // rows go by artist, then title, ignoring case too.
+            const auto fold = [](const std::string &text) {
+                return QString::fromStdString(text).trimmed().toLower();
+            };
+            const QString genreA = fold(a.genre);
+            const QString genreB = fold(b.genre);
+            if (genreA != genreB) {
+                return genreA < genreB;
+            }
+            const QString artistA = fold(a.artist);
+            const QString artistB = fold(b.artist);
+            if (artistA != artistB) {
+                return artistA < artistB;
+            }
+            return fold(a.title) < fold(b.title);
         }
         if (m_sortField == "key") {
             // Unparseable/missing keys sort as the lowest wheel position

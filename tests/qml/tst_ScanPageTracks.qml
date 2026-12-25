@@ -1758,16 +1758,18 @@ TestCase {
     // Genre in Browse (#368): the model hands it to the delegates, the
     // search matches it, and the sort orders by it, rows without one first.
     function test_genreIsShownSearchedAndSorted() {
+        browseFixture.holdGenreVariants();
         const held = makeHeldPage(9);
         const tracks = held.controller.tracks;
         compare(tracks.trackAt(0).genre, "Techno");
         compare(tracks.trackAt(1).genre, "Düster Hüpfer");
         compare(tracks.trackAt(2).genre, "");
+        compare(tracks.trackAt(3).genre, "techno", "spelled another way");
 
         held.controller.search("techno");
         tryVerify(() => tracks.trackCount() === 3);
         for (let i = 0; i < tracks.trackCount(); ++i) {
-            compare(tracks.trackAt(i).genre, "Techno", "search row " + i);
+            compare(tracks.trackAt(i).genre.trim().toLowerCase(), "techno", "search row " + i);
         }
         held.controller.search("hüpfer");
         tryVerify(() => tracks.trackCount() === 3);
@@ -1775,12 +1777,21 @@ TestCase {
         tryVerify(() => tracks.trackCount() === 9);
 
         held.controller.setSort("genre", true);
-        const order = [];
+        const ids = [];
         for (let i = 0; i < tracks.trackCount(); ++i) {
-            order.push(tracks.trackAt(i).genre);
+            ids.push(tracks.trackAt(i).sourceId);
         }
-        compare(order.join("|"), "||" + "|Düster Hüpfer|Düster Hüpfer|Düster Hüpfer|Techno|Techno|Techno",
-                "no genre first, then A to Z");
+        // No genre first (scan order); then the Düster ones (one artist,
+        // so by title); then "Techno", "techno" and " TECHNO " as one
+        // genre, ordered by artist: Abe (4), Mia (7), Zed (1).
+        compare(ids.join("|"), "3|6|9|2|5|8|4|7|1",
+                "no genre first, then A to Z ignoring case, then by artist");
+        held.controller.setSort("genre", false);
+        const reversed = [];
+        for (let i = 0; i < tracks.trackCount(); ++i) {
+            reversed.push(tracks.trackAt(i).sourceId);
+        }
+        compare(reversed.slice(0, 3).sort().join("|"), "1|4|7", "descending: the Techno rows first");
     }
 
     // Sorting by cues while they are read sorts what is known (nothing
