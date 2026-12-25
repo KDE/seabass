@@ -12,42 +12,12 @@
 #include <vector>
 
 #include "domain/track.hpp"
+#include "gui/edit/changes/cue_pad_edit.hpp"
 #include "gui/edit/changes/track_rows.hpp"
 #include "gui/edit/pending_change.hpp"
-#include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 
 namespace seabass::gui
 {
-
-// What the user did to one hot cue pad of a track.
-struct PadEdit
-{
-    enum class Kind
-    {
-        Set,    // a new cue, over whatever cue the pad had
-        Move,   // the pad's cue to another place, its name and colour kept
-        Clear,
-    };
-    Kind kind = Kind::Set;
-    int pad = 1;  // 1 to 8
-    // On rekordbox's timeline, as every position a page shows (Set, Move).
-    double positionMs = 0.0;
-    // Of a new cue (Set); empty for none. Engine then gives the pad its own
-    // colour, as it has no cue without one.
-    std::string name;
-    std::string color;
-};
-
-// What the pad held in each library when the edit was made, on
-// rekordbox's timeline; nothing for a free pad or a library without the track.
-// DeviceLibrary and OneLibrary have it twice, for newer players and for older
-// ones (hotCuePadOf()), and an export can have the two at different places.
-struct PadHeld
-{
-    infrastructure::rekordbox::PadInLists rekordbox;
-    infrastructure::rekordbox::PadInLists oneLibrary;
-    std::optional<domain::CuePoint> engine;
-};
 
 // What a library's cue list has on hot cue pad `pad`. Engine keeps a cue and
 // a loop on one pad side by side, so its loop is not what the pad's cue is.
@@ -58,7 +28,7 @@ std::optional<domain::CuePoint> cueOnPad(const std::vector<domain::CuePoint> &cu
 // again at the save.
 QString padEditRefusal(const PadEdit &edit, const PadHeld &held, const TrackRows &rows);
 
-// One hot cue pad of one track set, moved or cleared in every library on the
+// One hot cue pad of one track set, moved, named or cleared in every library on the
 // stick that lists the track (#102): the analysis files DeviceLibrary keeps
 // cues in, OneLibrary and Engine.
 //
@@ -73,6 +43,8 @@ QString padEditRefusal(const PadEdit &edit, const PadHeld &held, const TrackRows
 //
 // Where a cue set by hand is, the user chose: the record of where cues were
 // first gets no line of it, and loses the pad's older ones (endCueOrigins()).
+// A new name or colour alone leaves the record as it is, and every library's
+// own place too.
 //
 // Two edits of a track on two pads are two changes and both land. Two of one
 // pad are one: the later takes the earlier's place (id()), so it has to be
@@ -110,6 +82,7 @@ private:
     // Reads every library and looks for a reason to leave the track alone:
     // two sentences, why and what to do. Writes nothing.
     QString plan(SaveContext &ctx, Plan &plan) const;
+    domain::CueLabel labelFor(const std::string &format) const;
     // The edit made in the library's cues.
     void edit(Library &library) const;
     void write(SaveContext &ctx, Plan &plan, QString &at);

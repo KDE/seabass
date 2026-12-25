@@ -6,14 +6,12 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
 #include <filesystem>
 #include <memory>
 #include <stdexcept>
 #include <tuple>
 #include <utility>
 
-#include "domain/engine_pad_colours.hpp"
 #include "domain/local_restore.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/cue_origins_save.hpp"
@@ -59,14 +57,6 @@ bool padSinceStaged(const std::optional<CuePoint> &staged, const std::optional<C
     return staged->isLoop == now->isLoop && std::abs(staged->positionMs - now->positionMs) <= AsStagedWithinMs
         && (!now->isLoop || std::abs(staged->loopEndMs - now->loopEndMs) <= AsStagedWithinMs)
         && domain::withoutTrailingNuls(staged->comment) == domain::withoutTrailingNuls(now->comment);
-}
-
-std::string enginePadColour(int pad)
-{
-    const domain::PadColour colour = domain::engineDefaultPadColour(pad);
-    char hex[8];
-    std::snprintf(hex, sizeof(hex), "#%02X%02X%02X", colour.r, colour.g, colour.b);
-    return hex;
 }
 
 QString redo()
@@ -211,7 +201,11 @@ QString padEditRefusal(const PadEdit &edit, const PadHeld &held, const TrackRows
                 + onceIn(format);
         }
     }
-    if (edit.kind != PadEdit::Kind::Clear) {
+    if (edit.kind == PadEdit::Kind::Label && !edit.name && !edit.color) {
+        return QStringLiteral("neither a name nor a colour was chosen for hot cue %1. Choose one, then make the change again.")
+            .arg(edit.pad);
+    }
+    if (edit.kind == PadEdit::Kind::Set || edit.kind == PadEdit::Kind::Move) {
         CuePoint cue;
         cue.kind = CuePoint::Kind::Hot;
         cue.hotCueNumber = edit.pad;
@@ -225,8 +219,15 @@ QString padEditRefusal(const PadEdit &edit, const PadHeld &held, const TrackRows
         if (const QString why = listsRefusal(edit.pad, formatLabel(format), *lists); !why.isEmpty()) {
             return why;
         }
+        if (edit.kind != PadEdit::Kind::Set && edit.kind != PadEdit::Kind::Clear && (edit.name || edit.color) && lists->older
+            && !lists->newer) {
+            return QStringLiteral("%1 has hot cue %2 only in the list older players read, which holds no names and no colours. "
+                                  "Set the hot cue again where it is, with the name and colour you want.")
+                .arg(formatLabel(format))
+                .arg(edit.pad);
+        }
     }
-    if (edit.kind != PadEdit::Kind::Set && !held.rekordbox.any() && !held.oneLibrary.any() && !held.engine) {
+    if (edit.kind != PadEdit::Kind::Set && !held.any()) {
         return QStringLiteral("no library holds a cue point on pad %1. Choose a pad that has one.").arg(edit.pad);
     }
     return {};
@@ -264,7 +265,7 @@ CuePadChange::CuePadChange(QString pioneerRoot, QString enginePath, std::string 
       m_enginePath(std::move(enginePath)),
       m_filePath(std::move(filePath)),
       m_title(std::move(title)),
-      m_edit(std::move(edit)),
+      m_edit(asWritten(std::move(edit))),
       m_rows(std::move(rows)),
       m_held(std::move(held))
 {
@@ -292,10 +293,23 @@ QString CuePadChange::subject() const
 
 QString CuePadChange::description() const
 {
-    const char *what = m_edit.kind == PadEdit::Kind::Set    ? "Set hot cue %1 of \"%2\""
-                       : m_edit.kind == PadEdit::Kind::Move ? "Move hot cue %1 of \"%2\""
-                                                            : "Clear hot cue %1 of \"%2\"";
-    return QString::fromLatin1(what).arg(QString::number(m_edit.pad), subject());
+    const QString pad = QString::number(m_edit.pad);
+    const QString label = m_edit.name && m_edit.color ? QStringLiteral("name and colour")
+        : m_edit.name                                 ? QStringLiteral("name")
+                                                      : QStringLiteral("colour");
+    switch (m_edit.kind) {
+    case PadEdit::Kind::Set:
+        return QStringLiteral("Set hot cue %1 of \"%2\"").arg(pad, subject());
+    case PadEdit::Kind::Move:
+        return m_edit.name || m_edit.color
+            ? QStringLiteral("Move hot cue %1 of \"%2\" and change its %3").arg(pad, subject(), label)
+            : QStringLiteral("Move hot cue %1 of \"%2\"").arg(pad, subject());
+    case PadEdit::Kind::Label:
+        return QStringLiteral("Change the %3 of hot cue %1 of \"%2\"").arg(pad, subject(), label);
+    case PadEdit::Kind::Clear:
+        break;
+    }
+    return QStringLiteral("Clear hot cue %1 of \"%2\"").arg(pad, subject());
 }
 
 QString CuePadChange::unit() const
@@ -305,9 +319,10 @@ QString CuePadChange::unit() const
 
 QString CuePadChange::verb() const
 {
-    return m_edit.kind == PadEdit::Kind::Set    ? QStringLiteral("set")
-           : m_edit.kind == PadEdit::Kind::Move ? QStringLiteral("moved")
-                                                : QStringLiteral("cleared");
+    return m_edit.kind == PadEdit::Kind::Set     ? QStringLiteral("set")
+           : m_edit.kind == PadEdit::Kind::Move  ? QStringLiteral("moved")
+           : m_edit.kind == PadEdit::Kind::Label ? QStringLiteral("changed")
+                                                 : QStringLiteral("cleared");
 }
 
 QStringList CuePadChange::formatsTouched() const
@@ -377,6 +392,18 @@ std::vector<RekordboxWrite> CuePadChange::rekordboxWrites() const
     return {std::move(write)};
 }
 
+// The name and colour of the edit as the library gets them: Engine the pad's
+// own colour for none.
+domain::CueLabel CuePadChange::labelFor(const std::string &format) const
+{
+    domain::CueLabel label{m_edit.name, m_edit.color};
+    const bool none = label.color ? label.color->empty() : m_edit.kind == PadEdit::Kind::Set;
+    if (format == "engine" && none) {
+        label.color = enginePadColour(m_edit.pad);
+    }
+    return label;
+}
+
 void CuePadChange::edit(Library &library) const
 {
     const bool engine = library.row.format == "engine";
@@ -389,6 +416,7 @@ void CuePadChange::edit(Library &library) const
     // as every Engine write has it: the cue is then up to some 50 ms later
     // than in rekordbox's libraries, and nothing says so.
     const double positionMs = engine ? std::max(m_edit.positionMs, library.shiftMs) : m_edit.positionMs;
+    const domain::CueLabel label = labelFor(library.row.format);
     switch (m_edit.kind) {
     case PadEdit::Kind::Clear:
         if (taken) {
@@ -403,6 +431,12 @@ void CuePadChange::edit(Library &library) const
             at->positionMs = positionMs;
             at->guessedRateOf.reset();
         }
+        [[fallthrough]];
+    case PadEdit::Kind::Label:
+        if (taken) {
+            at->comment = label.name.value_or(at->comment);
+            at->color = label.color.value_or(at->color);
+        }
         library.changes = taken;
         break;
     case PadEdit::Kind::Set: {
@@ -410,8 +444,8 @@ void CuePadChange::edit(Library &library) const
         cue.kind = CuePoint::Kind::Hot;
         cue.hotCueNumber = m_edit.pad;
         cue.positionMs = positionMs;
-        cue.comment = m_edit.name;
-        cue.color = m_edit.color.empty() && engine ? enginePadColour(m_edit.pad) : m_edit.color;
+        cue.comment = label.name.value_or(std::string());
+        cue.color = label.color.value_or(std::string());
         if (taken) {
             *at = std::move(cue);
         } else {
@@ -555,15 +589,15 @@ QString CuePadChange::plan(SaveContext &ctx, Plan &plan) const
                 .arg(Pads);
         }
         edit(library);
-        if (library.changes && m_edit.kind != PadEdit::Kind::Clear) {
+        if (library.changes && (m_edit.kind == PadEdit::Kind::Set || m_edit.kind == PadEdit::Kind::Move)) {
             plan.engineWriter->requireCueRate(library.row.sourceId);
         }
         plan.engine = std::move(library);
     }
     // Here, not in write(): a record that cannot be backed up leaves the
-    // track alone.
+    // track alone. A cue that only has another name is where it was.
     for (const std::optional<Library> *part : {&plan.rekordbox, &plan.oneLibrary, &plan.engine}) {
-        if (*part) {
+        if (*part && m_edit.kind != PadEdit::Kind::Label) {
             endCueOrigins(ctx, (*part)->root, (*part)->row, m_edit.pad);
         }
     }
@@ -574,6 +608,7 @@ void CuePadChange::write(SaveContext &ctx, Plan &plan, QString &at)
 {
     // A cue that moves is the entry it was, at another place.
     const bool moves = m_edit.kind == PadEdit::Kind::Move;
+    const bool labels = m_edit.kind == PadEdit::Kind::Label;
     const auto padOf = [&](const Library &library) { return cueOnPad(library.after, m_edit.pad, library.row.format); };
     if (plan.rekordbox && plan.rekordbox->changes) {
         const Library &library = *plan.rekordbox;
@@ -581,7 +616,13 @@ void CuePadChange::write(SaveContext &ctx, Plan &plan, QString &at)
         for (const std::string &file : library.files) {
             ctx.backupOnce(file, Label);
         }
-        rb::RekordboxCueWriter(library.root).writeHotCuePad(library.row.analysisFile, m_edit.pad, padOf(library), moves);
+        rb::RekordboxCueWriter writer(library.root);
+        const domain::CueLabel label = labelFor(library.row.format);
+        if (labels) {
+            writer.labelHotCuePad(library.row.analysisFile, m_edit.pad, label);
+        } else {
+            writer.writeHotCuePad(library.row.analysisFile, m_edit.pad, padOf(library), moves, label);
+        }
         m_rekordboxCues = library.after;
     }
     if (plan.oneLibrary && plan.oneLibrary->changes) {
@@ -592,8 +633,13 @@ void CuePadChange::write(SaveContext &ctx, Plan &plan, QString &at)
             ctx.backupOnce(file, Label);
         }
         infrastructure::onelibrary::OneLibraryCueWriter &writer = *plan.oneLibraryWriter;
-        writer.writeHotCuePadForContents(writer.contentIdsWithAnalysisOf(std::stoll(library.row.sourceId)), m_edit.pad,
-                                         padOf(library), moves);
+        const std::vector<std::int64_t> rows = writer.contentIdsWithAnalysisOf(std::stoll(library.row.sourceId));
+        const domain::CueLabel label = labelFor(library.row.format);
+        if (labels) {
+            writer.labelHotCuePadForContents(rows, m_edit.pad, label);
+        } else {
+            writer.writeHotCuePadForContents(rows, m_edit.pad, padOf(library), moves, label);
+        }
         if (!plan.rekordbox) {
             m_rekordboxCues = library.after;
         }
@@ -605,7 +651,11 @@ void CuePadChange::write(SaveContext &ctx, Plan &plan, QString &at)
         if (cue) {
             cue->positionMs -= library.shiftMs;
         }
-        plan.engineWriter->writeEngineStoredHotCue(library.row.sourceId, m_edit.pad, cue);
+        if (labels) {
+            plan.engineWriter->labelEngineHotCue(library.row.sourceId, m_edit.pad, labelFor(library.row.format));
+        } else {
+            plan.engineWriter->writeEngineStoredHotCue(library.row.sourceId, m_edit.pad, cue);
+        }
         plan.engineSession->noteItemApplied();
     }
 }
