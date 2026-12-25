@@ -86,7 +86,9 @@ public:
 
     static QString idFor();
     static QString idForPlaylist(const std::string &playlist);
-    static QString idForTrack(const std::string &filePath);
+    // `ofTwo`: the stick has another file under this one's path key, which
+    // can be deleted in the same save, so the id has the path as spelled.
+    static QString idForTrack(const std::string &filePath, bool ofTwo = false);
 
     QString id() const override;
     QString owner() const override;

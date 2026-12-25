@@ -10,6 +10,7 @@
 
 #include "application/path_key.hpp"
 #include "application/ports/cancellation_token.hpp"
+#include "application/use_cases/tracks_to_delete.hpp"
 #include "gui/stick_catalogs.hpp"
 
 namespace seabass::gui
@@ -26,13 +27,38 @@ TrackDeletePlan planTrackDelete(const QString &rekordboxPath, const QString &eng
         plan.unreadable << QString::fromStdString(failed);
     }
     const std::string key = application::normalizedPathKey(plan.entry.filePath);
-    const auto take = [&](const char *format, const std::optional<std::vector<domain::Track>> &tracks) {
-        if (!tracks) {
-            return;
+    struct Library
+    {
+        const char *format;
+        const std::optional<std::vector<domain::Track>> &tracks;
+        std::vector<const domain::Track *> rows;  // those of the key
+    };
+    Library libraries[] = {{"rekordbox", stick.catalogs.rekordbox, {}},
+                           {"onelibrary", stick.catalogs.oneLibrary, {}},
+                           {"engine", stick.catalogs.engine, {}}};
+    std::vector<std::string> spellings;
+    for (Library &library : libraries) {
+        if (!library.tracks) {
+            continue;
+        }
+        for (const domain::Track &row : *library.tracks) {
+            if (!row.filePath.empty() && application::normalizedPathKey(row.filePath) == key) {
+                library.rows.push_back(&row);
+                spellings.push_back(row.filePath);
+            }
+        }
+    }
+    const auto others = application::spellingsOfOtherFiles(plan.entry.filePath, spellings);
+    plan.fileUnsure = !others;
+    plan.entry.otherFiles = others.value_or(std::vector<std::string>());
+    for (const Library &library : libraries) {
+        if (!library.tracks) {
+            continue;
         }
         bool has = false;
-        for (const domain::Track &row : *tracks) {
-            if (row.filePath.empty() || application::normalizedPathKey(row.filePath) != key) {
+        for (const domain::Track *track : library.rows) {
+            const domain::Track &row = *track;
+            if (std::find(plan.entry.otherFiles.begin(), plan.entry.otherFiles.end(), row.filePath) != plan.entry.otherFiles.end()) {
                 continue;
             }
             has = true;
@@ -48,18 +74,15 @@ TrackDeletePlan planTrackDelete(const QString &rekordboxPath, const QString &eng
             plan.entry.rows.push_back(row);
         }
         if (has) {
-            plan.having << QString::fromLatin1(format);
-            return;
+            plan.having << QString::fromLatin1(library.format);
+            continue;
         }
         domain::Track row;
-        row.format = format;
+        row.format = library.format;
         row.filePath = plan.entry.filePath;
         plan.entry.rows.push_back(std::move(row));
-        plan.entry.standIns.push_back(format);
-    };
-    take("rekordbox", stick.catalogs.rekordbox);
-    take("onelibrary", stick.catalogs.oneLibrary);
-    take("engine", stick.catalogs.engine);
+        plan.entry.standIns.push_back(library.format);
+    }
     return plan;
 }
 
@@ -84,6 +107,12 @@ QString trackDeleteRefusal(const TrackDeletePlan &plan, const QString &title)
     if (plan.streaming) {
         return QStringLiteral("\"%1\" is not deleted: it is a streaming track, with no file on this stick. Take it out of "
                               "its playlists instead.")
+            .arg(title);
+    }
+    if (plan.fileUnsure) {
+        return QStringLiteral("\"%1\" is not deleted: the stick may have more than one file of this name, with other "
+                              "accents or capitals, and Seabass cannot tell which one each library means. Settle its "
+                              "missing files in Library Health and Save, then delete it.")
             .arg(title);
     }
     return {};

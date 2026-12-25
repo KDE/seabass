@@ -21,13 +21,17 @@ namespace seabass::gui
 struct TrackDeletePlan
 {
     // The file's rows, and a stand-in for each library on the stick that
-    // has none, so Save asks those too.
+    // has none, so Save asks those too. Rows of another file under the same
+    // path key are left out, their paths being entry.otherFiles.
     DeleteTracksChange::Entry entry;
     QStringList having;  // "rekordbox", "onelibrary", "engine"
     // The playlists holding it in any of them, by their full paths.
     std::set<std::string> playlists;
     std::uint64_t bytes = 0;  // 0: no library knows the size
     bool streaming = false;
+    // The stick cannot tell which file a row of the key means: every such
+    // row is in `entry`, and nothing goes (trackDeleteRefusal()).
+    bool fileUnsure = false;
     QStringList unreadable;
 };
 

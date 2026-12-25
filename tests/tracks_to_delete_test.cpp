@@ -173,6 +173,21 @@ int main()
         const auto apart = application::playlistTracksDeletion(peak, "Peak", {}, saying(false));
         require(apart.going.size() == 1 && apart.staying.empty(), "the other file's playlist is not this one's");
     }
+    // One file: which spellings of its key are others.
+    {
+        using Others = std::vector<std::string>;
+        require(application::spellingsOfOtherFiles(composed, {composed, composed}, saying(false)) == Others{} && asked == 0,
+                "one spelling: none, and nothing is asked");
+        require(application::spellingsOfOtherFiles(composed, {composed, decomposed}, saying(true)) == Others{}, "one file: none");
+        require(application::spellingsOfOtherFiles(composed, {decomposed, composed, decomposed}, saying(false)) == Others{decomposed},
+                "two files: the other, once");
+        require(application::spellingsOfOtherFiles(decomposed, {decomposed, composed}, saying(false)) == Others{composed},
+                "and the other way round");
+        require(!application::spellingsOfOtherFiles(composed, {decomposed}, saying(std::nullopt)), "no answer: not known");
+        const std::string gone = pathToUtf8(folder / "gone.mp3");
+        require(application::spellingsOfOtherFiles(gone, {composed}, saying(true)) == Others{}, "one that opens nothing goes with the only file");
+        require(!application::spellingsOfOtherFiles(gone, {composed, decomposed}, saying(false)), "beside two files it is not known");
+    }
     // A stop is heard while the paths are read.
     {
         bool stopped = false;

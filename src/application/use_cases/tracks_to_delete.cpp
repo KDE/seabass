@@ -37,6 +37,18 @@ bool allThere(const std::vector<std::string> &spellings, infrastructure::paths::
     }
 }
 
+SameFile orAskTheStick(const SameFile &same, infrastructure::paths::FolderNames &folders)
+{
+    return same ? same : SameFile([&folders](const std::string &a, const std::string &b) {
+        return infrastructure::paths::sameFileOnStick(a, b, folders);
+    });
+}
+
+bool anyUnsure(const std::vector<SpelledFile> &told)
+{
+    return std::any_of(told.begin(), told.end(), [](const SpelledFile &one) { return one.unsure; });
+}
+
 // The key of each path the libraries name: one per file on the stick.
 class FileKeys
 {
@@ -70,7 +82,7 @@ public:
                 stop();
             }
             const std::vector<SpelledFile> told = tellFilesApart(spellings, sameFile, rowOf);
-            if (std::any_of(told.begin(), told.end(), [](const SpelledFile &one) { return one.unsure; })) {
+            if (anyUnsure(told)) {
                 m_unsure.emplace(key, allThere(spellings, folders));
                 continue;
             }
@@ -140,6 +152,32 @@ domain::PlaylistTracksDeletion playlistTracksDeletion(const std::vector<domain::
     plan.unsure.assign(std::make_move_iterator(unsure), std::make_move_iterator(plan.going.end()));
     plan.going.erase(unsure, plan.going.end());
     return plan;
+}
+
+std::optional<std::vector<std::string>> spellingsOfOtherFiles(const std::string &path, const std::vector<std::string> &spellings,
+                                                              const SameFile &same)
+{
+    std::vector<std::string> distinct{path};
+    for (const std::string &spelling : spellings) {
+        if (std::find(distinct.begin(), distinct.end(), spelling) == distinct.end()) {
+            distinct.push_back(spelling);
+        }
+    }
+    std::vector<std::string> others;
+    if (distinct.size() < 2) {
+        return others;
+    }
+    infrastructure::paths::FolderNames folders;
+    const std::vector<SpelledFile> told = tellFilesApart(distinct, orAskTheStick(same, folders));
+    if (anyUnsure(told)) {
+        return std::nullopt;
+    }
+    for (std::size_t i = 1; i < distinct.size(); ++i) {
+        if (told[i].file != told[0].file) {
+            others.push_back(distinct[i]);
+        }
+    }
+    return others;
 }
 
 }  // namespace seabass::application

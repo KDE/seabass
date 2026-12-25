@@ -5,6 +5,7 @@
 #pragma once
 
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -33,5 +34,12 @@ domain::PlaylistTracksDeletion playlistTracksDeletion(const std::vector<domain::
                                                       const std::string &playlist,
                                                       const std::vector<std::string> &leftAlone = {},
                                                       const SameFile &same = {});
+
+// The same for one file: which of `spellings`, the paths the libraries have
+// under `path`'s normalizedPathKey, are other files than `path`'s. nullopt
+// where it cannot be told what one of them means. The stick is asked only
+// when one is spelled another way than `path`.
+std::optional<std::vector<std::string>> spellingsOfOtherFiles(const std::string &path, const std::vector<std::string> &spellings,
+                                                              const SameFile &same = {});
 
 }  // namespace seabass::application

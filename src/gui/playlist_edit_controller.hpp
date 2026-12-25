@@ -856,9 +856,15 @@ private:
     QString trackGoingRefusal(const QString &filePath, const QString &title, const QString &playlist) const;
     // The playlist is staged to be deleted, or a folder it is in.
     bool playlistGoes(const QString &playlist) const;
-    // The files each staged delete of tracks takes, by the
-    // change's id, spelt as paths are compared (normalizedPathKey).
-    std::map<QString, std::set<std::string>> m_trackDeletes;
+    // The files each staged delete of tracks takes, by the change's id,
+    // spelt as paths are compared (normalizedPathKey), each with the paths
+    // of other files the stick has under that key.
+    using FilesGoing = std::multimap<std::string, std::vector<std::string>>;
+    std::map<QString, FilesGoing> m_trackDeletes;
+    // `filePath`, whose key is `key`, is one of `files`.
+    static bool isAmong(const FilesGoing &files, const std::string &key, const std::string &filePath);
+    // The id of the staged delete of this one file (deleteTrack), or "".
+    QString trackDeleteIdOf(const QString &filePath) const;
     QStringList m_newPlaylists;
     // The new playlists made only where a library lacked them
     // (createPlaylistWhereMissing()), with the libraries that had them:

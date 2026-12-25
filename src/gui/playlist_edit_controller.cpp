@@ -25,6 +25,7 @@
 #include "gui/unsupported_schema.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/edit/track_delete_plan.hpp"
@@ -3024,9 +3025,9 @@ bool PlaylistEditController::deletePlaylistWithTracks(const QString &rekordboxPa
         m_trackDeletes.erase(tracksId);
         std::vector<DeleteTracksChange::Entry> entries = entriesOf(where.tracks->plan, where.onStick);
         if (!entries.empty()) {
-            std::set<std::string> files;
+            FilesGoing files;
             for (const auto &entry : entries) {
-                files.insert(application::normalizedPathKey(entry.filePath));
+                files.emplace(application::normalizedPathKey(entry.filePath), entry.otherFiles);
             }
             if (!m_session->stage(DeleteTracksChange::forPlaylist(rekordboxPath, enginePath, name, std::move(entries)))) {
                 // Not half of what was asked: the playlist alone is not it.
@@ -3062,6 +3063,16 @@ bool PlaylistEditController::isTracksDeleteStaged(const QString &playlist) const
     });
 }
 
+bool PlaylistEditController::isAmong(const FilesGoing &files, const std::string &key, const std::string &filePath)
+{
+    const auto [first, last] = files.equal_range(key);
+    return std::any_of(first, last, [&](const auto &file) {
+        return std::none_of(file.second.begin(), file.second.end(), [&](const std::string &other) {
+            return infrastructure::paths::spelledAlike(other, filePath);
+        });
+    });
+}
+
 bool PlaylistEditController::isTrackDeleteStaged(const QString &filePath) const
 {
     if (m_trackDeletes.empty() || filePath.isEmpty()) {
@@ -3070,11 +3081,12 @@ bool PlaylistEditController::isTrackDeleteStaged(const QString &filePath) const
     if (isTrackChosenForDelete(filePath)) {
         return true;
     }
-    const std::string key = application::normalizedPathKey(filePath.toStdString());
-    const bool going = std::any_of(m_trackDeletes.begin(), m_trackDeletes.end(), [&](const auto &staged) {
-        return m_staged.count(staged.first) > 0 && staged.second.count(key) > 0;
+    const std::string file = filePath.toStdString();
+    const std::string key = application::normalizedPathKey(file);
+    const auto going = std::find_if(m_trackDeletes.begin(), m_trackDeletes.end(), [&](const auto &staged) {
+        return m_staged.count(staged.first) > 0 && isAmong(staged.second, key, file);
     });
-    if (!going) {
+    if (going == m_trackDeletes.end()) {
         return false;
     }
     // One put into another playlist in this batch stays: the tracks'
@@ -3084,7 +3096,7 @@ bool PlaylistEditController::isTrackDeleteStaged(const QString &filePath) const
     // a folder that is: that add finds no playlist at Save.
     return std::none_of(m_additions.begin(), m_additions.end(), [&](const Edit &add) {
         return m_staged.count(add.id) > 0 && application::normalizedPathKey(add.file.toStdString()) == key
-               && !playlistGoes(add.playlist);
+               && isAmong(going->second, key, add.file.toStdString()) && !playlistGoes(add.playlist);
     });
 }
 
@@ -3096,14 +3108,31 @@ bool PlaylistEditController::playlistGoes(const QString &playlist) const
     });
 }
 
+QString PlaylistEditController::trackDeleteIdOf(const QString &filePath) const
+{
+    if (m_trackDeletes.empty() || filePath.isEmpty()) {
+        return {};
+    }
+    const std::string file = filePath.toStdString();
+    const std::string key = application::normalizedPathKey(file);
+    // Two files under one key have an id each, which begins with this one.
+    const QString prefix = DeleteTracksChange::idForTrack(file);
+    const auto found = std::find_if(m_trackDeletes.begin(), m_trackDeletes.end(), [&](const auto &staged) {
+        return staged.first.startsWith(prefix) && m_staged.count(staged.first) > 0 && isAmong(staged.second, key, file);
+    });
+    return found == m_trackDeletes.end() ? QString() : found->first;
+}
+
 bool PlaylistEditController::isTrackChosenForDelete(const QString &filePath) const
 {
-    return !filePath.isEmpty() && m_staged.count(DeleteTracksChange::idForTrack(filePath.toStdString())) > 0;
+    return !trackDeleteIdOf(filePath).isEmpty();
 }
 
 void PlaylistEditController::keepTrack(const QString &filePath)
 {
-    unstage(DeleteTracksChange::idForTrack(filePath.toStdString()));
+    if (const QString id = trackDeleteIdOf(filePath); !id.isEmpty()) {
+        unstage(id);
+    }
 }
 
 QString PlaylistEditController::trackGoingRefusal(const QString &filePath, const QString &title,
@@ -3182,8 +3211,11 @@ bool PlaylistEditController::planDeleteTrack(const QString &rekordboxPath, const
                 shown << listed;
             }
         }
+        const std::string key = application::normalizedPathKey(filePath.toStdString());
+        const FilesGoing file{{key, plan.entry.otherFiles}};
         for (const Edit &add : m_additions) {
-            if (m_staged.count(add.id) > 0 && application::samePath(add.file.toStdString(), filePath.toStdString())
+            const std::string added = add.file.toStdString();
+            if (m_staged.count(add.id) > 0 && application::normalizedPathKey(added) == key && isAmong(file, key, added)
                 && !playlistGoes(add.playlist) && !shown.contains(add.playlist)) {
                 shown << add.playlist;
             }
@@ -3214,12 +3246,13 @@ bool PlaylistEditController::deleteTrack(const QString &rekordboxPath, const QSt
         DeleteTracksChange::Entry entry = plan.entry;
         // Said by the title of the row that was clicked.
         entry.title = title.toStdString();
+        const QString id = DeleteTracksChange::idForTrack(entry.filePath, !entry.otherFiles.empty());
+        FilesGoing going{{application::normalizedPathKey(entry.filePath), entry.otherFiles}};
         if (!m_session->stage(DeleteTracksChange::forTrack(rekordboxPath, enginePath, std::move(entry), std::move(named)))) {
             return;  // the session reported why (another page's edits)
         }
-        const QString id = DeleteTracksChange::idForTrack(filePath.toStdString());
         m_staged.insert(id);
-        m_trackDeletes[id] = {application::normalizedPathKey(filePath.toStdString())};
+        m_trackDeletes[id] = std::move(going);
         StagedEditRequest request;
         request.kind = QStringLiteral("deleteTrack");
         request.file = filePath;

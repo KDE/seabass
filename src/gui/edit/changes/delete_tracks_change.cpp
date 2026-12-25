@@ -17,6 +17,7 @@
 #include "application/path_key.hpp"
 #include "domain/sync_planning.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
+#include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/library_catalog_cache.hpp"
@@ -40,7 +41,20 @@ constexpr const char *Label = "delete-unplaylisted-tracks";
 // The files this save deleted already, by normalizedPathKey: one track and
 // the tracks of a deleted playlist can name the same file.
 constexpr const char *DeletedKey = "delete-tracks:deleted";
-using DeletedFiles = std::set<std::string>;
+using DeletedFiles = std::multimap<std::string, std::string>;
+
+// `entry`'s file is one of `deleted`: not when the stick says they are two
+// under one key, nor when it did and can no longer say.
+bool deletedAlready(const DeletedFiles &deleted, const DeleteTracksChange::Entry &entry, infrastructure::paths::FolderNames &folders)
+{
+    const auto [first, last] = deleted.equal_range(application::normalizedPathKey(entry.filePath));
+    return std::any_of(first, last, [&](const auto &one) {
+        const std::string &path = one.second;
+        return infrastructure::paths::spelledAlike(path, entry.filePath)
+               || (std::find(entry.otherFiles.begin(), entry.otherFiles.end(), path) == entry.otherFiles.end()
+                   && infrastructure::paths::sameFileOnStick(path, entry.filePath, folders) != std::optional<bool>(false));
+    });
+}
 
 // `playlist` (an id of export.pdb) as Browse spells it, for a message.
 std::string spelledPlaylist(const infrastructure::rekordbox::PdbRowWriter &pdb, uint32_t playlist)
@@ -122,15 +136,16 @@ QString DeleteTracksChange::idForPlaylist(const std::string &playlist)
     return QStringLiteral("addcue:delete-playlist-tracks:") + QString::fromStdString(playlist);
 }
 
-QString DeleteTracksChange::idForTrack(const std::string &filePath)
+QString DeleteTracksChange::idForTrack(const std::string &filePath, bool ofTwo)
 {
-    return QStringLiteral("addcue:delete-track:") + QString::fromStdString(application::normalizedPathKey(filePath));
+    const QString id = QStringLiteral("addcue:delete-track:") + QString::fromStdString(application::normalizedPathKey(filePath));
+    return ofTwo ? id + PlaylistFileSeparator + QString::fromStdString(filePath) : id;
 }
 
 QString DeleteTracksChange::id() const
 {
     if (m_playlistsNamed) {
-        return idForTrack(m_entries.front().filePath);
+        return idForTrack(m_entries.front().filePath, !m_entries.front().otherFiles.empty());
     }
     return m_playlist.empty() ? idFor() : idForPlaylist(m_playlist);
 }
@@ -224,7 +239,9 @@ void DeleteTracksChange::beforeSave(SaveContext &ctx)
     if (!m_playlistsNamed) {
         return;
     }
-    const std::string key = application::normalizedPathKey(m_entries.front().filePath);
+    const std::string &file = m_entries.front().filePath;
+    const std::string key = application::normalizedPathKey(file);
+    infrastructure::paths::FolderNames folders;
     for (const char *format : {"rekordbox", "onelibrary", "engine"}) {
         if (!has(format)) {
             continue;
@@ -234,7 +251,9 @@ void DeleteTracksChange::beforeSave(SaveContext &ctx)
             for (const domain::Track &row : LibraryCatalogCache::instance().tracksFor(
                      format, path.toStdString(), LibraryCatalogCache::Detail::Tracks,
                      application::NullProgressReporter::instance(), ctx.cancel())) {
-                if (application::normalizedPathKey(row.filePath) != key) {
+                if (application::normalizedPathKey(row.filePath) != key
+                    || (!infrastructure::paths::spelledAlike(row.filePath, file)
+                        && infrastructure::paths::sameFileOnStick(row.filePath, file, folders) == std::optional<bool>(false))) {
                     continue;
                 }
                 for (const auto &membership : row.playlists) {
@@ -353,7 +372,7 @@ ChangeOutcome DeleteTracksChange::apply(SaveContext &ctx)
         bool deletedBefore = false;
         std::vector<Resolved> doomed;
         for (const auto &e : m_entries) {
-            if (deletedFiles.count(application::normalizedPathKey(e.filePath)) > 0) {
+            if (deletedAlready(deletedFiles, e, folders)) {
                 deletedBefore = true;
                 continue;
             }
@@ -515,7 +534,7 @@ ChangeOutcome DeleteTracksChange::apply(SaveContext &ctx)
                 ctx.addSummaryInfo(QStringLiteral("The file of a deleted track stays on the stick until you run Free Up Space."),
                                    QStringLiteral("the file stays until you run Free Up Space"));
             }
-            deletedFiles.insert(application::normalizedPathKey(e->filePath));
+            deletedFiles.emplace(application::normalizedPathKey(e->filePath), e->filePath);
             ++m_deleted;
             ctx.log().record(std::string(Label) + ": removed \"" + e->title + "\" (" + e->filePath
                              + ") from every library that listed it; the file waits on the pending-deletions list");
