@@ -1419,6 +1419,53 @@ void labelKeepsPlace()
     check(padEditRefusal(move(2, 3000.0), held, rows).isEmpty(), "older only: it can be moved");
 }
 
+// A FLAC's cue: rekordbox says its place again after the colour, in forty
+// bytes a player may seek by. Another name or colour leaves them, and so does
+// none.
+void labelKeepsSamplePlace()
+{
+    const Stick stick("label-flac");
+    std::string place;
+    for (int i = 0; i < 40; ++i) {
+        place += static_cast<char>(i + 1);
+    }
+    changeList(stick.ext(), Pco2, 1, [&](std::string &bytes) {
+        for (std::size_t at = 20; at < bytes.size(); at += numberAt(bytes, at + 8)) {
+            if (numberAt(bytes, at + 12) == 1) {
+                bytes.replace(at + 48 + numberAt(bytes, at + 40), place.size(), place);
+            }
+        }
+    });
+    const auto afterName = [&] {
+        const std::string entry = newerEntryOf(stick, 1);
+        return entry.substr(44 + numberAt(entry, 40));
+    };
+    const std::string had = afterName();
+    check(had.size() == 44 && had.substr(4) == place, "label, FLAC: the place after the colour, to start with");
+    const auto before = stick.contents();
+    const std::string places = placesOf(stick, 1);
+    const Kept others = allBut(stick, 1);
+    for (const auto &[edit, colour] : {std::pair<PadEdit, std::string>{label(1, {}, ""), std::string(4, '\0')},
+                                       std::pair<PadEdit, std::string>{label(1, "", ""), std::string(4, '\0')},
+                                       std::pair<PadEdit, std::string>{label(1, {}, "#10B176"), std::string("\0\x10\xb1\x76", 4)},
+                                       std::pair<PadEdit, std::string>{label(1, "Ein langer Name"), had.substr(0, 4)},
+                                       std::pair<PadEdit, std::string>{label(1, ""), had.substr(0, 4)}}) {
+        const std::string what = "label, FLAC, name " + edit.name.value_or("kept") + ", colour " + edit.color.value_or("kept");
+        const auto result = saved(stick, {staged(stick, edit)}, what);
+        const std::string now = afterName();
+        check(now.size() == 44 && now.substr(4) == place, what + ": the forty bytes after the colour are what they were");
+        // Of the first four, one is the colour's number in rekordbox's palette.
+        check(now.substr(1, 3) == colour.substr(1) && (edit.color || now[0] == colour[0]), what + ": the colour's bytes");
+        const PadHeld held = stick.held(1);
+        for (const std::optional<CuePoint> &cue : {held.rekordbox.newer, held.oneLibrary.newer}) {
+            check(cue && (!edit.color || cue->color == *edit.color), what + ": reads as " + (cue ? cue->color : "no cue"));
+        }
+        check(placesOf(stick, 1) == places, what + ": at " + placesOf(stick, 1));
+        sameBut(stick, others, 1, what);
+        undone(stick, result, before, what);
+    }
+}
+
 // --- all pads at once ---------------------------------------------------------
 
 bool sameCue(const std::optional<CuePoint> &a, const std::optional<CuePoint> &b)
@@ -2381,6 +2428,7 @@ int main(int argc, char **argv)
              {"bank-links", bankLinks},
              {"origins", originsEnd},
              {"labelKeepsPlace", labelKeepsPlace},
+             {"label-flac", labelKeepsSamplePlace},
              {"allPadsAsOneByOne", allPadsAsOneByOne},
              {"pulled", [] { pulledMidSave(false); }},
              {"pulled-second", [] { pulledMidSave(true); }},
