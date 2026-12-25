@@ -966,8 +966,8 @@ void differingLists()
 
     // A memory cue only older players have, too near another for the reader
     // to tell it from that one.
-    const Stick near("lists-memory");
-    changeList(near.dat(), Pcob, 0, [](std::string &bytes) {
+    const Stick closeBy("lists-memory");
+    changeList(closeBy.dat(), Pcob, 0, [](std::string &bytes) {
         auto cues = rb::AnlzLegacyCueCodec::decodeCues(bytes);
         rb::LegacyCueEntry second;
         second.timeMs = 4200;
@@ -975,9 +975,9 @@ void differingLists()
         bytes = rb::AnlzLegacyCueCodec::encodeCues(cues, rb::CueListTypeMemory);
     });
     for (const PadEdit &edit : {set(6, 8000.0), move(1, 1500.0)}) {
-        const Kept others = allBut(near, edit.pad);
-        saved(near, {staged(near, edit)}, "a second memory cue");
-        sameBut(near, others, edit.pad, "a second memory cue");
+        const Kept others = allBut(closeBy, edit.pad);
+        saved(closeBy, {staged(closeBy, edit)}, "a second memory cue");
+        sameBut(closeBy, others, edit.pad, "a second memory cue");
     }
 
     // The edited pad itself at two places: one cue up to 500 ms, two above.

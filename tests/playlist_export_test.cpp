@@ -2836,7 +2836,7 @@ int main(int argc, char **argv)
         const Libraries onB = readBack(b);
         const auto onBEngine = byPlace(onB.engine, b.root);
         const auto row = onBEngine.find(key(first));
-        const auto near = [&](const std::vector<domain::CuePoint> &cues) {
+        const auto closeBy = [&](const std::vector<domain::CuePoint> &cues) {
             return std::any_of(cues.begin(), cues.end(),
                                [&](const domain::CuePoint &cue) { return std::fabs(cue.positionMs - onAEngine.cues.front().positionMs) < 5.0; });
         };
@@ -2849,11 +2849,11 @@ int main(int argc, char **argv)
                    && log.substr(lineStart, line - lineStart).find(pathToUtf8(pathFromUtf8(first).filename())) != std::string::npos;
         };
         if (!expectEngines) {
-            expect(row != onBEngine.end() && (!near(row->second.front()->cues) || near(cued.cues)),
+            expect(row != onBEngine.end() && (!closeBy(row->second.front()->cues) || closeBy(cued.cues)),
                    name + ": B's Engine row has no cue where A's main cue was");
             expect(namesLibrary("rekordbox"), name + ": B's log names rekordbox as where Engine's cues came from");
         } else {
-            expect(row != onBEngine.end() && near(row->second.front()->cues),
+            expect(row != onBEngine.end() && closeBy(row->second.front()->cues),
                    name + ": B's Engine row has the main cue A's was set to");
             expect(namesLibrary("engine"), name + ": B's log names Engine DJ as where Engine's cues came from");
         }

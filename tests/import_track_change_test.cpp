@@ -1658,9 +1658,9 @@ int main(int argc, char **argv)
             }
             for (const std::size_t beat : {16, 48, 80}) {
                 const double want = at.at(beat).timeMs;
-                const bool near = std::any_of(grid.begin(), grid.end(),
+                const bool closeBy = std::any_of(grid.begin(), grid.end(),
                                               [&](const domain::Beat &b) { return std::fabs(b.timeMs - want) < 1.0; });
-                if (!near) {
+                if (!closeBy) {
                     return false;
                 }
             }
