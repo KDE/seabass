@@ -36,8 +36,11 @@
 #include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/backup/stick_space.hpp"
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
+#include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 
 #include "fixture_copy.hpp"
@@ -332,6 +335,138 @@ void syncAnalysisFileFails()
     putBack(stick, before, run);
 }
 
+// The analysis file of the rows named `filename`, in every library
+// of PIONEER, and what those rows' cues are in OneLibrary's table.
+struct RowsOfFile
+{
+    std::set<std::string> analysisFiles;
+    std::string cueTables;
+};
+
+RowsOfFile rowsOf(const Stick &stick, const std::string &filename)
+{
+    const std::string pioneer = pathToUtf8(stick.pioneer);
+    RowsOfFile rows;
+    for (const domain::Track &row : infrastructure::rekordbox::KaitaiRekordboxReader(pioneer).readTracks()) {
+        if (row.filename == filename) {
+            rows.analysisFiles.insert(row.analysisFile);
+        }
+    }
+    infrastructure::onelibrary::OneLibraryCueWriter tables(pioneer);
+    for (const domain::Track &row :
+         infrastructure::onelibrary::OneLibraryReader(pioneer, infrastructure::ReadFor::Writing).readTracks()) {
+        if (row.filename != filename) {
+            continue;
+        }
+        rows.analysisFiles.insert(row.analysisFile);
+        rows.cueTables += "row " + row.sourceId + ":";
+        for (const domain::CueTableEntry &entry : tables.cueTableOf(std::stoll(row.sourceId))) {
+            rows.cueTables += " " + std::to_string(entry.cue.hotCueNumber) + "@" + std::to_string(entry.cue.positionMs);
+        }
+        rows.cueTables += "\n";
+    }
+    return rows;
+}
+
+// #160: a fault of one track is that track's alone. A pulled stick left the
+// .DAT of two tracks empty, one DeviceLibrary's and one that only OneLibrary
+// lists. Their cues read as ever, from the .EXT, so only the write meets it.
+void syncDamagedTracks()
+{
+    Stick stick;
+    readyToSync(stick);
+    const std::map<std::string, std::string> damaged{{"4f0b5d.mp3", "rekordbox"}, {"efd3b8.mp3", "OneLibrary"}};
+    std::map<std::string, RowsOfFile> rowsBefore;
+    for (const auto &[filename, library] : damaged) {
+        const RowsOfFile rows = rowsOf(stick, filename);
+        check(rows.analysisFiles.size() == 1 && !rows.analysisFiles.begin()->empty(),
+              filename + " has one analysis file");
+        if (failures != 0) {
+            return;
+        }
+        // Replaced, not emptied: it is a hard link to the fixture's own.
+        const fs::path dat = stick.root / pathFromUtf8(rows.analysisFiles.begin()->substr(1));
+        check(fs::remove(dat), "its .DAT was there");
+        std::ofstream(dat, std::ios::binary).close();
+        rowsBefore[filename] = rows;
+    }
+    const auto before = stick.contents();
+    const std::string engineBefore = bytesIn(pathFromUtf8(stick.mdb));
+    std::set<std::string> writtenRows;
+    infrastructure::rekordbox::RekordboxCueWriter::setAfterWriteForTesting(
+        [&](const std::string &file) { writtenRows.insert(file); });
+    const Run run = runCli(stick, Sync);
+    infrastructure::rekordbox::RekordboxCueWriter::setAfterWriteForTesting({});
+
+    check(run.exitCode == 0, "the sync goes through");
+    check(run.said.find("error:") == std::string::npos && run.said.find("put back") == std::string::npos,
+          "and nothing went back");
+    check(!writtenRows.empty() && bytesIn(pathFromUtf8(stick.mdb)) != engineBefore, "the other tracks were written");
+    check(run.said.find("synced 0 track(s) to rekordbox") == std::string::npos, "and are counted");
+    check(run.said.find("synced 0 track(s) to OneLibrary") != std::string::npos, "the one left alone is not");
+    check(run.said.find("left 2 track(s) alone: their analysis file for cue points is damaged or empty")
+              != std::string::npos,
+          "the summary counts the two left alone");
+    const auto after = stick.contents();
+    for (const auto &[filename, library] : damaged) {
+        check(run.said.find("left \"" + filename + "\" alone on " + library
+                            + ": its analysis file for cue points is damaged or empty")
+                  != std::string::npos,
+              filename + " is named, with the reason");
+        // The .DAT, the .EXT and the .2EX.
+        const std::string folder =
+            pathToGenericUtf8(pathFromUtf8(rowsBefore[filename].analysisFiles.begin()->substr(1)).parent_path()) + "/";
+        int files = 0;
+        for (const auto &[file, bytes] : before) {
+            if (file.starts_with(folder)) {
+                ++files;
+                const auto now = after.find(file);
+                check(now != after.end() && now->second == bytes, file + " is what it was");
+            }
+        }
+        check(files >= 2, folder + " holds the .DAT and the .EXT");
+        check(rowsOf(stick, filename).cueTables == rowsBefore[filename].cueTables,
+              filename + " has the cues in OneLibrary's table that it had");
+    }
+    check(stick.records().size() == 1, "the backup stays, for Undo Last Save");
+    check(!fs::exists(backup::interruptedSaveNote(stick.backups())), "the app is not told of an unfinished save");
+}
+
+// Engine's rows damaged after they were read (a damaged row that is read is
+// left out of the proposal), so that only the write meets it: the rows are
+// left alone, and the other libraries written.
+void syncDamagedEngineRows()
+{
+    Stick stick;
+    readyToSync(stick);
+    // A stream cut short.
+    const std::string damaged = "X'00000080789c'";
+    const std::string note = pathToUtf8(backup::interruptedSaveNote(stick.backups()).filename());
+    bool done = false;
+    infrastructure::setDurableStepFailureForTests([&](const std::string &path, infrastructure::DurableStep) {
+        if (!done && path.find(note) != std::string::npos) {
+            done = true;
+            stick.engineSql("UPDATE PerformanceData SET quickCues = " + damaged + ";");
+        }
+        return 0;
+    });
+    const Run run = runCli(stick, Sync);
+    infrastructure::setDurableStepFailureForTests({});
+    check(done, "the rows were damaged before the first write");
+    check(run.exitCode == 0, "the sync goes through");
+    check(run.said.find("synced 0 track(s) to Engine") != std::string::npos, "no Engine row is counted as synced");
+    check(run.said.find("alone on Engine DJ: ") != std::string::npos
+              && run.said.find("has a damaged quickCues blob") != std::string::npos,
+          "the rows are named, with the reason");
+    check(run.said.find("alone: their row in Engine's library is damaged") != std::string::npos, "the summary counts them");
+    check(run.said.find("synced 8 track(s) to rekordbox") != std::string::npos
+              && run.said.find("synced 1 track(s) to OneLibrary") != std::string::npos,
+          "the other libraries are written");
+    // Fails when a row's cues are not the damaged ones any more.
+    stick.engineSql("CREATE TEMP TABLE untouched (yes CHECK (yes));"
+                    "INSERT INTO untouched SELECT quickCues = " + damaged + " FROM PerformanceData;");
+}
+
 // Nor can it be put back: the backup stays, and the app's note names it.
 void syncPutBackFails()
 {
@@ -479,6 +614,8 @@ int main(int argc, char **argv)
     const std::map<std::string, std::function<void()>> cases{
         {"sync_onelibrary_fails", syncOneLibraryFails},
         {"sync_analysis_file_fails", syncAnalysisFileFails},
+        {"sync_damaged_tracks", syncDamagedTracks},
+        {"sync_damaged_engine_rows", syncDamagedEngineRows},
         {"sync_put_back_fails", syncPutBackFails},
         {"sync_no_room", syncNoRoom},
         {"sync_after_unfinished_save", syncAfterUnfinishedSave},

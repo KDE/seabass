@@ -1594,6 +1594,45 @@ void cliScanConsolidation(bool folded)
     ownRowAsItWas(*t, "scan's consolidation onto the copy");
 }
 
+// The copy's .DAT is empty, as a pulled stick can leave it: the group is
+// left alone, nothing of it written, and scan goes on.
+void cliScanDamagedCopy()
+{
+    auto t = twoRows("cli_scan_damaged");
+    if (!t) return ++failures, void();
+    const auto d = duplicatesOf102(*t);
+    if (!d) return ++failures, void();
+    const auto copy = testing::deviceLibraryRowWithCues(t->stick.str(), d->deviceRow);
+    if (!copy || copy->analysisFile.empty()) {
+        return check(false, "the copy's row and its analysis file");
+    }
+    const fs::path dat = t->stick.root / pathFromUtf8(copy->analysisFile.substr(1));
+    const fs::path ext = fs::path(dat).replace_extension(".EXT");
+    // Replaced, not emptied: it may be a hard link.
+    check(fs::remove(dat), "the copy's .DAT was there");
+    std::ofstream(dat, std::ios::binary).close();
+    const auto bytesIn = [](const fs::path &file) {
+        std::ifstream in(file, std::ios::binary);
+        return std::string{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    };
+    const std::string extBefore = bytesIn(ext);
+    const std::vector<CuePoint> tableBefore = t->stick.table(d->sharedRow);
+    const std::string out = runCli({QStringLiteral("scan"), QStringLiteral("--auto"), QStringLiteral("--rekordbox"),
+                                    QString::fromStdString(t->stick.pioneer())},
+                                   t->stick.root.parent_path() / "cli_scan_damaged.txt");
+    check(lastExit == 0, "the scan exits 0");
+    check(out.find("missing on 1 other") != std::string::npos, "the copy was to get the cues");
+    check(out.find("id=" + d->deviceRow + " has a damaged or empty analysis file for cue points") != std::string::npos,
+          "the copy is named, with the reason");
+    check(out.find("copied ") == std::string::npos && out.find("backed up to") == std::string::npos,
+          "nothing is said to be copied, and nothing was backed up for it");
+    check(!extBefore.empty() && bytesIn(ext) == extBefore, "the copy's .EXT is what it was");
+    check(fs::file_size(dat) == 0, "and its .DAT");
+    check(sameCues(t->stick.table(d->sharedRow), tableBefore), "and its cues in OneLibrary's table");
+    deviceAsItWas(*t, "scan leaving the copy alone");
+    ownRowAsItWas(*t, "scan leaving the copy alone");
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -1638,6 +1677,7 @@ int main(int argc, char **argv)
         {"cli-sync", cliSync},
         {"cli-scan", [] { cliScanConsolidation(false); }},
         {"cli-scan-spellings", [] { cliScanConsolidation(true); }},
+        {"cli-scan-damaged", cliScanDamagedCopy},
     };
     if (argc != 2 || cases.count(argv[1]) == 0) {
         std::cerr << "usage: onelibrary_row_writes_test <case>\n";
