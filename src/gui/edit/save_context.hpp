@@ -448,32 +448,9 @@ public:
     // What the stick has to have free before a save writes the files of
     // `targets`, so that they can all be put back (#470).
     //
-    // A database can be written in place, which needs room only for its
-    // journal, but it is put back whole: a copy beside it, then a rename.
-    // Without this a full stick took the first writes, refused a later one
-    // and then had no room to take the first back. In that figure:
-    // - the largest file once, for that copy: they go back one at a time;
-    // - the largest database once more for what the save adds before that: a
-    //   -wal or -journal, new pages, a file the change writes beside the old
-    //   one. A save large enough to fill more goes through a scratch copy,
-    //   which asks for the same two (hasRoomForWholeFileReplace()). For
-    //   OneLibrary at least 4.2 MiB, however small it is: its -wal takes the
-    //   pages of every commit until SQLite folds it;
-    // - the clusters the files grow by for good (ClusterGrowth), by what a
-    //   save can add to each kind of file (sizeAfterSave()) and what a change
-    //   says it adds beyond that (BackupTarget::adds). They are still
-    //   taken when the putting back begins. A -wal or -journal that is there
-    //   counts whole: the save removes it, and it goes back too.
-    //   FilesystemBackupStore::restoreSpaceNeeded() counts clusters the same
-    //   way, from the sizes in the backup;
-    // - 1 MiB for the log, the note of the save, its folders and an
-    //   addition to its backup: small files, of up to 128 KiB a cluster.
-    // Not in it: the backup, which is on the stick by then, room the save
-    // itself makes, and new audio files, which an import counts itself.
-    //
-    // 0 without a database among them: any other file is replaced as it is
-    // put back, so one that could be written can go back, and a save that
-    // only deletes files is how a full stick gets room.
+    // Reckoned in infrastructure/backup/save_room.hpp, for seabass-cli too: 0
+    // without a database among them, and without new audio files, which an
+    // import counts itself.
     static std::uint64_t roomToPutBack(const std::vector<BackupTarget> &targets);
     // That and the undo copy: what a save of `targets` asks before it starts.
     // Also for an import, which copies its audio files first and must not be

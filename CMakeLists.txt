@@ -688,6 +688,7 @@ add_library(seabass_core STATIC
     src/infrastructure/media/stick_root_scan.cpp
     src/infrastructure/paths/read_access.cpp
     src/infrastructure/backup/filesystem_backup_store.cpp
+    src/infrastructure/backup/save_room.cpp
     src/infrastructure/backup/stick_space.cpp
     src/infrastructure/backup/stick_write_lock.cpp
     src/infrastructure/cleanup/pending_deletion_manifest.cpp
@@ -904,6 +905,7 @@ add_library(seabass_core_testing STATIC
     src/domain/track_matching.cpp
     src/domain/usb_filesystem.cpp
     src/infrastructure/backup/filesystem_backup_store.cpp
+    src/infrastructure/backup/save_room.cpp
     src/infrastructure/backup/stick_space.cpp
     src/infrastructure/utc_timestamp.cpp
     src/infrastructure/backup/stick_write_lock.cpp
