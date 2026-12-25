@@ -381,7 +381,9 @@ void printUsage()
     Console::info("  back. If a write fails, it does so by itself, says so, and exits with 1. If");
     Console::info("  that cannot be finished, or the command is stopped midway, the backup stays");
     Console::info("  and Seabass offers Undo Last Save when it opens the stick. Until then a");
-    Console::info("  command does not write to it, unless told to with --force.");
+    Console::info("  command does not write to it, unless told to with --force. A single track");
+    Console::info("  whose own analysis file or Engine row is damaged stops nothing: it is left");
+    Console::info("  as it is and named, and the others are written.");
     Console::info("  Every write is also appended to a plain-text log at");
     Console::info("  \"<stick root>/Seabass/seabass.log\" (what was copied, to/from which track id,");
     Console::info("  and which backup covers it), kept forever, since it's just text.");
@@ -2389,6 +2391,38 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
             return std::nullopt;
         };
 
+        // A fault of one track is that track's alone (#160): it is left
+        // whole, named with the reason, and the sync goes on. Told by where
+        // it is met, as the app's SyncPlanChange has it: an analysis file
+        // that reads but is none (0 bytes, cut off), asked before anything
+        // of the track is written; or the Engine writer's own
+        // DamagedEngineRowError, thrown before anything of the row is
+        // written. Whatever else a write throws can be the stick or a
+        // library, and puts everything back.
+        size_t leftAloneDamagedFile = 0;
+        size_t leftAloneDamagedRow = 0;
+        const auto leaveAloneDamagedFile = [&](const seabass::domain::Track &target, const std::vector<std::string> &files) {
+            namespace rb = seabass::infrastructure::rekordbox;
+            if (rb::cueFilesState(files) != rb::CueFileState::Damaged) {
+                return false;
+            }
+            ++leftAloneDamagedFile;
+            Console::warn("left \"" + target.filename + "\" alone on " + seabass::domain::catalogDisplayName(target.format)
+                          + ": its analysis file for cue points is damaged or empty, so its cue points were not written there");
+            rekordboxLogOpt->record("sync: left " + target.format + " track id=" + target.sourceId
+                                    + " alone: its analysis file for cues is damaged or empty");
+            return true;
+        };
+        const auto leaveAloneDamagedRow = [&](const seabass::domain::Track &target,
+                                              const seabass::infrastructure::engine::DamagedEngineRowError &e) {
+            const auto *unknownRate = dynamic_cast<const seabass::infrastructure::engine::UnknownEngineRateError *>(&e);
+            const std::string why = unknownRate ? unknownRate->reason() : e.what();
+            ++(unknownRate ? leftAloneWithoutRate : leftAloneDamagedRow);
+            Console::warn("left \"" + target.filename + "\" alone on " + seabass::domain::catalogDisplayName(target.format)
+                          + ": " + why);
+            engineLogOpt->record("sync: left engine track id=" + target.sourceId + " alone: " + why);
+        };
+
         // Everything this sync will overwrite, resolved before a single
         // byte is written, and backed up as ONE record per stick rather
         // than one per file. The CLI used to call backup() inside the write
@@ -2397,6 +2431,7 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
         // Same shape as the GUI's save loop -- declare, back up once, write.
         // A file is named for each track that writes it, for the room check.
         std::vector<std::string> rekordboxFiles;
+        std::map<std::string, std::vector<std::string>> analysisFilesOf;  // by the DeviceLibrary row's id
         for (const auto *plan : toRekordbox) {
             auto analyzePath = seabass::infrastructure::rekordbox::findAnlzPathForTrackId(
                 *resolved.rekordboxPath, static_cast<uint32_t>(std::stoul(targetOf(*plan)->sourceId)));
@@ -2404,6 +2439,7 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
                 for (const auto &file :
                      seabass::infrastructure::rekordbox::rekordboxCueFilesFor(*resolved.rekordboxPath, *analyzePath)) {
                     rekordboxFiles.push_back(file);
+                    analysisFilesOf[targetOf(*plan)->sourceId].push_back(file);
                 }
             }
         }
@@ -2438,8 +2474,9 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
         }
 
         // One a stick, and all of them before the first write: a write that
-        // fails puts back every library (#472). The writers below are gone,
-        // and their databases closed, before these go.
+        // fails, over more than its own track, puts back every library
+        // (#472). The writers below are gone, and their databases closed,
+        // before these go.
         std::optional<seabass::cli::UndoableWrite> engineGuard;
         std::optional<seabass::cli::UndoableWrite> rekordboxGuard;
         const auto backUp = [&](std::optional<seabass::cli::UndoableWrite> &guard,
@@ -2474,7 +2511,13 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
                 const auto *target = targetOf(*plan);
                 // The record holds Engine's cues as Engine stores them;
                 // the writer takes the file's shift off what it is given.
-                const auto stored = writer.storedCues(target->sourceId);
+                std::optional<CueList> stored;
+                try {
+                    stored = writer.storedCues(target->sourceId);
+                } catch (const seabass::infrastructure::engine::DamagedEngineRowError &e) {
+                    leaveAloneDamagedRow(*target, e);
+                    continue;
+                }
                 if (!stored) {
                     ++leftAloneForOrigins;
                     Console::warn("left \"" + target->filename + "\" alone: its Engine row is not there");
@@ -2490,6 +2533,12 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
                 }
                 try {
                     writer.writeHotCues(target->sourceId, plan->cuesToApply);
+                } catch (const seabass::infrastructure::engine::DamagedEngineRowError &e) {
+                    // Nothing of the row was written: its record goes back,
+                    // and when that fails, so does everything.
+                    origins::putBackCueOrigins(*recorded);
+                    leaveAloneDamagedRow(*target, e);
+                    continue;
                 } catch (...) {
                     settleRecord(*recorded, *resolved.enginePath, *target, *stored,
                                  [&] { return writer.storedCues(target->sourceId); }, *engineLogOpt);
@@ -2555,6 +2604,9 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
                         leaveAlone(*target, why);
                         continue;
                     }
+                }
+                if (leaveAloneDamagedFile(*target, analysisFilesOf[target->sourceId])) {
+                    continue;
                 }
                 const auto recorded =
                     recordOrLeaveAlone(*resolved.rekordboxPath, *target, target->cues, plan->cuesToApply, *rekordboxLogOpt);
@@ -2626,6 +2678,9 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
                 // rows of its file naming its analysis file.
                 if (const std::string why = cannotTell(writer, *plan, nullptr); !why.empty()) {
                     leaveAlone(*target, why);
+                    continue;
+                }
+                if (leaveAloneDamagedFile(*target, writer.cueFilesForContent(std::stoll(target->sourceId)))) {
                     continue;
                 }
                 const std::vector<int64_t> rows = writer.contentIdsWithAnalysisOf(std::stoll(target->sourceId));
@@ -2706,6 +2761,14 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
         if (leftAloneWithoutRate > 0) {
             Console::warn("  left " + std::to_string(leftAloneWithoutRate) + " track(s) alone: where Engine has their cues "
                           "could not be told, see above");
+        }
+        if (leftAloneDamagedFile > 0) {
+            Console::warn("  left " + std::to_string(leftAloneDamagedFile) + " track(s) alone: their analysis file for "
+                          "cue points is damaged or empty. Analyse again in the Seabass app repairs it; then sync again");
+        }
+        if (leftAloneDamagedRow > 0) {
+            Console::warn("  left " + std::to_string(leftAloneDamagedRow) + " track(s) alone: their row in Engine's "
+                          "library is damaged, see above");
         }
         if (leftAloneForOrigins > 0) {
             Console::warn("  left " + std::to_string(leftAloneForOrigins) + " track(s) alone: where their cue points "
@@ -4099,8 +4162,26 @@ int main(int argc, char **argv)
                     throw std::runtime_error(std::string("could not mirror into OneLibrary: ") + e.what());
                 }
             };
+            // A copy whose analysis file is damaged leaves its group alone,
+            // as the app's Copy Cues has it. Asked before the first write:
+            // one that fails can be the stick, and puts everything back.
+            const auto damagedCopy = [&](const Track &copy, bool into) -> std::string {
+                namespace rb = seabass::infrastructure::rekordbox;
+                if (!into) {
+                    return {};
+                }
+                const auto analyzePath =
+                    rb::findAnlzPathForTrackId(pioneerRoot, static_cast<uint32_t>(std::stoul(copy.sourceId)));
+                if (!analyzePath
+                    || rb::cueFilesState(rb::rekordboxCueFilesFor(pioneerRoot, *analyzePath)) != rb::CueFileState::Damaged) {
+                    return {};
+                }
+                return "\"" + copy.filename + "\" id=" + copy.sourceId
+                    + " has a damaged or empty analysis file for cue points, so the copies of this song were left alone. "
+                      "Analyse again in the Seabass app repairs it; then run the command again";
+            };
             handleDuplicates(heading, seabass::pathToUtf8(stickRoot), tracks, &writer, guard, &log,
-                             filesToBackUpFor, autoMode, takeLocks, verbose, mirrorCopy);
+                             filesToBackUpFor, autoMode, takeLocks, verbose, mirrorCopy, damagedCopy);
             if (oneLibraryUnchecked > 0) {
                 Console::warn(std::to_string(oneLibraryUnchecked) + " written but not checked (to OneLibrary)");
                 log.record("rekordbox: " + std::to_string(oneLibraryUnchecked)

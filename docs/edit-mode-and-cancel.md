@@ -164,8 +164,10 @@ libraries as they were, and Undo Last Save puts them back alike.
   with the holder unless `--force`.
   Its writes follow the save's rules too (`cli/undoable_write.hpp`): a
   backup and room to put it back first, the note of an unfinished save
-  while it writes, and everything put back when a write fails. Where such
-  a note stands already it refuses, unless `--force`.
+  while it writes, and everything put back when a write fails. A track
+  whose own analysis file or Engine row is damaged is only left alone, as
+  in the app (#160). Where such a note stands already it refuses, unless
+  `--force`.
 - The old single-instance `QLockFile` is gone.
 
 ## Quitting
