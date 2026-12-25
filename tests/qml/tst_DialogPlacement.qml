@@ -705,7 +705,8 @@ TestCase {
     function test_aPlainClickAfterAFooterButtonWentHandsTheDefaultTheKeyboard_data() {
         return [
             // A disabled button drops the focus to the box around the
-            // buttons; a hidden one keeps it, unseen.
+            // buttons; a hidden one leaves the box, and by style keeps it,
+            // unseen, or drops it there as well.
             { tag: "disabled", toTheFrame: true, gone: (button) => { button.enabled = false; } },
             { tag: "hidden", toTheFrame: false, gone: (button) => { button.visible = false; } },
         ];
@@ -725,7 +726,8 @@ TestCase {
             tryVerify(() => dialog.isFooterFrame(window().activeFocusItem), 2000,
                       "the focus fell to the box around the buttons: " + window().activeFocusItem);
         } else {
-            compare(window().activeFocusItem, other, "the hidden button still has the focus");
+            const at = window().activeFocusItem;
+            verify(at === other || dialog.isFooterFrame(at), "no other button has the focus: " + at);
         }
         compare(dialog.keyboardItem, other, "which is not remembered in the button's place");
 

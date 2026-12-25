@@ -754,8 +754,14 @@ Dialog {
                 // text hands it on (settleTextFocus): taking it away at
                 // once would put Return on the default the moment a
                 // button the user was on went away under them.
+                // Not when the button is still there to be pressed: then
+                // the box only laid itself out again, which it also does
+                // once a hidden button is taken out of it, and the button
+                // gets the focus back.
                 if (!root.isFooterFrame(item)) {
                     root.keyboardItem = item;
+                } else if (root.footerButtons().indexOf(root.keyboardItem) >= 0) {
+                    Qt.callLater(root.giveFocusBack, root.keyboardItem);
                 }
                 Qt.callLater(root.scrollToItem, item);
             } else if (item.held !== undefined) {
@@ -770,6 +776,11 @@ Dialog {
             if (text && !text.held) {
                 root.settleTextFocus(text);
             }
+        }
+    }
+    function giveFocusBack(button) {
+        if (root.isFooterFrame(contentRow.Window.activeFocusItem) && root.footerButtons().indexOf(button) >= 0) {
+            root.focusFooterButton(button);
         }
     }
     function settleTextFocus(text) {
