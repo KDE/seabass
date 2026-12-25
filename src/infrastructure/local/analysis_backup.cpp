@@ -13,6 +13,7 @@
 #include <set>
 #include <system_error>
 
+#include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/engine/engine_library_layout.hpp"
 #include "infrastructure/engine/engine_track_rows.hpp"
@@ -61,11 +62,6 @@ std::optional<std::string> readIfThere(const fs::path &path)
         throw std::runtime_error("cannot read " + pathToUtf8(path) + ": " + why);
     }
     return bytes;
-}
-
-std::string engineDatabase(const fs::path &engineLibraryDir)
-{
-    return pathToUtf8(engineLibraryDir / std::string(engine::Database2Dir) / std::string(engine::MainDbName));
 }
 
 // Seconds since 1970, rounded down. Through the file clock's own
@@ -320,8 +316,18 @@ std::optional<BackedUpAnalysis> readEngineAnalysisForBackup(engine::EngineAnalys
 std::optional<BackedUpAnalysis> readEngineAnalysisForBackup(const fs::path &engineLibraryDir, std::int64_t trackId,
                                                             std::uint64_t audioBytes, std::string *error)
 {
-    engine::EngineAnalysisRowAccess rows(engineDatabase(engineLibraryDir));
-    return readEngineAnalysisForBackup(rows, engineLibraryDir, trackId, audioBytes, error);
+    // Only reads: m.db from a copy where a read of the stick's own would
+    // write beside it (#467).
+    std::optional<engine::EngineAnalysisRowAccess> rows;
+    try {
+        rows.emplace(StickDatabaseRead::engine(pathToUtf8(engineLibraryDir)));
+    } catch (const application::OperationCancelled &) {
+        throw;
+    } catch (const std::exception &e) {
+        *error = e.what();
+        return std::nullopt;
+    }
+    return readEngineAnalysisForBackup(*rows, engineLibraryDir, trackId, audioBytes, error);
 }
 
 bool leavesTwoGrids(const std::string &keptDat, const std::string &ext, const std::optional<std::string> &datNow)

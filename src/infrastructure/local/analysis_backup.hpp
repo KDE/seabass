@@ -212,7 +212,7 @@ std::string engineAnalysisStamp(engine::EngineAnalysisRowAccess &rows, const std
                                 std::int64_t trackId, std::string *error);
 
 // An Engine row's analysis, from the Engine Library folder
-// `engineLibraryDir`. nullopt with *error where the row cannot be read or
+// `engineLibraryDir`, its m.db read as StickDatabaseRead reads it. nullopt with *error where the row cannot be read or
 // a part is over AnalysisPartLimit; nullopt without one where it holds no
 // grid (not analysed).
 std::optional<BackedUpAnalysis> readEngineAnalysisForBackup(const std::filesystem::path &engineLibraryDir,

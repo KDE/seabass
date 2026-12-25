@@ -2988,6 +2988,32 @@ void engineCases(const fs::path &fixture)
         return;
     }
     check(read->library == local::AnalysisLibraryEngine, "engine: the analysis says which library it is");
+    // #467: the same read on an m.db in WAL mode, from a copy: the same
+    // analysis, and nothing left beside the stick's m.db (a -wal or -shm
+    // there makes the catalog stamp say the library changed).
+    {
+        const fs::path mdb = pathFromUtf8(engineDatabase(s));
+        const auto beside = [&mdb]() {
+            std::string found;
+            for (const char *suffix : {"-wal", "-shm", "-journal"}) {
+                std::error_code ec;
+                if (fs::exists(pathFromUtf8(pathToUtf8(mdb) + suffix), ec)) {
+                    found += std::string(" m.db") + suffix;
+                }
+            }
+            return found;
+        };
+        check(sqlExec(mdb, "PRAGMA journal_mode=WAL;") && beside().empty(),
+              "engine wal: the m.db is in WAL mode, nothing beside it");
+        std::string walError;
+        const auto walRead = local::readEngineAnalysisForBackup(s.engine, id, audioBytesOf(*track), &walError);
+        check(walRead && walRead->engineColumns && *walRead->engineColumns == *read->engineColumns
+                  && walRead->engineOnRekordboxTimeline == read->engineOnRekordboxTimeline,
+              "engine wal: the same analysis read from the copy: " + walError);
+        check(beside().empty(), "engine wal: nothing beside m.db after the read:" + beside());
+        check(sqlExec(mdb, "PRAGMA journal_mode=DELETE;") && beside().empty(),
+              "engine wal: the m.db back out of WAL mode");
+    }
     application::EngineAnalysisColumns originalKept = original.columns;
     originalKept.overviewFileRelativePath.clear();
     check(*read->engineColumns == originalKept,
