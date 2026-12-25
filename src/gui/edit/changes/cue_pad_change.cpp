@@ -239,6 +239,11 @@ QString padEditRefusal(const PadEdit &edit, const PadHeld &held, const TrackRows
         return QStringLiteral("neither a name nor a colour was chosen for hot cue %1. Choose one, then make the change again.")
             .arg(edit.pad);
     }
+    if (mp3TimingChangedSince(held, rows)) {
+        return QStringLiteral("the setting \"Correct MP3 cue timing between rekordbox and Engine\" was changed in "
+                              "Preferences after this change was made, and the cue would be at another place in Engine than "
+                              "the one chosen. Look at the track in Browse Library, then make the change again.");
+    }
     if (edit.kind == PadEdit::Kind::Set || edit.kind == PadEdit::Kind::Move) {
         CuePoint cue;
         cue.kind = CuePoint::Kind::Hot;

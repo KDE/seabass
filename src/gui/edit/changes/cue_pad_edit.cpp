@@ -12,6 +12,7 @@
 
 #include "domain/cue_origins.hpp"
 #include "domain/engine_pad_colours.hpp"
+#include "domain/mp3_lead_in.hpp"
 #include "infrastructure/engine/engine_cue_label.hpp"
 
 namespace seabass::gui
@@ -155,6 +156,12 @@ std::optional<StagedPad> whatChanges(StagedPad staged)
 }
 
 }  // namespace
+
+bool mp3TimingChangedSince(const PadHeld &held, const TrackRows &rows)
+{
+    return held.mp3TimesCorrected != domain::MatchingPolicy::correctMp3CueTiming()
+        && rows.engine.state == CatalogRows::State::Listed && domain::hasMp3Extension(rows.engine.spelling);
+}
 
 std::string enginePadColour(int pad)
 {

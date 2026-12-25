@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 
+#include "domain/matching_policy.hpp"
 #include "domain/track.hpp"
 #include "gui/edit/changes/track_rows.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
@@ -44,9 +45,18 @@ struct PadHeld
     infrastructure::rekordbox::PadInLists rekordbox;
     infrastructure::rekordbox::PadInLists oneLibrary;
     std::optional<domain::CuePoint> engine;
+    // Whether MP3 cue timing was corrected between the libraries (Preferences)
+    // when this was read. The place of an edit was chosen under the same
+    // setting: padEditRefusal() refuses it under the other.
+    bool mp3TimesCorrected = domain::MatchingPolicy::correctMp3CueTiming();
 
     bool any() const { return rekordbox.any() || oneLibrary.any() || engine; }
 };
+
+// Whether the setting for MP3 cue timing changed since `held` was read, for a
+// track it matters to: Engine's cue would be up to some 51 ms from the place
+// chosen, and rekordbox's not.
+bool mp3TimingChangedSince(const PadHeld &held, const TrackRows &rows);
 
 // Engine's own colour for a pad, "#RRGGBB".
 std::string enginePadColour(int pad);

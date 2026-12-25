@@ -40,6 +40,7 @@
 
 #include "application/path_key.hpp"
 #include "domain/cue_origins.hpp"
+#include "domain/matching_policy.hpp"
 #include "domain/track.hpp"
 #include "gui/edit/changes/add_cue_change.hpp"
 #include "gui/edit/changes/align_cues_change.hpp"
@@ -2224,6 +2225,24 @@ void refusedAtStaging()
         refused(edit, "holds a loop in");
     }
     check(padEditRefusal(set(7, 1000.0), stick.held(7), rows).isEmpty(), "Engine's loop 7 stands beside a cue 7");
+    // MP3 cue timing switched in Preferences since the pad was read.
+    {
+        const PadHeld held = stick.held(6);
+        TrackRows mp3 = rows;
+        mp3.engine.spelling = "../Contents/a.mp3";
+        TrackRows flac = rows;
+        flac.engine.spelling = "../Contents/a.flac";
+        TrackRows withoutEngine = mp3;
+        withoutEngine.engine = {};
+        const auto why = [&](const TrackRows &of) { return padEditRefusal(set(6, 8000.0), held, of); };
+        check(why(mp3).isEmpty(), "the setting as it was: no obstacle");
+        domain::MatchingPolicy::setCorrectMp3CueTiming(!held.mp3TimesCorrected);
+        check(why(mp3).contains("Correct MP3 cue timing") && why(mp3).contains("make the change again"),
+              "an MP3 and the setting changed: " + why(mp3).toStdString());
+        check(why(flac).isEmpty() && why(withoutEngine).isEmpty(), "nothing moves for a FLAC, or without Engine");
+        domain::MatchingPolicy::setCorrectMp3CueTiming(held.mp3TimesCorrected);
+        check(why(mp3).isEmpty(), "and back again");
+    }
     leftAlone(stick,
               std::make_shared<CuePadChange>(stick.pioneerQ(), stick.engineQ(), stick.file(), "Nachtfahrt", set(4, 1000.0), rows,
                                              stick.held(4)),
