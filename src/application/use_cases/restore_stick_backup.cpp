@@ -768,6 +768,13 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
             setsHeldOnTarget.insert(file.setMainPath);
         }
     }
+    // Nothing is written before this, the record's removal included: a
+    // restore cancelled by now leaves the stick as it was.
+    if (options.cancel.cancelled()) {
+        summary.status = RestoreSummary::Status::Cancelled;
+        summary.message = "cancelled; nothing was changed";
+        return summary;
+    }
     removeRecordTheBackupLacks(options.targetRoot, plan, setsHeldOnTarget, summary);
 
     for (const PlannedEntry &dir : plan.directories) {
