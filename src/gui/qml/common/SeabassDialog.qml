@@ -293,7 +293,10 @@ Dialog {
         if (box !== root.wiredFooter) {
             root.wiredFooter = box;
             root.wiredButtons = [];
+            root.hiddenButtonSpot = null;
             box.contentChildrenChanged.connect(root.wireFooterKeys);
+            // Before the first frame of every opening.
+            box.visibleChanged.connect(root.placeFooterButtons);
         }
         for (let i = 0; i < box.contentChildren.length; ++i) {
             const button = box.contentChildren[i];
@@ -301,6 +304,9 @@ Dialog {
                 continue;
             }
             root.wiredButtons.push(button);
+            // Later, not in the middle of the box showing or hiding all of
+            // its buttons.
+            button.visibleChanged.connect(() => Qt.callLater(root.placeFooterButtons));
             // A footer declaring its default (`highlighted: true`) has it
             // remembered, and every button keeps to the remembered one
             // (markFooterDefault).
@@ -313,6 +319,77 @@ Dialog {
             button.Keys.rightPressed.connect((event) => { root.moveFooterSelection(1); event.accepted = true; });
             button.Keys.returnPressed.connect((event) => { root.activateFooterSelection(); event.accepted = true; });
             button.Keys.enterPressed.connect((event) => { root.activateFooterSelection(); event.accepted = true; });
+        }
+    }
+
+    // --- A hidden button leaves no gap ---
+    //
+    // The box counts every button it holds, shown or not, for its width,
+    // and its list view keeps a hidden one's place and the spacing beside
+    // it. So a hidden button is taken out of the box, and put back in its
+    // declared place once it is shown. Meanwhile it is still a child of
+    // the box, in a spot of its own: a focus scope, so that its `focus`
+    // is not the dialog's, and visible, so that the button's own `visible`
+    // can still be read.
+    property Item hiddenButtonSpot: null
+    property Component hiddenButtonSpotComponent: Component {
+        FocusScope { opacity: 0 }
+    }
+    function footerIndexOf(button) {
+        for (let i = 0; i < root.footer.count; ++i) {
+            if (root.footer.itemAt(i) === button) {
+                return i;
+            }
+        }
+        return -1;
+    }
+    function placeFooterButtons() {
+        const box = root.footer;
+        // Not visible itself, it says nothing about its buttons: they all
+        // read as hidden.
+        if (!box || box !== root.wiredFooter || !box.visible) {
+            return;
+        }
+        const focused = root.wiredButtons.find(button => button.visible && button.activeFocus);
+        let changed = false;
+        for (const button of root.wiredButtons) {
+            const at = root.footerIndexOf(button);
+            if (button.visible || at < 0) {
+                continue;
+            }
+            if (!root.hiddenButtonSpot) {
+                root.hiddenButtonSpot = root.hiddenButtonSpotComponent.createObject(box);
+            }
+            box.takeItem(at);
+            button.parent = root.hiddenButtonSpot;
+            changed = true;
+        }
+        // Back in the declared order; the box then sorts by role, as it did
+        // at first, and keeps this order within a role.
+        const shown = root.wiredButtons.filter(button => button.visible);
+        if (shown.some(button => root.footerIndexOf(button) < 0)) {
+            changed = true;
+            shown.forEach((button, place) => {
+                const at = root.footerIndexOf(button);
+                if (at < 0) {
+                    box.insertItem(place, button);
+                    root.keepFooterDefault(button);
+                } else if (at !== place) {
+                    box.moveItem(at, place);
+                }
+            });
+        }
+        if (!changed) {
+            return;
+        }
+        root.followFooterFocus(focused ?? root.footerDefaultButton);
+        if (focused) {
+            // The box takes the focus from the button when it lays itself
+            // out again (Qt 6.11): do that now, and give it back.
+            box.ensurePolished();
+            if (!focused.activeFocus) {
+                root.focusFooterButton(focused);
+            }
         }
     }
 

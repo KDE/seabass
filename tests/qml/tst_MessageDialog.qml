@@ -361,6 +361,85 @@ TestCase {
         compare(findByObjectName(dialog.footer, "rejectButton").visible, false);
     }
 
+    // The buttons shown, from left to right.
+    function shownButtons(dialog) {
+        return ["acceptButton", "alternateButton", "rejectButton"]
+            .map(name => findByObjectName(dialog.footer, name))
+            .filter(button => button.visible)
+            .sort((a, b) => a.mapToItem(dialog.footer, 0, 0).x - b.mapToItem(dialog.footer, 0, 0).x);
+    }
+
+    // The last button ends at the box's padding, and only the box's spacing
+    // is between them: a hidden button leaves no gap, in any style.
+    function checkNoGap(dialog, names, what) {
+        // A button's coming or going is taken in on the next event.
+        wait(0);
+        waitForPolish(testCase.Window.window);
+        const box = dialog.footer;
+        const shown = shownButtons(dialog);
+        compare(shown.map(button => button.objectName).sort(), names.slice().sort(), what + ": the buttons shown");
+        compare(box.count, names.length, what + ": the box holds only those");
+        const left = button => button.mapToItem(box, 0, 0).x;
+        const last = shown[shown.length - 1];
+        fuzzyCompare(left(last) + last.width, box.width - box.rightPadding, 1, what + ": the right edge");
+        for (let i = 1; i < shown.length; ++i) {
+            fuzzyCompare(left(shown[i]) - left(shown[i - 1]) - shown[i - 1].width, box.spacing, 1,
+                         what + ": between the buttons");
+        }
+        return shown.map(button => button.objectName);
+    }
+
+    function test_aHiddenButtonLeavesNoGap() {
+        const states = [
+            {showReject: false, alternateText: "", names: ["acceptButton"]},
+            {showReject: true, alternateText: "", names: ["acceptButton", "rejectButton"]},
+            {showReject: false, alternateText: "Another Way", names: ["acceptButton", "alternateButton"]},
+            {showReject: true, alternateText: "Another Way", names: ["acceptButton", "alternateButton", "rejectButton"]},
+            {showReject: false, alternateText: "", names: ["acceptButton"]},
+        ];
+        // Changed while it is open, and again while it is closed.
+        const changing = createTemporaryObject(messageComponent, testCase, {title: "x"});
+        const orders = states.map(state => {
+            const what = JSON.stringify(state);
+            const dialog = createTemporaryObject(messageComponent, testCase,
+                {title: "x", showReject: state.showReject, alternateText: state.alternateText});
+            dialog.open();
+            tryCompare(dialog, "opened", true);
+            const order = checkNoGap(dialog, state.names, "opened so " + what);
+            dialog.close();
+            tryCompare(dialog, "visible", false);
+            return order;
+        });
+        changing.open();
+        tryCompare(changing, "opened", true);
+        const accept = findByObjectName(changing.footer, "acceptButton");
+        tryCompare(accept, "activeFocus", true);
+        states.forEach((state, i) => {
+            changing.showReject = state.showReject;
+            changing.alternateText = state.alternateText;
+            const order = checkNoGap(changing, state.names, "changed to " + JSON.stringify(state));
+            compare(order, orders[i], "in the order of a dialog opened so");
+            verify(accept.activeFocus, "the default keeps the keyboard");
+            verify(accept.highlighted);
+        });
+        changing.close();
+        tryCompare(changing, "visible", false);
+        changing.showReject = true;
+        changing.open();
+        tryCompare(changing, "opened", true);
+        checkNoGap(changing, ["acceptButton", "rejectButton"], "opened again");
+        tryCompare(accept, "activeFocus", true);
+        const reject = findByObjectName(changing.footer, "rejectButton");
+        keyClick(Qt.Key_Right);
+        tryCompare(reject, "activeFocus", true);
+        verify(reject.highlighted && !accept.highlighted, "the keys reach the button that came back");
+        let rejects = 0;
+        changing.rejected.connect(() => { rejects++; });
+        mouseClick(reject);
+        tryCompare(changing, "visible", false);
+        compare(rejects, 1, "and a click on it still cancels");
+    }
+
     Component {
         id: signalSpy
         SignalSpy {}
