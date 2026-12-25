@@ -130,10 +130,10 @@ SeabassDialog {
         + (gridOverCuesTracks > 0
             ? "\n\n" + (gridOverCuesTracks === 1
                 ? qsTr("On 1 track the original grid would move the beat from under cue points set on today's "
-                       + "grid. It keeps the analysis it has unless you tick it below; ticked, its cue points stay "
+                       + "grid, or could not be compared with them. It keeps the analysis it has unless you tick it below; ticked, its cue points stay "
                        + "where they are now.")
                 : qsTr("On %n tracks the original grid would move the beat from under cue points set on today's "
-                       + "grid. They keep the analysis they have unless you tick them below; ticked, their cue "
+                       + "grid, or could not be compared with them. They keep the analysis they have unless you tick them below; ticked, their cue "
                        + "points stay where they are now.", "", gridOverCuesTracks))
             : "")
         + (blockedCueTracks > 0

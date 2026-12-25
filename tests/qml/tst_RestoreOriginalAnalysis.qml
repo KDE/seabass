@@ -489,8 +489,8 @@ TestCase {
         fake.restoreReady();
         tryCompare(dialog, "opened", true);
         verify(dialog.detailText.indexOf("On 2 tracks the original grid would move the beat from under cue points "
-                                         + "set on today's grid. They keep the analysis they have unless you tick "
-                                         + "them below; ticked, their cue points stay where they are now.") >= 0,
+                                         + "set on today's grid, or could not be compared with them. They keep "
+                                         + "the analysis they have unless you tick them below; ticked, their cue points stay where they are now.") >= 0,
                dialog.detailText);
         verify(dialog.detailText.indexOf("\u2014") < 0 && dialog.detailText.indexOf("--") < 0, "no dashes");
         const list = findChild(dialog, "restoreGridOverCuesTracks");
@@ -508,6 +508,25 @@ TestCase {
         mouseClick(boxes[0]);
         verify(calledWith(fake, "anyway:restore:one:true"), "calls: " + fake.calls.join(","));
         tryCompare(findChildren(list, "restoreGridAnywayBox")[0], "checked", true);
+    }
+
+    // The header names both reasons, in the singular too.
+    function test_dialogGridOverCuesHeaderSingular() {
+        const fake = createTemporaryObject(fakeControllerComponent, testCase);
+        const host = createTemporaryObject(dialogComponent, testCase, {controller: fake});
+        const dialog = host.dialog;
+        fake.lastRestore = {playlist: "Warm Up", staged: 1, tracks: 1, leftAlone: [],
+                            cueTracks: 0, cuesToMove: 0, autoCueTracks: 0, askedCueTracks: 0,
+                            cueFollowThresholdMs: 20, blockedCueTracks: 0, unknownOriginTracks: 0,
+                            gridOverCuesTracks: 1};
+        fake.gridOverCuesReview = [{changeId: "restore:two", subject: "Two, Artist", offBeat: 0, anyway: false}];
+        fake.restoreReady();
+        tryCompare(dialog, "opened", true);
+        verify(dialog.detailText.indexOf("On 1 track the original grid would move the beat from under cue points "
+                                         + "set on today's grid, or could not be compared with them. It keeps the "
+                                         + "analysis it has unless you tick it below; ticked, its cue points stay "
+                                         + "where they are now.") >= 0,
+               dialog.detailText);
     }
 
     function findChildren(parent, name) {
