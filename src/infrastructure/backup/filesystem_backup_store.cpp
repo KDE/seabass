@@ -4,6 +4,7 @@
 
 #include "infrastructure/backup/filesystem_backup_store.hpp"
 
+#include "infrastructure/backup/cluster_growth.hpp"
 #include "infrastructure/backup/stick_space.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/fs_remove.hpp"
@@ -1149,16 +1150,22 @@ std::uint64_t FilesystemBackupStore::restoreSpaceNeeded(const std::vector<std::p
     // is renamed into place before the next temporary is written -- and
     // refused undos that would have fitted. The bound here is what the
     // peak cannot exceed: the copy at the files' own size, one temporary
-    // file the size of the largest entry, the growth of the files that
-    // come back bigger, and a margin for the record's own files and the
-    // clusters each written file rounds up to -- per file, since a sync
-    // record holds hundreds and a cue record two.
-    constexpr std::uint64_t HeadroomBase = 256 * 1024;
-    constexpr std::uint64_t HeadroomPerFile = 64 * 1024;
+    // file the size of the largest entry, and the clusters the files that
+    // come back bigger, or are gone now, take for good. Whole old files come
+    // back, so their sizes are known and nothing is guessed.
+    //
+    // For each file its two entries in the archive and its line in the
+    // manifest, well under 1 KB. Once: a cluster each for the record's folder,
+    // the end of its archive, its manifest, the note of the undo, the lock that
+    // keeps others from writing, the end of the log, and the end
+    // of the temporary file.
+    constexpr std::uint64_t HeadroomPerFile = 1024;
+    constexpr std::uint64_t HeadroomBase = 7 * ClusterGrowth::LargestCluster;
     std::error_code ec;
     std::uint64_t current = 0;
     std::uint64_t largest = 0;
-    std::uint64_t growth = 0;
+    ClusterGrowth growth;
+    std::set<fs::path> foldersGone;
     for (std::size_t i = 0; i < entries.size(); ++i) {
         const std::uint64_t comesBack = opened.reader->entries()[opened.indexes[i]].size;
         const fs::path target = resolveRecordedPath(entries[i].second);
@@ -1166,7 +1173,7 @@ std::uint64_t FilesystemBackupStore::restoreSpaceNeeded(const std::vector<std::p
         // and then file_size(), two stats sharing one error_code, and
         // when the file went between them the second came back as
         // uintmax_t(-1) with nothing reading `ec`: `current` wrapped
-        // round to one byte less and `growth` got nothing for a file
+        // round to one byte less and the growth got nothing for a file
         // that comes back whole. The estimate went DOWN by the size of
         // that file, and this is the figure that decides whether a
         // restore is refused for space. file_size() alone fails for
@@ -1177,9 +1184,15 @@ std::uint64_t FilesystemBackupStore::restoreSpaceNeeded(const std::vector<std::p
         const std::uint64_t thereNow = ec ? 0 : measured;
         current += thereNow;
         largest = std::max(largest, comesBack);
-        growth += comesBack > thereNow ? comesBack - thereNow : 0;
+        growth.add(thereNow, comesBack);
+        std::error_code folderEc;
+        if (ec && !fs::exists(target.parent_path(), folderEc) && !folderEc) {
+            foldersGone.insert(target.parent_path());
+        }
     }
-    return current + largest + growth + HeadroomBase + HeadroomPerFile * entries.size();
+    // An analysis file's folder is alone in one of its own.
+    growth.addFolders(2 * foldersGone.size());
+    return current + largest + growth.bytes() + HeadroomBase + HeadroomPerFile * entries.size();
 }
 
 std::optional<std::uint64_t> FilesystemBackupStore::restoreSpaceNeeded(const std::string &id) const

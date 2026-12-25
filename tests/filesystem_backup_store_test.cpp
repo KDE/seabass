@@ -1035,9 +1035,11 @@ int main()
             writeFile(small, std::string(20, 'q'));
             // The peak's upper bound: the copy of what is there now (30
             // bytes), one temporary the size of the largest entry, the
-            // growth of both files, and the margin.
+            // clusters both files grow by, at most with 512 bytes each: 127
+            // for the one, 1 for the other. And the margin: seven clusters
+            // of 128 KB, 1 KB a file.
             assert(*spaceStore.restoreSpaceNeeded(record.id)
-                       == (10 + 20) + 64 * 1024 + ((64 * 1024 - 10) + (1000 - 20)) + 256 * 1024 + 2 * 64 * 1024
+                       == (10 + 20) + 64 * 1024 + (127 + 1) * 512 + 7 * 128 * 1024 + 2 * 1024
                    && "what the restore can need at its peak");
 
             // The files that come back are bigger than the write limit,
