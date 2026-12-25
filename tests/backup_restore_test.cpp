@@ -584,10 +584,10 @@ int main()
         std::cout << "case 4 (overlay keeps extras and repairs differences; exact removes extras) OK\n";
     }
 
-    // ---- The rekordbox record's companion goes with the libraries (#368) ----
-    // An overlay restore keeps what the backup lacks, but not the companion
-    // of the record: it speaks of the libraries the restore just replaced.
-    // A backup that holds one brings back its own.
+    // ---- The rekordbox record's companion goes with the record (#368, #476) ----
+    // An overlay restore keeps what the backup lacks, but not the record
+    // or its companion: they speak of the libraries the restore just
+    // replaced. A backup that holds a companion brings back its own.
     {
         Fixture f("record-companion");
         assert(BackupStick::execute(f.backup).status == BackupOutcomeStatus::Complete);
@@ -600,8 +600,7 @@ int main()
         assert(overlay.status == RestoreSummary::Status::Restored && overlay.warnings.empty());
         assert(!fs::exists(companion) && "the backup has no companion: the restore takes the stick's away");
         assert(fs::exists(f.target / "Contents" / "extra.mp3") && "every other extra stays in an overlay");
-        // Today the record the backup lacks stays (reported, not changed here).
-        assert(fs::exists(record));
+        assert(!fs::exists(record) && "the record the backup lacks goes with it (#476)");
 
         // A backup that holds a companion: its copy is what the stick has after.
         writeFile(f.stick / "Seabass" / "rekordbox-baseline-more.tsv.gz", "the backup's companion", 1'700'000'010);
@@ -613,7 +612,7 @@ int main()
         writeFile(heldCompanion, "a later companion", 1'700'600'000);
         assert(RestoreStickBackup::execute(g.restore).status == RestoreSummary::Status::Restored);
         assert(readFile(heldCompanion) == "the backup's companion");
-        std::cout << "case 4b (an overlay restore takes away a companion the backup lacks, keeps one it holds) OK\n";
+        std::cout << "case 4b (an overlay restore takes away a record and companion the backup lacks, keeps a companion it holds) OK\n";
     }
 
     // ---- Exact keeps what it cannot tell from a backup file (#232) ----

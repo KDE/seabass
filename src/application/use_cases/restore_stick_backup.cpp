@@ -33,7 +33,6 @@
 #include <vector>
 
 #include "application/path_key.hpp"
-#include "application/use_cases/restore_library_stamps.hpp"
 #include "infrastructure/backup/stick_write_lock.hpp"
 #include "infrastructure/engine/engine_artwork.hpp"
 #include "infrastructure/engine/engine_library_layout.hpp"
@@ -1726,11 +1725,22 @@ namespace {
 // backup that holds a record of its own other than the stick's takes the
 // stick's away too, before it writes its own. A failed removal is a
 // warning.
+//
+// The record's companion (Seabass/rekordbox-baseline-more.tsv.gz, #368)
+// speaks of the same libraries: the tracks deleted from them, the genres
+// both held. Kept, a restored track would still count as deleted. So it
+// goes with the record, by the same rule and at the same moment, with one
+// difference: a backup that holds a companion but no record brings its
+// companion back, and the stick's is not taken away first. A backup that
+// holds both restores its own companion after the stick's has gone; one
+// that is already the backup's stays.
 void removeRecordTheBackupLacks(const fs::path &targetRoot, const RestorePlan &plan,
                                 const std::set<std::string> &setsHeldOnTarget, RestoreSummary &summary)
 {
     const fs::path record = infrastructure::paths::stickRekordboxBaseline(targetRoot);
     const std::string recordKey = normalizedPathKey(pathToGenericUtf8(record.lexically_relative(targetRoot)));
+    const fs::path companion = infrastructure::paths::stickRekordboxBaselineMore(targetRoot);
+    const std::string companionKey = normalizedPathKey(pathToGenericUtf8(companion.lexically_relative(targetRoot)));
     std::set<std::string> databases;
     for (const char *database : {"PIONEER/rekordbox/export.pdb", "PIONEER/rekordbox/exportLibrary.db"}) {
         databases.insert(normalizedPathKey(database));
@@ -1741,10 +1751,15 @@ void removeRecordTheBackupLacks(const fs::path &targetRoot, const RestorePlan &p
     const std::string analysis = normalizedPathKey("PIONEER/USBANLZ") + "/";
     bool writesLibrary = false;
     const PlannedEntry *backupRecord = nullptr;
+    const PlannedEntry *backupCompanion = nullptr;
     for (const PlannedEntry &file : plan.files) {
         const std::string key = normalizedPathKey(pathToGenericUtf8(file.relative));
         if (key == recordKey) {
             backupRecord = &file;
+            continue;
+        }
+        if (key == companionKey) {
+            backupCompanion = &file;
             continue;
         }
         const bool written = !file.unchanged && !isHeldBack(plan, file) && !(file.databaseMember && setsHeldOnTarget.count(file.setMainPath) != 0);
@@ -1759,27 +1774,42 @@ void removeRecordTheBackupLacks(const fs::path &targetRoot, const RestorePlan &p
     if (!removes) {
         return;
     }
-    const std::string name = pathToGenericUtf8(record.lexically_relative(targetRoot));
-    const std::string what = ", the record of the last Sync after rekordbox Export, does not describe the libraries "
-                             "this backup brings back and could not be ";
-    const std::string advice = ". Sync may take the restored rekordbox values for changes made in rekordbox; remove "
-                               "the file before you sync.";
-    std::error_code ec;
-    const fs::file_status status = fs::symlink_status(longPathSafe(record), ec);
-    if (status.type() == fs::file_type::not_found) {
-        return;
+    // The companion goes whenever the record does, unless the backup brings
+    // back a companion without a record, or the stick's already is the
+    // backup's.
+    const bool removesCompanion =
+        backupCompanion == nullptr || (backupRecord != nullptr && !backupCompanion->unchanged);
+    const std::string libraries = ", does not describe the libraries this backup brings back and could not be ";
+    bool removed = false;
+    const auto removeFromStick = [&](const fs::path &file, const std::string &what, const std::string &advice) {
+        const std::string name = pathToGenericUtf8(file.lexically_relative(targetRoot));
+        std::error_code ec;
+        const fs::file_status status = fs::symlink_status(longPathSafe(file), ec);
+        if (status.type() == fs::file_type::not_found) {
+            return;
+        }
+        if (ec) {
+            summary.warnings.push_back(name + what + libraries + "looked at: " + ec.message() + advice);
+            return;
+        }
+        std::string failure;
+        if (!infrastructure::removeEntry(file, failure)) {
+            summary.warnings.push_back(name + what + libraries + "removed: " + failure + advice);
+            return;
+        }
+        removed = true;
+    };
+    removeFromStick(record, ", the record of the last Sync after Rekordbox Export",
+                    ". Sync may take the restored rekordbox values for changes made in rekordbox; remove the file "
+                    "before you sync.");
+    if (removesCompanion) {
+        removeFromStick(companion, ", the companion of the record of the last Sync after Rekordbox Export",
+                        ". Sync may take restored tracks for deleted ones; remove the file before you sync.");
     }
-    if (ec) {
-        summary.warnings.push_back(name + what + "looked at: " + ec.message() + advice);
-        return;
+    if (removed) {
+        // On the drive before the libraries are.
+        infrastructure::fsyncDirectoryContaining(seabass::pathToUtf8(record));
     }
-    std::string failure;
-    if (!infrastructure::removeEntry(record, failure)) {
-        summary.warnings.push_back(name + what + "removed: " + failure + advice);
-        return;
-    }
-    // On the drive before the libraries are.
-    infrastructure::fsyncDirectoryContaining(seabass::pathToUtf8(record));
 }
 
 RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &reporter, RunFailures &failures)
@@ -2749,39 +2779,6 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                                                    + ", left by an earlier restore, could not be removed: " + asideFailure);
                     }
                 }
-            }
-        }
-    }
-
-    // #368: the rekordbox record's companion (Seabass/rekordbox-baseline-
-    // more.tsv.gz) speaks of the libraries it was written beside: the
-    // tracks deleted from them, the genres both held. A restore that brings
-    // back the libraries from a backup without one, the overlay too, which
-    // keeps every other file the backup lacks, takes it away: kept, a
-    // restored track would still count as deleted, and its g lines would
-    // still count beside a record the backup holds byte for byte. Only once
-    // everything the backup holds has arrived; otherwise it stays, as the
-    // libraries may not be the backup's yet. A backup that holds a
-    // companion has restored its own copy above.
-    if (summary.writeErrors.empty() && summary.rejected.empty()) {
-        const std::string companionKey =
-            normalizedPathKey(pathToGenericUtf8(infrastructure::paths::stickRekordboxBaselineMore(fs::path())));
-        bool holdsLibraries = false;
-        bool holdsCompanion = false;
-        for (const std::string &path : plan.backupPaths) {
-            holdsLibraries = holdsLibraries || (plan.backupDirectories.count(path) == 0 && isPlayerWrittenPath(path));
-            holdsCompanion = holdsCompanion || normalizedPathKey(path) == companionKey;
-        }
-        const fs::path companion = infrastructure::paths::stickRekordboxBaselineMore(options.targetRoot);
-        std::error_code companionEc;
-        if (holdsLibraries && !holdsCompanion
-            && fs::exists(fs::symlink_status(longPathSafe(companion), companionEc))) {
-            std::string failure;
-            if (!infrastructure::removeEntry(companion, failure)) {
-                summary.warnings.push_back(pathToGenericUtf8(companion)
-                                           + ", which the backup does not hold, could not be removed: " + failure
-                                           + ". Remove it before syncing, or Sync may take restored tracks for "
-                                             "deleted ones");
             }
         }
     }

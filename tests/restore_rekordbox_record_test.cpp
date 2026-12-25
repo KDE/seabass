@@ -36,11 +36,16 @@
 // 9. A backup with an older record of its own whose write fails leaves no
 //    record, not the stick's later one.
 // 10. A record that cannot be looked at is a warning (not on Windows).
+// 11. A backup that holds a companion (#368) but no record brings its
+//     companion back, while the stick's record goes.
+//
+// The record's companion (Seabass/rekordbox-baseline-more.tsv.gz) goes
+// with the record in 4, and stays with it in 6 and 7.
 //
 // In 2, 4, 5 and 7 export.pdb changed since the backup, so the restore
 // writes it.
 //
-// argv[1]: tests/fixtures/anonymized_library. argv[2] (optional): 1 to 10,
+// argv[1]: tests/fixtures/anonymized_library. argv[2] (optional): 1 to 11,
 // one case alone.
 
 #include <QCoreApplication>
@@ -54,6 +59,7 @@
 #include <functional>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <set>
 #include <string>
 #include <tuple>
@@ -468,6 +474,18 @@ void writeFile(const fs::path &file, const std::string &content)
     out << content;
 }
 
+std::string readFile(const fs::path &file)
+{
+    std::ifstream in(file, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+// The record's companion (#368). Its bytes are not read by the restore.
+fs::path companionOf(const testing::EngineChangeStick &stick)
+{
+    return seabass::infrastructure::paths::stickRekordboxBaselineMore(stick.root);
+}
+
 // A save since the backup: export.pdb changed (a rating), a minute later,
 // as a save that is not in the same second as the backup: the restore
 // tells files apart by size and time. The restore writes it back.
@@ -540,11 +558,15 @@ void testOneLibrary(const fs::path &fixture)
     backUp(rekordboxOnly, archive);
     rekordboxChangedSinceBackup(stick);
     testing::plantBaseline(stick, someRecord(stick));
+    writeFile(companionOf(stick), "the companion of a later save");
     const app::RestoreSummary summary = restore(archive, stick.root);
-    assert(summary.status == app::RestoreSummary::Status::Restored);
+    assert(summary.status == app::RestoreSummary::Status::Restored && summary.warnings.empty());
     const bool gone = !fs::exists(testing::baselineFileOf(stick));
-    std::cout << "  record after the restore: " << (gone ? "gone" : "still there") << "\n";
+    const bool companionGone = !fs::exists(companionOf(stick));
+    std::cout << "  record after the restore: " << (gone ? "gone" : "still there") << ", its companion: "
+              << (companionGone ? "gone" : "still there") << "\n";
     assert(gone && "the rekordbox library came back, so the record goes");
+    assert(companionGone && "and its companion with it");
     fs::remove_all(rekordboxOnly);
     std::cout << "case 4 (one library back takes the record away too) OK\n";
 }
@@ -590,13 +612,17 @@ void testLibrariesUnchanged(const fs::path &fixture)
     writeFile(music, std::string(6000, 'g'));
     backUp(stick.root, archive);
     testing::plantBaseline(stick, someRecord(stick));
+    writeFile(companionOf(stick), "the companion of a later save");
     fs::remove(music);  // the restore has something to write, but no library file
     const app::RestoreSummary summary = restore(archive, stick.root);
     assert(summary.status == app::RestoreSummary::Status::Restored);
     assert(summary.filesWritten == 1 && fs::exists(music));
     const bool kept = fs::exists(testing::baselineFileOf(stick));
-    std::cout << "  record after the restore: " << (kept ? "still there" : "gone") << "\n";
+    const bool companionKept = fs::exists(companionOf(stick));
+    std::cout << "  record after the restore: " << (kept ? "still there" : "gone") << ", its companion: "
+              << (companionKept ? "still there" : "gone") << "\n";
     assert(kept && "no library file was written, so the record stays");
+    assert(companionKept && "and its companion with it");
     std::cout << "case 6 (libraries as the backup has them leave the record) OK\n";
 }
 
@@ -612,6 +638,7 @@ void testCancelled(const fs::path &fixture)
     backUp(stick.root, archive);
     rekordboxChangedSinceBackup(stick);
     testing::plantBaseline(stick, someRecord(stick));
+    writeFile(companionOf(stick), "the companion of a later save");
     // Cancelled once the restore has the stick and plans: a token
     // cancelled from the start stops it before it has the stick.
     app::CancellationToken cancel;
@@ -620,8 +647,11 @@ void testCancelled(const fs::path &fixture)
         options.onProgress = [cancel](const app::RestoreProgress &) mutable { cancel.cancel(); };
     });
     const bool kept = fs::exists(testing::baselineFileOf(stick));
-    std::cout << "  record after the restore: " << (kept ? "still there" : "gone") << "\n";
-    assert(kept && "a cancelled restore touches nothing, the record neither");
+    const bool companionKept = fs::exists(companionOf(stick));
+    std::cout << "  record after the restore: " << (kept ? "still there" : "gone") << ", its companion: "
+              << (companionKept ? "still there" : "gone") << "\n";
+    assert(companionKept && "a cancelled restore touches nothing, the record's companion neither");
+    assert(kept && "nor the record");
     assert(summary.status == app::RestoreSummary::Status::Cancelled);
     assert(summary.stickUntouched && summary.filesWritten == 0);
     std::cout << "case 7 (a cancel before the first write leaves the record) OK\n";
@@ -762,6 +792,47 @@ void testRecordUnreadable(const fs::path &fixture)
 }
 #endif
 
+
+// 11. The backup holds a companion but no record (the record removed
+//     after a save, the companion kept): the stick's later record goes as
+//     the libraries come back, and the backup's companion comes back
+//     with them. Restored again, the companion already the backup's
+//     stays.
+void testBackupCompanionWithoutRecord(const fs::path &fixture)
+{
+    std::cout << "case 11: a backup with a companion but no record\n";
+    const auto stick = testing::makeEngineChangeStick(fixture, "restore_record_476_own_companion");
+    const fs::path archive = testing::scratchRoot() / "restore_record_476_own_companion_backups" / "STICK.zip";
+    fs::remove_all(archive.parent_path());
+    const std::string backupsCompanion = "the backup's companion";
+    writeFile(companionOf(stick), backupsCompanion);
+    assert(!fs::exists(testing::baselineFileOf(stick)));
+    backUp(stick.root, archive);
+    rekordboxChangedSinceBackup(stick);
+    testing::plantBaseline(stick, someRecord(stick));
+    writeFile(companionOf(stick), "the companion of a later save, longer");
+    const app::RestoreSummary summary = restore(archive, stick.root);
+    assert(summary.status == app::RestoreSummary::Status::Restored && summary.warnings.empty());
+    const bool gone = !fs::exists(testing::baselineFileOf(stick));
+    const std::string companion = readFile(companionOf(stick));
+    std::cout << "  record after the restore: " << (gone ? "gone" : "still there") << ", its companion: \""
+              << companion << "\"\n";
+    assert(gone && "the libraries came back, so the record the backup lacks goes");
+    assert(companion == backupsCompanion && "the backup's companion comes back");
+    // Again, with the companion on the stick already the backup's: the
+    // restore does not write it, so it must not be taken away either.
+    rekordboxChangedSinceBackup(stick);
+    testing::plantBaseline(stick, someRecord(stick));
+    const app::RestoreSummary again = restore(archive, stick.root);
+    assert(again.status == app::RestoreSummary::Status::Restored && again.warnings.empty());
+    assert(!fs::exists(testing::baselineFileOf(stick)));
+    const bool companionKept = fs::exists(companionOf(stick));
+    std::cout << "  again, the backup's companion on the stick: " << (companionKept ? "still there" : "gone") << "\n";
+    assert(companionKept && readFile(companionOf(stick)) == backupsCompanion
+           && "the backup's companion, already on the stick, stays");
+    std::cout << "case 11 (a backup's companion without a record comes back) OK\n";
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -769,7 +840,7 @@ int main(int argc, char **argv)
     std::cout << std::unitbuf;  // every line out before a failed assert ends the run
     seabass::tests::assumeNothingElseRunning();
     if (argc < 2) {
-        std::cerr << "usage: restore_rekordbox_record_test <tests/fixtures/anonymized_library> [1-10]\n";
+        std::cerr << "usage: restore_rekordbox_record_test <tests/fixtures/anonymized_library> [1-11]\n";
         return 2;
     }
     qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
@@ -815,6 +886,9 @@ int main(int argc, char **argv)
         testRecordUnreadable(fixture);
     }
 #endif
+    if (which.empty() || which == "11") {
+        testBackupCompanionWithoutRecord(fixture);
+    }
     std::cout << "restore_rekordbox_record_test: all cases OK\n";
     return 0;
 }
