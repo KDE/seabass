@@ -62,6 +62,7 @@
 #include "gui/edit/changes/free_up_space_changes.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "gui/edit/changes/repair_artwork_change.hpp"
+#include "gui/edit/changes/sync_plan_change.hpp"
 #include "gui/edit/changes/track_field_edit_change.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
@@ -1333,6 +1334,61 @@ void newFiles()
     same(before, stick.contents(), "new files: put back");
 }
 
+// Engine's cues onto the rekordbox track, as Sync Cue Points stages it: the
+// save writes no row of export.pdb, but backs it up (FormatWriteSession).
+std::unique_ptr<PendingChange> syncOntoRekordbox(const Stick &stick)
+{
+    domain::SyncPlan plan;
+    plan.kind = domain::SyncPlan::Kind::BOnly;
+    plan.direction = domain::SyncPlan::Direction::ToA;
+    plan.match.trackA = stick.rekordboxTrack;
+    plan.match.trackB.format = "engine";
+    plan.match.trackB.sourceId = "1";
+    plan.match.trackB.title = "On Engine";
+    plan.cuesToApply = {domain::CuePoint{domain::CuePoint::Kind::Hot, 1, 1000.0, "", "synced"}};
+    return std::make_unique<SyncPlanChange>(stick.pioneerQ(), stick.engineQ(), plan, 1);
+}
+
+// Refused before the first write, not at the backup of export.pdb.
+void syncCountsExportPdb()
+{
+    const std::string name = "sync-export-pdb";
+    Stick stick(name);
+    const std::string database = pathToUtf8(stick.pioneer / "rekordbox" / "export.pdb");
+    std::uint64_t needed = 0;
+    {
+        application::CancellationToken token;
+        SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, stick.pioneerQ(), stick.engineQ());
+        std::vector<BackupTarget> targets = syncOntoRekordbox(stick)->filesToBackup(ctx);
+        targets.push_back({database, {}});
+        // Its backup is made on the way, so that is still to come.
+        needed = SaveContext::roomToPutBack(targets) + fs::file_size(pathFromUtf8(database));
+    }
+    const auto says = [](std::uint64_t bytes) {
+        backup::spaceMeterForTesting() = [bytes](const fs::path &, std::error_code &) {
+            backup::SpaceFigures figures;
+            figures.filesystemBytes = bytes;
+            return std::optional<backup::SpaceFigures>(figures);
+        };
+    };
+    const auto before = stick.contents();
+    Editing editing(stick, name);
+    check(editing.session->stage(syncOntoRekordbox(stick)), name + ": staged");
+    says(needed - 1);
+    std::string error = editing.save();
+    check(has(error, "not enough room on the stick") && has(error, "Nothing was changed") && editing.session->pendingCount() == 1,
+          name + ": refused before it writes: " + error);
+    same(before, stick.contents(), name + ": refused");
+    if (error.empty()) {
+        backup::spaceMeterForTesting() = {};
+        return;
+    }
+    says(needed);
+    error = editing.save();
+    check(error.empty() && editing.session->pendingCount() == 0, name + ": saved with one byte more: " + error);
+    backup::spaceMeterForTesting() = {};
+}
+
 // A change that forgot to say what it writes: found and told, and stopped
 // where its backup would take the room to put the save back.
 void lateFile()
@@ -1819,6 +1875,7 @@ int main(int argc, char **argv)
              {"leftover-wal", leftoverWal},
              {"asked-ahead", askedAhead},
              {"not-level", notLevel},
+             {"sync-export-pdb", syncCountsExportPdb},
              {"late-file", lateFile},
              {"new-files", newFiles},
              {"many-files", [] { manyFiles("many-files", Block); }},
