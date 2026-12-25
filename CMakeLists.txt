@@ -5109,6 +5109,16 @@ if(TARGET seabass_edit)
     set_tests_properties(cue_pad_change_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 1200)
     set_tests_properties(cleanup_prune_stale_backups_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
 
+    # And two edits of one pad made into one, before any is saved.
+    add_executable(cue_pad_merge_test tests/cue_pad_merge_test.cpp)
+    target_include_directories(cue_pad_merge_test PRIVATE src tests)
+    target_link_libraries(cue_pad_merge_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core Qt6::Concurrent Qt6::Qml ZLIB::ZLIB DjInterop SQLite::SQLite3)
+    if(NOT WIN32)
+        target_link_libraries(cue_pad_merge_test PRIVATE ${CMAKE_DL_LIBS})
+    endif()
+    add_test(NAME cue_pad_merge_test COMMAND cue_pad_merge_test)
+    set_tests_properties(cue_pad_merge_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
+
     # Full Stick Backup's Name field through its controller, against real
     # archives in scratch: a new name starts a new backup and moves none,
     # the old name goes back to the old one, another stick's is a collision.
