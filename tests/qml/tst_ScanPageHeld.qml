@@ -486,6 +486,27 @@ TestCase {
         compare(t.search.Accessible.name, "Search tracks");
     }
 
+    // The search says what it searches (title, artist, album, genre), so
+    // the whole hint has to show at the 1000 px window: a hint cut off at
+    // "...album, or ge" names less than the field does.
+    Component {
+        id: hintMetricsComponent
+        TextMetrics {}
+    }
+
+    function test_theSearchHintFitsTheOpenField() {
+        const t = makeFilterPage();
+        const search = openSearch(t.page);
+        waitForPolish(testCase);
+        const metrics = createTemporaryObject(hintMetricsComponent, testCase,
+                                              {font: search.font, text: search.placeholderText});
+        const room = search.width - search.leftPadding - search.rightPadding;
+        console.log("search hint width", metrics.advanceWidth, "room", room, "field", search.width);
+        verify(metrics.advanceWidth <= room,
+               "the hint '" + search.placeholderText + "' needs " + metrics.advanceWidth
+               + " px, the field has " + room);
+    }
+
     function test_theTrackSearchNarrowsTheTracksOnly() {
         const t = makeFilterPage();
         typeInto(t.search, "1003");
