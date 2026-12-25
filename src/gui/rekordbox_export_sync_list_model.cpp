@@ -424,6 +424,11 @@ QStringList trackLines(const Track &track, const std::string &stickRoot)
                       lengthText(track.durationSeconds));
     lines << QStringLiteral("Rating: ") + stars(track.rating);
     lines << QStringLiteral("Comment: ") + commentText(track.comment);
+    if (track.genreUnread) {
+        lines << QStringLiteral("Genre: could not be read");
+    } else if (!track.genre.empty()) {
+        lines << QStringLiteral("Genre: ") + quotedText(track.genre);
+    }
     return lines;
 }
 }  // namespace
@@ -686,6 +691,9 @@ RekordboxExportSyncListModel::Row RekordboxExportSyncListModel::rowForEdit(const
             if (e.field == MetadataEdit::Field::Rating) {
                 row.kind = QStringLiteral("rating");
                 row.detail = QStringLiteral("rating: %1").arg(stars(e.rating));
+            } else if (e.field == MetadataEdit::Field::Genre) {
+                row.kind = QStringLiteral("genre");
+                row.detail = QStringLiteral("genre: ") + commentText(e.genre);
             } else {
                 row.kind = QStringLiteral("comment");
                 row.detail = e.comment.empty() ? QStringLiteral("comment: none")
@@ -1675,6 +1683,9 @@ QStringList RekordboxExportSyncListModel::editLines(const EngineUpdateEdit &edit
         if (e->field == MetadataEdit::Field::Rating) {
             lines << QStringLiteral("Sets %1 rating").arg(side);
             lines << QStringLiteral("Rating: was %1, now %2").arg(stars(target.rating), stars(e->rating));
+        } else if (e->field == MetadataEdit::Field::Genre) {
+            lines << QStringLiteral("Sets %1 genre").arg(side);
+            lines << QStringLiteral("Genre: was %1, now %2").arg(commentText(target.genre), commentText(e->genre));
         } else {
             lines << QStringLiteral("Sets %1 comment").arg(side);
             lines << QStringLiteral("Comment: was %1, now %2").arg(commentText(target.comment), commentText(e->comment));
@@ -2037,8 +2048,8 @@ QVariantMap RekordboxExportSyncListModel::legendTexts(const QVariantMap &counts)
     texts.insert(QStringLiteral("newPlaylists"), clause("playlistsCreated", playlist, playlists, QStringLiteral("created")));
     texts.insert(QStringLiteral("changed"),
                  join({clause("tracksMoved", track, tracks, QStringLiteral("moved between playlists")),
-                       clause("ratingsAndComments", QStringLiteral("rating or comment"),
-                              QStringLiteral("ratings and comments"), QStringLiteral("changed")),
+                       clause("ratingsAndComments", QStringLiteral("rating, comment or genre"),
+                              QStringLiteral("ratings, comments and genres"), QStringLiteral("changed")),
                        clause("cueTracks", QStringLiteral("track's cues"), QStringLiteral("tracks' cues"),
                               QStringLiteral("changed")),
                        clause("backOntoRekordbox", QStringLiteral("restore"), QStringLiteral("restores"),

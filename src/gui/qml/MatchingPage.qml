@@ -772,7 +772,7 @@ ColumnLayout {
                 text: "Genre: Ignore"
                 enabled: false
                 ToolTip.visible: hovered
-                ToolTip.text: "Genre isn't read from your library yet"
+                ToolTip.text: "Duplicates are not matched by genre"
             }
             Button {
                 objectName: "kicksAlikeButton"

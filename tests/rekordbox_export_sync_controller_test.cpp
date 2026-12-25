@@ -9,7 +9,7 @@
 // at 15132, Engine's import counter at 14204. The proposal's numbers were
 // pinned by hand by the planner's own steps (seabass-cli sync-after-export
 // on the same fixture, steps 2b and 13): 1 playlist to create, 925
-// membership rows, 1245 conflicts, 1160 of Engine's own kept, 17 playlists only Engine has, 953 rows
+// membership rows, 1246 conflicts, 1160 of Engine's own kept, 17 playlists only Engine has, 953 rows
 // ticked. Counted here off the model the page binds to, so a model that
 // dropped or folded a row fails against the fixture rather than itself.
 //
@@ -122,6 +122,13 @@
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/local/rekordbox_baseline_more_file.hpp"
+#include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "infrastructure/onelibrary/onelibrary_key.hpp"
+#include "infrastructure/onelibrary/onelibrary_reader.hpp"
+#include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
+#include "application/use_cases/plan_engine_update.hpp"
+#include "gui/edit/rekordbox_baseline_ledger.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "nothing_else_running.hpp"
 #include "progress_wait.hpp"
@@ -148,8 +155,10 @@ constexpr int FixtureMembership = 925;
 // The planner's conflicts, and the rows they are asked as: the tracks
 // Engine imported that rekordbox no longer lists go one row per Engine
 // playlist (RekordboxExportSyncListModel's importedRowGroups()).
-constexpr int FixtureConflicts = 1245;
-constexpr int FixtureConflictRows = 959;
+// Since #368 one more of each: the one question about the genres nothing
+// recorded (the fixture's two libraries differ on some).
+constexpr int FixtureConflicts = 1246;
+constexpr int FixtureConflictRows = 960;
 // Engine's own, without the playlists only Engine has, which have their
 // own section.
 constexpr int FixtureKept = 1160;
@@ -387,7 +396,7 @@ void testProposalTicksAndAnswers(const fs::path &fixture)
         assert(summary.value("tracksMoved").toInt() == static_cast<int>(moved.size()));
         assert(summary.value("playlistsCreated").toInt() == FixtureCreates);
         assert(legend.value("newPlaylists").toString() == QStringLiteral("1 playlist created"));
-        assert(legend.value("changed").toString() == QStringLiteral("779 tracks moved between playlists, 1 rating or comment changed, 17 tracks' cues changed, 8 restores onto rekordbox"));
+        assert(legend.value("changed").toString() == QStringLiteral("779 tracks moved between playlists, 1 rating, comment or genre changed, 17 tracks' cues changed, 8 restores onto rekordbox"));
     }
 
     // The conflicts' buttons say what they do, as the page shows them
@@ -422,7 +431,7 @@ void testProposalTicksAndAnswers(const fs::path &fixture)
         assert(lines.contains(QStringLiteral("Remove this track from Engine DJ (rekordbox's side):")));
         assert(lines.contains(QStringLiteral("Keep it in Engine DJ (Engine DJ's side):")));
     }
-    std::cout << "case 1 (the fixture's proposal: 1 create, 925 members, 1245 conflicts on 959 rows, 1160 kept, 17 Engine-only playlists, 953 ticked) OK\n";
+    std::cout << "case 1 (the fixture's proposal: 1 create, 925 members, 1246 conflicts on 960 rows, 1160 kept, 17 Engine-only playlists, 953 ticked) OK\n";
 
     // 2. dependsOn, both ways.
     const int create = firstRow(controller, Section::Playlists, QStringLiteral("createPlaylist"));
@@ -914,7 +923,7 @@ void testOrderAndDetails()
         assert(other.value("removed").toString()
                == QStringLiteral("3 tracks removed, 1 playlist removed, 1 track taken out of a playlist"));
         assert(other.value("other").toString() == QStringLiteral("2 playlists renamed"));
-        assert(other.value("changed").toString() == QStringLiteral("2 ratings and comments changed"));
+        assert(other.value("changed").toString() == QStringLiteral("2 ratings, comments and genres changed"));
         assert(other.value("newTracks").toString().isEmpty());
     }
     assert(model.index(0).data(RekordboxExportSyncListModel::SectionRole).toString() == QStringLiteral("playlists"));
@@ -3874,6 +3883,173 @@ void testOneLibraryRatingSinceRead(const fs::path &fixture, RatingSince since)
     std::cout << "case 18 (#440: a rating onto rekordbox, OneLibrary's " << name << ") OK\n";
 }
 
+// 21. Genre (#368): at the first Sync the differing genres are one question,
+//     nothing ticked; answered with rekordbox's, the genre goes into Engine,
+//     the save reports it and the record's companion holds it; Engine's own
+//     change after that is kept, never ticked back.
+void testGenreSync(const fs::path &fixture)
+{
+    namespace d = seabass::domain;
+    const auto stick = testing::makeEngineChangeStick(fixture, "export_sync_genre");
+    testing::levelImportCounter(stick);
+    const std::string root = testing::stickRootOf(stick);
+    const auto rekordbox = seabass::infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)).readTracks();
+    seabass::infrastructure::engine::LibdjinteropEngineReader engineReader(stick.engineUtf8());
+    const auto engine = engineReader.readTracks();
+    std::map<std::string, int> engineRowsAt;
+    for (const auto &e : engine) {
+        ++engineRowsAt[e.filePath];
+    }
+    // Both rekordbox libraries must give the genre for the record to hold
+    // it: the fixture's OneLibrary gets export.pdb's.
+    std::map<std::string, std::vector<std::string>> oneLibraryIds;
+    for (const auto &o : seabass::infrastructure::onelibrary::OneLibraryReader(
+             pathToUtf8(stick.pioneer), seabass::infrastructure::ReadFor::Writing).readTracks()) {
+        oneLibraryIds[seabass::gui::baselinePathKey(seabass::gui::baselineStickRelativePath(root, o.filePath))]
+            .push_back(o.sourceId);
+    }
+    std::string pathKey, relative, genre, engineId, oneLibraryId;
+    std::string staleId;  // a second track, whose Engine genre changes after staging
+    for (const auto &[r, e] : seabass::application::engineUpdatePairs(rekordbox, engine)) {
+        const std::string rel = seabass::gui::baselineStickRelativePath(root, r->filePath);
+        const auto ids = oneLibraryIds.find(seabass::gui::baselinePathKey(rel));
+        if (!r->genre.empty() && r->genre.find('\'') == std::string::npos && engineRowsAt[e->filePath] == 1
+            && ids != oneLibraryIds.end() && ids->second.size() == 1) {
+            if (!pathKey.empty()) {
+                staleId = e->sourceId;
+                break;
+            }
+            relative = rel;
+            pathKey = seabass::gui::baselinePathKey(relative);
+            genre = r->genre;
+            engineId = e->sourceId;
+            oneLibraryId = ids->second.front();
+        }
+    }
+    assert(!pathKey.empty() && !staleId.empty() && "the fixture has two paired tracks with a genre in rekordbox");
+    {
+        namespace ol = seabass::infrastructure::onelibrary;
+        const std::string file = pathToUtf8(stick.pioneer / "rekordbox" / "exportLibrary.db");
+        ol::SqlCipherLibrary lib;
+        ol::SqlCipherDb db(lib, file, false);
+        db.exec(ol::oneLibraryKeyPragma(file));
+        db.exec("INSERT INTO genre (genre_id, name) SELECT coalesce(max(genre_id), 0) + 1, '" + genre + "' FROM genre;");
+        db.exec("UPDATE content SET genre_id = (SELECT max(genre_id) FROM genre) WHERE content_id = " + oneLibraryId
+                + ";");
+    }
+    const auto engineGenre = [&](const std::string &id) {
+        const auto rows = testing::sqlRows(stick.db, "SELECT genre FROM Track WHERE id = " + id + ";");
+        assert(rows.size() == 1);
+        return rows[0][0];
+    };
+    const auto setEngineGenre = [&](const std::string &id, const std::string &value) {
+        const bool set = testing::sqlExec(stick.db, "UPDATE Track SET genre = '" + value + "' WHERE id = " + id + ";");
+        assert(set);
+        (void)set;
+    };
+    setEngineGenre(engineId, "Engine Genre Before");
+    setEngineGenre(staleId, "Engine Genre Before");
+    const std::string itemKey = d::genreItemKey(pathKey);
+
+    RekordboxExportSyncController controller;
+    analyze(controller, stick);
+    assert(controller.errorMessage().isEmpty());
+    const auto findRow = [&](const std::string &key) {
+        const auto &rows = rowsOf(controller);
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            if (rows[i].header.key == key) {
+                return static_cast<int>(i);
+            }
+        }
+        return -1;
+    };
+    const int question = findRow(d::UnrecordedGenresItemKey);
+    assert(question >= 0 && "one question for the genres nothing recorded");
+    {
+        const Row &row = rowsOf(controller)[static_cast<std::size_t>(question)];
+        assert(row.section == Section::Conflicts && row.conflict && !row.included && !row.header.checkedByDefault);
+    }
+    for (const auto &row : rowsOf(controller)) {
+        if (row.section == Section::MetadataToEngine) {
+            assert(row.kind != QStringLiteral("genre") && "nothing ticked beforehand");
+        }
+    }
+    for (const char *section : {"playlists", "tracksToAdd", "tracksToRemove", "membership", "metadataToEngine",
+                                "cuesToEngine", "restoresToRekordbox"}) {
+        controller.setSectionIncluded(QString::fromLatin1(section), false);
+    }
+    assert(controller.checkedCount() == 0);
+    controller.resolveConflict(question, true);
+    int answers = 0;
+    bool ours = false;
+    for (std::size_t i = 0; i < rowsOf(controller).size(); ++i) {
+        const Row &row = rowsOf(controller)[i];
+        if (row.fromConflictUid < 0) {
+            continue;
+        }
+        assert(row.section == Section::MetadataToEngine && row.kind == QStringLiteral("genre"));
+        assert(row.header.key == d::UnrecordedGenresItemKey && "an answer row carries its question's key");
+        ++answers;
+        const auto *edit = row.edit ? std::get_if<d::MetadataEdit>(&*row.edit) : nullptr;
+        assert(edit && edit->field == d::MetadataEdit::Field::Genre);
+        ours = ours || edit->pathKey == pathKey;
+        if (!row.included) {
+            controller.setIncluded(static_cast<int>(i), true);  // its section was switched off above
+        }
+    }
+    assert(answers >= 1 && ours && "every track of the question, ours among them");
+    assert(controller.checkedCount() == answers);
+    controller.stageSelected();
+    assert(controller.errorMessage().isEmpty());
+    LibraryEditSession *session = sessionOf(stick);
+    bool described = false;
+    for (const auto &line : session->pendingDescriptions()) {
+        described = described || line.contains(QStringLiteral("Set the genre of"));
+    }
+    assert(described);
+    // Set on the player between choosing and saving: never written over.
+    setEngineGenre(staleId, "Changed After Staging");
+    const QVariantMap summary = saveAndWait(session, controller, [](LibraryEditSession *s, RekordboxExportSyncController &) {
+        s->save();
+    });
+    if (!summary.value("error").toString().isEmpty() || !summary.value("warning").toString().isEmpty()) {
+        std::cerr << summary.value("error").toString().toStdString() << " / "
+                  << summary.value("warning").toString().toStdString() << "\n";
+    }
+    assert(summary.value("error").toString().isEmpty() && summary.value("warning").toString().isEmpty());
+    assert(summary.value("leftAlone").toInt() == 1 && summary.value("written").toInt() == answers - 1);
+    assert(summary.value("notes").toString().contains(QStringLiteral("was left alone: it changed in Engine DJ after you chose this")));
+    assert(engineGenre(engineId) == genre && "rekordbox's genre, as it spells it, in Engine");
+    assert(engineGenre(staleId) == "Changed After Staging" && "a genre set since the page read it is left alone");
+    const auto recorded = seabass::infrastructure::local::recordedGenres(
+        seabass::infrastructure::local::readRekordboxBaselineMore(pathFromUtf8(root)));
+    assert(recorded.genreOf(pathKey, relative) == std::optional<std::string>(genre) && "the companion holds it");
+    assert(findRow(itemKey) < 0 && "in step after the save");
+    {
+        // Asked again for the one left alone, alone: it was never written, so
+        // never recorded.
+        const int again = findRow(d::UnrecordedGenresItemKey);
+        assert(again >= 0);
+        const Row &row = rowsOf(controller)[static_cast<std::size_t>(again)];
+        assert(row.conflict && !row.included && row.conflict->rekordboxChoice.size() == 1);
+        const auto *edit = std::get_if<d::MetadataEdit>(&row.conflict->rekordboxChoice.front());
+        assert(edit && edit->engine.sourceId == staleId);
+    }
+
+    // The player changes it: Engine's own, kept and shown, never ticked.
+    setEngineGenre(engineId, "Set On The Player");
+    analyze(controller, stick);
+    const int own = findRow(itemKey);
+    assert(own >= 0);
+    {
+        const Row &row = rowsOf(controller)[static_cast<std::size_t>(own)];
+        assert(!RekordboxExportSyncListModel::writable(row.section) && !row.conflict
+               && row.header.reason == d::EngineUpdateReason::EngineOwn);
+    }
+    std::cout << "case 21 (#368: the first Sync's genres one question, answered into Engine and recorded; "
+              << answers << " track(s), one set on the player since left alone; Engine's own change kept) OK\n";
+}
+
 // Every case of a whole run, in its order. Each builds its own stick, so
 // they run apart as well: CTest runs them in parts, side by side.
 std::vector<std::pair<std::string, std::function<void()>>> allCases(const fs::path &fixture)
@@ -3912,6 +4088,7 @@ std::vector<std::pair<std::string, std::function<void()>>> allCases(const fs::pa
         {"testAnalysisOffSaid", [&] { testAnalysisOffSaid(fixture); }},
         {"testDamagedEngineRow", [&] { testDamagedEngineRow(fixture); }},
         {"testSlashNameCreate", [&] { testSlashNameCreate(fixture); }},
+        {"testGenreSync", [&] { testGenreSync(fixture); }},
     };
     for (const auto &[since, name] : ratingSinceNames()) {
         cases.emplace_back("rating " + name, [&fixture, since = since] { testOneLibraryRatingSinceRead(fixture, since); });
@@ -3989,6 +4166,10 @@ int main(int argc, char **argv)
             for (const auto &[since, name] : ratingSinceNames()) {
                 testOneLibraryRatingSinceRead(fixture, since);
             }
+            return 0;
+        }
+        if (which == "genre") {
+            testGenreSync(fixture);
             return 0;
         }
         if (which == "slash") {

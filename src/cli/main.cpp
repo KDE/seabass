@@ -1611,6 +1611,10 @@ std::string describeEngineUpdateEdit(const seabass::domain::EngineUpdateEdit &ed
                 return "rating on " + target + " of " + trackLine(named, root) + ": "
                     + (e.rating ? std::to_string(*e.rating) : std::string("none"));
             }
+            if (e.field == MetadataEdit::Field::Genre) {
+                return "genre on " + target + " of " + trackLine(named, root) + ": "
+                    + (e.genre.empty() ? std::string("none") : "\"" + e.genre + "\"");
+            }
             return "comment on " + target + " of " + trackLine(named, root) + ": "
                 + (e.comment.empty() ? std::string("none") : "\"" + e.comment + "\"");
         }

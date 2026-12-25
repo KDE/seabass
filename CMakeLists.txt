@@ -4318,14 +4318,16 @@ seabass_cli_test(cli_sync_after_export EXIT 1
            "rekordbox export now: 15132\\n"
            "\\nNo earlier record of this stick\\. What rekordbox has and Engine DJ lacks is taken as added in rekordbox and is selected; what Engine DJ has and rekordbox lacks is left for you to decide\\. Anything you leave undecided counts as Engine DJ's own from now on and is not asked again\\.\\n"
            "\\nPlaylists to create, rename, delete \\(1\\)\\n" "\\nPlaylist membership \\(925\\)\\n"
-           "\\nConflicts \\(1245\\)\\n" "\\nEngine DJ's own, kept \\(1177\\)\\n"
-           "total: 952 change\\(s\\), 952 checked. 1245 conflict\\(s\\). 1177 of Engine DJ's own kept. 0 not added\\n"
+           "\\nConflicts \\(1246\\)\\n" "\\nEngine DJ's own, kept \\(1177\\)\\n"
+           "total: 952 change\\(s\\), 952 checked. 1246 conflict\\(s\\). 1177 of Engine DJ's own kept. 0 not added\\n"
            "read-only: nothing was written."
     COUNT "1=\\n  \\[x\\] create playlist \""
           "3=\\n      why: rekordbox has [23] playlists spelled \"Playlist?( 0)?\" here"
           "308=\\n      why: Engine DJ imported this track from rekordbox, which no longer lists it"
           "0=Engine DJ's own track: no rekordbox import put it there"
           "17=\\n      why: Engine DJ's own playlist: rekordbox has nothing at this path\\n"
+          "1=\\n      why: 12 tracks have another genre in rekordbox than in Engine DJ, and no earlier record says which side changed it\\n"
+          "1=\\[ \\] genre on Engine DJ of Contents/"
     FORBID "Tracks to add to Engine" "Tracks to remove from Engine" "\\nNot added \\(" "Compared with how"
            "nothing to do")
 seabass_cli_test(cli_sync_after_export_one_catalog EXIT 2 ARGS sync-after-export --engine ${_cli_engine}

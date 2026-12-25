@@ -12,7 +12,7 @@ import "WheelStep.js" as WheelStep
 // stick (never the fixture), its real controller running. The fixture is
 // in "Sync Needed" state with no record of an earlier save, so the page
 // shows the numbers rekordbox_export_sync_controller_test pins: 1 playlist
-// to create, 925 membership rows, 1245 conflicts on 959 rows, 1160 of Engine's own and
+// to create, 925 membership rows, 1246 conflicts on 960 rows, 1160 of Engine's own and
 // 17 playlists only Engine has.
 //
 // Through the page: the conflicts head the list, the section headers carry
@@ -214,7 +214,7 @@ TestCase {
         compare(page.firstSection, "conflicts");
         compare(sectionCountText(page, "playlists"), "1");
         compare(sectionCountText(page, "membership"), "925");
-        compare(sectionCountText(page, "conflicts"), "959");
+        compare(sectionCountText(page, "conflicts"), "960");
         compare(sectionCountText(page, "engineOwnKept"), "1160");
         compare(sectionCountText(page, "engineOnlyPlaylists"), "17");
         compare(findChild(sectionHeader(page, "membership"), "sectionTitle").text, "Playlist membership");
@@ -229,7 +229,7 @@ TestCase {
                 + "in rekordbox and is selected; what Engine DJ has and rekordbox lacks is left for you to decide. "
                 + "Anything you leave undecided counts as Engine DJ's own from now on and is not asked again.");
         verify(intro.visible);
-        compare(findChild(page.header, "conflictFigure").value, "959");
+        compare(findChild(page.header, "conflictFigure").value, "960");
         compare(findChild(page.header, "checkedFigure").value, "952");
         compare(findChild(page.header, "checkedFigure").label, "selected");
         compare(findChild(page.header, "stageButton").text, "Stage Selected");
@@ -330,7 +330,7 @@ TestCase {
         compare(findChild(item, "chosenSideLabel").visible, false);
         mouseClick(rekordboxButton);
         compare(page.controller.sectionCounts["tracksToRemove"], removalsBefore + 1);
-        compare(page.controller.conflictCount, 958);
+        compare(page.controller.conflictCount, 959);
         // The answer's row goes after the conflicts: the conflict stays.
         const answered = firstRowWhere(page, (i) => rowData(page, i, "isConflict") && rowData(page, i, "key") === key);
         compare(rowData(page, answered, "resolvedSide"), "rekordbox");
@@ -347,7 +347,7 @@ TestCase {
         // Undo choice takes it back.
         mouseClick(findChild(rowItem(page, answered), "undoChoiceButton"));
         compare(page.controller.sectionCounts["tracksToRemove"], removalsBefore);
-        compare(page.controller.conflictCount, 959);
+        compare(page.controller.conflictCount, 960);
         compare(answered, conflict);
     }
 
@@ -389,7 +389,7 @@ TestCase {
         const legendText = (key) => findChild(findChildWhere(page.header, (o) => o.objectName === "overviewLegend_" + key),
                                               "overviewLegendText").text;
         compare(legendText("newPlaylists"), "1 playlist created");
-        compare(legendText("changed"), "779 tracks moved between playlists, 1 rating or comment changed, 17 tracks' cues changed, 8 restores onto rekordbox");
+        compare(legendText("changed"), "779 tracks moved between playlists, 1 rating, comment or genre changed, 17 tracks' cues changed, 8 restores onto rekordbox");
         const expected = {newTracks: added, newPlaylists: created, changed: changed, removed: removed, other: other};
         verify(findChild(page.header, "overview").visible);
         for (const key in expected) {
@@ -435,7 +435,7 @@ TestCase {
         const clear = findChild(sectionHeader(page, "conflicts"), "clearAllChoicesButton");
         verify(clear.enabled);
         mouseClick(clear);
-        compare(page.controller.conflictCount, 959);
+        compare(page.controller.conflictCount, 960);
         compare(page.controller.checkedCount, 952);
         compare(rowData(page, 0, "resolvedSide"), "");
     }
@@ -630,10 +630,11 @@ TestCase {
         const said = " tracks Seabass analysed have had their analysis replaced by a rekordbox Export since.";
         const at = intro.text.indexOf(said);
         verify(at > 0, "said: " + intro.text);
-        // The 17 tracks the fixture's rows bring into the sync, each with
-        // an Engine grid the planted record says Seabass left there.
+        // The 17 tracks the fixture's rows bring into the sync, and since
+        // #368 the 12 its one genre question offers to write, each with an
+        // Engine grid the planted record says Seabass left there.
         compare(intro.text.substring(intro.text.lastIndexOf(" ", at - 1) + 1, at + said.length),
-                "17" + said);
+                "29" + said);
         compare(intro.visible, true);
         const sentence = intro.text.substring(at - 3, at + said.length);
         verify(sentence.indexOf("-") < 0 && sentence.indexOf("\u2013") < 0 && sentence.indexOf("\u2014") < 0,
@@ -698,7 +699,9 @@ TestCase {
         // nobody decided, now Engine's own, and the conflicts that remain.
         tryVerify(() => page.controller.hasBaseline && !page.controller.busy, 120000, "the page analyses again");
         compare(page.controller.stagedCount, 0);
-        compare(page.controller.sectionCounts["conflicts"], 3);
+        // The three playlist paths, and the genre question left open
+        // (#368: asked again, nothing recorded its genres).
+        compare(page.controller.sectionCounts["conflicts"], 4);
         // 2422 before the empty-pad rule (12391d90): the fixture's 17
         // "Engine set pad N" rows were kept then and are writes onto
         // rekordbox now, so they are no longer Engine's own.
