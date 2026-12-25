@@ -27,6 +27,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <vector>
 
 #include <filesystem>
@@ -514,6 +515,41 @@ std::optional<SaveContext::ShortOfRoom> SaveContext::shortOfRoom(const std::vect
     return ShortOfRoom{needed, *free};
 }
 
+void SaveContext::keepRoomToPutBack(const std::vector<BackupTarget> &mayWrite)
+{
+    std::uint64_t largest = 0;
+    bool database = false;
+    m_counted.clear();
+    for (const BackupTarget &target : mayWrite) {
+        m_counted.insert(application::normalizedPathKey(target.file));
+        const std::uint64_t size = bytesOf(target.file);
+        const std::string name = lowerCase(target.file);
+        database = database || (size > 0 && (name.ends_with(".db") || name.ends_with(".pdb")));
+        largest = std::max(largest, size);
+        for (const std::string &sidecar : walSidecarsOf(target.file)) {
+            m_counted.insert(application::normalizedPathKey(sidecar));
+            largest = std::max(largest, bytesOf(sidecar));
+        }
+    }
+    m_roomKept = hasStick() && database ? largest + 1024 * Kib : 0;
+}
+
+void SaveContext::lookAtLateBackup(const std::string &file)
+{
+    if (!m_inChange || m_roomKept == 0 || m_counted.contains(application::normalizedPathKey(file))) {
+        return;
+    }
+    const std::uint64_t size = bytesOf(file);
+    const std::uint64_t kept = std::max(m_roomKept, size + 1024 * Kib);  // it goes back like the others
+    const auto free = infrastructure::backup::freeBytesIfKnown(pathFromUtf8(stickRoot()));
+    if (free && *free < size + kept) {
+        log().record("save: no room to back up " + file + " (" + std::to_string(size) + " bytes) and still put everything back: "
+                     + std::to_string(*free) + " bytes free, " + std::to_string(kept) + " kept for that");
+        throw std::runtime_error("there is not enough room left on the stick, so make room on it first");
+    }
+    m_roomKept = kept;
+}
+
 void SaveContext::discardBackupsTakenThisSave()
 {
     if (m_recordByLabel.empty()) {
@@ -593,6 +629,7 @@ bool SaveContext::backupOnce(const std::string &file, const std::string &label)
     if (file.empty() || m_backedUp.contains(application::normalizedPathKey(file))) {
         return false;
     }
+    lookAtLateBackup(file);
     // A SQLite database in WAL mode keeps committed pages in its -wal
     // until a checkpoint; a backup of the main file alone would restore
     // an older state than the one on the stick. Back the sidecar up

@@ -206,6 +206,11 @@ public:
     };
     std::optional<ShortOfRoom> shortOfRoom(const std::vector<BackupTarget> &mayWrite,
                                            const std::vector<ImageAdded> &images = {}) const;
+    // From here on a file of the stick that `mayWrite` does not name is backed
+    // up on the way only while there is room left to put everything back:
+    // backupOnce() throws before it copies one there is no room for, and the
+    // save goes back whole. For the same saves as shortOfRoom().
+    void keepRoomToPutBack(const std::vector<BackupTarget> &mayWrite);
     // The id of the backup this save made for `file` (empty if none yet),
     // for records that want to name it (the pending-deletion manifest).
     std::string backupIdOf(const std::string &file) const;
@@ -462,6 +467,9 @@ private:
     std::vector<Checkpoint> m_saveCheckpoints;
     std::set<std::string> m_saveProtected;  // normalizedPathKey, this save
     bool m_inChange = false;
+    void lookAtLateBackup(const std::string &file);
+    std::set<std::string> m_counted;  // normalizedPathKey, keepRoomToPutBack()'s files
+    std::uint64_t m_roomKept = 0;     // 0: not held to it
     std::optional<infrastructure::ScratchDirGuard> m_checkpointDir;
     std::vector<Checkpoint> m_checkpoints;
     // Names the checkpoint copies, and NEVER goes down. m_checkpoints

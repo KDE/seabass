@@ -22,6 +22,7 @@
 #include <exception>
 #include <optional>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -340,6 +341,8 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         }
     }
 
+    ctx.keepRoomToPutBack(mayWrite);
+
     // Before the first change, for every change: a record of what the save
     // did registers here, so a save stopped before it still records what
     // landed (PendingChange::beforeSave).
@@ -378,6 +381,11 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         try {
             ctx.beginChange(declaredByChange[index]);
             outcome = change->apply(ctx);
+        } catch (const std::system_error &e) {
+            outcome = ChangeOutcome::failure(
+                e.code() == std::errc::no_space_on_device
+                    ? QStringLiteral("there is not enough room left on the stick, so make room on it first")
+                    : QString::fromStdString(e.what()));
         } catch (const std::exception &e) {
             outcome = ChangeOutcome::failure(QString::fromStdString(e.what()));
         }
