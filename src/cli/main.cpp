@@ -43,12 +43,12 @@
 #include "cli/console.hpp"
 #include "cli/onelibrary_write_report.hpp"
 #include "cli/terminal_progress_reporter.hpp"
+#include "cli/undoable_write.hpp"
 #include "domain/cue_list_count.hpp"
 #include "domain/cross_source_sync_conflict.hpp"
 #include "domain/engine_update_planning.hpp"
 #include "domain/fuzzy_matcher.hpp"
 #include "domain/track_queries.hpp"
-#include "infrastructure/backup/cover_file_late.hpp"
 #include "infrastructure/backup/filesystem_backup_store.hpp"
 #include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
@@ -100,7 +100,6 @@
 
 using seabass::application::AnonymizeLibrary;
 using seabass::application::AnonymizationOptions;
-using seabass::application::BackupStore;
 using seabass::application::ConsolidateDuplicateCues;
 using seabass::application::CueWriter;
 using seabass::application::DetectedStick;
@@ -247,7 +246,8 @@ void printUsage()
     Console::info("                      a new one. A record that can be read is never moved.");
     Console::info("  --force             Write even while a Seabass window on this machine is");
     Console::info("                      editing the same library (its unsaved changes may then");
-    Console::info("                      overwrite yours, or yours theirs). Off by default.");
+    Console::info("                      overwrite yours, or yours theirs), or after a save that");
+    Console::info("                      did not finish. Off by default.");
     Console::info("  --track NAME        Show only tracks whose title, artist, or filename");
     Console::info("                      fuzzy-matches NAME (typo-tolerant, case-insensitive).");
     Console::info("                      Shows every match, including ones with no cues yet,");
@@ -377,6 +377,11 @@ void printUsage()
     Console::info("  is ever deleted automatically; run \"seabass-cli backups --clean\" yourself to");
     Console::info("  prune old ones once they've accumulated (default: keep the " +
                    std::to_string(DefaultKeepBackups) + " most recent).");
+    Console::info("  A command starts writing only when the stick has the room to put everything");
+    Console::info("  back. If a write fails, it does so by itself, says so, and exits with 1. If");
+    Console::info("  that cannot be finished, or the command is stopped midway, the backup stays");
+    Console::info("  and Seabass offers Undo Last Save when it opens the stick. Until then a");
+    Console::info("  command does not write to it, unless told to with --force.");
     Console::info("  Every write is also appended to a plain-text log at");
     Console::info("  \"<stick root>/Seabass/seabass.log\" (what was copied, to/from which track id,");
     Console::info("  and which backup covers it), kept forever, since it's just text.");
@@ -626,7 +631,7 @@ std::vector<Track> scanEnginePath(const std::string &enginePath)
 // but for rekordbox each track's cues live in its own ANLZ .EXT file, so
 // the backup target genuinely depends on which track is being written.
 // `acquireLocks` is called once, immediately before the first write, and
-// what it returns is held until this function ends. Not before: taking
+// `guard` holds what it returns until everything is written or put back. Not before: taking
 // the stick's write lock creates Seabass/backups/.write.lock on the
 // stick, and the lock's destructor releases the lock without removing
 // the file. `scan` is documented as reading only, so a scan that took
@@ -635,8 +640,8 @@ std::vector<Track> scanEnginePath(const std::string &enginePath)
 // reference stick nobody meant to touch. Almost every scan finds nothing
 // to consolidate, and one that does still asks before writing.
 void handleDuplicates(const std::string &formatName, const std::string &stickRoot, const std::vector<Track> &tracks,
-                      CueWriter *writer,
-                       BackupStore *backupStore, OperationLog *log,
+                       CueWriter *writer,
+                       seabass::cli::UndoableWrite &guard, OperationLog *log,
                        const std::function<std::vector<std::string>(const std::string &)> &filesToBackUpFor,
                        bool autoMode,
                        const std::function<std::vector<std::unique_ptr<seabass::infrastructure::backup::StickWriteLock>>()>
@@ -691,13 +696,10 @@ void handleDuplicates(const std::string &formatName, const std::string &stickRoo
             }
         }
     }
-    std::vector<std::unique_ptr<seabass::infrastructure::backup::StickWriteLock>> locks;
-
     bool printedHeading = false;
-    std::set<std::string> backedUpFiles;
-    size_t groupsConsolidated = 0;
-    size_t totalCuesCopied = 0;
-    size_t targetsWritten = 0;
+    // Asked about first, then written together: one backup holds what all
+    // of them write, and a write that fails takes all of them back (#472).
+    std::vector<const ConsolidationPlan *> accepted;
     auto ensureHeading = [&]() {
         if (!printedHeading) {
             Console::info("");
@@ -764,82 +766,90 @@ void handleDuplicates(const std::string &formatName, const std::string &stickRoo
             continue;
         }
 
-        // The first write of this scan, and the first moment the stick
-        // may be touched at all.
-        if (locks.empty() && acquireLocks) {
-            locks = acquireLocks();
-        }
+        accepted.push_back(&plan);
+    }
+    if (accepted.empty()) {
+        return;
+    }
 
+    // The first write of this scan, and the first moment the stick may be
+    // touched at all.
+    guard.hold(acquireLocks());
+
+    struct Copy
+    {
+        const ConsolidationPlan *plan;
+        const Track *target;
+        double shift;
+        seabass::domain::MovedCues moved;
+    };
+    std::vector<Copy> copies;
+    std::vector<std::string> files;
+    size_t groupsConsolidated = 0;
+    for (const ConsolidationPlan *plan : accepted) {
         // The whole group or nothing of it, as in the app.
-        std::string why = unplaceable ? unplaceable(*plan.source, false) : std::string();
-        for (size_t i = 0; unplaceable && why.empty() && i < plan.targets.size(); ++i) {
-            why = unplaceable(plan.targets[i], true);
+        std::string why = unplaceable ? unplaceable(*plan->source, false) : std::string();
+        for (size_t i = 0; unplaceable && why.empty() && i < plan->targets.size(); ++i) {
+            why = unplaceable(plan->targets[i], true);
         }
         if (!why.empty()) {
             Console::warn("  " + why + ".");
             if (log) {
-                log->record(formatName + ": left the copies of track id=" + plan.source->sourceId + " alone: " + why);
+                log->record(formatName + ": left the copies of track id=" + plan->source->sourceId + " alone: " + why);
             }
             continue;
         }
-
-        for (size_t targetIndex = 0; targetIndex < plan.targets.size(); ++targetIndex) {
-            const Track &target = plan.targets[targetIndex];
-            const double shift = targetIndex < plan.targetShiftMs.size() ? plan.targetShiftMs[targetIndex] : 0.0;
-            const seabass::domain::MovedCues moved =
-                seabass::domain::movedCues(plan.source->cues, shift, target.durationSeconds);
+        for (size_t targetIndex = 0; targetIndex < plan->targets.size(); ++targetIndex) {
+            const Track &target = plan->targets[targetIndex];
+            const double shift = targetIndex < plan->targetShiftMs.size() ? plan->targetShiftMs[targetIndex] : 0.0;
+            seabass::domain::MovedCues moved =
+                seabass::domain::movedCues(plan->source->cues, shift, target.durationSeconds);
             if (moved.cues.empty()) {
                 Console::info("  copied nothing to id=" + target.sourceId + ": all " + std::to_string(moved.leftOut)
                               + " cue(s) would land outside it once moved by " + std::to_string(shift) + " ms.");
                 continue;
             }
-            if (backupStore) {
-                auto files = filesToBackUpFor(target.sourceId);
-                files.erase(std::remove_if(files.begin(), files.end(),
-                                            [&](const std::string &f) { return backedUpFiles.contains(f); }),
-                            files.end());
-                if (!files.empty()) {
-                    auto record = backupStore->backup(files, "duplicate-cue-consolidation");
-                    Console::info("  backed up to " + record.path);
-                    if (log) {
-                        log->record(formatName + ": backed up before duplicate-cue consolidation -> " + record.path);
-                    }
-                    for (const auto &f : files) {
-                        backedUpFiles.insert(f);
-                    }
-                }
+            for (std::string &file : filesToBackUpFor(target.sourceId)) {
+                files.push_back(std::move(file));
             }
-
-            writer->writeHotCues(target.sourceId, moved.cues);
-            std::string how;
-            if (shift != 0.0) {
-                how += ", moved by " + std::to_string(shift) + " ms to line up with it";
-            }
-            if (moved.leftOut > 0) {
-                how += ", " + std::to_string(moved.leftOut) + " left out (outside the track once moved)";
-            }
-            Console::info("  copied " + std::to_string(moved.cues.size()) + " cue(s) from \"" +
-                           plan.source->filename + "\" (id=" + plan.source->sourceId + ") to id=" + target.sourceId
-                           + how);
-            if (log) {
-                log->record(formatName + ": copied " + std::to_string(moved.cues.size()) +
-                             " cue(s) from track id=" + plan.source->sourceId + " (\"" + plan.source->title +
-                             "\") to track id=" + target.sourceId + how);
-            }
-            if (afterWrite) {
-                afterWrite(target, moved.cues);
-            }
-            totalCuesCopied += moved.cues.size();
-            targetsWritten++;
+            copies.push_back({plan, &target, shift, std::move(moved)});
         }
         groupsConsolidated++;
     }
+
+    size_t totalCuesCopied = 0;
+    if (!copies.empty()) {
+        Console::info("  backed up to " + guard.begin(files).path);
+    }
+    for (const Copy &copy : copies) {
+        const Track &source = *copy.plan->source;
+        const Track &target = *copy.target;
+        writer->writeHotCues(target.sourceId, copy.moved.cues);
+        std::string how;
+        if (copy.shift != 0.0) {
+            how += ", moved by " + std::to_string(copy.shift) + " ms to line up with it";
+        }
+        if (copy.moved.leftOut > 0) {
+            how += ", " + std::to_string(copy.moved.leftOut) + " left out (outside the track once moved)";
+        }
+        Console::info("  copied " + std::to_string(copy.moved.cues.size()) + " cue(s) from \"" + source.filename
+                      + "\" (id=" + source.sourceId + ") to id=" + target.sourceId + how);
+        if (log) {
+            log->record(formatName + ": copied " + std::to_string(copy.moved.cues.size()) + " cue(s) from track id="
+                        + source.sourceId + " (\"" + source.title + "\") to track id=" + target.sourceId + how);
+        }
+        if (afterWrite) {
+            afterWrite(target, copy.moved.cues);
+        }
+        totalCuesCopied += copy.moved.cues.size();
+    }
+    guard.done();
 
     if (groupsConsolidated > 0) {
         Console::info("");
         Console::heading(formatName + ": summary");
         Console::info("  consolidated " + std::to_string(groupsConsolidated) + " duplicate track(s): copied " +
-                       std::to_string(totalCuesCopied) + " cue(s) total onto " + std::to_string(targetsWritten) +
+                       std::to_string(totalCuesCopied) + " cue(s) total onto " + std::to_string(copies.size()) +
                        " track(s)");
     }
 }
@@ -1138,6 +1148,16 @@ static void makeOverviewFolder(const std::string &file, const std::filesystem::p
         throw std::runtime_error("could not make the folder of the overview file " + file + ": "
                                  + (ec ? ec.message() : std::string("the stick is no longer there")));
     }
+}
+
+// A command that writes failed with `e`: said, with what came of the put back (UndoableWrite), and its exit code.
+static int failedWrite(const std::exception &e, const std::string &putBackSaid)
+{
+    Console::error(e.what());
+    if (!putBackSaid.empty()) {
+        Console::warn(putBackSaid);
+    }
+    return 1;
 }
 
 // The GUI's per-library edit lock (docs/edit-mode-and-cancel.md): a
@@ -2206,6 +2226,7 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
     }
 
     // --- Phase 3: apply ---
+    std::string putBackSaid;
     try {
         // The same on-stick write locks the GUI's writes hold, for every
         // catalog present (one lock when they share a stick). OneLibrary
@@ -2295,43 +2316,14 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
         // backed up: the track's record is refused below, and the track
         // left alone.
         namespace origins = seabass::infrastructure::local;
-        const auto originsFileOf = [](const std::string &catalogPath, const seabass::domain::Track &target) {
+        const auto addOriginsFile = [](std::vector<std::string> &files, const std::string &catalogPath,
+                                       const seabass::domain::Track &target) {
             const std::string file = origins::cueOriginsFileOf(catalogPath, target);
             std::error_code ec;
             const auto type = file.empty() ? std::filesystem::file_type::none
                                            : std::filesystem::symlink_status(seabass::pathFromUtf8(file), ec).type();
-            return type == std::filesystem::file_type::regular || type == std::filesystem::file_type::not_found
-                ? file
-                : std::string();
-        };
-        std::set<std::string> rekordboxOrigins;
-        for (const auto *targets : {&toRekordbox, &toOneLibrary}) {
-            for (const auto *plan : *targets) {
-                if (const std::string file = originsFileOf(*resolved.rekordboxPath, *targetOf(*plan)); !file.empty()) {
-                    rekordboxOrigins.insert(file);
-                }
-            }
-        }
-        std::set<std::string> engineOrigins;
-        for (const auto *plan : toEngine) {
-            if (const std::string file = originsFileOf(*resolved.enginePath, *targetOf(*plan)); !file.empty()) {
-                engineOrigins.insert(file);
-            }
-        }
-        // The files of `wanted` there now (to back up) and not (to note
-        // absent in the backup's record).
-        const auto splitByPresence = [](const std::set<std::string> &wanted, std::set<std::string> &present,
-                                        std::vector<std::string> &absent) {
-            for (const std::string &file : wanted) {
-                std::error_code ec;
-                // Absent only when Windows says so; a file that cannot be
-                // looked at goes to the backup as present, which then says
-                // what could not be read, instead of being noted as new.
-                if (seabass::infrastructure::existsAsWindowsSaysIt(seabass::pathFromUtf8(file), ec) || ec) {
-                    present.insert(file);
-                } else {
-                    absent.push_back(file);
-                }
+            if (type == std::filesystem::file_type::regular || type == std::filesystem::file_type::not_found) {
+                files.push_back(file);
             }
         };
 
@@ -2403,19 +2395,20 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
         // loop: a 939-track sync left 942 separate records, which Manage
         // Backups lists individually and Undo cannot revert as a unit.
         // Same shape as the GUI's save loop -- declare, back up once, write.
-        std::set<std::string> rekordboxFiles;
+        // A file is named for each track that writes it, for the room check.
+        std::vector<std::string> rekordboxFiles;
         for (const auto *plan : toRekordbox) {
             auto analyzePath = seabass::infrastructure::rekordbox::findAnlzPathForTrackId(
                 *resolved.rekordboxPath, static_cast<uint32_t>(std::stoul(targetOf(*plan)->sourceId)));
             if (analyzePath) {
                 for (const auto &file :
                      seabass::infrastructure::rekordbox::rekordboxCueFilesFor(*resolved.rekordboxPath, *analyzePath)) {
-                    rekordboxFiles.insert(file);
+                    rekordboxFiles.push_back(file);
                 }
             }
         }
         if (hasOneLibrary && (!toOneLibrary.empty() || !toRekordbox.empty())) {
-            rekordboxFiles.insert(oneLibraryDbFile);  // written directly, or mirrored into
+            rekordboxFiles.push_back(oneLibraryDbFile);  // written directly, or mirrored into
             // And the analysis files its rows name, which is where a
             // OneLibrary cue write lands first (#59). Usually the ones the
             // rekordbox targets above already put in the set.
@@ -2424,26 +2417,51 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
                 for (const auto *plan : *targets) {
                     if (!targetOf(*plan)->filePath.empty()) {
                         for (auto &file : files.cueFilesForPath(targetOf(*plan)->filePath)) {
-                            rekordboxFiles.insert(std::move(file));
+                            rekordboxFiles.push_back(std::move(file));
                         }
                     }
                 }
             }
         }
 
-        std::vector<std::string> rekordboxOriginsAbsent;
-        splitByPresence(rekordboxOrigins, rekordboxFiles, rekordboxOriginsAbsent);
-        if (!rekordboxFiles.empty() || !rekordboxOriginsAbsent.empty()) {
-            auto record = rekordboxBackupStoreOpt->backup(
-                std::vector<std::string>(rekordboxFiles.begin(), rekordboxFiles.end()), "sync");
-            if (!rekordboxOriginsAbsent.empty()) {
-                rekordboxBackupStoreOpt->recordAbsent(record.id, rekordboxOriginsAbsent);
+        for (const auto *targets : {&toRekordbox, &toOneLibrary}) {
+            for (const auto *plan : *targets) {
+                addOriginsFile(rekordboxFiles, *resolved.rekordboxPath, *targetOf(*plan));
             }
-            Console::info("");
-            Console::info("backed up " + std::to_string(rekordboxFiles.size()) + " file(s) to " + record.path);
-            rekordboxLogOpt->record("sync: backed up " + std::to_string(rekordboxFiles.size())
-                                    + " file(s) before cross-format sync -> " + record.path);
         }
+        std::vector<std::string> engineFilesWritten;
+        if (!toEngine.empty()) {
+            engineFilesWritten.push_back(engineDbFile);
+            for (const auto *plan : toEngine) {
+                addOriginsFile(engineFilesWritten, *resolved.enginePath, *targetOf(*plan));
+            }
+        }
+
+        // One a stick, and all of them before the first write: a write that
+        // fails puts back every library (#472). The writers below are gone,
+        // and their databases closed, before these go.
+        std::optional<seabass::cli::UndoableWrite> engineGuard;
+        std::optional<seabass::cli::UndoableWrite> rekordboxGuard;
+        const auto backUp = [&](std::optional<seabass::cli::UndoableWrite> &guard,
+                                std::optional<seabass::infrastructure::backup::FilesystemBackupStore> &store,
+                                std::optional<seabass::infrastructure::logging::FileOperationLog> &log,
+                                const std::string &root, const std::vector<std::string> &files) {
+            if (files.empty()) {
+                return;
+            }
+            guard.emplace(*store, *log, root, "sync", force, putBackSaid);
+            const auto record = guard->begin(files);
+            Console::info("");
+            Console::info("backed up " + std::to_string(record.filePaths.size()) + " file(s) to " + record.path);
+        };
+        if (hasEngine && hasRekordbox
+            && seabass::application::normalizedPathKey(engineRootDir)
+                == seabass::application::normalizedPathKey(rekordboxRootDir)) {
+            rekordboxFiles.insert(rekordboxFiles.end(), engineFilesWritten.begin(), engineFilesWritten.end());
+            engineFilesWritten.clear();
+        }
+        backUp(rekordboxGuard, rekordboxBackupStoreOpt, rekordboxLogOpt, rekordboxRootDir, rekordboxFiles);
+        backUp(engineGuard, engineBackupStoreOpt, engineLogOpt, engineRootDir, engineFilesWritten);
 
         size_t engineCuesCopied = 0;
         size_t engineSynced = 0;
@@ -2452,18 +2470,6 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
         if (!toEngine.empty()) {
             seabass::infrastructure::engine::LibdjinteropEngineCueWriter writer(*resolved.enginePath);
             writer.setSampleRateSource(engineFiles->source());
-            std::set<std::string> engineBackupFiles{engineDbFile};
-            std::vector<std::string> engineOriginsAbsent;
-            splitByPresence(engineOrigins, engineBackupFiles, engineOriginsAbsent);
-            auto record = engineBackupStoreOpt->backup(std::vector<std::string>(engineBackupFiles.begin(), engineBackupFiles.end()),
-                                                       "sync");
-            if (!engineOriginsAbsent.empty()) {
-                engineBackupStoreOpt->recordAbsent(record.id, engineOriginsAbsent);
-            }
-            Console::info("");
-            Console::info("backed up Engine to " + record.path);
-            engineLogOpt->record("sync: backed up before cross-format sync -> " + record.path);
-
             for (const auto *plan : toEngine) {
                 const auto *target = targetOf(*plan);
                 // The record holds Engine's cues as Engine stores them;
@@ -2594,12 +2600,11 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
                                                     + target->sourceId);
                         }
                     } catch (const std::exception &e) {
-                        // The app fails such a change and puts its rekordbox
-                        // write back. The command line has no put-back for one
-                        // track: the rekordbox write stands, and the warning
-                        // says the two formats now differ for it.
-                        Console::warn(std::string("could not mirror into OneLibrary: ") + e.what());
+                        // One library in two formats: they are not left
+                        // to differ, and everything is put back.
                         rekordboxLogOpt->record(std::string("sync: OneLibrary cue mirror failed: ") + e.what());
+                        throw std::runtime_error("could not mirror the cues of \"" + target->filename
+                                                 + "\" into OneLibrary: " + e.what());
                     }
                 }
             }
@@ -2607,7 +2612,6 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
 
         size_t oneLibraryCuesCopied = 0;
         size_t oneLibrarySynced = 0;
-        size_t oneLibraryUnwritten = 0;
         size_t oneLibraryUnchecked = 0;
         if (!toOneLibrary.empty()) {
             seabass::infrastructure::onelibrary::OneLibraryCueWriter writer(*resolved.rekordboxPath);
@@ -2639,16 +2643,10 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
                                              *resolved.rekordboxPath),
                                          target->sourceId);
                     }, *rekordboxLogOpt);
-                    // One track's write failed: that track is left alone with
-                    // the reason and the loop goes on, as the two cases above
-                    // do, so the summary below says what was written and what
-                    // was not (#160). Each track is its own committed
-                    // transaction, so the tracks before it stay written.
-                    ++oneLibraryUnwritten;
-                    Console::warn("could not write cues to OneLibrary for \"" + target->filename + "\": " + e.what());
                     rekordboxLogOpt->record("sync: could not write cues to onelibrary track \"" + target->filename
                                             + "\" (id=" + target->sourceId + "): " + e.what());
-                    continue;
+                    throw std::runtime_error("could not write cues to OneLibrary for \"" + target->filename + "\": "
+                                             + e.what());
                 }
                 // A read-back that could not be made is "written, but not
                 // checked" (#161): warned about with the file and counted
@@ -2661,6 +2659,12 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
                 rekordboxLogOpt->record("sync: copied cues (" + describeCues(seabass::domain::copiedCuesOf(*plan)) + ") from "
                                         + source.format + " track \"" + source.title + "\" (id="
                                         + source.sourceId + ") to onelibrary track \"" + target->filename + "\"");
+            }
+        }
+
+        for (auto *guard : {&engineGuard, &rekordboxGuard}) {
+            if (*guard) {
+                (*guard)->done();
             }
         }
 
@@ -2694,10 +2698,6 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
             if (oneLibraryUnchecked > 0) {
                 Console::warn("  " + std::to_string(oneLibraryUnchecked) + " of them written but not checked");
             }
-            if (oneLibraryUnwritten > 0) {
-                Console::warn("  left " + std::to_string(oneLibraryUnwritten)
-                              + " track(s) unwritten to OneLibrary");
-            }
         }
         if (leftAloneAsUnknown > 0) {
             Console::warn("  left " + std::to_string(leftAloneAsUnknown) + " track(s) alone: sync cannot tell which "
@@ -2712,8 +2712,7 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
                           "were first could not be recorded");
         }
     } catch (const std::exception &e) {
-        Console::error(e.what());
-        return 1;
+        return failedWrite(e, putBackSaid);
     }
 
     return 0;
@@ -2736,6 +2735,29 @@ struct AnalysisImportArgs
     bool restoreEngineAnalysis = false;
     bool letPlayerAnalyse = false;
 };
+
+// The rows that failed as they were written, though the check before had
+// found nothing wrong with them: named, and an exception, on which all goes
+// back (#472). A row the check had failed too was never written.
+static void requireNoNewFailures(const std::vector<seabass::application::BeatGridCopyFailure> &failures,
+                                 const std::vector<seabass::application::BeatGridCopyFailure> &foundBefore)
+{
+    std::set<std::string> known;
+    for (const auto &failure : foundBefore) {
+        known.insert(failure.item.engineTrackId);
+    }
+    int failed = 0;
+    for (const auto &failure : failures) {
+        if (!known.contains(failure.item.engineTrackId)) {
+            ++failed;
+            Console::warn("  \"" + failure.item.title + "\" (Engine id " + failure.item.engineTrackId + "): "
+                          + failure.message);
+        }
+    }
+    if (failed > 0) {
+        throw std::runtime_error(std::to_string(failed) + " track(s) could not be written, see above");
+    }
+}
 
 // copy-beatgrids --restore-engine-analysis / --let-player-analyse: the
 // player's kept analysis put back, or the rows marked for its analysis,
@@ -2867,7 +2889,7 @@ int runEngineAnalysisWayBack(const seabass::application::BeatGridCopyPlan &plan,
     }
 
     Counts result;
-    bool ledgerWriteFailed = false;
+    std::string putBackSaid;
     try {
         seabass::infrastructure::backup::FilesystemBackupStore backupStore(
             seabass::pathToUtf8(paths::stickBackupsDir(root)), seabass::pathToUtf8(root));
@@ -2879,63 +2901,29 @@ int runEngineAnalysisWayBack(const seabass::application::BeatGridCopyPlan &plan,
         auto stickLocks = seabass::infrastructure::backup::acquireStickLocks(
             {seabass::infrastructure::backup::backupDirForCatalogPath(enginePath)});
         // Should the run's backup record turn out to end in a torn append
-        // when coverFileLate adds to it, the stick's log says so.
+        // when coverLate() adds to it, the stick's log says so.
         backupStore.setArchiveRepairLog([&log](const std::string &note) { log.record("copy-beatgrids: " + note); });
 
         // What the run may change, backed up once before its first byte:
-        // m.db, the ledger and the overview files the check named. What is
-        // not there is noted absent, so that restoring the backup takes away
-        // what the run made. A kept entry, or another file, is added to the
-        // same backup before it is first changed (coverLate below): only the
-        // entries the run touches, not every ticked track's.
-        std::set<std::string> covered;
-        covered.insert(seabass::pathToUtf8(paths::stickBeatGridLedger(root)));
+        // m.db, the overview files the check named and the ledger, which
+        // gets a line for each track. What is not there is noted absent, so
+        // that restoring the backup takes away what the run made. A kept
+        // entry, or another file, is added to the same backup before it is
+        // first changed (coverLate() below): only the entries the run
+        // touches, not every ticked track's.
+        seabass::cli::UndoableWrite guard(backupStore, log, stickRoot, "copy-beatgrids", force, putBackSaid);
+        std::vector<std::string> files{engineDbFile};
         for (const std::string &relative : preview.restore.overviewFiles) {
-            covered.insert(overviewFileOf(relative));
+            files.push_back(overviewFileOf(relative));
         }
-        std::string recordId;
-        std::string backupPath;
-        std::optional<std::string> backupFailure;
+        files.insert(files.end(), static_cast<std::size_t>(toDo), seabass::pathToUtf8(paths::stickBeatGridLedger(root)));
+        Console::info("backed up Engine to " + guard.begin(files).path);
         seabass::infrastructure::engine::LibdjinteropEngineCueWriter writer(enginePath);
         writer.setKeptAnalysisStore(&store);
-        writer.setBeforeBeatGridWrite([&] {
-            if (!recordId.empty()) {
-                return;
-            }
-            if (backupFailure) {
-                throw std::runtime_error("not written, Engine could not be backed up: " + *backupFailure);
-            }
-            try {
-                std::vector<std::string> present{engineDbFile};
-                std::vector<std::string> absent;
-                for (const std::string &file : covered) {
-                    std::error_code ec;
-                    (std::filesystem::exists(seabass::pathFromUtf8(file), ec) || ec ? present : absent).push_back(file);
-                }
-                const auto record = backupStore.backup(present, "copy-beatgrids");
-                backupStore.recordAbsent(record.id, absent);
-                recordId = record.id;
-                backupPath = record.path;
-                log.record("copy-beatgrids: backed up before " + what + ": " + record.path);
-            } catch (const std::exception &e) {
-                backupFailure = e.what();
-                throw std::runtime_error("not written, Engine could not be backed up: " + *backupFailure);
-            }
-        });
-        // A file the backup did not foresee, into it before its first
-        // change (or noted absent there); one that cannot be looked at is
-        // not changed.
-        const auto coverLate = [&](const std::string &file) {
-            if (covered.contains(file)) {
-                return;
-            }
-            seabass::infrastructure::backup::coverFileLate(backupStore, recordId, file, "copy-beatgrids");
-            covered.insert(file);
-        };
-        store.setBeforeChange(coverLate);
+        store.setBeforeChange([&guard](const std::string &file) { guard.coverLate(file); });
         writer.setOverviewFileSink([&](const std::string &relative, const std::string &bytes) {
             const std::string file = overviewFileOf(relative);
-            coverLate(file);
+            guard.coverLate(file);
             makeOverviewFolder(file, root, rootHeld);
             if (!seabass::infrastructure::writeFileDurablyAtomic(file, bytes)) {
                 throw std::runtime_error("could not write the overview file " + file);
@@ -2943,7 +2931,7 @@ int runEngineAnalysisWayBack(const seabass::application::BeatGridCopyPlan &plan,
         });
         writer.setOverviewFileRemover([&](const std::string &relative) {
             const std::string file = overviewFileOf(relative);
-            coverLate(file);
+            guard.coverLate(file);
             std::string failure;
             if (!seabass::infrastructure::removeEntry(seabass::pathFromUtf8(file), failure)) {
                 throw std::runtime_error("could not remove the overview file " + file + ": " + failure);
@@ -2951,9 +2939,8 @@ int runEngineAnalysisWayBack(const seabass::application::BeatGridCopyPlan &plan,
         });
 
         result = runAll(writer, false);
-        if (!backupPath.empty()) {
-            Console::info("backed up Engine to " + backupPath);
-        }
+        requireNoNewFailures(restore ? result.restore.failures : result.mark.failures,
+                             restore ? preview.restore.failures : preview.mark.failures);
         const auto &drop = restore ? result.restore.ledgerKeysToDrop : result.mark.ledgerKeysToDrop;
         local::BeatGridLedger next = ledger;
         for (const std::string &key : drop) {
@@ -2962,10 +2949,10 @@ int runEngineAnalysisWayBack(const seabass::application::BeatGridCopyPlan &plan,
         if (next != ledger || (!ledgerError.empty() && !drop.empty())) {
             std::string error;
             if (!local::writeBeatGridLedger(root, next, &error)) {
-                Console::error("the tracks were changed, but not the record of the grids Seabass wrote: " + error);
-                ledgerWriteFailed = true;
+                throw std::runtime_error("the record of the beat grids Seabass wrote could not be changed: " + error);
             }
         }
+        guard.done();
         if (restore && (result.restore.restored + result.restore.alreadyEngines) > 0) {
             log.record("copy-beatgrids: put Engine's own analysis back for "
                        + std::to_string(result.restore.restored + result.restore.alreadyEngines) + " track(s)");
@@ -2975,12 +2962,11 @@ int runEngineAnalysisWayBack(const seabass::application::BeatGridCopyPlan &plan,
                        + " track(s) for the player's analysis");
         }
     } catch (const std::exception &e) {
-        Console::error(e.what());
-        return 1;
+        return failedWrite(e, putBackSaid);
     }
     print("copy-beatgrids " + what + " summary", result, false);
     const int failed = restore ? result.restore.failed : result.mark.failed;
-    return failed > 0 || ledgerWriteFailed ? 1 : 0;
+    return failed > 0 ? 1 : 0;
 }
 
 // "copy-beatgrids": rekordbox's beat grid onto the matching Engine rows
@@ -3365,7 +3351,7 @@ int runCopyBeatGridsCommand(const std::optional<std::string> &rekordboxPathArg,
     }
 
     app::AnalysisCopyResult result;
-    bool ledgerWriteFailed = false;
+    std::string putBackSaid;
     try {
         seabass::infrastructure::backup::FilesystemBackupStore backupStore(
             seabass::pathToUtf8(paths::stickBackupsDir(seabass::pathFromUtf8(stickRoot))), stickRoot);
@@ -3378,89 +3364,39 @@ int runCopyBeatGridsCommand(const std::optional<std::string> &rekordboxPathArg,
         auto stickLocks = seabass::infrastructure::backup::acquireStickLocks(
             {seabass::infrastructure::backup::backupDirForCatalogPath(enginePath)});
         // Should the run's backup record turn out to end in a torn append
-        // when coverFileLate adds to it, the stick's log says so.
+        // when coverLate() adds to it, the stick's log says so.
         backupStore.setArchiveRepairLog([&log](const std::string &note) { log.record("copy-beatgrids: " + note); });
 
-        // The overview files the check found would be written, from the
-        // library folder: the backup covers those already there, and
-        // notes the others as absent, so that restoring it takes them away
-        // again. (One left behind would be harmless: players leave stale
-        // overview files themselves.)
         const auto overviewFileOf = [&enginePath](const std::string &relative) {
             return seabass::pathToUtf8(seabass::pathFromUtf8(enginePath) / seabass::pathFromUtf8(relative));
         };
-        std::set<std::string> coveredFiles(preview.overviewFiles.begin(), preview.overviewFiles.end());
+        // Backed up before the first byte changes: m.db, the overview files
+        // the check found would be written, and the ledger, which gets a
+        // line for each row. One that is not there yet is noted absent, so
+        // that restoring the backup takes it away again.
+        seabass::cli::UndoableWrite guard(backupStore, log, stickRoot, "copy-beatgrids", force, putBackSaid);
+        std::vector<std::string> files{engineDbFile};
+        for (const std::string &relative : preview.overviewFiles) {
+            files.push_back(overviewFileOf(relative));
+        }
+        files.insert(files.end(), static_cast<std::size_t>(rowsToWrite),
+                     seabass::pathToUtf8(paths::stickBeatGridLedger(seabass::pathFromUtf8(stickRoot))));
+        Console::info("backed up Engine to " + guard.begin(files).path);
 
         // The writer as sync builds it: the rows' files resolve against
         // the library folder and their lead-in is read from the file, so
         // a grid moves onto Engine's timeline by the shift its cues get.
         seabass::infrastructure::engine::LibdjinteropEngineCueWriter writer(enginePath);
-        // Backed up before the first byte of the database or of an
-        // overview file changes, and only then: a run that finds
-        // everything already there writes nothing, a backup included. A
-        // backup that fails stops every write after it too.
-        bool backedUp = false;
-        std::optional<std::string> backupFailure;
-        std::string backupPath;
-        std::string backupRecordId;
-        writer.setBeforeBeatGridWrite([&] {
-            if (backedUp) {
-                return;
-            }
-            if (backupFailure) {
-                throw std::runtime_error("not written, Engine could not be backed up: " + *backupFailure);
-            }
-            try {
-                std::vector<std::string> present{engineDbFile};
-                std::vector<std::string> absent;
-                for (const std::string &relative : coveredFiles) {
-                    const std::string file = overviewFileOf(relative);
-                    std::error_code ec;
-                    (std::filesystem::exists(seabass::pathFromUtf8(file), ec) || ec ? present : absent).push_back(file);
-                }
-                const auto record = backupStore.backup(present, "copy-beatgrids");
-                backupStore.recordAbsent(record.id, absent);
-                backupRecordId = record.id;
-                // Said once the progress bar is done with the line.
-                backupPath = record.path;
-                log.record("copy-beatgrids: backed up before copying "
-                           + std::string(waveforms ? "rekordbox's analysis" : "beat grids") + " -> " + record.path);
-                backedUp = true;
-            } catch (const std::exception &e) {
-                backupFailure = e.what();
-                throw std::runtime_error("not written, Engine could not be backed up: " + *backupFailure);
-            }
-        });
-        // The player's own analysis of a row, kept before the row changes
-        // (after the backup above): an entry already there backed up on its
-        // own, a new one noted absent in the backup, so that restoring the
-        // backup takes it away again.
-        // One the run did not foresee goes into the same backup first, or
-        // is noted absent there (coverFileLate); one that cannot be looked
-        // at is not changed.
-        const auto coverLate = [&](const std::string &file) {
-            if (const auto record = seabass::infrastructure::backup::coverFileLate(backupStore, backupRecordId, file,
-                                                                                  "copy-beatgrids")) {
-                log.record("copy-beatgrids: backed up " + file + " -> " + record->path);
-            }
-        };
-        std::set<std::string> keptCovered;
+        // The player's own analysis of a row, kept before the row changes,
+        // goes into the same backup first, or is noted absent there; one
+        // that cannot be looked at is not changed.
         writer.setKeptAnalysisStore(&keptStore);
-        keptStore.setBeforeChange([&](const std::string &file) {
-            if (keptCovered.contains(file)) {
-                return;
-            }
-            coverLate(file);
-            keptCovered.insert(file);
-        });
+        keptStore.setBeforeChange([&guard](const std::string &file) { guard.coverLate(file); });
         // Each overview file durably, as the writer would itself; one the
         // check did not foresee is covered first.
         writer.setOverviewFileSink([&](const std::string &relative, const std::string &bytes) {
             const std::string file = overviewFileOf(relative);
-            if (!coveredFiles.contains(relative)) {
-                coverLate(file);
-                coveredFiles.insert(relative);
-            }
+            guard.coverLate(file);
             makeOverviewFolder(file, seabass::pathFromUtf8(stickRoot), rootHeld);
             if (!seabass::infrastructure::writeFileDurablyAtomic(file, bytes)) {
                 throw std::runtime_error("could not write the overview file " + file);
@@ -3468,9 +3404,7 @@ int runCopyBeatGridsCommand(const std::optional<std::string> &rekordboxPathArg,
         });
 
         result = runAll(writer, false);
-        if (!backupPath.empty()) {
-            Console::info("backed up Engine to " + backupPath);
-        }
+        requireNoNewFailures(result.grids.failures, preview.grids.failures);
 
         // What the ledger says from now on: what it said, with this run's
         // grids. Written only when that changes, so a run that changed no
@@ -3482,11 +3416,12 @@ int runCopyBeatGridsCommand(const std::optional<std::string> &rekordboxPathArg,
         if (next != ledger || (!ledgerError.empty() && !next.empty())) {
             std::string error;
             if (!seabass::infrastructure::local::writeBeatGridLedger(seabass::pathFromUtf8(stickRoot), next, &error)) {
-                Console::error("the beat grids were written, but not the record of them: " + error);
-                Console::error("the next copy-beatgrids takes them for grids set on the player and leaves them.");
-                ledgerWriteFailed = true;
+                // Without it the next copy would take these grids for ones
+                // set on the player, and leave them.
+                throw std::runtime_error("the record of the beat grids written could not be made: " + error);
             }
         }
+        guard.done();
         const app::BeatGridCopyResult &grids = result.grids;
         if (grids.written > 0) {
             log.record("copy-beatgrids: wrote " + std::to_string(grids.written) + " beat grid(s) from rekordbox to Engine, "
@@ -3500,12 +3435,11 @@ int runCopyBeatGridsCommand(const std::optional<std::string> &rekordboxPathArg,
                        + " overview file(s) written");
         }
     } catch (const std::exception &e) {
-        Console::error(e.what());
-        return 1;
+        return failedWrite(e, putBackSaid);
     }
 
     printOutcomes("copy-beatgrids summary", result, false);
-    return result.grids.failed > 0 || ledgerWriteFailed ? 1 : 0;
+    return result.grids.failed > 0 ? 1 : 0;
 }
 
 // "anonymize": produces a de-identified, structurally-real copy of one
@@ -4036,6 +3970,7 @@ int main(int argc, char **argv)
     bool ok = true;
     auto scanTargets = resolveScanTargets(wantRekordbox, wantEngine, rekordboxPath, enginePath, ok);
     ReportOptions reportOptions{.trackFilter = trackFilter, .needsCues = needsCues, .needsCuesLimit = needsCuesLimit};
+    std::string putBackSaid;
     try {
         bool multipleRekordbox = scanTargets.rekordboxTargets.size() > 1;
         for (const auto &target : scanTargets.rekordboxTargets) {
@@ -4053,13 +3988,15 @@ int main(int argc, char **argv)
                     {seabass::infrastructure::backup::backupDirForCatalogPath(path)});
             };
 
-            seabass::infrastructure::rekordbox::RekordboxCueWriter writer(target.path);
             fs::path stickRoot = seabass::pathFromUtf8(target.path).parent_path();
             seabass::infrastructure::backup::FilesystemBackupStore backupStore(
                 seabass::pathToUtf8(seabass::infrastructure::paths::stickBackupsDir(stickRoot)), seabass::pathToUtf8(stickRoot));
             seabass::infrastructure::logging::FileOperationLog log(seabass::pathToUtf8(seabass::infrastructure::paths::stickOperationLog(stickRoot)), seabass::pathToUtf8(stickRoot));
             backupStore.holdRootAsGiven();  // the root the user named on the command line (#308)
             log.holdRootAsGiven();
+            seabass::cli::UndoableWrite guard(backupStore, log, seabass::pathToUtf8(stickRoot), "duplicate-cue-consolidation",
+                                           force, putBackSaid);
+            seabass::infrastructure::rekordbox::RekordboxCueWriter writer(target.path);
             std::string pioneerRoot = target.path;
             // export.pdb and exportLibrary.db are one library in two formats,
             // so a cue copied in one belongs in the other, as in sync and in
@@ -4156,14 +4093,13 @@ int main(int argc, char **argv)
                                    + " as they were");
                     }
                 } catch (const std::exception &e) {
-                    // The rekordbox write landed and has no put-back here
-                    // (the app's change would be put back whole): the warning
-                    // says the two formats now differ for the copy.
-                    Console::warn(std::string("could not mirror into OneLibrary: ") + e.what());
+                    // One library in two formats: they are not left to
+                    // differ, and everything is put back.
                     log.record(std::string("rekordbox: OneLibrary cue mirror failed: ") + e.what());
+                    throw std::runtime_error(std::string("could not mirror into OneLibrary: ") + e.what());
                 }
             };
-            handleDuplicates(heading, seabass::pathToUtf8(stickRoot), tracks, &writer, &backupStore, &log,
+            handleDuplicates(heading, seabass::pathToUtf8(stickRoot), tracks, &writer, guard, &log,
                              filesToBackUpFor, autoMode, takeLocks, verbose, mirrorCopy);
             if (oneLibraryUnchecked > 0) {
                 Console::warn(std::to_string(oneLibraryUnchecked) + " written but not checked (to OneLibrary)");
@@ -4186,26 +4122,27 @@ int main(int argc, char **argv)
                     {seabass::infrastructure::backup::backupDirForCatalogPath(path)});
             };
 
-            seabass::infrastructure::engine::LibdjinteropEngineCueWriter writer(target.path);
             fs::path stickRoot = seabass::pathFromUtf8(target.path).parent_path();
             seabass::infrastructure::backup::FilesystemBackupStore backupStore(
                 seabass::pathToUtf8(seabass::infrastructure::paths::stickBackupsDir(stickRoot)), seabass::pathToUtf8(stickRoot));
             seabass::infrastructure::logging::FileOperationLog log(seabass::pathToUtf8(seabass::infrastructure::paths::stickOperationLog(stickRoot)), seabass::pathToUtf8(stickRoot));
             backupStore.holdRootAsGiven();  // the root the user named on the command line (#308)
             log.holdRootAsGiven();
+            seabass::cli::UndoableWrite guard(backupStore, log, seabass::pathToUtf8(stickRoot), "duplicate-cue-consolidation",
+                                           force, putBackSaid);
+            seabass::infrastructure::engine::LibdjinteropEngineCueWriter writer(target.path);
             std::string engineDbFile = seabass::pathToUtf8(seabass::pathFromUtf8(target.path) / "Database2" / "m.db");
             auto filesToBackUpFor = [engineDbFile](const std::string &) -> std::vector<std::string> {
                 return {engineDbFile};
             };
             EngineFileRates files(target.path);
             writer.setSampleRateSource(files.source());
-            handleDuplicates(heading, seabass::pathToUtf8(stickRoot), tracks, &writer, &backupStore, &log,
+            handleDuplicates(heading, seabass::pathToUtf8(stickRoot), tracks, &writer, guard, &log,
                              filesToBackUpFor, autoMode, takeLocks, verbose, {},
                              [&writer](const Track &track, bool into) { return engineCuesUnplaceable(writer, track, into); });
         }
     } catch (const std::exception &e) {
-        Console::error(e.what());
-        return 1;
+        return failedWrite(e, putBackSaid);
     }
 
     return ok ? 0 : 1;

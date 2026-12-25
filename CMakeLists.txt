@@ -1137,6 +1137,7 @@ add_executable(seabass-cli
     src/cli/terminal_progress_reporter.cpp
     src/cli/main.cpp
     src/cli/damage_filesystem.cpp
+    src/cli/undoable_write.cpp
 )
 target_include_directories(seabass-cli PRIVATE src)
 target_link_libraries(seabass-cli PRIVATE seabass_core)
@@ -4475,7 +4476,8 @@ if(TARGET seabass_taglib)
     add_test(NAME cli_copy_analysis_rows COMMAND engine_analysis_rows "${_cli_an_run}/Engine Library")
     set_tests_properties(cli_copy_analysis_rows PROPERTIES FIXTURES_REQUIRED cli_copy_analysis_copy
         PASS_REGULAR_EXPRESSION "^rows: 11\nanalysed: 11\nrecords of 68 bytes: 11\nrecords with zero loudness: 0\noverviews of 1024 points: 11\nbeat grids set: 11\noverview files: 11\noverview files matching their row: 11\n$")
-    # The backup holds m.db and notes the 11 overview files as absent.
+    # The backup holds m.db and notes the 11 overview files and the record
+    # of the grids as absent.
     add_test(NAME cli_copy_analysis_backup_manifest
         COMMAND ${CMAKE_COMMAND} -DDIR=${_cli_an_run}/Seabass/backups -P ${CMAKE_SOURCE_DIR}/tests/print_backup_manifests.cmake)
     # (CMake's regular expressions have no {11}.)
@@ -4484,7 +4486,7 @@ if(TARGET seabass_taglib)
     # entry new, so noted absent too.
     string(REPEAT "ABSENT\tSeabass/engine-analysis/[0-9a-f]+\\.tsv\n" 5 _cli_an_kept)
     set_tests_properties(cli_copy_analysis_backup_manifest PROPERTIES FIXTURES_REQUIRED cli_copy_analysis_copy
-        PASS_REGULAR_EXPRESSION "Database2/m.db\t[^\n]*\n${_cli_an_absent}${_cli_an_kept}$")
+        PASS_REGULAR_EXPRESSION "Database2/m.db\t[^\n]*\n${_cli_an_absent}ABSENT\tSeabass/beat-grids\\.tsv\n${_cli_an_kept}$")
     seabass_cli_test(cli_copy_analysis_again EXIT 0 UNCHANGED_TREE ${_cli_an_run}
         ARGS copy-beatgrids --auto --waveforms --overwrite-player-waveforms --rekordbox ${_cli_an_run}/PIONEER --engine "${_cli_an_run}/Engine Library"
         EXPECT "\\n  would be written: +0\\n  already the same: +11\\n  total: +11\\n  waveforms that would be written: 0\\n  waveforms already the same: +11\\n  waveforms total: +11\\n  rows that would be completed: +0\\n"
@@ -8337,6 +8339,7 @@ add_executable(cli_put_back_test
     src/cli/console.cpp
     src/cli/terminal_progress_reporter.cpp
     src/cli/damage_filesystem.cpp
+    src/cli/undoable_write.cpp
 )
 target_include_directories(cli_put_back_test PRIVATE src tests)
 target_link_libraries(cli_put_back_test PRIVATE seabass_core seabass_commit ZLIB::ZLIB SQLite::SQLite3)

@@ -409,7 +409,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     // what writes no database, as Free Up Space, for which this is 0. Outside
     // of this loop: restoring or copying a whole stick and creating a library
     // (each looks after its own room), formatting, and seabass-cli, which
-    // backs up but neither asks for this room nor puts back by itself.
+    // asks for the same room and puts back by itself (cli/undoable_write.hpp).
     const auto refusedForRoom = [&] {
         const auto room = ctx.shortOfRoomToPutBack(mayWrite, /*withUndoCopy=*/true);
         if (!room) {
