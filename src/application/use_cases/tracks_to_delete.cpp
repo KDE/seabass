@@ -5,21 +5,37 @@
 #include "application/use_cases/tracks_to_delete.hpp"
 
 #include <algorithm>
+#include <exception>
 #include <iterator>
 #include <map>
 #include <optional>
-#include <set>
 #include <string>
 #include <unordered_map>
 
 #include "application/path_key.hpp"
+#include "infrastructure/paths/presence.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
 
 namespace seabass::application
 {
 
 namespace
 {
+
+// Whether every one of `spellings` opens a file in a folder that can be
+// listed: what cannot be told is then which of two files, not where one is.
+bool allThere(const std::vector<std::string> &spellings, infrastructure::paths::FolderNames &folders)
+{
+    try {
+        return std::all_of(spellings.begin(), spellings.end(), [&folders](const std::string &spelling) {
+            const auto path = pathFromUtf8(spelling);
+            return infrastructure::lookAt(path).isFile() && folders.of(path.parent_path()).has_value();
+        });
+    } catch (const std::exception &) {
+        return false;  // a path that is not UTF-8
+    }
+}
 
 // The key of each path the libraries name: one per file on the stick.
 class FileKeys
@@ -55,7 +71,7 @@ public:
             }
             const std::vector<SpelledFile> told = tellFilesApart(spellings, sameFile, rowOf);
             if (std::any_of(told.begin(), told.end(), [](const SpelledFile &one) { return one.unsure; })) {
-                m_unsure.insert(key);
+                m_unsure.emplace(key, allThere(spellings, folders));
                 continue;
             }
             bool several = false;
@@ -78,7 +94,10 @@ public:
     {
         for (domain::TrackInNoPlaylist &track : tracks) {
             const std::string &own = m_keys.at(track.filePath);
-            track.fileUnsure = m_unsure.count(own) > 0;
+            if (const auto unsure = m_unsure.find(own); unsure != m_unsure.end()) {
+                track.fileUnsure = true;
+                track.twoFiles = unsure->second;
+            }
             const auto several = m_several.find(own.substr(0, own.find('\n')));
             if (several == m_several.end()) {
                 continue;
@@ -93,7 +112,7 @@ public:
 
 private:
     std::unordered_map<std::string, std::string> m_keys;  // by path
-    std::set<std::string> m_unsure;
+    std::map<std::string, bool> m_unsure;  // the keys in doubt, and allThere()
     std::map<std::string, std::vector<std::string>> m_several;  // the spellings of a key naming several files
 };
 

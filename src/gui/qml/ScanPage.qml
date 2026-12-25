@@ -2627,6 +2627,8 @@ Page {
         property int staying: 0
         // Stay because the stick cannot tell which file is meant (#473).
         property int unsure: 0
+        // Of those, the ones with two files there: none is missing.
+        property int twoFiles: 0
         property int withoutFile: 0
         property int megabytes: 0
         // Where it stays (a folder of its name, or an Engine playlist
@@ -2660,11 +2662,18 @@ Page {
                 lines.push(staying === 1 ? qsTr("1 track stays on the stick: another playlist holds it.")
                                          : qsTr("%1 tracks stay on the stick: other playlists hold them.").arg(staying));
             }
-            if (unsure > 0) {
-                lines.push(unsure === 1
+            if (twoFiles > 0) {
+                lines.push(twoFiles === 1
+                    ? qsTr("1 track stays on the stick: two files there have almost the same name, with other accents or capitals, and Seabass cannot tell which one the track means. To delete it too, rename or remove one of them on your computer and check the stick again. Library Health lists any entry whose file is gone: settle it and Save first.")
+                    : qsTr("%1 tracks stay on the stick: for each of them two files there have almost the same name, with other accents or capitals, and Seabass cannot tell which one the track means. To delete them too, rename or remove one of the two on your computer and check the stick again. Library Health lists any entry whose file is gone: settle it and Save first.")
+                        .arg(twoFiles));
+            }
+            const missing = unsure - twoFiles;
+            if (missing > 0) {
+                lines.push(missing === 1
                     ? qsTr("1 track stays on the stick: there may be more than one file of its name, with other accents or capitals, and Seabass cannot tell which one each library means. To delete it too, settle its missing files in Library Health and Save first.")
                     : qsTr("%1 tracks stay on the stick: there may be more than one file of their names, with other accents or capitals, and Seabass cannot tell which one each library means. To delete them too, settle their missing files in Library Health and Save first.")
-                        .arg(unsure));
+                        .arg(missing));
             }
             if (withoutFile > 0) {
                 lines.push(withoutFile === 1 ? qsTr("1 streaming track has no file here to delete.")
@@ -2950,6 +2959,7 @@ Page {
             deleteWithTracksDialog.going = plan.going ?? 0;
             deleteWithTracksDialog.staying = plan.staying ?? 0;
             deleteWithTracksDialog.unsure = plan.unsure ?? 0;
+            deleteWithTracksDialog.twoFiles = plan.twoFiles ?? 0;
             deleteWithTracksDialog.withoutFile = plan.withoutFile ?? 0;
             deleteWithTracksDialog.megabytes = plan.megabytes ?? 0;
             deleteWithTracksDialog.leftAlone = plan.leftAlone ?? "";

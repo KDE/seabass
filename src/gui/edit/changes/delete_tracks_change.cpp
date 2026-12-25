@@ -318,7 +318,8 @@ ChangeOutcome DeleteTracksChange::apply(SaveContext &ctx)
                                  + "\" cannot be told from another file of its path key, left alone");
                 ctx.addSummaryNote(QStringLiteral("\"%1\" was not deleted: the stick may have another file of almost the "
                                                   "same name, and Seabass cannot tell which of the two each library "
-                                                  "means. Check the stick again, then delete the track again.")
+                                                  "means. Check the stick again: Seabass then shows whether the track "
+                                                  "can be deleted, and what to do first if not.")
                                        .arg(QString::fromStdString(e.title.empty() ? e.filePath : e.title)));
                 continue;
             }

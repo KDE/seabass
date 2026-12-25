@@ -3705,11 +3705,12 @@ void LibraryConsistencyController::deleteTracksInNoPlaylist(const QStringList &f
     std::vector<DeleteTracksChange::Entry> entries;
     std::set<std::string> staged;
     QStringList leftOut;
-    QStringList unsure;  // whose file cannot be told from another one (#473)
+    QStringList unsure;    // whose file cannot be told from another one (#473)
+    QStringList twoFiles;  // the same, with both files there
     for (const auto &t : m_noPlaylist.tracks) {
         if (wanted.count(t.filePath)) {
             if (t.fileUnsure) {
-                unsure << QString::fromStdString(t.title.empty() ? t.filePath : t.title);
+                (t.twoFiles ? twoFiles : unsure) << QString::fromStdString(t.title.empty() ? t.filePath : t.title);
                 continue;
             }
             if (changing.count(application::normalizedPathKey(t.filePath)) != 0) {
@@ -3745,6 +3746,23 @@ void LibraryConsistencyController::deleteTracksInNoPlaylist(const QStringList &f
                                     "with other accents or capitals, and Seabass cannot tell which one each library "
                                     "means. Settle their missing files in Library Health and Save, then delete them.")
                          .arg(unsure.size()));
+    }
+    // Renamed or removed, a file leaves an entry pointing at nothing, which
+    // would count as the other file's: that is settled before the delete.
+    if (!twoFiles.isEmpty()) {
+        leftOutWords += (leftOutWords.isEmpty() ? QString() : QStringLiteral(" "))
+            + (twoFiles.size() == 1
+                   ? QStringLiteral("\"%1\" is not deleted: two files on the stick have almost the same name, with other "
+                                    "accents or capitals, and Seabass cannot tell which one the track means. Rename or "
+                                    "remove one of them on your computer, then check the stick again. Library Health "
+                                    "lists any entry whose file is gone: settle it and Save, then delete the track.")
+                         .arg(twoFiles.front())
+                   : QStringLiteral("%1 tracks are not deleted: for each of them two files on the stick have almost the "
+                                    "same name, with other accents or capitals, and Seabass cannot tell which one the "
+                                    "track means. Rename or remove one of the two on your computer, then check the "
+                                    "stick again. Library Health lists any entry whose file is gone: settle it and "
+                                    "Save, then delete the tracks.")
+                         .arg(twoFiles.size()));
     }
     if (entries.empty()) {
         if (!leftOutWords.isEmpty()) {
