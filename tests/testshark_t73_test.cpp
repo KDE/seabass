@@ -2633,6 +2633,32 @@ void testOwnSaves()
         assert(is != now.tracks.end() && !is->rating && is->cues.size() == cues && "in, with its cues");
         (void)cues;
     }
+    // The stick was in a newer Seabass before: a folder with a track of its
+    // own, a playlist in the record (#361), and the mark of a comment that
+    // one wrote (#108). A save beside them leaves both.
+    {
+        const auto stick = makeStick("t73_own_newer_record", "m-after-R3d.db", "rekordbox-baseline-export128.tsv.gz");
+        auto record = recordNow(stick);
+        const std::string track = record.tracks.front().pathKey;
+        const auto folder = std::find_if(record.playlists.begin(), record.playlists.end(),
+                                         [](const auto &p) { return p.path == "T73 Folder"; });
+        assert(folder != record.playlists.end() && folder->folder);
+        folder->folder = false;
+        folder->members = {track};
+        const std::string mark = d::commentItemKey(track);
+        record.declined[mark] = "written 00ff";
+        std::string error;
+        const bool written = seabass::infrastructure::local::writeRekordboxBaseline(
+            stick.root, record, [](const std::string &) {}, &error);
+        assert(written);
+        (void)written;
+        save(stick, create("Beside It"), both);
+        const auto now = recordNow(stick);
+        assert(now.findPlaylistByPath("Beside It") && "precondition: the save moved the record on");
+        const auto *kept = now.findPlaylistByPath("T73 Folder");
+        assert(kept && !kept->folder && (kept->members == std::vector<std::string>{track}));
+        assert(now.declined.contains(mark) && now.declined.at(mark) == "written 00ff");
+    }
     std::cout << "ownsaves OK\n";
 }
 

@@ -384,6 +384,10 @@ void keepPreviousItems(RekordboxBaseline &next, const RekordboxBaseline *previou
 // decline `previous` holds for that old playlist (its playlist, member and
 // order keys), which was made about another item.
 //
+// What a newer Seabass put into `previous` stays: its marks ("written ...",
+// "kept ... over ...") while their value does, keys of a kind not known
+// here, and a folder with tracks of its own, which it has as a playlist.
+//
 // Seabass's own writes of the same save (restores onto rekordbox) are not
 // known here; the save merges them afterwards (recordSeabassWrites).
 RekordboxBaseline nextBaseline(const RekordboxBaseline *previous, const std::vector<Track> &rekordboxNow,

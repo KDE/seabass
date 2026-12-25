@@ -225,10 +225,11 @@ void testInTwoSaves()
     split("made", side(T, {{1, 0, "L", {"a", "b", "c"}}, {2, 0, "F", {}, true}, {3, 2, "F/In", {"d"}}, {4, 2, "F/New", {"b", "a"}}}));
     split("tracks straight into a folder", side(T, {{1, 0, "L", {"a", "b", "c"}}, {2, 0, "F", {"a"}}, {3, 2, "F/In", {"d"}}}));
     split("a track gone", side({"a", "b", "d"}, {{1, 0, "L", {"a", "b"}}, {2, 0, "F", {}, true}, {3, 2, "F/In", {"d"}}}));
-    // And out of the folder again, which reads as a folder in Engine.
+    // A folder here, whose tracks only a newer Seabass reads: no word that
+    // they are out of it (testNewerRecord).
     const auto straight = side(T, {{2, 0, "F", {"a"}}, {3, 2, "F/In", {"d"}}});
     const auto folder = side(T, {{2, 0, "F", {}, true}, {3, 2, "F/In", {"d"}}});
-    still("the last track out of a folder", straight, folder, engineAs(folder), folder);
+    still("a folder a newer one recorded with tracks", straight, folder, engineAs(folder), straight);
     auto marked = engineAs(straight);
     marked.playlists["F"].folder = true;
     still("a list that reads as a folder in Engine", folder, straight, marked, straight);
@@ -398,6 +399,47 @@ void testValues()
 
 }  // namespace
 
+// A record a newer Seabass wrote, and a save of this one. Its folder with
+// tracks of its own is a playlist there (#361) and a folder here; its marks
+// of who wrote a value stand beside a value all three have (#108).
+void testNewerRecord()
+{
+    const RekordboxBaseline record = side({}, {{10, 0, "X", {"a", "b"}}, {11, 10, "X/In", {"c"}}});
+    const RekordboxBaseline here = side({}, {{10, 0, "X", {}, true}, {11, 10, "X/In", {"c"}}});
+    for (const bool engineHasTracks : {true, false}) {
+        EngineAfterSave engine = engineAs(here);
+        if (engineHasTracks) {
+            engine.playlists["X"].members = {"a", "b"};
+        }
+        check("a folder with tracks of its own", record, here, here, engine, record);
+        const RekordboxBaseline beside = side({}, {{10, 0, "X", {}, true}, {11, 10, "X/In", {"c"}}, {12, 0, "L", {"c"}}});
+        EngineAfterSave after = engine;
+        after.playlists["L"] = {false, 1, {"c"}, {}, true};
+        check("and a save beside it", record, here, beside, after,
+              side({}, {{10, 0, "X", {"a", "b"}}, {11, 10, "X/In", {"c"}}, {12, 0, "L", {"c"}}}));
+        // Renamed in rekordbox and Engine: open, and still not emptied.
+        const RekordboxBaseline renamed = side({}, {{10, 0, "Y", {}, true}, {11, 10, "Y/In", {"c"}}});
+        RekordboxBaseline got = record;
+        const auto left = adoptAgreed(got, renamed, renamed, engineAs(renamed)).left;
+        assert(!left.empty() && left.front() == "playlist:10");
+        assert((got.findPlaylist(10)->members == std::vector<std::string>{"a", "b"}) && !got.findPlaylist(10)->folder);
+    }
+    RekordboxBaseline marked = side({"a"}, {});
+    marked.tracks[0].rating = 4;
+    marked.tracks[0].comment = "ours";
+    const RekordboxBaseline same = marked;
+    marked.declined = {{ratingItemKey("a"), "kept 4 over rating:2"}, {commentItemKey("a"), "written 0f"}};
+    RekordboxBaseline got = marked;
+    adoptAgreed(got, same, same, engineAs(same));
+    assert(got.declined == marked.declined && "nothing is settled by these");
+    // Another value in both: the mark was about the old one.
+    RekordboxBaseline other = same;
+    other.tracks[0].rating = 1;
+    other.tracks[0].comment = "theirs";
+    adoptAgreed(got, other, other, engineAs(other));
+    assert(got.declined.empty());
+}
+
 int main()
 {
     // #455: X renamed New in rekordbox alone, a new one at its old name.
@@ -425,6 +467,7 @@ int main()
     testInTwoSaves();
     testNotClear();
     testValues();
+    testNewerRecord();
     std::cout << "adopt_agreed OK\n";
     return 0;
 }

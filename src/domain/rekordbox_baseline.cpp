@@ -661,6 +661,26 @@ void keepPreviousItems(RekordboxBaseline &next, const RekordboxBaseline *previou
     }
 }
 
+namespace
+{
+
+// What a newer Seabass wrote beside an answer key: a comment that Seabass
+// wrote, a rating kept as Engine's (#108). No answer to a change, so it
+// stays as long as the value it is about; this Seabass only passes it on.
+bool isNewerMark(const std::string &state)
+{
+    return state.starts_with("written ") || state.starts_with("kept ");
+}
+
+// A newer Seabass records a folder with tracks of its own as a playlist
+// (#361). Read here as the folder alone, its tracks would be lost to it.
+bool isNewerFolder(const BaselinePlaylist &recorded, const BaselinePlaylist &now)
+{
+    return now.folder && !recorded.folder && !recorded.members.empty();
+}
+
+}  // namespace
+
 RekordboxBaseline nextBaseline(const RekordboxBaseline *previous, const std::vector<Track> &rekordboxNow,
                                const std::vector<PlaylistInfo> &playlists, std::uint64_t sequence,
                                const std::set<std::string> &offered, const std::set<std::string> &applied,
@@ -726,6 +746,27 @@ RekordboxBaseline nextBaseline(const RekordboxBaseline *previous, const std::vec
                 continue;
             }
             next.declined.emplace(key, hash);  // a new decline of the same key wins
+        }
+        for (const auto &[key, state] : previous->declined) {
+            const auto item = parseItemKey(key);
+            if (applied.contains(key)) {
+                continue;
+            }
+            const BaselineTrack *was = item ? previous->findTrack(item->pathKey) : nullptr;
+            const BaselineTrack *now = item ? next.findTrack(item->pathKey) : nullptr;
+            const bool same = was && now && isNewerMark(state)
+                && ((item->kind == ItemKey::Kind::Rating && effectiveRating(was->rating) == effectiveRating(now->rating))
+                    || (item->kind == ItemKey::Kind::Comment && was->comment == now->comment));
+            if (same || !item) {  // or of a kind only a newer Seabass knows
+                next.declined.emplace(key, state);
+            }
+        }
+        for (auto &playlist : next.playlists) {
+            if (const BaselinePlaylist *was = previous->findPlaylist(playlist.id);
+                was && was->path == playlist.path && isNewerFolder(*was, playlist)) {
+                playlist.folder = false;
+                playlist.members = was->members;
+            }
         }
     }
     return next;
@@ -804,7 +845,7 @@ private:
     {
         std::erase_if(m_record.declined, [&](const auto &answer) {
             const auto item = parseItemKey(answer.first);
-            if (!item || m_held.contains(answer.first)) {
+            if (!item || m_held.contains(answer.first) || isNewerMark(answer.second)) {
                 return false;
             }
             if (item->kind == ItemKey::Kind::Rating || item->kind == ItemKey::Kind::Comment) {
@@ -1036,6 +1077,12 @@ private:
             if (sameName && mine->folder == playlist->folder) {
                 continue;  // at most moved along with a folder
             }
+            if (mine && isNewerFolder(*mine, *playlist)) {
+                if (!sameName) {
+                    note(false, key);
+                }
+                continue;
+            }
             const auto path = recordPath(playlist->parentId, title);
             const EngineAfterSave::Node *node =
                 path ? engineAt(*path, recordTitles(playlist->parentId, title)) : nullptr;
@@ -1059,7 +1106,7 @@ private:
                     mine->path = *path;
                     mine->parentId = playlist->parentId;
                     // Tracks put straight into a folder make it a playlist
-                    // here, and taking them out a folder again (#361).
+                    // where they are read (#361).
                     mine->folder = playlist->folder;
                     if (mine->folder) {
                         mine->members.clear();

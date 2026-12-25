@@ -424,6 +424,51 @@ void testNextBaseline()
     std::cout << "nextBaseline (applied advance, declined and unresolved keep, x entries, origins) OK\n";
 }
 
+// A record a newer Seabass wrote: its marks stand while the value they are
+// about does, its folder with tracks of its own (#361) stays one, and an
+// answer of a kind not known here stays too.
+void testNextOfANewerRecord()
+{
+    NextInput in = nextInput();
+    const RekordboxBaseline now = baselineFrom(in.now, in.playlists, 200, stickRelative, lowerKey);
+    in.previous = now;
+    in.previous.playlists.push_back({21, 0, false, "Fold", {One}});
+    in.previous.playlists.push_back({22, 0, false, "Was List", {One}});
+    PlaylistInfo folder;
+    folder.id = 21;
+    folder.folder = true;
+    folder.path = "Fold";
+    in.playlists.push_back(folder);
+    folder.id = 22;
+    folder.path = "Now Folder";
+    in.playlists.push_back(folder);
+    in.previous.declined = {{"rating:" + One, "kept 4 over rating:2"},
+                            {"comment:" + One, "written 0f"},
+                            {"comment:" + Two, "written 1f"},
+                            {"rating:" + Two, "kept 5 over rating:2"},
+                            {"comment:" + Three, "h"},
+                            {"comment:not on the stick", "written 2f"},
+                            {"analysis:" + One, "h"}};
+    for (auto &track : in.previous.tracks) {
+        if (track.pathKey == Two) {
+            track.comment += " before";
+            track.rating = 5;
+        }
+    }
+    const auto next = [&](const std::set<std::string> &applied) {
+        return nextBaseline(&in.previous, in.now, in.playlists, 200, applied, applied, {}, stickRelative, lowerKey);
+    };
+    const RekordboxBaseline level = next({});
+    assert((level.declined
+            == std::map<std::string, std::string>{{"rating:" + One, "kept 4 over rating:2"},
+                                                  {"comment:" + One, "written 0f"},
+                                                  {"analysis:" + One, "h"}}));
+    assert(!level.findPlaylist(21)->folder && (level.findPlaylist(21)->members == Members{One}));
+    assert(level.findPlaylist(22)->folder && level.findPlaylist(22)->members.empty() && "another item's id");
+    assert(!next({"comment:" + One}).declined.contains("comment:" + One) && "written over now");
+    std::cout << "nextBaseline (a newer Seabass's record) OK\n";
+}
+
 void testKeepMemberOrder()
 {
     const NextInput in = nextInput();
@@ -620,6 +665,7 @@ int main()
     testLookups();
     testItemKeys();
     testNextBaseline();
+    testNextOfANewerRecord();
     testKeepMemberOrder();
     testKeepOrder();
     testRecordSeabassWrites();
