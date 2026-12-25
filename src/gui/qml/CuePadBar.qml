@@ -153,7 +153,7 @@ RowLayout {
         if (!root.cuePads) {
             return !root.holdsCue(pad);
         }
-        return pad.state === "loop" ? root.standingText.length > 0 : root.viewOnlyText.length > 0 || !pad.canEdit;
+        return root.standingText.length > 0 || (!pad.canEdit && pad.state !== "loop");
     }
     function toolTipOf(number, pad) {
         const lines = ["Hot cue " + number + (pad.name.length > 0 ? ": " + pad.name : "")];
@@ -349,6 +349,8 @@ RowLayout {
         id: padMenu
         objectName: "cuePadMenu"
         property int number: 0
+        // Not on a release: the one that ends a long press comes after it opened.
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         // No opening animation, as Browse's menus (Fluent's clips it).
         enter: Transition {}
         MenuItem {
