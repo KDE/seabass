@@ -1522,6 +1522,13 @@ private:
         return copy;
     }
 
+    // The recorded `b` as a text names it beside `r`: where Engine has it
+    // after this plan's renames once `r` has its path (#455).
+    std::string nameOfOld(const BaselinePlaylist &b, const BaselinePlaylist &r) const
+    {
+        return b.path == r.path ? pathAfterRenames(b) : b.path;
+    }
+
     // The reason of the rename row planned where #125's question has one
     // answer: rekordbox's `r` under the id of the recorded `b`, its tracks
     // not saying it is `b` renamed, but Engine's copy holding what only it
@@ -1531,6 +1538,7 @@ private:
     std::string keptByTheRenameText(const BaselinePlaylist &b, const BaselinePlaylist &r) const
     {
         const std::string engineName = catalogDisplayName("engine");
+        const std::string old = nameOfOld(b, r);
         const auto tracks = [](std::size_t n) { return std::to_string(n) + (n == 1 ? " track" : " tracks"); };
         const auto verb = [](std::size_t n, const char *one, const char *many) { return n == 1 ? one : many; };
         const auto nameOf = [](const Track &row) { return row.title.empty() ? row.filename : row.title; };
@@ -1577,8 +1585,8 @@ private:
                 unmatched.push_back(member);
             }
         }
-        std::string text = "rekordbox gave " + quoted(b.path) + "'s id to " + quoted(r.path) + ", which keeps "
-            + std::to_string(kept) + " of its " + tracks(held) + ": " + engineName + "'s " + quoted(b.path)
+        std::string text = "rekordbox gave " + quoted(old) + "'s id to " + quoted(r.path) + ", which keeps "
+            + std::to_string(kept) + " of its " + tracks(held) + ": " + engineName + "'s " + quoted(old)
             + " becomes " + quoted(r.path) + " with rekordbox's tracks, each after the track before it in rekordbox's "
             + "list";
         if (!added.empty()) {
@@ -1598,7 +1606,7 @@ private:
                 + " rows, a streaming track, or a file not on the stick: " + named(unmatched, copy.unseen) + ") "
                 + verb(n, "stays", "stay") + " where " + verb(n, "it is", "they are");
         }
-        return text + ". " + quoted(b.path) + " is not deleted, and this is not asked: a delete would lose what only "
+        return text + ". " + quoted(old) + " is not deleted, and this is not asked: a delete would lose what only "
             + engineName + "'s copy holds, so either reading comes to this";
     }
 
@@ -1624,6 +1632,7 @@ private:
         const std::string engineName = catalogDisplayName("engine");
         const std::string key = playlistItemKey(r.id);
         const std::string from = pathAfterRenames(b);
+        const std::string old = nameOfOld(b, r);
         std::vector<std::string> em;
         if (const auto it = eMembers.find(b.path); it != eMembers.end()) {
             em = firstOccurrences(it->second);
@@ -1639,10 +1648,10 @@ private:
         EngineUpdateConflict conflict;
         conflict.header = makeHeader(
             key, false, true, EngineUpdateReason::BothChanged,
-            "rekordbox gave the id of " + quoted(b.path) + " (" + tracks(heldCount) + ") to " + quoted(r.path) + " ("
-                + tracks(rSet.size()) + ", " + std::to_string(kept) + " of them from " + quoted(b.path)
-                + "), so Seabass cannot tell: either rekordbox deleted " + quoted(b.path) + " and " + quoted(r.path)
-                + " is a new playlist, or " + quoted(b.path) + " was renamed and lost " + tracks(heldCount - kept),
+            "rekordbox gave the id of " + quoted(old) + " (" + tracks(heldCount) + ") to " + quoted(r.path) + " ("
+                + tracks(rSet.size()) + ", " + std::to_string(kept) + " of them from " + quoted(old)
+                + "), so Seabass cannot tell: either rekordbox deleted " + quoted(old) + " and " + quoted(r.path)
+                + " is a new playlist, or " + quoted(old) + " was renamed and lost " + tracks(heldCount - kept),
             state, parentDeps);
 
         // Engine's side: the id's reading. Engine's playlist renamed and
@@ -2270,8 +2279,10 @@ private:
                 && engineTitlesAt(r.path).size() != 1) {
                 movesAway = true;
                 if (b && b->path == r.path) {
-                    if (b->parentId == r.parentId) {
-                        idsReused.insert(r.id);  // recorded as the one in there, as above
+                    if (b->parentId == r.parentId || b->folder != r.folder) {
+                        // Recorded as the one in there, as above; or an id
+                        // that changed kind, which is another one (#124).
+                        idsReused.insert(r.id);
                         b = nullptr;
                     } else {
                         comesBack = true;  // it was in the old one: out of there again
@@ -2433,8 +2444,8 @@ private:
             const bool ownChange = b
                 && (recordedLeaf(*b) != ownLeaf(r) || b->parentId != r.parentId
                     || (folderStays && pathAfterRenames(*b) != r.path));
-            const bool unsureWhich = b && b->path != r.path && countOf(*b) == 1 && !b->folder && !r.folder && ownChange
-                && membersUnsure(*b, r);
+            const bool unsureWhich = b && (b->path != r.path || comesBack) && countOf(*b) == 1 && !b->folder
+                && !r.folder && ownChange && membersUnsure(*b, r);
             if (unsureWhich && engineCopyOf(*b).exactlyRecorded) {
                 unsureReuse(*b, r, state, parentDeps);
                 st.deps.push_back(key);
@@ -2453,11 +2464,17 @@ private:
                     rename.engineId = engineIdAt(b->path);
                     rename.toPath = r.path;
                     rename.toTitles = titlesOf(r);
-                    rename.header = makeHeader(key, true, false, EngineUpdateReason::RekordboxRenamed,
-                                               unsureWhich ? keptByTheRenameText(*b, r)
-                                                           : changer() + " renamed this playlist from " + quoted(b->path)
-                                                       + " to " + quoted(r.path) + since(),
-                                               state, parentDeps);
+                    std::string why = changer() + " renamed this playlist from " + quoted(b->path) + " to "
+                        + quoted(r.path) + since();
+                    if (unsureWhich) {
+                        why = keptByTheRenameText(*b, r);
+                    } else if (comesBack) {
+                        why = std::string("rekordbox has this ") + (r.folder ? "folder" : "playlist") + " in the new "
+                            + quoted(parentOf(r)) + " now; " + catalogDisplayName("engine") + "'s goes there from "
+                            + quoted(parentOf(rename.fromPath));
+                    }
+                    rename.header = makeHeader(key, true, false, EngineUpdateReason::RekordboxRenamed, why, state,
+                                               parentDeps);
                     // Engine's has other titles and no record (#324): the
                     // DJ's own, or this one as 1.0.5 wrote it. Asked, and
                     // its tracks and their order wait for the answer.

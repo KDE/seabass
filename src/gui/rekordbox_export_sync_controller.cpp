@@ -2130,7 +2130,11 @@ void RekordboxExportSyncController::stageSelected()
         if (!renamesStaged.insert(i).second) {
             return;
         }
-        for (const auto &key : rows[i].header.dependsOn) {
+        // Its own key too: an answer that makes the folder again and moves
+        // the playlist into it has both under one (#128).
+        std::vector<std::string> before = rows[i].header.dependsOn;
+        before.push_back(rows[i].header.key);
+        for (const auto &key : before) {
             for (std::size_t c : creates) {
                 if (rows[c].header.key == key) {
                     stageCreate(c);

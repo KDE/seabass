@@ -6837,6 +6837,66 @@ void testRenamesAnsweredBackwards()
     std::cout << "answeredbackwards OK\n";
 }
 
+// #128, #455: the answer "Make D again and move S into it" has the folder
+// and the move under one key. A new playlist at the old name of one moved
+// into a folder pulls the renames before it ahead, S's among them: D is
+// made before that. S is the older one, so it comes before P in the plan.
+void testFolderMadeAgainForARenamePulledAhead()
+{
+    using namespace seabass::gui;
+    const QStringList rekordbox{QStringLiteral("rekordbox")};
+    const QStringList both{QStringLiteral("rekordbox"), QStringLiteral("engine")};
+    SyncAnalysisPolicy::reset();
+    const auto stick = makeStick("t73_folderagain", "m-after-R3d.db", "rekordbox-baseline-export128.tsv.gz");
+    const QString pioneer = stick.pioneerPath();
+    const QString engine = stick.enginePath();
+    const std::string enginePath = pathToUtf8(stick.engine);
+    using Path = std::vector<std::string>;
+    const auto save = [&](std::unique_ptr<PendingChange> change) {
+        Changes changes;
+        changes.push_back(std::move(change));
+        saveOwn(stick, std::move(changes));
+    };
+    const std::string list = engineFacts(stick.engine).at("list T73 Order");
+    assert(!list.empty());
+    save(std::make_unique<CreateFolderChange>(pioneer, engine, "D", both));
+    save(std::make_unique<CreateFolderChange>(pioneer, engine, "F", both));
+    save(std::make_unique<CreatePlaylistChange>(pioneer, engine, "P", both));
+    assert(seabass::infrastructure::engine::deleteEnginePlaylistById(
+               enginePath, seabass::infrastructure::engine::resolveEnginePlaylistId(enginePath, Path{"D"})) > 0);
+    save(std::make_unique<MovePlaylistChange>(pioneer, engine, Path{"T73 Order"}, Path{"D"}, "", rekordbox));
+    save(std::make_unique<MovePlaylistChange>(pioneer, engine, Path{"P"}, Path{"F"}, "", rekordbox));
+    save(std::make_unique<CreatePlaylistChange>(pioneer, engine, "P", rekordbox));
+
+    RekordboxExportSyncController page;
+    analyze(page, stick);
+    sayBadgeAndPage("folderagain", stick, page);
+    std::vector<std::string> asked;
+    for (const Row &row : page.rows()->rows()) {
+        if (row.section == Section::Conflicts) {
+            std::cout << "  asked: " << row.header.key << " " << row.header.reasonText << "\n";
+            asked.push_back(row.header.key);
+        }
+    }
+    assert(asked.size() == 1);
+    answer(page, asked.front(), true);
+    for (const auto &key : tickedKeys(page)) {
+        std::cout << "  ticked: " << key << "\n";
+    }
+    page.stageSelected();
+    waitForSave(sessionOf(stick), page, false);
+    const auto facts = engineFacts(stick.engine);
+    for (const auto &[what, value] : facts) {
+        std::cout << "  " << what << " = " << value << "\n";
+    }
+    assert(facts.at("children of D/") == "T73 Order" && facts.at("children of F/") == "P");
+    assert(facts.at("list D/T73 Order") == list && facts.count("list P") == 1);
+    analyze(page, stick);
+    sayBadgeAndPage("read again", stick, page);
+    assert(page.proposalEmpty() && page.rows()->rowCount() == 0);
+    std::cout << "folderagain OK\n";
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -6923,6 +6983,8 @@ int main(int argc, char **argv)
         testArchivedAndStartedAnew();
     } else if (which == "answeredbackwards") {
         testRenamesAnsweredBackwards();
+    } else if (which == "folderagain") {
+        testFolderMadeAgainForARenamePulledAhead();
     } else if (which == "ownsaves") {
         testOwnSaves();
     } else {

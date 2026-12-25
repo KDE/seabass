@@ -1763,12 +1763,40 @@ int main()
                 const auto &out = p.playlistsToRename.back();
                 assert(out.fromPath == "New/Set" && out.toPath == "X/Set" && needs(out.header, "playlist:30"));
                 assert(p.playlistsToRename.front().turn < out.turn);
+                assert(out.header.reasonText
+                       == "rekordbox has this playlist in the new \"X\" now; Engine DJ's goes there from \"New\"");
             }
             apply(w, p);
             const auto again = plan(w, baselineOf(w));
             say(again);
             assert(again.conflicts.empty() && again.playlistsToCreate.empty() && again.playlistsToRename.empty()
                    && again.membership.empty());
+        }
+        // The id under the new X's Set is another one's: a folder's before,
+        // or its tracks do not say it is the same playlist (#124, #125).
+        for (const bool kind : {true, false}) {
+            World w = world("X/In", 11, kind ? "" : "X/Set", 31);
+            w.rekordbox.push_back(rb("3", "Music/C.mp3"));
+            w.engine.push_back(en("e3", "Music/C.mp3"));
+            w.rekordboxPlaylists = {{"X", true, 10, 0, "X"}, {"X/In", false, 11, 10, "In"}, {"X/Set", kind, 31, 10, "Set"}};
+            w.enginePlaylists = {{"X", true, 1}, {"X/In", false, 1}, {"X/Set", kind, 1}};
+            const auto base = baselineOf(w);
+            w.rekordboxPlaylists = {{"New", true, 10, 0, "New"}, {"New/In", false, 11, 10, "In"},
+                                    {"X", true, 30, 0, "X", 1}, {"X/Set", false, 31, 30, "Set"}};
+            w.rekordbox[0].playlists = {{"New/In", 0, 11}};
+            w.rekordbox[1].playlists.clear();
+            w.rekordbox[2].playlists = {{"X/Set", 0, 31}};
+            const auto p = plan(w, base);
+            say(p);
+            assert(p.playlistsToRename.size() == 1 && p.playlistsToRename.front().toPath == "New");
+            if (kind) {
+                // The old folder goes along to New and stays there.
+                assert(p.conflicts.empty() && p.playlistsToCreate.size() == 2 && p.playlistsToDelete.empty());
+            } else {
+                assert(p.conflicts.size() == 1 && p.playlistsToDelete.empty() && p.playlistsToCreate.size() == 1);
+                assert(p.conflicts[0].header.reasonText.find("either rekordbox deleted \"New/Set\" and \"X/Set\" is a new")
+                       != std::string::npos);
+            }
         }
         // The same for a playlist, and for three in a row: P to Q, Q to R.
         for (const bool chain : {false, true}) {
