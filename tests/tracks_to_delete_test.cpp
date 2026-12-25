@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -96,11 +97,42 @@ int main()
     // A spelling that opens nothing is no second file: a stick may answer
     // "not there" for another spelling of a file it has.
     {
-        std::vector<domain::PlaylistCatalog> missing = catalogs;
-        missing[1].tracks[0].filePath = pathToUtf8(folder / pathFromUtf8("CAF\xC3\xA9.mp3"));
-        const auto scan = application::tracksInNoPlaylist(missing, saying(true));
-        require(scan.tracks.size() == 2 && scan.tracks[1].rows.size() == 2 && !scan.tracks[1].fileUnsure,
+        const std::vector<domain::PlaylistCatalog> missing = {
+            {"rekordbox", {row("rekordbox", alone, "Alone")}},
+            {"engine", {row("engine", pathToUtf8(folder / "ALONE.mp3"), "Alone")}},
+        };
+        const auto scan = application::tracksInNoPlaylist(missing);
+        require(scan.tracks.size() == 1 && scan.tracks[0].rows.size() == 2 && !scan.tracks[0].fileUnsure,
                 "it goes with the one file that is there");
+        const std::vector<domain::PlaylistCatalog> lost = {
+            {"rekordbox", {row("rekordbox", pathToUtf8(folder / "lost.mp3"), "Lost")}},
+            {"engine", {row("engine", pathToUtf8(folder / "LOST.mp3"), "Lost")}},
+        };
+        const auto none = application::tracksInNoPlaylist(lost);
+        require(none.tracks.size() == 1 && none.tracks[0].rows.size() == 2 && !none.tracks[0].fileUnsure,
+                "with no file there at all, the spellings are one track");
+    }
+    // Two files on the stick, of which the libraries name one or none, and
+    // another spelling that names neither: it may mean either file. In
+    // capitals, it opens nothing where the disk tells case apart, and one
+    // of the two elsewhere.
+    if (std::distance(fs::directory_iterator(folder), fs::directory_iterator()) == 3) {
+        const std::string third = pathToUtf8(folder / pathFromUtf8("CAF\xC3\xA9.mp3"));
+        const std::string fourth = pathToUtf8(folder / pathFromUtf8("CAFe\xCC\x81.mp3"));
+        for (const std::string &named : {composed, decomposed, fourth}) {
+            const std::vector<domain::PlaylistCatalog> unlisted = {
+                {"rekordbox", {row("rekordbox", named, "Named", "Peak")}},
+                {"engine", {row("engine", third, "Third")}},
+            };
+            const auto plan = application::playlistTracksDeletion(unlisted, "Peak");
+            require(plan.going.empty() && plan.unsure.size() == 1, "beside a file no library names, the playlist's track stays: " + named);
+            std::vector<domain::PlaylistCatalog> noPlaylist = unlisted;
+            noPlaylist[0].tracks[0].playlists.clear();
+            const auto scan = application::tracksInNoPlaylist(noPlaylist);
+            require(scan.tracks.size() == 1 && scan.tracks[0].fileUnsure, "and so does one in no playlist: " + named);
+        }
+    } else {
+        std::cout << "SKIPPED on a disk that takes both forms of an accent for one name\n";
     }
     // A playlist's tracks: the composed file in "Peak", the other in no
     // playlist.

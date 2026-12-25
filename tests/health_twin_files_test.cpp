@@ -55,13 +55,15 @@ int main(int argc, char **argv)
     const auto stick = testing::makeEngineChangeStick(pathFromUtf8(argv[1]), "health_twin_files");
 
     // Two in no playlist, in every library. Two of which Engine has one in a
-    // playlist. Two with a third spelling that names neither.
+    // playlist. Two with a third spelling that names neither. The same with
+    // one of the two in no library.
     const auto both = testing::makeTwinFiles(stick.root, "both");
     if (!both) {
         return EXIT_SUCCESS;
     }
     const auto one = testing::makeTwinFiles(stick.root, "one");
     const auto unsure = testing::makeTwinFiles(stick.root, "unsure");
+    const auto unlisted = testing::makeTwinFiles(stick.root, "unlisted");
     for (const auto &[relative, title] : {std::pair{both->composed, "Both composed"}, {both->decomposed, "Both decomposed"}}) {
         testing::plantRekordboxRow(stick, relative, title);
         testing::plantOneLibraryRow(stick, relative, title);
@@ -72,6 +74,8 @@ int main(int argc, char **argv)
     testing::plantRekordboxRow(stick, unsure->composed, "Unsure composed");
     testing::plantEngineRowFor(stick, unsure->decomposed, "Unsure decomposed");
     testing::plantOneLibraryRow(stick, "Contents/Twins/UNSURE\xC3\xA9.mp3", "Unsure third");
+    testing::plantRekordboxRow(stick, unlisted->composed, "Unlisted composed");
+    testing::plantOneLibraryRow(stick, "Contents/Twins/UNLISTED\xC3\xA9.mp3", "Unlisted third");
 
     auto *registry = gui::EditSessionRegistry::instance();
     auto *session = registry->openSession(registry->libraryIdForPath(stick.pioneerPath()), QStringLiteral("STICK"),
@@ -134,9 +138,11 @@ int main(int argc, char **argv)
         health.scan(stick.pioneerPath(), stick.enginePath(), {});
         requireTwin(QTest::qWaitFor([&] { return !health.busy(); }, 120000), "the second scan ends");
         QCoreApplication::processEvents();
-        health.deleteTracksInNoPlaylist({listed["Unsure composed"].first});
-        check(health.noPlaylistStagedCount() == 0 && !session->dirty(), "nothing is staged for it alone");
-        check(health.errorMessage().contains(QStringLiteral("Library Health")), "and the page says what to do");
+        for (const char *title : {"Unsure composed", "Unlisted composed"}) {
+            health.deleteTracksInNoPlaylist({listed[title].first});
+            check(health.noPlaylistStagedCount() == 0 && !session->dirty(), std::string(title) + ": nothing is staged for it alone");
+            check(health.errorMessage().contains(QStringLiteral("Library Health")), std::string(title) + ": and the page says what to do");
+        }
     }
 
     if (failed != 0) {
