@@ -561,6 +561,12 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             return false;
         }
     };
+    // An undo declares nothing: the backup it restores says what it writes.
+    if (std::none_of(changes.begin(), changes.end(), [](const auto &change) {
+            return dynamic_cast<const RestoreBackupsChange *>(change.get()) != nullptr;
+        })) {
+        ctx.countedForRoom(mayWrite);
+    }
     for (size_t index = 0; index < changes.size(); ++index) {
         const auto &change = changes[index];
         // Between units only: the rest of a unit a cancel arrived inside

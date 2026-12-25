@@ -2105,9 +2105,11 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
                 // Free space that cannot be read is not "no room": the
                 // write fails cleanly if it really does not fit.
                 const std::optional<std::uint64_t> room = stickBytesAvailable(stickRoot);
-                if (room && *room < keptBytes + KeepReserveBytes) {
+                // And after it, room to put this save back (#470).
+                const std::uint64_t needed = keptBytes + std::max(KeepReserveBytes, ctx.roomKeptForPutBack());
+                if (room && *room < needed) {
                     leftAlone("left as it is, nothing written: the stick has no room to keep rekordbox's analysis "
-                              "of it first (about " + std::to_string((keptBytes + KeepReserveBytes) / 1024)
+                              "of it first (about " + std::to_string(needed / 1024)
                               + " kB needed, " + std::to_string(*room / 1024) + " kB free)");
                     saveNotesOf(ctx).noRoom[id()] = true;
                     return ChangeOutcome::skip();

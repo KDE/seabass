@@ -475,6 +475,17 @@ public:
     };
     std::optional<ShortOfRoom> shortOfRoomToPutBack(const std::vector<BackupTarget> &targets,
                                                     bool withUndoCopy = false) const;
+    // What that was asked for, before the first change is applied. A file
+    // backed up later that is not among them was missing in some change's
+    // filesToBackup(): it is written to the log and kept in the list, and
+    // is copied inside a change only while the room to put the save back is
+    // left after it. Throws "no space left" otherwise, so the save goes back
+    // while it can.
+    void countedForRoom(const std::vector<BackupTarget> &targets);
+    const std::vector<std::string> &undeclaredFiles() const { return m_undeclared; }
+    // What has to stay free while the changes are applied: the largest file's
+    // copy as it is put back, and a little. 0 where nothing was counted.
+    std::uint64_t roomKeptForPutBack() const { return m_roomKept; }
     // Throws away the records this save took, for the one case where
     // they are certainly not wanted: the save failed and rollBackSave()
     // put everything back, so they are backups of a stick that never
@@ -1042,6 +1053,14 @@ private:
     std::unique_ptr<application::OperationLog> m_log;
     std::unique_ptr<infrastructure::backup::FilesystemBackupStore> m_backupStore;
     std::map<std::string, std::string> m_backedUp;  // normalizedPathKey(file) -> backup id
+    void lookAtLateBackup(const std::string &file);
+    // The same for a file made in the middle of a save, whose name is not
+    // known before, as an imported track's analysis: not copied, and so not
+    // told, but it takes room.
+    void lookAtNewFile(const std::string &file);
+    std::optional<std::set<std::string>> m_counted;  // normalizedPathKey, see countedForRoom()
+    std::vector<std::string> m_undeclared;
+    std::uint64_t m_roomKept = 0;
     // The save's first "backed up" line is on the stick before the save
     // writes there: pulled halfway, the stick would else keep what was
     // written and an "in step" line from before it as the log's last (#457).

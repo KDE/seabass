@@ -915,6 +915,117 @@ void notLevel()
     check(testing::fileBytes(pathFromUtf8(database)) == was, "not level: Engine's database is not written without room");
 }
 
+// Writes the Engine database it declares, and then a file it does not.
+class LateFile : public PendingChange
+{
+public:
+    LateFile(std::string database, std::string late, std::vector<std::string> &seen)
+        : m_database(std::move(database)), m_late(std::move(late)), m_seen(seen)
+    {
+    }
+    QString id() const override { return QStringLiteral("test:late"); }
+    QString description() const override { return QStringLiteral("write a file not declared"); }
+    QString unit() const override { return QStringLiteral("things"); }
+    QStringList formatsTouched() const override { return {}; }
+    std::vector<BackupTarget> filesToBackup(SaveContext &) const override { return {{m_database, "full-stick-late"}}; }
+    ChangeOutcome apply(SaveContext &ctx) override
+    {
+        const auto write = [&](const std::string &file) {
+            const auto told = [&] { m_seen = ctx.undeclaredFiles(); };
+            try {
+                ctx.backupOnce(file, "full-stick-late");
+            } catch (...) {
+                told();
+                throw;
+            }
+            told();
+            return infrastructure::writeFileDurablyAtomic(file, testing::fileBytes(pathFromUtf8(file)) + "changed");
+        };
+        return write(m_database) && write(m_late) ? ChangeOutcome::success()
+                                                  : ChangeOutcome::failure(QStringLiteral("not written"));
+    }
+
+private:
+    std::string m_database, m_late;
+    std::vector<std::string> &m_seen;
+};
+
+// Makes new files, which it could not name before, until it is stopped.
+class NewFiles : public PendingChange
+{
+public:
+    NewFiles(const Stick &stick, std::uint64_t &left) : m_stick(stick), m_left(left) {}
+    QString id() const override { return QStringLiteral("test:new"); }
+    QString description() const override { return QStringLiteral("make new files"); }
+    QString unit() const override { return QStringLiteral("things"); }
+    QStringList formatsTouched() const override { return {}; }
+    std::vector<BackupTarget> filesToBackup(SaveContext &) const override { return {{database(), "full-stick-new"}}; }
+    ChangeOutcome apply(SaveContext &ctx) override
+    {
+        ctx.backupOnce(database(), "full-stick-new");
+        bool written = infrastructure::writeFileDurablyAtomic(database(), testing::fileBytes(pathFromUtf8(database())) + "changed");
+        for (int i = 0; written && i < 100; ++i) {
+            m_left = m_stick.freeBytes();
+            const std::string file = pathToUtf8(m_stick.pioneer / ("NEW" + std::to_string(i) + ".DAT"));
+            ctx.backupAllNow({{file, "full-stick-new", true}});
+            ctx.protectForThisChange(file);
+            written = infrastructure::writeFileDurablyAtomic(file, testing::incompressible(64 * Kib));
+        }
+        return written ? ChangeOutcome::success() : ChangeOutcome::failure(QStringLiteral("not written"));
+    }
+
+private:
+    std::string database() const { return pathToUtf8(m_stick.engine / "Database2" / "m.db"); }
+    const Stick &m_stick;
+    std::uint64_t &m_left;
+};
+
+// Files made on the way do not take the room to put the save back either.
+void newFiles()
+{
+    Stick stick("new-files");
+    const auto before = stick.contents();
+    const std::uint64_t database = fs::file_size(stick.engine / "Database2" / "m.db");
+    std::uint64_t left = 0;
+    Editing editing(stick, "new-files");
+    check(editing.session->stage(std::make_unique<NewFiles>(stick, left)), "new files: staged");
+    stick.leave(2 * database + 2 * Mib);
+    const std::string error = editing.save();
+    std::cout << "  new-files says: " << error << "\n";
+    check(!error.empty() && left > database, "new files: stopped with room left for the database: " + std::to_string(left));
+    check(!editing.session->interruptedSave(), "new files: not left half done");
+    same(before, stick.contents(), "new files: put back");
+}
+
+// A change that forgot to say what it writes: found and told, and stopped
+// where its backup would take the room to put the save back.
+void lateFile()
+{
+    Stick stick("late-file");
+    const std::string database = pathToUtf8(stick.engine / "Database2" / "m.db");
+    const std::string late = pathToUtf8(stick.pioneer / "LATE.DAT");
+    std::ofstream(pathFromUtf8(late), std::ios::binary) << testing::incompressible(1536 * Kib);
+    const auto before = stick.contents();
+    std::vector<std::string> seen;
+    Editing editing(stick, "late-file");
+    const std::uint64_t backups = stick.backupBytes();
+    check(editing.session->stage(std::make_unique<LateFile>(database, late, seen)), "late file: staged");
+    std::string error = editing.save();
+    check(error.empty() && seen == std::vector<std::string>{late}, "late file: saved with room, and told: " + error);
+    const std::uint64_t record = stick.backupBytes() - backups - 1536 * Kib;  // without the late file
+    error = editing.undo();
+    check(error.empty(), "late file: undone: " + error);
+
+    seen.clear();
+    check(editing.session->stage(std::make_unique<LateFile>(database, late, seen)), "late file: staged again");
+    stick.leave(SaveContext::roomToPutBack({{database, {}}}) + record + 64 * Kib);
+    error = editing.save();
+    std::cout << "  late-file says: " << error << "\n";
+    check(!error.empty() && seen == std::vector<std::string>{late}, "late file: stopped, and told: " + error);
+    check(!editing.session->interruptedSave(), "late file: not left half done");
+    same(before, stick.contents(), "late file: put back");
+}
+
 // Writes many analysis files and one database, each as much larger as the look
 // at the room counts on, and then fails when told to.
 class GrowMany : public PendingChange
@@ -1165,6 +1276,8 @@ int main(int argc, char **argv)
              {"leftover-wal", leftoverWal},
              {"asked-ahead", askedAhead},
              {"not-level", notLevel},
+             {"late-file", lateFile},
+             {"new-files", newFiles},
              {"many-files", [] { manyFiles("many-files", Block); }},
              {"many-files-large-clusters",
               [] {

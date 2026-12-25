@@ -31,6 +31,7 @@
 #include <tuple>
 #include <utility>
 #include <fstream>
+#include <iostream>
 #include <array>
 
 #include "infrastructure/stick_backup/sqlite_db_set.hpp"
@@ -886,6 +887,11 @@ std::uint64_t sizeAfterSave(const std::string &file, std::optional<std::uint64_t
     return size + 2 * Kib * std::max<std::uint64_t>(changes, 2);
 }
 
+std::string databaseOf(const std::string &path);
+
+// For the log, the backup's own files and clusters, beside the copy.
+constexpr std::uint64_t LateBackupReserve = 1024 * 1024;
+
 std::string asciiLower(std::string text)
 {
     std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -976,6 +982,56 @@ std::uint64_t SaveContext::roomToSave(const std::vector<BackupTarget> &targets)
     return back == 0 ? 0 : back + bytesOf(files);
 }
 
+void SaveContext::countedForRoom(const std::vector<BackupTarget> &targets)
+{
+    m_counted.emplace();
+    m_roomKept = 0;
+    std::uint64_t largest = 0;
+    for (const BackupTarget &target : targets) {
+        m_counted->insert(application::normalizedPathKey(target.file));
+        largest = std::max(largest, bytesOf({target.file}));
+    }
+    if (roomToPutBack(targets) != 0) {
+        m_roomKept = largest + LateBackupReserve;
+    }
+}
+
+void SaveContext::lookAtLateBackup(const std::string &file)
+{
+    if (!m_counted || m_counted->contains(application::normalizedPathKey(databaseOf(file)))
+        || m_counted->contains(application::normalizedPathKey(file))) {
+        return;
+    }
+    m_undeclared.push_back(file);
+    log().record("save: backed up late, not declared before the first write: " + file);
+    if (qEnvironmentVariableIsSet("SEABASS_TELL_UNDECLARED")) {
+        std::cerr << "UNDECLARED: " << file << std::endl;  // for a whole ctest run
+    }
+    if (!m_inChange || m_roomKept == 0) {
+        return;
+    }
+    const std::uint64_t size = bytesOf({file});
+    const auto free = infrastructure::backup::availableBytes(pathFromUtf8(stickRoot()));
+    if (free && *free < size + std::max(m_roomKept, size + LateBackupReserve)) {
+        throw std::system_error(std::make_error_code(std::errc::no_space_on_device),
+                                "no room to back up " + pathToUtf8(pathFromUtf8(file).filename())
+                                    + " and still put everything back");
+    }
+}
+
+void SaveContext::lookAtNewFile(const std::string &file)
+{
+    if (!m_counted || m_roomKept == 0 || m_counted->contains(application::normalizedPathKey(file))) {
+        return;
+    }
+    const auto free = infrastructure::backup::availableBytes(pathFromUtf8(stickRoot()));
+    if (free && *free < m_roomKept) {
+        throw std::system_error(std::make_error_code(std::errc::no_space_on_device),
+                                "no room to write " + pathToUtf8(pathFromUtf8(file).filename())
+                                    + " and still put everything back");
+    }
+}
+
 std::optional<SaveContext::ShortOfRoom> SaveContext::shortOfRoomToPutBack(const std::vector<BackupTarget> &targets,
                                                                          bool withUndoCopy) const
 {
@@ -1004,6 +1060,18 @@ void SaveContext::backupAllNow(const std::vector<BackupTarget> &targets, bool ti
     BackupPlan plan = planBackup(targets);
     std::vector<std::string> &labelOrder = plan.labelOrder;
     std::map<std::string, std::vector<std::string>> &byLabel = plan.byLabel;
+    if (m_inChange) {
+        for (const auto &[label, files] : byLabel) {
+            for (const std::string &file : files) {
+                lookAtLateBackup(file);
+            }
+        }
+        for (const auto &[label, files] : plan.absentByLabel) {
+            for (const std::string &file : files) {
+                lookAtNewFile(file);
+            }
+        }
+    }
 
     // The records this call makes, so that when a later label's backup
     // fails (the stick filled up) the earlier ones go with it: the save
@@ -1738,6 +1806,7 @@ bool SaveContext::backupOnce(const std::string &file, const std::string &label)
     for (const std::string &sidecar : walSidecarsOf(file)) {
         backupOnce(sidecar, label);
     }
+    lookAtLateBackup(file);
     noteBeforeCopying(file);
     auto existing = m_recordByLabel.find(label);
     application::BackupRecord record;
