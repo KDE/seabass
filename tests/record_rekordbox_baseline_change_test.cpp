@@ -726,6 +726,34 @@ int main(int argc, char **argv)
         std::cout << "case 12 (a save that leaves the companion alone backs it up all the same) OK\n";
     }
 
+    // 13. #368 S3: a save that writes the record carries the genres that
+    //     counted before it onto the new record (rewriteRecordedGenres),
+    //     with no genre writer of its own.
+    {
+        const auto stick = testing::makeEngineChangeStick(fixture, "record_carries_genres");
+        testing::levelImportCounter(stick);
+        const auto tracks = testing::rekordboxTracks(stick, 1);
+        const infrastructure::local::GenreTrack k1 = genreTrackOf(stick, tracks[0]);
+        const fs::path root = pathFromUtf8(testing::stickRootOf(stick));
+        domain::RekordboxBaseline previous;
+        previous.pdbSequence = 100;
+        previous.tracks = {testing::baselineRow(stick, tracks[0], 1, ValueOrigin::Rekordbox, 4000.0)};
+        testing::plantBaseline(stick, previous);
+        std::string error;
+        assert(infrastructure::local::writeRekordboxBaselineGenres(root, {{k1, "House"}}, [](const std::string &) {},
+                                                                   &error));
+        const std::string plantedRecord = testing::fileBytes(testing::baselineFileOf(stick));
+        domain::RekordboxBaseline next;
+        next.tracks = {testing::baselineRow(stick, tracks[0], 6, ValueOrigin::Unknown, 4000.0)};
+        const SaveLoopResult saved = testing::saveChanges({owned(testing::syncOntoEngine(stick)), record(stick, next, {})},
+                                                          stick.pioneerPath(), stick.enginePath());
+        reportError(saved, "save");
+        assert(saved.error.isEmpty() && saved.warning.isEmpty());
+        assert(testing::fileBytes(testing::baselineFileOf(stick)) != plantedRecord && "a new record");
+        assert(genreOn(stick, k1) == std::optional<std::string>("House") && "carried onto the new record");
+        std::cout << "case 13 (a record write carries the genres that counted onto the new record) OK\n";
+    }
+
     std::cout << "record_rekordbox_baseline_change_test: all passed\n";
     return 0;
 }

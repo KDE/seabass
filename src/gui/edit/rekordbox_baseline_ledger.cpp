@@ -25,6 +25,7 @@
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/local/engine_update_stick_facts.hpp"
 #include "infrastructure/local/rekordbox_baseline_file.hpp"
+#include "infrastructure/local/rekordbox_baseline_more_file.hpp"
 #include "infrastructure/paths/absence_check.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -416,13 +417,15 @@ QString recordSave(SaveContext &ctx, const BaselineAtSaveStart &start, const Sav
     if (!start.exists && start.notLookedAt.empty()) {
         return {};
     }
-    const bool hasWrites = !after.rekordboxWrites.empty();
+    // A genre both libraries now agree on is a write the record must follow
+    // (#368 S3): a new record, then g, and the record counts as written.
+    const bool hasWrites = !after.rekordboxWrites.empty() || !after.agreedGenres.empty();
     if (ctx.saveFailed()) {
         return {};  // went back: export.pdb is where it was, and so is the record
     }
     const QString rekordbox = productName(domain::product_names::kRekordbox);
     const QString failed = hasWrites
-        ? QStringLiteral("This save's cue, rating and comment writes onto rekordbox could not be recorded in the stick's "
+        ? QStringLiteral("This save's cue, rating, comment and genre writes onto rekordbox could not be recorded in the stick's "
                          "rekordbox baseline (%1). Sync after %2 Export will not know Seabass wrote them, and asks rather "
                          "than restores.")
         : QStringLiteral("The record of this stick's last %2 export could not be moved on with this save (%1). The "
@@ -549,15 +552,30 @@ QString recordSave(SaveContext &ctx, const BaselineAtSaveStart &start, const Sav
     baseline->recordedAtUnix =
         std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     baseline->writer = baselineWriter();
+    // The genres that count now, before the new record makes them stale.
+    const auto countedGenres = infrastructure::local::countedGenres(pathFromUtf8(stickRoot));
     if (!infrastructure::local::writeRekordboxBaseline(
             pathFromUtf8(stickRoot), *baseline, [&](const std::string &path) { ctx.backupOnce(path, label); },
             &error)) {
         return failed.arg(QString::fromStdString(error), rekordbox);
     }
+    // Right after the record, always: the one function that writes g.
+    std::string genresError;
+    const bool genresRecorded = infrastructure::local::rewriteRecordedGenres(
+        pathFromUtf8(stickRoot), countedGenres, after.agreedGenres,
+        [&](const std::string &path) { ctx.backupOnceRemovable(path, label); }, &genresError);
+    if (!genresRecorded) {
+        ctx.log().record("rekordbox baseline: genres not recorded: " + genresError);
+    }
     ctx.log().record("rekordbox baseline: recorded " + std::to_string(writes.size() - unlisted.size())
                      + " of Seabass's own write(s), " + std::to_string(unlisted.size()) + " for tracks it does not list; "
                      + sequenceNote + itemsNote);
     inStep = !baseline->authorUnknown;
+    if (!genresRecorded) {
+        return QStringLiteral("The genres both libraries agree on could not be recorded with this save (%1). The next "
+                              "Sync after %2 Export asks about genres rather than restores them.")
+            .arg(QString::fromStdString(genresError), rekordbox);
+    }
     return {};
 }
 

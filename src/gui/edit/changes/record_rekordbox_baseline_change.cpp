@@ -15,6 +15,7 @@
 #include "gui/edit/save_context.hpp"
 #include "infrastructure/engine/engine_import_state.hpp"
 #include "infrastructure/local/rekordbox_baseline_file.hpp"
+#include "infrastructure/local/rekordbox_baseline_more_file.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
@@ -205,11 +206,19 @@ void RecordRekordboxBaselineChange::beforeSave(SaveContext &ctx)
         }
 
         const std::string label = rekordboxExportSyncOwner().toStdString();
+        // The genres that count now, before the new record makes them
+        // stale (#368 S3).
+        const auto countedGenres = infrastructure::local::countedGenres(pathFromUtf8(m_stickRoot));
         if (!infrastructure::local::writeRekordboxBaseline(
                 pathFromUtf8(m_stickRoot), next, [&](const std::string &path) { ctx.backupOnce(path, label); },
                 &error)) {
             throw notRecorded(error);
         }
+        // Right after the record, always: the one function that writes g.
+        std::string genresError;
+        const bool genresRecorded = infrastructure::local::rewriteRecordedGenres(
+            pathFromUtf8(m_stickRoot), countedGenres, after.agreedGenres,
+            [&](const std::string &path) { ctx.backupOnceRemovable(path, label); }, &genresError);
         ctx.log().record("rekordbox baseline: recorded at sequence " + std::to_string(next.pdbSequence) + ", "
                          + std::to_string(next.tracks.size()) + " track(s), " + std::to_string(next.playlists.size())
                          + " playlist(s), " + std::to_string(next.declined.size()) + " declined; "
@@ -217,6 +226,14 @@ void RecordRekordboxBaselineChange::beforeSave(SaveContext &ctx)
                          + " change(s) that did not land kept as before; " + std::to_string(writes.size() - unlisted.size())
                          + " of Seabass's own write(s) merged");
         ctx.noteRecordInStep(!next.authorUnknown);
+        if (!genresRecorded) {
+            ctx.log().record("rekordbox baseline: genres not recorded: " + genresError);
+            throw std::runtime_error("Your changes are saved and recorded, but the genres both libraries agree on "
+                                     "could not be recorded with them ("
+                                     + genresError + "), so Sync after "
+                                     + std::string(domain::product_names::kRekordbox)
+                                     + " Export asks about genres rather than restores them.");
+        }
     });
 }
 

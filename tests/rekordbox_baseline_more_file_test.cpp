@@ -705,6 +705,54 @@ int main()
         std::cout << "case 15 (CR, NUL and bytes that are not UTF-8 round trip) OK\n";
     }
 
+    // 16. genresToRecord: per track of the record, the genre both libraries
+    // agree on now, else the one counted before, else none (#368 S3).
+    {
+        const GenreTrack a{"contents/a.mp3", "Contents/A.mp3"};
+        const GenreTrack b{"contents/b.mp3", "Contents/B.mp3"};
+        const GenreTrack c{"contents/c.mp3", "Contents/C.mp3"};
+        const GenreTrack gone{"contents/gone.mp3", "Contents/Gone.mp3"};
+        const GenreTrack elsewhere{"contents/new.mp3", "Contents/New.mp3"};
+        const auto genres = genresToRecord({a, b, c}, {{a, "Old"}, {b, "Old B"}, {gone, "Gone"}},
+                                           {{b, "New"}, {elsewhere, "Not in the record"}});
+        assert((genres == std::map<GenreTrack, std::string>{{a, "Old"}, {b, "New"}}));
+        std::cout << "case 16 (genresToRecord: agreed, else carried, else none; only the record's tracks) OK\n";
+    }
+
+    // 17. rewriteRecordedGenres after a new record: the g lines counted
+    // before it count again, bound to it; an agreed genre replaces one.
+    {
+        const fs::path stick = freshStick("rewrite_after_record");
+        std::string error;
+        // Nothing to record and no companion: nothing written.
+        writeRecord(stick, record(90));
+        assert(rewriteRecordedGenres(stick, {}, {}, NoHook, &error) && error.empty());
+        assert(!fs::exists(companionOf(stick)));
+
+        const GenreTrack one{"contents/one.mp3", "Contents/One.mp3"};  // record()'s track
+        assert(writeRekordboxBaselineGenres(stick, {{one, "House"}}, NoHook, &error));
+        const auto counted = countedGenres(stick);
+        assert((counted == std::map<GenreTrack, std::string>{{one, "House"}}));
+        const std::string next = writeRecord(stick, record(91));
+        assert(!recordedGenres(readRekordboxBaselineMore(stick)).genreOf(one.first, one.second)
+               && "a new record: the old g lines are stale");
+        int hooked = 0;
+        assert(rewriteRecordedGenres(stick, counted, {}, [&](const std::string &) { ++hooked; }, &error));
+        assert(hooked == 1 && readRekordboxBaselineMore(stick).boundToHash == next);
+        assert(recordedGenres(readRekordboxBaselineMore(stick)).genreOf(one.first, one.second)
+               == std::optional<std::string>("House"));
+
+        writeRecord(stick, record(92));
+        assert(rewriteRecordedGenres(stick, countedGenres(stick), {{one, "Techno"}}, NoHook, &error));
+        assert(recordedGenres(readRekordboxBaselineMore(stick)).genreOf(one.first, one.second)
+               == std::optional<std::string>("Techno"));
+
+        // No record any more: genres to record cannot be bound.
+        fs::remove(stick / "Seabass" / "rekordbox-baseline.tsv.gz");
+        assert(!rewriteRecordedGenres(stick, {{one, "House"}}, {}, NoHook, &error) && !error.empty());
+        std::cout << "case 17 (rewriteRecordedGenres carries the counted genres onto a new record) OK\n";
+    }
+
     fs::remove_all(seabass::testing::scratchRoot() / "rekordbox_baseline_more_file_test");
     std::cout << "all cases passed\n";
     return 0;

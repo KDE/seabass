@@ -472,4 +472,58 @@ bool writeRekordboxBaselineGenres(const std::filesystem::path &stickRoot,
     return writeRekordboxBaselineMoreKind(stickRoot, GenreKind, lines, beforeWrite, error, note);
 }
 
+std::map<GenreTrack, std::string> countedGenres(const std::filesystem::path &stickRoot)
+{
+    return recordedGenres(readRekordboxBaselineMore(stickRoot)).byTrack;
+}
+
+std::map<GenreTrack, std::string> genresToRecord(const std::vector<GenreTrack> &recordTracks,
+                                                 const std::map<GenreTrack, std::string> &counted,
+                                                 const std::map<GenreTrack, std::string> &agreed)
+{
+    std::map<GenreTrack, std::string> out;
+    for (const GenreTrack &track : recordTracks) {
+        if (const auto now = agreed.find(track); now != agreed.end()) {
+            out[track] = now->second;
+        } else if (const auto before = counted.find(track); before != counted.end()) {
+            out[track] = before->second;
+        }
+    }
+    return out;
+}
+
+bool rewriteRecordedGenres(const std::filesystem::path &stickRoot, const std::map<GenreTrack, std::string> &counted,
+                           const std::map<GenreTrack, std::string> &agreed,
+                           const std::function<void(const std::string &)> &beforeWrite, std::string *error)
+{
+    if (error == nullptr) {
+        throw std::invalid_argument("rewriteRecordedGenres: the error out-parameter is required");
+    }
+    error->clear();
+    std::string hash;
+    std::string problem;
+    const std::optional<domain::RekordboxBaseline> record = readRekordboxBaselineAndHash(stickRoot, &hash, &problem);
+    if (!record) {
+        if (problem.empty() && counted.empty() && agreed.empty()) {
+            return true;  // no record, nothing to record
+        }
+        *error = problem.empty() ? std::string("there is no record to bind the genres to") : problem;
+        return false;
+    }
+    std::vector<GenreTrack> tracks;
+    tracks.reserve(record->tracks.size());
+    for (const domain::BaselineTrack &track : record->tracks) {
+        tracks.emplace_back(track.pathKey, track.stickRelativePath);
+    }
+    const std::map<GenreTrack, std::string> genres = genresToRecord(tracks, counted, agreed);
+    if (genres.empty()) {
+        std::error_code ec;
+        const bool there = fs::exists(fs::symlink_status(paths::stickRekordboxBaselineMore(stickRoot), ec));
+        if (!ec && !there) {
+            return true;  // nothing to record and no companion to rebind
+        }
+    }
+    return writeRekordboxBaselineGenres(stickRoot, genres, beforeWrite, error);
+}
+
 }  // namespace seabass::infrastructure::local

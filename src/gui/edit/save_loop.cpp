@@ -976,6 +976,9 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                 }
             }
         }
+        // TODO(#368, branch genre): after.agreedGenres, the genre both
+        // libraries hold now for each track a genre change of this save
+        // wrote (SaveContext::AfterCommit::agreedGenres).
         qCInfo(lcSave) << "loop: after-commit hooks";
         save_activity::stage(QStringLiteral("loop: after-commit hooks"));
         for (const QString &warning : ctx.runAfterCommitHooks(after)) {

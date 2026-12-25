@@ -71,12 +71,16 @@
 // the record (recordOriginLedger, which also rewrites the record when a
 // save writes export.pdb and the record was current, and
 // RecordRekordboxBaselineChange) moves the hash and so makes every g line
-// before it stale. Nothing here does that yet (#368 S3): a writer of g in
-// an after-commit hook (SaveContext::onAfterCommit) runs BEFORE
-// recordOriginLedger writes the record in save_loop.cpp, so its g lines
-// are stale the moment that record lands. Cut off between the record and
-// this file, a save leaves g bound to the record before it: not recorded,
-// never a wrong genre.
+// before it stale. So both read the g lines that count BEFORE they write
+// the record (countedGenres) and hand them, with the genres both libraries
+// agree on after the commit, to rewriteRecordedGenres right AFTER it: the
+// one function that writes g after a record, so no record writer can
+// forget the genres (#368 S3). A writer of g in an after-commit hook
+// (SaveContext::onAfterCommit) runs BEFORE recordOriginLedger writes the
+// record in save_loop.cpp: its genres go through
+// SaveContext::AfterCommit::agreedGenres instead. Cut off between the
+// record and this file, a save leaves g bound to the record before it: not
+// recorded, never a wrong genre.
 //
 // Undo Last Save puts this file back with the record (both are backup
 // targets of every save that may write the record). 1.0's Undo of a save
@@ -247,5 +251,29 @@ bool writeRekordboxBaselineGenres(const std::filesystem::path &stickRoot,
                                   const std::map<GenreTrack, std::string> &genreByTrack,
                                   const std::function<void(const std::string &)> &beforeWrite, std::string *error,
                                   BaselineMoreWriteNote *note = nullptr);
+
+// The g lines that count now, by track: empty when g is not recorded.
+// Every record writer calls this BEFORE writing the record, whose new hash
+// makes these lines stale.
+std::map<GenreTrack, std::string> countedGenres(const std::filesystem::path &stickRoot);
+
+// The genres to record beside a record of `recordTracks`: per track, the
+// genre both libraries agree on after the commit (`agreed`), else the one
+// that counted before the record was written (`counted`), else none. A
+// track the record does not list gets no line.
+std::map<GenreTrack, std::string> genresToRecord(const std::vector<GenreTrack> &recordTracks,
+                                                 const std::map<GenreTrack, std::string> &counted,
+                                                 const std::map<GenreTrack, std::string> &agreed);
+
+// THE function every record writer calls right after writing the record
+// (#368 S3): reads the record now on the stick, works out genresToRecord
+// and writes them bound to it (writeRekordboxBaselineGenres). Writes
+// nothing, and is true, when there is nothing to record and no companion
+// to rebind. False with `error` set when the record cannot be read or the
+// write is refused or fails: the g lines left there are bound to the
+// record before, so they count for nothing, never for a wrong genre.
+bool rewriteRecordedGenres(const std::filesystem::path &stickRoot, const std::map<GenreTrack, std::string> &counted,
+                           const std::map<GenreTrack, std::string> &agreed,
+                           const std::function<void(const std::string &)> &beforeWrite, std::string *error);
 
 }  // namespace seabass::infrastructure::local

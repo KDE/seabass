@@ -761,6 +761,20 @@ public:
         // PendingChange::rekordboxWrites() of every applied change that
         // was not skipped, in the order they were applied.
         std::vector<RekordboxWrite> rekordboxWrites;
+        // #368 S3: per track (pathKey, exact stickRelativePath), the genre
+        // BOTH libraries hold after the commit, for the tracks this save
+        // changed a genre of. The record writers (recordOriginLedger,
+        // RecordRekordboxBaselineChange) write a new record, then these as
+        // g lines through rewriteRecordedGenres; a track missing here keeps
+        // the genre that counted before. A genre one library alone holds is
+        // never put here.
+        //
+        // TODO(#368, branch genre): nothing fills this on this base, as
+        // domain::Track has no genre yet. The genre branch fills it in
+        // runSaveLoop (save_loop.cpp, where AfterCommit is built before
+        // runAfterCommitHooks), from both libraries read after the commit
+        // for the tracks its genre changes wrote.
+        std::map<std::pair<std::string, std::string>, std::string> agreedGenres;
     };
     // A hook run once at the very end of runSaveLoop(), after the finish
     // hooks have committed and the player's import record is settled, on
