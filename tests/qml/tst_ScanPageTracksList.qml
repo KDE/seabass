@@ -1274,6 +1274,13 @@ TestCase {
         compare(session.pendingCount, 2);
         compare(JSON.stringify(session.pendingDescriptions), descriptions);
         verify(stickFixture.readText(file).indexOf("\"kind\": \"deleteWithTracks\"") > 0, stickFixture.readText(file));
+
+        // One of its tracks asked for on its own as well: it goes already.
+        compare(browse1.planDeleteTrack(t.pioneer, t.engine, goingFiles[0], "Going"), false);
+        verify(browse1.errorMessage.indexOf("goes with its playlist already") > 0, browse1.errorMessage);
+        compare(browse1.deleteTrack(t.pioneer, t.engine, goingFiles[0], "Going", [t.playlist]), false);
+        verify(browse1.errorMessage.indexOf("goes with its playlist already") > 0, browse1.errorMessage);
+        compare(session.pendingCount, 2, "nothing more is staged");
         crash(page1, t, file);
         const page2 = leftOverPage(t);
         const browse2 = page2.playlistEditController;

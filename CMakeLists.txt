@@ -7197,7 +7197,8 @@ endif()
     # three libraries through the save loop, and back.
     add_executable(delete_track_from_stick_test tests/delete_track_from_stick_test.cpp src/gui/stick_catalogs.cpp)
     target_include_directories(delete_track_from_stick_test PRIVATE src tests)
-    target_link_libraries(delete_track_from_stick_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB DjInterop SQLite::SQLite3)
+    target_link_libraries(delete_track_from_stick_test PRIVATE seabass_gui_edit_session_testing seabass_edit
+        Qt6::Core Qt6::Concurrent Qt6::Qml Qt6::Test ZLIB::ZLIB DjInterop SQLite::SQLite3)
     if(NOT WIN32)
         target_link_libraries(delete_track_from_stick_test PRIVATE ${CMAKE_DL_LIBS})
     endif()

@@ -8,8 +8,11 @@
 // loop. Each stick gets four tracks of its own in all three libraries and
 // two playlists holding them in different orders; the second track goes.
 
+#include <QCoreApplication>
+#include <QSignalSpy>
 #include <QString>
 #include <QStringList>
+#include <QVariantMap>
 
 #include <algorithm>
 #include <cstdint>
@@ -32,14 +35,20 @@
 #include "gui/edit/changes/delete_tracks_change.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "gui/edit/changes/track_field_edit_change.hpp"
+#include "gui/edit/edit_session_registry.hpp"
+#include "gui/edit/library_edit_session.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/stick_catalogs.hpp"
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
+#include "infrastructure/cleanup/unused_files_scan.hpp"
+#include "infrastructure/local/file_library_edit_lock_store.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "engine_change_fixture.hpp"
+#include "nothing_else_running.hpp"
+#include "progress_wait.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass;
@@ -150,8 +159,10 @@ void list(const Stick &stick, const std::string &name, const std::vector<std::si
     }
 }
 
-// A track in the libraries named, 0 as its id in the others.
-void plantTrack(Stick &stick, const std::string &name, const QStringList &libraries = AllLibraries)
+// A track in the libraries named, 0 as its id in the others. `analysis` and
+// `cover` as DeviceLibrary and OneLibrary name them, "" for none.
+void plantTrack(Stick &stick, const std::string &name, const QStringList &libraries = AllLibraries,
+                const std::string &analysis = {}, const std::string &cover = {})
 {
     const std::string path = file(stick, name);
     fs::create_directories(pathFromUtf8(path).parent_path());
@@ -163,6 +174,8 @@ void plantTrack(Stick &stick, const std::string &name, const QStringList &librar
         PdbRowWriter rows(stick.pdbFile);
         PdbRowWriter::NewTrack track;
         track.pathOnStick = "/Contents/Delete/" + name;
+        track.analyzePath = analysis;
+        track.artworkPath = cover;
         track.title = "Title " + name;
         track.date = "2026-12-25";
         pdbId = rows.addTrack(track);
@@ -171,6 +184,8 @@ void plantTrack(Stick &stick, const std::string &name, const QStringList &librar
     if (libraries.contains(QStringLiteral("onelibrary"))) {
         OneLibraryCueWriter::NewTrack track;
         track.filePath = path;
+        track.analysisDataFilePath = analysis;
+        track.imagePath = cover;
         track.title = "Title " + name;
         track.date = "2026-12-25";
         oneLibraryId = OneLibraryCueWriter(stick.pioneerUtf8()).addTrack(track);
@@ -396,8 +411,12 @@ int main(int argc, char **argv)
         std::cerr << "usage: delete_track_from_stick_test <anonymized_library dir>\n";
         return 2;
     }
+    testing::everyScratchFolderIsAStick();
+    tests::assumeNothingElseRunning();
     const fs::path fixture = pathFromUtf8(argv[1]);
     testing::sandboxSeabassHome(testing::scratchRoot() / "delete_track_from_stick_home");
+    testing::sandboxSettings(testing::scratchRoot() / "delete_track_from_stick_config");
+    QCoreApplication app(argc, argv);
     const std::set<std::string> both{Alpha, Beta};
 
     // 1. In all three libraries and two playlists: gone from all of them,
@@ -623,6 +642,103 @@ int main(int argc, char **argv)
         requirePlaylist(stick, Beta, {3, 0}, "two rows for one file");
     }
     std::cout << "case 8 (two rows for one file) OK\n";
+
+    // 9. Edits staged after the delete, through the stick's own session: a
+    //    rating, an add to a playlist, and an import that found its file on
+    //    the stick already and adds that. All are written before the
+    //    delete, so nothing fails and the track is in no playlist.
+    {
+        Stick stick = freshStick(fixture, "after");
+        list(stick, "Delete Gamma", {0});
+        list(stick, "Delete Import", {3});
+        const Chosen chosen = choose(stick, stick.files[1]);
+        const auto rows = findTrackRows(stick.at.pioneerPath(), stick.at.enginePath(), stick.files[1]);
+        require(rows.refusal().empty(), "precondition: the track can be rated: " + rows.refusal());
+        EditSessionRegistry registry(std::make_unique<infrastructure::local::FileLibraryEditLockStore>(
+            testing::scratchRoot() / "delete_track_from_stick_locks"));
+        LibraryEditSession *session = registry.openSession(QStringLiteral("lib"), QStringLiteral("S"));
+        session->setLibraryPaths(stick.at.pioneerPath(), stick.at.enginePath());
+        const QString going = DeleteTracksChange::idForTrack(stick.files[1]);
+        require(session->stage(DeleteTracksChange::forTrack(stick.at.pioneerPath(), stick.at.enginePath(), chosen.entry, chosen.playlists)),
+                "the delete is staged");
+        require(session->stage(std::make_unique<TrackFieldEditChange>(stick.at.pioneerPath(), stick.at.enginePath(), stick.files[1], "d1",
+                                                                      TrackFieldValue{TrackField::Rating, 4, {}}, rows)),
+                "a rating is staged after it");
+        require(session->stage(std::make_unique<AddToPlaylistChange>(stick.at.pioneerPath(), stick.at.enginePath(), "Delete Gamma",
+                                                                     stick.files[1], QStringLiteral("d1"), AllLibraries)),
+                "an add is staged after it");
+        const auto imported = std::make_shared<AddToPlaylistChange>(stick.at.pioneerPath(), stick.at.enginePath(), "Delete Import",
+                                                                    stick.files[1], QStringLiteral("d1"), AllLibraries);
+        imported->stageForImport();
+        require(session->stageAll(std::vector<std::shared_ptr<PendingChange>>{imported}), "an import's add is staged after it");
+        const QStringList order = session->pendingIds();
+        require(order.size() == 4 && order.last() == going, "the delete is the last of the save: " + order.join(QLatin1Char(' ')).toStdString());
+
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        session->save();
+        require(tests::waitUntil([&] { return !finished.isEmpty(); }), "the save ended");
+        const QString error = session->lastSummary().value(QStringLiteral("error")).toString();
+        require(error.isEmpty(), "edits staged after the delete: " + error.toStdString());
+        require(having(stick, 1).isEmpty(), "edits staged after the delete: the track is gone");
+        requirePlaylist(stick, "Delete Gamma", {0}, "an add staged after the delete");
+        requirePlaylist(stick, "Delete Import", {3}, "an import's add staged after the delete");
+        requirePlaylist(stick, Alpha, {0, 2, 3}, "edits staged after the delete");
+        require(onPendingDeletions(stick, stick.files[1]), "edits staged after the delete: the file is listed");
+    }
+    std::cout << "case 9 (edits staged after the delete are written before it) OK\n";
+
+    // 10. The small files. One another track names as well, in another
+    //     library, stays and is not offered as unused; one of a track that
+    //     was in OneLibrary alone is offered. What export.pdb or an image
+    //     row still names is kept: a deleted row's bytes stay in
+    //     export.pdb, which the scan reads whole, and no delete takes a
+    //     cover's row.
+    {
+        Stick stick = freshStick(fixture, "smallfiles");
+        const auto analysisFile = [](const std::string &folder) { return "PIONEER/USBANLZ/P0ZZ/" + folder + "/ANLZ0000.DAT"; };
+        const std::string shared = analysisFile("5EABA551");
+        const std::string own = analysisFile("5EABA552");
+        const std::string pdbOwn = analysisFile("5EABA553");
+        const std::string sharedCover = "PIONEER/Artwork/00099/a1981.jpg";
+        const std::string ownCover = "PIONEER/Artwork/00099/b1982.jpg";
+        for (const std::string &name : {shared, own, pdbOwn, sharedCover, ownCover}) {
+            const fs::path at = stick.at.root / pathFromUtf8(name);
+            fs::create_directories(at.parent_path());
+            std::ofstream(at, std::ios::binary) << "small";
+        }
+        const QStringList deviceLibrary{QStringLiteral("rekordbox")};
+        const QStringList oneLibrary{QStringLiteral("onelibrary")};
+        plantTrack(stick, "stays.mp3", deviceLibrary, "/" + shared, "/" + sharedCover);
+        plantTrack(stick, "sharing.mp3", oneLibrary, "/" + shared, "/" + sharedCover);
+        plantTrack(stick, "own.mp3", oneLibrary, "/" + own, "/" + ownCover);
+        plantTrack(stick, "pdbown.mp3", deviceLibrary, "/" + pdbOwn);
+        const auto offered = [&]() {
+            const auto scan = infrastructure::cleanup::scanUnusedFiles(pathToUtf8(stick.at.root), {}, application::CancellationToken::none(), 0);
+            require(scan.usable, "the unused files are known: " + scan.refusal);
+            std::set<std::string> names;
+            for (const auto &unused : scan.files) {
+                names.insert(unused.relativePath);
+            }
+            return names;
+        };
+        const std::set<std::string> before = offered();
+        for (const std::string &name : {shared, own, pdbOwn, sharedCover, ownCover}) {
+            require(before.count(name) == 0, "precondition: in use: " + name);
+        }
+        const std::set<std::string> filesBefore = filesOn(stick);
+        for (const std::size_t t : {5, 6, 7}) {
+            requireLanded(save(stick, {deleteOne(stick, choose(stick, stick.files[t]))}), "track " + std::to_string(t));
+            require(having(stick, t).isEmpty(), "track " + std::to_string(t) + " is gone");
+        }
+        require(filesOn(stick) == filesBefore, "no delete takes a small file itself");
+        const std::set<std::string> after = offered();
+        require(after.count(shared) == 0, "an analysis file another track names is kept");
+        require(after.count(sharedCover) == 0, "a cover another track names is kept");
+        require(after.count(own) == 1, "the deleted track's own analysis file is offered");
+        require(after.count(pdbOwn) == 0, "one export.pdb's bytes still name is kept");
+        require(after.count(ownCover) == 0, "a cover its image row still names is kept");
+    }
+    std::cout << "case 10 (analysis files and covers, shared and its own) OK\n";
 
     std::cout << "delete_track_from_stick_test: all cases passed\n";
     return 0;
