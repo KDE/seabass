@@ -33,6 +33,8 @@
 //   setting-off-place  the same with the correction of MP3s switched off:
 //              the player's own number in all three
 //   place-known  which files have such a place, and when it is not known
+//   snap-on-drawn-grid  the beat nearest to a place of the player (#102): of
+//              the grid drawn for the side shown, and of no other
 //
 // usage: playback_cues_after_write_test FIXTURE_DIR CASE
 
@@ -1424,6 +1426,75 @@ void testPlaceKnown()
     checkUnknown("stopped");
 }
 
+// The first beat from the start on, and the last.
+std::pair<double, double> beatsWithin(const PlaybackController &player)
+{
+    const QList<qreal> beats = player.beatTimesMs();
+    const auto first = std::find_if(beats.begin(), beats.end(), [](double ms) { return ms >= 0.0; });
+    check(first != beats.end(), "a beat in the track");
+    const auto end = std::find_if(first, beats.end(), [&](double ms) { return ms > static_cast<double>(player.duration()); });
+    return {*first, *std::prev(end)};
+}
+
+void checkSnaps(PlaybackController &player, const std::string &what)
+{
+    checkComes([&player] { return !player.analysisPending() && player.durationSerial() == player.trackSerial(); },
+               what + ": loaded");
+    check(player.hasDrawnBeats(), what + ": a grid to snap to");
+    // Each place in the bar, from both sides of it.
+    const QList<qreal> beats = player.beatTimesMs();
+    check(beats.size() > 20, what + ": beats");
+    for (int i = 10; i < 14; ++i) {
+        const double before = beats[i] - beats[i - 1];
+        const double after = beats[i + 1] - beats[i];
+        for (const double at : {beats[i] - 0.4 * before, beats[i], beats[i] + 0.4 * after}) {
+            const QVariant beat = player.nearestBeat(at);
+            check(beat.isValid() && beat.toDouble() == beats[i],
+                  what + ": beat " + std::to_string(i) + " from " + std::to_string(at));
+        }
+    }
+    const auto [first, last] = beatsWithin(player);
+    check(player.nearestBeat(first) == QVariant(first) && player.nearestBeat(last) == QVariant(last),
+          what + ": the first beat and the last");
+    check(!player.nearestBeat(first - 1.0).isValid(), what + ": free before the first beat");
+    check(!player.nearestBeat(last + 1.0).isValid(), what + ": free after the last");
+}
+
+void testSnapOnDrawnGrid()
+{
+    const Stick stick = copyStick("snap_on_drawn_grid");
+    const Row row = rowOf(stick, Rekordbox, Lavc);
+    const Row engineSide = rowOf(stick, Engine, Lavc);
+    // Engine's beats elsewhere than DeviceLibrary's.
+    writeAnalysis(stick, engineSide, 0);
+    PlaybackController player;
+    check(!player.hasDrawnBeats() && !player.nearestBeat(5000).isValid(), "nothing loaded");
+    loadListed(player, stick, row);
+    checkSnaps(player, "rekordbox");
+    const double rekordboxBeat = player.nearestBeat(5000).toDouble();
+    check(player.switchSide(Engine, stick.engine(), engineSide.id, engineSide.file, QString(), QString(), QString(), {}),
+          "the other side shown");
+    checkSnaps(player, "engine");
+    check(std::abs(player.nearestBeat(5000).toDouble() - rekordboxBeat) > 1.0, "engine: its own beat, not DeviceLibrary's");
+
+    loadListed(player, stick, rowOf(stick, OneLibrary, Lavc));
+    check(!player.hasDrawnBeats() && !player.nearestBeat(5000).isValid(), "onelibrary: no grid is drawn");
+
+    // No sample rate recorded: the player keeps time by a grid at the rate it
+    // worked out, and draws none.
+    const Row withoutRate = rowOf(stick, Engine, Lame);
+    execute(stick, "UPDATE PerformanceData SET trackData = NULL WHERE trackId = " + withoutRate.id.toStdString());
+    PlaybackController guessed;
+    loadListed(guessed, stick, withoutRate);
+    checkComes([&guessed] { return !guessed.analysisPending(); }, "the row without a rate");
+    check(!guessed.beatTimesMs().isEmpty() && guessed.beatTicksAt(60000, 1200).isEmpty(), "a grid that is not drawn");
+    check(!guessed.hasDrawnBeats() && !guessed.nearestBeat(5000).isValid(), "is none to snap to");
+
+    loadListed(player, stick, row);
+    player.stop();
+    check(!player.hasDrawnBeats() && !player.nearestBeat(5000).isValid(), "stopped");
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -1436,7 +1507,8 @@ int main(int argc, char **argv)
         {"grid", testGrid}, {"grid-writes", testGridWrites}, {"grid-kept", testGridKept},
         {"analysed", testAnalysed},
         {"rekordbox-mp3-place", testRekordboxMp3Place}, {"engine-mp3-place", testEngineMp3Place},
-        {"setting-off-place", testSettingOffPlace}, {"place-known", testPlaceKnown}};
+        {"setting-off-place", testSettingOffPlace}, {"place-known", testPlaceKnown},
+        {"snap-on-drawn-grid", testSnapOnDrawnGrid}};
     if (argc < 3) {
         std::cerr << "usage: playback_cues_after_write_test FIXTURE_DIR CASE\n";
         return 2;

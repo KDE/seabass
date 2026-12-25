@@ -9400,8 +9400,9 @@ if(TARGET seabass_audio_qt AND SEABASS_TESTS)
 
     # The loaded track's row read again after a write (#394), by hand and
     # through the edit session: a save, a failed one, Undo Last Save, Analyse
-    # Again and Restore Original Analysis. And where a cue set on the player
-    # is written (#102).
+    # Again and Restore Original Analysis. And hot cues set on the player
+    # (#102): where one is written, the beat it goes to, and how one that is
+    # not saved yet is shown.
     if(TARGET seabass_gui_edit_session_testing)
         set(SEABASS_CUES_AFTER_WRITE_TEST_SOURCES
             tests/playback_cues_after_write_test.cpp
@@ -9439,7 +9440,7 @@ if(TARGET seabass_audio_qt AND SEABASS_TESTS)
         endif()
         foreach(_cues_after_write_case formats untouched late writes kept gone save failed another
                 grid grid-writes grid-kept analysed
-                rekordbox-mp3-place engine-mp3-place setting-off-place place-known)
+                rekordbox-mp3-place engine-mp3-place setting-off-place place-known snap-on-drawn-grid)
             add_test(NAME playback_cues_after_write_${_cues_after_write_case}_test
                 COMMAND playback_cues_after_write_test
                 ${CMAKE_SOURCE_DIR}/tests/fixtures/cue-offsets ${_cues_after_write_case})
