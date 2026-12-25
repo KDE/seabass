@@ -351,6 +351,7 @@ Dialog {
             return;
         }
         const focused = root.wiredButtons.find(button => button.visible && button.activeFocus);
+        const gone = root.wiredButtons.find(button => !button.visible && button === root.keyboardItem);
         let changed = false;
         for (const button of root.wiredButtons) {
             const at = root.footerIndexOf(button);
@@ -383,6 +384,11 @@ Dialog {
             return;
         }
         root.followFooterFocus(focused ?? root.footerDefaultButton);
+        // That can pass the focus of a button hidden just now to the default
+        // for a moment. It is not to stay there (onActiveFocusItemChanged).
+        if (gone) {
+            root.keyboardItem = gone;
+        }
         if (focused) {
             // The box takes the focus from the button when it lays itself
             // out again (Qt 6.11): do that now, and give it back.
@@ -761,7 +767,7 @@ Dialog {
                 if (!root.isFooterFrame(item)) {
                     root.keyboardItem = item;
                 } else if (root.footerButtons().indexOf(root.keyboardItem) >= 0) {
-                    Qt.callLater(root.giveFocusBack, root.keyboardItem);
+                    Qt.callLater(root.giveFocusBack);
                 }
                 Qt.callLater(root.scrollToItem, item);
             } else if (item.held !== undefined) {
@@ -778,9 +784,10 @@ Dialog {
             }
         }
     }
-    function giveFocusBack(button) {
-        if (root.isFooterFrame(contentRow.Window.activeFocusItem) && root.footerButtons().indexOf(button) >= 0) {
-            root.focusFooterButton(button);
+    function giveFocusBack() {
+        if (root.isFooterFrame(contentRow.Window.activeFocusItem)
+                && root.footerButtons().indexOf(root.keyboardItem) >= 0) {
+            root.focusFooterButton(root.keyboardItem);
         }
     }
     function settleTextFocus(text) {
