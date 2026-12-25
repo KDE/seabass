@@ -114,6 +114,8 @@ Rectangle {
     // whether the pointer is on this row, and a press or the wheel in it,
     // which put the summary away. The row has no popup of its own.
     readonly property bool rowHovered: rowHover.hovered
+    // Where the pointer is while it is on the row, in scene coordinates.
+    readonly property point hoverAt: rowHover.point.scenePosition
     signal summaryDismissed()
 
     // The same fallback the other two pickers needed. This delegate is

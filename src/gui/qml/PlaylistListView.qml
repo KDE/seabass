@@ -299,6 +299,13 @@ ListView {
     property int summarySwitchDelay: 250
     property int summaryGrace: 200
     property string keyNotation: "camelot"
+    // Set while the pointer has not moved since a drag ended or the rows
+    // moved on under it: the row it rests on was not asked about, so no
+    // summary opens or switches to it. summaryRestAt is where it rests
+    // (null until a row has said).
+    property bool summaryHeld: false
+    property var summaryRestAt: null
+    readonly property real summaryMoveSlack: Theme.scaled(3)
     // The row under the pointer that has a summary, or null.
     property Item summaryHoverRow: null
     // The row the popup stands beside, or is about to.
@@ -311,6 +318,32 @@ ListView {
     readonly property bool summaryPopupHovered: summaryLoader.item !== null && summaryLoader.item.hovered === true
     onSummaryPopupHoveredChanged: root.updateSummary()
     onSummariesEnabledChanged: root.updateSummary()
+    onRowDraggingChanged: root.updateSummary()
+    onContentYChanged: {
+        if (root.summaryHoverRow !== null) {
+            root.holdSummary(root.summaryHoverRow.hoverAt);
+        }
+    }
+    function holdSummary(at) {
+        root.summaryHeld = true;
+        root.summaryRestAt = at === null ? null : Qt.point(at.x, at.y);
+        summaryOpenTimer.stop();
+        summarySwitchTimer.stop();
+    }
+    // Where a row has the pointer, in scene coordinates.
+    function noteSummaryPointer(at) {
+        // (0, 0): the row is hovered before it has been told where.
+        if (!root.summaryHeld || (at.x === 0 && at.y === 0)) {
+            return;
+        }
+        if (root.summaryRestAt === null) {
+            // A copy: `at` itself would go on following the row's pointer.
+            root.summaryRestAt = Qt.point(at.x, at.y);
+        } else if (Math.abs(at.x - root.summaryRestAt.x) + Math.abs(at.y - root.summaryRestAt.y) > root.summaryMoveSlack) {
+            root.summaryHeld = false;
+            root.updateSummary();
+        }
+    }
 
     function noteSummaryHover(row, over) {
         if (over) {
@@ -338,6 +371,8 @@ ListView {
     }
     function updateSummary() {
         if (!root.summariesEnabled || root.rowDragging) {
+            // The drag ends with the pointer wherever it let go.
+            root.holdSummary(null);
             root.closeSummary();
             return;
         }
@@ -345,7 +380,10 @@ ListView {
         const showing = root.summaryShown;
         if (row !== null && row !== root.summaryDismissedRow) {
             summaryGraceTimer.stop();
-            if (!showing) {
+            if (root.summaryHeld) {
+                summaryOpenTimer.stop();
+                summarySwitchTimer.stop();
+            } else if (!showing) {
                 if (root.summaryRow !== row || !summaryOpenTimer.running) {
                     root.summaryRow = row;
                     summaryOpenTimer.restart();
@@ -1342,7 +1380,17 @@ ListView {
             }
             return root.scanController.playlistSummary(isAll ? "" : playlist);
         }
-        onRowHoveredChanged: root.noteSummaryHover(this, rowHovered && hasSummary)
+        onRowHoveredChanged: {
+            if (rowHovered) {
+                root.noteSummaryPointer(hoverAt);
+            }
+            root.noteSummaryHover(this, rowHovered && hasSummary);
+        }
+        onHoverAtChanged: {
+            if (rowHovered) {
+                root.noteSummaryPointer(hoverAt);
+            }
+        }
         onSummaryDismissed: root.dismissSummary(this)
         Component.onDestruction: {
             if (held) {

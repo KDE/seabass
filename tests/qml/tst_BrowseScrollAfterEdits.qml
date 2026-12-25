@@ -430,4 +430,74 @@ TestCase {
         compare(t.session.pendingCount, 0, "pressed away: nothing staged");
         bothScroll(t, "after the drop card was pressed away");
     }
+
+    // The pointer brought to rest on a sidebar row, as a hand does it: more
+    // than one move.
+    function pointAt(row) {
+        mouseMove(row, 30, row.height / 2);
+        mouseMove(row, row.width / 2, row.height / 2);
+    }
+    // Longer than a summary takes to open.
+    function waitOutSummaryDelay(t) {
+        wait(t.sidebar.summaryDelay + 600);
+    }
+    function summaryOpen(t) {
+        return t.sidebar.summaryPopup !== null && t.sidebar.summaryPopup.visible;
+    }
+
+    // Shift at the drop adds with no card, and the pointer stays on the row
+    // it let go on: nobody asked for that row's summary.
+    function test_aDropOpensNoSummaryUnderAStillPointer() {
+        const t = browse(false);
+        const free = t.names.filter(n => n !== t.playlist && trackRow(t, 2).playlistNames.indexOf(n) < 0);
+        const row = trackRow(t, 2);
+        const target = playlistRow(t, free[0]);
+        const start = grabPoint(row);
+        mousePress(row, start.x, start.y, Qt.LeftButton);
+        for (let i = 1; i <= 4; ++i) {
+            mouseMove(row, start.x - 6 * i, start.y + 2 * i, 0, Qt.LeftButton);
+        }
+        const p = target.mapToItem(row, target.width / 2, target.height / 2);
+        // The same spot in the sidebar: its rows are made anew after the drop.
+        const rest = target.mapToItem(t.sidebar, target.width / 2, target.height / 2);
+        for (let i = 1; i <= 4; ++i) {
+            mouseMove(row, p.x + (4 - i) * 12, p.y + (4 - i) * 6, 0, Qt.LeftButton);
+        }
+        // Offscreen knows no held keys: the release the app makes with Shift.
+        verify(t.card.release(Qt.ShiftModifier), "the playlist took the drop");
+        mouseRelease(row, p.x, p.y, Qt.LeftButton);
+        compare(t.card.confirming, false, "Shift adds without asking");
+        // The fixture's track is in OneLibrary alone, so the page asks.
+        // Answered without the pointer, as Enter would.
+        const ask = findChild(t.page, "missingLibrariesDialog");
+        tryCompare(ask, "opened", true, 60000);
+        findChild(ask, "addAnywayButton").clicked();
+        tryCompare(ask, "visible", false);
+        edited(t);
+        waitOutSummaryDelay(t);
+        verify(!summaryOpen(t), "no summary opens under the pointer the drop left there");
+        mouseMove(t.sidebar, rest.x - 40, rest.y);
+        mouseMove(t.sidebar, rest.x - 60, rest.y);
+        waitOutSummaryDelay(t);
+        verify(summaryOpen(t), "the summary opens once the pointer has moved");
+    }
+
+    // A wheel turn in the sidebar moves another row under a still pointer:
+    // its summary waits for the pointer to move.
+    function test_aSidebarScrollOpensNoSummaryUntilThePointerMoves() {
+        const t = browse(false);
+        verify(t.sidebar.contentHeight > t.sidebar.height + 200, "the sidebar scrolls");
+        const x = t.sidebar.width / 2;
+        const y = t.sidebar.height / 2;
+        mouseMove(t.sidebar, 30, y);
+        mouseMove(t.sidebar, x, y);
+        const before = t.sidebar.contentY;
+        mouseWheel(t.sidebar, x, y, 0, t.sidebar.atYEnd ? 240 : -240);
+        tryVerify(() => Math.abs(t.sidebar.contentY - before) > 10 && !t.sidebar.moving, 5000, "the sidebar scrolls");
+        waitOutSummaryDelay(t);
+        verify(!summaryOpen(t), "no summary for a row that came under the pointer by itself");
+        mouseMove(t.sidebar, x - 40, y);
+        mouseMove(t.sidebar, x - 60, y);
+        tryVerify(() => summaryOpen(t), 5000, "the summary opens once the pointer has moved");
+    }
 }
