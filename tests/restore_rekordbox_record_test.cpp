@@ -33,11 +33,13 @@
 // 7. A restore cancelled before it writes leaves it too.
 // 8. A backup of rekordbox's analysis files alone takes it away when one
 //    of them is written back.
+// 9. A backup with an older record of its own whose write fails leaves no
+//    record, not the stick's later one.
 //
 // In 2, 4, 5 and 7 export.pdb changed since the backup, so the restore
 // writes it.
 //
-// argv[1]: tests/fixtures/anonymized_library. argv[2] (optional): 1 to 8,
+// argv[1]: tests/fixtures/anonymized_library. argv[2] (optional): 1 to 9,
 // one case alone.
 
 #include <QCoreApplication>
@@ -74,6 +76,8 @@
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
+#include "infrastructure/stick_backup/posix_archive_file.hpp"
+#include "infrastructure/stick_backup/zip64_reader.hpp"
 #include "nothing_else_running.hpp"
 #include "progress_wait.hpp"
 #include "rekordbox_baseline_fixture.hpp"
@@ -562,7 +566,8 @@ void testRecordStays(const fs::path &fixture)
     assert(std::any_of(summary.warnings.begin(), summary.warnings.end(),
                        [](const std::string &w) {
                            return w.find("Seabass/rekordbox-baseline.tsv.gz, the record of the last Sync after "
-                                         "Rekordbox Export, is newer than this backup and could not be removed: ")
+                                         "Rekordbox Export, does not describe the libraries this backup brings back and "
+                                         "could not be removed: ")
                                == 0;
                        })
            && "the warning names the record");
@@ -656,6 +661,69 @@ void testAnalysisFilesOnly(const fs::path &fixture)
     std::cout << "case 8 (an analysis file written back takes the record away) OK\n";
 }
 
+
+// 9. The backup holds a record of its own, older than the stick's, and
+//    writing it fails (its bytes in the backup damaged): the stick's later
+//    record must not stay over the older libraries. Restored again from
+//    the backup made whole, the backup's record is the stick's.
+void flipByteOfEntry(const fs::path &archive, const std::string &name)
+{
+    std::uint64_t at = 0;
+    {
+        seabass::infrastructure::stick_backup::PosixArchiveFile file(
+            archive, seabass::infrastructure::stick_backup::PosixArchiveFile::OpenMode::ReadOnly);
+        const auto reader = seabass::infrastructure::stick_backup::Zip64Reader::open(file);
+        bool found = false;
+        for (std::size_t i = 0; i < reader.entries().size(); ++i) {
+            if (reader.entries()[i].name == name) {
+                assert(reader.entries()[i].compressedSize > 20);
+                at = reader.dataOffset(i) + reader.entries()[i].compressedSize / 2;
+                found = true;
+            }
+        }
+        assert(found && "the backup holds the entry");
+    }
+    std::fstream bytes(archive, std::ios::in | std::ios::out | std::ios::binary);
+    bytes.seekg(static_cast<std::streamoff>(at));
+    char c = 0;
+    bytes.get(c);
+    bytes.seekp(static_cast<std::streamoff>(at));
+    bytes.put(static_cast<char>(c ^ 0x5a));
+    assert(bytes.good());
+}
+
+void testBackupRecordFails(const fs::path &fixture)
+{
+    std::cout << "case 9: the backup's own record cannot be written\n";
+    const auto stick = testing::makeEngineChangeStick(fixture, "restore_record_476_own_record");
+    const fs::path archive = testing::scratchRoot() / "restore_record_476_own_record_backups" / "STICK.zip";
+    fs::remove_all(archive.parent_path());
+    d::RekordboxBaseline older = someRecord(stick);
+    testing::plantBaseline(stick, older);
+    backUp(stick.root, archive);
+    d::RekordboxBaseline later = someRecord(stick);
+    later.pdbSequence = older.pdbSequence + 7;
+    testing::plantBaseline(stick, later);
+    const fs::path record = testing::baselineFileOf(stick);
+    fs::last_write_time(record, fs::last_write_time(record) + std::chrono::minutes(1));
+    const std::string entry = "Seabass/rekordbox-baseline.tsv.gz";
+    flipByteOfEntry(archive, entry);
+    const app::RestoreSummary failed = restore(archive, stick.root);
+    assert(std::any_of(failed.writeErrors.begin(), failed.writeErrors.end(),
+                       [&entry](const std::string &error) { return error.find(entry) != std::string::npos; })
+           && "the backup's record could not be written");
+    const bool gone = !fs::exists(record);
+    std::cout << "  record after the restore: " << (gone ? "gone" : "still there") << "\n";
+    assert(gone && "the stick's later record does not stay when the backup's fails");
+    flipByteOfEntry(archive, entry);  // whole again
+    const app::RestoreSummary again = restore(archive, stick.root);
+    assert(again.writeErrors.empty());
+    const auto restored = testing::readBaseline(stick);
+    assert(restored && restored->pdbSequence == older.pdbSequence && "the backup's own record");
+    std::cout << "  restored again: the backup's record, at sequence " << restored->pdbSequence << "\n";
+    std::cout << "case 9 (a failed write of the backup's record leaves no record) OK\n";
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -663,7 +731,7 @@ int main(int argc, char **argv)
     std::cout << std::unitbuf;  // every line out before a failed assert ends the run
     seabass::tests::assumeNothingElseRunning();
     if (argc < 2) {
-        std::cerr << "usage: restore_rekordbox_record_test <tests/fixtures/anonymized_library> [1-8]\n";
+        std::cerr << "usage: restore_rekordbox_record_test <tests/fixtures/anonymized_library> [1-9]\n";
         return 2;
     }
     qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
@@ -700,6 +768,9 @@ int main(int argc, char **argv)
     }
     if (which.empty() || which == "8") {
         testAnalysisFilesOnly(fixture);
+    }
+    if (which.empty() || which == "9") {
+        testBackupRecordFails(fixture);
     }
     std::cout << "restore_rekordbox_record_test: all cases OK\n";
     return 0;

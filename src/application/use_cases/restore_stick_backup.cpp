@@ -1562,7 +1562,9 @@ namespace {
 // as on a stick it never recorded. A restore that writes no library file
 // leaves the record: without one, Sync takes what only rekordbox has for
 // added there (a playlist deleted on the player would come back). A
-// failed removal is a warning.
+// backup that holds a record of its own other than the stick's takes the
+// stick's away too, before it writes its own. A failed removal is a
+// warning.
 void removeRecordTheBackupLacks(const fs::path &targetRoot, const RestorePlan &plan,
                                 const std::set<std::string> &setsHeldOnTarget, RestoreSummary &summary)
 {
@@ -1577,24 +1579,31 @@ void removeRecordTheBackupLacks(const fs::path &targetRoot, const RestorePlan &p
     // without a database.
     const std::string analysis = normalizedPathKey("PIONEER/USBANLZ") + "/";
     bool writesLibrary = false;
+    const PlannedEntry *backupRecord = nullptr;
     for (const PlannedEntry &file : plan.files) {
         const std::string key = normalizedPathKey(pathToGenericUtf8(file.relative));
         if (key == recordKey) {
-            return;  // the backup's own record is restored with its libraries
+            backupRecord = &file;
+            continue;
         }
         const bool written = !file.unchanged && !(file.databaseMember && setsHeldOnTarget.count(file.setMainPath) != 0);
         const std::string library = file.databaseMember ? normalizedPathKey(file.setMainPath) : key;
         writesLibrary = writesLibrary || (written && (databases.count(library) != 0 || library.rfind(analysis, 0) == 0));
     }
+    // The backup's own record is restored with its libraries. When it is
+    // not the stick's, the stick's goes first all the same: a write of the
+    // backup's that fails must not leave the later one over the older
+    // libraries.
+    const bool removes = backupRecord != nullptr ? !backupRecord->unchanged : writesLibrary;
     std::error_code ec;
-    if (!writesLibrary || !fs::exists(fs::symlink_status(longPathSafe(record), ec))) {
+    if (!removes || !fs::exists(fs::symlink_status(longPathSafe(record), ec))) {
         return;
     }
     std::string failure;
     if (!infrastructure::removeEntry(record, failure)) {
         summary.warnings.push_back(pathToGenericUtf8(record.lexically_relative(targetRoot))
-                                   + ", the record of the last Sync after Rekordbox Export, is newer than this backup "
-                                     "and could not be removed: "
+                                   + ", the record of the last Sync after Rekordbox Export, does not describe the "
+                                     "libraries this backup brings back and could not be removed: "
                                    + failure + ". Sync may take the restored rekordbox values for changes made in "
                                                "rekordbox; remove the file before you sync.");
     }
