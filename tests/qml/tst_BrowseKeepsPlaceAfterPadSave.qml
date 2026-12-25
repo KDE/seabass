@@ -40,7 +40,13 @@ TestCase {
     }
     Component {
         id: browseComponent
-        ScanPage { stickLabel: "TESTSTICK" }
+        // The controllers here, as Main.qml has them.
+        ScanPage {
+            stickLabel: "TESTSTICK"
+            playbackController: realPlayback
+            appSettingsController: realAppSettings
+            cuePadController: realPads
+        }
     }
     Component {
         id: scanComponent
@@ -122,15 +128,15 @@ TestCase {
         const pioneer = stick + "/PIONEER";
         const engine = stick + "/Engine Library";
         const stack = createTemporaryObject(stackComponent, testCase);
-        const page = stack.push(browseComponent, {format: format, rekordboxPath: pioneer, enginePath: engine,
-                                                  playbackController: realPlayback,
-                                                  appSettingsController: realAppSettings, cuePadController: realPads});
-        tryCompare(stack, "busy", false);
+        // `format` last: it starts the scan, which reads the paths.
+        const page = stack.push(browseComponent, {rekordboxPath: pioneer, enginePath: engine, format: format});
         const scan = findChild(page, "scanController");
+        const lengths = spyOn(scan, "detailsPublished");
+        tryCompare(stack, "busy", false);
         tryVerify(() => !scan.busy && !scan.cuesPending && scan.tracks.trackCount() > 0, 120000, "the stick is read");
         // The lengths, which come last, are in: nothing of this scan is
         // still to land.
-        wait(500);
+        tryCompare(lengths, "count", 1, 120000);
         const search = findChild(page, "searchField");
         if (format === "engine") {
             page.selectPlaylist(scan.playlistNames.indexOf(testCase.planted) + 1, testCase.planted, remember === true);
