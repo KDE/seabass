@@ -6960,6 +6960,21 @@ endif()
         Qt6::Qml Qt6::Test)
     add_test(NAME stick_write_errors_test COMMAND stick_write_errors_test)
 
+    # #470: saves on a stick that is nearly full. The full stick is made up
+    # here; tests/full_stick_save_docker.sh runs the same on a real one.
+    add_executable(full_stick_save_test tests/full_stick_save_test.cpp)
+    target_include_directories(full_stick_save_test PRIVATE src tests)
+    target_link_libraries(full_stick_save_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core Qt6::Concurrent
+        Qt6::Qml Qt6::Test ZLIB::ZLIB DjInterop SQLite::SQLite3)
+    if(NOT WIN32)
+        target_link_libraries(full_stick_save_test PRIVATE ${CMAKE_DL_LIBS})
+    endif()
+    add_test(NAME full_stick_save_test COMMAND full_stick_save_test
+        ${CMAKE_SOURCE_DIR}/tests/fixtures/one_stick_two_catalogs)
+    # Some twenty whole saves and undos.
+    set_tests_properties(full_stick_save_test PROPERTIES
+        ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 1200)
+
     add_executable(artwork_repair_flush_count_test tests/artwork_repair_flush_count_test.cpp)
     target_include_directories(artwork_repair_flush_count_test PRIVATE src tests)
     target_link_libraries(artwork_repair_flush_count_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB DjInterop SQLite::SQLite3)

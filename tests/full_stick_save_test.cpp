@@ -1,0 +1,605 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// Saves on a stick that is nearly full (#470): nothing of the stick changes
+// unless all of it can be put back, and what a stick filled up in the middle
+// of a save leaves half done is made whole again once there is room.
+//
+//   full_stick_save_test <tests/fixtures/one_stick_two_catalogs>
+//
+// FULL_STICK_CASE=<name> runs that case alone.
+//
+// In ctest the full stick is made up: the space Seabass measures and the
+// flush of each durable write go by a capacity set here. That does not show
+// how a real file system fails SQLite's own writes and the backup archive's,
+// which land here whatever they take. full_stick_save_docker.sh runs the same
+// cases on a small file system of their own, FULL_STICK_ROOT, with nothing
+// made up; only clusters of FAT and exFAT are not in either.
+
+#include <QCoreApplication>
+#include <QSignalSpy>
+#include <QString>
+#include <QStringList>
+
+#include <atomic>
+#include <cerrno>
+#include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+#include "application/path_key.hpp"
+#include "application/use_cases/scan_library.hpp"
+#include "domain/track.hpp"
+#include "gui/edit/changes/align_cues_change.hpp"
+#include "gui/edit/changes/playlist_edit_changes.hpp"
+#include "gui/edit/changes/track_field_edit_change.hpp"
+#include "gui/edit/edit_session_registry.hpp"
+#include "gui/edit/library_edit_session.hpp"
+#include "gui/edit/pending_change.hpp"
+#include "gui/edit/save_context.hpp"
+#include "gui/qt_path.hpp"
+#include "infrastructure/backup/filesystem_backup_store.hpp"
+#include "infrastructure/backup/interrupted_save.hpp"
+#include "infrastructure/backup/stick_locks.hpp"
+#include "infrastructure/backup/stick_space.hpp"
+#include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/engine/libdjinterop_engine_reader.hpp"
+#include "infrastructure/local/file_library_edit_lock_store.hpp"
+#include "infrastructure/onelibrary/onelibrary_reader.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+
+#include "fixture_copy.hpp"
+#include "hang_limit.hpp"
+#include "nothing_else_running.hpp"
+#include "scratch_path.hpp"
+// After the rest: sqlcipher_dyn.hpp has constants sqlite3.h would replace.
+#include "engine_change_fixture.hpp"
+
+using namespace seabass;
+using namespace seabass::gui;
+namespace fs = std::filesystem;
+namespace backup = infrastructure::backup;
+
+namespace
+{
+
+int failures = 0;
+
+void check(bool ok, const std::string &what)
+{
+    if (!ok) {
+        ++failures;
+        std::cerr << "FAILED: " << what << "\n";
+    }
+}
+
+fs::path fixture;
+// Where the sticks are: a file system of their own, or a scratch folder.
+fs::path sticks;
+bool realFileSystem = false;
+
+constexpr std::uint64_t Block = 4096;
+constexpr std::uint64_t Kib = 1024;
+constexpr std::uint64_t Mib = 1024 * Kib;
+// Enough for SQLite's journal, for no whole database of the fixture.
+constexpr std::uint64_t ForAJournalOnly = 100 * Kib;
+const char *const Ballast = "ballast.bin";
+const QStringList AllThree{QStringLiteral("rekordbox"), QStringLiteral("onelibrary"), QStringLiteral("engine")};
+
+bool isUnder(const fs::path &path, const fs::path &folder)
+{
+    return application::pathIsAtOrUnder(pathToUtf8(path), pathToUtf8(folder));
+}
+
+// What the made-up stick takes, in whole blocks.
+std::uint64_t usedBytes(const fs::path &root)
+{
+    std::uint64_t used = 0;
+    std::error_code ec;
+    for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code entryEc;
+        const std::uintmax_t size = it->is_regular_file(entryEc) ? it->file_size(entryEc) : 0;
+        used += entryEc ? 0 : (static_cast<std::uint64_t>(size) + Block - 1) / Block * Block;
+    }
+    return used;
+}
+
+struct Stick
+{
+    fs::path root, pioneer, engine;
+    std::string file;
+    // Made up; atomic, as a save's own thread asks.
+    std::atomic<std::uint64_t> capacity{std::uint64_t{1} << 40};
+
+    explicit Stick(const std::string &name) : root(sticks / name), pioneer(root / "PIONEER"), engine(root / "Engine Library")
+    {
+        std::error_code ec;
+        fs::remove_all(root, ec);
+        testing::copyPioneerFixture(fixture / "rekordbox", pioneer, ec);
+        check(!ec, name + ": the rekordbox side copies: " + ec.message());
+        fs::copy(fixture / "engine", engine, fs::copy_options::recursive, ec);
+        check(!ec, name + ": the Engine side copies: " + ec.message());
+        file = fileInAllThree();
+        // Undo leaves the import counter where a save put it: level before.
+        testing::EngineChangeStick level;
+        level.root = root;
+        level.pioneer = pioneer;
+        level.engine = engine;
+        level.db = pathToUtf8(engine / "Database2" / "m.db");
+        testing::levelImportCounter(level);
+        if (!realFileSystem) {
+            backup::spaceMeterForTesting() = [this](const fs::path &path, std::error_code &) {
+                backup::SpaceFigures figures;
+                figures.filesystemBytes = isUnder(path, root) ? freeBytes() : std::uint64_t{1} << 40;
+                return std::optional<backup::SpaceFigures>(figures);
+            };
+            // Asked once the bytes are in the file: over the capacity, they
+            // did not fit.
+            infrastructure::setDurableStepFailureForTests([this](const std::string &path, infrastructure::DurableStep step) {
+                return step == infrastructure::DurableStep::Flush && isUnder(pathFromUtf8(path), root)
+                        && usedBytes(root) > capacity
+                    ? ENOSPC
+                    : 0;
+            });
+        }
+    }
+    ~Stick()
+    {
+        backup::spaceMeterForTesting() = {};
+        infrastructure::setDurableStepFailureForTests({});
+        backup::FilesystemBackupStore::setRoomForTesting({});
+        std::error_code ec;
+        fs::remove_all(root, ec);
+    }
+    Stick(const Stick &) = delete;
+    Stick &operator=(const Stick &) = delete;
+
+    std::uint64_t freeBytes() const
+    {
+        if (realFileSystem) {
+            std::error_code ec;
+            const fs::space_info space = fs::space(root, ec);
+            return ec ? 0 : space.available;
+        }
+        const std::uint64_t used = usedBytes(root);
+        return used >= capacity ? 0 : capacity - used;
+    }
+    void leave(std::uint64_t bytes)
+    {
+        if (!realFileSystem) {
+            capacity = usedBytes(root) + bytes;
+            backup::FilesystemBackupStore::setRoomForTesting(freeBytes());
+            return;
+        }
+        std::error_code ec;
+        fs::remove(root / Ballast, ec);
+        const std::string block(Block, 'b');
+        std::ofstream out(root / Ballast, std::ios::binary);
+        for (std::uint64_t left = freeBytes(); left >= bytes + Block; left -= Block) {
+            out.write(block.data(), static_cast<std::streamsize>(block.size()));
+        }
+        out.close();
+        check(freeBytes() <= bytes + 4 * Block, "the stick is as full as the case wants it");
+    }
+    void makeRoom()
+    {
+        std::error_code ec;
+        fs::remove(root / Ballast, ec);
+        if (!realFileSystem) {
+            capacity = std::uint64_t{1} << 40;
+            backup::FilesystemBackupStore::setRoomForTesting({});
+        }
+        check(freeBytes() > 8 * Mib, "there is room again");
+    }
+
+    QString pioneerQ() const { return pathToQString(pioneer); }
+    QString engineQ() const { return pathToQString(engine); }
+    std::string backups() const { return backup::backupDirForStickRoot(pathToUtf8(root)); }
+
+    std::uint64_t backupBytes() const { return usedBytes(pathFromUtf8(backups())); }
+    int records() const
+    {
+        std::error_code ec;
+        int n = 0;
+        for (fs::directory_iterator it(pathFromUtf8(backups()), ec), end; !ec && it != end; it.increment(ec)) {
+            n += it->is_directory() ? 1 : 0;
+        }
+        return n;
+    }
+
+    // Every file of the libraries. Not SQLite's -shm nor an empty -wal,
+    // which hold nothing.
+    std::map<std::string, std::string> contents() const
+    {
+        std::map<std::string, std::string> out;
+        for (const fs::path &library : {pioneer, engine}) {
+            for (const auto &entry : fs::recursive_directory_iterator(library)) {
+                const std::string name = pathToGenericUtf8(entry.path().lexically_relative(root));
+                if (entry.is_regular_file() && !name.ends_with("-shm")
+                    && !(name.ends_with("-wal") && entry.file_size() == 0)) {
+                    out[name] = testing::fileBytes(entry.path());
+                }
+            }
+        }
+        return out;
+    }
+
+    // One track the three libraries list: the fixture's Engine side names
+    // other files, so one of its rows is pointed at a rekordbox file.
+    domain::Track rekordboxTrack;
+    std::string fileInAllThree()
+    {
+        infrastructure::onelibrary::OneLibraryReader oneLibrary(pathToUtf8(pioneer));
+        std::map<std::string, int> inOneLibrary;
+        for (const auto &track : application::ScanLibrary(oneLibrary).execute()) {
+            ++inOneLibrary[application::normalizedPathKey(track.filePath)];
+        }
+        infrastructure::rekordbox::KaitaiRekordboxReader rekordbox(pathToUtf8(pioneer));
+        const auto tracks = application::ScanLibrary(rekordbox).execute();
+        std::map<std::string, int> inRekordbox;
+        for (const auto &track : tracks) {
+            ++inRekordbox[application::normalizedPathKey(track.filePath)];
+        }
+        const std::string db = pathToUtf8(engine / "Database2" / "m.db");
+        for (const auto &track : tracks) {
+            const std::string key = application::normalizedPathKey(track.filePath);
+            const std::string relative = pathToGenericUtf8(pathFromUtf8(track.filePath).lexically_relative(engine));
+            if (track.filePath.empty() || track.cues.empty() || inRekordbox[key] != 1 || inOneLibrary[key] != 1
+                || relative.find('\'') != std::string::npos) {
+                continue;
+            }
+            const std::string name = pathToUtf8(pathFromUtf8(track.filePath).filename());
+            check(testing::sqlExec(db, "UPDATE Track SET path = '" + relative + "', filename = '" + name
+                                           + "' WHERE id = (SELECT MIN(id) FROM Track);"),
+                  "an Engine row names the file");
+            rekordboxTrack = track;
+            return track.filePath;
+        }
+        check(false, "the fixture has a track with cues that both rekordbox libraries list once");
+        return {};
+    }
+};
+
+using Make = std::function<std::unique_ptr<PendingChange>(const Stick &)>;
+
+std::unique_ptr<PendingChange> rating(const Stick &stick)
+{
+    // Another value than the track has, whatever that is.
+    const int stars = stick.rekordboxTrack.rating.value_or(0) == 4 ? 2 : 4;
+    return std::make_unique<TrackFieldEditChange>(stick.pioneerQ(), stick.engineQ(), stick.file, "T",
+                                                  TrackFieldValue{TrackField::Rating, stars, {}},
+                                                  findTrackRows(stick.pioneerQ(), stick.engineQ(), stick.file));
+}
+
+// Into a playlist all three libraries have (withPlaylist()).
+const char *const Playlist = "Full Stick";
+std::unique_ptr<PendingChange> playlistAdd(const Stick &stick)
+{
+    return std::make_unique<AddToPlaylistChange>(stick.pioneerQ(), stick.engineQ(), Playlist, stick.file,
+                                                 QStringLiteral("T"), AllThree);
+}
+
+std::unique_ptr<PendingChange> align(const Stick &stick)
+{
+    std::vector<domain::CuePoint> cues = stick.rekordboxTrack.cues;
+    for (domain::CuePoint &cue : cues) {
+        cue.positionMs += 5.0;
+        cue.loopEndMs += cue.isLoop ? 5.0 : 0.0;
+    }
+    return std::make_unique<AlignCuesChange>(stick.pioneerQ(), stick.rekordboxTrack, cues, 0.0,
+                                             static_cast<int>(cues.size()));
+}
+
+void withPlaylist(const Stick &stick)
+{
+    const SaveLoopResult made = testing::saveChanges(
+        {std::make_shared<CreatePlaylistChange>(stick.pioneerQ(), stick.engineQ(), Playlist, AllThree)}, stick.pioneerQ(),
+        stick.engineQ());
+    check(made.error.isEmpty(), "the playlist is made: " + made.error.toStdString());
+}
+
+// Something else fills the stick in the middle of a save: a change of the
+// same editor that only does that, once.
+class FillStick : public PendingChange
+{
+public:
+    FillStick(Stick &stick, QString owner) : m_stick(stick), m_owner(std::move(owner)) {}
+    QString id() const override { return QStringLiteral("test:fill"); }
+    QString owner() const override { return m_owner; }
+    QString description() const override { return QStringLiteral("fill the stick"); }
+    QString unit() const override { return QStringLiteral("things"); }
+    QStringList formatsTouched() const override { return {}; }
+    ChangeOutcome apply(SaveContext &) override
+    {
+        if (!std::exchange(m_filled, true)) {
+            m_stick.leave(ForAJournalOnly);
+        }
+        return ChangeOutcome::success();
+    }
+
+private:
+    Stick &m_stick;
+    QString m_owner;
+    bool m_filled = false;
+};
+
+// Writes a file no database is among.
+class WriteSettings : public PendingChange
+{
+public:
+    explicit WriteSettings(std::string file) : m_file(std::move(file)) {}
+    QString id() const override { return QStringLiteral("test:settings"); }
+    QString description() const override { return QStringLiteral("write a setting"); }
+    QString unit() const override { return QStringLiteral("things"); }
+    QStringList formatsTouched() const override { return {}; }
+    std::vector<BackupTarget> filesToBackup(SaveContext &) const override { return {{m_file, "full-stick-test"}}; }
+    ChangeOutcome apply(SaveContext &ctx) override
+    {
+        ctx.backupOnce(m_file, "full-stick-test");
+        return infrastructure::writeFileDurablyAtomic(m_file, "changed\n") ? ChangeOutcome::success()
+                                                                           : ChangeOutcome::failure(QStringLiteral("not written"));
+    }
+
+private:
+    std::string m_file;
+};
+
+// The stick's edit session, as a page has it.
+struct Editing
+{
+    EditSessionRegistry registry;
+    LibraryEditSession *session = nullptr;
+    QSignalSpy finished;
+
+    Editing(const Stick &stick, const std::string &name)
+        : registry(std::make_unique<infrastructure::local::FileLibraryEditLockStore>(testing::scratchRoot() / "full_stick_save_locks"
+                                                                                     / name)),
+          session(registry.openSession(QStringLiteral("lib-") + QString::fromStdString(name), QStringLiteral("FULL"),
+                                       stick.pioneerQ(), stick.engineQ())),
+          finished(session, &LibraryEditSession::saveFinished)
+    {
+    }
+    // What the save, or the undo, said went wrong.
+    std::string ended()
+    {
+        if (finished.isEmpty() && !finished.wait(tests::HangLimitMs)) {
+            return "(not finished)";
+        }
+        return finished.takeFirst().at(0).toMap().value(QStringLiteral("error")).toString().toStdString();
+    }
+    std::string save()
+    {
+        session->save();
+        return ended();
+    }
+    std::string undo()
+    {
+        session->undoLastSave();
+        return ended();
+    }
+};
+
+void same(const std::map<std::string, std::string> &before, const std::map<std::string, std::string> &after,
+          const std::string &what)
+{
+    for (const auto &[name, bytes] : before) {
+        check(after.count(name) && after.at(name) == bytes, what + ": " + name + " byte for byte");
+    }
+    for (const auto &[name, bytes] : after) {
+        check(before.count(name), what + ": " + name + " was not there before");
+    }
+}
+
+bool has(const std::string &text, const char *part)
+{
+    return text.find(part) != std::string::npos;
+}
+
+// What the backup of that save takes on the stick.
+std::uint64_t backupBytesOf(const Make &make, bool playlist)
+{
+    Stick stick("measure");
+    if (playlist) {
+        withPlaylist(stick);
+    }
+    const std::uint64_t before = stick.backupBytes();
+    Editing editing(stick, "measure");
+    check(editing.session->stage(make(stick)), "measured: staged");
+    const std::string error = editing.save();
+    check(error.empty(), "measured: saved with room: " + error);
+    return stick.backupBytes() - before;
+}
+
+// Refused with nothing written; with room the same edits save, and undo.
+void refused(const std::string &name, const Make &make, bool playlist, std::uint64_t room,
+             const std::vector<const char *> &says)
+{
+    Stick stick(name);
+    if (playlist) {
+        withPlaylist(stick);
+    }
+    const auto before = stick.contents();
+    const int records = stick.records();
+    Editing editing(stick, name);
+    check(editing.session->stage(make(stick)), name + ": staged");
+    stick.leave(room);
+    const std::string error = editing.save();
+    std::cout << "  " << name << " says: " << error << "\n";
+    for (const char *part : says) {
+        check(has(error, part), name + ": says \"" + part + "\"");
+    }
+    same(before, stick.contents(), name + ": refused");
+    check(editing.session->pendingCount() == 1, name + ": the edit stays staged");
+    check(stick.records() == records, name + ": no backup of it is left");
+    check(!editing.session->interruptedSave() && !editing.session->canUndo(), name + ": nothing to undo is offered");
+    check(!fs::exists(backup::interruptedSaveNote(stick.backups())), name + ": no note of an unfinished save");
+
+    stick.makeRoom();
+    const std::string again = editing.save();
+    check(again.empty() && editing.session->pendingCount() == 0, name + ": saved once there is room: " + again);
+    check(stick.contents() != before, name + ": and the edit is on the stick");
+    const std::string undone = editing.undo();
+    check(undone.empty(), name + ": Undo ends well: " + undone);
+    same(before, stick.contents(), name + ": undone");
+}
+
+// The stick fills up between the check and the last write: the databases
+// written in place do not fit back. Said so, the backup kept; whole again
+// after room is made, by either way.
+void filledMeanwhile(const std::string &name, const Make &make, bool playlist, bool carryOn)
+{
+    Stick stick(name);
+    if (playlist) {
+        withPlaylist(stick);
+    }
+    const auto before = stick.contents();
+    const int records = stick.records();
+    EditSessionRegistry::setStickIdentityProbeForTesting(
+        [name](const QString &) { return EditSessionRegistry::ProbedIdentity{QString::fromStdString("uuid-" + name), true}; });
+    {
+        Editing editing(stick, name);
+        auto edit = make(stick);
+        const QString owner = edit->owner();
+        check(editing.session->stage(std::make_unique<FillStick>(stick, owner)), name + ": the filling is staged");
+        check(editing.session->stage(std::move(edit)), name + ": staged");
+        const std::string error = editing.save();
+        std::cout << "  " << name << " says: " << error << "\n";
+        const auto after = stick.contents();
+        std::string changed;
+        for (const auto &[file, bytes] : before) {
+            changed += after.count(file) && after.at(file) == bytes ? "" : " " + file;
+        }
+        std::cout << "  " << name << " left changed:" << changed << "\n";
+        check(!changed.empty(), name + ": the save is left half done, or the case shows nothing");
+        check(has(error, "may still hold what this save wrote"), name + ": says which library is not as before");
+        check(has(error, "Engine") == has(changed, "m.db"), name + ": Engine is named when it is one");
+        check(has(error, "The backup is kept") && stick.records() > records, name + ": the backup is kept, and said");
+        check(editing.session->pendingCount() == 2 && editing.session->interruptedSave(), name + ": still staged, and to put back");
+
+        if (carryOn) {
+            stick.makeRoom();
+            editing.session->confirmCarryOn();
+            const std::string saved = editing.save();
+            check(saved.empty() && editing.session->pendingCount() == 0, name + ": Carry On saves it: " + saved);
+            check(stick.contents() != before, name + ": and the edit is on the stick");
+        } else {
+            editing.session->discard();
+            const std::string full = editing.undo();
+            check(!full.empty(), name + ": Undo on the full stick says it cannot");
+            same(after, stick.contents(), name + ": and changes nothing");
+            stick.makeRoom();
+        }
+        const std::string undone = editing.undo();
+        check(undone.empty(), name + ": Undo ends well once there is room: " + undone);
+        same(before, stick.contents(), name + ": put back");
+    }
+    EditSessionRegistry::setStickIdentityProbeForTesting({});
+}
+
+// A save that fits is not refused: the reserve the stick should keep is no
+// reason, nor is a save that writes no database held to a database's need.
+void fits()
+{
+    {
+        const std::uint64_t record = backupBytesOf(rating, false);
+        Stick stick("fits");
+        const auto before = stick.contents();
+        Editing editing(stick, "fits");
+        check(editing.session->stage(rating(stick)), "fits: staged");
+        stick.leave(record + 3 * Mib);
+        const std::string error = editing.save();
+        check(error.empty(), "fits: saved: " + error);
+        const std::string undone = editing.undo();
+        check(undone.empty(), "fits: undone on the same stick: " + undone);
+        same(before, stick.contents(), "fits: undone");
+    }
+    Stick stick("no-database");
+    const std::string file = pathToUtf8(stick.pioneer / "MYSETTING.DAT");
+    Editing editing(stick, "no-database");
+    check(editing.session->stage(std::make_unique<WriteSettings>(file)), "no database: staged");
+    stick.leave(ForAJournalOnly);
+    const std::string error = editing.save();
+    check(error.empty() && testing::fileBytes(pathFromUtf8(file)) == "changed\n", "no database: saved: " + error);
+}
+
+}  // namespace
+
+int main(int argc, char **argv)
+{
+    tests::assumeNothingElseRunning();
+    if (argc < 2) {
+        std::cerr << "usage: full_stick_save_test <tests/fixtures/one_stick_two_catalogs>\n";
+        return 2;
+    }
+    fixture = pathFromUtf8(argv[1]);
+    qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
+    const char *own = std::getenv("FULL_STICK_ROOT");
+    realFileSystem = own != nullptr;
+    const fs::path scratch = testing::scratchRoot() / "full_stick_save_test";
+    sticks = own ? pathFromUtf8(own) : scratch / "sticks";
+    if (realFileSystem) {
+        // Filled to the last byte: never a disk anything else uses.
+        std::error_code ec;
+        const fs::space_info space = fs::space(sticks, ec);
+        if (ec || space.capacity > 256 * Mib) {
+            std::cerr << "FULL_STICK_ROOT is not a small file system of its own\n";
+            return 2;
+        }
+    }
+    fs::remove_all(scratch);
+    fs::create_directories(scratch);
+    fs::create_directories(sticks);
+    testing::sandboxSeabassHome(scratch / "home");
+    testing::sandboxSettings(scratch / "config");
+    infrastructure::paths::setStickRootRuleForTesting([](const fs::path &root) { return isUnder(root, sticks); });
+    QCoreApplication app(argc, argv);
+
+    const std::vector<const char *> full{"Not saved", "the stick is full", "Nothing was changed"};
+    const std::vector<const char *> shortOfRoom{"Not saved", "not enough room on the stick", "MB free", "MB is free",
+                                                "Nothing was changed"};
+    const auto tight = [&](const std::string &name, const Make &make, bool playlist) {
+        refused(name, make, playlist, backupBytesOf(make, playlist) + ForAJournalOnly, shortOfRoom);
+    };
+    const char *only = std::getenv("FULL_STICK_CASE");
+    int ran = 0;
+    for (const auto &[name, run] : std::vector<std::pair<std::string, std::function<void()>>>{
+             {"no-room-for-the-backup", [&] { refused("no-backup", rating, false, backupBytesOf(rating, false) / 2, full); }},
+             {"last-byte", [&] { refused("last-byte", rating, false, 0, full); }},
+             {"last-byte-playlist", [&] { refused("last-byte-playlist", playlistAdd, true, 0, full); }},
+             {"tight-rating", [&] { tight("tight-rating", rating, false); }},
+             {"tight-playlist", [&] { tight("tight-playlist", playlistAdd, true); }},
+             {"tight-align", [&] { tight("tight-align", align, false); }},
+             // Room for a copy of the largest database, not for what else
+             // a save may add: refused, to be sure.
+             {"room-for-one-copy",
+              [&] { refused("one-copy", rating, false, backupBytesOf(rating, false) + 400 * Kib, shortOfRoom); }},
+             {"fits", fits},
+             {"filled-rating-undo", [] { filledMeanwhile("filled-rating-undo", rating, false, false); }},
+             {"filled-rating-carry-on", [] { filledMeanwhile("filled-rating-carry-on", rating, false, true); }},
+             {"filled-playlist-undo", [] { filledMeanwhile("filled-playlist-undo", playlistAdd, true, false); }},
+             {"filled-playlist-carry-on", [] { filledMeanwhile("filled-playlist-carry-on", playlistAdd, true, true); }}}) {
+        if (only && name != only) {
+            continue;
+        }
+        const int before = failures;
+        run();
+        ++ran;
+        std::cout << name << (failures == before ? ": passed" : ": FAILED") << std::endl;
+    }
+    check(ran > 0, "a case of that name");
+    fs::remove_all(scratch);
+    return failures == 0 ? 0 : 1;
+}
