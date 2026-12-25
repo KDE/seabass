@@ -30,6 +30,14 @@ TestCase {
         id: pageComponent
         ScanPage {}
     }
+    // As narrow and as wide as the app's window can be.
+    Component {
+        id: headerWindow
+        Window {
+            height: 600
+            visible: true
+        }
+    }
 
     // Matching graduated on 2026-09-17, so its sidebar pane is the layout
     // every run gets, whatever the experimental setting says.
@@ -2166,6 +2174,62 @@ TestCase {
         verify(left > 0 && left + toggle.width <= held.page.width - Theme.pageMargin + 0.5,
                "inside the page: " + left + " to " + (left + toggle.width) + " of " + held.page.width);
         saveScreenshot(held.page, "library_switcher_in_header");
+    }
+
+    function test_theHeaderFitsItsWindow_data() {
+        const rows = [];
+        for (const width of [700, 1100]) {
+            for (const sidebar of [true, false]) {
+                for (const search of [false, true]) {
+                    rows.push({tag: width + (sidebar ? ", sidebar" : "") + (search ? ", search" : ""),
+                               width: width, sidebar: sidebar, search: search});
+                }
+            }
+        }
+        return rows;
+    }
+    // Everything in the header is inside the page and beside the next, the
+    // library picker whole on the right line. With room for it, nothing is
+    // left out or smaller than it is.
+    function test_theHeaderFitsItsWindow(data) {
+        const w = createTemporaryObject(headerWindow, testCase, {width: data.width});
+        verify(waitForRendering(w.contentItem));
+        const page = createTemporaryObject(pageComponent, w.contentItem, {
+            width: data.width, height: 600, stickLabel: "TESTSTICK",
+            rekordboxPath: "/nonexistent/TESTSTICK/PIONEER", enginePath: "/nonexistent/TESTSTICK/Engine Library",
+            playbackController: realPlayback, appSettingsController: realAppSettings});
+        page.playlistSidebarOpen = data.sidebar;
+        waitForRendering(page);
+        // There is no such stick; its message is not looked at here.
+        const error = findChild(page, "scanErrorDialog");
+        tryCompare(error, "opened", true);
+        error.close();
+        tryCompare(error, "visible", false);
+        if (data.search) {
+            page.openSearch();
+            tryCompare(findChild(page, "searchField"), "shownWidth", findChild(page, "searchField").openWidth);
+        }
+        waitForPolish(w);
+        saveScreenshot(page, "browse-header-" + data.tag.replace(/, /g, "-"));
+        const right = page.width - Theme.pageMargin;
+        const toggle = findChild(page, "librarySourceToggle");
+        fuzzyCompare(toggle.mapToItem(page, toggle.width, 0).x, right, 0.5);
+        verify(toggle.width >= toggle.implicitWidth, "whole");
+        let end = 0;
+        for (const name of ["playlistSidebarButton", "searchButton", "searchField", "sortByLabel", "sortCombo", "rowZoomLabel",
+                            "rowSizeSlider"]) {
+            const item = findChild(page, name);
+            if (!item.visible) {
+                verify(name === "searchField" ? !data.search : data.width === 700, name + " is there");
+                continue;
+            }
+            const at = item.mapToItem(page, 0, 0).x;
+            verify(at >= end && at + item.width <= right + 0.5, name + " from " + at + " to " + (at + item.width) + ", after " + end);
+            end = at + item.width;
+            const natural = name === "searchField" ? item.openWidth : item.implicitWidth;
+            verify(data.width === 700 ? item.width >= Math.min(natural, 40) : item.width >= natural - 0.5,
+                   name + " is " + item.width + " wide of " + natural);
+        }
     }
 
     // ---- The Plays column, behind a setting ----

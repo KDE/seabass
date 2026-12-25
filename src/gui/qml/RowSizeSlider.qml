@@ -16,10 +16,15 @@ RowLayout {
     property int stop: 2
     property int lastStop: 3
     signal stopWanted(int stop)
+    // The word goes, and then the slider gives way, where there is no room.
+    property bool labelShown: true
+    readonly property real fullWidth: zoomLabel.implicitWidth + root.spacing + slider.implicitWidth
     spacing: Theme.tightSpacing
 
     Label {
+        id: zoomLabel
         objectName: "rowZoomLabel"
+        visible: root.labelShown
         text: qsTr("Zoom:")
         color: Theme.textMuted
         Layout.alignment: Qt.AlignVCenter
@@ -33,6 +38,9 @@ RowLayout {
         stepSize: 1
         snapMode: Slider.SnapAlways
         implicitWidth: Theme.scaled(120)
+        Layout.fillWidth: true
+        Layout.minimumWidth: Theme.scaled(60)
+        Layout.maximumWidth: implicitWidth
         value: root.stop
         focusPolicy: Qt.TabFocus
         Accessible.name: qsTr("Track row size: %1").arg(RowSizes.names[root.stop])

@@ -5457,6 +5457,18 @@ Page {
             RowLayout {
                 id: headerControlsRow
                 Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                // What the row takes at its natural size. In a window
+                // narrower than that the words "Sort by" and "Zoom:" go
+                // first, then the search field, the combo and the slider
+                // give way: a row that kept its size pushed the library
+                // picker above it out of the window as well.
+                readonly property real searchStart: root.playlistSidebarOpen
+                    ? Math.max(browseColumn.x, sidebarButton.iconOnlyWidth + spacing) : sidebarButton.implicitWidth + spacing
+                readonly property real naturalWidth: searchStart + searchButton.implicitWidth
+                    + (root.searchExpanded ? spacing + searchField.openWidth : 0) + 2 * spacing
+                    + sortByLabel.implicitWidth + spacing + Theme.compactComboWidth + spacing + rowSizeControl.fullWidth
+                readonly property bool tight: naturalWidth > headerLayout.width
                 spacing: 12
                 ToolButton {
                     id: sidebarButton
@@ -5474,6 +5486,9 @@ Page {
                     Layout.maximumWidth: root.playlistSidebarOpen
                                          ? Math.max(iconOnlyWidth, browseColumn.x - headerControlsRow.spacing)
                                          : implicitWidth
+                    // Closed, a long name gives way to the window's edge too.
+                    Layout.fillWidth: !root.playlistSidebarOpen
+                    Layout.minimumWidth: root.playlistSidebarOpen ? -1 : iconOnlyWidth
                     ToolTip.visible: hovered
                     ToolTip.text: root.playlistSidebarOpen ? "Collapse the playlist sidebar" : "Show the playlist sidebar"
                     onClicked: root.playlistSidebarOpen = !root.playlistSidebarOpen
@@ -5526,8 +5541,10 @@ Page {
                     opacity: root.listToolsOpacity
                     enabled: !root.summaryPageShown
                     clip: true
+                    Layout.fillWidth: true
                     Layout.preferredWidth: shownWidth
-                    Layout.minimumWidth: 0
+                    Layout.maximumWidth: shownWidth
+                    Layout.minimumWidth: Math.min(shownWidth, Theme.scaled(120))
                     placeholderText: "Search title, artist, album, or genre..."
                     accessibleName: "Search tracks"
                     clearText: "Clear search"
@@ -5549,10 +5566,11 @@ Page {
                 }
                 Item { Layout.fillWidth: true }
                 Label {
+                    id: sortByLabel
                     objectName: "sortByLabel"
                     text: "Sort by"
                     opacity: root.listToolsOpacity
-                    visible: root.listToolsOpacity > 0
+                    visible: root.listToolsOpacity > 0 && !headerControlsRow.tight
                 }
                 // The only way to Artist, which has no column, and the one
                 // that says when the list is in Playlist Order (a third
@@ -5575,6 +5593,9 @@ Page {
                     // after it, and at 140 the longest entry came out as
                     // "Playlis...".
                     Layout.preferredWidth: Theme.compactComboWidth
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: Theme.scaled(90)
+                    Layout.maximumWidth: Theme.compactComboWidth
                     implicitWidth: Theme.compactComboWidth
                     // As tall as the library picker above it.
                     implicitHeight: Theme.compactControlHeight
@@ -5668,7 +5689,10 @@ Page {
                 }
                 // The track rows' size: "Zoom:" and the slider (RowSizeSlider).
                 RowSizeSlider {
+                    id: rowSizeControl
                     objectName: "rowSizeControl"
+                    labelShown: !headerControlsRow.tight
+                    Layout.maximumWidth: implicitWidth
                     opacity: root.listToolsOpacity
                     visible: root.listToolsOpacity > 0
                     enabled: !root.summaryPageShown
