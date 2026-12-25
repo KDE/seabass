@@ -204,6 +204,29 @@ Page {
         id: addCueController
     }
 
+    // The hot cue pads of the zoomed waveform (#102), the app's one
+    // CuePadController: it edits this page's stick while the page is open,
+    // staged into the same session as everything else here.
+    property var cuePadController: null
+    readonly property bool editsHotCues: true
+    function openCuePads() {
+        if (root.cuePadController) {
+            root.cuePadController.openStick(root.rekordboxPath, root.enginePath);
+        }
+    }
+    Connections {
+        target: root.cuePadController && ("objectName" in root.cuePadController) ? root.cuePadController : null
+        ignoreUnknownSignals: true
+        function onPadsSaved() {
+            root.rescan();
+        }
+    }
+    Component.onDestruction: {
+        if (root.cuePadController) {
+            root.cuePadController.openStick("", "");
+        }
+    }
+
     // A track's rating and comment, edited in the track details (#105),
     // staged into the same session and written by the same Save into
     // every catalog on the stick that lists the file.
@@ -2944,8 +2967,14 @@ Page {
             root.playlistEditController.dropWaitingAdditions();
         }
     }
-    onRekordboxPathChanged: forgetAsksOfThisStick()
-    onEnginePathChanged: forgetAsksOfThisStick()
+    onRekordboxPathChanged: {
+        forgetAsksOfThisStick();
+        Qt.callLater(root.openCuePads);
+    }
+    onEnginePathChanged: {
+        forgetAsksOfThisStick();
+        Qt.callLater(root.openCuePads);
+    }
     // Back on top: an ask that came while another page was over this one.
     StackView.onActivated: missingLibrariesDialog.askNext()
     Connections {
@@ -5103,6 +5132,7 @@ Page {
         rescan();
         // After EditSessionHost has opened the session.
         Qt.callLater(root.offerLeftOverEdits);
+        Qt.callLater(root.openCuePads);
     }
     onFormatChanged: rescan()
     // The library the list is read from. Another one chosen (Engine to
@@ -6505,6 +6535,10 @@ Page {
                         && trackDelegate.streamingSource.length === 0 && !trackDelegate.pendingImport
                         && !trackDelegate.awaitingRead && !trackDelegate.unreadable
 
+                    // Hot cues of it are edited and not saved (#102).
+                    readonly property bool cuesUnsaved: root.cuePadController !== null
+                        && root.cuePadController.pendingRevision >= 0
+                        && root.cuePadController.hasUnsaved(trackDelegate.filePath)
                     readonly property bool isPlaying: playbackController.hasTrack
                         && ((playbackController.currentFormat === root.format
                              && playbackController.currentSourceId === trackDelegate.sourceId)
@@ -6582,7 +6616,9 @@ Page {
                             waveformData: playbackController.waveform
                             look: playbackController.waveformLook
                             format: playbackController.currentFormat
-                            cueData: playbackController.cues
+                            // The rows show the stick's own cues; an edit not
+                            // saved is the dot (rowCuesUnsaved).
+                            cueData: playbackController.stickCues
                             trackDurationMs: playbackController.duration
                             progress: playbackController.duration > 0
                                 ? playbackController.position / playbackController.duration : 0
@@ -7207,6 +7243,20 @@ Page {
                             visible: root.browseTier >= 2
                             text: scanController.cuesPending || trackDelegate.recording ? "" : cueCount
                             Layout.preferredWidth: root.cuesColumnWidth
+                            Rectangle {
+                                objectName: "rowCuesUnsaved"
+                                visible: trackDelegate.cuesUnsaved
+                                x: parent.contentWidth + Theme.scaled(4)
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: Theme.scaled(8)
+                                height: width
+                                radius: width / 2
+                                color: Theme.warnText
+                                HoverHandler { id: cuesUnsavedHover }
+                                ToolTip.visible: cuesUnsavedHover.hovered
+                                ToolTip.delay: 400
+                                ToolTip.text: "Hot cues not saved yet"
+                            }
                         }
                         Label {
                             objectName: "rowCell_plays"
@@ -7236,6 +7286,17 @@ Page {
                                 : "Merge, find matching tracks" + (root.shownPlaylist.length > 0
                                 ? ", remove from this playlist" : "")
                             onClicked: root.openTrackMenu(trackDelegate, rowMenuButton)
+                            // Where the list is too narrow for the Cues column.
+                            Rectangle {
+                                objectName: "rowCuesUnsavedNarrow"
+                                visible: trackDelegate.cuesUnsaved && root.browseTier < 2
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                width: Theme.scaled(8)
+                                height: width
+                                radius: width / 2
+                                color: Theme.warnText
+                            }
                         }
                     }
                 }
@@ -7648,6 +7709,7 @@ Page {
             addCueController: addCueController
             playbackController: root.playbackController
             trackEditController: root.hasTrackEditing ? root.trackEditController : null
+            cuePadController: root.cuePadController
             repairer: root.trackImportController
             rekordboxPath: root.rekordboxPath
             enginePath: root.enginePath

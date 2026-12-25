@@ -215,6 +215,8 @@ Frame {
     // AppSettingsController, for the time shown (played or left) and the
     // popup's zoom. Optional: without it both are the bar's own.
     property var settings: null
+    // CuePadController where the popup may set hot cues (#102), null elsewhere.
+    property var cuePads: null
 
     // ---- The blend from one track to the next (#104) -----------------
     //
@@ -626,6 +628,7 @@ Frame {
         id: zoomPopup
         playbackController: root.controller
         settings: root.settings
+        cuePads: root.cuePads
     }
 
     TrackRingFullscreen {

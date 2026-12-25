@@ -45,6 +45,13 @@ ApplicationWindow {
         onLoadRefusedByRestore: (place) => window.sayDone("Not played. "
                                                           + EditSessionRegistry.readRefusal(place, "play"))
     }
+    // The hot cue pads of the zoomed waveform (#102). One for the app: Browse
+    // Library says which stick's cues can be set, and the player bar's popup
+    // sets them while that page is in front.
+    CuePadController {
+        id: cuePadCtrl
+        player: playbackCtrl
+    }
     // A stick plugged in or taken out: what the player kept about tracks
     // under a mount path may now be about another stick's.
     Connections {
@@ -997,6 +1004,7 @@ ApplicationWindow {
             visible: playbackCtrl.hasTrack
             controller: playbackCtrl
             settings: appSettingsCtrl
+            cuePads: stackView.currentItem && stackView.currentItem.editsHotCues === true ? cuePadCtrl : null
             onTrackDetailsRequested: window.showPlayingTrackDetails()
         }
     }
@@ -1310,6 +1318,7 @@ ApplicationWindow {
         ScanPage {
             id: scanPage
             playbackController: playbackCtrl
+            cuePadController: cuePadCtrl
             appSettingsController: appSettingsCtrl
             updateChecker: updateCtrl
             // Save as FLAC on Own Recordings: the Recordings page's.

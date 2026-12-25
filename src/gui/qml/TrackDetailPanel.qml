@@ -409,6 +409,17 @@ Pane {
         return panel.addCueController.pendingCuesFor(panel.trackFormat, panel.trackLibraryPath, panel.trackSourceId);
     }
 
+    // CuePadController, or null: the hot cue pads edited in the zoomed
+    // waveform (#102) and not saved, for this track.
+    property var cuePadController: null
+    readonly property var pendingPads: panel.cuePadController !== null && panel.cuePadController.pendingRevision >= 0
+        && panel.trackFilePath.length > 0 ? panel.cuePadController.unsavedOn(panel.trackFilePath) : []
+    // Those the last save left alone, and why.
+    readonly property var padsLeftAlone: panel.cuePadController !== null && panel.cuePadController.pendingRevision >= 0
+        && panel.trackFilePath.length > 0 ? panel.cuePadController.leftAloneOn(panel.trackFilePath) : []
+    readonly property var cuesWithPads: panel.pendingPads.length > 0
+        ? panel.cuePadController.withUnsaved(panel.trackFormat, panel.trackFilePath, panel.trackCues) : panel.trackCues
+
     // The waveform is set when a track is shown, not bound: asked again
     // when a write ends (analysisRevision), since during one the player
     // reads nothing and a write may have replaced it.
@@ -942,7 +953,7 @@ Pane {
             Layout.preferredHeight: 80
             // On the timeline of the grid drawn below: an Engine MP3's cues
             // are held on rekordbox's, its grid is on Engine's (#50).
-            cueData: panel.playbackController.cuesOnGridTimeline(panel.trackFormat, panel.trackFilePath, panel.trackCues)
+            cueData: panel.playbackController.cuesOnGridTimeline(panel.trackFormat, panel.trackFilePath, panel.cuesWithPads)
             trackDurationMs: panel.trackDurationMs
             // The same read as the waveform's (one cache entry), only the
             // beats drawn at this width.
@@ -1044,6 +1055,7 @@ Pane {
             id: zoomPopup
             playbackController: panel.playbackController
             settings: panel.appSettingsController
+            cuePads: panel.cuePadController
             // The stick's two libraries where the track is in both; else the
             // library's analysis now against the original kept (one pair of
             // sides at a time: Both stacks every side the box has).
@@ -1193,10 +1205,13 @@ Pane {
 
         // What this track has staged and not saved yet.
         ColumnLayout {
-            visible: panel.pendingCues.length > 0
+            objectName: "unsavedCues"
+            visible: panel.pendingCues.length + panel.pendingPads.length + panel.padsLeftAlone.length > 0
             Layout.fillWidth: true
             spacing: 4
             Label {
+                objectName: "unsavedCuesTitle"
+                visible: panel.pendingCues.length + panel.pendingPads.length > 0
                 text: "Unsaved on this track"
                 font.bold: true
                 color: Theme.warnText
@@ -1219,10 +1234,46 @@ Pane {
                             + " at " + panel.formatDuration(pendingRow.modelData.positionMs / 1000)
                     }
                     ToolButton {
-                        text: "Undo"
+                        text: "Take Back"
                         enabled: !addCueController.writing
                         onClicked: addCueController.unstage(pendingRow.modelData.changeId)
                     }
+                }
+            }
+            Repeater {
+                model: panel.pendingPads
+                delegate: RowLayout {
+                    id: padRow
+                    required property var modelData
+                    objectName: "unsavedPad" + padRow.modelData.pad
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Label {
+                        objectName: "unsavedPadText"
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        textFormat: Text.PlainText
+                        color: Theme.text
+                        text: padRow.modelData.change
+                    }
+                    ToolButton {
+                        objectName: "unsavedPadTakeBack"
+                        text: "Take Back"
+                        enabled: !addCueController.writing
+                        onClicked: panel.cuePadController.takeBackOn(panel.trackFilePath, padRow.modelData.pad)
+                    }
+                }
+            }
+            Repeater {
+                model: panel.padsLeftAlone
+                delegate: Label {
+                    required property string modelData
+                    objectName: "padLeftAlone"
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    textFormat: Text.PlainText
+                    color: Theme.textMuted
+                    text: modelData
                 }
             }
         }
