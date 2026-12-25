@@ -1034,12 +1034,12 @@ full_stick() {
 }
 
 # Issue #27: the same stick filled to leave room for the save. Besides its
-# backup a save needs what putting it back could take: twice the largest
-# database, the clusters its files can grow by, 0.4 MB at most for this one's
-# three databases, and 1 MB (#470). How much that is for this
+# backup a save needs what putting it back could take: the largest file, as
+# much again or 4.2 MB for OneLibrary's log, the clusters its files can grow
+# by, 0.4 MB at most for this one's three databases, and 1 MB (#470). How much that is for this
 # save on the small virtual stick is measured, not worked out:
 # tests/full_stick_save_docker.sh <build> smallest-room-rig prints it. The
-# margin here is that and about 1 MB for a stick with larger databases.
+# margin here is that, about 6.8 MB, and 1 MB for a stick with larger files.
 # The save leaves its undo enough room, so the test fills the stick again to
 # see it refused for space, saying so (a refusal that blamed the backup is
 # what #27 was), takes that filling away and sees it go through. Records may
@@ -1055,7 +1055,7 @@ full_stick() {
 #           can run at all; the store clears up its own half-written
 #           record, nothing is left, and the check passes having tested
 #           nothing about the discard.
-#   4 MB    everything fits. The save succeeds; this is the undo's pass.
+#   8 MB    everything fits. The save succeeds; this is the undo's pass.
 #
 # Between them the backup fits (about 460 KB on these sticks) and what is
 # left does not do to put the save back, so it is refused before its first
@@ -1068,7 +1068,7 @@ full_stick() {
 #
 # No fixed number: where the window starts moves with the catalog and the
 # cluster size. Before #470 it was tens of kilobytes wide, and round 8 spent
-# four fills missing it; now it is over a megabyte.
+# four fills missing it; now it is over five megabytes.
 #
 # So the check searches instead of guessing: fill to 256 KB, and while
 # the save is refused for its BACKUP, hand back one cluster at a time and
@@ -1088,7 +1088,7 @@ full_stick_undo() {
     # already on the stick. C6 removes it.
     local keep=0
     f4_real_stick && rig_wants C6-target-too-small && keep=1
-    fill_and_run 4096 LiveFullStick::test_undoOnANearlyFullStick 1 "$keep"
+    fill_and_run 8192 LiveFullStick::test_undoOnANearlyFullStick 1 "$keep"
 }
 
 cli_sync_dry_run() {

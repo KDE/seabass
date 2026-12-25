@@ -620,7 +620,12 @@ void boundary(std::uint64_t missing)
             }
             growth = std::max(growth, sum);
         }
-        needed = 2 * largest + growth + Mib;
+        // OneLibrary's log: 1000 pages before SQLite folds it, and the last
+        // commit's.
+        const std::uint64_t log = (1000 + 64) * (4096 + 24);
+        check(files.contains((stick.pioneer / "rekordbox" / "exportLibrary.db").lexically_normal()) && log > largest,
+              name + ": a rating writes OneLibrary, a small one");
+        needed = log + largest + growth + Mib;
     }
     // The same answer all through the save, so what the backup takes is no
     // part of it.
@@ -658,7 +663,7 @@ void fits()
         const auto before = stick.contents();
         Editing editing(stick, "fits");
         check(editing.session->stage(rating(stick)), "fits: staged");
-        stick.leave(record + 3 * Mib);
+        stick.leave(record + 7 * Mib);
         const std::string error = editing.save();
         check(error.empty(), "fits: saved: " + error);
         const std::string undone = editing.undo();
@@ -725,7 +730,7 @@ void manyOneLibraryTracks()
 {
     const std::string name = "onelibrary-tracks";
     constexpr std::size_t Tracks = 20;
-    constexpr std::uint64_t Room = 4 * Mib;  // for the database, not for the analysis files
+    constexpr std::uint64_t Room = 8 * Mib;  // for the database, not for the analysis files
     Stick stick(name);
     const std::string pioneer = pathToUtf8(stick.pioneer);
     std::vector<domain::Track> tracks;

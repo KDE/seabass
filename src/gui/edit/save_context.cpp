@@ -889,6 +889,12 @@ std::uint64_t sizeAfterSave(const std::string &file, std::optional<std::uint64_t
 
 std::string databaseOf(const std::string &path);
 
+// How long OneLibrary's write-ahead log gets. SQLite looks after each commit,
+// and folds it from 1000 pages of 4096 bytes on, each with a header of 24
+// (SQLCipher's defaults, which nothing here changes); then it is written from
+// its start again. The commit that gets it there can bring 64 pages more.
+constexpr std::uint64_t OneLibraryLogBytes = (1000 + 64) * (4096 + 24);
+
 // For the log, the backup's own files and clusters, beside the copy.
 constexpr std::uint64_t LateBackupReserve = 1024 * 1024;
 
@@ -933,6 +939,7 @@ std::uint64_t SaveContext::roomToPutBack(const std::vector<BackupTarget> &target
     }
     std::uint64_t largest = 0;
     std::uint64_t largestDatabase = 0;
+    std::uint64_t log = 0;
     infrastructure::backup::ClusterGrowth growth;
     const std::set<std::string> audio = domain::importableExtensions({"engine"});  // the library that takes the most
     for (const auto &[key, written] : files) {
@@ -950,6 +957,9 @@ std::uint64_t SaveContext::roomToPutBack(const std::vector<BackupTarget> &target
         if (written.file.ends_with(".db") || written.file.ends_with(".pdb")) {
             largestDatabase = std::max(largestDatabase, size);
         }
+        if (!ec && asciiLower(written.file).ends_with("exportlibrary.db")) {
+            log = OneLibraryLogBytes;
+        }
         // A -wal or -journal that is there: the first write folds it in and
         // removes it, and it goes back whole.
         for (const std::string &sidecar : walSidecarsOf(written.file)) {
@@ -962,7 +972,7 @@ std::uint64_t SaveContext::roomToPutBack(const std::vector<BackupTarget> &target
         }
         growth.add(size, sizeAfterSave(written.file, ec ? std::nullopt : std::optional<std::uint64_t>(size), written.changes));
     }
-    return largestDatabase == 0 ? 0 : largestDatabase + largest + growth.bytes() + Base;
+    return largestDatabase == 0 ? 0 : std::max(largestDatabase, log) + largest + growth.bytes() + Base;
 }
 
 std::uint64_t SaveContext::roomToSave(const std::vector<BackupTarget> &targets)

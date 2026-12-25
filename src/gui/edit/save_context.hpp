@@ -445,7 +445,9 @@ public:
     // - the largest database once more for what the save adds before that: a
     //   -wal or -journal, new pages, a file the change writes beside the old
     //   one. A save large enough to fill more goes through a scratch copy,
-    //   which asks for the same two (hasRoomForWholeFileReplace());
+    //   which asks for the same two (hasRoomForWholeFileReplace()). For
+    //   OneLibrary at least 4.2 MiB, however small it is: its -wal takes the
+    //   pages of every commit until SQLite folds it;
     // - the clusters the files grow by for good (ClusterGrowth), by what a
     //   save can add to each kind of file (sizeAfterSave()). They are still
     //   taken when the putting back begins. A -wal or -journal that is there
