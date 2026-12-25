@@ -3591,6 +3591,19 @@ if(TARGET seabass_edit)
     set_tests_properties(engine_membership_change_test PROPERTIES LABELS "integration"
         ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
 
+    # Saves on a stick that is nearly full (#470): refused before anything is
+    # written, unless all of it can be put back.
+    add_executable(full_stick_save_test tests/full_stick_save_test.cpp)
+    target_include_directories(full_stick_save_test PRIVATE src tests)
+    target_link_libraries(full_stick_save_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB DjInterop SQLite::SQLite3)
+    if(NOT WIN32)
+        target_link_libraries(full_stick_save_test PRIVATE ${CMAKE_DL_LIBS})
+    endif()
+    add_test(NAME full_stick_save_test COMMAND full_stick_save_test
+        ${CMAKE_SOURCE_DIR}/tests/fixtures/one_stick_two_catalogs)
+    set_tests_properties(full_stick_save_test PROPERTIES LABELS "integration"
+        ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
+
     add_executable(playlist_edit_changes_test tests/playlist_edit_changes_test.cpp)
     target_include_directories(playlist_edit_changes_test PRIVATE src tests)
     target_link_libraries(playlist_edit_changes_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB DjInterop SQLite::SQLite3)
