@@ -782,7 +782,7 @@ TestCase {
             compare(tool.opacity, 0);
         }
         zoom.opacityChanged.disconnect(note);
-        verify(seen.some(o => o > 0.05 && o < 0.95), "it fades out: " + JSON.stringify(seen));
+        let faded = seen.some(o => o > 0.05 && o < 0.95);
         verify(!part(page, "searchField").visible);
         verify(sidebarButton.visible, "the rest of the bar stays");
         compare(sidebarButton.opacity, 1);
@@ -802,6 +802,19 @@ TestCase {
         tryCompare(list, "count", 6);
         compare(field.text, "");
         compare(page.searchExpanded, false);
+        // A busy machine may draw nothing between the start of the fade and
+        // its end: looked at again then, a few times.
+        for (let again = 0; again < 5 && !faded; ++again) {
+            pick(page, "Held Playlist");
+            tryCompare(zoom, "opacity", 1);
+            seen.length = 0;
+            zoom.opacityChanged.connect(note);
+            pick(page, "Sets");
+            tryCompare(zoom, "visible", false);
+            zoom.opacityChanged.disconnect(note);
+            faded = seen.some(o => o > 0.05 && o < 0.95);
+        }
+        verify(faded, "it fades out: " + JSON.stringify(seen));
     }
 
     function test_browseShowAllTracksListsTheFolder() {
