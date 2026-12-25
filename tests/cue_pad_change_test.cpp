@@ -27,9 +27,11 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iomanip>
 #include <iostream>
 #include <iterator>
 #include <limits>
+#include <locale>
 #include <map>
 #include <memory>
 #include <optional>
@@ -1247,15 +1249,21 @@ std::string placesOf(const Stick &stick, int pad)
 {
     const PadHeld held = stick.held(pad);
     std::ostringstream out;
-    out.precision(17);
+    // Read below with a point, in every language.
+    out.imbue(std::locale::classic());
+    out << std::fixed << std::setprecision(6);
     for (const std::optional<CuePoint> *cue :
          {&held.rekordbox.newer, &held.rekordbox.older, &held.oneLibrary.newer, &held.oneLibrary.older}) {
-        out << (*cue ? std::to_string((*cue)->positionMs) : "none") << " ";
+        if (*cue) {
+            out << (*cue)->positionMs << " ";
+        } else {
+            out << "none ";
+        }
     }
     const auto engine = stick.has.engine ? stick.enginePad(pad) : std::nullopt;
     out << "Engine ";
     if (engine) {
-        out << engine->sample_offset;
+        out << std::defaultfloat << std::setprecision(17) << engine->sample_offset;
     }
     return out.str();
 }
