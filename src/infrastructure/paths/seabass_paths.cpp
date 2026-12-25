@@ -226,7 +226,7 @@ std::function<void(const fs::path &, std::set<std::string> &)> &folderListingTes
 fs::path storedPath(const std::string &path)
 {
     std::string separated = path;
-    if (fs::path::preferred_separator == '/') {
+    if (fs::path::preferred_separator == '/') {  // path-ok: the system's separator, for a file path
         std::replace(separated.begin(), separated.end(), '\\', '/');
     }
     return pathFromUtf8(separated);
