@@ -8326,6 +8326,36 @@ if(NOT WIN32)
     set_tests_properties(cli_library_gone_at_prompt PROPERTIES TIMEOUT 300)
 endif()
 
+# #472: a seabass-cli command that fails puts back what it wrote, and does not
+# start without room for that. In the test's own process, which makes the
+# stick full and lets writes fail; linked as seabass-cli itself is.
+add_executable(cli_put_back_test
+    tests/cli_put_back_test.cpp
+    tests/cli_main_for_test.cpp
+    src/cli/console.cpp
+    src/cli/terminal_progress_reporter.cpp
+    src/cli/damage_filesystem.cpp
+)
+target_include_directories(cli_put_back_test PRIVATE src tests)
+target_link_libraries(cli_put_back_test PRIVATE seabass_core seabass_commit ZLIB::ZLIB SQLite::SQLite3)
+if(NOT WIN32)
+    target_link_libraries(cli_put_back_test PRIVATE ${CMAKE_DL_LIBS})
+endif()
+if(TARGET seabass_taglib)
+    target_link_libraries(cli_put_back_test PRIVATE seabass_taglib)
+endif()
+if(TARGET seabass_audio_qt)
+    target_link_libraries(cli_put_back_test PRIVATE seabass_audio_qt)
+endif()
+foreach(_case sync_onelibrary_fails sync_analysis_file_fails sync_put_back_fails sync_no_room
+        sync_after_unfinished_save sync_forced consolidate_fails consolidate_no_room
+        copy_grids_record_fails copy_grids_row_fails copy_grids_no_room let_player_analyse_fails)
+    add_test(NAME cli_put_back_${_case} COMMAND cli_put_back_test ${CMAKE_SOURCE_DIR}/tests/fixtures ${_case})
+    # A bare flag with no PATH would look for a real stick.
+    set_tests_properties(cli_put_back_${_case} PROPERTIES
+        ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen" TIMEOUT 300)
+endforeach()
+
 add_executable(onelibrary_playlist_tree_test tests/onelibrary_playlist_tree_test.cpp)
 target_link_libraries(onelibrary_playlist_tree_test PRIVATE seabass_core_testing ZLIB::ZLIB)
 target_include_directories(onelibrary_playlist_tree_test PRIVATE src tests)

@@ -1,0 +1,507 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// What seabass-cli does when it cannot finish what it writes (#472): every
+// file of the libraries goes back to what it was, and it does not start
+// without the room for that.
+//
+//   cli_put_back_test <tests/fixtures> <case>
+//
+// One case a run, one command a case (a program makes one application
+// object). Always on a copy, with --rekordbox and --engine naming it; it
+// refuses to run where a command could look for a real stick.
+
+#include <algorithm>
+#include <atomic>
+#include <cerrno>
+#include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iostream>
+#include <iterator>
+#include <map>
+#include <optional>
+#include <set>
+#include <sstream>
+#include <string>
+#include <system_error>
+#include <vector>
+
+#include "application/path_key.hpp"
+#include "infrastructure/backup/filesystem_backup_store.hpp"
+#include "infrastructure/backup/interrupted_save.hpp"
+#include "infrastructure/backup/stick_locks.hpp"
+#include "infrastructure/backup/stick_space.hpp"
+#include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
+
+#include "fixture_copy.hpp"
+#include "onelibrary_rows_fixture.hpp"
+#include "scratch_path.hpp"
+// After the rest: sqlcipher_dyn.hpp has constants sqlite3.h would replace.
+#include "engine_rates_fixture.hpp"
+
+int seabassCliMain(int argc, char **argv);
+
+using namespace seabass;
+namespace fs = std::filesystem;
+namespace backup = infrastructure::backup;
+
+namespace
+{
+
+int failures = 0;
+
+void check(bool ok, const std::string &what)
+{
+    if (!ok) {
+        ++failures;
+        std::cerr << "FAILED: " << what << "\n";
+    }
+}
+
+fs::path fixtures;
+constexpr std::uint64_t Kib = 1024;
+constexpr std::uint64_t Mib = 1024 * Kib;
+
+std::string bytesIn(const fs::path &file)
+{
+    std::ifstream in(file, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+bool isUnder(const fs::path &path, const fs::path &folder)
+{
+    return application::pathIsAtOrUnder(pathToUtf8(path), pathToUtf8(folder));
+}
+
+std::uint64_t usedBytes(const fs::path &root)
+{
+    std::uint64_t used = 0;
+    std::error_code ec;
+    for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code entryEc;
+        const std::uintmax_t size = it->is_regular_file(entryEc) ? it->file_size(entryEc) : 0;
+        used += entryEc ? 0 : static_cast<std::uint64_t>(size);
+    }
+    return used;
+}
+
+struct Stick
+{
+    fs::path root = testing::scratchRoot() / "stick";
+    fs::path pioneer = root / "PIONEER";
+    fs::path engine = root / "Engine Library";
+    std::string mdb = pathToUtf8(engine / "Database2" / "m.db");
+    // What the made-up stick holds at most.
+    std::atomic<std::uint64_t> capacity{std::uint64_t{1} << 40};
+
+    ~Stick()
+    {
+        backup::spaceMeterForTesting() = {};
+        infrastructure::setDurableStepFailureForTests({});
+        infrastructure::rekordbox::RekordboxCueWriter::setAfterWriteForTesting({});
+        std::error_code ec;
+        fs::remove_all(root, ec);
+    }
+
+    void bothLibraries()
+    {
+        std::error_code ec;
+        testing::copyPioneerFixture(fixtures / "anonymized_library" / "rekordbox", pioneer, ec);
+        check(!ec, "the rekordbox side copies: " + ec.message());
+        fs::copy(fixtures / "anonymized_library" / "engine", engine, fs::copy_options::recursive, ec);
+        check(!ec, "the Engine side copies: " + ec.message());
+    }
+
+    // Three copies of one song, all of the same bytes so that no decoder is
+    // needed to line them up; the first has a cue.
+    void threeCopies()
+    {
+        std::error_code ec;
+        fs::create_directories(root, ec);
+        fs::copy(fixtures / "duplicate_engine_library", engine, fs::copy_options::recursive, ec);
+        check(!ec, "the Engine library copies: " + ec.message());
+        engineSql("CREATE TEMP TABLE third AS SELECT * FROM Track WHERE id = 2;"
+                  "UPDATE third SET id = NULL, path = '../folderC/Duplicate Song.mp3', originTrackId = NULL,"
+                  " originDatabaseUuid = NULL;"
+                  "INSERT INTO Track SELECT * FROM third;"
+                  "DROP TABLE third;");
+        testing::giveRowsASampleRate(engine);
+        for (const char *folder : {"folderA", "folderB", "folderC"}) {
+            testing::writeFileAtRate(root / folder / "Duplicate Song.mp3", 44100);
+        }
+    }
+
+    void engineSql(const std::string &sql) const
+    {
+        sqlite3 *db = nullptr;
+        char *message = nullptr;
+        const bool ok = sqlite3_open_v2(mdb.c_str(), &db, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK
+            && sqlite3_exec(db, sql.c_str(), nullptr, nullptr, &message) == SQLITE_OK;
+        check(ok, "m.db takes: " + sql + ": " + (message ? message : ""));
+        sqlite3_free(message);
+        sqlite3_close(db);
+    }
+    void engineRefusesTrack(int id) const
+    {
+        engineSql("CREATE TRIGGER seabass_test_refuse BEFORE UPDATE ON PerformanceData WHEN NEW.trackId = "
+                  + std::to_string(id) + " BEGIN SELECT RAISE(ABORT, 'refused by the test'); END;");
+    }
+
+    void leave(std::uint64_t bytes)
+    {
+        capacity = usedBytes(root) + bytes;
+        backup::spaceMeterForTesting() = [this](const fs::path &path, std::error_code &) {
+            const std::uint64_t used = usedBytes(root);
+            backup::SpaceFigures figures;
+            figures.filesystemBytes = !isUnder(path, root) ? std::uint64_t{1} << 40
+                : used >= capacity                         ? 0
+                                                           : capacity - used;
+            return std::optional<backup::SpaceFigures>(figures);
+        };
+    }
+
+    std::string backups() const { return backup::backupDirForStickRoot(pathToUtf8(root)); }
+    std::set<std::string> records() const
+    {
+        std::set<std::string> ids;
+        std::error_code ec;
+        for (fs::directory_iterator it(pathFromUtf8(backups()), ec), end; !ec && it != end; it.increment(ec)) {
+            if (it->is_directory()) {
+                ids.insert(pathToUtf8(it->path().filename()));
+            }
+        }
+        return ids;
+    }
+
+    // Every file but the backups and the log. Not SQLite's -shm nor an empty
+    // -wal, which hold nothing.
+    std::map<std::string, std::string> contents() const
+    {
+        const std::string log = pathToGenericUtf8(infrastructure::paths::stickOperationLog(root));
+        std::map<std::string, std::string> out;
+        for (const auto &entry : fs::recursive_directory_iterator(root)) {
+            const std::string path = pathToGenericUtf8(entry.path());
+            if (!entry.is_regular_file() || isUnder(entry.path(), pathFromUtf8(backups())) || path == log
+                || path.ends_with("-shm") || (path.ends_with("-wal") && entry.file_size() == 0)) {
+                continue;
+            }
+            out[pathToGenericUtf8(entry.path().lexically_relative(root))] = bytesIn(entry.path());
+        }
+        return out;
+    }
+};
+
+struct Run
+{
+    int exitCode = 0;
+    std::string said;
+};
+
+Run runCli(const Stick &stick, std::vector<std::string> args, bool rekordbox = true)
+{
+    args.insert(args.begin(), "seabass-cli");
+    if (rekordbox) {
+        args.insert(args.end(), {"--rekordbox", pathToUtf8(stick.pioneer)});
+    }
+    args.insert(args.end(), {"--engine", pathToUtf8(stick.engine)});
+    std::vector<char *> argv;
+    for (std::string &arg : args) {
+        argv.push_back(arg.data());
+    }
+    argv.push_back(nullptr);
+    std::ostringstream said;
+    std::streambuf *const out = std::cout.rdbuf(said.rdbuf());
+    std::streambuf *const err = std::cerr.rdbuf(said.rdbuf());
+    Run run;
+    run.exitCode = seabassCliMain(static_cast<int>(args.size()), argv.data());
+    std::cout.rdbuf(out);
+    std::cerr.rdbuf(err);
+    run.said = said.str();
+    // The end of it, for a check that fails.
+    std::cout << "exit code " << run.exitCode << ", and at the end:\n"
+              << run.said.substr(run.said.size() - std::min<std::size_t>(run.said.size(), 1500)) << "\n";
+    return run;
+}
+
+void sameContents(const Stick &stick, const std::map<std::string, std::string> &before, const std::string &what)
+{
+    const auto after = stick.contents();
+    int told = 0;
+    for (const auto &[file, bytes] : before) {
+        const auto now = after.find(file);
+        if ((now == after.end() || now->second != bytes) && ++told <= 5) {
+            check(false, what + ": " + file + (now == after.end() ? " is gone" : " is not what it was"));
+        }
+    }
+    for (const auto &[file, bytes] : after) {
+        if (!before.contains(file) && ++told <= 5) {
+            check(false, what + ": " + file + " is new");
+        }
+    }
+    check(told == 0, what + ": files that differ: " + std::to_string(told));
+}
+
+// A command that failed with a write behind it, and is as if it never ran.
+void putBack(const Stick &stick, const std::map<std::string, std::string> &before, const Run &run)
+{
+    check(run.exitCode == 1, "it fails, by its exit code too");
+    sameContents(stick, before, "put back");
+    check(run.said.find("everything was put back as it was") != std::string::npos, "it says that everything went back");
+    check(stick.records().empty(), "no backup is left of what never happened");
+    check(!fs::exists(backup::interruptedSaveNote(stick.backups())), "the app is not told of an unfinished save");
+}
+
+void refusedForRoom(const Stick &stick, const std::map<std::string, std::string> &before, const Run &run)
+{
+    check(run.exitCode == 1, "it refuses, by its exit code too");
+    sameContents(stick, before, "refused");
+    check(run.said.find("there is not enough room on the stick") != std::string::npos
+              && run.said.find("Nothing was changed") != std::string::npos,
+          "it says why, and that nothing was changed");
+    check(stick.records().empty(), "its backup does not stay on a stick without room");
+    check(!fs::exists(backup::interruptedSaveNote(stick.backups())), "the app is not told of an unfinished save");
+}
+
+const std::vector<std::string> Sync{"sync", "--auto"};
+const std::vector<std::string> Consolidate{"scan", "--auto"};
+const std::vector<std::string> CopyGrids{"copy-beatgrids", "--auto"};
+
+void readyToSync(Stick &stick)
+{
+    stick.bothLibraries();
+    testing::giveRowsASampleRate(stick.engine);
+}
+
+// Engine and DeviceLibrary have their cues when OneLibrary refuses its own.
+void syncOneLibraryFails()
+{
+    Stick stick;
+    readyToSync(stick);
+    for (const std::string on : {"INSERT", "UPDATE"}) {
+        testing::execOnOneLibrary(pathToUtf8(stick.root), "CREATE TRIGGER seabass_test_no_" + on + " BEFORE " + on
+                                                              + " ON cue BEGIN SELECT RAISE(ABORT, 'refused by the test'); END;");
+    }
+    const auto before = stick.contents();
+    const std::string engineBefore = bytesIn(pathFromUtf8(stick.mdb));
+    int written = 0;
+    bool engineWritten = false;
+    infrastructure::rekordbox::RekordboxCueWriter::setAfterWriteForTesting([&](const std::string &) {
+        ++written;
+        engineWritten = engineWritten || bytesIn(pathFromUtf8(stick.mdb)) != engineBefore;
+    });
+    const Run run = runCli(stick, Sync);
+    check(written > 0 && engineWritten, "the other two libraries were written first");
+    putBack(stick, before, run);
+}
+
+// The analysis file written as the third one: once (`forGood` false), so that
+// the ones before it can go back, or every one from there on.
+struct NoMoreAnalysisFiles
+{
+    explicit NoMoreAnalysisFiles(bool forGood)
+    {
+        infrastructure::setDurableStepFailureForTests(
+            [forGood, written = 0](const std::string &path, infrastructure::DurableStep step) mutable {
+                if (step != infrastructure::DurableStep::Write || path.find("USBANLZ") == std::string::npos) {
+                    return 0;
+                }
+                ++written;
+                return written == 3 || (forGood && written > 3) ? EIO : 0;
+            });
+    }
+    ~NoMoreAnalysisFiles() { infrastructure::setDurableStepFailureForTests({}); }
+};
+
+void syncAnalysisFileFails()
+{
+    Stick stick;
+    readyToSync(stick);
+    const auto before = stick.contents();
+    Run run;
+    {
+        const NoMoreAnalysisFiles fails(false);
+        run = runCli(stick, Sync);
+    }
+    putBack(stick, before, run);
+}
+
+// Nor can it be put back: the backup stays, and the app's note names it.
+void syncPutBackFails()
+{
+    Stick stick;
+    readyToSync(stick);
+    const auto before = stick.contents();
+    Run run;
+    {
+        const NoMoreAnalysisFiles fails(true);
+        run = runCli(stick, Sync);
+    }
+    check(run.exitCode == 1, "it fails, by its exit code too");
+    check(stick.contents() != before, "the stick is half written, or this case shows nothing");
+    const auto note = backup::readInterruptedSaveNote(stick.backups());
+    const std::set<std::string> noted(note.ids.begin(), note.ids.end());
+    check(!note.ids.empty() && noted == stick.records(), "the note the app reads names the backup");
+    check(run.said.find("Undo Last Save") != std::string::npos, "it says what to do");
+    for (const std::string &id : note.ids) {
+        check(run.said.find(id) != std::string::npos, "it says where the backup is");
+    }
+    // What the app's Undo Last Save does with that note.
+    backup::FilesystemBackupStore store(stick.backups(), pathToUtf8(stick.root));
+    store.holdRootAsGiven();
+    for (auto id = note.ids.rbegin(); id != note.ids.rend(); ++id) {
+        check(store.restore(*id), "the app can put it back later: " + store.lastRestoreError());
+    }
+    sameContents(stick, before, "put back later");
+}
+
+void syncNoRoom()
+{
+    Stick stick;
+    readyToSync(stick);
+    const auto before = stick.contents();
+    stick.leave(4 * Mib);  // the backup fits, m.db twice does not
+    refusedForRoom(stick, before, runCli(stick, Sync));
+}
+
+// A save the app did not finish is settled there first.
+void syncAfterUnfinishedSave()
+{
+    Stick stick;
+    readyToSync(stick);
+    std::error_code ec;
+    fs::create_directories(pathFromUtf8(stick.backups()), ec);
+    const std::vector<std::string> earlier{"20260101T000000-sync"};
+    check(backup::noteSaveInProgress(stick.backups(), earlier), "the note of an unfinished save");
+    const auto before = stick.contents();
+    const Run run = runCli(stick, Sync);
+    check(run.exitCode == 1, "it refuses, by its exit code too");
+    sameContents(stick, before, "refused");
+    check(run.said.find("did not finish") != std::string::npos && run.said.find("--force") != std::string::npos,
+          "it says why, and what to do");
+    check(backup::readInterruptedSaveNote(stick.backups()).ids == earlier, "the note stays");
+    check(stick.records().empty(), "no backup was made");
+}
+
+// The same with --force: written, and the note is the earlier save's again.
+void syncForced()
+{
+    Stick stick;
+    readyToSync(stick);
+    std::error_code ec;
+    fs::create_directories(pathFromUtf8(stick.backups()), ec);
+    const std::vector<std::string> earlier{"20260101T000000-sync"};
+    check(backup::noteSaveInProgress(stick.backups(), earlier), "the note of an unfinished save");
+    std::vector<std::string> duringTheWrite;
+    infrastructure::rekordbox::RekordboxCueWriter::setAfterWriteForTesting([&](const std::string &) {
+        duringTheWrite = backup::readInterruptedSaveNote(stick.backups()).ids;
+    });
+    std::vector<std::string> args = Sync;
+    args.push_back("--force");
+    const Run run = runCli(stick, args);
+    check(run.exitCode == 0, "it goes through");
+    check(duringTheWrite.size() == earlier.size() + stick.records().size() && duringTheWrite.front() == earlier.front(),
+          "while it writes, the note names its backup after the earlier ones");
+    check(backup::readInterruptedSaveNote(stick.backups()).ids == earlier, "afterwards it names the earlier save alone");
+}
+
+void consolidateFails()
+{
+    Stick stick;
+    stick.threeCopies();
+    stick.engineRefusesTrack(3);
+    const auto before = stick.contents();
+    const Run run = runCli(stick, Consolidate, false);
+    check(run.said.find("missing on 2 other") != std::string::npos, "two copies were to get the cues");
+    putBack(stick, before, run);
+}
+
+void consolidateNoRoom()
+{
+    Stick stick;
+    stick.threeCopies();
+    const auto before = stick.contents();
+    stick.leave(600 * Kib);
+    refusedForRoom(stick, before, runCli(stick, Consolidate, false));
+}
+
+// All grids are in m.db when their record cannot be written: a folder is
+// where its temporary file goes.
+void copyGridsRecordFails()
+{
+    Stick stick;
+    stick.bothLibraries();
+    fs::create_directories(stick.root / "Seabass" / "beat-grids.tsv.tmp-seabass-write" / "in the way");
+    const auto before = stick.contents();
+    putBack(stick, before, runCli(stick, CopyGrids));
+}
+
+// One row of 185: 25, which the player has analysed.
+void copyGridsRowFails()
+{
+    Stick stick;
+    stick.bothLibraries();
+    stick.engineRefusesTrack(25);
+    const auto before = stick.contents();
+    putBack(stick, before, runCli(stick, CopyGrids));
+}
+
+void copyGridsNoRoom()
+{
+    Stick stick;
+    stick.bothLibraries();
+    const auto before = stick.contents();
+    stick.leave(4 * Mib);
+    refusedForRoom(stick, before, runCli(stick, CopyGrids));
+}
+
+void letPlayerAnalyseFails()
+{
+    Stick stick;
+    stick.bothLibraries();
+    stick.engineRefusesTrack(25);
+    stick.engineSql("CREATE TRIGGER seabass_test_refuse_row BEFORE UPDATE ON Track WHEN NEW.id = 25"
+                    " BEGIN SELECT RAISE(ABORT, 'refused by the test'); END;");
+    const auto before = stick.contents();
+    putBack(stick, before, runCli(stick, {"copy-beatgrids", "--auto", "--let-player-analyse"}));
+}
+
+}  // namespace
+
+int main(int argc, char **argv)
+{
+    const std::map<std::string, std::function<void()>> cases{
+        {"sync_onelibrary_fails", syncOneLibraryFails},
+        {"sync_analysis_file_fails", syncAnalysisFileFails},
+        {"sync_put_back_fails", syncPutBackFails},
+        {"sync_no_room", syncNoRoom},
+        {"sync_after_unfinished_save", syncAfterUnfinishedSave},
+        {"sync_forced", syncForced},
+        {"consolidate_fails", consolidateFails},
+        {"consolidate_no_room", consolidateNoRoom},
+        {"copy_grids_record_fails", copyGridsRecordFails},
+        {"copy_grids_row_fails", copyGridsRowFails},
+        {"copy_grids_no_room", copyGridsNoRoom},
+        {"let_player_analyse_fails", letPlayerAnalyseFails},
+    };
+    const char *ignored = std::getenv("SEABASS_IGNORE_REMOVABLE_MEDIA");
+    if (ignored == nullptr || std::string(ignored) != "1") {
+        std::cerr << "SEABASS_IGNORE_REMOVABLE_MEDIA is not 1: not run, a real stick could be found\n";
+        return 2;
+    }
+    if (argc != 3 || !cases.contains(argv[2])) {
+        std::cerr << "usage: cli_put_back_test <tests/fixtures> <case>\n";
+        return 2;
+    }
+    fixtures = pathFromUtf8(argv[1]);
+    testing::sandboxSeabassHome(testing::scratchRoot() / "home");
+    cases.at(argv[2])();
+    std::cout << argv[2] << (failures == 0 ? " OK\n" : " FAILED\n");
+    return failures == 0 ? 0 : 1;
+}

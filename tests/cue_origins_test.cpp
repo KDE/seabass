@@ -4369,35 +4369,10 @@ bool execOn(const fs::path &dbFile, const std::string &sql)
     return ok;
 }
 
-// Whether `record` says, for every cue of `row` away from `before`, where
-// it is now, and nothing else: the record matches the cues on the row.
-bool recordMatchesRow(const std::optional<CueOrigins> &record, const std::string &library,
-                      const std::vector<CuePoint> &before, const std::vector<CuePoint> &row)
-{
-    const CueOrigins expected = domain::withCueMoves(CueOrigins{"k", "/f", {}}, library, before, row, "sync", 1);
-    const std::size_t lines = record ? record->cues.size() : 0;
-    if (lines != expected.cues.size()) {
-        return false;
-    }
-    for (const domain::CueOrigin &want : expected.cues) {
-        bool found = false;
-        for (const domain::CueOrigin &line : record->cues) {
-            found = found
-                || (line.library == want.library && line.origin.kind == want.origin.kind
-                    && line.origin.hotCueNumber == want.origin.hotCueNumber
-                    && closeTo(line.origin.positionMs, want.origin.positionMs) && closeTo(line.lastMs, want.lastMs));
-        }
-        if (!found) {
-            return false;
-        }
-    }
-    return true;
-}
-
 // Engine's cue columns have no transaction over them: the sync's write
 // fails after the hot cues are in (a trigger in m.db refuses the loops).
-// The record then says where the cues landed, not where they were before
-// (put back) nor where they were meant to go.
+// The sync then puts everything back (#472): the cues are where they were,
+// and no record says they moved.
 void cliSyncEngineHalfLanded()
 {
     const Stick stick = freshStick("cli_sync_engine_half");
@@ -4416,10 +4391,10 @@ void cliSyncEngineHalfLanded()
     if (!after) {
         return check(false, "the row after the sync");
     }
-    check(!exactly(after->cues, before->cues), "the hot cues landed");
+    check(out.find("everything was put back as it was") != std::string::npos, "the sync says it put everything back");
+    check(exactly(after->cues, before->cues), "the hot cues that had landed are back where they were");
     const std::optional<CueOrigins> record = recordOf(stick.engine(), *before);
-    check(recordMatchesRow(record, "engine", before->cues, after->cues),
-          "the record matches the cues on the row: " + (record ? describe(*record) : std::string("none")));
+    check(!record, "and no record says they moved: " + (record ? describe(*record) : std::string("none")));
 }
 
 // writeWhole() refuses bytes that do not read as records, and a file on
