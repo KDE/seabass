@@ -810,6 +810,9 @@ void ScanController::readRowsAgain(const QStringList &files)
 void ScanController::takeRows(std::vector<domain::Track> &&rows)
 {
     m_rowsToRead.clear();
+    // The whole row: m_allTracks only ever changes as a scan lands, and none
+    // has since the read took its copy: scan() cancels the read, and the read
+    // waits for a scan (m_scanReading).
     for (domain::Track &row : rows) {
         if (const domain::Track *listed = trackWithSourceId(row.sourceId)) {
             m_allTracks[static_cast<std::size_t>(listed - m_allTracks.data())] = std::move(row);
