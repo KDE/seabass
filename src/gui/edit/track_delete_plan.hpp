@@ -29,13 +29,10 @@ struct TrackDeletePlan
     std::uint64_t bytes = 0;  // 0: no library knows the size
     bool streaming = false;
     QStringList unreadable;
-    // The stick gave read errors in the last months (readErrorsNoted()).
-    bool readErrors = false;
 };
 
 // From the catalogs as Browse has them. Not for the GUI thread.
-TrackDeletePlan planTrackDelete(const QString &rekordboxPath, const QString &enginePath, const QString &filePath,
-                                const QString &mountPoint, const QString &stickLabel);
+TrackDeletePlan planTrackDelete(const QString &rekordboxPath, const QString &enginePath, const QString &filePath);
 
 // Why the track is not deleted, or "".
 QString trackDeleteRefusal(const TrackDeletePlan &plan, const QString &title);

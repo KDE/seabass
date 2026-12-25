@@ -10,19 +10,15 @@
 
 #include "application/path_key.hpp"
 #include "application/ports/cancellation_token.hpp"
-#include "gui/edit/stick_trouble_notes.hpp"
-#include "gui/edit/stick_write_costs.hpp"
 #include "gui/stick_catalogs.hpp"
 
 namespace seabass::gui
 {
 
-TrackDeletePlan planTrackDelete(const QString &rekordboxPath, const QString &enginePath, const QString &filePath,
-                                const QString &mountPoint, const QString &stickLabel)
+TrackDeletePlan planTrackDelete(const QString &rekordboxPath, const QString &enginePath, const QString &filePath)
 {
     TrackDeletePlan plan;
     plan.entry.filePath = filePath.toStdString();
-    plan.readErrors = readErrorsNoted(stickWriteKeyFor(mountPoint.toStdString(), stickLabel.toStdString()));
 
     const std::string libraryPath = (rekordboxPath.isEmpty() ? enginePath : rekordboxPath).toStdString();
     const StickCatalogRead stick = readAllStickCatalogTracks(libraryPath, application::CancellationToken::none());
@@ -79,12 +75,6 @@ QString trackDeleteRefusal(const TrackDeletePlan &plan, const QString &title)
         return QStringLiteral("\"%1\" is not deleted: %2 on this stick could not be read, and a track goes from every "
                               "library or from none. Check the stick in Library Health, then try again.")
             .arg(title, names.join(QStringLiteral(" and ")));
-    }
-    if (plan.readErrors) {
-        return QStringLiteral("\"%1\" is not deleted: reading this stick failed in the last months, so what it holds may "
-                              "not be read right. Make a stick backup, restore it to another stick, and delete the "
-                              "track there.")
-            .arg(title);
     }
     if (plan.having.isEmpty()) {
         return QStringLiteral("\"%1\" is not deleted: no library on the stick lists it. If it is waiting to be imported, "

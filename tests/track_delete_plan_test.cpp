@@ -13,18 +13,14 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <optional>
 #include <string>
 #include <vector>
 
 #include "application/path_key.hpp"
 #include "application/ports/cancellation_token.hpp"
-#include "gui/edit/stick_trouble_notes.hpp"
-#include "gui/edit/stick_write_costs.hpp"
 #include "gui/edit/track_delete_plan.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/stick_catalogs.hpp"
-#include "infrastructure/local/stick_trouble_history.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "engine_change_fixture.hpp"
 #include "scratch_path.hpp"
@@ -51,8 +47,7 @@ struct Reader
     TrackDeletePlan plan(const std::string &file) const
     {
         LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(stick.root));
-        return planTrackDelete(stick.pioneerPath(), stick.enginePath(), QString::fromStdString(file), pathToQString(stick.root),
-                               QStringLiteral("TESTSTICK"));
+        return planTrackDelete(stick.pioneerPath(), stick.enginePath(), QString::fromStdString(file));
     }
 };
 
@@ -129,17 +124,6 @@ int main(int argc, char **argv)
     }
     std::cout << "case 3 (a streaming track) OK\n";
 
-    // A stick that gave read errors lately.
-    {
-        const StickWriteKey key{"test-stick-track-delete", {}};
-        setStickWriteKeyLookupForTesting([&](const std::string &) { return std::optional(key); });
-        require(!reader.plan(file).readErrors, "nothing noted yet");
-        noteStickTrouble(key, domain::StickTroubleNote::Event::ReadError);
-        requireRefusal(reader.plan(file), QStringLiteral("reading this stick failed"));
-        setStickWriteKeyLookupForTesting({});
-    }
-    std::cout << "case 4 (a stick with read errors) OK\n";
-
     // A library that cannot be read: named, and nothing goes.
     {
         std::ofstream(pathFromUtf8(stick.db), std::ios::binary | std::ios::trunc) << "this is no database at all";
@@ -148,7 +132,7 @@ int main(int argc, char **argv)
                 "Engine is unreadable: " + plan.unreadable.join(QLatin1Char(' ')).toStdString());
         requireRefusal(plan, QStringLiteral("Engine DJ on this stick could not be read"));
     }
-    std::cout << "case 5 (a library that cannot be read) OK\n";
+    std::cout << "case 4 (a library that cannot be read) OK\n";
 
     std::cout << "track_delete_plan_test: all cases passed\n";
     return 0;

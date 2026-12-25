@@ -3155,8 +3155,6 @@ bool PlaylistEditController::lookUpTrackDelete(const QString &rekordboxPath, con
                       then(*where.trackDelete);
                   }};
     lookup.trackToDelete = filePath;
-    lookup.mountPoint = mountPointFor(rekordboxPath, enginePath);
-    lookup.stickLabel = m_session->stickLabel();
     m_lookups.push_back(std::move(lookup));
     runNextLookup();
     return true;
@@ -4189,11 +4187,11 @@ void PlaylistEditController::runNextLookup()
     m_lookupWatcher.setFuture(QtConcurrent::run(
         [rekordboxPath = next.rekordboxPath, enginePath = next.enginePath, playlist = next.playlist, also = next.also,
          file = next.file, withTracks = next.withTracks, path = next.path, folderTitles = next.folderTitles, withReach = next.withReach, folderReach = next.folderReach, withSmartlists = next.withSmartlists,
-         byTitles = next.byTitles, trackToDelete = next.trackToDelete, mountPoint = next.mountPoint, stickLabel = next.stickLabel]() {
+         byTitles = next.byTitles, trackToDelete = next.trackToDelete]() {
             if (!trackToDelete.isEmpty()) {
                 PlaylistWhereabouts where;
                 where.trackDelete = std::make_shared<const TrackDeletePlan>(
-                    planTrackDelete(rekordboxPath, enginePath, trackToDelete, mountPoint, stickLabel));
+                    planTrackDelete(rekordboxPath, enginePath, trackToDelete));
                 return std::make_pair(std::move(where), PlaylistWhereabouts{});
             }
             if (!byTitles.empty()) {

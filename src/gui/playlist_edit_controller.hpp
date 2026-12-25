@@ -201,8 +201,8 @@ public:
     // `playlistsNamed` being the plan's "named". Written after the
     // batch's other edits of the track, which can all stay staged: they
     // land and go with it. Refused, by both: a library that cannot be
-    // read, a stick that gave read errors, a streaming track, one an import
-    // still waits to save, one that goes with its playlist already.
+    // read, a streaming track, one an import still waits to save, one that
+    // goes with its playlist already.
     Q_INVOKABLE bool planDeleteTrack(const QString &rekordboxPath, const QString &enginePath, const QString &filePath,
                                      const QString &title);
     Q_INVOKABLE bool deleteTrack(const QString &rekordboxPath, const QString &enginePath, const QString &filePath,
@@ -763,8 +763,6 @@ private:
         std::vector<std::string> byTitles;  // not empty: find the node of these titles instead
         std::function<void(const QString &)> refused;  // the lookup ended without `then` (see lookUp)
         QString trackToDelete;  // not empty: read what deleting this file comes to instead
-        QString mountPoint;  // with it
-        QString stickLabel;
     };
     std::deque<Lookup> m_lookups;
     QFutureWatcher<std::pair<PlaylistWhereabouts, PlaylistWhereabouts>> m_lookupWatcher;
