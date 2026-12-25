@@ -580,6 +580,74 @@ int main(int argc, char **argv)
         std::cout << "case 8 (the other file gone before Save) OK\n";
     }
 
+    // 9. One file when the page read the stick, a second under its key made
+    //    before Save. A library that meanwhile names it in a third spelling
+    //    may mean either: the track stays, with that row, whichever library
+    //    it is.
+    for (const std::string library : {"rekordbox", "onelibrary", "engine"}) {
+        const auto twins = testing::makeTwinFiles(stick.at.root, "later" + library);
+        if (!twins) {
+            break;
+        }
+        const fs::path second = stick.at.root / pathFromUtf8(twins->decomposed);
+        const fs::path aside = stick.at.root / "aside.mp3";
+        fs::rename(second, aside);
+        const std::string playlist = "Later " + library;
+        const bool inEngine = library == "rekordbox";
+        if (inEngine) {
+            testing::plantEngineRowFor(stick.at, twins->composed, "Later composed", playlist);
+        } else {
+            testing::plantRekordboxRow(stick.at, twins->composed, "Later composed", playlist);
+        }
+        auto entries = browseEntries(stick, playlist, 1);
+        fs::rename(aside, second);
+        const std::string third = "Contents/Twins/LATER" + library + "\xC3\xA9.mp3";
+        if (library == "rekordbox") {
+            testing::plantRekordboxRow(stick.at, third, "Later third");
+        } else if (library == "onelibrary") {
+            testing::plantOneLibraryRow(stick.at, third, "Later third");
+        } else {
+            testing::plantEngineRowFor(stick.at, third, "Later third");
+        }
+        const auto before = testing::rowsOnStick(stick.at);
+        const auto result = save(stick, {deletePlaylist(stick, playlist, inEngine ? QStringList{QStringLiteral("engine")} : RekordboxOnly),
+                                         deletePlaylistWithTracks(stick, playlist, std::move(entries))});
+        require(result.error.isEmpty(), library + ": the save lands: " + result.error.toStdString());
+        require(result.skippedIds.contains(DeleteTracksChange::idForPlaylist(playlist)), library + ": the tracks' delete is a skip");
+        require(result.notes.join(QLatin1Char(' ')).contains(QStringLiteral("\"Later composed\" was not deleted")),
+                library + ": the summary names the track");
+        require(testing::rowsOnStick(stick.at) == before, library + ": no row is gone");
+        require(!onPendingDeletions(stick, stick.file(twins->composed)), library + ": no file waits to be deleted");
+        std::cout << "case 9 (a third spelling in " << library << " beside a file made before Save) OK\n";
+    }
+
+    // 10. One file in two spellings when the page read the stick, both of
+    //     them files at Save: no longer one track.
+    if (const auto twins = testing::makeTwinFiles(stick.at.root, "split")) {
+        const fs::path second = stick.at.root / pathFromUtf8(twins->decomposed);
+        const fs::path aside = stick.at.root / "aside.mp3";
+        fs::rename(second, aside);
+        testing::plantRekordboxRow(stick.at, twins->composed, "Split composed");
+        testing::plantEngineRowFor(stick.at, twins->decomposed, "Split decomposed");
+        const auto entries = healthEntries(stick, {key(stick.file(twins->composed))});
+        require(entries.front().rows.size() == 2, "precondition: one track with both rows");
+        const auto change = [&] { return std::make_shared<DeleteTracksChange>(stick.pioneer(), stick.engine(), entries); };
+        const auto before = testing::rowsOnStick(stick.at);
+        fs::rename(aside, second);
+        const auto left = save(stick, {change()});
+        require(left.error.isEmpty() && left.skippedIds.size() == 1, "the delete is a skip: " + left.error.toStdString());
+        require(left.notes.join(QLatin1Char(' ')).contains(QStringLiteral("\"Split composed\" was not deleted")), "and the summary says so");
+        require(testing::rowsOnStick(stick.at) == before, "no row is gone");
+        // With the audio missing altogether, there is no file to mix up.
+        fs::remove(second);
+        fs::remove(stick.at.root / pathFromUtf8(twins->composed));
+        requireLanded(save(stick, {change()}), "the delete with no file there");
+        require(testing::rowsOnStick(stick.at)
+                    == testing::withoutTitle(testing::withoutTitle(before, "Split composed"), "Split decomposed"),
+                "takes both rows");
+        std::cout << "case 10 (one file read, two at Save) OK\n";
+    }
+
     std::cout << "delete_tracks_spelling_test: all cases passed\n";
     return 0;
 }
