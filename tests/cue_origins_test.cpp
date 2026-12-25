@@ -4085,7 +4085,15 @@ void putBackLostName()
         save(stick, {std::make_shared<PutBackCuesChange>(stick.pioneerQ(), *nameless, rest.cues, 0.0, rest.restored)});
     check(result.error.isEmpty() && result.skippedIds.isEmpty(), "the put-back saves");
     const std::optional<Track> home = rekordboxRow(stick);
-    check(home && exactly(home->cues, dj->cues), "every name and colour back, the memory cue's too: "
+    // Black is no colour either: which of the two a cue without one reads as
+    // is up to its entry, and that is not put back.
+    const auto blackAsNone = [](std::vector<CuePoint> cues) {
+        for (CuePoint &cue : cues) {
+            cue.color = domain::hasColour(cue.color) ? cue.color : std::string();
+        }
+        return cues;
+    };
+    check(home && exactly(blackAsNone(home->cues), blackAsNone(dj->cues)), "every name and colour back, the memory cue's too: "
                                                      + (home ? describe(home->cues) : std::string("unread")));
     check(home && domain::restoredCues(*record, library, home->cues).restored == 0, "nothing left to put back");
 }

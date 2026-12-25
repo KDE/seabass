@@ -212,6 +212,10 @@ void asTheStickHasIt()
     PadHeld newerOnly = heldAt(1000.0, "Alt", "#305AFF", "Alt", "#305AFF");
     newerOnly.rekordbox.older.reset();
     becomes({set(1000, "Alt", "#305AFF")}, newerOnly, "Set 1000 name=Alt colour=#305AFF", "a cue older players lack");
+    // One of the two has to go, so there is something to write.
+    PadHeld twice = heldAt(1000.0, "Alt", "#305AFF", "Alt", "#305AFF");
+    twice.oneLibrary.twice = true;
+    becomes({set(1000, "Alt", "#305AFF")}, twice, "Set 1000 name=Alt colour=#305AFF", "a cue one list has twice");
 }
 
 }  // namespace
