@@ -76,6 +76,13 @@ std::optional<domain::RekordboxBaseline> readRekordboxBaseline(const std::filesy
 // (missing file: nullopt, error empty).
 std::optional<std::string> readRekordboxBaselineHash(const std::filesystem::path &stickRoot, std::string *error);
 
+// readRekordboxBaseline and readRekordboxBaselineHash from ONE read of the
+// file: the record and the hash its companion must be bound to, never a
+// record of one save beside the hash of the next. `hashHex` gets the hash
+// of a record that reads and is cleared otherwise. Same error rules.
+std::optional<domain::RekordboxBaseline> readRekordboxBaselineAndHash(const std::filesystem::path &stickRoot,
+                                                                      std::string *hashHex, std::string *error);
+
 // Only the header's pdb sequence, for the badge: inflates until the first
 // newline and stops. It does NOT verify the #sha256 line, which needs the
 // whole file; readRekordboxBaseline does. A file whose body is damaged

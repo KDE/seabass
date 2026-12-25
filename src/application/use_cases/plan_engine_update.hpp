@@ -43,6 +43,10 @@ struct EngineUpdateStickFacts
     // that exists and cannot be read is the caller's error to report,
     // never a nullopt here.
     std::optional<domain::RekordboxBaseline> baseline;
+    // The record's #sha256 value from the same read as `baseline`, empty
+    // without one: the companion's g lines count only when bound to it
+    // (readRekordboxBaselineMore with a hash, #368).
+    std::string baselineHash;
     // export.pdb's sequence now.
     std::uint64_t currentSequence = 0;
     // Track.pdbImportKey by Engine sourceId (engine::readEnginePdbImportKeys).

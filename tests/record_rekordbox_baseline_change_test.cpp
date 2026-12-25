@@ -717,6 +717,12 @@ int main(int argc, char **argv)
         reportError(saved, "save");
         assert(saved.error.isEmpty());
         assert(backedUp(saved, companionFileOf(stick)) && "the companion is in the save's backup");
+        const std::string companionBefore = testing::fileBytes(companionFileOf(stick));
+        const SaveLoopResult undone = testing::undoSave(saved, stick.pioneerPath(), stick.enginePath());
+        reportError(undone, "undo");
+        assert(undone.error.isEmpty());
+        assert(testing::fileBytes(companionFileOf(stick)) == companionBefore && genreOn(stick, k1) == std::optional<std::string>("House")
+               && "Undo leaves the companion as it was, with the record it is bound to");
         std::cout << "case 12 (a save that leaves the companion alone backs it up all the same) OK\n";
     }
 

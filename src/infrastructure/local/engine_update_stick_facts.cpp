@@ -41,7 +41,9 @@ application::EngineUpdateStickFacts readEngineUpdateStickFacts(const std::string
     facts.enginePdbImportKey = engine::readEnginePdbImportKeys(engineLibraryPath);
 
     std::string error;
-    facts.baseline = readRekordboxBaseline(pathFromUtf8(facts.stickRoot), &error);
+    // The record and its hash from one read (#368): the companion is
+    // weighed against this hash, never against a later save's record.
+    facts.baseline = readRekordboxBaselineAndHash(pathFromUtf8(facts.stickRoot), &facts.baselineHash, &error);
     if (!error.empty()) {
         throw std::runtime_error(error);
     }

@@ -632,6 +632,79 @@ int main()
         std::cout << "case 12 (one pathKey, two exact paths, told apart; another spelling not recorded) OK\n";
     }
 
+    // 13. A companion that cannot be read is not a damaged one: it may hold
+    // d lines and unknown free lines that still count. The reader records
+    // nothing from it; the writer refuses and leaves it where it is.
+    // (A folder in its place: no permission tricks.)
+    {
+        const fs::path stick = freshStick("unreadable");
+        writeRecord(stick, record(65));
+        fs::create_directories(companionOf(stick));
+        {
+            std::ofstream inside(companionOf(stick) / "keep");
+            inside << "kept\n";
+        }
+        const BaselineMoreReading reading = readRekordboxBaselineMore(stick);
+        assert(reading.companion == File::Damaged && !reading.error.empty());
+        assert(!reading.kindRecorded(GenreKind) && !reading.kindRecorded(DeletedKind));
+        int hooked = 0;
+        std::string error;
+        BaselineMoreWriteNote note;
+        assert(!writeRekordboxBaselineGenres(
+            stick, tracks({{K1, "House"}}), [&](const std::string &) { ++hooked; }, &error, &note));
+        assert(contains(error, "cannot be read") && hooked == 0 && !note.replacedDamaged);
+        assert(fs::is_directory(companionOf(stick)) && fs::exists(companionOf(stick) / "keep"));
+        std::cout << "case 13 (a companion that cannot be read: nothing recorded, never replaced) OK\n";
+    }
+
+    // 14. The record and its hash from one read; the companion weighed
+    // against the hash the caller read, not against the record a later
+    // save left on the stick.
+    {
+        const fs::path stick = freshStick("one_read");
+        std::string error;
+        std::string hash = "stale";
+        assert(!readRekordboxBaselineAndHash(stick, &hash, &error) && error.empty() && hash.empty());
+        writeRecord(stick, record(70));
+        std::string h1;
+        const auto r1 = readRekordboxBaselineAndHash(stick, &h1, &error);
+        assert(r1 && error.empty() && r1->pdbSequence == 70);
+        assert(h1 == *readRekordboxBaselineHash(stick, &error) && h1.size() == 64);
+        assert(writeGenres(stick, {{K1, "Old"}}));
+        // Another save between the planner's read and its look at g.
+        const std::string h2 = writeRecord(stick, record(71));
+        assert(h2 != h1);
+        assert(writeGenres(stick, {{K1, "New"}}));
+        const auto asPlanned = recordedGenres(readRekordboxBaselineMore(stick, h1, ""));
+        assert(!asPlanned.recorded && !asPlanned.genreOf(K1, pathOf(K1))
+               && "g bound to a later record than the one read: not recorded");
+        assert(recordedGenres(readRekordboxBaselineMore(stick, h2, "")).genreOf(K1, pathOf(K1))
+               == std::optional<std::string>("New"));
+        const BaselineMoreReading none = readRekordboxBaselineMore(stick, std::nullopt, "");
+        assert(none.record == File::Missing && !none.kindRecorded(GenreKind));
+        const BaselineMoreReading refused = readRekordboxBaselineMore(stick, std::nullopt, "the record: bad");
+        assert(refused.record == File::Damaged && contains(refused.error, "the record: bad")
+               && !refused.kindRecorded(GenreKind));
+        std::cout << "case 14 (record and hash from one read; g weighed against that hash) OK\n";
+    }
+
+    // 15. Bytes a field may hold: CR, NUL, bytes that are not UTF-8, in the
+    // genre and in the path, round trip unchanged.
+    {
+        const fs::path stick = freshStick("odd_bytes");
+        writeRecord(stick, record(80));
+        const std::string genre = std::string("Hou\rse\0x\xFF\xFE end", 14);
+        const std::string path = std::string("Contents/a\rb\0c\xC3(.mp3", 20);
+        std::string error;
+        assert(writeRekordboxBaselineGenres(stick, {{{"contents/odd.mp3", path}, genre}}, NoHook, &error));
+        // Written as the main file writes them: only tab, newline and
+        // backslash are escaped; the rest stays as it is, and reads back.
+        assert(contains(companionText(stick), std::string("\t") + std::string("Hou\rse\0x", 8)));
+        assert(recordedGenres(readRekordboxBaselineMore(stick)).genreOf("contents/odd.mp3", path)
+               == std::optional<std::string>(genre));
+        std::cout << "case 15 (CR, NUL and bytes that are not UTF-8 round trip) OK\n";
+    }
+
     fs::remove_all(seabass::testing::scratchRoot() / "rekordbox_baseline_more_file_test");
     std::cout << "all cases passed\n";
     return 0;

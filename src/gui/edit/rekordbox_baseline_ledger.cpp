@@ -78,6 +78,10 @@ BaselineAtSaveStart readBaselineAtSaveStart(const SaveContext &ctx)
         std::error_code moreEc;
         if (infrastructure::existsAsWindowsSaysIt(more, moreEc) && !moreEc) {
             start.moreFile = pathToUtf8(more);
+        } else if (moreEc) {
+            // Not known to be absent: the record is not written without it
+            // in the backup, as for a record that could not be looked at.
+            start.notLookedAt = pathToUtf8(more) + ": " + moreEc.message();
         }
     }
     const fs::path file = infrastructure::paths::stickRekordboxBaseline(pathFromUtf8(stickRoot));

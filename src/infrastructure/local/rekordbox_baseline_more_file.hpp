@@ -60,18 +60,29 @@
 //                          another branch; its meaning is not read here,
 //                          its lines are kept like an unknown kind's.
 //
-// THE INVARIANT a writer of g keeps (and the planner relies on): the g
-// lines are written only after both libraries hold those genres (after the
-// save's commit, after the record), so a bound g line never claims a state
-// the libraries were not in. A save that changes only genres leaves the
-// record and its hash alone; cut off between the libraries and this file,
-// it leaves the previous g lines, which still count as bound and still
-// say what the libraries held before that save. Undo Last Save puts this
-// file back with the record (both are backup targets of a save). 1.0's
-// Undo puts back the record alone: a record from another save does not
-// fit the hash, so g is not recorded; one that fits is the record the g
-// lines were written with, and 1.0 never writes a genre, so the libraries
-// it puts back hold what they held then.
+// THE INVARIANT a writer of g keeps (and the planner relies on): a bound g
+// line says the genre of the LAST STATE IN WHICH BOTH LIBRARIES AGREED on
+// it, as the record says the rest of that state; it is never the genre one
+// library alone holds. So g is written after the save's commit and after
+// the record (which moves the hash it binds to), only where both libraries
+// hold one genre then; elsewhere the g line counted before is carried on.
+//
+// Where the record is written, g must follow it: every save that writes
+// the record (recordOriginLedger, which also rewrites the record when a
+// save writes export.pdb and the record was current, and
+// RecordRekordboxBaselineChange) moves the hash and so makes every g line
+// before it stale. Nothing here does that yet (#368 S3): a writer of g in
+// an after-commit hook (SaveContext::onAfterCommit) runs BEFORE
+// recordOriginLedger writes the record in save_loop.cpp, so its g lines
+// are stale the moment that record lands. Cut off between the record and
+// this file, a save leaves g bound to the record before it: not recorded,
+// never a wrong genre.
+//
+// Undo Last Save puts this file back with the record (both are backup
+// targets of every save that may write the record). 1.0's Undo of a save
+// this Seabass made puts back both as well, since it restores every backup
+// target the save listed; a record a 1.0 save wrote does not fit the hash,
+// so g is not recorded until a save writes them again.
 namespace seabass::infrastructure::local
 {
 
@@ -146,7 +157,22 @@ struct BaselineMoreReading
 // the stick: a missing, unreadable or refused file is said in the result
 // (refused: bad gzip, magic, version, #sha256 line, escape, a line with no
 // kind, binding or pathKey, or a binding other than b and f).
+//
+// This reads the record a second time. A caller that also uses the
+// record's contents (the planner's facts) reads the record ONCE with
+// readRekordboxBaselineAndHash and passes what it got to the overload
+// below, so the genres it trusts are bound to the very record it plans
+// with, not to one a save wrote in between.
 BaselineMoreReading readRekordboxBaselineMore(const std::filesystem::path &stickRoot);
+
+// The companion weighed against a record the caller has read already, in
+// readRekordboxBaseline's terms: `recordHash` set = the record read, with
+// that hash; nullopt with `recordError` empty = no record; nullopt with
+// `recordError` set = the record refused. The record on the stick is not
+// looked at.
+BaselineMoreReading readRekordboxBaselineMore(const std::filesystem::path &stickRoot,
+                                              const std::optional<std::string> &recordHash,
+                                              const std::string &recordError);
 
 // A track as the record keys it: its pathKey and its exact stick-relative
 // path (BaselineTrack::pathKey and stickRelativePath).
@@ -203,9 +229,12 @@ struct BaselineMoreWriteNote
 // to), a g line has an empty pathKey or path, the binding f or other than
 // two fields (genre, path), two g lines share a pathKey and path; the record or the companion cannot
 // be read from the stick (an unreadable record, a companion of another
-// version, which a newer Seabass wrote); the stick root is not a directory;
-// the write fails. A companion that is damaged in any other way is
-// replaced (`note`). `beforeWrite` and `error` are required; `note` may be
+// version, which a newer Seabass wrote; a companion that cannot be read at
+// all: it cannot be looked at or opened, is not a regular file, or the read
+// fails part way); the stick root is not a directory; the write fails. A
+// companion that was read and is rejected (bad gzip, magic, #sha256 line,
+// escape, frame) records nothing and is replaced (`note`); one that could
+// not be read may hold lines that still count, so it is never replaced. `beforeWrite` and `error` are required; `note` may be
 // null.
 bool writeRekordboxBaselineMoreKind(const std::filesystem::path &stickRoot, std::string_view kind,
                                     const std::vector<BaselineMoreLine> &lines,

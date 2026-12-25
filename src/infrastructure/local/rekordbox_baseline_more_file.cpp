@@ -174,10 +174,14 @@ std::optional<Parsed> parseText(std::string_view text, std::string *problem, boo
 }
 
 // The companion as it is on the stick: nullopt with `error` empty when there
-// is none, with `error` set when it is refused.
-std::optional<Parsed> readCompanion(const fs::path &stickRoot, std::string *error, bool *otherVersion)
+// is none, with `error` set when it is refused. `unreadable`: refused
+// because it could not be read (looked at, opened, read to the end), not
+// because what was read is wrong; its lines may still be good.
+std::optional<Parsed> readCompanion(const fs::path &stickRoot, std::string *error, bool *otherVersion,
+                                    bool *unreadable)
 {
     *otherVersion = false;
+    *unreadable = false;
     error->clear();
     const fs::path file = paths::stickRekordboxBaselineMore(stickRoot);
     std::error_code ec;
@@ -187,21 +191,27 @@ std::optional<Parsed> readCompanion(const fs::path &stickRoot, std::string *erro
     }
     if (ec) {
         *error = pathToUtf8(file) + ": cannot look at it (" + ec.message() + ")";
+        *unreadable = true;
         return std::nullopt;
     }
     if (status.type() != fs::file_type::regular) {
         *error = pathToUtf8(file) + ": it is not a regular file";
+        *unreadable = true;
         return std::nullopt;
     }
     std::ifstream in(file, std::ios::binary);
     if (!in) {
         *error = pathToUtf8(file) + ": cannot open it";
+        *unreadable = true;
         return std::nullopt;
     }
     std::string text;
     std::string problem;
     if (!gunzip(in, false, MaxInflatedBytes, &text, &problem)) {
         *error = pathToUtf8(file) + ": " + problem;
+        // badbit: the stream itself failed (an I/O error), which is not a
+        // file that stops short or holds the wrong bytes.
+        *unreadable = in.bad();
         return std::nullopt;
     }
     std::optional<Parsed> parsed = parseText(text, &problem, otherVersion);
@@ -246,12 +256,27 @@ std::vector<BaselineMoreLine> BaselineMoreReading::countedLines(std::string_view
 
 BaselineMoreReading readRekordboxBaselineMore(const std::filesystem::path &stickRoot)
 {
+    std::string recordError;
+    std::optional<std::string> hash;
+    try {
+        hash = readRekordboxBaselineHash(stickRoot, &recordError);
+    } catch (const std::exception &e) {
+        recordError = pathToUtf8(paths::stickRekordboxBaseline(stickRoot)) + ": " + e.what();
+    }
+    return readRekordboxBaselineMore(stickRoot, hash, recordError);
+}
+
+BaselineMoreReading readRekordboxBaselineMore(const std::filesystem::path &stickRoot,
+                                              const std::optional<std::string> &recordHash,
+                                              const std::string &recordError)
+{
     BaselineMoreReading reading;
     std::string companionError;
     bool otherVersion = false;
+    bool unreadable = false;
     std::optional<Parsed> parsed;
     try {
-        parsed = readCompanion(stickRoot, &companionError, &otherVersion);
+        parsed = readCompanion(stickRoot, &companionError, &otherVersion, &unreadable);
     } catch (const std::exception &e) {
         companionError = pathToUtf8(paths::stickRekordboxBaselineMore(stickRoot)) + ": " + e.what();
     }
@@ -265,16 +290,9 @@ BaselineMoreReading readRekordboxBaselineMore(const std::filesystem::path &stick
         reading.error = companionError;
     }
 
-    std::string recordError;
-    std::optional<std::string> hash;
-    try {
-        hash = readRekordboxBaselineHash(stickRoot, &recordError);
-    } catch (const std::exception &e) {
-        recordError = pathToUtf8(paths::stickRekordboxBaseline(stickRoot)) + ": " + e.what();
-    }
-    if (hash) {
+    if (recordHash) {
         reading.record = BaselineMoreReading::File::Read;
-        reading.recordHash = std::move(*hash);
+        reading.recordHash = *recordHash;
     } else if (!recordError.empty()) {
         reading.record = BaselineMoreReading::File::Damaged;
         reading.error += (reading.error.empty() ? "" : "; ") + recordError;
@@ -368,10 +386,16 @@ bool writeRekordboxBaselineMoreKind(const std::filesystem::path &stickRoot, std:
 
     // Everything already there, of other kinds.
     bool otherVersion = false;
-    const std::optional<Parsed> existing = readCompanion(stickRoot, &problem, &otherVersion);
+    bool unreadable = false;
+    const std::optional<Parsed> existing = readCompanion(stickRoot, &problem, &otherVersion, &unreadable);
     if (!existing && !problem.empty()) {
         if (otherVersion) {
             return refuse("the companion there is of another version (" + problem + ")");
+        }
+        if (unreadable) {
+            // Not read is not damaged: its d lines and unknown free lines
+            // may be good, and replacing it would lose them.
+            return refuse("the companion there cannot be read (" + problem + ")");
         }
         said.replacedDamaged = true;
         said.damage = problem;
@@ -402,6 +426,10 @@ bool writeRekordboxBaselineMoreKind(const std::filesystem::path &stickRoot, std:
     for (const BaselineMoreLine &line : lines) {
         out += serializeLine(line);
         out += '\n';
+    }
+    if (out.size() > MaxInflatedBytes) {
+        // The reader refuses more; written, the file would record nothing.
+        return refuse("it would hold more than the reader takes");
     }
     const hashing::Sha256Digest digest = hashing::Sha256::of(out);
     out += TrailerPrefix;

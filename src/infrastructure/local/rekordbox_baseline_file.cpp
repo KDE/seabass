@@ -548,6 +548,21 @@ std::optional<std::string> readRekordboxBaselineHash(const std::filesystem::path
     return hex;
 }
 
+std::optional<domain::RekordboxBaseline> readRekordboxBaselineAndHash(const std::filesystem::path &stickRoot,
+                                                                      std::string *hashHex, std::string *error)
+{
+    if (error == nullptr || hashHex == nullptr) {
+        throw std::invalid_argument("readRekordboxBaselineAndHash: the out-parameters are required");
+    }
+    hashHex->clear();
+    std::string hex;
+    std::optional<domain::RekordboxBaseline> baseline = readWhole(stickRoot, &hex, error);
+    if (baseline) {
+        *hashHex = std::move(hex);
+    }
+    return baseline;
+}
+
 std::optional<std::uint64_t> readRekordboxBaselineSequence(const std::filesystem::path &stickRoot,
                                                            std::string *error)
 {
