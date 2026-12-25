@@ -4957,6 +4957,7 @@ Page {
         { text: "Playlist Order", value: "playlist" },
         { text: "Title", value: "title" },
         { text: "Artist", value: "artist" },
+        { text: "Genre", value: "genre" },
         { text: "Key", value: "key" },
         { text: "BPM", value: "bpm" },
         { text: "Duration", value: "duration" },
@@ -5492,7 +5493,7 @@ Page {
                     clip: true
                     Layout.preferredWidth: shownWidth
                     Layout.minimumWidth: 0
-                    placeholderText: "Search title, artist, or album..."
+                    placeholderText: "Search title, artist, album, or genre..."
                     accessibleName: "Search tracks"
                     clearText: "Clear search"
                     clearObjectName: "searchClearButton"
@@ -6452,6 +6453,7 @@ Page {
                     required property int bitrate
                     required property string comment
                     required property string album
+                    required property string genre
                     required property string fallbackArtworkPath
                     required property bool pendingAddition
                     required property string folderPlaylist

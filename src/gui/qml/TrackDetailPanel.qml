@@ -302,6 +302,7 @@ Pane {
     property int trackBitrate: 0      // 0 means this format records none
     property string trackComment: ""
     property string trackAlbum: ""
+    property string trackGenre: ""
     property int trackPlayCount: 0
     // -1 means no pending Add-Cue form; set by clicking the
     // waveform below. On that waveform's timeline, the one the user
@@ -351,6 +352,7 @@ Pane {
         panel.trackBitrate = value("bitrate", 0);
         panel.trackComment = value("comment", "");
         panel.trackAlbum = value("album", "");
+        panel.trackGenre = value("genre", "");
         panel.trackPlayCount = value("playCount", 0);
         panel.damagedAudioView.request(panel.trackFormat, panel.trackLibraryPath, panel.trackFilePath);
         if (panel.trackEditController !== null && panel.trackFilePath.length > 0) {
@@ -638,6 +640,17 @@ Pane {
                             var seconds = total % 60;
                             return minutes + ":" + (seconds < 10 ? "0" : "") + seconds;
                         }
+                    }
+
+                    FactLabel { visible: panel.trackGenre.length > 0; text: "Genre" }
+                    // Words, not a number: the body face, not the tabular one.
+                    Label {
+                        visible: panel.trackGenre.length > 0
+                        text: panel.trackGenre
+                        font.pointSize: Theme.fontSmall
+                        Layout.alignment: Qt.AlignVCenter
+                        Layout.fillWidth: true
+                        elide: Text.ElideRight
                     }
 
                     FactLabel { visible: panel.trackBpm > 0; text: "BPM" }

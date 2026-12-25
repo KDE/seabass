@@ -95,7 +95,7 @@ TestCase {
                 rating: 4, bpm: 126.5, key: "Fm", bitrate: 320, playCount: 17,
                 // A real file: art the stick does not have is not shown.
                 artworkPath: browseFixture.presentArtworkUrl(),
-                comment: "Big room, drop at 1:04", album: "Sounds From The Deep"};
+                comment: "Big room, drop at 1:04", album: "Sounds From The Deep", genre: "Techno"};
     }
 
     // The artist list is built from the track being SHOWN, not the one
@@ -170,6 +170,18 @@ TestCase {
         compare(badge.parent, findChild(panel, "trackArtwork").parent, "the key sits beside the artwork");
     }
 
+    // A track without a genre shows none, and a panel that held one does
+    // not keep it (#368).
+    function test_aTrackWithoutAGenreClearsIt() {
+        const panel = makePanel();
+        panel.showFor(makeDelegate());
+        compare(panel.trackGenre, "Techno");
+        const bare = makeDelegate();
+        bare.genre = "";
+        panel.showFor(bare);
+        compare(panel.trackGenre, "");
+    }
+
     function test_showForFillsThePanel() {
         var panel = makePanel();
         panel.showFor(makeDelegate());
@@ -188,6 +200,7 @@ TestCase {
         compare(panel.trackPlayCount, 17);
         compare(panel.trackComment, "Big room, drop at 1:04");
         compare(panel.trackAlbum, "Sounds From The Deep");
+        compare(panel.trackGenre, "Techno");
         // Passed straight through, never re-prefixed: the role already
         // hands over a file:// URL, and prefixing it again produced
         // "file://file:///..." and an image that silently did not load.

@@ -202,6 +202,8 @@ QVariant TrackListModel::data(const QModelIndex &index, int role) const
         return QString::fromStdString(track.comment);
     case AlbumRole:
         return QString::fromStdString(track.album);
+    case GenreRole:
+        return QString::fromStdString(track.genre);
     case RecordingRole:
         return m_recordingRows.count(track.sourceId) > 0;
     case RecordedAtRole: {
@@ -254,6 +256,7 @@ QHash<int, QByteArray> TrackListModel::roleNames() const
         {BitrateRole, "bitrate"},
         {CommentRole, "comment"},
         {AlbumRole, "album"},
+        {GenreRole, "genre"},
         {FallbackArtworkPathRole, "fallbackArtworkPath"},
         {PendingAdditionRole, "pendingAddition"},
         {PendingMoveRole, "pendingMove"},
@@ -1382,6 +1385,7 @@ void ScanController::setStagedImport(const QVariantMap &import)
                 track.title = row.value(QStringLiteral("title")).toString().toStdString();
                 track.artist = row.value(QStringLiteral("artist")).toString().toStdString();
                 track.album = row.value(QStringLiteral("album")).toString().toStdString();
+                track.genre = row.value(QStringLiteral("genre")).toString().toStdString();
                 track.durationSeconds = row.value(QStringLiteral("durationSeconds")).toDouble();
                 track.bpm = row.value(QStringLiteral("bpm")).toDouble();
                 track.key = row.value(QStringLiteral("key")).toString().toStdString();
@@ -1892,7 +1896,8 @@ void ScanController::applyFilters(bool inPlace)
             const QString title = QString::fromStdString(track.title).toLower();
             const QString artist = QString::fromStdString(track.artist).toLower();
             const QString album = QString::fromStdString(track.album).toLower();
-            if (title.contains(query) || artist.contains(query) || album.contains(query)) {
+            const QString genre = QString::fromStdString(track.genre).toLower();
+            if (title.contains(query) || artist.contains(query) || album.contains(query) || genre.contains(query)) {
                 filtered.push_back(track);
             }
         }
@@ -1909,6 +1914,11 @@ void ScanController::applyFilters(bool inPlace)
         }
         if (m_sortField == "artist") {
             return a.artist < b.artist;
+        }
+        if (m_sortField == "genre") {
+            // Tracks without a genre sort first when ascending, as the
+            // empty string does for title and artist.
+            return a.genre < b.genre;
         }
         if (m_sortField == "key") {
             // Unparseable/missing keys sort as the lowest wheel position

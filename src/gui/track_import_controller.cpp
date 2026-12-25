@@ -548,6 +548,7 @@ void TrackImportController::refreshStagedImport()
                 {QStringLiteral("title"), QString::fromStdString(track.title)},
                 {QStringLiteral("artist"), QString::fromStdString(track.artist)},
                 {QStringLiteral("album"), QString::fromStdString(track.album)},
+                {QStringLiteral("genre"), QString::fromStdString(track.genre)},
                 {QStringLiteral("durationSeconds"), track.durationSeconds},
                 {QStringLiteral("bpm"), track.bpm},
                 {QStringLiteral("key"), QString::fromStdString(track.key)},

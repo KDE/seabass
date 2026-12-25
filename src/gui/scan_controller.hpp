@@ -61,6 +61,7 @@ public:
         BitrateRole,
         CommentRole,
         AlbumRole,
+        GenreRole,
         FallbackArtworkPathRole,
         PendingAdditionRole,
         PendingMoveRole,
@@ -521,13 +522,13 @@ public:
     // by when the names change.
     Q_INVOKABLE QString currentPlaylistName(const QString &name) const;
 
-    // Matches against title, artist or album, case-insensitive substring. Empty
+    // Matches against title, artist, album or genre, case-insensitive substring. Empty
     // clears the search.
     Q_INVOKABLE void search(const QString &query);
 
     // field is one of "playlist" (the selected playlist's own order, or
     // scan order when no playlist is selected), "title", "artist", "key",
-    // "bpm", "duration", "cues", "plays".
+    // "bpm", "duration", "cues", "plays", "genre".
     Q_INVOKABLE void setSort(const QString &field, bool ascending);
 
     // For the manual "Merge with..." picker (ScanPage.qml): searches the

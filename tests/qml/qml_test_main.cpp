@@ -3893,6 +3893,9 @@ public:
                     // Two albums, so a search by album narrows the list
                     // without narrowing it to one row.
                     track.album = i % 2 == 0 ? "Even Side" : "Odd Side";
+                    // Genre (#368): rows 0, 3, 6.. Techno, 1, 4, 7.. a
+                    // non-ASCII one, 2, 5, 8.. none.
+                    track.genre = i % 3 == 0 ? "Techno" : i % 3 == 1 ? "Düster Hüpfer" : "";
                     track.durationSeconds = 200 + i;
                     // Every third row is rated three stars.
                     if (i % 3 == 0) {

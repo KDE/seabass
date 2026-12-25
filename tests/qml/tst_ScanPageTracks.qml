@@ -1755,6 +1755,34 @@ TestCase {
         saveScreenshot(held.page, "browse-sorted-narrow");
     }
 
+    // Genre in Browse (#368): the model hands it to the delegates, the
+    // search matches it, and the sort orders by it, rows without one first.
+    function test_genreIsShownSearchedAndSorted() {
+        const held = makeHeldPage(9);
+        const tracks = held.controller.tracks;
+        compare(tracks.trackAt(0).genre, "Techno");
+        compare(tracks.trackAt(1).genre, "Düster Hüpfer");
+        compare(tracks.trackAt(2).genre, "");
+
+        held.controller.search("techno");
+        tryVerify(() => tracks.trackCount() === 3);
+        for (let i = 0; i < tracks.trackCount(); ++i) {
+            compare(tracks.trackAt(i).genre, "Techno", "search row " + i);
+        }
+        held.controller.search("hüpfer");
+        tryVerify(() => tracks.trackCount() === 3);
+        held.controller.search("");
+        tryVerify(() => tracks.trackCount() === 9);
+
+        held.controller.setSort("genre", true);
+        const order = [];
+        for (let i = 0; i < tracks.trackCount(); ++i) {
+            order.push(tracks.trackAt(i).genre);
+        }
+        compare(order.join("|"), "||" + "|Düster Hüpfer|Düster Hüpfer|Düster Hüpfer|Techno|Techno|Techno",
+                "no genre first, then A to Z");
+    }
+
     // Sorting by cues while they are read sorts what is known (nothing
     // yet, so the scan order stays); when they land, the rows move to
     // where the sort puts them rather than the list being rebuilt.
