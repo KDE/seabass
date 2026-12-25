@@ -2263,7 +2263,12 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
         size_t leftAloneWithoutRate = 0;
         if (hasEngine) {
             engineFiles.emplace(*resolved.enginePath);
-            seabass::infrastructure::engine::LibdjinteropEngineCueWriter asked(*resolved.enginePath);
+            // Only asks: m.db from a copy when a read of the stick's own
+            // would write beside it (#467); audio from the stick.
+            const seabass::infrastructure::StickDatabaseRead askedRead =
+                seabass::infrastructure::StickDatabaseRead::engine(*resolved.enginePath);
+            seabass::infrastructure::engine::LibdjinteropEngineCueWriter asked(askedRead.rootUtf8());
+            asked.setAudioRoot(*resolved.enginePath);
             asked.setSampleRateSource(engineFiles->source());
             for (auto *bucket : {&toEngine, &toRekordbox, &toOneLibrary}) {
                 std::erase_if(*bucket, [&](const SyncPlan *plan) {

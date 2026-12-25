@@ -1249,6 +1249,51 @@ void cliCopiesBetweenDuplicates()
     check(says(said, leftAlone("Song A")), "and names the track: " + said);
 }
 
+// seabass-cli sync's look at the Engine rows nobody knows the rate of,
+// made before anything is backed up or written, on a stick whose m.db is
+// in WAL mode (#467): it reads m.db from a copy, and leaves no -wal or
+// -shm beside it. Every row is made one without a rate (no trackData, no
+// audio in the fixture), so the look leaves every track alone and nothing
+// is written: what is beside m.db afterwards is the look's.
+void cliSyncLooksAtAWalDatabaseFromACopy(const fs::path &fixture)
+{
+    const fs::path root = testing::scratchRoot() / "seabass_engine_cue_rate_cli_wal";
+    fs::remove_all(root);
+    fs::create_directories(root);
+    fs::copy(fixture, root, fs::copy_options::recursive);
+    const std::string db = pathToUtf8(root / "engine" / "Database2" / "m.db");
+    const auto beside = [&db]() {
+        std::string found;
+        for (const char *suffix : {"-wal", "-shm", "-journal"}) {
+            std::error_code ec;
+            if (fs::exists(pathFromUtf8(db + suffix), ec)) {
+                found += std::string(" m.db") + suffix;
+            }
+        }
+        return found;
+    };
+    check(testing::sqlExec(db, "UPDATE PerformanceData SET trackData = NULL;"), "cli wal: no row holds its rate");
+    check(testing::sqlExec(db, "PRAGMA journal_mode=WAL;") && beside().empty(),
+          "cli wal: the m.db is in WAL mode, nothing beside it");
+    QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+    environment.insert(QStringLiteral("SEABASS_IGNORE_REMOVABLE_MEDIA"), QStringLiteral("1"));
+    QProcess cli;
+    cli.setProcessEnvironment(environment);
+    cli.setProcessChannelMode(QProcess::MergedChannels);
+    cli.setStandardInputFile(QProcess::nullDevice());
+    cli.start(QString::fromUtf8(SEABASS_CLI),
+              {QStringLiteral("sync"), QStringLiteral("--auto"), QStringLiteral("--rekordbox"),
+               gui::pathToQString(root / "rekordbox"), QStringLiteral("--engine"), gui::pathToQString(root / "engine")});
+    const bool finished = cli.waitForFinished(tests::HangLimitMs);
+    const std::string said = cli.readAll().toStdString();
+    check(finished && cli.exitStatus() == QProcess::NormalExit && cli.exitCode() == 0, "cli wal: sync exits 0: " + said);
+    check(said.find("Engine's library does not hold its sample rate") != std::string::npos
+              && said.find("synced ") == std::string::npos,
+          "cli wal: the look leaves the tracks alone and nothing is synced, or this case proves nothing: " + said);
+    check(beside().empty(), "cli wal: nothing beside m.db after the sync's look:" + beside());
+    check(testing::sqlExec(db, "PRAGMA journal_mode=DELETE;"), "cli wal: the m.db back out of WAL mode");
+}
+
 void printBlobs()
 {
     const Library lib = makeLibrary("blobs", {{"Analysed", File::At48k, 44100.0, {{1, 1234.5}}}});
@@ -1300,6 +1345,7 @@ int main(int argc, char **argv)
         {"the other libraries", [&] { otherLibrariesStayWhole(fixture); }},
         {"Create Engine Library", createLibrary},
         {"seabass-cli", cliCopiesBetweenDuplicates},
+        {"seabass-cli sync on a WAL m.db", [&] { cliSyncLooksAtAWalDatabaseFromACopy(fixture); }},
     };
     for (const auto &[name, run] : cases) {
         const int before = failures;
