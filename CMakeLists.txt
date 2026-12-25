@@ -7195,7 +7195,12 @@ endif()
 
     # Browse's "Delete from Stick...": one track, in playlists, out of all
     # three libraries through the save loop, and back.
-    add_executable(delete_track_from_stick_test tests/delete_track_from_stick_test.cpp src/gui/stick_catalogs.cpp)
+    add_executable(delete_track_from_stick_test
+        src/gui/cleanup_controller.cpp
+        src/gui/edit/changes/free_up_space_changes.cpp
+        src/gui/stick_catalogs.cpp
+        tests/delete_track_from_stick_test.cpp
+    )
     target_include_directories(delete_track_from_stick_test PRIVATE src tests)
     target_link_libraries(delete_track_from_stick_test PRIVATE seabass_gui_edit_session_testing seabass_edit
         Qt6::Core Qt6::Concurrent Qt6::Qml Qt6::Test ZLIB::ZLIB DjInterop SQLite::SQLite3)
@@ -7205,7 +7210,7 @@ endif()
     add_test(NAME delete_track_from_stick_test COMMAND delete_track_from_stick_test
         ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
     set_tests_properties(delete_track_from_stick_test PROPERTIES LABELS "integration"
-        ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
+        ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 1200)
 
     # What Browse reads before it asks to delete one track, and each
     # reason it refuses for.

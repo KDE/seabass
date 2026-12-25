@@ -32,11 +32,13 @@
 
 #include "application/path_key.hpp"
 #include "application/ports/cancellation_token.hpp"
+#include "gui/cleanup_controller.hpp"
 #include "gui/edit/changes/delete_tracks_change.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "gui/edit/changes/track_field_edit_change.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
+#include "gui/edit/save_context.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/stick_catalogs.hpp"
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
@@ -417,6 +419,15 @@ int main(int argc, char **argv)
     testing::sandboxSeabassHome(testing::scratchRoot() / "delete_track_from_stick_home");
     testing::sandboxSettings(testing::scratchRoot() / "delete_track_from_stick_config");
     QCoreApplication app(argc, argv);
+    {
+        // Room to save, whatever the machine's scratch disk has left.
+        infrastructure::backup::StickSpace roomy;
+        roomy.capacityBytes = std::uint64_t{32} << 30;
+        roomy.freeBytes = std::uint64_t{30} << 30;
+        roomy.worstCaseBackupBytes = std::uint64_t{64} << 20;
+        LibraryEditSession::setStickSpaceMeasureForTesting([roomy](const fs::path &) { return roomy; });
+        SaveContext::setDefaultMeasuredSpaceForTesting(roomy);
+    }
     const std::set<std::string> both{Alpha, Beta};
 
     // 1. In all three libraries and two playlists: gone from all of them,
@@ -739,6 +750,98 @@ int main(int argc, char **argv)
         require(after.count(ownCover) == 0, "a cover its image row still names is kept");
     }
     std::cout << "case 10 (analysis files and covers, shared and its own) OK\n";
+
+    // 11. The file itself, through the Free Up Space page's controller. The
+    //     delete undone: nothing is listed. Deleted again: the file is
+    //     listed, and that page's save deletes it, with no word of a library
+    //     that needs it. A second one, which Engine has a row for again by
+    //     then, stays.
+    {
+        Stick stick = freshStick(fixture, "freeup");
+        const QString pioneer = stick.at.pioneerPath();
+        const QString engine = stick.at.enginePath();
+        auto *registry = EditSessionRegistry::instance();
+        const QString libraryId = registry->libraryIdForPath(pioneer);
+        LibraryEditSession *session = registry->openSession(libraryId, QStringLiteral("STICK"), pioneer, engine);
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        // Its notes; `run` starts a save or an undo.
+        const auto saved = [&](const std::string &what, const std::function<void()> &run) {
+            run();
+            require(tests::waitUntil([&] { return !finished.isEmpty(); }), what + ": the save ended");
+            const QVariantMap summary = finished.takeFirst().at(0).toMap();
+            const QString error = summary.value(QStringLiteral("error")).toString();
+            require(error.isEmpty(), what + ": " + error.toStdString());
+            return summary.value(QStringLiteral("notes")).toString();
+        };
+        const auto stageDelete = [&](std::size_t t) {
+            const Chosen chosen = choose(stick, stick.files[t]);
+            // Engine's rows name the stick's own files here, unlike the
+            // fixture's: without that the check for a row would prove nothing.
+            require(chosen.entry.standIns.empty() && chosen.playlists.count(Alpha) == 1,
+                    "precondition: listed in all three libraries and a playlist");
+            require(session->stage(DeleteTracksChange::forTrack(pioneer, engine, chosen.entry, chosen.playlists)), "the delete is staged");
+        };
+        const auto present = [&](std::size_t t) { return fs::is_regular_file(pathFromUtf8(stick.files[t])); };
+        CleanupController page;
+        // The row of track `t` in what the page lists as it is opened, -1 for none.
+        const auto rowOf = [&](std::size_t t) {
+            page.loadPendingDeletionsOnly(QStringLiteral("rekordbox"), pioneer);
+            require(page.errorMessage().isEmpty(), "the page: " + page.errorMessage().toStdString());
+            const PendingDeletionListModel *model = page.pendingDeletionsModel();
+            for (int row = 0; row < model->rowCount(); ++row) {
+                const QString listed = model->data(model->index(row), PendingDeletionListModel::FilePathRole).toString();
+                if (application::samePath(listed.toStdString(), stick.files[t])) {
+                    return row;
+                }
+            }
+            return -1;
+        };
+        const auto rowCount = [&] { return page.pendingDeletionsModel()->rowCount(); };
+        const auto tick = [&](std::size_t t) {
+            require(page.setPendingDeletionIncluded(rowOf(t), true), "ticked: " + page.errorMessage().toStdString());
+        };
+        const std::set<std::string> filesBefore = filesOn(stick);
+
+        stageDelete(1);
+        saved("the delete", [&] { session->save(); });
+        require(rowOf(1) >= 0 && rowCount() == 1, "the page lists the deleted track's file alone");
+        saved("the undo", [&] { session->undoLastSave(); });
+        require(having(stick, 1) == AllLibraries, "undone: back in every library");
+        require(rowOf(1) < 0 && rowCount() == 0, "undone: the page does not list it any more");
+
+        stageDelete(1);
+        stageDelete(2);
+        saved("both deletes", [&] { session->save(); });
+        require(having(stick, 1).isEmpty() && having(stick, 2).isEmpty(), "both are gone from every library");
+        require(rowOf(1) >= 0 && rowOf(2) >= 0 && rowCount() == 2, "the page lists both files");
+        require(present(1) && present(2), "both files are still there");
+
+        tick(1);
+        const QString freed = saved("Free Up Space", [&] { session->save(); });
+        require(!present(1), "the file is deleted: " + freed.toStdString());
+        require(!freed.contains(QStringLiteral("in use again")) && !freed.contains(QStringLiteral("left alone")),
+                "no library is said to need it: " + freed.toStdString());
+        require(rowOf(1) < 0 && rowOf(2) >= 0, "the other one alone is still listed");
+
+        {
+            auto db = djinterop::engine::load_database(stick.at.engineUtf8());
+            djinterop::track_snapshot snapshot;
+            snapshot.relative_path = "../Contents/Delete/d2.mp3";
+            snapshot.title = "Back again";
+            db.create_track(snapshot);
+        }
+        LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(stick.at.root));
+        tick(2);
+        const QString kept = saved("Free Up Space, a file in use", [&] { session->save(); });
+        require(present(2), "a file Engine names again stays: " + kept.toStdString());
+        require(kept.contains(QStringLiteral("1 file is in use again")), "and that is said: " + kept.toStdString());
+
+        std::set<std::string> expected = filesBefore;
+        expected.erase("Contents/Delete/d1.mp3");
+        require(filesOn(stick) == expected, "every other file is still there");
+        registry->closeSession(libraryId);
+    }
+    std::cout << "case 11 (Free Up Space deletes the file, and keeps one a library names) OK\n";
 
     std::cout << "delete_track_from_stick_test: all cases passed\n";
     return 0;
