@@ -31,6 +31,7 @@ public:
     QString unit() const override;
     QString verb() const override;
     QStringList formatsTouched() const override;
+    bool opensExportPdb() const override { return formatsTouched().contains(QLatin1String("rekordbox")); }
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
     // The plan's cues, when the target is rekordbox or OneLibrary.
     std::vector<RekordboxWrite> rekordboxWrites() const override;

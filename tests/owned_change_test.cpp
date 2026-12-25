@@ -203,6 +203,7 @@ int main(int argc, char **argv)
             assert(owned.verb() == bare->verb());
             assert(owned.playlistEdited() == bare->playlistEdited());
             assert(owned.formatsTouched() == bare->formatsTouched());
+            assert(owned.opensExportPdb() == bare->opensExportPdb());
             assert(sameWrites(owned.rekordboxWrites(), bare->rekordboxWrites()));
             const auto ownedTargets = owned.filesToBackup(ctx);
             const auto bareTargets = bare->filesToBackup(ctx);

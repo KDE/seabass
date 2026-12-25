@@ -182,6 +182,11 @@ public:
     // them in it. The same source from several changes counts once.
     virtual std::vector<ImageAdded> imagesAdded() const { return {}; }
 
+    // Whether it backs up export.pdb on the way without filesToBackup()
+    // naming it: a write session of the format does, one for cues alone too.
+    // For the same room.
+    virtual bool opensExportPdb() const { return false; }
+
     // What this change wrote onto the rekordbox side (see RekordboxWrite),
     // asked by the save loop after the commit for every change that
     // landed and was not skipped. Nothing by default: a change that writes

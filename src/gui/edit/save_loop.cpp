@@ -156,6 +156,12 @@ std::vector<BackupTarget> filesTheSaveMayWrite(const std::vector<std::shared_ptr
     std::vector<BackupTarget> mayWrite = declared;
     const bool undo = std::any_of(changes.begin(), changes.end(),
                                   [](const auto &change) { return change->id() == QLatin1String("undo:last-save"); });
+    // Its own backup is made on the way: named by the change it would come
+    // first, and bring Engine's database into the undo copy.
+    if (!ctx.rekordboxPath().isEmpty()
+        && std::any_of(changes.begin(), changes.end(), [](const auto &change) { return change->opensExportPdb(); })) {
+        mayWrite.push_back({FormatWriteSession::databaseFileFor("rekordbox", ctx.rekordboxPath().toStdString()), std::string()});
+    }
     if (ctx.enginePath().isEmpty() || undo) {
         return mayWrite;
     }

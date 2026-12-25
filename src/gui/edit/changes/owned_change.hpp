@@ -62,6 +62,7 @@ public:
     QString owner() const override;
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
     std::vector<ImageAdded> imagesAdded() const override;
+    bool opensExportPdb() const override { return m_inner->opensExportPdb(); }
     std::vector<RekordboxWrite> rekordboxWrites() const override;
     void beforeSave(SaveContext &ctx) override;
     ChangeOutcome apply(SaveContext &ctx) override;
