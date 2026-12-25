@@ -51,6 +51,9 @@ void fillGapsFrom(domain::Track &into, const domain::Track &from)
     if (into.album.empty()) {
         into.album = from.album;
     }
+    if (into.genre.empty()) {
+        into.genre = from.genre;
+    }
     if (!into.rating.has_value()) {
         into.rating = from.rating;
     }
@@ -324,7 +327,7 @@ std::vector<domain::Track> collapseCatalogRows(const std::vector<domain::Track> 
             files.push_back(row);
             files.back().catalogRows.push_back({row.format, row.sourceId, row.cues, row.analysisFile, row.bpm,
                                              row.cueTimelineShiftMs, row.cuesDamaged, row.cueRateUnverified,
-                                             {row.rating, row.comment}, row.key, row.artworkPath});
+                                             {row.rating, row.comment}, row.key, row.artworkPath, row.genre});
             files.back().spellingUnsure = spelled.unsure;
             files.back().spellingMissing = spelled.missing;
             continue;
@@ -337,7 +340,7 @@ std::vector<domain::Track> collapseCatalogRows(const std::vector<domain::Track> 
         // the two.
         existing.catalogRows.push_back({row.format, row.sourceId, row.cues, row.analysisFile, row.bpm,
                                              row.cueTimelineShiftMs, row.cuesDamaged, row.cueRateUnverified,
-                                             {row.rating, row.comment}, row.key, row.artworkPath});
+                                             {row.rating, row.comment}, row.key, row.artworkPath, row.genre});
         fillGapsFrom(existing, row);
     }
 

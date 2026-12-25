@@ -233,6 +233,7 @@ djinterop::track_snapshot snapshotFromGetters(application::ProgressReporter &pro
     field("title", [&] { snap.title = tr.title(); });
     field("artist", [&] { snap.artist = tr.artist(); });
     field("album", [&] { snap.album = tr.album(); });
+    field("genre", [&] { snap.genre = tr.genre(); });
     field("relative_path", [&] { snap.relative_path = tr.relative_path(); });
     field("bpm", [&] { snap.bpm = tr.bpm(); });
     field("bitrate", [&] { snap.bitrate = tr.bitrate(); });
@@ -1473,6 +1474,7 @@ std::vector<domain::Track> LibdjinteropEngineReader::readTracksOnce()
         track.title = snap.title.value_or("");
         track.artist = snap.artist.value_or("");
         track.album = snap.album.value_or("");
+        track.genre = snap.genre.value_or("");
         track.filename = safeGet<std::string>(*m_progress, id, "filename", [&] {
             // The last path component, as libdjinterop's own filename()
             // gives it: the part after the last slash of the relative path.

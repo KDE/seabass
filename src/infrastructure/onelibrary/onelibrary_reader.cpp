@@ -282,6 +282,7 @@ std::vector<Track> OneLibraryReader::readCatalog(application::ProgressReporter &
     // album table present and content.album_id absent, which passed a
     // table-only check and then failed to prepare the query.
     bool hasAlbums = false;
+    bool hasGenres = false;
     bool hasAnalysisPath = false;
     bool hasRating = false;
     bool hasDjComment = false;
@@ -291,11 +292,18 @@ std::vector<Track> OneLibraryReader::readCatalog(application::ProgressReporter &
         if (table.step() && table.columnInt64(0) > 0) {
             hasAlbumTable = true;
         }
+        bool hasGenreTable = false;
+        SqlCipherStatement genreTable(db, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='genre'");
+        if (genreTable.step() && genreTable.columnInt64(0) > 0) {
+            hasGenreTable = true;
+        }
         SqlCipherStatement columns(db, "PRAGMA table_info(content)");
         while (columns.step()) {
             const std::string column = columns.columnText(1);
             if (column == "album_id") {
                 hasAlbums = hasAlbumTable;
+            } else if (column == "genre_id") {
+                hasGenres = hasGenreTable;
             } else if (column == "analysisDataFilePath") {
                 hasAnalysisPath = true;
             } else if (column == "rating") {
@@ -321,13 +329,17 @@ std::vector<Track> OneLibraryReader::readCatalog(application::ProgressReporter &
     // the DJ's comment (#105): what the Browse track details show and edit.
     const std::string ratingColumn = hasRating ? "c.rating" : "NULL";
     const std::string commentColumn = hasDjComment ? "c.djComment" : "NULL";
+    // The genre (#368), optional like the album: a NULL genre_id, a missing
+    // genre row and an empty name all read as no genre. Column 16.
+    const std::string genreColumn = hasGenres ? "g.name" : "NULL";
+    const std::string genreJoin = hasGenres ? " LEFT JOIN genre g ON g.genre_id = c.genre_id" : "";
     SqlCipherStatement stmt(db,
                              "SELECT c.content_id, c.title, a.name, c.bpmx100, c.length, c.path, c.fileName, "
                              "c.bitrate, c.fileSize, k.name, c.djPlayCount, i.path, " + albumColumn
-                                 + ", " + analysisColumn + ", " + ratingColumn + ", " + commentColumn + " FROM content c "
+                                 + ", " + analysisColumn + ", " + ratingColumn + ", " + commentColumn + ", " + genreColumn + " FROM content c "
                              "LEFT JOIN artist a ON a.artist_id = c.artist_id_artist "
                              "LEFT JOIN key k ON k.key_id = c.key_id "
-                             "LEFT JOIN image i ON i.image_id = c.image_id" + albumJoin);
+                             "LEFT JOIN image i ON i.image_id = c.image_id" + albumJoin + genreJoin);
     while (stmt.step()) {
         int64_t contentId = stmt.columnInt64(0);
 
@@ -378,6 +390,7 @@ std::vector<Track> OneLibraryReader::readCatalog(application::ProgressReporter &
             track.rating = static_cast<int>(stmt.columnInt64(14));
         }
         track.comment = stmt.columnText(15);
+        track.genre = stmt.columnText(16);
         std::string imageRelPath = stmt.columnText(11);
         if (!imageRelPath.empty()) {
             // Same stick-root-relative convention as content.path (e.g.

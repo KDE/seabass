@@ -570,5 +570,26 @@ int main()
         std::filesystem::remove_all(folder);
     }
 
+    // Genre (#368): the file's copy carries the first non-empty genre of
+    // its rows; each row keeps the one its own catalog holds.
+    {
+        Track a = row("rekordbox", "11", "/stick/Contents/g.mp3", "Sorry", 200.0, 256);
+        Track b = row("engine", "22", "/stick/Contents/g.mp3", "Sorry", 200.0, 0);
+        Track c = row("onelibrary", "33", "/stick/Contents/g.mp3", "Sorry", 200.0, 256);
+        b.genre = "Techno";
+        c.genre = "House";
+        const auto files = collapseCatalogRows({a, b, c});
+        assert(files.size() == 1 && files[0].catalogRows.size() == 3);
+        assert(files[0].genre == "Techno" && "the first non-empty one");
+        for (const auto &r : files[0].catalogRows) {
+            assert(r.genre == (r.format == "engine" ? "Techno" : r.format == "onelibrary" ? "House" : ""));
+        }
+        std::vector<Track> none = {a, a};
+        none[1].format = "engine";
+        none[1].sourceId = "22";
+        assert(collapseCatalogRows(none)[0].genre.empty());
+        std::cout << "genre: first non-empty, each row keeps its own OK\n";
+    }
+
     return 0;
 }

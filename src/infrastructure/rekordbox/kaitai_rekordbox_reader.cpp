@@ -692,6 +692,29 @@ std::vector<domain::Track> KaitaiRekordboxReader::readCatalog(application::Progr
         });
     }
 
+    // Genre names (#368): a track's genre_id 0 means none and matches no
+    // row; a row with an empty name stays empty, which also means none.
+    std::unordered_map<uint32_t, std::string> genreNameById;
+    for (const auto &table : *pdb.tables()) {
+        if (table->type() != Pdb::PAGE_TYPE_GENRES) {
+            continue;
+        }
+        forEachDataPage(*table, [&](Pdb::page_t *page) {
+            for (const auto &group : *page->row_groups()) {
+                for (const auto &row : *group->rows()) {
+                    if (!row->present()) {
+                        continue;
+                    }
+                    auto *rowGenre = dynamic_cast<Pdb::genre_row_t *>(row->body());
+                    if (!rowGenre) {
+                        continue;
+                    }
+                    genreNameById[rowGenre->id()] = sqlText(rowGenre->name());
+                }
+            }
+        });
+    }
+
     // Musical key names live in their own table; track rows only carry a
     // key_id foreign key into it.
     std::unordered_map<uint32_t, std::string> keyNameById;
@@ -780,6 +803,10 @@ std::vector<domain::Track> KaitaiRekordboxReader::readCatalog(application::Progr
                     auto albumIt = albumNameById.find(rowTrack->album_id());
                     if (albumIt != albumNameById.end()) {
                         track.album = albumIt->second;
+                    }
+                    auto genreIt = genreNameById.find(rowTrack->genre_id());
+                    if (genreIt != genreNameById.end()) {
+                        track.genre = genreIt->second;
                     }
                     auto artistIt = artistNameById.find(rowTrack->artist_id());
                     if (artistIt != artistNameById.end()) {

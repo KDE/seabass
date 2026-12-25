@@ -242,6 +242,10 @@ struct CatalogRowRef
     // with (#464). Filled by collapseCatalogRows().
     std::string key;
     std::string artworkPath;
+    // This row's own Track::genre, as its catalog holds it (#368): the
+    // folded Track carries the first non-empty one. Filled by
+    // collapseCatalogRows().
+    std::string genre;
 };
 
 // How old each field of a stored track is: the date of the stick its value was
@@ -450,6 +454,11 @@ struct Track
     // album_id, Engine stores it on the track -- so a reader has to
     // resolve it rather than read it off the row.
     std::string album;
+    // Genre, empty if the format records none for the track (#368).
+    // Every "none" of a format reads as empty: export.pdb genre_id 0 or
+    // a genre row with an empty name, OneLibrary NULL genre_id, Engine
+    // NULL or an empty text. One text, however many genres it names.
+    std::string genre;
 
     // Every row that points at this same file, in each format that has
     // one, this row included -- set by
