@@ -186,6 +186,8 @@ std::vector<CuePoint> withNamesAndColoursNow(std::vector<CuePoint> cues, const s
             continue;
         }
         done[i] = used[j] = true;
+        // A name the user removed can come back here: nothing on the stick
+        // tells removed from lost, and the user asked for the restore.
         const bool lost = now[j].bareSeabassEntry;
         if (!lost || !withoutTrailingNuls(now[j].comment).empty()) {
             cues[i].comment = now[j].comment;
