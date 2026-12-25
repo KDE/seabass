@@ -21,6 +21,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <map>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -238,6 +239,55 @@ int main()
         assert(ctx.takeBackups().empty());
         ctx.discardBackupsTakenThisSave();  // nothing left: nothing happens
         std::cout << "case 3 (a save that changed nothing leaves no record) OK\n";
+    }
+
+    // Case 3b: only its own. Records of earlier saves stay as they are, byte
+    // for byte: one of the same file under the same label, made in the same
+    // second; the first half's of the same click; one a put back restores.
+    {
+        const fs::path stick = freshStick(scratch, "discard-own");
+        const fs::path rb = stick / "PIONEER" / "rekordbox";
+        const std::string pdb = seabass::pathToUtf8(rb / "export.pdb");
+        std::vector<std::string> older;
+        for (int i = 0; i < 3; ++i) {
+            SaveContext earlier(CancellationToken(), noProgress, {}, seabass::gui::pathToQString(stick / "PIONEER"),
+                                QString());
+            assert(earlier.backupOnce(pdb, "Cues"));
+            older.push_back(earlier.backupIdOf(pdb));
+            earlier.noteAsBeforeSave();
+        }
+        assert((std::set<std::string>(older.begin(), older.end()).size() == 3));
+        const auto bytesOf = [&] {
+            std::map<std::string, std::string> bytes;
+            for (const std::string &id : older) {
+                for (const auto &file : fs::recursive_directory_iterator(backupsOf(stick) / seabass::pathFromUtf8(id))) {
+                    if (file.is_regular_file()) {
+                        bytes[seabass::pathToUtf8(file.path())] = readFile(file.path());
+                    }
+                }
+            }
+            return bytes;
+        };
+        const auto before = bytesOf();
+        assert(before.size() >= 6);  // an archive and a manifest each
+
+        SaveContext ctx(CancellationToken(), noProgress, {}, seabass::gui::pathToQString(stick / "PIONEER"), QString());
+        ctx.spareBackupsOfThisClick({older[1]});
+        ctx.noteUndoInProgress({older[2]});
+        ctx.backupAllNow({{pdb, "Cues"}});
+        assert(ctx.backupOnce(seabass::pathToUtf8(rb / "exportExt.pdb"), "Cues"));
+        assert(ctx.backupOnce(seabass::pathToUtf8(rb / "exportLibrary.db"), "Import level"));
+        assert(recordIds(stick).size() == 5);
+        ctx.discardBackupsTakenThisSave();
+        ctx.noteAsBeforeSave();
+        const auto left = recordIds(stick);
+        assert((std::set<std::string>(left.begin(), left.end()) == std::set<std::string>(older.begin(), older.end())));
+        assert(bytesOf() == before);
+        const FilesystemBackupStore store(seabass::pathToUtf8(backupsOf(stick)));
+        for (const std::string &id : older) {
+            assert(store.isRestorable(id));
+        }
+        std::cout << "case 3b (records of earlier saves stay when a save throws its own away) OK\n";
     }
 
     // Case 4: ...and when a record will not go, that is said, by id,

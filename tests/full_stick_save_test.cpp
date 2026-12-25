@@ -580,6 +580,7 @@ void secondHalf()
     check(!editing.session->lastSummary().value(QStringLiteral("noRoom")).toBool(),
           "second half: not said as a save that wrote nothing");
     check(editing.session->pendingCount() == 1, "second half: the folder stays staged");
+    check(stick.records() > 0, "second half: the first half's backup stays");
     stick.makeRoom();
     const std::string again = editing.save();
     check(again.empty() && editing.session->pendingCount() == 0, "second half: saved once there is room: " + again);

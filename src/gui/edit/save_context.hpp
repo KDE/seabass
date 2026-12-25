@@ -476,6 +476,12 @@ public:
     // a save that landed or was cancelled (its backup is the way back
     // from what landed) or when the rollback left anything behind (then
     // it is the only way back).
+    // Never an older record: it goes by m_recordByLabel alone, which holds
+    // only the records this object made, each in a folder that was not there
+    // before (FilesystemBackupStore::makeRecord()). Each half of a click,
+    // each put back and each undo has a SaveContext of its own, and what an
+    // earlier one made comes in only as names to spare or to restore. Nor
+    // does another record need one that goes: each holds whole files.
     void discardBackupsTakenThisSave();
     // The id of the backup this save made for `file` (empty if none yet),
     // for records that want to name it (the pending-deletion manifest).
@@ -1033,7 +1039,9 @@ private:
     // written and an "in step" line from before it as the log's last (#457).
     void syncBackupLine();
     bool m_backupLineSynced = false;
-    std::map<std::string, std::string> m_recordByLabel;  // label -> this save's record for it
+    // label -> this save's record for it. Only ids backup() has just given
+    // back: discardBackupsTakenThisSave() deletes what is named here.
+    std::map<std::string, std::string> m_recordByLabel;
     void noteRecordFiles(const std::vector<std::string> &files);
     std::vector<std::string> m_recordFiles;
     std::set<std::string> m_recordFileKeys;
