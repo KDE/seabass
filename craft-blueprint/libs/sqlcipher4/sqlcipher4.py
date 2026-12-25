@@ -13,12 +13,16 @@
 # SQLite. Seabass loads it at runtime (sqlcipher_dyn.cpp); nothing links
 # against it.
 #
-# Unix builds with autosetup; MSVC with Makefile.msc, producing
+# Unix builds with autosetup, its Tcl scripts run by the small interpreter
+# SQLCipher brings along (jimsh), never by an installed tclsh:
+# craft-blueprints-kde removed libs/tcl on 2026-12-04, the CI image need
+# not have one, and the Mac's is too old. MSVC with Makefile.msc, producing
 # libsqlcipher.dll (sqlcipher_dyn.cpp tries that name after MSYS2's
 # libsqlcipher-0.dll). MinGW is not handled.
 
 import glob
 import os
+import shutil
 from pathlib import Path
 
 import info
@@ -64,10 +68,6 @@ class subinfo(info.infoclass):
         self.runtimeDependencies["virtual/base"] = None
         self.runtimeDependencies["libs/openssl"] = None
         self.runtimeDependencies["libs/zlib"] = None
-        # The Unix build generates sources with tclsh; nothing uses Tcl at
-        # runtime. Makefile.msc builds its own jimsh for that instead.
-        if not _isMSVC():
-            self.buildDependencies["libs/tcl"] = None
 
 
 # Same feature set on every platform; SQLITE_EXTRA_INIT/SHUTDOWN are what
@@ -94,8 +94,8 @@ class PackageAutotools(AutoToolsPackageBase):
         opts.configure.noCacheFile = True
         opts.configure.staticArgs = ["--disable-static"]
         opts.configure.args += [
-            # Leaves out the Tcl extension and tests; code generation
-            # still needs a tclsh, passed to make below.
+            # Leaves out the Tcl extension and tests. The code generation
+            # is not affected: the Makefile builds jimsh for it.
             "--disable-tcl",
             "--with-tempstore=yes",
             "--dll-basename=libsqlcipher",
@@ -103,12 +103,9 @@ class PackageAutotools(AutoToolsPackageBase):
         # The same set Homebrew uses.
         opts.configure.cflags += " " + " ".join(FEATURE_DEFINES)
         opts.configure.ldflags += " -lcrypto"
-        # --disable-tcl leaves the Makefile's TCLSH_CMD at "false", which
-        # the code generation steps still call.
-        opts.make.args += [f"TCLSH_CMD={self._tclsh()}"]
         # -j1: the install step races on mkdir (Homebrew serialises it too);
         # the last -j on make's command line wins.
-        opts.install.args += [f"TCLSH_CMD={self._tclsh()}", "-j1"]
+        opts.install.args += ["-j1"]
         # Building x86_64 on an arm64 Mac is a cross build as far as Craft is
         # concerned (it reads the kernel, so even Rosetta counts), and for
         # those it passes --host, --build and --target. autosetup takes the
@@ -119,16 +116,24 @@ class PackageAutotools(AutoToolsPackageBase):
         if _isMacOS() and not _isNativeArchitecture():
             self.platform = Arguments([arg for arg in self.platform.get() if not str(arg).startswith("--target=")])
 
-    def _tclsh(self):
-        return str(CraftCore.standardDirs.craftRoot() / "bin" / "tclsh8.6")
-
     def configure(self):
-        # autosetup runs itself with the first "tclsh" on PATH before it
-        # falls back to its bundled jimsh; on macOS that is the system's
+        # autosetup runs itself with the first "tclsh" on PATH and builds its
+        # own jimsh0 only when there is none; on macOS that is the system's
         # Tcl 8.5, which it cannot run under ("invalid command name
-        # tailcall").
-        with utils.ScopedEnv({"autosetup_tclsh": self._tclsh()}):
-            return super().configure()
+        # tailcall"). A jimsh0 in the build folder is what it tries before
+        # any of them, so it is built here, the way autosetup does it: with
+        # the build machine's own compiler, not Craft's CC, which may be
+        # building for another architecture.
+        self.enterBuildDir()
+        source = Path(self.sourceDir()) / "autosetup" / "jimsh0.c"
+        jimsh = Path(self.buildDir()) / "jimsh0"
+        compiler = shutil.which("cc") or shutil.which("gcc")
+        if not compiler:
+            CraftCore.log.error("sqlcipher4: no cc or gcc on PATH to build jimsh0 with")
+            return False
+        if not utils.system([compiler, "-o", str(jimsh), str(source)], cwd=self.buildDir()):
+            return False
+        return super().configure()
 
     def postInstall(self):
         image = Path(self.installDir())
