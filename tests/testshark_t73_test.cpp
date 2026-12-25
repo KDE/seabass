@@ -2359,6 +2359,7 @@ void testAnalysisConflict()
             for (const char *suffix : {"-wal", "-shm", "-journal"}) {
                 fs::remove(pathFromUtf8(stick.db + suffix));
             }
+            waitUntilIdle(controller);
             {
                 std::ofstream(recordOf(stick), std::ios::binary | std::ios::trunc) << record40;
             }
@@ -2424,6 +2425,7 @@ void testAnalysisConflict()
             for (const char *suffix : {"-wal", "-shm", "-journal"}) {
                 fs::remove(pathFromUtf8(stick.db + suffix));
             }
+            waitUntilIdle(controller);
             {
                 std::ofstream(recordOf(stick), std::ios::binary | std::ios::trunc) << record40;
             }
@@ -5605,6 +5607,7 @@ bool ownSaveThenEngine(const std::string &name, bool older,
     Changes theirs;
     player(stick, theirs, {QStringLiteral("engine")});
     saveOwn(stick, std::move(theirs));
+    waitUntilIdle(page);
     leaveRecord();
     analyze(page, stick);
     sayBadgeAndPage(name + ", then changed in Engine", stick, page);
@@ -5738,30 +5741,48 @@ void testCutOff()
         std::string db;
         std::string flushed;  // the log as first flushed
         bool untouched = false;
-        const auto watch = [&] {
-            pdb = fileBytes(stick.pioneer / "rekordbox" / "export.pdb");
-            db = fileBytes(pathFromUtf8(stick.db));
-            flushed.clear();
-            seabass::infrastructure::setFileFlushObserverForTests([&](const std::string &path) {
-                if (flushed.empty() && pathFromUtf8(path).filename() == log.filename()) {
-                    flushed = fileBytes(log);
-                    untouched = pdb == fileBytes(stick.pioneer / "rekordbox" / "export.pdb")
-                        && db == fileBytes(pathFromUtf8(stick.db));
-                }
-            });
-        };
         const auto after = [&](const std::string &line) {
             const std::size_t at = flushed.rfind(line);
             return at != std::string::npos
                 && at > flushed.rfind(seabass::infrastructure::local::RecordInStepLogLine);
         };
-        watch();
+        const auto note = [&] {
+            flushed = fileBytes(log);
+            untouched = pdb == fileBytes(stick.pioneer / "rekordbox" / "export.pdb")
+                && db == fileBytes(pathFromUtf8(stick.db));
+        };
+        const auto watch = [&]([[maybe_unused]] const std::string &line) {
+            pdb = fileBytes(stick.pioneer / "rekordbox" / "export.pdb");
+            db = fileBytes(pathFromUtf8(stick.db));
+            flushed.clear();
+#if defined(__APPLE__)
+            // The log goes out with a sync of the whole volume here, which
+            // is no file's flush: the first one with the line in the log.
+            seabass::infrastructure::setFilesystemFlushForTests([&, line](const std::string &, std::error_code &) {
+                if (flushed.empty()) {
+                    note();
+                    if (!after(line)) {
+                        flushed.clear();
+                    }
+                }
+                return seabass::infrastructure::FilesystemFlush::Done;
+            });
+#else
+            seabass::infrastructure::setFileFlushObserverForTests([&](const std::string &path) {
+                if (flushed.empty() && pathFromUtf8(path).filename() == log.filename()) {
+                    note();
+                }
+            });
+#endif
+        };
+        watch(": backed up ");
         own(stick, std::make_unique<RenamePlaylistChange>(stick.pioneerPath(), stick.enginePath(), List, "T73 Flushed", both));
         assert(!flushed.empty() && untouched && after(": backed up ") && "the save's");
-        watch();
+        watch(seabass::infrastructure::local::RecordNotInStepLogLine);
         undoOwn(stick);
         assert(!flushed.empty() && untouched && after(seabass::infrastructure::local::RecordNotInStepLogLine) && "the undo's");
         seabass::infrastructure::setFileFlushObserverForTests({});
+        seabass::infrastructure::setFilesystemFlushForTests({});
     }
     std::cout << "cutoff OK\n";
 }
