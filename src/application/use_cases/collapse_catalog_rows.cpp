@@ -122,7 +122,7 @@ std::size_t alikeAt(const std::vector<std::string> &spellings, const std::string
 
 }  // namespace
 
-std::vector<SpelledFile> tellFilesApart(const std::vector<std::string> &spellings, const SameFile &sameFile)
+std::vector<SpelledFile> tellFilesApart(const std::vector<std::string> &spellings, const SameFile &sameFile, const SameFile &rowOf)
 {
     std::vector<SpelledFile> told(spellings.size());
     std::vector<std::vector<std::size_t>> opening;  // the spellings of each file that opens
@@ -178,14 +178,23 @@ std::vector<SpelledFile> tellFilesApart(const std::vector<std::string> &spelling
     }
     // A spelling that opens nothing is no second file to take a row from: it
     // goes with the only file there is, or with the others that open nothing.
-    // Beside two files, which one it means is not known.
+    // Beside two files, which one it means is not known. A second file may
+    // be there that no spelling names: `rowOf` looks for one.
+    if (opensNothing.empty()) {
+        return told;
+    }
+    const bool oneAtMost = opening.size() <= 1 && !unlooked;
+    const std::size_t with = opening.empty() ? opensNothing.front() : opening.front().front();
+    const std::size_t shared = opening.empty() ? files++ : told[with].file;
     for (const std::size_t i : opensNothing) {
-        if (opening.size() == 1 && !unlooked) {
-            told[i] = {told[opening.front().front()].file, false, true};
-        } else if (opening.empty() && !unlooked) {
-            told[i] = {files, false};
+        std::optional<bool> same;
+        if (oneAtMost) {
+            same = rowOf && i != with ? rowOf(spellings[i], spellings[with]) : std::optional<bool>(true);
+        }
+        if (same == std::optional<bool>(true)) {
+            told[i] = {shared, false, !opening.empty()};
         } else {
-            told[i] = {files++, true};
+            told[i] = {files++, !same.has_value()};
         }
     }
     return told;

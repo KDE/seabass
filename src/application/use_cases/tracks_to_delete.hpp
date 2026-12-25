@@ -20,7 +20,8 @@ namespace seabass::application
 // are grouped by normalizedPathKey, and where the stick has two files under
 // one key by file (tellFilesApart()), so that deleting one track never takes
 // the other's rows. Where it cannot be told which file a spelling of the key
-// means, all its rows are one entry with fileUnsure set, to be left alone.
+// means, all its rows are one entry with fileUnsure set, to be left alone:
+// also where the stick has a second file of the key that no library names.
 // The stick is asked only about keys spelled in more than one way. `stop`
 // may throw to end it.
 domain::NoPlaylistScan tracksInNoPlaylist(const std::vector<domain::PlaylistCatalog> &catalogs, const SameFile &same = {},

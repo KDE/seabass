@@ -34,8 +34,12 @@ struct SpelledFile
 // composed form of accents, so a stick can hold two files under one key
 // (#432). By `sameFile`, not empty here. A spelling that opens nothing is no
 // file of its own: FAT32 may answer "not there" for another spelling of a
-// file it has.
-std::vector<SpelledFile> tellFilesApart(const std::vector<std::string> &spellings, const SameFile &sameFile);
+// file it has. Unless `rowOf` says otherwise, for a caller about to delete
+// what it is told: asked whether such a spelling is the other one's file
+// (infrastructure::paths::isRowOfFile()), it sees a file on the stick that
+// none of `spellings` names, and no answer leaves the spelling unsure.
+std::vector<SpelledFile> tellFilesApart(const std::vector<std::string> &spellings, const SameFile &sameFile,
+                                        const SameFile &rowOf = {});
 
 // Turns rows into files: one Track per distinct file path, with every
 // format's row for it recorded in Track::catalogRows.

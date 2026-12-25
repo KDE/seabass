@@ -42,9 +42,10 @@ public:
             }
         }
         infrastructure::paths::FolderNames folders;
-        const SameFile sameFile = same ? same : SameFile([&folders](const std::string &a, const std::string &b) {
-            return infrastructure::paths::sameFileOnStick(a, b, folders);
-        });
+        const SameFile rowOf = [&folders](const std::string &rowFile, const std::string &file) {
+            return infrastructure::paths::isRowOfFile(rowFile, file, folders);
+        };
+        const SameFile sameFile = same ? same : rowOf;
         for (auto &[key, spellings] : spelled) {
             if (spellings.size() < 2) {
                 continue;
@@ -52,7 +53,7 @@ public:
             if (stop) {
                 stop();
             }
-            const std::vector<SpelledFile> told = tellFilesApart(spellings, sameFile);
+            const std::vector<SpelledFile> told = tellFilesApart(spellings, sameFile, rowOf);
             if (std::any_of(told.begin(), told.end(), [](const SpelledFile &one) { return one.unsure; })) {
                 m_unsure.insert(key);
                 continue;
