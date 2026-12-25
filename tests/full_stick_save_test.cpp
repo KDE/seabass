@@ -908,6 +908,7 @@ void earlierCutOffAtZero()
     const Orphans files{orphan(stick, "orphan one.mp3"), orphan(stick, "orphan two.mp3")};
     infrastructure::cleanup::PendingDeletion used = files.front();
     used.filePath = stick.file;
+    std::ofstream(pathFromUtf8(stick.file), std::ios::binary) << std::string(Mib, 'a');
     infrastructure::cleanup::PendingDeletionManifest(
         pathToUtf8(infrastructure::paths::stickPendingDeletions(stick.root)), pathToUtf8(stick.root))
         .append(used);
@@ -1362,7 +1363,7 @@ void roomForTheLargest()
         Editing editing(stick, "room-for-the-largest");
         check(editing.session->stage(std::make_unique<NewFiles>(stick, left, database, lateOne ? large : std::string())),
               name + ": staged");
-        stick.leave(3 * Large + 512 * Kib);
+        stick.leave(4 * Large);
         const std::string error = editing.save();
         std::cout << "  " << name << " says: " << error << "\n";
         check(!error.empty() && left >= Large, name + ": stopped with room left to put it back: " + std::to_string(left));
