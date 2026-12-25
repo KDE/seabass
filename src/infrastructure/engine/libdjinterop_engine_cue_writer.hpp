@@ -18,6 +18,7 @@
 #include "application/ports/beat_grid_writer.hpp"
 #include "application/ports/cue_writer.hpp"
 #include "domain/beat_grid.hpp"
+#include "domain/cue_label.hpp"
 #include "domain/mp3_lead_in.hpp"
 #include "domain/track.hpp"
 #include "infrastructure/engine/engine_blob_check.hpp"
@@ -175,6 +176,12 @@ public:
     // at all (writeEngineStoredCues() writes a main cue as one the user set,
     // over the player's own analysis). The refusals are a whole write's.
     void writeEngineStoredHotCue(const std::string &trackSourceId, int pad, const std::optional<domain::CuePoint> &cue);
+
+    // The cue on hot cue pad `pad` in another name or colour (#102). Its
+    // place goes back as the very number Engine has, so no sample rate is
+    // needed. An empty colour is stored as none, as above. Throws for a pad
+    // without a cue.
+    void labelEngineHotCue(const std::string &trackSourceId, int pad, const domain::CueLabel &label);
 
     // The same write at a sample rate the caller read from the audio file,
     // for a row that does not record one, which writeHotCues() would read

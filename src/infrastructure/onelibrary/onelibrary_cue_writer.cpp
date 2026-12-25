@@ -967,7 +967,8 @@ void OneLibraryCueWriter::writeCuesForContents(const std::vector<int64_t> &conte
 }
 
 void OneLibraryCueWriter::writeHotCuePadForContents(const std::vector<int64_t> &contentIds, int pad,
-                                                    const std::optional<CuePoint> &cue, bool moves)
+                                                    const std::optional<CuePoint> &cue, bool moves,
+                                                    const domain::CueLabel &label)
 {
     checkNotStale();
     SqlCipherDb &db = writeConnection();
@@ -980,9 +981,28 @@ void OneLibraryCueWriter::writeHotCuePadForContents(const std::vector<int64_t> &
         db, what, rows,
         [&](rekordbox::RekordboxCueWriter &writer, const std::string &analysisFile,
             const rekordbox::RekordboxCueWriter::BeforeWrite &beforeWrite) {
-            writer.writeHotCuePad(analysisFile, pad, cue, moves, beforeWrite);
+            writer.writeHotCuePad(analysisFile, pad, cue, moves, label, beforeWrite);
         },
-        [&] { writePadRows(db, rows, pad, cue, moves); });
+        [&] { writePadRows(db, rows, pad, cue, moves, label); });
+}
+
+void OneLibraryCueWriter::labelHotCuePadForContents(const std::vector<int64_t> &contentIds, int pad,
+                                                    const domain::CueLabel &label)
+{
+    checkNotStale();
+    SqlCipherDb &db = writeConnection();
+    std::string what;
+    const std::vector<int64_t> rows = rowsOfOneAnalysis(db, contentIds, what);
+    if (rows.empty() || !label.any()) {
+        return;
+    }
+    writeFilesThenTable(
+        db, what, rows,
+        [&](rekordbox::RekordboxCueWriter &writer, const std::string &analysisFile,
+            const rekordbox::RekordboxCueWriter::BeforeWrite &beforeWrite) {
+            writer.labelHotCuePad(analysisFile, pad, label, beforeWrite);
+        },
+        [&] { labelPadRows(db, rows, pad, label); });
 }
 
 std::vector<int64_t> OneLibraryCueWriter::rowsOfOneAnalysis(SqlCipherDb &db, const std::vector<int64_t> &contentIds,
@@ -1577,8 +1597,11 @@ void OneLibraryCueWriter::writeCueRows(SqlCipherDb &db, const std::vector<int64_
 }
 
 void OneLibraryCueWriter::writePadRows(SqlCipherDb &db, const std::vector<int64_t> &contentIds, int pad,
-                                       const std::optional<CuePoint> &cue, bool moves)
+                                       const std::optional<CuePoint> &cue, bool moves, const domain::CueLabel &label)
 {
+    // A cue that moves keeps the name and the colour `label` leaves alone.
+    const bool named = !moves || label.name;
+    const bool coloured = !moves || label.color;
     // Of a cue that goes elsewhere they are not true, as in writeCueRows().
     const std::string places = placeColumnResetsSql(db);
     const int64_t usec = cue ? static_cast<int64_t>(cue->positionMs * 1000.0) : 0;
@@ -1654,13 +1677,14 @@ void OneLibraryCueWriter::writePadRows(SqlCipherDb &db, const std::vector<int64_
                 continue;
             }
             SqlCipherStatement update(db, "UPDATE cue SET isActiveLoop = 0, inUsec = ?, outUsec = ?" + places
-                                              + (moves ? "" : ", colorTableIndex = 0, cueComment = ?") + " WHERE cue_id = ?");
+                                              + (coloured ? ", colorTableIndex = 0" : "") + (named ? ", cueComment = ?" : "")
+                                              + " WHERE cue_id = ?");
             update.bindInt64(1, usec);
             update.bindInt64(2, usec);
-            if (!moves) {
+            if (named) {
                 bindComment(update, 3);
             }
-            update.bindInt64(moves ? 3 : 4, table.onPad.front());
+            update.bindInt64(named ? 4 : 3, table.onPad.front());
             update.run();
         }
         db.exec("COMMIT;");
@@ -1698,6 +1722,54 @@ void OneLibraryCueWriter::writePadRows(SqlCipherDb &db, const std::vector<int64_
     for (const std::string &detail : leftBankLists) {
         noteBankLinkDropped(detail);
     }
+    refreshStalenessBaseline();
+}
+
+void OneLibraryCueWriter::labelPadRows(SqlCipherDb &db, const std::vector<int64_t> &contentIds, int pad,
+                                       const domain::CueLabel &label)
+{
+    const std::string name = domain::withoutTrailingNuls(label.name.value_or(std::string()));
+    const std::string columns = std::string(label.name ? "cueComment = ?" : "") + (label.name && label.color ? ", " : "")
+        + (label.color ? "colorTableIndex = 0" : "");
+    db.exec("BEGIN IMMEDIATE;");
+    try {
+        for (const int64_t contentId : contentIds) {
+            SqlCipherStatement update(db, "UPDATE cue SET " + columns + " WHERE content_id = ? AND kind = ?");
+            int index = 1;
+            if (label.name && name.empty()) {
+                update.bindNull(index++);
+            } else if (label.name) {
+                update.bindText(index++, name);
+            }
+            update.bindInt64(index++, contentId);
+            update.bindInt64(index, pad);
+            update.run();
+        }
+        db.exec("COMMIT;");
+    } catch (...) {
+        try {
+            db.exec("ROLLBACK;");
+        } catch (...) {
+        }
+        throw;
+    }
+
+    (void)runReadBack([&] {
+        SqlCipherDb &verifyDb = readBackConnection();
+        for (const int64_t contentId : contentIds) {
+            ReadBackStatement rows(verifyDb, "SELECT cueComment, colorTableIndex FROM cue WHERE content_id = ? AND kind = ?");
+            rows.bindInt64(1, contentId);
+            rows.bindInt64(2, pad);
+            while (rows.step()) {
+                if ((label.name && (rows.columnIsNull(0) ? std::string() : rows.columnText(0)) != name)
+                    || (label.color && rows.columnInt64(1) != 0)) {
+                    throw std::runtime_error("onelibrary: post-write verification failed, content row "
+                                             + std::to_string(contentId) + " does not hold the name and colour written to hot cue "
+                                             + std::to_string(pad));
+                }
+            }
+        }
+    });
     refreshStalenessBaseline();
 }
 

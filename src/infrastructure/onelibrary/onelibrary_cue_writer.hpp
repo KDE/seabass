@@ -17,6 +17,7 @@
 
 #include "infrastructure/onelibrary/kept_row_in_plus.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
+#include "domain/cue_label.hpp"
 #include "domain/onelibrary_cue_table.hpp"
 #include "domain/playlist_path.hpp"
 #include "domain/track.hpp"
@@ -291,7 +292,13 @@ public:
     // loses its row and that row's links. No other row is touched. A cue
     // that leaves a bank list is told (droppedBankLinks()).
     void writeHotCuePadForContents(const std::vector<int64_t> &contentIds, int pad,
-                                   const std::optional<domain::CuePoint> &cue, bool moves);
+                                   const std::optional<domain::CuePoint> &cue, bool moves,
+                                   const domain::CueLabel &label = {});
+    // The pad's cue in another name or colour for those rows, as
+    // RekordboxCueWriter::labelHotCuePad() has it. In the cue table the pad's
+    // row gets the name, and 0 for a colour index that named the old colour;
+    // a table without a row for the pad gets none.
+    void labelHotCuePadForContents(const std::vector<int64_t> &contentIds, int pad, const domain::CueLabel &label);
 
     // The rows a DeviceLibrary row's cue write to the audio file
     // `filePath` is mirrored into: those whose own analysis files on the
@@ -1049,7 +1056,9 @@ private:
                              const WriteCueFile &writeFile, const std::function<void()> &writeTable);
     // One pad of the cue table (writeHotCuePadForContents()).
     void writePadRows(SqlCipherDb &db, const std::vector<int64_t> &contentIds, int pad,
-                      const std::optional<domain::CuePoint> &cue, bool moves);
+                      const std::optional<domain::CuePoint> &cue, bool moves, const domain::CueLabel &label);
+    // The same (labelHotCuePadForContents()).
+    void labelPadRows(SqlCipherDb &db, const std::vector<int64_t> &contentIds, int pad, const domain::CueLabel &label);
     // writeCuesForPath() and writeCuesForContents(): a whole list.
     void writeCuesForRows(SqlCipherDb &db, const std::string &what, const std::vector<int64_t> &contentIds,
                           const std::vector<domain::CuePoint> &requested, const std::vector<rekordbox::MovedCue> &moved);

@@ -725,15 +725,40 @@ void putEntry(AnlzRawSection &section, std::size_t at, std::size_t length, const
     bytes.replace(countAt(section), count.size(), count);
 }
 
+// `stored`, an entry of the newer list, in the name and colour `label` has.
+std::string labelled(const std::string &stored, const domain::CueLabel &label)
+{
+    if (!label.any()) {
+        return stored;
+    }
+    RawHotCueEntry entry;
+    entry.rawBytes = stored;
+    // As the reader has it, its colour among it.
+    entry = AnlzCueCodec::decodeHotCues(AnlzCueCodec::encodeHotCues({entry}, CueListTypeHot), CueListTypeHot).at(0);
+    if (label.name && !hasComment(entry, *label.name)) {
+        entry = withComment(std::move(entry), *label.name);
+    }
+    if (label.color) {
+        entry = withColour(std::move(entry), *label.color);
+    }
+    return entry.rawBytes;
+}
+
+void refuseLoopEntry(uint32_t fourcc, const std::string &stored)
+{
+    if (!stored.empty() && stored.at(fourcc == PcobFourcc ? 28 : 16) == 2) {
+        throw std::runtime_error("the pad holds a loop, which this does not change");
+    }
+}
+
 // `cue` as the entry number `index` of a hot list: the bytes of `stored` at
-// its place, or a new entry when there are none.
-std::string padEntry(uint32_t fourcc, const domain::CuePoint &cue, const std::string &stored, std::size_t index)
+// its place, with `label`, or a new entry when there are none.
+std::string padEntry(uint32_t fourcc, const domain::CuePoint &cue, const std::string &stored, std::size_t index,
+                     const domain::CueLabel &label = {})
 {
     const uint32_t ms = storedMs(cue.positionMs);
     const bool legacy = fourcc == PcobFourcc;
-    if (!stored.empty() && stored.at(legacy ? 28 : 16) == 2) {
-        throw std::runtime_error("the pad holds a loop, which this does not move");
-    }
+    refuseLoopEntry(fourcc, stored);
     if (legacy) {
         LegacyCueEntry entry;
         entry.hotCueNumber = static_cast<uint32_t>(cue.hotCueNumber);
@@ -746,7 +771,7 @@ std::string padEntry(uint32_t fourcc, const domain::CuePoint &cue, const std::st
     if (!stored.empty()) {
         entry.timeMs = readU32BE(stored, 20);
         entry.rawBytes = stored;
-        return movedTo(entry, ms, 0).rawBytes;
+        return labelled(movedTo(entry, ms, 0).rawBytes, label);
     }
     entry.timeMs = ms;
     entry.color = parseColor(cue.color);
@@ -757,9 +782,13 @@ std::string padEntry(uint32_t fourcc, const domain::CuePoint &cue, const std::st
     return bytes.replace(30, order.size(), order);
 }
 
+// What becomes of an entry, `stored`, the number `index` of its list:
+// nothing for it to go.
+using EditedEntry = std::function<std::string(const std::string &stored, std::size_t index)>;
+
 // The pad's entries in the hot lists of `file` of one generation, counted;
-// the first becomes `cue`'s, or goes.
-std::size_t editPad(AnlzFile &file, uint32_t fourcc, int pad, const std::optional<domain::CuePoint> &cue, bool moves)
+// the first becomes `edited`.
+std::size_t editPad(AnlzFile &file, uint32_t fourcc, int pad, const EditedEntry &edited)
 {
     std::size_t found = 0;
     for (AnlzRawSection &section : file.sections) {
@@ -774,9 +803,9 @@ std::size_t editPad(AnlzFile &file, uint32_t fourcc, int pad, const std::optiona
         const auto on = [&](const EntryAt &entry) { return entry.pad == static_cast<uint32_t>(pad); };
         const auto entry = std::find_if(entries.begin(), entries.end(), on);
         if (entry != entries.end() && found == 0) {
-            const std::string stored = moves ? section.rawBytes.substr(entry->at, entry->length) : std::string();
             putEntry(section, entry->at, entry->length,
-                     cue ? padEntry(fourcc, *cue, stored, static_cast<std::size_t>(entry - entries.begin())) : std::string());
+                     edited(section.rawBytes.substr(entry->at, entry->length),
+                            static_cast<std::size_t>(entry - entries.begin())));
         }
         found += static_cast<std::size_t>(std::count_if(entries.begin(), entries.end(), on));
     }
@@ -864,7 +893,7 @@ std::optional<PadInLists> hotCuePadOf(const std::string &pioneerRoot, const std:
 }
 
 bool RekordboxCueWriter::writeHotCuePad(const std::string &analyzePath, int pad, const std::optional<domain::CuePoint> &cue,
-                                        bool moves, const BeforeWrite &beforeWrite)
+                                        bool moves, const domain::CueLabel &label, const BeforeWrite &beforeWrite)
 {
     if (pad < 1 || pad > 8
         || (cue ? cue->isLoop || cue->kind != domain::CuePoint::Kind::Hot || cue->hotCueNumber != pad || noPlaceFor(*cue)
@@ -877,9 +906,13 @@ bool RekordboxCueWriter::writeHotCuePad(const std::string &analyzePath, int pad,
     std::optional<AnlzFile> dat = AnlzFile::readRaw(datPath);
     const std::string extBefore = ext.toBytes();
     const std::string datBefore = dat->toBytes();
-    const std::size_t inNewer = editPad(ext, Pco2Fourcc, pad, cue, moves);
-    const std::size_t inOlder =
-        editPad(ext, PcobFourcc, pad, cue, moves) + editPad(*dat, PcobFourcc, pad, cue, moves);
+    const auto editIn = [&](AnlzFile &file, uint32_t fourcc) {
+        return editPad(file, fourcc, pad, [&](const std::string &stored, std::size_t index) {
+            return cue ? padEntry(fourcc, *cue, moves ? stored : std::string(), index, label) : std::string();
+        });
+    };
+    const std::size_t inNewer = editIn(ext, Pco2Fourcc);
+    const std::size_t inOlder = editIn(ext, PcobFourcc) + editIn(*dat, PcobFourcc);
     if (inNewer > 1 || inOlder > 1) {
         throw std::runtime_error("hot cue " + std::to_string(pad) + " is in a cue list of " + extPath + " or " + datPath
                                  + " more than once");
@@ -894,6 +927,33 @@ bool RekordboxCueWriter::writeHotCuePad(const std::string &analyzePath, int pad,
         dat.reset();
     }
     return writeCueFiles(extPath, ext, extBefore, Rewrite::OnlyIfChanged, datPath, dat, datBefore, beforeWrite);
+}
+
+bool RekordboxCueWriter::labelHotCuePad(const std::string &analyzePath, int pad, const domain::CueLabel &label,
+                                        const BeforeWrite &beforeWrite)
+{
+    if (pad < 1 || pad > 8) {
+        throw std::invalid_argument("labelHotCuePad: not a hot cue on pads 1 to 8");
+    }
+    const std::string extPath = extAnlzPath(m_pioneerRoot, analyzePath);
+    const std::string datPath = datAnlzPath(m_pioneerRoot, analyzePath);
+    AnlzFile ext = AnlzFile::readRaw(extPath);
+    AnlzFile dat = AnlzFile::readRaw(datPath);
+    const std::string extBefore = ext.toBytes();
+    const std::size_t inNewer = editPad(ext, Pco2Fourcc, pad, [&](const std::string &stored, std::size_t) {
+        refuseLoopEntry(Pco2Fourcc, stored);
+        return labelled(stored, label);
+    });
+    // Read as writeHotCuePad() reads them, for one that is damaged or has
+    // the pad twice, and left as they are.
+    const auto asItIs = [](const std::string &stored, std::size_t) { return stored; };
+    const std::size_t inOlder = editPad(ext, PcobFourcc, pad, asItIs) + editPad(dat, PcobFourcc, pad, asItIs);
+    if (inNewer != 1 || inOlder > 1) {
+        throw std::runtime_error("hot cue " + std::to_string(pad) + " is not once in the cue lists of " + extPath + " and "
+                                 + datPath);
+    }
+    return writeCueFiles(extPath, ext, extBefore, Rewrite::OnlyIfChanged, datPath, std::optional<AnlzFile>(), std::string(),
+                         beforeWrite);
 }
 
 bool RekordboxCueWriter::writeCuesToAnalysisFile(const std::string &analyzePath,

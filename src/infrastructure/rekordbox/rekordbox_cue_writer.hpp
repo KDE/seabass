@@ -12,6 +12,7 @@
 #include <optional>
 
 #include "application/ports/cue_writer.hpp"
+#include "domain/cue_label.hpp"
 #include "infrastructure/rekordbox/anlz_path_index.hpp"
 
 namespace seabass::infrastructure::rekordbox
@@ -197,8 +198,8 @@ public:
     // a pad to be free. Every other entry and byte of the lists stays,
     // where the two disagree as well: no list is built from the other.
     //
-    // With `moves` each list's entry keeps its bytes but the place;
-    // otherwise, and in a list without one, the entry is new, with the cue's
+    // With `moves` each list's entry keeps its bytes but the place, and in
+    // the newer list the name and colour `label` has; otherwise, and in a list without one, the entry is new, with the cue's
     // name and exact colour. A new one of the older list goes where
     // rekordbox has it: pads 1 to 3 in the .DAT, 4 to 8 in the .EXT, in the
     // order the list runs. Only a file whose bytes change is written, with
@@ -206,6 +207,14 @@ public:
     // when neither does. Throws, writing nothing, without both files, on a
     // damaged list, and on a pad a list has twice (hotCuePadOf()).
     bool writeHotCuePad(const std::string &analyzePath, int pad, const std::optional<domain::CuePoint> &cue, bool moves,
+                        const domain::CueLabel &label = {}, const BeforeWrite &beforeWrite = {});
+
+    // The cue on hot cue pad `pad` in another name or colour (#102): every
+    // other byte of its entry stays, its place among them, which the two
+    // lists can have apart. Only in the list newer players read: the older
+    // one holds neither. Written, and refused, as writeHotCuePad() is, and
+    // refused for a pad the newer list does not have.
+    bool labelHotCuePad(const std::string &analyzePath, int pad, const domain::CueLabel &label,
                         const BeforeWrite &beforeWrite = {});
 
 private:
