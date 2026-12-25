@@ -361,6 +361,14 @@ Dialog {
             if (!root.hiddenButtonSpot) {
                 root.hiddenButtonSpot = root.hiddenButtonSpotComponent.createObject(box);
             }
+            // takeItem leaves the button without a parent for a moment, even
+            // one that has a new parent by then. Breeze's button background
+            // asks its parent for the spacing, for buttons in a group, and
+            // fails without one. A footer's are in none, so the answer is
+            // settled here.
+            if (button.background && button.background.zeroOrLessSpacing !== undefined) {
+                button.background.zeroOrLessSpacing = false;
+            }
             box.takeItem(at);
             button.parent = root.hiddenButtonSpot;
             changed = true;
