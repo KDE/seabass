@@ -3121,6 +3121,41 @@ void engineCases(const fs::path &fixture)
         summary = local::backUpAnalyses(store, {engineTrack}, {runRow.id}, s.root, options, progress, cancel);
         check(summary.changedWhileRead == 0 && summary.analysesAdded == 1,
               "engine run: and is kept on the next run");
+        // N6b on an m.db in WAL mode (#467): the run reads it from a copy,
+        // and the check after the read still sees the save, from a copy
+        // taken again. Nothing is left beside m.db.
+        {
+            const fs::path mdb = pathFromUtf8(engineDatabase(s));
+            const auto beside = [&mdb]() {
+                std::string found;
+                for (const char *suffix : {"-wal", "-shm", "-journal"}) {
+                    std::error_code ec;
+                    if (fs::exists(pathFromUtf8(pathToUtf8(mdb) + suffix), ec)) {
+                        found += std::string(" m.db") + suffix;
+                    }
+                }
+                return found;
+            };
+            check(sqlExec(mdb, "PRAGMA journal_mode=WAL;") && beside().empty(),
+                  "engine wal run: the m.db is in WAL mode, nothing beside it");
+            check(sqlExec(mdb, "UPDATE Track SET bpm = 136 WHERE id = " + std::to_string(id)),
+                  "engine wal run: a column changed");
+            local::AnalysisBackupOptions walRacing = options;
+            walRacing.afterSetRead = [&](const std::string &) {
+                sqlExec(mdb, "UPDATE Track SET bpm = 137 WHERE id = " + std::to_string(id));
+            };
+            summary = local::backUpAnalyses(store, {engineTrack}, {runRow.id}, s.root, walRacing, progress, cancel);
+            check(summary.changedWhileRead == 1 && summary.analysesAdded == 0,
+                  "engine wal run: a row changed while it was read is not kept (" + std::to_string(summary.changedWhileRead)
+                      + " changed, " + std::to_string(summary.analysesAdded) + " added)");
+            check(beside().empty(), "engine wal run: nothing beside m.db after the run:" + beside());
+            summary = local::backUpAnalyses(store, {engineTrack}, {runRow.id}, s.root, options, progress, cancel);
+            check(summary.changedWhileRead == 0 && summary.analysesAdded == 1,
+                  "engine wal run: and is kept on the next run");
+            check(beside().empty(), "engine wal run: nothing beside m.db after the next run:" + beside());
+            check(sqlExec(mdb, "PRAGMA journal_mode=DELETE;") && beside().empty(),
+                  "engine wal run: the m.db back out of WAL mode");
+        }
         std::string grid;
         {
             infrastructure::engine::LibdjinteropEngineCueWriter writer(pathToUtf8(s.engine));

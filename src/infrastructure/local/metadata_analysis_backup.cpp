@@ -18,6 +18,7 @@
 
 #include "application/path_key.hpp"
 #include "domain/metadata_merge.hpp"
+#include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/engine/engine_cue_timeline.hpp"
 #include "infrastructure/engine/engine_library_layout.hpp"
 #include "infrastructure/engine/engine_track_rows.hpp"
@@ -286,11 +287,16 @@ AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<dom
     }
 
     const fs::path engineDir = engine::engineLibraryPath(stickRoot);
-    std::unique_ptr<engine::EngineAnalysisRowAccess> engineRows;
     std::error_code ec;
-    if (fs::exists(engine::engineMainDatabasePath(stickRoot), ec)) {
-        engineRows = std::make_unique<engine::EngineAnalysisRowAccess>(pathToUtf8(engine::engineMainDatabasePath(stickRoot)));
-    }
+    const bool engineRows = fs::exists(engine::engineMainDatabasePath(stickRoot), ec);
+    // Engine's m.db as a read of the stick has it (#467): a copy where a
+    // read of the stick's own would write beside it. Taken again for each
+    // row and for the check after its read: one copy serves while the
+    // stick is unchanged, and a save written since gets a new one, which
+    // the check then sees.
+    const auto engineRowsNow = [&engineDir]() {
+        return std::make_unique<engine::EngineAnalysisRowAccess>(StickDatabaseRead::engine(pathToUtf8(engineDir)));
+    };
     // Engine 1.x keeps its analysis in a shape nothing here reads: none of
     // it is kept, and the run says so once.
     summary.engine1xNotKept = engine::hasOnlyEngine1x(stickRoot);
@@ -522,7 +528,17 @@ AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<dom
                 } catch (const std::exception &) {
                     continue;
                 }
-                stamp = engineAnalysisStamp(*engineRows, engineDir, id, &error);
+                std::unique_ptr<engine::EngineAnalysisRowAccess> rows;
+                try {
+                    rows = engineRowsNow();
+                } catch (const application::OperationCancelled &) {
+                    throw;
+                } catch (const std::exception &e) {
+                    summary.unreadable++;
+                    note(who + ": " + e.what());
+                    continue;
+                }
+                stamp = engineAnalysisStamp(*rows, engineDir, id, &error);
                 if (stamp.empty()) {
                     if (!error.empty()) {
                         summary.unreadable++;
@@ -532,22 +548,32 @@ AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<dom
                 }
                 if (sameAudio && kept->sourceStamp == stamp && !markMissing([&]() {
                         std::string ignored;
-                        return readEngineAnalysisForBackup(*engineRows, engineDir, id, audioBytes, &ignored);
+                        return readEngineAnalysisForBackup(*rows, engineDir, id, audioBytes, &ignored);
                     })) {
                     done.insert(row.format);
                     summary.analysesUnchanged++;
                     continue;
                 }
                 damagedRecord();
-                analysis = readEngineAnalysisForBackup(*engineRows, engineDir, id, audioBytes, &error);
+                analysis = readEngineAnalysisForBackup(*rows, engineDir, id, audioBytes, &error);
+                rows.reset();
                 if (options.afterSetRead) {
                     options.afterSetRead(row.sourceId);
                 }
                 if (analysis) {
                     // Checked again, as a rekordbox set is: a row a save
-                    // rewrote while it was read is kept next run.
+                    // rewrote while it was read is kept next run. From
+                    // the stick as it is now, not the copy just read.
                     std::string again;
-                    if (engineAnalysisStamp(*engineRows, engineDir, id, &again) != stamp) {
+                    bool changed = true;
+                    try {
+                        changed = engineAnalysisStamp(*engineRowsNow(), engineDir, id, &again) != stamp;
+                    } catch (const application::OperationCancelled &) {
+                        throw;
+                    } catch (const std::exception &) {
+                        // Not to be read again now: kept on the next run.
+                    }
+                    if (changed) {
                         summary.changedWhileRead++;
                         note(who + ": changed on the stick while it was read: kept on the next run");
                         continue;
