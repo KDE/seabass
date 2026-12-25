@@ -232,6 +232,63 @@ RekordboxBaseline baselineFrom(const std::vector<Track> &rekordbox, const std::v
     return baseline;
 }
 
+RekordboxBaseline rekeyed(RekordboxBaseline record,
+                          const std::function<std::string(const std::string &)> &pathKeyOf)
+{
+    std::map<std::string, std::set<std::string>> keysNow;  // by the key a row had
+    bool changed = false;
+    for (auto &track : record.tracks) {
+        std::string key = track.stickRelativePath.empty() ? std::string() : pathKeyOf(track.stickRelativePath);
+        if (key.empty()) {
+            key = track.pathKey;
+        }
+        keysNow[track.pathKey].insert(key);
+        if (key != track.pathKey) {
+            track.pathKey = std::move(key);
+            changed = true;
+        }
+    }
+    if (!changed) {
+        return record;
+    }
+    record.trackIndex.invalidate();
+    // Empty where the key is now several; a key of no row stays.
+    const auto keyNow = [&keysNow](const std::string &key) {
+        const auto it = keysNow.find(key);
+        if (it == keysNow.end()) {
+            return key;
+        }
+        return it->second.size() == 1 ? *it->second.begin() : std::string();
+    };
+    for (auto &playlist : record.playlists) {
+        for (auto &member : playlist.members) {
+            member = keyNow(member);
+        }
+        std::erase_if(playlist.members, [](const std::string &member) { return member.empty(); });
+    }
+    std::map<std::string, std::string> declined;
+    for (const auto &[text, state] : record.declined) {
+        std::string renamed = text;
+        if (auto item = parseItemKey(text)) {
+            if (!item->pathKey.empty()) {
+                item->pathKey = keyNow(item->pathKey);
+                renamed = item->pathKey.empty() ? std::string() : itemKey(*item);
+            }
+        } else if (text.rfind("analysis:", 0) == 0) {
+            // "analysis:<part>:<pathKey>", the planner's analysisItemKey.
+            if (const auto colon = text.find(':', 9); colon != std::string::npos) {
+                const std::string key = keyNow(text.substr(colon + 1));
+                renamed = key.empty() ? std::string() : text.substr(0, colon + 1) + key;
+            }
+        }
+        if (!renamed.empty()) {
+            declined.emplace(std::move(renamed), state);
+        }
+    }
+    record.declined = std::move(declined);
+    return record;
+}
+
 std::vector<std::string> orderedMembers(std::vector<MemberEntry> entries)
 {
     // `seen` keeps the reader's order among ties, so this needs no stable

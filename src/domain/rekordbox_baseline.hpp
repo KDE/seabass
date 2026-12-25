@@ -158,6 +158,15 @@ struct RekordboxBaseline
     const BaselinePlaylist *findPlaylistByPath(const std::string &path) const;
 };
 
+// `record` with each track under the key `pathKeyOf` gives its
+// stickRelativePath, and its playlists' members and its declines with it
+// (#474): two files whose paths once shared a key have one each. Where one
+// old key becomes several, a member and a decline under it could be any of
+// them and are left out: the record then does not know, and nothing is
+// removed on its word. A row without a path keeps its key.
+RekordboxBaseline rekeyed(RekordboxBaseline record,
+                          const std::function<std::string(const std::string &)> &pathKeyOf);
+
 // What baselineFrom could not place, so a caller can say so rather than
 // record a baseline that silently lacks it.
 struct BaselineGaps

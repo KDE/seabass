@@ -8,6 +8,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -151,6 +152,13 @@ enum class EngineUpdateReason {
     // playlist still holds is a conflict, kept in Engine unless the DJ
     // takes it out; never a remove of its own.
     TracksChildGone,
+    // The stick holds more than one file of nearly this name and does not
+    // say which of them rekordbox and Engine mean (#474): a refusal.
+    FilesNotTold,
+    // rekordbox dropped the recorded file, and Engine's row may be of
+    // another one of nearly that name: conflict, the row stays unless the
+    // DJ takes it out.
+    RecordedFileUnsure,
 };
 
 // One cue item a cue row covers (rekordbox_baseline.hpp's cue keys).
@@ -580,6 +588,12 @@ struct EngineUpdateInput
     // The children foldTracksChildren found renamed (#445): the planner
     // folds on, or refuses the folder.
     std::vector<RenamedTracksPlaylist> tracksChildrenRenamed;
+    // Path keys whose rows may be of more than one file of the stick, and
+    // those whose recorded track may have been another file than Engine's
+    // (#474; application::StickTrackKeys finds both): asked about, never
+    // planned.
+    std::set<std::string> unsureKeys;
+    std::set<std::string> recordUnsureKeys;
 };
 
 // #361: Engine's playlist that holds tracks and playlists at once is a

@@ -700,6 +700,47 @@ void testKeepValueDeclined()
     std::cout << "keepPreviousItems (a kept value takes its declined entry with it) OK\n";
 }
 
+// #474: a record made with two files under one key, read with a key each.
+void testRekeyed()
+{
+    RekordboxBaseline record;
+    record.tracks.resize(4);
+    record.tracks[0].pathKey = record.tracks[1].pathKey = "twin";
+    record.tracks[0].stickRelativePath = "Twin";
+    record.tracks[1].stickRelativePath = "tWin";
+    record.tracks[2].pathKey = "one";
+    record.tracks[2].stickRelativePath = "One";
+    record.tracks[3].pathKey = "no path";
+    record.playlists.push_back({7, 0, false, "List", {"twin", "one", "no path"}});
+    record.declined = {{"track:twin", "a"},          {"track:one", "b"},           {"member:7:one", "c"},
+                       {"analysis:grid:one", "d"},   {"analysis:grid:twin", "e"},  {"order:7", "f"},
+                       {"cue:hot:2:one", "g"},       {"rating:elsewhere", "h"}};
+    assert(record.findTrack("twin") == &record.tracks[0]);  // the index is built
+
+    const auto same = seabass::domain::rekeyed(record, lowerKey);
+    assert(same.tracks[1].pathKey == "twin" && same.playlists[0].members == record.playlists[0].members
+           && same.declined == record.declined && "nothing changes under the keys it has");
+
+    const auto apart = seabass::domain::rekeyed(record, [](const std::string &path) { return "own " + path; });
+    assert(apart.tracks[0].pathKey == "own Twin" && apart.tracks[1].pathKey == "own tWin");
+    assert(apart.tracks[2].pathKey == "own One" && apart.tracks[3].pathKey == "no path");
+    assert(apart.findTrack("own tWin") == &apart.tracks[1] && !apart.findTrack("twin"));
+    assert((apart.playlists[0].members == Members{"own One", "no path"}) && "which of the two was in it is not known");
+    assert((apart.declined
+            == std::map<std::string, std::string>{{"track:own One", "b"},
+                                                  {"member:7:own One", "c"},
+                                                  {"analysis:grid:own One", "d"},
+                                                  {"order:7", "f"},
+                                                  {"cue:hot:2:own One", "g"},
+                                                  {"rating:elsewhere", "h"}}));
+
+    // And back, once one of them is gone and the key is shared again.
+    const auto back = seabass::domain::rekeyed(apart, lowerKey);
+    assert(back.tracks[1].pathKey == "twin" && back.trackRowsOf("twin").size() == 2);
+    assert((back.playlists[0].members == Members{"one", "no path"}) && back.declined.count("track:one") == 1);
+    std::cout << "rekeyed (two files of one key apart, members and declines with them) OK\n";
+}
+
 int main()
 {
     testTracksCarriedWithUnknownOrigin();
@@ -713,6 +754,7 @@ int main()
     testKeepValueDeclined();
     testRecordSeabassWrites();
     testReusedPlaylistKey();
+    testRekeyed();
     std::cout << "rekordbox_baseline_test: all passed\n";
     return 0;
 }

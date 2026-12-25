@@ -7,11 +7,13 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "application/use_cases/stick_track_keys.hpp"
 #include "domain/engine_update_planning.hpp"
 #include "domain/playlist_tracks_child.hpp"
 #include "domain/rekordbox_baseline.hpp"
@@ -60,6 +62,9 @@ struct EngineUpdateStickFacts
     bool tracksChildrenFolded = false;
     // And the renamed ones (#445), for the planner.
     std::vector<domain::RenamedTracksPlaylist> tracksChildrenRenamed;
+    // Set by settleEngineUpdateTrackKeys: the keys of the stick's tracks,
+    // which `baseline` then goes by too.
+    std::shared_ptr<const StickTrackKeys> trackKeys;
 };
 
 // domain::foldTracksChildren over `rekordbox` and the facts' playlists and
@@ -69,6 +74,16 @@ struct EngineUpdateStickFacts
 // record holds what the plan was made from; buildEngineUpdateInput calls
 // it for everyone else.
 void foldEngineUpdateTracksChildren(std::vector<domain::Track> &rekordbox, EngineUpdateStickFacts &facts);
+
+// The key of each track of the stick (StickTrackKeys, #474), and the facts'
+// record under the same keys, once. After the fold above. A caller that
+// makes a record of its own from the same sides calls this first and takes
+// trackKeyFunction(facts.trackKeys) for it; buildEngineUpdateInput calls it
+// for everyone else. `alsoRecorded`: another record of the stick whose files
+// the keys are to hold for.
+void settleEngineUpdateTrackKeys(const std::vector<domain::Track> &rekordbox, const std::vector<domain::Track> &engine,
+                                 EngineUpdateStickFacts &facts,
+                                 const domain::RekordboxBaseline *alsoRecorded = nullptr);
 
 // `filePath` relative to `stickRoot`, with forward slashes, worked out
 // on the strings alone (no filesystem access, so it answers the same for
@@ -86,17 +101,18 @@ std::function<bool(const std::string &)> fileExistsUnder(const std::string &stic
 // The planner's input: the tracks as given (rekordbox with cues and
 // playlists, Engine with cues read at each file's own sample rate), the
 // facts above, stickRelativeOf from stickRelativePathOf and pathKeyOf
-// from normalizedPathKey, the keys the baseline was recorded with.
+// from the facts' trackKeys, the keys the baseline has by then.
 domain::EngineUpdateInput buildEngineUpdateInput(std::vector<domain::Track> rekordbox,
                                                  std::vector<domain::Track> engine, EngineUpdateStickFacts facts);
 
 // The planner's own pairing (EngineUpdatePlanner::plan): Engine's
 // streaming rows left out, then matchTracks within one stick with
 // SyncLibraries::stickFiles(), so a row meets its own file's Engine row
-// and not a twin copy's (#337). Each pair points into the arguments.
+// and not a twin copy's (#337), nor, by name, that of another file under
+// its path key (#474). Each pair points into the arguments.
 std::vector<std::pair<const domain::Track *, const domain::Track *>>
-engineUpdatePairs(const std::vector<domain::Track> &rekordbox, const std::vector<domain::Track> &engine);
-
+engineUpdatePairs(const std::vector<domain::Track> &rekordbox, const std::vector<domain::Track> &engine,
+                  const EngineUpdateStickFacts &facts = {});
 
 // The sentence the page and seabass-cli lead with: what the proposal was
 // compared against. With a baseline, the export it was recorded at;

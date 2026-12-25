@@ -779,6 +779,7 @@ add_library(seabass_core STATIC
     src/infrastructure/stick_layout.cpp
     src/application/use_cases/unreferenced_tracks.cpp
     src/application/use_cases/plan_engine_update.cpp
+    src/application/use_cases/stick_track_keys.cpp
     src/application/use_cases/copy_beat_grids.cpp
     src/application/use_cases/carry_cues_to_new_grid.cpp
     src/application/use_cases/grid_under_taken_cues.cpp
@@ -858,6 +859,8 @@ add_library(seabass_core_testing STATIC
     src/application/use_cases/restore_stick_backup.cpp
     src/application/use_cases/restore_library_stamps.cpp
     src/application/use_cases/plan_engine_update.cpp
+    src/application/use_cases/stick_track_keys.cpp
+    src/application/use_cases/collapse_catalog_rows.cpp
     src/application/use_cases/copy_beat_grids.cpp
     src/application/use_cases/carry_cues_to_new_grid.cpp
     src/application/use_cases/grid_under_taken_cues.cpp

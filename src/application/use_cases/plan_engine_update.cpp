@@ -11,7 +11,6 @@
 #include <system_error>
 #include <utility>
 
-#include "application/path_key.hpp"
 #include "application/use_cases/sync_libraries.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -52,10 +51,41 @@ void foldEngineUpdateTracksChildren(std::vector<domain::Track> &rekordbox, Engin
     facts.tracksChildrenFolded = true;
 }
 
+void settleEngineUpdateTrackKeys(const std::vector<domain::Track> &rekordbox, const std::vector<domain::Track> &engine,
+                                 EngineUpdateStickFacts &facts, const domain::RekordboxBaseline *alsoRecorded)
+{
+    if (facts.trackKeys) {
+        return;
+    }
+    std::vector<std::string> library;
+    library.reserve(rekordbox.size() + engine.size());
+    for (const auto *rows : {&rekordbox, &engine}) {
+        for (const auto &track : *rows) {
+            if (track.streamingSource.empty()) {
+                library.push_back(stickRelativePathOf(track.filePath, facts.stickRoot));
+            }
+        }
+    }
+    std::vector<std::string> recorded;
+    const domain::RekordboxBaseline *own = facts.baseline ? &*facts.baseline : nullptr;
+    for (const domain::RekordboxBaseline *record : {own, alsoRecorded}) {
+        if (record) {
+            for (const auto &track : record->tracks) {
+                recorded.push_back(track.stickRelativePath);
+            }
+        }
+    }
+    facts.trackKeys = std::make_shared<const StickTrackKeys>(facts.stickRoot, library, recorded);
+    if (facts.baseline) {
+        facts.baseline = domain::rekeyed(std::move(*facts.baseline), trackKeyFunction(facts.trackKeys));
+    }
+}
+
 domain::EngineUpdateInput buildEngineUpdateInput(std::vector<domain::Track> rekordbox,
                                                  std::vector<domain::Track> engine, EngineUpdateStickFacts facts)
 {
     foldEngineUpdateTracksChildren(rekordbox, facts);
+    settleEngineUpdateTrackKeys(rekordbox, engine, facts);
     domain::EngineUpdateInput in;
     for (const auto &pair : facts.tracksChildren) {
         // Folded: the folder reads as a playlist, its child is not there.
@@ -83,14 +113,17 @@ domain::EngineUpdateInput buildEngineUpdateInput(std::vector<domain::Track> reko
     in.stickRelativeOf = [root = std::move(facts.stickRoot)](const std::string &filePath) {
         return stickRelativePathOf(filePath, root);
     };
-    in.pathKeyOf = [](const std::string &stickRelativePath) { return normalizedPathKey(stickRelativePath); };
+    in.unsureKeys = facts.trackKeys->unsure();
+    in.recordUnsureKeys = facts.trackKeys->recordUnsure();
+    in.pathKeyOf = trackKeyFunction(std::move(facts.trackKeys));
     in.fileExists = std::move(facts.fileExists);
     in.stickFiles = &SyncLibraries::stickFiles();
     return in;
 }
 
 std::vector<std::pair<const domain::Track *, const domain::Track *>>
-engineUpdatePairs(const std::vector<domain::Track> &rekordbox, const std::vector<domain::Track> &engine)
+engineUpdatePairs(const std::vector<domain::Track> &rekordbox, const std::vector<domain::Track> &engine,
+                  const EngineUpdateStickFacts &facts)
 {
     std::vector<domain::Track> rows;
     std::vector<const domain::Track *> original;
@@ -103,6 +136,11 @@ engineUpdatePairs(const std::vector<domain::Track> &rekordbox, const std::vector
     std::vector<std::pair<const domain::Track *, const domain::Track *>> pairs;
     for (const auto &[r, e] :
          domain::matchTracks(rekordbox, rows, domain::MatchScope::OneStick, &SyncLibraries::stickFiles())) {
+        if (facts.trackKeys
+            && facts.trackKeys->twoFiles(stickRelativePathOf(r->filePath, facts.stickRoot),
+                                         stickRelativePathOf(e->filePath, facts.stickRoot))) {
+            continue;
+        }
         pairs.emplace_back(r, original[static_cast<std::size_t>(e - rows.data())]);
     }
     return pairs;

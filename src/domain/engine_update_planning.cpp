@@ -820,6 +820,11 @@ private:
         std::map<const Track *, std::string> pairedKey;
         for (const auto &[r, e] : matchTracks(in.rekordbox, engine, MatchScope::OneStick, in.stickFiles)) {
             const std::string key = keyOf(*r);
+            // Not by name where the paths are two files of one key (#474).
+            if (in.stickFiles && in.stickFiles->pathKey && keyOf(*e) != key
+                && in.stickFiles->pathKey(r->filePath) == in.stickFiles->pathKey(e->filePath)) {
+                continue;
+            }
             if (!key.empty()) {
                 pairedKey.emplace(e, key);
             }
@@ -839,6 +844,8 @@ private:
                 duplicateKeys.insert(key);
             }
         }
+        // Held back everywhere, as two rows of one file are.
+        duplicateKeys.insert(in.unsureKeys.begin(), in.unsureKeys.end());
 
         // rekordbox's titles first: a create spells rekordbox's path.
         for (const auto &playlist : in.rekordboxPlaylists) {
@@ -909,6 +916,19 @@ private:
             const std::string state = r ? "track:present:" + relativeOf(r->filePath) : "track:absent";
             const std::string itemKeyText = trackItemKey(key);
 
+            if (in.unsureKeys.count(key)) {
+                EngineUpdateConflict conflict;
+                conflict.header = makeHeader(itemKeyText, false, true, EngineUpdateReason::FilesNotTold,
+                                             "This stick may have two files with almost this name, and Seabass "
+                                             "cannot tell which of them rekordbox and "
+                                                 + engineName
+                                                 + " mean. The track stays as it is. Give one of the files another "
+                                                   "name, export again from rekordbox and sync then",
+                                             state);
+                conflict.pathKey = key;
+                out.conflicts.push_back(std::move(conflict));
+                continue;
+            }
             if (duplicateKeys.count(key)) {
                 const auto &rows = eByKey.at(key);
                 EngineUpdateConflict conflict;
@@ -972,7 +992,20 @@ private:
             remove.pathKey = key;
             remove.playlistCount = static_cast<int>(e->playlists.size());
             if (base) {
-                if (b) {
+                if (b && in.recordUnsureKeys.count(key)) {
+                    remove.header = makeHeader(itemKeyText, true, false, EngineUpdateReason::RecordedFileUnsure,
+                                               "Remove it from " + engineName, state);
+                    EngineUpdateConflict conflict;
+                    conflict.header = makeHeader(itemKeyText, false, true, EngineUpdateReason::RecordedFileUnsure,
+                                                 changer() + " removed a track with almost this file name" + since()
+                                                     + ". Seabass cannot tell whether it was this one",
+                                                 state);
+                    conflict.pathKey = key;
+                    conflict.rekordboxSide = "Remove this track from " + engineName;
+                    conflict.engineSide = "Keep it in " + engineName;
+                    conflict.rekordboxChoice.emplace_back(std::move(remove));
+                    out.conflicts.push_back(std::move(conflict));
+                } else if (b) {
                     remove.header = makeHeader(itemKeyText, true, false, EngineUpdateReason::RekordboxRemoved,
                                                changer() + " removed this track" + since(), state);
                     out.tracksToRemove.push_back(std::move(remove));
