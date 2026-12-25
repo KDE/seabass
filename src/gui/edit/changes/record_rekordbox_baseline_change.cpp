@@ -97,9 +97,13 @@ void RecordRekordboxBaselineChange::beforeSave(SaveContext &ctx)
             throw notRecorded("this save has no rekordbox library");
         }
         std::string error;
-        const auto previous = infrastructure::local::readRekordboxBaseline(pathFromUtf8(m_stickRoot), &error);
+        auto previous = infrastructure::local::readRekordboxBaseline(pathFromUtf8(m_stickRoot), &error);
         if (!error.empty()) {
             throw notRecorded("the record already on the stick cannot be read: " + error);
+        }
+        const BaselineKeyFunction pathKeyOf = m_pathKeyOf ? m_pathKeyOf : BaselineKeyFunction(baselinePathKey);
+        if (previous && m_pathKeyOf) {
+            previous = domain::rekeyed(std::move(*previous), pathKeyOf);
         }
 
         domain::RekordboxBaseline next = m_next;
@@ -174,7 +178,7 @@ void RecordRekordboxBaselineChange::beforeSave(SaveContext &ctx)
             keys.insert(reusedKey);
         }
         domain::keepPreviousItems(next, previous ? &*previous : nullptr, keys);
-        const auto writes = seabassWritesFor(m_stickRoot, after.rekordboxWrites);
+        const auto writes = seabassWritesFor(m_stickRoot, after.rekordboxWrites, pathKeyOf);
         const auto unlisted = domain::recordSeabassWrites(next, writes);
 
         // As the save left export.pdb: a restore onto rekordbox rewrites it.

@@ -105,6 +105,9 @@ struct RekordboxExportSyncAnalysis
     std::optional<domain::RekordboxBaseline> baseline;
     std::uint64_t currentSequence = 0;
     std::string stickRoot;
+    // The keys of this stick's tracks (#474), the proposal's and the
+    // record's.
+    std::function<std::string(const std::string &)> pathKeyOf;
     // A track by its baseline pathKey, to the file Engine finds it by: the
     // file of the Engine row the planner paired with it, when there is
     // one, else rekordbox's. A membership names its track and its "after"
@@ -987,13 +990,15 @@ RekordboxExportSyncAnalysis runAnalysis(const QString &rekordboxPath, const QStr
         // #361: the record this save makes holds rekordbox as planned,
         // each "<name> tracks" child read back as its folder's tracks.
         application::foldEngineUpdateTracksChildren(rekordboxTracks, facts);
+        application::settleEngineUpdateTrackKeys(rekordboxTracks, engineTracks, facts);
+        result.pathKeyOf = application::trackKeyFunction(facts.trackKeys);
         result.rekordbox = rekordboxTracks;
         result.rekordboxPlaylists = facts.rekordboxPlaylists;
         result.baseline = facts.baseline;
         result.currentSequence = facts.currentSequence;
         result.stickRoot = facts.stickRoot;
         const auto keyOf = [&result](const domain::Track &track) {
-            return baselinePathKey(baselineStickRelativePath(result.stickRoot, track.filePath));
+            return result.pathKeyOf(baselineStickRelativePath(result.stickRoot, track.filePath));
         };
         for (const auto &track : result.rekordbox) {
             if (const std::string key = keyOf(track); !key.empty()) {
@@ -1004,7 +1009,7 @@ RekordboxExportSyncAnalysis runAnalysis(const QString &rekordboxPath, const QStr
             // The planner's own pairing, so the file a membership is
             // written to is the row the planner compared (#337).
             std::set<std::string> notCompared;
-            for (const auto &[r, e] : application::engineUpdatePairs(result.rekordbox, engineTracks)) {
+            for (const auto &[r, e] : application::engineUpdatePairs(result.rekordbox, engineTracks, facts)) {
                 if (const std::string key = keyOf(*r); !key.empty() && !e->filePath.empty()) {
                     result.engineFileByKey[key] = e->filePath;
                     if (const domain::Track *unread = domain::unreadAmong({r, e})) {
@@ -1028,7 +1033,7 @@ RekordboxExportSyncAnalysis runAnalysis(const QString &rekordboxPath, const QStr
         input.stickRelativeOf = [root = result.stickRoot](const std::string &filePath) {
             return baselineStickRelativePath(root, filePath);
         };
-        input.pathKeyOf = [](const std::string &relative) { return baselinePathKey(relative); };
+        input.pathKeyOf = result.pathKeyOf;
         result.proposal = domain::EngineUpdatePlanner::plan(input);
         raiseAnalysisConflicts(result.proposal, rekordboxPath, enginePath, analysisStaging, result.baseline,
                                result.rememberedAnalysisAnswers, result.uncomparedAnalysis, result.unkeepableAnalysis,
@@ -1670,10 +1675,10 @@ void RekordboxExportSyncController::rememberExport()
     const auto stickRelativeOf = [root = analysis.stickRoot](const std::string &filePath) {
         return baselineStickRelativePath(root, filePath);
     };
-    const auto pathKeyOf = [](const std::string &relative) { return baselinePathKey(relative); };
     domain::RekordboxBaseline next =
         domain::nextBaseline(nullptr, analysis.rekordbox, analysis.rekordboxPlaylists, analysis.currentSequence,
-                             record.offered, record.applied, record.declined, stickRelativeOf, pathKeyOf);
+                             record.offered, record.applied, record.declined, stickRelativeOf,
+                             analysis.pathKeyOf);
     // Said as what the user knows of the export, not as "1 record".
     const auto tracks = static_cast<int>(next.tracks.size());
     const auto playlists = static_cast<int>(
@@ -1685,8 +1690,10 @@ void RekordboxExportSyncController::rememberExport()
                              .arg(playlists == 1 ? QStringLiteral("playlist") : QStringLiteral("playlists"));
 
     std::vector<std::unique_ptr<PendingChange>> changes;
-    changes.push_back(std::make_unique<RecordRekordboxBaselineChange>(analysis.stickRoot, std::move(next),
-                                                                      RecordRekordboxBaselineChange::AppliedBy{}));
+    auto remember = std::make_unique<RecordRekordboxBaselineChange>(analysis.stickRoot, std::move(next),
+                                                                    RecordRekordboxBaselineChange::AppliedBy{});
+    remember->keyTracksBy(analysis.pathKeyOf);
+    changes.push_back(std::move(remember));
     if (!s->stageAll(std::move(changes))) {
         return;  // the session said why (a lock, a read-only backup, another page)
     }
@@ -2571,13 +2578,13 @@ void RekordboxExportSyncController::stageSelected()
     const auto stickRelativeOf = [root = analysis.stickRoot](const std::string &filePath) {
         return baselineStickRelativePath(root, filePath);
     };
-    const auto pathKeyOf = [](const std::string &relative) { return baselinePathKey(relative); };
     carryRememberedAnswers(analysis.stickRoot, analysis.rekordbox,
-                           analysis.baseline ? &*analysis.baseline : nullptr, applied, declined);
+                           analysis.baseline ? &*analysis.baseline : nullptr, applied, declined,
+                           analysis.pathKeyOf);
     domain::RekordboxBaseline next =
         domain::nextBaseline(analysis.baseline ? &*analysis.baseline : nullptr, analysis.rekordbox,
                              analysis.rekordboxPlaylists, analysis.currentSequence, offered, applied, declined,
-                             stickRelativeOf, pathKeyOf);
+                             stickRelativeOf, analysis.pathKeyOf);
     next.authorUnknown = analysis.baseline && analysis.baseline->authorUnknown && leavesOpen(rows, record);
     const int changeCount = static_cast<int>(changes.size() - riderCount);
     std::set<std::string> reusedIds;
@@ -2618,6 +2625,7 @@ void RekordboxExportSyncController::stageSelected()
     }
     auto ownRecord = std::make_unique<RecordRekordboxBaselineChange>(analysis.stickRoot, std::move(next),
                                                                      std::move(appliedBy), std::move(reusedIds));
+    ownRecord->keyTracksBy(analysis.pathKeyOf);
     if (analysis.baseline && analysis.baseline->authorUnknown) {
         ownRecord->replacesRecordNotInStep();
     }

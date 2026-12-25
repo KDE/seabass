@@ -7,6 +7,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <functional>
 #include <set>
 #include <string>
 #include <utility>
@@ -75,6 +76,13 @@ public:
     // changes: a change that does not land keeps the new one like that.
     void replacesRecordNotInStep() { m_replacesRecordNotInStep = true; }
 
+    // The keys `next` has its tracks under, where they are the stick's own
+    // (application::StickTrackKeys, #474). Unset: baselinePathKey.
+    void keyTracksBy(std::function<std::string(const std::string &stickRelativePath)> pathKeyOf)
+    {
+        m_pathKeyOf = std::move(pathKeyOf);
+    }
+
     static QString idString();
 
     QString id() const override;
@@ -94,6 +102,7 @@ private:
     AppliedBy m_appliedBy;
     std::set<std::string> m_reusedIds;
     bool m_replacesRecordNotInStep = false;
+    std::function<std::string(const std::string &)> m_pathKeyOf;
 };
 
 }  // namespace seabass::gui

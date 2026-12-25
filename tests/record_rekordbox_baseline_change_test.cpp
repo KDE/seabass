@@ -508,6 +508,53 @@ int main(int argc, char **argv)
         std::cout << "case 8 (a sync that met a damaged Engine row, and its unit, are not recorded as landed) OK\n";
     }
 
+    // 9. #474: the page has a key of its own for each of two files that
+    //    share a path key. The record on the stick is under the plain keys,
+    //    as every earlier Seabass wrote it: the item that did not land keeps
+    //    its value from there, and the write is found under the new key.
+    {
+        const auto stick = testing::makeEngineChangeStick(fixture, "record_own_keys");
+        testing::levelImportCounter(stick);
+        const auto tracks = testing::rekordboxTracks(stick, 2);
+        domain::RekordboxBaseline previous;
+        previous.pdbSequence = 100;
+        previous.tracks = {testing::baselineRow(stick, tracks[0], 1, ValueOrigin::Rekordbox, 4000.0),
+                           testing::baselineRow(stick, tracks[1], 1, ValueOrigin::Rekordbox, 4000.0)};
+        testing::plantBaseline(stick, previous);
+
+        const auto ownKey = [](const std::string &relative) { return "own " + relative; };
+        domain::RekordboxBaseline next;
+        next.tracks = {testing::baselineRow(stick, tracks[0], 3, ValueOrigin::Unknown, 9000.0),
+                       testing::baselineRow(stick, tracks[1], 3, ValueOrigin::Unknown, 9000.0)};
+        for (auto &track : next.tracks) {
+            track.pathKey = ownKey(track.stickRelativePath);
+        }
+        const std::string k1 = next.tracks[0].pathKey;
+        const std::string k2 = next.tracks[1].pathKey;
+        const QString syncId =
+            QStringLiteral("rekordbox-export-sync:sync:rekordbox:") + QString::fromStdString(tracks[0].sourceId);
+        const QString failId = QStringLiteral("rekordbox-export-sync:fail");
+        const QString stopId = QStringLiteral("rekordbox-export-sync:stop");
+        auto change = std::make_shared<RecordRekordboxBaselineChange>(
+            testing::stickRootOf(stick), next,
+            RecordRekordboxBaselineChange::AppliedBy{{syncId.toStdString(), {"cue:hot:1:" + k1, "cue:hot:2:" + k1}},
+                                                     {failId.toStdString(), {"rating:" + k2}}});
+        change->keyTracksBy(ownKey);
+        const SaveLoopResult saved = testing::saveChanges(
+            {owned(testing::syncOntoRekordbox(stick, tracks[0], {CuePoint{CuePoint::Kind::Hot, 1, 1234.0, "", ""}})),
+             std::make_shared<CancellingChange>(stopId), std::make_shared<testing::FailingChange>(failId), change},
+            stick.pioneerPath(), stick.enginePath());
+        assert(saved.cancelled && saved.failedId.isEmpty());
+        const auto recorded = testing::readBaseline(stick);
+        assert(recorded && recorded->tracks.size() == 2);
+        const auto *written = recorded->findTrack(k1);
+        assert(written && written->cues.size() == 1 && written->cues[0].cue.positionMs == 1234.0
+               && written->cues[0].origin == ValueOrigin::Seabass);
+        const auto *kept = recorded->findTrack(k2);
+        assert(kept && kept->rating == 1 && "not landed: the earlier record's value, found under its new key");
+        std::cout << "case 9 (keys of the stick's own, over a record under the plain ones) OK\n";
+    }
+
     std::cout << "record_rekordbox_baseline_change_test: all passed\n";
     return 0;
 }

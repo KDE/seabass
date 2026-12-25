@@ -7,6 +7,7 @@
 #include <QString>
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <set>
 #include <optional>
@@ -33,13 +34,17 @@ namespace seabass::gui
 // application::stickRelativePathOf, so the two cannot drift.
 std::string baselineStickRelativePath(const std::string &stickRoot, const std::string &filePath);
 // The stick-relative path to the baseline's pathKey
-// (application::normalizedPathKey). The `pathKeyOf` of the same.
+// (application::normalizedPathKey). The `pathKeyOf` of the same, for a
+// stick nobody asked about two files under one key; what has the stick's
+// own keys (application::StickTrackKeys, #474) hands them in instead.
 std::string baselinePathKey(const std::string &stickRelativePath);
+using BaselineKeyFunction = std::function<std::string(const std::string &stickRelativePath)>;
 
 // The writes keyed for the baseline; a write whose file is not under the
 // stick root has no key and is left out.
 std::vector<domain::SeabassWrite> seabassWritesFor(const std::string &stickRoot,
-                                                   const std::vector<RekordboxWrite> &writes);
+                                                   const std::vector<RekordboxWrite> &writes,
+                                                   const BaselineKeyFunction &pathKeyOf = baselinePathKey);
 
 // What runSaveLoop() reads before anything is written: whether the stick
 // has a baseline, its header's pdb sequence, and export.pdb's.
@@ -107,7 +112,8 @@ void logRecordInStep(SaveContext &ctx, const BaselineAtSaveStart &start, bool we
 // wrote (#108) while rekordbox still holds the value they stand for.
 void carryRememberedAnswers(const std::string &stickRoot, const std::vector<domain::Track> &rekordbox,
                             const domain::RekordboxBaseline *baseline, const std::set<std::string> &applied,
-                            std::map<std::string, std::string> &declined);
+                            std::map<std::string, std::string> &declined,
+                            const BaselineKeyFunction &pathKeyOf = baselinePathKey);
 
 // "Seabass <version>", the baseline header's writer.
 std::string baselineWriter();

@@ -46,11 +46,12 @@ std::string baselinePathKey(const std::string &stickRelativePath)
 }
 
 std::vector<domain::SeabassWrite> seabassWritesFor(const std::string &stickRoot,
-                                                   const std::vector<RekordboxWrite> &writes)
+                                                   const std::vector<RekordboxWrite> &writes,
+                                                   const BaselineKeyFunction &pathKeyOf)
 {
     std::vector<domain::SeabassWrite> out;
     for (const auto &write : writes) {
-        const std::string key = baselinePathKey(baselineStickRelativePath(stickRoot, write.filePath));
+        const std::string key = pathKeyOf(baselineStickRelativePath(stickRoot, write.filePath));
         if (!key.empty()) {
             out.push_back({key, write.cues, write.rating, write.comment});
         }
@@ -110,12 +111,19 @@ RekordboxSide readRekordboxSide(const SaveContext &ctx)
     return side;
 }
 
+// The key of a rekordbox or Engine row, as the side's record has it.
+std::string keyOfFile(const RekordboxSide &side, const std::string &filePath)
+{
+    return side.facts.trackKeys->keyOf(baselineStickRelativePath(side.facts.stickRoot, filePath));
+}
+
+// After settleEngineUpdateTrackKeys, as everything below that takes a side.
 domain::RekordboxBaseline asRecord(const RekordboxSide &side)
 {
     return domain::baselineFrom(
         side.tracks, side.facts.rekordboxPlaylists, side.facts.currentSequence,
         [&](const std::string &path) { return baselineStickRelativePath(side.facts.stickRoot, path); },
-        [](const std::string &relative) { return baselinePathKey(relative); });
+        application::trackKeyFunction(side.facts.trackKeys));
 }
 
 // Engine's rows, their cues as Engine has them: no lead-in read from any
@@ -155,11 +163,13 @@ domain::EngineAfterSave engineAfterSave(const RekordboxSide &side, const std::ve
         // Under rekordbox's key where the two pair, as the planner has it.
         const auto pair = paired.find(&row);
         const std::string &file = pair == paired.end() ? row.filePath : pair->second->filePath;
-        const std::string key = baselinePathKey(baselineStickRelativePath(side.facts.stickRoot, file));
+        const std::string key = keyOfFile(side, file);
         if (key.empty()) {
             continue;
         }
-        const auto [it, first] = out.tracks.try_emplace(key, domain::EngineAfterSave::Track{row.rating, row.comment, 1});
+        // More than one, too, where the stick cannot tell whose the row is.
+        const int rows = side.facts.trackKeys->unsure().contains(key) ? 2 : 1;
+        const auto [it, first] = out.tracks.try_emplace(key, domain::EngineAfterSave::Track{row.rating, row.comment, rows});
         if (!first) {
             ++it->second.rows;
         }
@@ -193,7 +203,7 @@ void fillCuesOfNewTracks(const SaveContext &ctx, domain::RekordboxBaseline &now,
     }
     std::vector<domain::Track> fresh;
     for (const auto &track : side.tracks) {
-        const std::string key = baselinePathKey(baselineStickRelativePath(side.facts.stickRoot, track.filePath));
+        const std::string key = keyOfFile(side, track.filePath);
         if (!key.empty() && !record.findTrack(key) && inEngine.contains(&track)) {
             fresh.push_back(track);
         }
@@ -208,10 +218,10 @@ void fillCuesOfNewTracks(const SaveContext &ctx, domain::RekordboxBaseline &now,
     }
     const domain::RekordboxBaseline read = domain::baselineFrom(
         fresh, {}, 0, [&](const std::string &path) { return baselineStickRelativePath(side.facts.stickRoot, path); },
-        [](const std::string &relative) { return baselinePathKey(relative); });
+        application::trackKeyFunction(side.facts.trackKeys));
     std::set<std::string> unread;
     for (const auto &track : fresh) {
-        const std::string key = baselinePathKey(baselineStickRelativePath(side.facts.stickRoot, track.filePath));
+        const std::string key = keyOfFile(side, track.filePath);
         if (track.cuesDamaged) {
             unread.insert(key);
             continue;
@@ -237,7 +247,8 @@ void fillCuesOfNewTracks(const SaveContext &ctx, domain::RekordboxBaseline &now,
 std::set<std::string> answersThatHold(const RekordboxSide &side, const domain::RekordboxBaseline &record)
 {
     std::map<std::string, std::string> valid;
-    carryRememberedAnswers(side.facts.stickRoot, side.tracks, &record, {}, valid);
+    carryRememberedAnswers(side.facts.stickRoot, side.tracks, &record, {}, valid,
+                           application::trackKeyFunction(side.facts.trackKeys));
     std::set<std::string> keys;
     for (const auto &[key, state] : valid) {
         keys.insert(key);
@@ -276,7 +287,8 @@ void readRekordboxBeforeSave(const SaveContext &ctx, BaselineAtSaveStart &start)
         return;
     }
     try {
-        const RekordboxSide side = readRekordboxSide(ctx);
+        RekordboxSide side = readRekordboxSide(ctx);
+        application::settleEngineUpdateTrackKeys(side.tracks, {}, side.facts);
         for (const auto &node : side.facts.enginePlaylists) {
             start.enginePlaylists.emplace(node.path, node.id);
         }
@@ -307,12 +319,11 @@ void readRekordboxBeforeSave(const SaveContext &ctx, BaselineAtSaveStart &start)
 // not applied, and nextBaseline carries its entry by itself.
 void carryRememberedAnswers(const std::string &stickRoot, const std::vector<domain::Track> &rekordbox,
                             const domain::RekordboxBaseline *baseline, const std::set<std::string> &applied,
-                            std::map<std::string, std::string> &declined)
+                            std::map<std::string, std::string> &declined, const BaselineKeyFunction &pathKeyOf)
 {
     const auto stickRelativeOf = [&](const std::string &filePath) {
         return baselineStickRelativePath(stickRoot, filePath);
     };
-    const auto pathKeyOf = [](const std::string &relative) { return baselinePathKey(relative); };
     std::map<std::string, const domain::Track *> rekordboxNow;  // by pathKey, built when first needed
     const auto rekordboxTrack = [&](const std::string &itemKey) -> const domain::Track * {
         if (rekordboxNow.empty()) {
@@ -350,6 +361,22 @@ std::string baselineWriter()
 
 namespace
 {
+
+// The key each file has in `record`, for a save that asks the stick nothing:
+// the record may have two files of one normalizedPathKey apart (#474).
+BaselineKeyFunction keysOfRecord(const domain::RekordboxBaseline &record)
+{
+    std::map<std::string, std::string> keys;
+    for (const auto &track : record.tracks) {
+        if (!track.stickRelativePath.empty() && track.pathKey != baselinePathKey(track.stickRelativePath)) {
+            keys.emplace(track.stickRelativePath, track.pathKey);
+        }
+    }
+    return [keys = std::move(keys)](const std::string &relative) {
+        const auto it = keys.find(relative);
+        return it == keys.end() ? baselinePathKey(relative) : it->second;
+    };
+}
 
 // recordOriginLedger's work. `inStep`: whether the record has every change
 // Seabass made once this returns; as at save start when it comes in.
@@ -421,6 +448,7 @@ QString recordSave(SaveContext &ctx, const BaselineAtSaveStart &start, const Sav
           }();
     const bool moved = pdbNow && start.pdbSequence && *pdbNow != *start.pdbSequence;
     bool tookOver = false;
+    BaselineKeyFunction pathKeyOf = keysOfRecord(*baseline);
     // Also on a save that left export.pdb alone: an edit made in rekordbox
     // alone and then in Engine alone is in both only now.
     if (pdbNow && start.pdbSequence && !ctx.enginePath().isEmpty()) {
@@ -431,8 +459,10 @@ QString recordSave(SaveContext &ctx, const BaselineAtSaveStart &start, const Sav
             }
             RekordboxSide side = readRekordboxSide(ctx);
             std::vector<domain::Track> engine = readEngineRows(ctx);
+            application::settleEngineUpdateTrackKeys(side.tracks, engine, side.facts, start.side ? &*start.side : nullptr);
+            pathKeyOf = application::trackKeyFunction(side.facts.trackKeys);
             PairedRows paired;
-            for (const auto &[ours, theirs] : application::engineUpdatePairs(side.tracks, engine)) {
+            for (const auto &[ours, theirs] : application::engineUpdatePairs(side.tracks, engine, side.facts)) {
                 paired.emplace(theirs, ours);
             }
             if (side.facts.baseline) {
@@ -441,8 +471,13 @@ QString recordSave(SaveContext &ctx, const BaselineAtSaveStart &start, const Sav
             baseline->authorUnknown = !start.inStep;  // the log has this save's own backups by now
             domain::RekordboxBaseline now = asRecord(side);
             fillCuesOfNewTracks(ctx, now, *baseline, side, paired);
+            // Under the keys of now, as everything here.
+            std::optional<domain::RekordboxBaseline> before;
+            if (moved) {
+                before = domain::rekeyed(*start.side, pathKeyOf);
+            }
             const auto adopted =
-                domain::adoptAgreed(*baseline, moved ? *start.side : now, now,
+                domain::adoptAgreed(*baseline, before ? *before : now, now,
                                     engineAfterSave(side, engine, paired, moved ? &start.enginePlaylists : nullptr),
                                     answersThatHold(side, *baseline));
             tookOver = adopted.taken > 0;
@@ -474,7 +509,7 @@ QString recordSave(SaveContext &ctx, const BaselineAtSaveStart &start, const Sav
         inStep = wasInStep;
         return {};  // nothing both libraries have that the record lacks
     }
-    const auto writes = seabassWritesFor(stickRoot, after.rekordboxWrites);
+    const auto writes = seabassWritesFor(stickRoot, after.rekordboxWrites, pathKeyOf);
     const auto unlisted = domain::recordSeabassWrites(*baseline, writes);
 
     if (nowSequence) {
