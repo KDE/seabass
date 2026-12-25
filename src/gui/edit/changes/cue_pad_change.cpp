@@ -15,6 +15,7 @@
 
 #include "application/path_key.hpp"
 #include "domain/local_restore.hpp"
+#include "gui/edit/changes/add_cue_change.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/cue_origins_save.hpp"
 #include "gui/edit/format_write_session.hpp"
@@ -872,6 +873,23 @@ ChangeOutcome CuePadChange::apply(SaveContext &ctx)
     }
     ctx.log().record(std::string(Label) + ": " + description().toStdString());
     return ChangeOutcome::success();
+}
+
+bool addCueStagedOn(const QStringList &stagedIds, int pad, const TrackRows &rows, const QString &pioneerRoot,
+                    const QString &enginePath)
+{
+    const auto stagedIn = [&](const char *format, const CatalogRows &row, const QString &root) {
+        return std::any_of(row.ids.begin(), row.ids.end(), [&](std::int64_t id) {
+            return stagedIds.contains(AddCueChange::idForPad(QString::fromLatin1(format), root, QString::number(id), pad));
+        });
+    };
+    return stagedIn("rekordbox", rows.rekordbox, pioneerRoot) || stagedIn("onelibrary", rows.oneLibrary, pioneerRoot)
+        || stagedIn("engine", rows.engine, enginePath);
+}
+
+bool padEditStagedOn(const QStringList &stagedIds, int pad, const std::string &filePath)
+{
+    return stagedIds.contains(CuePadChange::idFor(pad, filePath));
 }
 
 }  // namespace seabass::gui

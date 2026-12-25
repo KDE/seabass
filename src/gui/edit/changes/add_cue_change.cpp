@@ -58,6 +58,26 @@ AddCueChange::AddCueChange(QString format, QString path, QString sourceId, doubl
 {
 }
 
+namespace
+{
+
+QString idOf(const QString &format, const QString &path, const QString &sourceId, const QString &slot)
+{
+    return "addcue:" + format + ":" + sourceId + ":" + slot + ":" + path;
+}
+
+QString padSlot(int pad)
+{
+    return QStringLiteral("hot%1").arg(pad);
+}
+
+}  // namespace
+
+QString AddCueChange::idForPad(const QString &format, const QString &path, const QString &sourceId, int pad)
+{
+    return idOf(format, path, sourceId, padSlot(pad));
+}
+
 QString AddCueChange::id() const
 {
     // A hot slot can hold one cue: staging the same slot twice replaces
@@ -65,9 +85,9 @@ QString AddCueChange::id() const
     // its library and its id: each stick numbers its tracks from its own
     // catalog, so the same id and slot on another stick is another cue.
     // The path last, as it may hold a colon of its own.
-    QString slot = m_kind == "hot" ? QStringLiteral("hot%1").arg(m_hotCueNumber)
-                                   : QStringLiteral("memory@%1").arg(static_cast<int>(m_positionMs));
-    return "addcue:" + m_format + ":" + m_sourceId + ":" + slot + ":" + m_path;
+    return idOf(m_format, m_path, m_sourceId,
+                m_kind == "hot" ? padSlot(m_hotCueNumber)
+                                : QStringLiteral("memory@%1").arg(static_cast<int>(m_positionMs)));
 }
 
 QString AddCueChange::description() const

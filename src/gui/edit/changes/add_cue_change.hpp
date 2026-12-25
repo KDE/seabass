@@ -24,6 +24,9 @@ public:
     AddCueChange(QString format, QString path, QString sourceId, double positionMs, QString kind, int hotCueNumber,
                  QString color, QString comment, bool isLoop, double loopEndMs, QString trackTitle);
 
+    // The id of one staged on hot cue pad `pad` of a library's track.
+    static QString idForPad(const QString &format, const QString &path, const QString &sourceId, int pad);
+
     QString id() const override;
     QString description() const override;
     QString unit() const override;

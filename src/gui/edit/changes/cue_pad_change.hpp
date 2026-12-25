@@ -117,4 +117,14 @@ private:
     std::optional<std::vector<domain::CuePoint>> m_rekordboxCues;
 };
 
+// Whether an Add Cue for pad `pad` of the track is among the changes staged
+// in a session (LibraryEditSession::pendingIds()), in any library that lists
+// it; and whether an edit of the pad is. The two do not go together: Add Cue
+// writes the cue its page chose over whatever the edit left there, or the
+// edit finds a pad that is not what it was. For a page to say so, and not to
+// stage the second.
+bool addCueStagedOn(const QStringList &stagedIds, int pad, const TrackRows &rows, const QString &pioneerRoot,
+                    const QString &enginePath);
+bool padEditStagedOn(const QStringList &stagedIds, int pad, const std::string &filePath);
+
 }  // namespace seabass::gui
