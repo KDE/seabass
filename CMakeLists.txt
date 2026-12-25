@@ -9471,7 +9471,7 @@ if(TARGET seabass_audio_qt AND SEABASS_TESTS)
             target_link_libraries(cue_pad_controller_test PRIVATE Qt6::DBus)
         endif()
         foreach(_cue_pad_case staged-then-saved merged apart left-alone failed-save between-edits refusals damaged
-                late mp3-setting add-cue player stick-gone details)
+                late mp3-setting add-cue player stick-gone details rows-again rows-refused)
             add_test(NAME cue_pad_controller_${_cue_pad_case}_test
                 COMMAND cue_pad_controller_test
                 ${CMAKE_SOURCE_DIR}/tests/fixtures/cue-offsets ${_cue_pad_case})

@@ -23,12 +23,17 @@
 //   stick-gone the stick pulled and put back
 //   details    the edits of a track the pads are not shown of, as the track
 //              details ask for them; and when a list of tracks is out of date
+//   rows-again the saved tracks' rows read by themselves, as a page that lists
+//              them does, are what a whole read gives, in every library
+//   rows-refused  and when that cannot be done for certain, it is not
 //
 // usage: cue_pad_controller_test FIXTURE_DIR CASE
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -906,9 +911,17 @@ void testDetails()
     // Another program puts a cue on pad 6 of the first track.
     writeCues(stick, Lame, {hot(1, 7000, "Drop", "#E62828"), hot(6, 9000, "Theirs")}, std::nullopt);
     QSignalSpy outOfDate(&page.pads, &CuePadController::padsSaved);
+    const auto filesTold = [&outOfDate] {
+        QStringList files = outOfDate.takeFirst().at(0).toStringList();
+        files.sort();
+        return files;
+    };
     run(page.session, [&] { page.session->save(); });
     page.ready();
     check(outOfDate.count() == 1, "the list of tracks is told once");
+    QStringList both{lame.file, rowOf(stick, Rekordbox, Lavc).file};
+    both.sort();
+    check(filesTold() == both, "of the track saved and of the one left alone");
     check(page.pads.leftAloneOn(lame.file).size() == 1 && page.pads.leftAloneOn(rowOf(stick, Rekordbox, Lavc).file).isEmpty(),
           "left alone is said of the track it was");
     QVariantMap undone = run(page.session, [&] { page.session->undoLastSave(); });
@@ -916,7 +929,206 @@ void testDetails()
         undone = run(page.session, [&] { page.session->undoLastSaveOverAsked(); });
     }
     check(undone.value("error").toString().isEmpty(), "undone: " + undone.value("error").toString().toStdString());
-    check(outOfDate.count() >= 2, "and told of Undo Last Save");
+    check(!outOfDate.isEmpty() && filesTold().isEmpty(), "and told of Undo Last Save, which is about any track");
+}
+
+// The rows of a library, read whole and past every cache.
+std::vector<Track> listed(const Stick &stick, const QString &format)
+{
+    LibraryCatalogCache fresh;
+    return fresh.tracksFor(format.toStdString(), stick.library(format).toStdString(), LibraryCatalogCache::Detail::Cues);
+}
+
+const Track &rowIn(const std::vector<Track> &rows, const std::string &file)
+{
+    const auto at = std::find_if(rows.begin(), rows.end(), [&file](const Track &row) {
+        return pathToUtf8(pathFromUtf8(row.filePath).filename()) == file;
+    });
+    check(at != rows.end(), "listed: " + file);
+    return *at;
+}
+
+// What differs between two cue lists, field by field; empty for nothing.
+// Engine's places are worked out from samples, so not to the last digit.
+std::string cuesDiffer(const std::vector<CuePoint> &is, const std::vector<CuePoint> &wanted)
+{
+    if (is.size() != wanted.size()) {
+        return std::to_string(is.size()) + " cues, not " + std::to_string(wanted.size());
+    }
+    for (std::size_t i = 0; i < is.size(); ++i) {
+        const CuePoint &a = is[i];
+        const CuePoint &b = wanted[i];
+        const std::string cue = "cue " + std::to_string(i) + ": ";
+        if (a.kind != b.kind || a.hotCueNumber != b.hotCueNumber || a.isLoop != b.isLoop) {
+            return cue + "another one";
+        }
+        if (std::abs(a.positionMs - b.positionMs) > 0.001 || std::abs(a.loopEndMs - b.loopEndMs) > 0.001) {
+            return cue + "at " + std::to_string(a.positionMs) + ", not " + std::to_string(b.positionMs);
+        }
+        if (a.color != b.color || a.comment != b.comment || a.paletteCode != b.paletteCode) {
+            return cue + "its name or colour";
+        }
+        if (a.bareSeabassEntry != b.bareSeabassEntry || a.guessedRateOf != b.guessedRateOf) {
+            return cue + "what is known of it";
+        }
+    }
+    return {};
+}
+
+std::string rowsDiffer(const Track &is, const Track &wanted)
+{
+    if (const std::string cues = cuesDiffer(is.cues, wanted.cues); !cues.empty()) {
+        return cues;
+    }
+    if (is.datCues.has_value() != wanted.datCues.has_value()) {
+        return "the older list, there or not";
+    }
+    if (is.datCues) {
+        if (const std::string cues = cuesDiffer(*is.datCues, *wanted.datCues); !cues.empty()) {
+            return "the older list: " + cues;
+        }
+    }
+    const auto differs = [](double a, double b) { return std::abs(a - b) > 0.001; };
+    if (is.sourceId != wanted.sourceId || is.format != wanted.format || is.filePath != wanted.filePath
+        || is.title != wanted.title || is.artist != wanted.artist || is.analysisFile != wanted.analysisFile
+        || is.playlists.size() != wanted.playlists.size()) {
+        return "the track itself";
+    }
+    if (is.datCuesFile != wanted.datCuesFile || is.cueLists != wanted.cueLists || is.cuesDamaged != wanted.cuesDamaged
+        || is.cueFileMissing != wanted.cueFileMissing) {
+        return "what is known of its analysis file";
+    }
+    if (is.cueRateUnverified != wanted.cueRateUnverified
+        || is.engineCuesOnRekordboxTimeline != wanted.engineCuesOnRekordboxTimeline
+        || differs(is.engineCueWriteShiftMs, wanted.engineCueWriteShiftMs)
+        || differs(is.cueTimelineShiftMs, wanted.cueTimelineShiftMs)) {
+        return "its timeline";
+    }
+    // An Engine row's edit time is not read again, and is not the old one.
+    if (is.metadataModifiedAt != (wanted.format == "engine" ? 0 : wanted.metadataModifiedAt)) {
+        return "when it was edited";
+    }
+    return {};
+}
+
+void testRowsAgain()
+{
+    const Stick stick = copyStick("pads_rows_again");
+    Page page(stick, Lame);
+    const std::vector<QString> formats{Rekordbox, OneLibrary, Engine};
+    std::vector<std::vector<Track>> before;
+    for (const QString &format : formats) {
+        before.push_back(listed(stick, format));
+        // The app's cache holds the library too, as Browse left it.
+        LibraryCatalogCache::instance().tracksFor(format.toStdString(), stick.library(format).toStdString(),
+                                                  LibraryCatalogCache::Detail::Cues);
+    }
+    check(page.pads.setAt(6, PressedMs) && page.pads.clear(1), "a pad set, one cleared");
+    page.show(Lavc);
+    page.ready();
+    check(page.pads.clear(1), "one cleared on another track");
+    save(page.session, 3, "all three");
+    settle();
+
+    for (std::size_t i = 0; i < formats.size(); ++i) {
+        const std::string format = formats[i].toStdString();
+        const std::string path = stick.library(formats[i]).toStdString();
+        const std::vector<Track> after = listed(stick, formats[i]);
+        const auto readAgain = [&](std::vector<Track> rows, const std::string &what) {
+            try {
+                LibraryCatalogCache::readCuesAgain(format, path, rows, seabass::application::CancellationToken());
+            } catch (const std::exception &e) {
+                check(false, format + ", " + what + ": " + e.what());
+            }
+            return rows;
+        };
+        // The two saved, as Browse asks for them.
+        for (const std::string &file : {Lame, Lavc}) {
+            const Track &old = rowIn(before[i], file);
+            const Track &now = rowIn(after, file);
+            check(!cuesDiffer(old.cues, now.cues).empty(), format + ": the save changed the cues of " + file);
+            const std::string differs = rowsDiffer(readAgain({old}, file).front(), now);
+            check(differs.empty(), format + ": " + file + " as a whole read has it" + (differs.empty() ? "" : ": " + differs));
+        }
+        // And every other row: with other cues, with none, never analysed.
+        std::vector<Track> rows;
+        std::vector<const Track *> wanted;
+        std::size_t without = 0;
+        check(before[i].size() == after.size(), format + ": the same rows");
+        for (std::size_t row = 0; row < after.size(); ++row) {
+            if (!after[row].cuesDamaged && !after[row].filePath.empty()) {
+                rows.push_back(before[i][row]);
+                wanted.push_back(&after[row]);
+                without += after[row].cues.empty() ? 1 : 0;
+            }
+        }
+        check(without > 0 && without < rows.size(), format + ": " + std::to_string(rows.size()) + " rows, "
+                                                        + std::to_string(without) + " of them without cues");
+        rows = readAgain(std::move(rows), "all of them");
+        for (std::size_t row = 0; row < rows.size(); ++row) {
+            const std::string differs = rowsDiffer(rows[row], *wanted[row]);
+            if (!differs.empty()) {
+                check(false, format + ": " + wanted[row]->title + " as a whole read has it: " + differs);
+            }
+        }
+        // The next visit reads the stick, not what was held before the save.
+        const auto held = LibraryCatalogCache::instance().tracksFor(format, path, LibraryCatalogCache::Detail::Cues);
+        check(cuesDiffer(rowIn(held, Lame).cues, rowIn(after, Lame).cues).empty(), format + ": the next scan has them as well");
+    }
+}
+
+void testRowsRefused()
+{
+    const Stick stick = copyStick("pads_rows_refused");
+    const auto refused = [&stick](const QString &format, Track row, const std::string &what,
+                                  seabass::application::CancellationToken cancel = {}) {
+        std::vector<Track> rows{std::move(row)};
+        std::string why;
+        try {
+            LibraryCatalogCache::readCuesAgain(format.toStdString(), stick.library(format).toStdString(), rows, cancel);
+        } catch (const std::exception &e) {
+            why = e.what();
+        }
+        check(!why.empty(), format.toStdString() + ", " + what + ": refused: " + why);
+    };
+    const Track device = rowIn(listed(stick, Rekordbox), Lame);
+    const Track one = rowIn(listed(stick, OneLibrary), Lame);
+    const Track engine = rowIn(listed(stick, Engine), Lame);
+
+    for (const auto &[format, row] : {std::pair{Rekordbox, device}, std::pair{Engine, engine}}) {
+        Track gone = row;
+        gone.sourceId = "987654";
+        refused(format, gone, "a row that is not there");
+    }
+    Track other = engine;
+    other.filePath = engine.filePath + ".other";
+    refused(Engine, other, "a row that is another file's now");
+    for (const auto &[format, row] : {std::pair{Rekordbox, device}, std::pair{OneLibrary, one}, std::pair{Engine, engine}}) {
+        seabass::application::CancellationToken cancel;
+        cancel.cancel();
+        refused(format, row, "a cancelled read", cancel);
+    }
+
+    // The analysis files of the track, first cut short and then gone.
+    const fs::path dat = stick.root / pathFromUtf8(device.analysisFile.substr(1));
+    std::size_t files = 0;
+    for (const char *suffix : {".DAT", ".EXT"}) {
+        const fs::path file = fs::path(dat).replace_extension(suffix);
+        if (fs::exists(file)) {
+            const std::string whole = bytesOf(file);
+            putBytes(file, whole.substr(0, whole.size() / 2));
+            ++files;
+        }
+    }
+    check(files == 2, "both analysis files");
+    check(rowIn(listed(stick, Rekordbox), Lame).cuesDamaged, "a whole read calls them damaged");
+    refused(Rekordbox, device, "damaged cues");
+    refused(OneLibrary, one, "damaged cues");
+    for (const char *suffix : {".DAT", ".EXT"}) {
+        fs::remove(fs::path(dat).replace_extension(suffix));
+    }
+    refused(Rekordbox, device, "its analysis files gone");
+    refused(OneLibrary, one, "its analysis files gone");
 }
 
 }  // namespace
@@ -929,7 +1141,7 @@ int main(int argc, char **argv)
         {"failed-save", testFailedSave}, {"between-edits", testBetweenEdits}, {"refusals", testRefusals},
         {"damaged", testDamaged}, {"late", testLate}, {"mp3-setting", testMp3Setting}, {"add-cue", testAddCue},
         {"player", testPlayer}, {"stick-gone", testStickGone},
-        {"details", testDetails}};
+        {"details", testDetails}, {"rows-again", testRowsAgain}, {"rows-refused", testRowsRefused}};
     if (argc < 3) {
         std::cerr << "usage: cue_pad_controller_test FIXTURE_DIR CASE\n";
         return 2;
