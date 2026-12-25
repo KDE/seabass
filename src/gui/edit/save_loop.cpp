@@ -20,16 +20,21 @@
 #include "infrastructure/undo_fingerprint.hpp"
 #include "gui/edit/changes/mark_rekordbox_imported_change.hpp"
 #include "gui/edit/format_write_session.hpp"
+#include "gui/edit/genres_after_commit.hpp"
 #include "gui/edit/rekordbox_baseline_ledger.hpp"
 #include "gui/sleep_inhibitor.hpp"
 #include "infrastructure/engine/engine_blob_check.hpp"
 #include "infrastructure/engine/engine_import_state.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
 
 #include <algorithm>
 #include <cstdint>
 #include <exception>
+#include <filesystem>
 #include <map>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -976,10 +981,44 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                 }
             }
         }
-        // TODO(#368, branch genre): after.genres
-        // (SaveContext::AfterCommit::genres): every track whose genre both
-        // libraries agree on now, the keys this save changed and could not
-        // read back, and whether it changed a genre at all.
+        // The genres for the record (#368 S3), from the stick as the save
+        // left it, never from what it meant to write: after a cancel or a
+        // skip too, and nothing after a save that went back. Read only
+        // where a record writer may want them: the stick has a record, or
+        // a change of this save writes one. Not for Undo, which puts the
+        // record and its companion back whole.
+        if (!ctx.saveFailed()) {
+            std::vector<std::string> genresWritten;
+            for (const auto &change : changes) {
+                if (after.appliedIds.contains(change->id()) && !after.skippedIds.contains(change->id())
+                    && !after.leftAloneIds.contains(change->id())) {
+                    for (auto &file : change->genresWritten()) {
+                        genresWritten.push_back(std::move(file));
+                    }
+                }
+            }
+            const std::string stickRoot = ctx.stickRoot();
+            std::error_code recordEc;
+            const bool recordThere = !stickRoot.empty()
+                && (std::filesystem::exists(infrastructure::paths::stickRekordboxBaseline(pathFromUtf8(stickRoot)), recordEc)
+                    || recordEc);
+            const bool undo = std::all_of(changes.begin(), changes.end(), [](const auto &change) {
+                return dynamic_cast<const RestoreBackupsChange *>(change.get()) != nullptr;
+            });
+            if (!nothingRun && !undo && (recordThere || ctx.rekordboxBaselineRecordedBySave())) {
+                save_activity::stage(QStringLiteral("loop: reading the genres back"));
+                const GenreLibraries libraries = readGenreLibraries(stickRoot, ctx.rekordboxPath().toStdString(),
+                                                                    ctx.enginePath().toStdString());
+                after.genres = genresFrom(libraries, genresWritten);
+                ctx.log().record("save: genres read back: " + std::to_string(after.genres.agreed.size())
+                                 + " file(s) every library agrees on, "
+                                 + std::to_string(after.genres.unknownKeys.size()) + " written and not read back"
+                                 + (after.genres.changed ? ", genres written" : "")
+                                 + (libraries.error.empty() ? std::string() : " (" + libraries.error + ")"));
+            } else {
+                after.genres.changed = !genresWritten.empty();  // no record to bind a genre to
+            }
+        }
         qCInfo(lcSave) << "loop: after-commit hooks";
         save_activity::stage(QStringLiteral("loop: after-commit hooks"));
         for (const QString &warning : ctx.runAfterCommitHooks(after)) {

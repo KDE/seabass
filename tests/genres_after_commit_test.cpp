@@ -1,0 +1,701 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// The genres a save hands its record writers (#368 S3,
+// SaveContext::AfterCommit::genres; gui/edit/genres_after_commit.hpp),
+// each line of what the record companion's review asked the genre branch
+// to guarantee (orchestrator/results/20261225-review-record-companion.md,
+// "What the genre branch must guarantee") a case or more:
+//
+//  1. agreed, by hand-made libraries: case and outer blanks agree, with
+//     rekordbox's spelling; no genre on every side is ""; the key is
+//     export.pdb's path, never Engine's; several rows of a file in one
+//     library agree only if all do; OneLibrary counts; one library alone
+//     with a genre is in neither list.
+//  2. unknownKeys and changed, by hand-made libraries: a written file
+//     missing from a library, or under two spellings in export.pdb; each
+//     library unreadable makes every written key unknown; changed is
+//     whether anything was written.
+//  3. The fold itself (application::sameGenre).
+//
+// Then saves on a copy of tests/fixtures/anonymized_library, never the
+// fixture in place. Its census, as read by readGenreLibraries: export.pdb
+// 1161 rows, 1149 without a genre and paired with an Engine row that has
+// none either; 12 with a genre that Engine and OneLibrary spell another
+// way (the anonymizer renamed each library's genres on its own). A record
+// of every export.pdb track is planted before each save. Track T is the
+// first export.pdb track with a genre (G2 below) and an Engine pair; its
+// OneLibrary genre is made G2.
+//
+//  4. A Sync that only lists (RecordRekordboxBaselineChange, no genre
+//     written): every agreeing file is listed (1149 + T), T under
+//     rekordbox's spelling though Engine spells it " g2" in lower case, the
+//     key export.pdb's path; changed is false; the record's companion holds
+//     them all.
+//  5. A save cancelled after its first genre write: T as the stick has it
+//     (written), U as the stick has it ("", not the plan's "Dub").
+//  6. A save in which one change wrote, one was skipped and one left
+//     alone, each claiming a genre: changed comes from the one that landed
+//     only; a save of skipped and left-alone claims alone is not changed.
+//  7. A failed save: nothing at all, and the companion as it was.
+//  8. Engine-only saves, rekordbox G2, Engine G1 written to G2, then back
+//     to G1: G2 is recorded after both (a Sync then sees Engine's own
+//     change, not rekordbox's, and ticks nothing), with the rekordbox path
+//     in the save and without it (the record left alone, only g written).
+//  9. A save while the record is not current: every agreeing file is
+//     recorded, not only the written one.
+// 10. OneLibrary unreadable after the save: nothing agreed, the written
+//     key unknown, its recorded genre forgotten, the others carried.
+// 11. A written genre only one library holds after the save (Engine only
+//     changed, rekordbox not): in neither list, the old one carried.
+
+#include <QCoreApplication>
+
+#include <cassert>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "application/genre_spelling.hpp"
+#include "application/use_cases/plan_engine_update.hpp"
+#include "gui/edit/changes/owned_change.hpp"
+#include "gui/edit/changes/record_rekordbox_baseline_change.hpp"
+#include "gui/edit/genres_after_commit.hpp"
+#include "infrastructure/engine/libdjinterop_engine_reader.hpp"
+#include "infrastructure/local/rekordbox_baseline_more_file.hpp"
+#include "infrastructure/onelibrary/onelibrary_key.hpp"
+#include "infrastructure/onelibrary/onelibrary_reader.hpp"
+#include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
+#include "rekordbox_baseline_fixture.hpp"
+
+using namespace seabass;
+using namespace seabass::gui;
+using infrastructure::local::GenresAfterCommit;
+using infrastructure::local::GenreTrack;
+namespace fs = std::filesystem;
+
+namespace
+{
+
+// ---- hand-made libraries -------------------------------------------------
+
+const std::string Root = "/stick";
+
+domain::Track row(const std::string &format, const std::string &relative, const std::string &genre,
+                  const std::string &id)
+{
+    domain::Track t;
+    t.format = format;
+    t.sourceId = id;
+    t.filePath = Root + "/" + relative;
+    t.filename = relative.substr(relative.rfind('/') + 1);
+    t.title = t.filename;
+    t.genre = genre;
+    return t;
+}
+
+std::string key(const std::string &relative)
+{
+    return baselinePathKey(relative);
+}
+
+// ---- the fixture stick ---------------------------------------------------
+
+struct Track
+{
+    std::string filePath;  // export.pdb's
+    std::string engineId;
+    std::string oneLibraryId;
+    GenreTrack genreTrack;  // as the record keys it
+    std::string genre;      // export.pdb's
+};
+
+struct GenreStick
+{
+    testing::EngineChangeStick stick;
+    Track t;  // has a genre in export.pdb
+    Track u;  // none anywhere
+    Track v;  // none anywhere
+};
+
+std::string root(const GenreStick &s)
+{
+    return testing::stickRootOf(s.stick);
+}
+
+fs::path companionOf(const GenreStick &s)
+{
+    return infrastructure::paths::stickRekordboxBaselineMore(pathFromUtf8(root(s)));
+}
+
+std::optional<std::string> recorded(const GenreStick &s, const Track &track)
+{
+    return infrastructure::local::recordedGenres(infrastructure::local::readRekordboxBaselineMore(pathFromUtf8(root(s))))
+        .genreOf(track.genreTrack.first, track.genreTrack.second);
+}
+
+std::size_t recordedCount(const GenreStick &s)
+{
+    return infrastructure::local::recordedGenres(infrastructure::local::readRekordboxBaselineMore(pathFromUtf8(root(s))))
+        .byTrack.size();
+}
+
+void setEngineGenre(const GenreStick &s, const Track &track, const std::optional<std::string> &genre)
+{
+    const bool set = testing::sqlExec(s.stick.db, "UPDATE Track SET genre = "
+                                                      + (genre ? "'" + *genre + "'" : std::string("NULL"))
+                                                      + " WHERE id = " + track.engineId + ";");
+    assert(set);
+    (void)set;
+}
+
+std::string engineGenre(const GenreStick &s, const Track &track)
+{
+    const auto rows = testing::sqlRows(s.stick.db, "SELECT genre FROM Track WHERE id = " + track.engineId + ";");
+    assert(rows.size() == 1);
+    return rows[0][0];
+}
+
+// The OneLibrary row's genre renamed to `genre` (the genre row it points at;
+// a new one when it points at none).
+void setOneLibraryGenre(const GenreStick &s, const Track &track, const std::string &genre)
+{
+    const std::string file = pathToUtf8(s.stick.pioneer / "rekordbox" / "exportLibrary.db");
+    infrastructure::onelibrary::SqlCipherLibrary lib;
+    infrastructure::onelibrary::SqlCipherDb db(lib, file, false);
+    db.exec(infrastructure::onelibrary::oneLibraryKeyPragma(file));
+    db.exec("INSERT INTO genre (genre_id, name) SELECT coalesce(max(genre_id), 0) + 1, '" + genre + "' FROM genre;");
+    db.exec("UPDATE content SET genre_id = (SELECT max(genre_id) FROM genre) WHERE content_id = " + track.oneLibraryId
+            + ";");
+}
+
+// A record of every export.pdb track at `sequence`, and nothing in the
+// companion.
+void plantRecord(const GenreStick &s, std::uint64_t sequence)
+{
+    domain::RekordboxBaseline baseline = domain::baselineFrom(
+        infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(s.stick.pioneer)).readAll(), {}, sequence,
+        [&](const std::string &path) { return baselineStickRelativePath(root(s), path); },
+        [](const std::string &relative) { return baselinePathKey(relative); });
+    baseline.engineUuid = "uuid-genres";
+    testing::plantBaseline(s.stick, baseline);
+    fs::remove(companionOf(s));
+}
+
+void plantGenres(const GenreStick &s, const std::map<GenreTrack, std::string> &genres)
+{
+    std::string error;
+    const bool written = infrastructure::local::writeRekordboxBaselineGenres(pathFromUtf8(root(s)), genres,
+                                                                             [](const std::string &) {}, &error);
+    if (!written) {
+        std::cerr << "plant genres: " << error << "\n";
+    }
+    assert(written);
+}
+
+GenreStick genreStick(const fs::path &fixture, const std::string &name, std::uint64_t sequence = testing::FixtureSequence)
+{
+    GenreStick s{testing::makeEngineChangeStick(fixture, name), {}, {}, {}};
+    testing::levelImportCounter(s.stick);
+    const std::string stickRoot = root(s);
+    const auto rekordbox = infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(s.stick.pioneer)).readTracks();
+    infrastructure::engine::LibdjinteropEngineReader engineReader(s.stick.engineUtf8());
+    engineReader.setCorrectMp3CueTiming(false);
+    const auto engine = engineReader.readTracks();
+    const auto oneLibrary =
+        infrastructure::onelibrary::OneLibraryReader(pathToUtf8(s.stick.pioneer), infrastructure::ReadFor::Writing)
+            .readTracks();
+    std::map<std::string, std::vector<std::string>> oneLibraryIds;  // by pathKey
+    for (const auto &r : oneLibrary) {
+        oneLibraryIds[baselinePathKey(baselineStickRelativePath(stickRoot, r.filePath))].push_back(r.sourceId);
+    }
+    const auto oneLibraryIdOf = [&](const std::string &pathKey) {
+        const auto at = oneLibraryIds.find(pathKey);  // only a file with one row is of use here
+        return at != oneLibraryIds.end() && at->second.size() == 1 ? at->second.front() : std::string();
+    };
+    std::map<std::string, int> engineRowsAt;  // Engine rows sharing a file are no use here
+    for (const auto &r : engine) {
+        ++engineRowsAt[r.filePath];
+    }
+    for (const auto &[ours, theirs] : application::engineUpdatePairs(rekordbox, engine)) {
+        const std::string relative = baselineStickRelativePath(stickRoot, ours->filePath);
+        Track track{ours->filePath, theirs->sourceId, oneLibraryIdOf(baselinePathKey(relative)),
+                    {baselinePathKey(relative), relative}, ours->genre};
+        if (track.oneLibraryId.empty() || engineRowsAt[theirs->filePath] != 1) {
+            continue;
+        }
+        if (!track.genre.empty() && s.t.filePath.empty()) {
+            s.t = track;
+        } else if (track.genre.empty() && theirs->genre.empty() && s.u.filePath.empty()) {
+            s.u = track;
+        } else if (track.genre.empty() && theirs->genre.empty() && s.v.filePath.empty()) {
+            s.v = track;
+        }
+    }
+    assert(!s.t.filePath.empty() && !s.u.filePath.empty() && !s.v.filePath.empty());
+    assert(s.t.genre.find('\'') == std::string::npos);
+    setOneLibraryGenre(s, s.t, s.t.genre);
+    plantRecord(s, sequence);
+    return s;
+}
+
+// A change that writes a track's genre into Engine (straight into m.db,
+// backed up first) and says so, or claims one and is skipped or left
+// alone without writing, or writes and then asks for a cancel.
+class EngineGenreChange : public PendingChange
+{
+public:
+    enum class Ends
+    {
+        Done,
+        Skipped,
+        LeftAlone,
+        Cancels,
+    };
+    EngineGenreChange(QString id, const GenreStick &s, const Track &track, std::string genre, Ends ends = Ends::Done)
+        : m_id(std::move(id)), m_db(s.stick.db), m_engineId(track.engineId), m_filePath(track.filePath),
+          m_genre(std::move(genre)), m_ends(ends)
+    {
+    }
+    QString id() const override { return m_id; }
+    QString description() const override { return QStringLiteral("writes a genre into Engine"); }
+    QString unit() const override { return QStringLiteral("tracks"); }
+    QStringList formatsTouched() const override { return {QStringLiteral("engine")}; }
+    std::vector<BackupTarget> filesToBackup(SaveContext &) const override { return {{m_db, "genre-test"}}; }
+    ChangeOutcome apply(SaveContext &ctx) override
+    {
+        m_written = {m_filePath};  // what it claims, landed or not
+        if (m_ends == Ends::Skipped) {
+            return ChangeOutcome::skip();
+        }
+        if (m_ends == Ends::LeftAlone) {
+            return ChangeOutcome::leaveAlone();
+        }
+        if (!testing::sqlExec(m_db, "UPDATE Track SET genre = '" + m_genre + "' WHERE id = " + m_engineId + ";")) {
+            return ChangeOutcome::failure(QStringLiteral("the genre could not be written"));
+        }
+        if (m_ends == Ends::Cancels) {
+            const_cast<application::CancellationToken &>(ctx.cancel()).cancel();
+        }
+        return ChangeOutcome::success();
+    }
+    std::vector<std::string> genresWritten() const override { return m_written; }
+
+private:
+    QString m_id;
+    std::string m_db;
+    std::string m_engineId;
+    std::string m_filePath;
+    std::string m_genre;
+    Ends m_ends;
+    std::vector<std::string> m_written;
+};
+
+// What the record writers were handed, caught by an after-commit hook of
+// its own.
+struct Caught
+{
+    bool ran = false;
+    GenresAfterCommit genres;
+};
+
+class CatchGenres : public PendingChange
+{
+public:
+    explicit CatchGenres(std::shared_ptr<Caught> caught) : m_caught(std::move(caught)) {}
+    QString id() const override { return QStringLiteral("test:catch-genres"); }
+    QString description() const override { return QStringLiteral("catches the genres"); }
+    QString unit() const override { return QStringLiteral("records"); }
+    QStringList formatsTouched() const override { return {}; }
+    void beforeSave(SaveContext &ctx) override
+    {
+        ctx.onAfterCommit([caught = m_caught](const SaveContext::AfterCommit &after) {
+            caught->ran = true;
+            caught->genres = after.genres;
+        });
+    }
+    ChangeOutcome apply(SaveContext &) override { return ChangeOutcome::success(); }
+
+private:
+    std::shared_ptr<Caught> m_caught;
+};
+
+void report(const SaveLoopResult &result, const char *what)
+{
+    if (!result.error.isEmpty()) {
+        std::cerr << what << ": " << result.error.toStdString() << "\n";
+    }
+    if (!result.warning.isEmpty()) {
+        std::cerr << what << " (warning): " << result.warning.toStdString() << "\n";
+    }
+}
+
+SaveLoopResult save(const GenreStick &s, const std::vector<std::shared_ptr<PendingChange>> &changes,
+                    bool withRekordbox = true)
+{
+    return testing::saveChanges(changes, withRekordbox ? s.stick.pioneerPath() : QString(), s.stick.enginePath());
+}
+
+std::optional<std::string> agreedOf(const GenresAfterCommit &genres, const Track &track)
+{
+    const auto at = genres.agreed.find(track.genreTrack);
+    return at == genres.agreed.end() ? std::nullopt : std::optional<std::string>(at->second);
+}
+
+std::string lowerWithBlank(const std::string &text)
+{
+    std::string out = " ";
+    for (const char c : text) {
+        out += (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
+    }
+    return out;
+}
+
+// The fixture's files without a genre anywhere, all paired (see the census).
+constexpr std::size_t AgreeingWithoutGenre = 1149;
+
+}  // namespace
+
+int main(int argc, char **argv)
+{
+    QCoreApplication app(argc, argv);
+    if (argc < 2) {
+        std::cerr << "usage: genres_after_commit_test <tests/fixtures/anonymized_library>\n";
+        return 2;
+    }
+    const fs::path fixture = pathFromUtf8(argv[1]);
+
+    // 1. agreed, by hand-made libraries.
+    {
+        GenreLibraries libs;
+        libs.stickRoot = Root;
+        libs.oneLibraryOnStick = true;
+        libs.rekordbox = std::vector<domain::Track>{
+            row("rekordbox", "Contents/Case.mp3", "Tech House", "1"),
+            row("rekordbox", "Contents/None.mp3", "", "2"),
+            row("rekordbox", "Contents/Apart.mp3", "Techno", "3"),
+            row("rekordbox", "Contents/EngineTwice.mp3", "Dub", "4"),
+            row("rekordbox", "Contents/EngineSplit.mp3", "Dub", "5"),
+            row("rekordbox", "Contents/PdbTwice.mp3", "Acid", "6"),
+            row("rekordbox", "Contents/PdbTwice.mp3", "acid ", "7"),
+            row("rekordbox", "Contents/PdbSplit.mp3", "Acid", "8"),
+            row("rekordbox", "Contents/PdbSplit.mp3", "Acid House", "9"),
+            row("rekordbox", "Contents/OneLibraryApart.mp3", "Disco", "10"),
+            row("rekordbox", "Contents/OnlyEngineHas.mp3", "", "11"),
+            row("rekordbox", "Contents/NoEngine.mp3", "Funk", "12"),
+        };
+        libs.oneLibrary = std::vector<domain::Track>{
+            row("onelibrary", "Contents/Case.mp3", "TECH HOUSE", "101"),
+            row("onelibrary", "Contents/OneLibraryApart.mp3", "Italo", "110"),
+        };
+        libs.engine = std::vector<domain::Track>{
+            row("engine", "contents/case.mp3", " tech house\t", "201"),  // another spelling of the path too
+            row("engine", "Contents/None.mp3", "", "202"),
+            row("engine", "Contents/Apart.mp3", "House", "203"),
+            row("engine", "Contents/EngineTwice.mp3", "Dub", "204"),
+            row("engine", "Contents/EngineTwice.mp3", "DUB", "205"),
+            row("engine", "Contents/EngineSplit.mp3", "Dub", "206"),
+            row("engine", "Contents/EngineSplit.mp3", "Dubstep", "207"),
+            row("engine", "Contents/PdbTwice.mp3", "ACID", "208"),
+            row("engine", "Contents/PdbSplit.mp3", "Acid", "209"),
+            row("engine", "Contents/OneLibraryApart.mp3", "Disco", "210"),
+            row("engine", "Contents/OnlyEngineHas.mp3", "Garage", "211"),
+        };
+        assert(libs.whole());
+        const GenresAfterCommit genres = genresFrom(libs, {});
+        const auto at = [&](const std::string &relative) -> std::optional<std::string> {
+            const auto it = genres.agreed.find({key(relative), relative});
+            return it == genres.agreed.end() ? std::nullopt : std::optional<std::string>(it->second);
+        };
+        assert(at("Contents/Case.mp3") == std::optional<std::string>("Tech House")
+               && "case and blanks agree, with rekordbox's spelling");
+        assert(genres.agreed.count({key("Contents/Case.mp3"), "contents/case.mp3"}) == 0
+               && "under export.pdb's path, never Engine's");
+        assert(at("Contents/None.mp3") == std::optional<std::string>("") && "no genre on every side is \"\"");
+        assert(!at("Contents/Apart.mp3") && "two genres");
+        assert(at("Contents/EngineTwice.mp3") == std::optional<std::string>("Dub") && "two Engine rows that agree");
+        assert(!at("Contents/EngineSplit.mp3") && "two Engine rows, one apart");
+        assert(at("Contents/PdbTwice.mp3") == std::optional<std::string>("Acid") && "two export.pdb rows that agree");
+        assert(!at("Contents/PdbSplit.mp3") && "two export.pdb rows, one apart");
+        assert(!at("Contents/OneLibraryApart.mp3") && "OneLibrary counts");
+        assert(!at("Contents/OnlyEngineHas.mp3") && "a genre one library alone has");
+        assert(!at("Contents/NoEngine.mp3") && "not in Engine: nothing to agree with");
+        assert(genres.agreed.size() == 4);
+        assert(genres.unknownKeys.empty() && !genres.changed);
+
+        // Without a OneLibrary on the stick the rest decide.
+        GenreLibraries noOneLibrary = libs;
+        noOneLibrary.oneLibraryOnStick = false;
+        noOneLibrary.oneLibrary.reset();
+        assert(noOneLibrary.whole());
+        const auto without = genresFrom(noOneLibrary, {});
+        assert(without.agreed.count({key("Contents/OneLibraryApart.mp3"), "Contents/OneLibraryApart.mp3"}) == 1);
+        std::cout << "case 1 (agreed: case and blanks, \"\", export.pdb's path, several rows, OneLibrary, one library "
+                     "alone) OK\n";
+    }
+
+    // 2. unknownKeys and changed, by hand-made libraries.
+    {
+        GenreLibraries libs;
+        libs.stickRoot = Root;
+        const std::string cafeComposed = "Contents/Caf\xc3\xa9.mp3";
+        const std::string cafeDecomposed = "Contents/Cafe\xcc\x81.mp3";
+        assert(key(cafeComposed) == key(cafeDecomposed));
+        libs.rekordbox = std::vector<domain::Track>{
+            row("rekordbox", "Contents/Read.mp3", "House", "1"),
+            row("rekordbox", "Contents/Apart.mp3", "House", "2"),
+            row("rekordbox", "Contents/NoEngine.mp3", "House", "3"),
+            row("rekordbox", cafeComposed, "House", "4"),
+            row("rekordbox", cafeDecomposed, "House", "5"),
+        };
+        libs.engine = std::vector<domain::Track>{
+            row("engine", "Contents/Read.mp3", "House", "201"),
+            row("engine", "Contents/Apart.mp3", "Techno", "202"),
+            row("engine", cafeComposed, "House", "204"),
+            row("engine", "Contents/OnlyEngine.mp3", "House", "205"),
+        };
+        const std::vector<std::string> written = {
+            Root + "/Contents/Read.mp3",  Root + "/Contents/Apart.mp3", Root + "/Contents/NoEngine.mp3",
+            Root + "/" + cafeComposed,    Root + "/Contents/OnlyEngine.mp3",
+            Root + "/Contents/Nowhere.mp3",
+        };
+        const GenresAfterCommit genres = genresFrom(libs, written);
+        assert(genres.changed);
+        assert(genres.agreed.count({key("Contents/Read.mp3"), "Contents/Read.mp3"}) == 1);
+        const std::set<std::string> expected = {key("Contents/NoEngine.mp3"), key(cafeComposed),
+                                                key("Contents/OnlyEngine.mp3"), key("Contents/Nowhere.mp3")};
+        if (genres.unknownKeys != expected) {
+            for (const auto &k : genres.unknownKeys) {
+                std::cerr << "unknown: " << k << "\n";
+            }
+        }
+        assert(genres.unknownKeys == expected
+               && "missing from a library, two spellings in export.pdb, in no library; not one read and apart");
+        assert(genres.agreed.count({key(cafeComposed), cafeComposed}) == 0
+               && genres.agreed.count({key(cafeDecomposed), cafeDecomposed}) == 0 && "twins are not told apart");
+
+        // A whole library unreadable: every written key, nothing agreed.
+        const std::set<std::string> everyWritten = {key("Contents/Read.mp3"),     key("Contents/Apart.mp3"),
+                                                    key("Contents/NoEngine.mp3"), key(cafeComposed),
+                                                    key("Contents/OnlyEngine.mp3"), key("Contents/Nowhere.mp3")};
+        GenreLibraries noPdb = libs;
+        noPdb.rekordbox.reset();
+        GenreLibraries noEngine = libs;
+        noEngine.engine.reset();
+        GenreLibraries noOneLibrary = libs;
+        noOneLibrary.oneLibraryOnStick = true;  // there, and not read
+        for (const GenreLibraries *broken : {&noPdb, &noEngine, &noOneLibrary}) {
+            assert(!broken->whole());
+            const GenresAfterCommit none = genresFrom(*broken, written);
+            assert(none.agreed.empty() && none.unknownKeys == everyWritten && none.changed);
+        }
+        const GenresAfterCommit listed = genresFrom(libs, {});
+        assert(!listed.changed && listed.unknownKeys.empty() && !listed.agreed.empty()
+               && "nothing written: listed, not changed");
+        std::cout << "case 2 (unknownKeys: not read back, twins, a library unreadable; changed) OK\n";
+    }
+
+    // 3. The fold.
+    {
+        using application::sameGenre;
+        assert(sameGenre("House", "house") && sameGenre(" House\t", "HOUSE") && sameGenre("House\r\n", "house"));
+        assert(sameGenre("D\xc3\xbcster", "D\xc3\x9cSTER") && "Latin-1 letters fold");
+        assert(sameGenre("Caf\xc3\xa9", "Cafe\xcc\x81") && "combining marks composed");
+        assert(!sameGenre("Tech House", "TechHouse") && !sameGenre("Tech  House", "Tech House")
+               && "blanks inside stay");
+        assert(!sameGenre("House", "") && sameGenre("", "  "));
+        assert(application::foldedGenre(" Tech House ") == "tech house");
+        std::cout << "case 3 (the fold: case, outer blanks, composed marks; inner blanks stay) OK\n";
+    }
+
+    // 4. A Sync that only lists.
+    {
+        GenreStick s = genreStick(fixture, "genres_sync_lists");
+        setEngineGenre(s, s.t, lowerWithBlank(s.t.genre));
+        auto caught = std::make_shared<Caught>();
+        domain::RekordboxBaseline next = *testing::readBaseline(s.stick);
+        next.pdbSequence = testing::FixtureSequence;
+        const SaveLoopResult saved =
+            save(s, {std::make_shared<CatchGenres>(caught),
+                     std::shared_ptr<PendingChange>(ownedByRekordboxExportSync(testing::syncOntoEngine(s.stick))),
+                     std::make_shared<RecordRekordboxBaselineChange>(root(s), next,
+                                                                     RecordRekordboxBaselineChange::AppliedBy{})});
+        report(saved, "sync");
+        assert(saved.error.isEmpty() && saved.warning.isEmpty());
+        assert(caught->ran);
+        const GenresAfterCommit &g = caught->genres;
+        assert(!g.changed && g.unknownKeys.empty() && "a Sync that only lists changed nothing");
+        assert(g.agreed.size() == AgreeingWithoutGenre + 1 && "every agreeing file, T included");
+        assert(agreedOf(g, s.t) == std::optional<std::string>(s.t.genre) && "rekordbox's spelling");
+        assert(agreedOf(g, s.u) == std::optional<std::string>("") && agreedOf(g, s.v) == std::optional<std::string>(""));
+        for (const auto &[track, genre] : g.agreed) {
+            assert(track.second.rfind("Contents/", 0) == 0 && "export.pdb's path, never Engine's");
+        }
+        assert(recordedCount(s) == AgreeingWithoutGenre + 1 && recorded(s, s.t) == std::optional<std::string>(s.t.genre));
+        std::cout << "case 4 (a Sync that only lists: every agreeing file, rekordbox's spelling, its path; not "
+                     "changed) OK\n";
+    }
+
+    // 5. Cancelled after the first genre write.
+    {
+        GenreStick s = genreStick(fixture, "genres_cancelled");
+        setEngineGenre(s, s.t, std::string("Old"));
+        auto caught = std::make_shared<Caught>();
+        const SaveLoopResult saved =
+            save(s, {std::make_shared<CatchGenres>(caught),
+                     std::make_shared<EngineGenreChange>("test:t", s, s.t, s.t.genre, EngineGenreChange::Ends::Cancels),
+                     std::make_shared<EngineGenreChange>("test:u", s, s.u, "Dub")});
+        report(saved, "cancelled");
+        assert(saved.cancelled && saved.appliedIds.size() == 2 && "the catcher and T landed, U never ran");
+        assert(engineGenre(s, s.t) == s.t.genre && engineGenre(s, s.u) == "<null>");
+        const GenresAfterCommit &g = caught->genres;
+        assert(caught->ran && g.changed && g.unknownKeys.empty());
+        assert(agreedOf(g, s.t) == std::optional<std::string>(s.t.genre) && "T as written");
+        assert(agreedOf(g, s.u) == std::optional<std::string>("") && "U as the stick has it, not the plan's Dub");
+        assert(g.agreed.size() == AgreeingWithoutGenre + 1);
+        assert(recorded(s, s.t) == std::optional<std::string>(s.t.genre) && recorded(s, s.u) == std::optional<std::string>(""));
+        std::cout << "case 5 (cancelled: from the stick, not the plan) OK\n";
+    }
+
+    // 6. Landed, skipped, left alone.
+    {
+        GenreStick s = genreStick(fixture, "genres_partly");
+        setEngineGenre(s, s.t, std::string("Old"));
+        auto caught = std::make_shared<Caught>();
+        SaveLoopResult saved =
+            save(s, {std::make_shared<CatchGenres>(caught),
+                     std::make_shared<EngineGenreChange>("test:u", s, s.u, "Dub", EngineGenreChange::Ends::Skipped),
+                     std::make_shared<EngineGenreChange>("test:v", s, s.v, "Dub", EngineGenreChange::Ends::LeftAlone)});
+        report(saved, "skipped only");
+        assert(saved.error.isEmpty() && saved.skippedIds.size() == 2);
+        assert(caught->ran && !caught->genres.changed && caught->genres.unknownKeys.empty()
+               && "skipped and left-alone claims change nothing");
+        assert(agreedOf(caught->genres, s.u) == std::optional<std::string>(""));
+
+        caught = std::make_shared<Caught>();
+        saved = save(s, {std::make_shared<CatchGenres>(caught), std::make_shared<EngineGenreChange>("test:t", s, s.t, s.t.genre),
+                         std::make_shared<EngineGenreChange>("test:u", s, s.u, "Dub", EngineGenreChange::Ends::Skipped),
+                         std::make_shared<EngineGenreChange>("test:v", s, s.v, "Dub", EngineGenreChange::Ends::LeftAlone)});
+        report(saved, "partly");
+        assert(saved.error.isEmpty() && saved.skippedIds.size() == 2 && saved.leftAloneIds.size() == 1);
+        const GenresAfterCommit &g = caught->genres;
+        assert(caught->ran && g.changed && g.unknownKeys.empty());
+        assert(agreedOf(g, s.t) == std::optional<std::string>(s.t.genre));
+        assert(agreedOf(g, s.u) == std::optional<std::string>("") && agreedOf(g, s.v) == std::optional<std::string>(""));
+        std::cout << "case 6 (landed, skipped, left alone: only what landed changed a genre) OK\n";
+    }
+
+    // 7. A failed save.
+    {
+        GenreStick s = genreStick(fixture, "genres_failed");
+        setEngineGenre(s, s.t, std::string("Old"));
+        plantGenres(s, {{s.t.genreTrack, "Old"}});
+        const std::string companion = testing::fileBytes(companionOf(s));
+        auto caught = std::make_shared<Caught>();
+        const SaveLoopResult saved = save(s, {std::make_shared<CatchGenres>(caught),
+                                              std::make_shared<EngineGenreChange>("test:t", s, s.t, s.t.genre),
+                                              std::make_shared<testing::FailingChange>(QStringLiteral("test:fails"))});
+        assert(!saved.error.isEmpty() && saved.rolledBack);
+        assert(engineGenre(s, s.t) == "Old" && "went back");
+        const GenresAfterCommit &g = caught->genres;
+        assert(caught->ran && g.agreed.empty() && g.unknownKeys.empty() && !g.changed && "nothing after a failed save");
+        assert(testing::fileBytes(companionOf(s)) == companion);
+        std::cout << "case 7 (a failed save: nothing, the companion as it was) OK\n";
+    }
+
+    // 8. Engine-only saves: rekordbox G2, Engine G1 -> G2 -> G1.
+    for (const bool withRekordbox : {true, false}) {
+        GenreStick s = genreStick(fixture, withRekordbox ? "genres_engine_only" : "genres_engine_only_no_pdb_path");
+        const std::string g2 = s.t.genre;
+        const std::string g1 = "Old";
+        setEngineGenre(s, s.t, g1);
+        plantGenres(s, {{s.t.genreTrack, g1}});  // both had G1 when last recorded
+        const std::string recordBefore = testing::fileBytes(testing::baselineFileOf(s.stick));
+
+        SaveLoopResult saved = save(s, {std::make_shared<EngineGenreChange>("test:g2", s, s.t, g2)}, withRekordbox);
+        report(saved, "G1 to G2");
+        assert(saved.error.isEmpty() && saved.warning.isEmpty());
+        assert(recorded(s, s.t) == std::optional<std::string>(g2) && "both hold G2 now");
+        if (!withRekordbox) {
+            assert(testing::fileBytes(testing::baselineFileOf(s.stick)) == recordBefore
+                   && "without the rekordbox path the record is left alone, only g written");
+        }
+
+        saved = save(s, {std::make_shared<EngineGenreChange>("test:g1", s, s.t, g1)}, withRekordbox);
+        report(saved, "G2 to G1");
+        assert(saved.error.isEmpty() && saved.warning.isEmpty());
+        // Recorded G2 == rekordbox's G2, Engine G1 apart from it: Engine's
+        // own change, which a Sync keeps (S4's rule), never "rekordbox
+        // changed it", which it would tick.
+        assert(recorded(s, s.t) == std::optional<std::string>(g2) && "G2 carried: Engine's own change, no tick");
+        assert(engineGenre(s, s.t) == g1);
+        std::cout << "case 8 (Engine-only: rekordbox G2, Engine G1 to G2 to G1, G2 recorded; "
+                  << (withRekordbox ? "with" : "without") << " the rekordbox path) OK\n";
+    }
+
+    // 9. The record not current: every agreeing file recorded.
+    {
+        GenreStick s = genreStick(fixture, "genres_not_current", 100);
+        setEngineGenre(s, s.t, std::string("Old"));
+        const SaveLoopResult saved = save(s, {std::make_shared<EngineGenreChange>("test:t", s, s.t, s.t.genre)});
+        report(saved, "not current");
+        assert(saved.error.isEmpty() && saved.warning.isEmpty());
+        assert(testing::readBaseline(s.stick)->pdbSequence == 100 && "still not current");
+        assert(recordedCount(s) == AgreeingWithoutGenre + 1 && "every agreeing file, not only the written one");
+        assert(recorded(s, s.t) == std::optional<std::string>(s.t.genre) && recorded(s, s.u) == std::optional<std::string>(""));
+        std::cout << "case 9 (record not current: every agreeing file recorded) OK\n";
+    }
+
+    // 10. OneLibrary unreadable after the save.
+    {
+        GenreStick s = genreStick(fixture, "genres_onelibrary_unreadable");
+        setEngineGenre(s, s.t, std::string("Old"));
+        plantGenres(s, {{s.t.genreTrack, "Old"}, {s.u.genreTrack, "Kept"}});
+        const fs::path db = s.stick.pioneer / "rekordbox" / "exportLibrary.db";
+        fs::remove(pathFromUtf8(pathToUtf8(db) + "-wal"));
+        fs::remove(pathFromUtf8(pathToUtf8(db) + "-shm"));
+        {
+            std::ofstream out(db, std::ios::binary | std::ios::trunc);
+            out << std::string(8192, 'x');
+        }
+        auto caught = std::make_shared<Caught>();
+        const SaveLoopResult saved = save(s, {std::make_shared<CatchGenres>(caught),
+                                              std::make_shared<EngineGenreChange>("test:t", s, s.t, s.t.genre)});
+        report(saved, "onelibrary unreadable");
+        assert(saved.error.isEmpty());
+        const GenresAfterCommit &g = caught->genres;
+        assert(caught->ran && g.changed && g.agreed.empty());
+        assert(g.unknownKeys == std::set<std::string>{s.t.genreTrack.first} && "every written key");
+        assert(!recorded(s, s.t) && "forgotten, never the old one carried");
+        assert(recorded(s, s.u) == std::optional<std::string>("Kept") && "the others carried");
+        std::cout << "case 10 (a library unreadable: the written key unknown and forgotten, the rest carried) OK\n";
+    }
+
+    // 11. A written genre only Engine holds: in neither list, the old one
+    // carried.
+    {
+        GenreStick s = genreStick(fixture, "genres_one_side");
+        plantGenres(s, {{s.u.genreTrack, ""}});
+        auto caught = std::make_shared<Caught>();
+        const SaveLoopResult saved = save(s, {std::make_shared<CatchGenres>(caught),
+                                              std::make_shared<EngineGenreChange>("test:u", s, s.u, "Garage")});
+        report(saved, "one side");
+        assert(saved.error.isEmpty() && saved.warning.isEmpty());
+        const GenresAfterCommit &g = caught->genres;
+        assert(caught->ran && g.changed);
+        assert(!agreedOf(g, s.u) && g.unknownKeys.empty() && "in neither list");
+        assert(recorded(s, s.u) == std::optional<std::string>("") && "the old one carried");
+        std::cout << "case 11 (a genre only one library got: in neither list, the old one carried) OK\n";
+    }
+
+    std::cout << "genres_after_commit_test: all passed\n";
+    return 0;
+}

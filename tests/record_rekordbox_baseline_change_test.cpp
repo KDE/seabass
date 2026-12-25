@@ -729,30 +729,43 @@ int main(int argc, char **argv)
 
     // 13. #368 S3: a save that writes the record carries the genres that
     //     counted before it onto the new record (rewriteRecordedGenres),
-    //     with no genre writer of its own.
+    //     with no genre writer of its own, for a track the libraries do not
+    //     agree on after the save (Engine's genre made another than
+    //     rekordbox's none); and records "" for the others, which agree on
+    //     none.
     {
         const auto stick = testing::makeEngineChangeStick(fixture, "record_carries_genres");
         testing::levelImportCounter(stick);
-        const auto tracks = testing::rekordboxTracks(stick, 1);
+        const auto tracks = testing::rekordboxTracks(stick, 2);
         const infrastructure::local::GenreTrack k1 = genreTrackOf(stick, tracks[0]);
+        const infrastructure::local::GenreTrack k2 = genreTrackOf(stick, tracks[1]);
+        assert(tracks[0].genre.empty() && tracks[1].genre.empty());
+        const bool apart = testing::sqlExec(stick.db, "UPDATE Track SET genre = 'Techno' WHERE filename = '"
+                                                          + pathToUtf8(pathFromUtf8(tracks[0].filePath).filename())
+                                                          + "';");
+        assert(apart && testing::sqlScalar(stick.db, "SELECT count(*) FROM Track WHERE genre = 'Techno';") == 1);
+        (void)apart;
         const fs::path root = pathFromUtf8(testing::stickRootOf(stick));
         domain::RekordboxBaseline previous;
         previous.pdbSequence = 100;
-        previous.tracks = {testing::baselineRow(stick, tracks[0], 1, ValueOrigin::Rekordbox, 4000.0)};
+        previous.tracks = {testing::baselineRow(stick, tracks[0], 1, ValueOrigin::Rekordbox, 4000.0),
+                           testing::baselineRow(stick, tracks[1], 1, ValueOrigin::Rekordbox, 4000.0)};
         testing::plantBaseline(stick, previous);
         std::string error;
-        assert(infrastructure::local::writeRekordboxBaselineGenres(root, {{k1, "House"}}, [](const std::string &) {},
-                                                                   &error));
+        assert(infrastructure::local::writeRekordboxBaselineGenres(root, {{k1, "House"}, {k2, "House"}},
+                                                                   [](const std::string &) {}, &error));
         const std::string plantedRecord = testing::fileBytes(testing::baselineFileOf(stick));
         domain::RekordboxBaseline next;
-        next.tracks = {testing::baselineRow(stick, tracks[0], 6, ValueOrigin::Unknown, 4000.0)};
+        next.tracks = {testing::baselineRow(stick, tracks[0], 6, ValueOrigin::Unknown, 4000.0),
+                       testing::baselineRow(stick, tracks[1], 6, ValueOrigin::Unknown, 4000.0)};
         const SaveLoopResult saved = testing::saveChanges({owned(testing::syncOntoEngine(stick)), record(stick, next, {})},
                                                           stick.pioneerPath(), stick.enginePath());
         reportError(saved, "save");
         assert(saved.error.isEmpty() && saved.warning.isEmpty());
         assert(testing::fileBytes(testing::baselineFileOf(stick)) != plantedRecord && "a new record");
         assert(genreOn(stick, k1) == std::optional<std::string>("House") && "carried onto the new record");
-        std::cout << "case 13 (a record write carries the genres that counted onto the new record) OK\n";
+        assert(genreOn(stick, k2) == std::optional<std::string>("") && "both libraries agree on none now");
+        std::cout << "case 13 (a record write carries the genres that counted where the libraries differ) OK\n";
     }
 
     // 14. What makes the record move (#368 S3 review): a Sync hands on

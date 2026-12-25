@@ -582,6 +582,42 @@ QString recordSave(SaveContext &ctx, const BaselineAtSaveStart &start, const Sav
     return {};
 }
 
+// A save with no rekordbox path keeps out of the record (recordSave never
+// runs for it), but a genre it wrote into Engine moves what both libraries
+// agree on (#368 S3): rekordbox G2, Engine G1 written to G2, then back to
+// G1, must leave G2 recorded, or the next Sync takes rekordbox's G2 for a
+// change of rekordbox's and ticks it over Engine's G1. So only g is
+// written, bound to the record as it stands, which this save did not
+// touch. Not when no record is on the stick: nothing to bind to.
+QString recordGenresAlone(SaveContext &ctx, const SaveContext::AfterCommit &after, const std::string &label,
+                          bool &inStep)
+{
+    if (ctx.saveFailed() || !after.genres.changed) {
+        return {};
+    }
+    const fs::path root = pathFromUtf8(ctx.stickRoot());
+    std::error_code ec;
+    if (!fs::exists(infrastructure::paths::stickRekordboxBaseline(root), ec) && !ec) {
+        return {};
+    }
+    const auto counted = infrastructure::local::countedGenres(root);
+    std::string error;
+    std::string note;
+    if (infrastructure::local::rewriteRecordedGenres(
+            root, counted, after.genres, [&](const std::string &path) { ctx.backupOnceRemovable(path, label); },
+            &error, &note)) {
+        if (!note.empty()) {
+            ctx.log().record("rekordbox baseline: genres: " + note);
+        }
+        return {};
+    }
+    inStep = false;
+    ctx.log().record("rekordbox baseline: genres not recorded: " + error);
+    return QStringLiteral("The genres both libraries agree on could not be recorded with this save (%1). The next "
+                          "Sync after %2 Export asks about genres rather than restores them.")
+        .arg(QString::fromStdString(error), productName(domain::product_names::kRekordbox));
+}
+
 }  // namespace
 
 bool rekordboxWrittenBy(const SaveContext::AfterCommit &after)
@@ -595,7 +631,8 @@ QString recordOriginLedger(SaveContext &ctx, const BaselineAtSaveStart &start, c
     bool inStep = start.inStep;
     QString warning;
     try {
-        warning = recordSave(ctx, start, after, label, inStep);
+        warning = ctx.rekordboxPath().isEmpty() ? recordGenresAlone(ctx, after, label, inStep)
+                                                : recordSave(ctx, start, after, label, inStep);
     } catch (const std::exception &e) {
         // A backup hook that throws (the stick full or pulled), or anything
         // else past the commit: the save has landed and must not be called

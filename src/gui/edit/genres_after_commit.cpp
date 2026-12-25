@@ -1,0 +1,179 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+#include "gui/edit/genres_after_commit.hpp"
+
+#include <algorithm>
+#include <exception>
+#include <map>
+#include <set>
+
+#include "application/genre_spelling.hpp"
+#include "application/use_cases/plan_engine_update.hpp"
+#include "gui/edit/rekordbox_baseline_ledger.hpp"
+#include "infrastructure/database_read_copy.hpp"
+#include "infrastructure/engine/libdjinterop_engine_reader.hpp"
+#include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
+#include "infrastructure/onelibrary/onelibrary_reader.hpp"
+#include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "infrastructure/stick_layout.hpp"
+
+namespace seabass::gui
+{
+
+namespace
+{
+
+void addError(std::string &errors, const std::string &what)
+{
+    errors += (errors.empty() ? "" : "; ") + what;
+}
+
+}  // namespace
+
+GenreLibraries readGenreLibraries(const std::string &stickRoot, const std::string &rekordboxPath,
+                                  const std::string &enginePath)
+{
+    GenreLibraries out;
+    out.stickRoot = stickRoot;
+    const std::string pioneer =
+        !rekordboxPath.empty() || enginePath.empty() ? rekordboxPath : infrastructure::catalogPathFor("rekordbox", enginePath);
+    const std::string engine =
+        !enginePath.empty() || rekordboxPath.empty() ? enginePath : infrastructure::catalogPathFor("engine", rekordboxPath);
+    if (pioneer.empty()) {
+        addError(out.error, "the stick has no export.pdb");
+    } else {
+        try {
+            out.rekordbox = infrastructure::rekordbox::KaitaiRekordboxReader(pioneer).readTracks();
+        } catch (const std::exception &e) {
+            addError(out.error, std::string("export.pdb could not be read: ") + e.what());
+        }
+        out.oneLibraryOnStick = infrastructure::onelibrary::OneLibraryCueWriter::existsFor(pioneer);
+        if (out.oneLibraryOnStick) {
+            try {
+                out.oneLibrary =
+                    infrastructure::onelibrary::OneLibraryReader(pioneer, infrastructure::ReadFor::Writing).readTracks();
+            } catch (const std::exception &e) {
+                addError(out.error, std::string("exportLibrary.db could not be read: ") + e.what());
+            }
+        }
+    }
+    if (engine.empty()) {
+        addError(out.error, "the stick has no Engine library");
+    } else {
+        try {
+            infrastructure::engine::LibdjinteropEngineReader reader(engine);
+            reader.setCorrectMp3CueTiming(false);
+            std::vector<domain::Track> rows = reader.readTracks();
+            std::erase_if(rows, [](const domain::Track &row) { return !row.streamingSource.empty(); });
+            out.engine = std::move(rows);
+        } catch (const std::exception &e) {
+            addError(out.error, std::string("Engine's database could not be read: ") + e.what());
+        }
+    }
+    return out;
+}
+
+infrastructure::local::GenresAfterCommit genresFrom(const GenreLibraries &libraries,
+                                                    const std::vector<std::string> &written)
+{
+    infrastructure::local::GenresAfterCommit out;
+    out.changed = !written.empty();
+    const auto keyOf = [&](const std::string &filePath, std::string *relative = nullptr) {
+        const std::string rel = baselineStickRelativePath(libraries.stickRoot, filePath);
+        if (relative != nullptr) {
+            *relative = rel;
+        }
+        return baselinePathKey(rel);
+    };
+    std::set<std::string> writtenKeys;
+    for (const std::string &file : written) {
+        if (const std::string key = keyOf(file); !key.empty()) {
+            writtenKeys.insert(key);
+        }
+    }
+    if (!libraries.whole()) {
+        out.unknownKeys = std::move(writtenKeys);
+        return out;
+    }
+
+    struct File
+    {
+        std::set<std::string> rekordboxSpellings;  // export.pdb's stick-relative paths
+        std::vector<const std::string *> rekordbox;  // genres, export.pdb's rows
+        std::vector<const std::string *> others;     // OneLibrary's and Engine's rows
+        std::size_t engineRows = 0;
+    };
+    std::map<std::string, File> files;  // by pathKey
+    std::map<const domain::Track *, std::string> rekordboxKey;
+    for (const domain::Track &row : *libraries.rekordbox) {
+        std::string relative;
+        if (const std::string key = keyOf(row.filePath, &relative); !key.empty()) {
+            rekordboxKey.emplace(&row, key);
+            File &file = files[key];
+            file.rekordboxSpellings.insert(relative);
+            file.rekordbox.push_back(&row.genre);
+        }
+    }
+    if (libraries.oneLibrary) {
+        for (const domain::Track &row : *libraries.oneLibrary) {
+            if (const std::string key = keyOf(row.filePath); !key.empty()) {
+                files[key].others.push_back(&row.genre);
+            }
+        }
+    }
+    // Engine's rows go to the file the planner pairs them with, whatever
+    // Engine calls the path: by the path of the paired row, so a row it
+    // does not pair goes with a paired row of the same path (a second row
+    // of one file), else under its own.
+    std::map<std::string, std::string> keyByEnginePath;
+    std::set<std::string> undecided;  // pathKeys an Engine path ties to two files
+    for (const auto &[ours, theirs] : application::engineUpdatePairs(*libraries.rekordbox, *libraries.engine)) {
+        const auto known = rekordboxKey.find(ours);
+        if (known == rekordboxKey.end()) {
+            continue;
+        }
+        const std::string &key = known->second;
+        const auto [at, first] = keyByEnginePath.emplace(keyOf(theirs->filePath), key);
+        if (!first && at->second != key) {
+            undecided.insert(at->second);
+            undecided.insert(key);
+        }
+    }
+    for (const domain::Track &row : *libraries.engine) {
+        std::string key = keyOf(row.filePath);
+        if (const auto paired = keyByEnginePath.find(key); paired != keyByEnginePath.end()) {
+            key = paired->second;
+        }
+        if (!key.empty()) {
+            File &file = files[key];
+            file.others.push_back(&row.genre);
+            ++file.engineRows;
+        }
+    }
+
+    for (const auto &[key, file] : files) {
+        if (file.rekordboxSpellings.size() != 1 || file.engineRows == 0 || undecided.count(key) != 0) {
+            if (writtenKeys.count(key) != 0) {
+                out.unknownKeys.insert(key);
+            }
+            continue;
+        }
+        const std::string folded = application::foldedGenre(*file.rekordbox.front());
+        const auto same = [&](const std::string *genre) { return application::foldedGenre(*genre) == folded; };
+        if (std::all_of(file.rekordbox.begin(), file.rekordbox.end(), same)
+            && std::all_of(file.others.begin(), file.others.end(), same)) {
+            out.agreed.emplace(infrastructure::local::GenreTrack{key, *file.rekordboxSpellings.begin()},
+                               *file.rekordbox.front());
+        }
+    }
+    for (const std::string &key : writtenKeys) {
+        if (files.count(key) == 0) {
+            out.unknownKeys.insert(key);  // in no library at all
+        }
+    }
+    return out;
+}
+
+}  // namespace seabass::gui

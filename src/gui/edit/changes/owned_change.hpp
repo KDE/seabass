@@ -74,6 +74,7 @@ public:
     bool savesWithoutUndoCopy() const override { return m_inner->savesWithoutUndoCopy(); }
     std::vector<std::string> otherFilesReplaced() const override { return m_inner->otherFilesReplaced(); }
     std::vector<RekordboxWrite> rekordboxWrites() const override;
+    std::vector<std::string> genresWritten() const override { return m_inner->genresWritten(); }
     void beforeSave(SaveContext &ctx) override;
     QString refusalBeforeSave(SaveContext &ctx) override { return m_inner->refusalBeforeSave(ctx); }
     SourceStick sourceStick() const override { return m_inner->sourceStick(); }

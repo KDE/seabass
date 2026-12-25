@@ -300,6 +300,16 @@ public:
     // what its last apply() wrote.
     virtual std::vector<RekordboxWrite> rekordboxWrites() const { return {}; }
 
+    // The files (Track::filePath, as the row names it) whose genre this
+    // change wrote into any library, Engine alone included (#368 S3):
+    // asked like rekordboxWrites(), after the commit, of every change that
+    // landed and was neither skipped nor left alone. A genre left as it
+    // was is not one written. The save then counts as one that changed a
+    // genre (GenresAfterCommit::changed), and a file of these that cannot
+    // be read back from every library has its recorded genre forgotten
+    // (GenresAfterCommit::unknownKeys). Nothing by default.
+    virtual std::vector<std::string> genresWritten() const { return {}; }
+
     // Called once for every change of the save, in staging order, after
     // the upfront backup and before the first change is applied, whether
     // or not the loop later reaches this change. For a change whose work

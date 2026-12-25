@@ -97,6 +97,13 @@ void readRekordboxBeforeSave(const SaveContext &ctx, BaselineAtSaveStart &start)
 // Sync would have nothing to write or to ask in the library (#451). What
 // Sync refuses, and cues, grids and waveforms, do not hold the sequence
 // back; the record keeps its own value of them, so they are still offered.
+//
+// A save with no rekordbox path leaves the record alone, but where it wrote
+// a genre (into Engine, then) and the stick has a record, the record's
+// companion is written again, bound to the record as it stands, with the
+// genres every library agrees on after the save (#368 S3); a failure there
+// is a warning and leaves the record not in step.
+
 // Whether the save wrote something onto rekordbox that the record must
 // follow: a cue, rating or comment write, or a genre it changed
 // (AfterCommit::genres.changed). The agreed genres alone are not: a Sync

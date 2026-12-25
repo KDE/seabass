@@ -768,10 +768,11 @@ public:
         // (recordOriginLedger, RecordRekordboxBaselineChange) write a new
         // record when `changed`, then g through rewriteRecordedGenres.
         //
-        // TODO(#368, branch genre): nothing fills this on this base, as
-        // domain::Track has no genre yet. The genre branch fills it in
-        // runSaveLoop (save_loop.cpp, where AfterCommit is built before
-        // runAfterCommitHooks), from both libraries read after the commit.
+        // Filled by runSaveLoop before the hooks, from every library read
+        // after the commit (genres_after_commit.hpp), and only where a
+        // record writer may want it: the stick has a record or a change of
+        // the save writes one; elsewhere only `changed`. Empty when the save
+        // went back.
         infrastructure::local::GenresAfterCommit genres;
     };
     // A hook run once at the very end of runSaveLoop(), after the finish

@@ -764,6 +764,7 @@ add_library(seabass_core STATIC
     src/application/use_cases/clone_stick.cpp
     src/application/use_cases/fill_missing_durations.cpp
     src/application/path_key.cpp
+    src/application/genre_spelling.cpp
     # Here, not in seabass_edit: StickJobGate's holder installs it (#402).
     src/infrastructure/scratch_database_vfs.cpp
     src/application/prefetch_registry.cpp
@@ -844,6 +845,7 @@ target_link_libraries(seabass_core PUBLIC rekordbox_format DjInterop ZLIB::ZLIB 
 # and this is a library. Do not rely on a name to do it.
 add_library(seabass_core_testing STATIC
     src/application/path_key.cpp
+    src/application/genre_spelling.cpp
     src/infrastructure/scratch_database_vfs.cpp
     src/application/prefetch_registry.cpp
     src/application/ports/progress_reporter.cpp
@@ -1632,6 +1634,8 @@ if(SEABASS_GUI AND Qt6_FOUND)
         src/gui/edit/track_import_staging.cpp
         src/gui/edit/rekordbox_baseline_ledger.hpp
         src/gui/edit/rekordbox_baseline_ledger.cpp
+        src/gui/edit/genres_after_commit.hpp
+        src/gui/edit/genres_after_commit.cpp
         src/gui/edit/staged_edits_store.hpp
         src/gui/edit/staged_edits_store.cpp
         src/gui/edit/unfinished_restores.hpp
@@ -7012,6 +7016,17 @@ endif()
         ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
     set_tests_properties(restore_rekordbox_record_test PROPERTIES LABELS "integration" TIMEOUT 900
         ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
+
+    # #368 S3: the genres a save hands its record writers, read back after
+    # the commit (gui/edit/genres_after_commit.hpp).
+    add_executable(genres_after_commit_test tests/genres_after_commit_test.cpp)
+    target_include_directories(genres_after_commit_test PRIVATE src tests)
+    target_link_libraries(genres_after_commit_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB DjInterop
+        SQLite::SQLite3)
+    add_test(NAME genres_after_commit_test COMMAND genres_after_commit_test
+        ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
+    set_tests_properties(genres_after_commit_test PROPERTIES LABELS "integration"
+        ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
 
     add_executable(rekordbox_baseline_ledger_test tests/rekordbox_baseline_ledger_test.cpp)
     target_include_directories(rekordbox_baseline_ledger_test PRIVATE src tests)
