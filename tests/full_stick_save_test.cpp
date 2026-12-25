@@ -845,6 +845,76 @@ void askedAhead()
     check(asked && asked->needed == ahead, "asked ahead: an import counts what its save asks");
 }
 
+// The import record not level when a save of cues alone starts: Engine's
+// database is written by it all the same, and is counted then.
+void notLevel()
+{
+    Stick stick("not-level");
+    const std::string pioneer = pathToUtf8(stick.pioneer);
+    const std::string engine = pathToUtf8(stick.engine);
+    const std::string database = pathToUtf8(stick.engine / "Database2" / "m.db");
+    const auto level = [&] {
+        const auto state = infrastructure::engine::readRekordboxImportState(engine, pioneer);
+        return state.error.empty() && state.engineCounter == state.librarySequence;
+    };
+    const auto says = [](std::uint64_t bytes) {
+        backup::spaceMeterForTesting() = [bytes](const fs::path &, std::error_code &) {
+            backup::SpaceFigures figures;
+            figures.filesystemBytes = bytes;
+            return std::optional<backup::SpaceFigures>(figures);
+        };
+    };
+    std::uint64_t needed = 0;
+    {
+        application::CancellationToken token;
+        SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, stick.pioneerQ(), stick.engineQ());
+        std::vector<BackupTarget> targets = align(stick)->filesToBackup(ctx);
+        const std::uint64_t cuesAlone = SaveContext::roomToPutBack(targets);
+        targets.push_back({database, {}});
+        // Its backup is made after the changes, so that is still to come.
+        needed = SaveContext::roomToPutBack(targets) + fs::file_size(pathFromUtf8(database));
+        check(cuesAlone < needed, "not level: Engine's database makes the difference");
+    }
+    Editing editing(stick, "not-level");
+    // Level, less is enough.
+    check(editing.session->stage(align(stick)), "not level: staged, level");
+    says(needed - 1);
+    std::string error = editing.save();
+    check(error.empty(), "not level: a record that is level asks for nothing: " + error);
+    says(std::uint64_t{1} << 40);
+    error = editing.undo();
+    check(error.empty(), "not level: undone: " + error);
+
+    const auto apart = [&] {
+        std::string failed;
+        const auto state = infrastructure::engine::readRekordboxImportState(engine, pioneer);
+        check(infrastructure::engine::markRekordboxLibraryImported(engine, state.librarySequence + 7, &failed),
+              "not level: the record is put apart: " + failed);
+    };
+    apart();
+    const auto before = stick.contents();
+    check(editing.session->stage(align(stick)), "not level: staged");
+    says(needed - 1);
+    error = editing.save();
+    check(has(error, "not enough room on the stick") && editing.session->pendingCount() == 1, "not level: refused: " + error);
+    same(before, stick.contents(), "not level: refused");
+    says(needed);
+    error = editing.save();
+    check(error.empty() && level(), "not level: saved with one byte more, and level: " + error);
+
+    // A save that writes no library is not refused for it, and leaves the
+    // record alone where Engine's database could not be put back.
+    says(std::uint64_t{1} << 40);
+    apart();
+    const std::string was = testing::fileBytes(pathFromUtf8(database));
+    const std::string file = pathToUtf8(stick.pioneer / "MYSETTING.DAT");
+    check(editing.session->stage(std::make_unique<WriteSettings>(file)), "not level: a setting is staged");
+    says(ForAJournalOnly);
+    error = editing.save();
+    check(error.empty() && testing::fileBytes(pathFromUtf8(file)) == "changed\n", "not level: the setting is saved: " + error);
+    check(testing::fileBytes(pathFromUtf8(database)) == was, "not level: Engine's database is not written without room");
+}
+
 // Writes many analysis files and one database, each as much larger as the look
 // at the room counts on, and then fails when told to.
 class GrowMany : public PendingChange
@@ -1094,6 +1164,7 @@ int main(int argc, char **argv)
              {"onelibrary-tracks", manyOneLibraryTracks},
              {"leftover-wal", leftoverWal},
              {"asked-ahead", askedAhead},
+             {"not-level", notLevel},
              {"many-files", [] { manyFiles("many-files", Block); }},
              {"many-files-large-clusters",
               [] {

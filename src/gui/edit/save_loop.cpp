@@ -75,8 +75,11 @@ bool importLevel(const infrastructure::engine::RekordboxImportState &state)
 // catalogs leaves them level, and the player stays quiet.
 //
 // Returns a warning when the step could not be made, never an error: by
-// now every change the user asked for has landed.
-QString keepImportLevel(SaveContext &ctx, bool wanted)
+// now every change the user asked for has landed. `roomCounted`: the save
+// looked at the room for Engine's database before it began; where it did not
+// (an undo, a save that writes no library), this looks now, as it backs that
+// database up and has to be able to put it back.
+QString keepImportLevel(SaveContext &ctx, bool wanted, bool roomCounted)
 {
     if (!wanted) {
         return {};
@@ -101,6 +104,9 @@ QString keepImportLevel(SaveContext &ctx, bool wanted)
         "to import the rekordbox library over the Engine one. Library Health can mark it imported (%1)");
     try {
         const std::vector<BackupTarget> targets = keep.filesToBackup(ctx);
+        if (!roomCounted && ctx.shortOfRoomToPutBack(targets, /*withUndoCopy=*/true)) {
+            return failed.arg(QStringLiteral("not enough room on the stick"));
+        }
         ctx.backupAllNow(targets);
         ctx.beginChange(targets);
         const ChangeOutcome outcome = keep.apply(ctx);
@@ -320,11 +326,33 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     // of a batch does, and a cancelled save can leave the rest staged. An undo
     // is not among these: it asks for its own room.
     std::vector<BackupTarget> mayWrite = upfront;
+    const std::string engineDatabase = ctx.enginePath().isEmpty()
+        ? std::string()
+        : FormatWriteSession::databaseFileFor("engine", ctx.enginePath().toStdString());
     if (!ctx.enginePath().isEmpty() && std::any_of(changes.begin(), changes.end(), [](const auto &change) {
             return change->formatsTouched().contains(QLatin1String("engine"))
                 && !dynamic_cast<const RestoreBackupsChange *>(change.get());
         })) {
-        mayWrite.push_back({FormatWriteSession::databaseFileFor("engine", ctx.enginePath().toStdString()), std::string()});
+        mayWrite.push_back({engineDatabase, std::string()});
+    }
+    const auto engineCounted = [&] {
+        const std::string key = application::normalizedPathKey(engineDatabase);
+        return std::any_of(mayWrite.begin(), mayWrite.end(), [&key](const BackupTarget &target) {
+            return application::normalizedPathKey(target.file) == key;
+        });
+    };
+    // Nor is it always a change that writes it: with the import record not
+    // level already, keepImportLevel() does so after any save, one of cues
+    // alone too. Not counted for a save that writes no library: that is how a
+    // full stick gets room, and the step then looks for itself.
+    if (importLevelWanted && !engineCounted() && std::any_of(changes.begin(), changes.end(), [](const auto &change) {
+            return !change->formatsTouched().isEmpty() && !dynamic_cast<const RestoreBackupsChange *>(change.get());
+        })) {
+        const auto record = infrastructure::engine::readRekordboxImportState(ctx.enginePath().toStdString(),
+                                                                             ctx.rekordboxPath().toStdString());
+        if (record.hasEngineLibrary && record.hasRekordboxLibrary && !importLevel(record)) {
+            mayWrite.push_back({engineDatabase, std::string()});
+        }
     }
     // Room for the backup, but not to put the libraries back should a later
     // write fail (#470). Files still to be copied are counted too. The backup
@@ -790,7 +818,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     const bool nothingRun = result.cancelled && result.appliedIds.isEmpty();
     const bool levelImport = importLevelWanted && !nothingRun;
     save_activity::stage(QStringLiteral("loop: keeping the import level"));
-    QString importWarning = ctx.saveFailed() ? QString() : keepImportLevel(ctx, levelImport);
+    QString importWarning = ctx.saveFailed() ? QString() : keepImportLevel(ctx, levelImport, engineCounted());
 
     // ok means "the whole batch went through". A cancel hands the hooks
     // false, so a scratch copy commits what completed; a failed save
