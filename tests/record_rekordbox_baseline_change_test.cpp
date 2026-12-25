@@ -42,6 +42,7 @@
 
 #include "gui/edit/changes/owned_change.hpp"
 #include "gui/edit/changes/record_rekordbox_baseline_change.hpp"
+#include "gui/edit/rekordbox_baseline_ledger.hpp"
 #include "gui/edit/changes/restore_backups_change.hpp"
 #include "infrastructure/local/rekordbox_baseline_more_file.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
@@ -752,6 +753,21 @@ int main(int argc, char **argv)
         assert(testing::fileBytes(testing::baselineFileOf(stick)) != plantedRecord && "a new record");
         assert(genreOn(stick, k1) == std::optional<std::string>("House") && "carried onto the new record");
         std::cout << "case 13 (a record write carries the genres that counted onto the new record) OK\n";
+    }
+
+    // 14. What makes the record move (#368 S3 review): a Sync hands on
+    //     EVERY track whose genres agree, so the agreed genres alone are
+    //     not a write; a genre this save changed is.
+    {
+        SaveContext::AfterCommit after;
+        after.genres.agreed = {{{"contents/a.mp3", "Contents/A.mp3"}, "House"}};
+        assert(!rekordboxWrittenBy(after) && "agreed genres alone move nothing");
+        after.genres.changed = true;
+        assert(rekordboxWrittenBy(after) && "a genre this save changed moves the record");
+        after.genres = {};
+        after.rekordboxWrites.push_back({});
+        assert(rekordboxWrittenBy(after));
+        std::cout << "case 14 (agreed genres alone are not a write; a changed genre is) OK\n";
     }
 
     std::cout << "record_rekordbox_baseline_change_test: all passed\n";

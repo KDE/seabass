@@ -417,9 +417,9 @@ QString recordSave(SaveContext &ctx, const BaselineAtSaveStart &start, const Sav
     if (!start.exists && start.notLookedAt.empty()) {
         return {};
     }
-    // A genre both libraries now agree on is a write the record must follow
-    // (#368 S3): a new record, then g, and the record counts as written.
-    const bool hasWrites = !after.rekordboxWrites.empty() || !after.agreedGenres.empty();
+    // A genre this save changed is a write the record must follow (#368
+    // S3): a new record, then g, and the record counts as written.
+    const bool hasWrites = rekordboxWrittenBy(after);
     if (ctx.saveFailed()) {
         return {};  // went back: export.pdb is where it was, and so is the record
     }
@@ -438,7 +438,7 @@ QString recordSave(SaveContext &ctx, const BaselineAtSaveStart &start, const Sav
         const auto now = infrastructure::engine::readRekordboxImportState({}, ctx.rekordboxPath().toStdString());
         const bool moved = now.librarySequence != start.pdbSequence.value_or(now.librarySequence);
         if (hasWrites || moved) {
-            return failed.arg(QStringLiteral("the record could not be read: %1")
+            return failed.arg(QStringLiteral("the record or its companion could not be looked at: %1")
                                   .arg(QString::fromStdString(start.notLookedAt)),
                               rekordbox);
         }
@@ -554,6 +554,7 @@ QString recordSave(SaveContext &ctx, const BaselineAtSaveStart &start, const Sav
     baseline->writer = baselineWriter();
     // The genres that count now, before the new record makes them stale.
     const auto countedGenres = infrastructure::local::countedGenres(pathFromUtf8(stickRoot));
+    std::string genresNote;
     if (!infrastructure::local::writeRekordboxBaseline(
             pathFromUtf8(stickRoot), *baseline, [&](const std::string &path) { ctx.backupOnce(path, label); },
             &error)) {
@@ -562,10 +563,12 @@ QString recordSave(SaveContext &ctx, const BaselineAtSaveStart &start, const Sav
     // Right after the record, always: the one function that writes g.
     std::string genresError;
     const bool genresRecorded = infrastructure::local::rewriteRecordedGenres(
-        pathFromUtf8(stickRoot), countedGenres, after.agreedGenres,
-        [&](const std::string &path) { ctx.backupOnceRemovable(path, label); }, &genresError);
+        pathFromUtf8(stickRoot), countedGenres, after.genres,
+        [&](const std::string &path) { ctx.backupOnceRemovable(path, label); }, &genresError, &genresNote);
     if (!genresRecorded) {
         ctx.log().record("rekordbox baseline: genres not recorded: " + genresError);
+    } else if (!genresNote.empty()) {
+        ctx.log().record("rekordbox baseline: genres: " + genresNote);
     }
     ctx.log().record("rekordbox baseline: recorded " + std::to_string(writes.size() - unlisted.size())
                      + " of Seabass's own write(s), " + std::to_string(unlisted.size()) + " for tracks it does not list; "
@@ -581,11 +584,28 @@ QString recordSave(SaveContext &ctx, const BaselineAtSaveStart &start, const Sav
 
 }  // namespace
 
+bool rekordboxWrittenBy(const SaveContext::AfterCommit &after)
+{
+    return !after.rekordboxWrites.empty() || after.genres.changed;
+}
+
 QString recordOriginLedger(SaveContext &ctx, const BaselineAtSaveStart &start, const SaveContext::AfterCommit &after,
                            const std::string &label)
 {
     bool inStep = start.inStep;
-    const QString warning = recordSave(ctx, start, after, label, inStep);
+    QString warning;
+    try {
+        warning = recordSave(ctx, start, after, label, inStep);
+    } catch (const std::exception &e) {
+        // A backup hook that throws (the stick full or pulled), or anything
+        // else past the commit: the save has landed and must not be called
+        // failed. The record is left as it is, and not in step.
+        inStep = false;
+        ctx.log().record(std::string("rekordbox baseline: not recorded: ") + e.what());
+        warning = QStringLiteral("The record of this stick's last %1 export could not be moved on with this save (%2). "
+                                 "The next Sync after %1 Export compares with the older record.")
+                      .arg(productName(domain::product_names::kRekordbox), QString::fromStdString(e.what()));
+    }
     ctx.noteRecordInStep(inStep);
     return warning;
 }

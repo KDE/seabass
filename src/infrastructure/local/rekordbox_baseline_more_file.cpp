@@ -279,6 +279,7 @@ BaselineMoreReading readRekordboxBaselineMore(const std::filesystem::path &stick
         parsed = readCompanion(stickRoot, &companionError, &otherVersion, &unreadable);
     } catch (const std::exception &e) {
         companionError = pathToUtf8(paths::stickRekordboxBaselineMore(stickRoot)) + ": " + e.what();
+        unreadable = true;  // not read to the end: not known to be damaged
     }
     if (parsed) {
         reading.companion = BaselineMoreReading::File::Read;
@@ -288,6 +289,8 @@ BaselineMoreReading readRekordboxBaselineMore(const std::filesystem::path &stick
     } else if (!companionError.empty()) {
         reading.companion = BaselineMoreReading::File::Damaged;
         reading.error = companionError;
+        reading.companionUnreadable = unreadable;
+        reading.companionOtherVersion = otherVersion;
     }
 
     if (recordHash) {
@@ -472,19 +475,36 @@ bool writeRekordboxBaselineGenres(const std::filesystem::path &stickRoot,
     return writeRekordboxBaselineMoreKind(stickRoot, GenreKind, lines, beforeWrite, error, note);
 }
 
-std::map<GenreTrack, std::string> countedGenres(const std::filesystem::path &stickRoot)
+CountedGenres countedGenres(const std::filesystem::path &stickRoot)
 {
-    return recordedGenres(readRekordboxBaselineMore(stickRoot)).byTrack;
+    CountedGenres out;
+    const BaselineMoreReading reading = readRekordboxBaselineMore(stickRoot);
+    if (reading.companionOtherVersion) {
+        out.state = CountedGenres::State::OtherVersion;
+        out.error = reading.error;
+    } else if (reading.companionUnreadable) {
+        out.state = CountedGenres::State::Unreadable;
+        out.error = reading.error;
+    } else {
+        out.byTrack = recordedGenres(reading).byTrack;
+    }
+    return out;
 }
 
 std::map<GenreTrack, std::string> genresToRecord(const std::vector<GenreTrack> &recordTracks,
                                                  const std::map<GenreTrack, std::string> &counted,
-                                                 const std::map<GenreTrack, std::string> &agreed)
+                                                 const GenresAfterCommit &after)
 {
+    std::set<std::string> agreedKeys;
+    for (const auto &[track, genre] : after.agreed) {
+        agreedKeys.insert(track.first);
+    }
     std::map<GenreTrack, std::string> out;
     for (const GenreTrack &track : recordTracks) {
-        if (const auto now = agreed.find(track); now != agreed.end()) {
+        if (const auto now = after.agreed.find(track); now != after.agreed.end()) {
             out[track] = now->second;
+        } else if (agreedKeys.count(track.first) != 0 || after.unknownKeys.count(track.first) != 0) {
+            continue;  // forgotten: what was counted before may no longer hold
         } else if (const auto before = counted.find(track); before != counted.end()) {
             out[track] = before->second;
         }
@@ -492,39 +512,61 @@ std::map<GenreTrack, std::string> genresToRecord(const std::vector<GenreTrack> &
     return out;
 }
 
-bool rewriteRecordedGenres(const std::filesystem::path &stickRoot, const std::map<GenreTrack, std::string> &counted,
-                           const std::map<GenreTrack, std::string> &agreed,
-                           const std::function<void(const std::string &)> &beforeWrite, std::string *error)
+bool rewriteRecordedGenres(const std::filesystem::path &stickRoot, const CountedGenres &counted,
+                           const GenresAfterCommit &after, const std::function<void(const std::string &)> &beforeWrite,
+                           std::string *error, std::string *note)
 {
     if (error == nullptr) {
         throw std::invalid_argument("rewriteRecordedGenres: the error out-parameter is required");
     }
     error->clear();
-    std::string hash;
-    std::string problem;
-    const std::optional<domain::RekordboxBaseline> record = readRekordboxBaselineAndHash(stickRoot, &hash, &problem);
-    if (!record) {
-        if (problem.empty() && counted.empty() && agreed.empty()) {
-            return true;  // no record, nothing to record
+    if (note != nullptr) {
+        note->clear();
+    }
+    try {
+        if (counted.state == CountedGenres::State::OtherVersion) {
+            if (note != nullptr) {
+                *note = "the companion is of a newer version, left as it is (" + counted.error + ")";
+            }
+            return true;
         }
-        *error = problem.empty() ? std::string("there is no record to bind the genres to") : problem;
+        if (counted.state == CountedGenres::State::Unreadable) {
+            *error = "the companion could not be read before the record was written (" + counted.error + ")";
+            return false;
+        }
+        std::string hash;
+        std::string problem;
+        const std::optional<domain::RekordboxBaseline> record =
+            readRekordboxBaselineAndHash(stickRoot, &hash, &problem);
+        if (!record) {
+            if (problem.empty() && counted.byTrack.empty() && after.agreed.empty()) {
+                return true;  // no record, nothing to record
+            }
+            *error = problem.empty() ? std::string("there is no record to bind the genres to") : problem;
+            return false;
+        }
+        std::vector<GenreTrack> tracks;
+        tracks.reserve(record->tracks.size());
+        for (const domain::BaselineTrack &track : record->tracks) {
+            tracks.emplace_back(track.pathKey, track.stickRelativePath);
+        }
+        const std::map<GenreTrack, std::string> genres = genresToRecord(tracks, counted.byTrack, after);
+        if (genres.empty()) {
+            // The error_code overload sets `ec` for a file that is not there
+            // too: the type says it.
+            std::error_code ec;
+            if (fs::symlink_status(paths::stickRekordboxBaselineMore(stickRoot), ec).type()
+                == fs::file_type::not_found) {
+                return true;  // nothing to record and no companion to rebind
+            }
+        }
+        return writeRekordboxBaselineGenres(stickRoot, genres, beforeWrite, error);
+    } catch (const std::exception &e) {
+        // The backup hook (a stick full or pulled) or anything below: the
+        // save has landed, and this says the genres were not recorded.
+        *error = e.what();
         return false;
     }
-    std::vector<GenreTrack> tracks;
-    tracks.reserve(record->tracks.size());
-    for (const domain::BaselineTrack &track : record->tracks) {
-        tracks.emplace_back(track.pathKey, track.stickRelativePath);
-    }
-    const std::map<GenreTrack, std::string> genres = genresToRecord(tracks, counted, agreed);
-    if (genres.empty()) {
-        // The error_code overload sets `ec` for a file that is not there
-        // too: the type says it.
-        std::error_code ec;
-        if (fs::symlink_status(paths::stickRekordboxBaselineMore(stickRoot), ec).type() == fs::file_type::not_found) {
-            return true;  // nothing to record and no companion to rebind
-        }
-    }
-    return writeRekordboxBaselineGenres(stickRoot, genres, beforeWrite, error);
 }
 
 }  // namespace seabass::infrastructure::local

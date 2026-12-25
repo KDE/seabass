@@ -97,6 +97,13 @@ void readRekordboxBeforeSave(const SaveContext &ctx, BaselineAtSaveStart &start)
 // Sync would have nothing to write or to ask in the library (#451). What
 // Sync refuses, and cues, grids and waveforms, do not hold the sequence
 // back; the record keeps its own value of them, so they are still offered.
+// Whether the save wrote something onto rekordbox that the record must
+// follow: a cue, rating or comment write, or a genre it changed
+// (AfterCommit::genres.changed). The agreed genres alone are not: a Sync
+// lists every track whose genres agree, and the record would move on
+// every save.
+bool rekordboxWrittenBy(const SaveContext::AfterCommit &after);
+
 QString recordOriginLedger(SaveContext &ctx, const BaselineAtSaveStart &start, const SaveContext::AfterCommit &after,
                            const std::string &label);
 // What Undo Last Save put back is in step when the record says so, and either

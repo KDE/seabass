@@ -9,6 +9,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -134,6 +135,10 @@ struct BaselineMoreReading
     // Why the companion or the record was refused; the companion's
     // reason first.
     std::string error;
+    // Why the companion is Damaged, when it is: it could not be read at
+    // all (an I/O error, not a regular file), or a newer Seabass wrote it.
+    bool companionUnreadable = false;
+    bool companionOtherVersion = false;
     // Every line of the companion in file order, every kind, counted or
     // not: what a writer keeps.
     std::vector<BaselineMoreLine> lines;
@@ -252,28 +257,65 @@ bool writeRekordboxBaselineGenres(const std::filesystem::path &stickRoot,
                                   const std::function<void(const std::string &)> &beforeWrite, std::string *error,
                                   BaselineMoreWriteNote *note = nullptr);
 
-// The g lines that count now, by track: empty when g is not recorded.
-// Every record writer calls this BEFORE writing the record, whose new hash
-// makes these lines stale.
-std::map<GenreTrack, std::string> countedGenres(const std::filesystem::path &stickRoot);
+// The g lines that count, read BEFORE a record write, whose new hash makes
+// them stale. A companion that could not be read is not one with no
+// genres: carried as empty, every genre would be gone after one bad read.
+struct CountedGenres
+{
+    enum class State
+    {
+        Read,          // byTrack is what counts (empty when g is not recorded)
+        Unreadable,    // the companion could not be read (`error`)
+        OtherVersion,  // a newer Seabass wrote it: not this Seabass's to write
+    };
+    State state = State::Read;
+    std::map<GenreTrack, std::string> byTrack;
+    std::string error;
+};
+CountedGenres countedGenres(const std::filesystem::path &stickRoot);
 
-// The genres to record beside a record of `recordTracks`: per track, the
-// genre both libraries agree on after the commit (`agreed`), else the one
-// that counted before the record was written (`counted`), else none. A
-// track the record does not list gets no line.
+// The genres of a save, as the record writers hand them to
+// rewriteRecordedGenres (#368 S3; SaveContext::AfterCommit::genres).
+struct GenresAfterCommit
+{
+    // EVERY track whose genre both libraries agree on after the commit, by
+    // its exact path, not only the ones this save changed: a Sync passes
+    // all of them. A genre one library alone holds is never here.
+    std::map<GenreTrack, std::string> agreed;
+    // The pathKeys whose genre this save changed and could not read back
+    // from both libraries after the commit: nothing is carried for them.
+    std::set<std::string> unknownKeys;
+    // This save changed a genre: the record must move with it (a write, for
+    // recordSave). `agreed` alone does not say so, as it lists every track.
+    bool changed = false;
+};
+
+// The genres to record beside a record of `recordTracks`, per track:
+// - its exact (pathKey, path) in `after.agreed`: that genre;
+// - its pathKey in `after.agreed` under another spelling of the path, or
+//   in `after.unknownKeys`: none (forgotten, never the old one carried as
+//   if it still held);
+// - otherwise the genre `counted` before the record was written, if any.
+// A track the record does not list gets no line.
 std::map<GenreTrack, std::string> genresToRecord(const std::vector<GenreTrack> &recordTracks,
                                                  const std::map<GenreTrack, std::string> &counted,
-                                                 const std::map<GenreTrack, std::string> &agreed);
+                                                 const GenresAfterCommit &after);
 
 // THE function every record writer calls right after writing the record
 // (#368 S3): reads the record now on the stick, works out genresToRecord
-// and writes them bound to it (writeRekordboxBaselineGenres). Writes
-// nothing, and is true, when there is nothing to record and no companion
-// to rebind. False with `error` set when the record cannot be read or the
-// write is refused or fails: the g lines left there are bound to the
-// record before, so they count for nothing, never for a wrong genre.
-bool rewriteRecordedGenres(const std::filesystem::path &stickRoot, const std::map<GenreTrack, std::string> &counted,
-                           const std::map<GenreTrack, std::string> &agreed,
-                           const std::function<void(const std::string &)> &beforeWrite, std::string *error);
+// and writes them bound to it (writeRekordboxBaselineGenres). Never throws:
+// whatever goes wrong, the beforeWrite hook throwing included, is false
+// with `error` set, and the g lines left there are bound to the record
+// before, so they count for nothing, never for a wrong genre.
+//
+// True and nothing written: nothing to record and no companion to rebind;
+// or `counted` is OtherVersion, and the newer Seabass's file is left as it
+// is (`note` says so, for the log: no warning on every save, as nothing
+// the user can do changes it short of using that Seabass). False:
+// `counted` is Unreadable (nothing is written over a file that may hold
+// genres), the record cannot be read, the write is refused or fails.
+bool rewriteRecordedGenres(const std::filesystem::path &stickRoot, const CountedGenres &counted,
+                           const GenresAfterCommit &after, const std::function<void(const std::string &)> &beforeWrite,
+                           std::string *error, std::string *note = nullptr);
 
 }  // namespace seabass::infrastructure::local

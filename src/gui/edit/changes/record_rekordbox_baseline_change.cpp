@@ -216,9 +216,13 @@ void RecordRekordboxBaselineChange::beforeSave(SaveContext &ctx)
         }
         // Right after the record, always: the one function that writes g.
         std::string genresError;
+        std::string genresNote;
         const bool genresRecorded = infrastructure::local::rewriteRecordedGenres(
-            pathFromUtf8(m_stickRoot), countedGenres, after.agreedGenres,
-            [&](const std::string &path) { ctx.backupOnceRemovable(path, label); }, &genresError);
+            pathFromUtf8(m_stickRoot), countedGenres, after.genres,
+            [&](const std::string &path) { ctx.backupOnceRemovable(path, label); }, &genresError, &genresNote);
+        if (!genresNote.empty()) {
+            ctx.log().record("rekordbox baseline: genres: " + genresNote);
+        }
         ctx.log().record("rekordbox baseline: recorded at sequence " + std::to_string(next.pdbSequence) + ", "
                          + std::to_string(next.tracks.size()) + " track(s), " + std::to_string(next.playlists.size())
                          + " playlist(s), " + std::to_string(next.declined.size()) + " declined; "
