@@ -443,6 +443,14 @@ QtObject {
         var luminance = 0.299 * bg.r + 0.587 * bg.g + 0.114 * bg.b;
         return luminance > 0.6 ? "#000000" : "#ffffff";
     }
+    // Black or white, whichever stands out more from `bg` (the contrast ratio
+    // of WCAG): for text on a colour a player gave a cue, some of which leave
+    // white on orange or black on blue hard to read by the rule above.
+    function mostReadableOn(bg) {
+        const linear = (c) => c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+        const luminance = 0.2126 * linear(bg.r) + 0.7152 * linear(bg.g) + 0.0722 * linear(bg.b);
+        return (luminance + 0.05) / 0.05 >= 1.05 / (luminance + 0.05) ? "#000000" : "#ffffff";
+    }
 
     // ---- Font scale -- every size a multiple of the system's own font
     // point size, never an absolute number. Sourced from

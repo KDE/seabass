@@ -35,6 +35,9 @@ SeabassDialog {
     // kept between openings and runs. Optional: without it both are this
     // popup's own.
     property var settings: null
+    // CuePadController, where hot cues can be set (Browse Library, #102). The
+    // pads only jump without one.
+    property var cuePads: null
 
     showBadge: false
     // Escape closes it only while it has the focus.
@@ -852,7 +855,9 @@ SeabassDialog {
                 waveform: [],
                 ticks: root.showing && viewedWidthPx > 0 && viewed.ticksAt
                     ? viewed.ticksAt(root.durationMs, viewedWidthPx) : [],
-                cues: root.controller ? root.controller.cues : [],
+                // As the stick has them: an edit not saved is no part of
+                // the original.
+                cues: root.controller ? root.controller.stickCues || [] : [],
                 damage: root.damageMarks,
             }];
         }
@@ -885,9 +890,10 @@ SeabassDialog {
             ticks: own(i) ? root.ticks
                 : root.showing && widthPx > 0 && side.ticksAt ? side.ticksAt(root.durationMs, widthPx) : [],
             // A view of the loaded track has its cues too: they are the
-            // track's, whatever grid is drawn under them.
-            cues: (i === root.loadedSide || (side.viewOnly === true && root.loadedSide >= 0)) && root.controller
-                ? root.controller.cues : [],
+            // track's, whatever grid is drawn under them. Without the edits
+            // not saved, which are of the library as it is now.
+            cues: !root.controller ? [] : i === root.loadedSide ? root.controller.cues
+                : side.viewOnly === true && root.loadedSide >= 0 ? root.controller.stickCues || [] : [],
             // Each side's own file, so its own marks.
             damage: root.marksOfTrack(side.track),
         })).filter((lane, i) => stacked.indexOf(i) >= 0);
@@ -901,6 +907,7 @@ SeabassDialog {
         // Title and artist on the left; the controls on the right, then
         // close in the corner.
         RowLayout {
+            id: titleRow
             Layout.fillWidth: true
             spacing: Theme.tightSpacing
 
@@ -1028,6 +1035,7 @@ SeabassDialog {
         // The whole track above the zoomed view, with the stretch shown, the
         // hot cues of the side picked, and a click or drag that seeks.
         WaveformMinimap {
+            id: minimap
             Layout.fillWidth: true
             // Bars and look are chosen as one pair: the side's own overview
             // with the side's look, else the lane's with the lane's, else
@@ -1055,8 +1063,12 @@ SeabassDialog {
             // description carries it.
             Accessible.description: root.damageRemark.length > 0 ? root.damageRemark : ""
             Layout.fillWidth: true
-            // Taller with both sides, each half a lane of its own.
-            Layout.preferredHeight: root.showingBoth ? Theme.scaled(320) : Theme.scaled(200)
+            // Taller with both sides, each half a lane of its own; lower in
+            // a window that would otherwise cut the pads off (#102).
+            readonly property real wantedHeight: root.showingBoth ? Theme.scaled(320) : Theme.scaled(200)
+            readonly property real roomHeight: root.bodyRoom - titleRow.implicitHeight - minimap.implicitHeight
+                - cuePadBar.implicitHeight - footRow.keptHeight - 4 * popupBody.spacing
+            Layout.preferredHeight: Math.floor(Math.max(Theme.scaled(80), Math.min(area.wantedHeight, area.roomHeight)))
             clip: true
 
             // One lane, or two stacked (both sides): each strip at the
@@ -1182,6 +1194,17 @@ SeabassDialog {
             ToolTip.visible: root.hoveredDamageText.length > 0
             ToolTip.delay: 400
             ToolTip.text: root.hoveredDamageText
+
+            // The beat a hot cue would go to, with Q on: seen before a pad
+            // is pressed.
+            Rectangle {
+                objectName: "cueSnapMark"
+                visible: cuePadBar.snapMs >= 0 && root.pxPerMs > 0
+                x: Theme.snap(root.stripX + cuePadBar.snapMs * root.pxPerMs - width / 2)
+                width: Math.max(1, Theme.snap(1))
+                height: area.height
+                color: Theme.text
+            }
 
             // "This position": fixed, the waveform moves under it.
             Rectangle {
@@ -1340,16 +1363,74 @@ SeabassDialog {
             }
         }
 
-        // The time, under the waveform at the right: of the moment under
-        // the line, so it says where the waveform is, scrolled or not.
-        TrackTimeLabel {
-            objectName: "zoomTime"
-            Layout.alignment: Qt.AlignRight
-            // Following, the player's own position (the smoothed one can
-            // step back a hair at a second's edge).
-            positionMs: root.attached ? (root.controller ? root.controller.position || 0 : 0) : root.centerMs
-            durationMs: root.durationMs
+        CuePadBar {
+            id: cuePadBar
+            Layout.fillWidth: true
+            player: root.controller
+            cuePads: root.cuePads
             settings: root.settings
+            active: root.showing
+            lineMs: root.centerMs
+            ready: root.lengthKnown && root.pendingSideMs < 0
+            seeksSoon: root.draggedByHand && root.playing && !root.attached
+            viewOnlyText: root.viewingSide >= 0 && !root.showingBoth
+                ? "This is the original analysis, for looking only. Switch to " + root.sides[root.loadedSide].label
+                  + " to set hot cues."
+                : ""
+        }
+
+        // What the pads have to say, and the time at the right.
+        RowLayout {
+            id: footRow
+            objectName: "zoomFoot"
+            Layout.fillWidth: true
+            spacing: Theme.tightSpacing
+            // The room of a usual text, kept while there is none.
+            readonly property real keptHeight: Math.max(statusRoom.implicitHeight, zoomTime.implicitHeight)
+
+            Label {
+                id: statusLabel
+                objectName: "cuePadStatus"
+                Layout.fillWidth: true
+                Layout.minimumHeight: footRow.keptHeight
+                Layout.alignment: Qt.AlignTop
+                verticalAlignment: Text.AlignTop
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+                text: cuePadBar.statusText
+                color: cuePadBar.statusIsCalm ? Theme.textMuted : Theme.text
+                Accessible.role: Accessible.StaticText
+                Accessible.name: statusLabel.text
+
+                Label {
+                    id: statusRoom
+                    objectName: "cuePadStatusRoom"
+                    visible: false
+                    width: statusLabel.width
+                    wrapMode: Text.Wrap
+                    text: cuePadBar.roomFor
+                }
+            }
+            Button {
+                objectName: "cuePadReadAgain"
+                Layout.alignment: Qt.AlignTop
+                visible: !!root.cuePads && root.cuePads.canReadAgain === true
+                focusPolicy: Qt.TabFocus
+                text: "Read Again"
+                onClicked: root.cuePads.readAgain()
+            }
+            // Of the moment under the line, so it says where the waveform
+            // is, scrolled or not.
+            TrackTimeLabel {
+                id: zoomTime
+                objectName: "zoomTime"
+                Layout.alignment: Qt.AlignRight | Qt.AlignTop
+                // Following, the player's own position (the smoothed one can
+                // step back a hair at a second's edge).
+                positionMs: root.attached ? (root.controller ? root.controller.position || 0 : 0) : root.centerMs
+                durationMs: root.durationMs
+                settings: root.settings
+            }
         }
     }
 

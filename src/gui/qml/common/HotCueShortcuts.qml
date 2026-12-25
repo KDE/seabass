@@ -20,6 +20,10 @@ Item {
     required property var playbackController
     // False while typing into a text field: see Main.qml.
     property bool active: true
+    // What a key does: a jump, unless the owner has pads of its own.
+    property var press: (number) => root.playbackController.jumpToHotCue(number)
+    // Whether a key held down goes on pressing.
+    property bool repeats: true
 
     visible: false
 
@@ -32,8 +36,9 @@ Item {
                 // The keypad's digits match these too: Qt tries a keypad key
                 // without its keypad modifier when nothing claims it as is.
                 sequence: String(number)
+                autoRepeat: root.repeats
                 enabled: root.active && root.playbackController !== null && root.playbackController.hasTrack
-                onActivated: root.playbackController.jumpToHotCue(number)
+                onActivated: root.press(number)
             }
         }
     }
