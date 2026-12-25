@@ -390,6 +390,8 @@ TestCase {
     }
 
     function test_aHiddenButtonLeavesNoGap() {
+        // Taken out of the row, a button has no parent for a moment.
+        failOnWarning(/TypeError/);
         const states = [
             {showReject: false, alternateText: "", names: ["acceptButton"]},
             {showReject: true, alternateText: "", names: ["acceptButton", "rejectButton"]},
