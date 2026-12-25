@@ -286,8 +286,10 @@ const std::optional<std::set<std::string>> &FolderNames::of(const fs::path &fold
             // wall-clock time the listing was taken at by a margin of two
             // seconds; anything closer, or a time moved since, reads
             // again. Where the time stands still from before the listing,
-            // as on FAT32 and exFAT (which fold case, so "one file" is the
-            // answer there anyway), the kept listing answers.
+            // as on FAT32 and exFAT, the kept listing answers. They fold
+            // case, so of two capitalisations "one file" is right there
+            // anyway; two forms of an accent can be two files, and a delete
+            // starts from listings of its own (AskBeforeDelete).
             std::error_code ec;
             const fs::file_time_type modified = seabass::infrastructure::lastWriteTime(folder, ec);
             if (!ec

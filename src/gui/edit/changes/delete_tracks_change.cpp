@@ -246,12 +246,15 @@ ChangeOutcome DeleteTracksChange::apply(SaveContext &ctx)
             }
         }
         // OneLibrary's rows of a file, by the other two lookups' rule.
-        infrastructure::paths::FolderNames folders;
-        const auto oneLibraryRowsOf = [&](const std::string &key, const std::string &file, bool &unsure) {
+        infrastructure::paths::AskBeforeDelete ask;
+        const auto isRowOf = [&ask](const std::string &rowFile, const std::string &file) {
+            return infrastructure::paths::isRowOfFile(rowFile, file, ask.folders);
+        };
+        const auto oneLibraryRowsOf = [&](const std::string &key, const std::string &file) {
             std::vector<std::int64_t> ids;
             for (const auto &[id, joined] : rowsOf(oneLibraryByKey, key)) {
-                const std::optional<bool> same = infrastructure::paths::isRowOfFile(joined, file, folders);
-                unsure = unsure || !same;
+                const std::optional<bool> same = isRowOf(joined, file);
+                ask.unsure = ask.unsure || !same;
                 if (same == std::optional<bool>(true)) {
                     ids.push_back(id);
                 }
@@ -276,17 +279,15 @@ ChangeOutcome DeleteTracksChange::apply(SaveContext &ctx)
             r.entry = &e;
             // The files the plan told apart are still apart, and the
             // spellings it took for one file still are one.
-            bool unsure = std::any_of(e.otherFiles.begin(), e.otherFiles.end(),
-                                      [&](const std::string &other) {
-                                          return infrastructure::paths::isRowOfFile(other, e.filePath, folders)
-                                              != std::optional<bool>(false);
-                                      })
+            ask.unsure = std::any_of(e.otherFiles.begin(), e.otherFiles.end(),
+                                     [&](const std::string &other) {
+                                         return isRowOf(other, e.filePath) != std::optional<bool>(false);
+                                     })
                 || std::any_of(e.rows.begin(), e.rows.end(), [&](const domain::Track &row) {
-                       return !row.filePath.empty()
-                           && infrastructure::paths::isRowOfFile(row.filePath, e.filePath, folders) != std::optional<bool>(true);
+                       return !row.filePath.empty() && isRowOf(row.filePath, e.filePath) != std::optional<bool>(true);
                    });
             for (const auto &row : e.rows) {
-                if (unsure) {
+                if (ask.unsure) {
                     break;
                 }
                 if (row.filePath.empty()) {
@@ -296,24 +297,24 @@ ChangeOutcome DeleteTracksChange::apply(SaveContext &ctx)
                 const bool standIn = std::find(e.standIns.begin(), e.standIns.end(), row.format) != e.standIns.end();
                 bool found = true;
                 if (row.format == "rekordbox" && pdb) {
-                    const auto ids = pdb->trackIdsForFile(pioneer, row.filePath, &unsure);
+                    const auto ids = pdb->trackIdsForFile(pioneer, row.filePath, &ask);
                     found = !ids.empty();
                     r.rekordboxIds.insert(ids.begin(), ids.end());
                 } else if (row.format == "onelibrary" && oneLibrary) {
-                    const auto ids = oneLibraryRowsOf(key, row.filePath, unsure);
+                    const auto ids = oneLibraryRowsOf(key, row.filePath);
                     found = !ids.empty();
                     r.oneLibraryIds.insert(ids.begin(), ids.end());
                 } else if (row.format == "engine" && engineSession) {
                     infrastructure::engine::EngineTrackFileIndex::Spellings spellings;
-                    const auto ids = sharedEngineTrackFiles(ctx, *engineSession).idsForFile(row.filePath, spellings, &unsure);
+                    const auto ids = sharedEngineTrackFiles(ctx, *engineSession).idsForFile(row.filePath, spellings, &ask);
                     found = !ids.empty();
                     r.engineIds.insert(ids.begin(), ids.end());
                 }
-                if (!found && !standIn && !unsure) {
+                if (!found && !standIn && !ask.unsure) {
                     throw changedSince(e, row.format);
                 }
             }
-            if (unsure) {
+            if (ask.unsure) {
                 ctx.log().record(std::string(Label) + ": \"" + e.filePath
                                  + "\" cannot be told from another file of its path key, left alone");
                 ctx.addSummaryNote(QStringLiteral("\"%1\" was not deleted: the stick may have another file of almost the "

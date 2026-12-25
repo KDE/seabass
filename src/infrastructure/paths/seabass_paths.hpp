@@ -203,6 +203,17 @@ std::optional<bool> sameFileOnStick(const std::string &a, const std::string &b, 
 // without a look. Never throws.
 std::optional<bool> isRowOfFile(const std::string &rowFile, const std::string &file, FolderNames &folders);
 
+// What a delete hands the lookups of a file's rows (#473): a row in another
+// spelling is then taken only while isRowOfFile() says it is the file's, and
+// one it cannot tell is left out and sets `unsure`. With folders listed for
+// this delete alone: a lookup keeps its own for a whole save, and on FAT32
+// and exFAT a folder's time does not show that a file came in since.
+struct AskBeforeDelete
+{
+    FolderNames folders;
+    bool unsure = false;
+};
+
 // For tests: `rule` may change every listing FolderNames reads, as a
 // filesystem folding case lists one name where the test's disk has
 // several. An empty rule takes it away.
