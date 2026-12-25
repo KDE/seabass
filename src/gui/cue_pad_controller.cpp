@@ -1,0 +1,799 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+#include "gui/cue_pad_controller.hpp"
+
+#include <QDebug>
+
+#include <algorithm>
+#include <cmath>
+#include <utility>
+
+#include "application/path_key.hpp"
+#include "domain/cue_origins.hpp"
+#include "gui/edit/changes/change_helpers.hpp"
+#include "gui/edit/edit_session_registry.hpp"
+#include "gui/edit/library_edit_session.hpp"
+#include "gui/playback_controller.hpp"
+#include "gui/qt_path.hpp"
+#include "gui/stick_path.hpp"
+#include "infrastructure/local/browsed_backup_root.hpp"
+#include "infrastructure/media/filesystem_health.hpp"
+
+namespace seabass::gui
+{
+
+namespace
+{
+
+using domain::CuePoint;
+using infrastructure::rekordbox::PadInLists;
+
+constexpr int Pads = 8;
+// One place, as far apart as the libraries' own units make it.
+constexpr double OnePlaceWithinMs = 1.0;
+
+std::function<void(const QString &)> &readGate()
+{
+    static std::function<void(const QString &)> gate;
+    return gate;
+}
+
+CuePadController::ReadOnlyProbe &readOnlyProbe()
+{
+    static CuePadController::ReadOnlyProbe probe;
+    return probe;
+}
+
+bool isPad(int pad)
+{
+    return pad >= 1 && pad <= Pads;
+}
+
+QString notChanged(int pad, const QString &why)
+{
+    return QStringLiteral("Hot cue %1 was not changed: ").arg(pad) + why;
+}
+
+bool samePlace(const QString &a, const QString &b)
+{
+    return application::samePath(a.toStdString(), b.toStdString());
+}
+
+bool isUnder(const QString &path, const QString &root)
+{
+    return !path.isEmpty() && !root.isEmpty() && application::pathIsAtOrUnder(path.toStdString(), root.toStdString());
+}
+
+// "1:02.500".
+QString placeText(double ms)
+{
+    const long long whole = std::max(0LL, std::llround(ms));
+    return QStringLiteral("%1:%2.%3")
+        .arg(whole / 60000)
+        .arg(whole / 1000 % 60, 2, 10, QLatin1Char('0'))
+        .arg(whole % 1000, 3, 10, QLatin1Char('0'));
+}
+
+const std::optional<CuePoint> &cueIn(const PadInLists &lists)
+{
+    return lists.newer ? lists.newer : lists.older;
+}
+
+struct LibraryPad
+{
+    const char *format;
+    const CatalogRows *rows;
+    const std::optional<CuePoint> *cue;
+};
+std::array<LibraryPad, 3> librariesOf(const TrackRows &rows, const PadHeld &held)
+{
+    return {LibraryPad{"rekordbox", &rows.rekordbox, &cueIn(held.rekordbox)},
+            LibraryPad{"onelibrary", &rows.oneLibrary, &cueIn(held.oneLibrary)},
+            LibraryPad{"engine", &rows.engine, &held.engine}};
+}
+
+}  // namespace
+
+void CuePadController::setReadGateForTesting(std::function<void(const QString &filePath)> gate)
+{
+    readGate() = std::move(gate);
+}
+
+void CuePadController::setReadOnlyProbeForTesting(ReadOnlyProbe probe)
+{
+    readOnlyProbe() = std::move(probe);
+}
+
+CuePadController::CuePadController(QObject *parent) : QObject(parent) {}
+
+CuePadController::~CuePadController()
+{
+    // The player lives on, and nobody would take them off it.
+    if (m_player && !m_staged.empty()) {
+        m_player->setStagedPads(m_player->currentFilePath(), {});
+    }
+}
+
+QObject *CuePadController::player() const
+{
+    return m_player;
+}
+
+void CuePadController::setPlayer(QObject *player)
+{
+    auto *controller = qobject_cast<PlaybackController *>(player);
+    if (controller == m_player) {
+        return;
+    }
+    if (m_player) {
+        disconnect(m_player, nullptr, this, nullptr);
+    }
+    m_player = controller;
+    m_playerReads = false;
+    if (m_player) {
+        connect(m_player, &PlaybackController::trackChanged, this, [this]() {
+            // Loaded afresh it has dropped them; its other side has them still,
+            // and says rowReadAgain() for a read under way.
+            m_playerReads = m_playerReads && m_player->switchingSide();
+            tellPlayer();
+        });
+        connect(m_player, &PlaybackController::rowReadAgain, this, [this](bool) {
+            m_playerReads = false;
+            tellPlayer();
+        });
+    }
+    tellPlayer();
+    emit playerChanged();
+}
+
+QString CuePadController::state() const
+{
+    switch (m_state) {
+    case State::None:
+        break;
+    case State::Refused:
+        return QStringLiteral("refused");
+    case State::Reading:
+        return QStringLiteral("reading");
+    case State::Failed:
+        return QStringLiteral("failed");
+    case State::Ready:
+        return QStringLiteral("ready");
+    }
+    return QStringLiteral("none");
+}
+
+QString CuePadController::unsavedText() const
+{
+    const int count = unsavedCount();
+    return count == 0 ? QString()
+        : count == 1  ? QStringLiteral("1 unsaved change. Save it in Browse Library.")
+                      : QStringLiteral("%1 unsaved changes. Save them in Browse Library.").arg(count);
+}
+
+void CuePadController::openStick(const QString &rekordboxPath, const QString &enginePath)
+{
+    const bool same = rekordboxPath == m_rekordboxPath && enginePath == m_enginePath;
+    m_rekordboxPath = rekordboxPath;
+    m_enginePath = enginePath;
+    attachSession();
+    if (same) {
+        return;
+    }
+    m_index = {};
+    m_held.reset();
+    m_saved.clear();
+    m_leftAlone.clear();
+    m_readOnly = false;
+    read();
+}
+
+void CuePadController::attachSession()
+{
+    auto *registry = EditSessionRegistry::instance();
+    const QString any = m_rekordboxPath.isEmpty() ? m_enginePath : m_rekordboxPath;
+    LibraryEditSession *session = any.isEmpty() ? nullptr : registry->sessionFor(registry->libraryIdForPath(any));
+    if (session != m_session) {
+        if (m_session) {
+            disconnect(m_session, nullptr, this, nullptr);
+        }
+        m_session = session;
+        m_playerReads = false;
+        if (m_session) {
+            connect(m_session, &LibraryEditSession::pendingChanged, this, &CuePadController::takeStaged);
+            // Before pendingChanged: what the save did with each.
+            connect(m_session, &LibraryEditSession::changeApplied, this, [this](const QString &id) {
+                const auto at = m_staged.find(id);
+                if (at == m_staged.end()) {
+                    return;
+                }
+                const Change change = at->second;
+                m_staged.erase(at);
+                ++m_pendingRevision;
+                if (m_session->lastSkippedIds().contains(id)) {
+                    const QString why = change->whyLeftAlone();
+                    m_leftAlone[id] = QStringLiteral("Hot cue %1 was left alone: ").arg(change->staged().edit.pad)
+                        + (why.isEmpty() ? QStringLiteral("the save could not make the change. Look at the track in Browse "
+                                                          "Library, then make the change again.")
+                                         : why);
+                } else {
+                    m_saved[id] = change;
+                }
+                m_playerReads = m_playerReads
+                    || (m_player && !m_player->currentLibraryPath().isEmpty()
+                        && samePlace(QString::fromStdString(change->filePath()), m_player->currentFilePath()));
+            });
+            connect(m_session, &LibraryEditSession::saveFinished, this, [this](const QVariantMap &) {
+                // Saved or put back or undone: the catalogs may be others now.
+                m_index = {};
+                read();
+            });
+            connect(m_session, &LibraryEditSession::stateChanged, this, [this]() {
+                if (m_session->writing() && m_request.busy()) {
+                    // It may meet files half written. Read when the save ends.
+                    m_request.cancel();
+                }
+                emit padsChanged();
+            });
+            connect(m_session, &LibraryEditSession::stickPresenceChanged, this, [this]() {
+                m_index = {};
+                m_held.reset();
+                read();
+            });
+        }
+    }
+    if (m_session) {
+        m_session->setLibraryPaths(m_rekordboxPath, m_enginePath);
+    }
+    takeStaged();
+}
+
+void CuePadController::takeStaged()
+{
+    std::map<QString, Change> staged;
+    if (m_session) {
+        for (const auto &change : m_session->pendingChanges()) {
+            if (auto pad = std::dynamic_pointer_cast<const CuePadChange>(change)) {
+                staged.emplace(pad->id(), std::move(pad));
+            }
+        }
+    }
+    if (staged != m_staged) {
+        m_staged = std::move(staged);
+        ++m_pendingRevision;
+    }
+    tellPlayer();
+    emit padsChanged();
+}
+
+void CuePadController::tellPlayer()
+{
+    if (!m_player || !m_player->hasTrack() || m_playerReads) {
+        return;
+    }
+    const QString file = m_player->currentFilePath();
+    QVariantList pads;
+    for (int pad = 1; pad <= Pads; ++pad) {
+        const auto at = m_staged.find(CuePadChange::idFor(pad, file.toStdString()));
+        if (at == m_staged.end()) {
+            continue;
+        }
+        const PadEdit edit = at->second->staged().edit;
+        const char *kind = edit.kind == PadEdit::Kind::Set ? "set"
+            : edit.kind == PadEdit::Kind::Move             ? "move"
+            : edit.kind == PadEdit::Kind::Label            ? "label"
+                                                           : "clear";
+        QVariantMap map{{QStringLiteral("pad"), pad},
+                        {QStringLiteral("kind"), QString::fromLatin1(kind)},
+                        {QStringLiteral("positionMs"), edit.positionMs}};
+        if (edit.name) {
+            map.insert(QStringLiteral("name"), QString::fromStdString(*edit.name));
+        }
+        if (edit.color) {
+            map.insert(QStringLiteral("color"), QString::fromStdString(*edit.color));
+        }
+        pads << map;
+    }
+    m_player->setStagedPads(file, pads);
+}
+
+void CuePadController::showTrack(const QString &format, const QString &libraryPath, const QString &sourceId,
+                                 const QString &filePath, const QString &title, const QString &streamingSource)
+{
+    const bool same = m_state != State::None && samePlace(filePath, m_file) && libraryPath == m_libraryPath
+        && sourceId == m_sourceId && streamingSource == m_streamingSource;
+    // Another side of the track: the same file, the same pads.
+    const bool sameFile = m_state != State::None && !filePath.isEmpty() && samePlace(filePath, m_file);
+    if (!sameFile) {
+        for (int pad = 1; pad <= Pads; ++pad) {
+            m_leftAlone.erase(CuePadChange::idFor(pad, m_file.toStdString()));
+        }
+        setMessage({});
+    }
+    m_format = format;
+    m_libraryPath = libraryPath;
+    m_sourceId = sourceId;
+    m_file = filePath;
+    m_title = title;
+    m_streamingSource = streamingSource;
+    if (same || (sameFile && m_state != State::Refused && whyNotHere().isEmpty())) {
+        emit padsChanged();
+        return;
+    }
+    m_held.reset();
+    m_saved.clear();
+    read();
+}
+
+void CuePadController::readAgain()
+{
+    m_index = {};
+    read();
+}
+
+QString CuePadController::whyNotHere() const
+{
+    if (!m_streamingSource.isEmpty()) {
+        return QStringLiteral("This track is streamed and has no file on the stick, so it cannot have hot cues set here.");
+    }
+    if (m_sourceId.startsWith(QLatin1String("recording:"))) {
+        return QStringLiteral("This is a recording made on a player. No library lists it, so it cannot have hot cues set here.");
+    }
+    // A row of the stored Metadata Backup names no library.
+    if (m_libraryPath.isEmpty() || infrastructure::local::isBrowsedBackupRoot(pathFromQString(stickRootOf(m_libraryPath)))) {
+        return QStringLiteral("This is a backup, so it cannot be changed. Open the stick itself to set hot cues.");
+    }
+    const QString root = stickRootOf(m_rekordboxPath.isEmpty() ? m_enginePath : m_rekordboxPath);
+    if (root.isEmpty()) {
+        return QStringLiteral("Open this track in Browse Library to set hot cues.");
+    }
+    if (!isUnder(m_libraryPath, root)) {
+        return QStringLiteral("This track is on %1. Open that stick in Browse Library to set hot cues.")
+            .arg(EditSessionRegistry::instance()->jobStickName(stickRootOf(m_libraryPath)));
+    }
+    if (!isUnder(m_file, root)) {
+        return QStringLiteral("The file of this track is not on the stick, so it cannot have hot cues set here.");
+    }
+    if (!m_session) {
+        return QStringLiteral("Seabass could not tell which stick this is, so hot cues cannot be set. Open the stick again in "
+                              "Browse Library.");
+    }
+    return {};
+}
+
+QString CuePadController::whyNotNow() const
+{
+    if (m_state == State::None) {
+        return {};
+    }
+    if (m_state == State::Refused) {
+        return m_refusal;
+    }
+    if (!m_session || !m_session->stickPresent()) {
+        return QStringLiteral("The stick is not plugged in, so hot cues cannot be set. Put it back in. Changes that are not "
+                              "saved yet are kept.");
+    }
+    if (m_session->writing()) {
+        return QStringLiteral("Seabass is saving to the stick. Hot cues can be changed again when it is done.");
+    }
+    if (m_state == State::Reading) {
+        return QStringLiteral("Reading the cue points on the stick...");
+    }
+    if (m_state == State::Failed) {
+        return m_failure;
+    }
+    if (m_readOnly) {
+        return QStringLiteral("This stick is read-only, so nothing can be saved to it. Make it writable, then open it again.");
+    }
+    // One page's changes at a time: the session would refuse it too, but
+    // only after the click.
+    if (const QString owner = m_session->editorOwner(); !owner.isEmpty() && owner != QLatin1String("addcue")) {
+        return QStringLiteral("Another page has changes for this stick that are not saved yet. Save or discard them there, "
+                              "then set hot cues.");
+    }
+    return {};
+}
+
+void CuePadController::read()
+{
+    m_request.cancel();
+    if (m_file.isEmpty() && m_libraryPath.isEmpty() && m_sourceId.isEmpty() && m_streamingSource.isEmpty()) {
+        m_state = State::None;
+    } else {
+        m_refusal = whyNotHere();
+        m_state = m_refusal.isEmpty() ? State::Reading : State::Refused;
+    }
+    // Not from a stick that is gone, nor while a save writes: those say when
+    // they are over.
+    if (m_state != State::Reading || !m_session->stickPresent() || m_session->writing()) {
+        emit padsChanged();
+        return;
+    }
+    const QString root = stickRootOf(m_rekordboxPath.isEmpty() ? m_enginePath : m_rekordboxPath);
+    m_request.restart(
+        m_file, root,
+        [rekordbox = m_rekordboxPath, engine = m_enginePath, file = m_file, root, index = m_index, gate = readGate(),
+         probe = readOnlyProbe()](application::CancellationToken cancel) {
+            if (gate) {
+                gate(file);
+            }
+            Read read;
+            const std::string stick = root.toStdString();
+            read.readOnly =
+                (probe ? probe(stick) : infrastructure::media::mountedReadOnly(stick)).value_or(false);
+            try {
+                read.index = index.valid() ? index : buildStickPathIndex(rekordbox, engine);
+                if (cancel.cancelled()) {
+                    return read;
+                }
+                read.rows = read.index.rowsFor(file.toStdString());
+                read.pads = readTrackPads(rekordbox, engine, read.rows);
+            } catch (const StickReadError &e) {
+                qWarning().noquote() << "hot cue pads: could not read the" << QString::fromStdString(e.catalog()) << "on" << root
+                                     << ":" << e.what();
+                read.error = QStringLiteral("the %1 did not answer").arg(QString::fromStdString(e.catalog()));
+            } catch (const std::exception &e) {
+                qWarning().noquote() << "hot cue pads: could not read" << root << ":" << e.what();
+                read.error = QStringLiteral("the stick did not answer");
+            }
+            if (!read.pads.detail.empty()) {
+                qWarning().noquote() << "hot cue pads:" << file << ":" << QString::fromStdString(read.pads.detail);
+            }
+            return read;
+        },
+        {[this](Read &&read) { take(std::move(read)); },
+         [this](const QString &error) {
+             qWarning().noquote() << "hot cue pads: the read ended early:" << error;
+             Read read;
+             read.error = QStringLiteral("the stick did not answer");
+             take(std::move(read));
+         },
+         {}});
+    emit padsChanged();
+}
+
+void CuePadController::take(Read &&read)
+{
+    m_saved.clear();
+    m_readOnly = read.readOnly;
+    m_rows = std::move(read.rows);
+    m_held = std::move(read.pads.held);
+    m_index = read.error.isEmpty() ? std::move(read.index) : StickPathIndex();
+    m_state = m_held ? State::Ready : State::Failed;
+    if (!read.error.isEmpty()) {
+        m_failure = QStringLiteral("The cue points on the stick could not be read: %1. Check that the stick is plugged in, then "
+                                   "choose Read Again.")
+                        .arg(read.error);
+    } else if (!m_held) {
+        // Damaged, or listed in a way no edit can be made: the reason has what to do.
+        m_failure = QStringLiteral("The hot cues of this track cannot be changed: ") + read.pads.why;
+    }
+    emit padsChanged();
+}
+
+CuePadController::Change CuePadController::stagedOn(int pad) const
+{
+    const auto at = m_staged.find(CuePadChange::idFor(pad, m_file.toStdString()));
+    return at == m_staged.end() ? nullptr : at->second;
+}
+
+bool CuePadController::hasUnsaved(const QString &filePath) const
+{
+    if (m_staged.empty() || filePath.isEmpty()) {
+        return false;
+    }
+    const std::string file = filePath.toStdString();
+    for (int pad = 1; pad <= Pads; ++pad) {
+        if (m_staged.count(CuePadChange::idFor(pad, file)) > 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+CuePadController::Shown CuePadController::shown(int pad) const
+{
+    if (!m_held) {
+        return {QStringLiteral("unknown"), {}, false};
+    }
+    const PadHeld &held = (*m_held)[static_cast<std::size_t>(pad - 1)];
+    std::optional<CuePoint> cue;
+    bool here = false;
+    bool engines = false;
+    for (const LibraryPad &library : librariesOf(m_rows, held)) {
+        if (!*library.cue) {
+            continue;
+        }
+        if ((*library.cue)->isLoop) {
+            return {QStringLiteral("loop"), *library.cue, false};
+        }
+        if (m_format == QLatin1String(library.format)) {
+            here = true;
+        } else if (cue) {
+            continue;
+        }
+        cue = *library.cue;
+        engines = library.cue == &held.engine;
+    }
+    Change change = stagedOn(pad);
+    const bool unsaved = change != nullptr;
+    if (const auto saved = m_saved.find(CuePadChange::idFor(pad, m_file.toStdString())); !change && saved != m_saved.end()) {
+        change = saved->second;
+    }
+    if (change) {
+        const PadEdit edit = change->staged().edit;
+        if (edit.kind == PadEdit::Kind::Clear) {
+            return {unsaved ? QStringLiteral("cleared") : QStringLiteral("free"), {}, false};
+        }
+        if (edit.kind == PadEdit::Kind::Set) {
+            cue = CuePoint{};
+            cue->kind = CuePoint::Kind::Hot;
+            cue->hotCueNumber = pad;
+            here = true;
+            engines = m_format == QLatin1String("engine");
+        }
+        if (cue) {
+            if (edit.kind != PadEdit::Kind::Label) {
+                cue->positionMs = edit.positionMs;
+            }
+            cue->comment = edit.name.value_or(cue->comment);
+            cue->color = edit.color.value_or(cue->color);
+            if (cue->color.empty() && engines) {
+                cue->color = enginePadColour(pad);
+            }
+        }
+    }
+    return {!cue ? QStringLiteral("free") : here ? QStringLiteral("taken") : QStringLiteral("elsewhere"), cue, engines};
+}
+
+QString CuePadController::whyNot(int pad) const
+{
+    if (!m_held) {
+        return {};
+    }
+    const PadHeld &held = (*m_held)[static_cast<std::size_t>(pad - 1)];
+    // Read again with the next edit: no reason to show it now.
+    if (mp3TimingChangedSince(held, m_rows)) {
+        return {};
+    }
+    PadEdit any;
+    any.pad = pad;
+    any.kind = held.any() ? PadEdit::Kind::Clear : PadEdit::Kind::Set;
+    const QString why = padEditRefusal(any, held, m_rows);
+    return why.isEmpty() ? QString() : QStringLiteral("Hot cue %1 cannot be changed: ").arg(pad) + why;
+}
+
+QVariantMap CuePadController::padMap(int pad) const
+{
+    const Shown is = shown(pad);
+    const Change change = stagedOn(pad);
+    const QString refusal = whyNot(pad);
+    const auto leftAlone = m_leftAlone.find(CuePadChange::idFor(pad, m_file.toStdString()));
+
+    QStringList libraries;
+    bool differs = false;
+    if (m_held) {
+        const PadHeld &held = (*m_held)[static_cast<std::size_t>(pad - 1)];
+        std::optional<double> first;
+        bool lacking = false;
+        for (const LibraryPad &library : librariesOf(m_rows, held)) {
+            const QString name = formatLabel(library.format);
+            const std::optional<CuePoint> &cue = *library.cue;
+            if (library.rows->state == CatalogRows::State::NotListed) {
+                libraries << QStringLiteral("Not in %1").arg(name);
+            }
+            if (library.rows->state != CatalogRows::State::Listed) {
+                continue;
+            }
+            libraries << (!cue          ? QStringLiteral("%1: no cue").arg(name)
+                              : cue->isLoop ? QStringLiteral("%1: loop at %2").arg(name, placeText(cue->positionMs))
+                                            : QStringLiteral("%1: %2").arg(name, placeText(cue->positionMs)));
+            lacking = lacking || !cue;
+            if (cue) {
+                differs = differs || std::abs(first.value_or(cue->positionMs) - cue->positionMs) > OnePlaceWithinMs;
+                first = first.value_or(cue->positionMs);
+            }
+        }
+        differs = first && (differs || lacking) && is.state != QLatin1String("loop")
+            && (!change || change->staged().edit.kind == PadEdit::Kind::Label || change->staged().edit.kind == PadEdit::Kind::Move);
+    }
+    return {{QStringLiteral("pad"), pad},
+            {QStringLiteral("state"), is.state},
+            {QStringLiteral("name"), is.cue ? QString::fromStdString(cuePadName(pad, is.cue->comment)) : QString()},
+            {QStringLiteral("color"),
+             is.cue && domain::hasColour(is.cue->color) ? QString::fromStdString(is.cue->color) : QString()},
+            {QStringLiteral("defaultColor"), QString::fromStdString(enginePadColour(pad))},
+            {QStringLiteral("positionMs"), is.cue ? is.cue->positionMs : -1.0},
+            {QStringLiteral("unsaved"), change != nullptr},
+            {QStringLiteral("change"), change ? change->description() : QString()},
+            {QStringLiteral("libraries"), libraries},
+            {QStringLiteral("differs"), differs},
+            {QStringLiteral("canEdit"), canEdit() && refusal.isEmpty()},
+            {QStringLiteral("refusal"), refusal},
+            {QStringLiteral("leftAlone"), leftAlone == m_leftAlone.end() ? QString() : leftAlone->second}};
+}
+
+QVariantList CuePadController::pads() const
+{
+    QVariantList pads;
+    for (int pad = 1; pad <= Pads; ++pad) {
+        pads << padMap(pad);
+    }
+    return pads;
+}
+
+void CuePadController::setMessage(const QString &message)
+{
+    if (m_message != message) {
+        m_message = message;
+        emit messageChanged();
+    }
+}
+
+bool CuePadController::refuse(const QString &why)
+{
+    setMessage(why);
+    return false;
+}
+
+std::optional<double> CuePadController::placeAt(double playerMs, QString &why) const
+{
+    if (!m_player || !m_player->hasTrack() || !samePlace(m_player->currentFilePath(), m_file)) {
+        why = QStringLiteral("The player does not have this track loaded, so Seabass does not know the place. Play the track, "
+                             "then set the hot cue.");
+        return std::nullopt;
+    }
+    const QVariant at = m_player->cuePositionAt(playerMs);
+    if (!at.isValid()) {
+        why = QStringLiteral("Seabass could not read where this MP3 starts, so it cannot put a cue at the same place in every "
+                             "library. Export the track again from rekordbox, then scan the stick.");
+        return std::nullopt;
+    }
+    return at.toDouble();
+}
+
+bool CuePadController::stage(const PadEdit &edit)
+{
+    if (!isPad(edit.pad)) {
+        return refuse(QStringLiteral("A player has hot cues 1 to %1. Choose one of them.").arg(Pads));
+    }
+    if (m_state == State::None) {
+        return refuse(QStringLiteral("No track is open. Choose one, then set the hot cue."));
+    }
+    if (const QString why = whyNotNow(); !why.isEmpty()) {
+        return refuse(why);
+    }
+    const int pad = edit.pad;
+    const PadHeld held = (*m_held)[static_cast<std::size_t>(pad - 1)];
+    if (mp3TimingChangedSince(held, m_rows)) {
+        read();
+        return refuse(notChanged(pad, QStringLiteral("the correction of MP3 cue timing was switched in Preferences, so Seabass is "
+                                                     "reading the cue points on the stick again. Make the change again in a "
+                                                     "moment.")));
+    }
+    const Change before = stagedOn(pad);
+    if (before && mp3TimingChangedSince(before->staged().held, before->staged().rows)) {
+        return refuse(notChanged(pad, QStringLiteral("it has a change that is not saved yet, made before the correction of MP3 "
+                                                     "cue timing was switched in Preferences. Take that change back, then make "
+                                                     "this one.")));
+    }
+    if (addCueStagedOn(m_session->pendingIds(), pad, m_rows, m_rekordboxPath, m_enginePath)) {
+        return refuse(notChanged(pad, QStringLiteral("a cue added to it with Add Cue is not saved yet. Save it or take it back, "
+                                                     "then make the change again.")));
+    }
+    // Merged, the cleared pad would stay cleared and nothing be said.
+    if (before && before->staged().edit.kind == PadEdit::Kind::Clear
+        && (edit.kind == PadEdit::Kind::Move || edit.kind == PadEdit::Kind::Label)) {
+        return refuse(notChanged(pad, QStringLiteral("it is cleared and not saved yet, so there is no cue to change. Set a new "
+                                                     "one there, or take the change back.")));
+    }
+    const StagedPad then{asWritten(edit), m_rows, held};
+    const std::optional<StagedPad> merged = mergePadEdits(before ? std::optional(before->staged()) : std::nullopt, then);
+    if (merged || !before) {
+        const StagedPad &asked = merged ? *merged : then;
+        if (const QString why = padEditRefusal(asked.edit, asked.held, asked.rows); !why.isEmpty()) {
+            return refuse(notChanged(pad, why));
+        }
+    }
+    const QString id = CuePadChange::idFor(pad, m_file.toStdString());
+    m_playerReads = false;
+    if (merged) {
+        if (!m_session->stage(std::make_unique<CuePadChange>(m_rekordboxPath, m_enginePath, m_file.toStdString(),
+                                                             m_title.toStdString(), merged->edit, merged->rows, merged->held))) {
+            // The session said why to the page, if it had more to say.
+            return refuse(notChanged(pad, QStringLiteral("the stick could not be opened for changes. Another Seabass window may be "
+                                                         "using it. Try again when that one is done.")));
+        }
+    } else if (before) {
+        m_session->unstage(id);
+    }
+    m_leftAlone.erase(id);
+    setMessage({});
+    emit padsChanged();
+    return true;
+}
+
+bool CuePadController::setAt(int pad, double playerMs)
+{
+    PadEdit edit{PadEdit::Kind::Set, pad, 0.0, {}, {}};
+    if (canEdit()) {
+        QString why;
+        const std::optional<double> at = placeAt(playerMs, why);
+        if (!at) {
+            return refuse(why);
+        }
+        edit.positionMs = *at;
+    }
+    return stage(edit);
+}
+
+bool CuePadController::moveTo(int pad, double playerMs)
+{
+    PadEdit edit{PadEdit::Kind::Move, pad, 0.0, {}, {}};
+    if (canEdit()) {
+        QString why;
+        const std::optional<double> at = placeAt(playerMs, why);
+        if (!at) {
+            return refuse(why);
+        }
+        edit.positionMs = *at;
+    }
+    return stage(edit);
+}
+
+bool CuePadController::clear(int pad)
+{
+    return stage({PadEdit::Kind::Clear, pad, 0.0, {}, {}});
+}
+
+bool CuePadController::rename(int pad, const QString &name)
+{
+    return stage({PadEdit::Kind::Label, pad, 0.0, name.toStdString(), {}});
+}
+
+bool CuePadController::recolor(int pad, const QString &color)
+{
+    return stage({PadEdit::Kind::Label, pad, 0.0, {}, color.toStdString()});
+}
+
+bool CuePadController::label(int pad, const QString &name, const QString &color)
+{
+    return stage({PadEdit::Kind::Label, pad, 0.0, name.toStdString(), color.toStdString()});
+}
+
+bool CuePadController::setInEveryLibrary(int pad)
+{
+    PadEdit edit{PadEdit::Kind::Set, pad, 0.0, {}, {}};
+    if (isPad(pad) && canEdit()) {
+        const Shown is = shown(pad);
+        if (!is.cue) {
+            return refuse(notChanged(pad, QStringLiteral("there is no cue on it to set in every library. Set one first.")));
+        }
+        edit.positionMs = std::round(is.cue->positionMs);
+        edit.name = is.cue->comment;
+        // Engine's own colour for the pad is what a cue without one gets there.
+        const QString color = QString::fromStdString(is.cue->color);
+        const bool own = is.engines && color.compare(QString::fromStdString(enginePadColour(pad)), Qt::CaseInsensitive) == 0;
+        edit.color = own ? std::string() : is.cue->color;
+    }
+    return stage(edit);
+}
+
+bool CuePadController::takeBack(int pad)
+{
+    const Change change = isPad(pad) ? stagedOn(pad) : nullptr;
+    if (!change || !m_session) {
+        return refuse(QStringLiteral("There is no unsaved change of this hot cue to take back."));
+    }
+    if (m_session->writing()) {
+        return refuse(whyNotNow());
+    }
+    m_playerReads = false;
+    m_session->unstage(change->id());
+    setMessage({});
+    return true;
+}
+
+}  // namespace seabass::gui

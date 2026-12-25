@@ -330,6 +330,8 @@ set(SEABASS_GUI_SOURCES
     cue_origins_controller.cpp
     analysis_files_controller.hpp
     analysis_files_controller.cpp
+    cue_pad_controller.hpp
+    cue_pad_controller.cpp
     track_edit_controller.hpp
     track_edit_controller.cpp
     track_import_controller.hpp
