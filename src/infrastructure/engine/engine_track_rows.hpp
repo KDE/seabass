@@ -15,6 +15,11 @@
 #include "domain/track.hpp"
 #include "domain/track_tags.hpp"
 
+namespace seabass::infrastructure
+{
+class StickDatabaseRead;
+}
+
 namespace seabass::infrastructure::engine
 {
 
@@ -269,7 +274,13 @@ struct EngineCueRewrite
 class EngineAnalysisRowAccess
 {
 public:
+    // Reads and writes the database at `databaseFile` itself: for a save's
+    // own lookups and writes (a write root's database).
     explicit EngineAnalysisRowAccess(std::string databaseFile);
+    // Only reads, from what `read` opens (a copy where opening the stick's
+    // own file would write beside it, #110/#467), held as long as this
+    // object lives. Messages name the stick's file; write() refuses.
+    explicit EngineAnalysisRowAccess(const StickDatabaseRead &read);
     ~EngineAnalysisRowAccess();
     EngineAnalysisRowAccess(const EngineAnalysisRowAccess &) = delete;
     EngineAnalysisRowAccess &operator=(const EngineAnalysisRowAccess &) = delete;
@@ -303,6 +314,10 @@ public:
 private:
     struct Connections;
     std::string m_file;
+    // Set by the reading constructor: what the reads open, and what keeps
+    // it there.
+    std::shared_ptr<const StickDatabaseRead> m_read;
+    std::string m_readFile;
     std::unique_ptr<Connections> m_connections;
 };
 

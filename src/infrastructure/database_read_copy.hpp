@@ -753,6 +753,7 @@ public:
                       ReadFor purpose = ReadFor::Reading)
         : m_root(catalogRoot)
         , m_file(catalogRoot / relative)
+        , m_stickFile(m_file)
     {
         // Not even a save's own lookups: nothing on a stick being restored
         // is read, or written (StickJobGate refuses that open).
@@ -809,6 +810,8 @@ public:
     const std::filesystem::path &path() const { return m_file; }
     std::string rootUtf8() const { return pathToUtf8(m_root); }
     std::string pathUtf8() const { return pathToUtf8(m_file); }
+    // The stick's own file, copied or not: the one a message names.
+    const std::filesystem::path &stickPath() const { return m_stickFile; }
     bool copied() const { return m_copy != nullptr; }
     // False only when IfNoCopy::GoWithout found no copy ready: nothing to read.
     bool ready() const { return m_ready; }
@@ -818,6 +821,7 @@ private:
     std::shared_ptr<const DatabaseReadCopy> m_copy;
     std::filesystem::path m_root;
     std::filesystem::path m_file;
+    std::filesystem::path m_stickFile;
     bool m_ready = true;
 };
 

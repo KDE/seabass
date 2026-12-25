@@ -77,6 +77,7 @@
 #include <djinterop/djinterop.hpp>
 #include <sqlite3.h>
 
+#include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/engine/engine_track_rows.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
@@ -1038,6 +1039,78 @@ int main(int argc, char **argv)
             assert(dropped == 2 && "the 7 ms pad 1 and the sentinel, counted");
         }
         std::cout << "case 15 (junk cues given to createEngineTrack are dropped and counted, never written) OK\n";
+    }
+
+    // 16. An EngineAnalysisRowAccess made from a StickDatabaseRead reads a
+    //     WAL m.db from a copy (#467): the same row, id for id and byte for
+    //     byte, as the file itself gives, nothing left beside the stick's
+    //     m.db (-wal/-shm would make the catalog stamp say the library
+    //     changed), and a write refused.
+    {
+        const fs::path walLibrary = scratch / "wal" / "Engine Library";
+        fs::create_directories(walLibrary.parent_path());
+        fs::copy(fixture / "engine", walLibrary, fs::copy_options::recursive);
+        const fs::path walDb = walLibrary / "Database2" / "m.db";
+        const std::string walDbUtf8 = pathToUtf8(walDb);
+        const auto beside = [&]() {
+            std::string found;
+            for (const char *suffix : {"-wal", "-shm", "-journal"}) {
+                std::error_code ec;
+                if (fs::exists(pathFromUtf8(walDbUtf8 + suffix), ec)) {
+                    found += std::string(" m.db") + suffix;
+                }
+            }
+            return found;
+        };
+        const std::int64_t id =
+            scalar(walDbUtf8, "SELECT min(t.id) FROM Track t JOIN PerformanceData p ON p.trackId = t.id "
+                              "WHERE p.beatData IS NOT NULL;");
+        assert(id > 0);
+        const std::int64_t noSuchId = scalar(walDbUtf8, "SELECT max(id) FROM Track;") + 1000;
+        // What the file itself holds, read while it is not in WAL mode.
+        std::optional<EngineAnalysisRow> live;
+        std::optional<EngineCueBlobs> liveCues;
+        bool liveStreaming = true;
+        {
+            EngineAnalysisRowAccess own(walDbUtf8);
+            std::string e;
+            live = own.read(id, &e);
+            assert(live && e.empty());
+            liveCues = own.readCueBlobs(id, &e);
+            assert(liveCues && e.empty());
+            liveStreaming = own.isStreaming(id);
+        }
+        writeSql(walDbUtf8, "PRAGMA journal_mode=WAL;");
+        assert(beside().empty() && "the m.db is in WAL mode, nothing beside it yet");
+        {
+            EngineAnalysisRowAccess copy(infrastructure::StickDatabaseRead::file(walDb));
+            std::string e;
+            const auto row = copy.read(id, &e);
+            assert(row && e.empty());
+            assert(row->columns == live->columns && row->trackFile == live->trackFile
+                   && row->libraryUuid == live->libraryUuid && "the copy's row is the file's, byte for byte");
+            const auto cues = copy.readCueBlobs(id, &e);
+            assert(cues && e.empty() && cues->quickCues == liveCues->quickCues && cues->loops == liveCues->loops
+                   && cues->rekordboxImportMark == liveCues->rekordboxImportMark);
+            assert(copy.isStreaming(id) == liveStreaming);
+            const auto gone = copy.read(noSuchId, &e);
+            assert(!gone && e.find(walDbUtf8) != std::string::npos && "a message names the stick's m.db, not the copy");
+            assert(!copy.write(id, live->columns, &e) && e.find("only to read") != std::string::npos);
+            const std::string left = beside();
+            if (!left.empty()) {
+                std::cerr << "case 16: beside the stick's m.db while read:" << left << "\n";
+            }
+            assert(left.empty() && "nothing beside the stick's m.db while it is read");
+        }
+        const std::string left = beside();
+        if (!left.empty()) {
+            std::cerr << "case 16: beside the stick's m.db after the read:" << left << "\n";
+        }
+        assert(left.empty() && "nothing beside the stick's m.db after the read");
+        writeSql(walDbUtf8, "PRAGMA journal_mode=DELETE;");
+        assert(beside().empty());
+        std::cout << "case 16 (a StickDatabaseRead access reads a WAL m.db from a copy: same row, nothing beside, "
+                     "no write) OK\n";
     }
 
     std::cout << "engine_track_rows_test: all cases passed\n";

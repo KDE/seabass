@@ -17,6 +17,7 @@
 #include "application/path_key.hpp"
 #include "domain/engine_cue_translation.hpp"
 #include "domain/junk_cue.hpp"
+#include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/engine/engine_artwork.hpp"
 #include "infrastructure/engine/engine_sqlite.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
@@ -839,6 +840,15 @@ struct EngineAnalysisRowAccess::Connections
 
 EngineAnalysisRowAccess::EngineAnalysisRowAccess(std::string databaseFile)
     : m_file(std::move(databaseFile))
+    , m_readFile(m_file)
+    , m_connections(std::make_unique<Connections>())
+{
+}
+
+EngineAnalysisRowAccess::EngineAnalysisRowAccess(const StickDatabaseRead &read)
+    : m_file(pathToUtf8(read.stickPath()))
+    , m_read(std::make_shared<const StickDatabaseRead>(read))
+    , m_readFile(read.pathUtf8())
     , m_connections(std::make_unique<Connections>())
 {
 }
@@ -853,7 +863,7 @@ std::optional<EngineAnalysisRow> EngineAnalysisRowAccess::read(std::int64_t trac
     error->clear();
     auto &c = *m_connections;
     if (!c.reader) {
-        auto opened = std::make_unique<Connection>(m_file, SQLITE_OPEN_READONLY);
+        auto opened = std::make_unique<Connection>(m_readFile, SQLITE_OPEN_READONLY);
         if (!opened->ok()) {
             *error = "could not open " + m_file + ": " + opened->why();
             return std::nullopt;
@@ -927,7 +937,7 @@ bool EngineAnalysisRowAccess::isStreaming(std::int64_t trackId)
 {
     auto &c = *m_connections;
     if (!c.reader) {
-        auto opened = std::make_unique<Connection>(m_file, SQLITE_OPEN_READONLY);
+        auto opened = std::make_unique<Connection>(m_readFile, SQLITE_OPEN_READONLY);
         if (!opened->ok()) {
             throw std::runtime_error("could not open " + m_file + ": " + opened->why());
         }
@@ -960,7 +970,7 @@ std::optional<EngineCueBlobs> EngineAnalysisRowAccess::readCueBlobs(std::int64_t
     error->clear();
     auto &c = *m_connections;
     if (!c.reader) {
-        auto opened = std::make_unique<Connection>(m_file, SQLITE_OPEN_READONLY);
+        auto opened = std::make_unique<Connection>(m_readFile, SQLITE_OPEN_READONLY);
         if (!opened->ok()) {
             *error = "could not open " + m_file + ": " + opened->why();
             return std::nullopt;
@@ -1015,6 +1025,10 @@ bool EngineAnalysisRowAccess::write(std::int64_t trackId, const application::Eng
     error->clear();
     if (cues != nullptr && !clearThirdPartySource) {
         *error = "the cues of track id=" + std::to_string(trackId) + " are replaced only with the mark taken off";
+        return false;
+    }
+    if (m_read) {
+        *error = "could not write track id=" + std::to_string(trackId) + " in " + m_file + ": opened only to read it";
         return false;
     }
     auto &c = *m_connections;
