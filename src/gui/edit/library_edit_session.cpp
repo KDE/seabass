@@ -511,6 +511,7 @@ void LibraryEditSession::onSaveFinished()
         result.error = thrown;
     }
 
+    const bool undoing = !m_changes.empty() && m_changes.front()->id() == QLatin1String("undo:last-save");
     std::set<QString> applied(result.appliedIds.begin(), result.appliedIds.end());
     const std::set<QString> skipped(result.skippedIds.begin(), result.skippedIds.end());
     std::set<QString> formats;
@@ -552,6 +553,11 @@ void LibraryEditSession::onSaveFinished()
     m_changes.erase(std::remove_if(m_changes.begin(), m_changes.end(),
                                    [&](const auto &c) { return applied.count(c->id()) > 0; }),
                     m_changes.end());
+    if (undoing) {
+        // One that was cancelled or failed is offered again, by its
+        // button: it is no edit left to save or discard.
+        m_changes.clear();
+    }
     clearOwnerIfClean();
 
     for (const QString &format : formats) {
@@ -566,7 +572,10 @@ void LibraryEditSession::onSaveFinished()
     // a save in progress with it; one that did not leaves it, so a session
     // opened after the stick comes back can still offer the undo.
     const bool finished = result.error.isEmpty();
-    if (finished) {
+    // Cancelled before its first change: the stick, its note and the last
+    // save's undo are as they were.
+    const bool nothingRun = finished && result.cancelled && result.appliedIds.isEmpty();
+    if (finished && !nothingRun) {
         const std::string backupDir = stickBackupDir();
         if (!backupDir.empty()) {
             infrastructure::backup::clearSaveInProgress(backupDir);
@@ -575,7 +584,7 @@ void LibraryEditSession::onSaveFinished()
     const bool madeBackups = !result.backups.empty();  // asked again after they are moved away
     if (undoRan && finished) {
         m_lastBackups.clear();
-    } else if (!undoRan && (finished || madeBackups)) {
+    } else if (!undoing && !nothingRun && (finished || madeBackups)) {
         // A save refused before it made a backup changed nothing on the
         // stick and leaves the last save's backups -- an adopted
         // interrupted save's among them -- where they were.
@@ -589,7 +598,7 @@ void LibraryEditSession::onSaveFinished()
         if (!backupDir.empty() && !m_interruptedSave) {
             infrastructure::backup::clearSaveInProgress(backupDir);
         }
-    } else {
+    } else if (!nothingRun) {
         m_interruptedSave = !finished && !m_lastBackups.empty();
     }
     emit canUndoChanged();
@@ -600,6 +609,9 @@ void LibraryEditSession::onSaveFinished()
         {"skipped", skippedUnits},
         {"unit", m_savingUnit},
         {"verb", m_savingVerb},
+        // The save was Undo Last Save, whether or not it went through:
+        // nothing is staged after it.
+        {"undo", undoing},
         {"cancelled", result.cancelled},
         {"error", result.error},
         // Distinct from error on purpose: the save worked and the changes

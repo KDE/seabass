@@ -31,6 +31,8 @@ SeabassDialog {
     // and every change is still staged. Said as that, not as "0 of 283
     // cues removed. Then: ...", which reads as a count of what landed.
     readonly property bool rolledBack: dialog.summary.rolledBack === true
+    // It was Undo Last Save.
+    readonly property bool undo: dialog.summary.undo === true
     // Everything was written, but something after it was not finished --
     // a write-ahead log that would not fold. Never "Done" in silence:
     // before this existed the same state was reported as an error, and a
@@ -63,7 +65,8 @@ SeabassDialog {
     // there is one makes the two outcomes different shapes.
     readonly property string countSentence: {
         if (dialog.rolledBack) {
-            return "Nothing was saved. The stick is as it was before.";
+            return dialog.undo ? "Nothing was undone. The stick is as it was before."
+                : "Nothing was saved. The stick is as it was before.";
         }
         // The noun agrees with the number it follows, which is the
         // total in both shapes: "1 cue added", but "1 of 9 groups
@@ -137,7 +140,10 @@ SeabassDialog {
             visible: text.length > 0
             color: dialog.error.length > 0 ? Theme.danger : Theme.textMuted
             text: [dialog.skippedSentence,
-                   dialog.rolledBack ? "The save stopped because: " + dialog.error
+                   // Its own words say what stopped an undo, and what to do;
+                   // nothing is staged after one.
+                   dialog.rolledBack && dialog.undo ? dialog.error
+                   : dialog.rolledBack ? "The save stopped because: " + dialog.error
                        + (/[.!?]$/.test(dialog.error) ? "" : ".")
                        + " Your changes are still staged, so you can save again once that is fixed."
                    : dialog.error.length > 0 ? "Then: " + dialog.error
