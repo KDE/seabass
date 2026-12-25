@@ -79,7 +79,7 @@
 // forget the genres (#368 S3). A writer of g in an after-commit hook
 // (SaveContext::onAfterCommit) runs BEFORE recordOriginLedger writes the
 // record in save_loop.cpp: its genres go through
-// SaveContext::AfterCommit::agreedGenres instead. Cut off between the
+// SaveContext::AfterCommit::genres instead. Cut off between the
 // record and this file, a save leaves g bound to the record before it: not
 // recorded, never a wrong genre.
 //
@@ -258,14 +258,25 @@ bool writeRekordboxBaselineGenres(const std::filesystem::path &stickRoot,
                                   BaselineMoreWriteNote *note = nullptr);
 
 // The g lines that count, read BEFORE a record write, whose new hash makes
-// them stale. A companion that could not be read is not one with no
-// genres: carried as empty, every genre would be gone after one bad read.
+// them stale. A companion, or a record, that could not be read is not one
+// with no genres: Unreadable, and rewriteRecordedGenres then writes no g
+// over the file and says so.
+//
+// What survives that: only the companion's bytes, not the genres. The
+// record is written all the same, so its new hash leaves the g lines in
+// the file bound to the record before; the next save reads them as not
+// recorded and carries nothing. Unreadable delays the loss to that save;
+// it does not prevent it. Either way the genres read as "not recorded",
+// never as "no genre" or a wrong one, and Sync asks about them until a
+// save records them again. A companion that was read and rejected (bad
+// gzip, magic, #sha256 line, escape, frame) is Read with nothing counted,
+// and the next write replaces it.
 struct CountedGenres
 {
     enum class State
     {
         Read,          // byTrack is what counts (empty when g is not recorded)
-        Unreadable,    // the companion could not be read (`error`)
+        Unreadable,    // the companion, or the record, could not be read (`error`)
         OtherVersion,  // a newer Seabass wrote it: not this Seabass's to write
     };
     State state = State::Read;

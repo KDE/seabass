@@ -485,6 +485,13 @@ CountedGenres countedGenres(const std::filesystem::path &stickRoot)
     } else if (reading.companionUnreadable) {
         out.state = CountedGenres::State::Unreadable;
         out.error = reading.error;
+    } else if (reading.companion == BaselineMoreReading::File::Read
+               && reading.record == BaselineMoreReading::File::Damaged) {
+        // The record could not be read or was refused: whether the g lines
+        // are bound to it cannot be told, and carried as none every genre
+        // would be gone after one bad read of the record.
+        out.state = CountedGenres::State::Unreadable;
+        out.error = reading.error.empty() ? std::string("the record could not be read") : reading.error;
     } else {
         out.byTrack = recordedGenres(reading).byTrack;
     }

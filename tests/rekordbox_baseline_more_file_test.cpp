@@ -836,6 +836,35 @@ int main()
         std::cout << "case 19 (countedGenres: unreadable is not empty; a newer version is left alone) OK\n";
     }
 
+    // 20. countedGenres when the RECORD cannot be read once (third review
+    // round): whether the g lines are bound to it cannot be told, so it is
+    // Unreadable, never Read with no genres, which the next record write
+    // would turn into a companion without a single genre, silently. Once
+    // the record reads again, the same lines count again.
+    {
+        const fs::path stick = freshStick("counted_record_damaged");
+        const std::string hash = writeRecord(stick, record(97));
+        plantCompanion(stick, hash, gLine(K1, "House") + DLine + "\n");
+        const std::string recordBytes = readBytes(recordOf(stick));
+        std::string recordText = gunzip(recordBytes);
+        recordText[recordText.find("contents/one.mp3")] = 'C';  // under its own #sha256 line
+        writeBytes(recordOf(stick), gzip(recordText));
+        const CountedGenres damaged = countedGenres(stick);
+        assert(damaged.state == CountedGenres::State::Unreadable && "a damaged record is not a record with no genres");
+        assert(!damaged.error.empty() && damaged.byTrack.empty());
+        const std::string companionBefore = readBytes(companionOf(stick));
+        std::string error;
+        assert(!rewriteRecordedGenres(stick, damaged, GenresAfterCommit{}, NoHook, &error)
+               && contains(error, "could not be read"));
+        assert(readBytes(companionOf(stick)) == companionBefore && "no g line written over it");
+
+        writeBytes(recordOf(stick), recordBytes);  // reads again
+        const CountedGenres again = countedGenres(stick);
+        assert(again.state == CountedGenres::State::Read && again.byTrack.size() == 1
+               && again.byTrack.begin()->second == "House");
+        std::cout << "case 20 (countedGenres: a record that cannot be read is Unreadable, not no genres) OK\n";
+    }
+
     fs::remove_all(seabass::testing::scratchRoot() / "rekordbox_baseline_more_file_test");
     std::cout << "all cases passed\n";
     return 0;
