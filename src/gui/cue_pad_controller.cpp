@@ -76,6 +76,14 @@ QString placeText(double ms)
         .arg(whole % 1000, 3, 10, QLatin1Char('0'));
 }
 
+// The library StickReadError names by its file.
+QString libraryNamed(const std::string &catalog)
+{
+    return formatLabel(catalog.find("Engine") != std::string::npos      ? "engine"
+                           : catalog.find("OneLibrary") != std::string::npos ? "onelibrary"
+                                                                             : "rekordbox");
+}
+
 const std::optional<CuePoint> &cueIn(const PadInLists &lists)
 {
     return lists.newer ? lists.newer : lists.older;
@@ -433,7 +441,7 @@ void CuePadController::read()
             } catch (const StickReadError &e) {
                 qWarning().noquote() << "hot cue pads: could not read the" << QString::fromStdString(e.catalog()) << "on" << root
                                      << ":" << e.what();
-                read.error = QStringLiteral("the %1 did not answer").arg(QString::fromStdString(e.catalog()));
+                read.error = QStringLiteral("%1 could not be opened").arg(libraryNamed(e.catalog()));
             } catch (const std::exception &e) {
                 qWarning().noquote() << "hot cue pads: could not read" << root << ":" << e.what();
                 read.error = QStringLiteral("the stick did not answer");
