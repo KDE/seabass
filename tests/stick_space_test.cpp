@@ -194,8 +194,9 @@ int main()
             }
         }
         assert(checked);
-        const auto proc = measureSpaceFigures("/proc", ec);
-        assert(proc && !proc->inMemory);
+        // /proc says 0 of 0 and is not in memory: no measurement, not a full one.
+        assert(!measureSpaceFigures("/proc", ec));
+        assert(ec);
 #endif
         std::cout << "case 5 (a folder in memory has no more room than the memory) OK\n";
     }

@@ -779,7 +779,9 @@ void manyOneLibraryTracks()
     stick.leave(Room);
     const std::string error = editing.save();
     std::cout << "  " << name << " says: " << error << "\n";
-    check(has(error, "not enough room on the stick") && has(error, "Nothing was changed"), name + ": refused before it writes");
+    // By the backup, which holds the analysis files now and fills the stick by
+    // itself, before anything is written.
+    check(has(error, "Not saved: the stick is full") && has(error, "Nothing was changed"), name + ": refused before it writes");
     same(before, stick.contents(), name + ": refused");
     check(stick.records() == records, name + ": no backup of it is left");
     check(editing.session->pendingCount() == staged && !editing.session->interruptedSave(), name + ": all still staged");
