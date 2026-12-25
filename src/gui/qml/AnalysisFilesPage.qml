@@ -105,7 +105,6 @@ Page {
     EditSessionHost {
         id: editHost
         objectName: "analysisFilesEditHost"
-        onBackupLocationDeclined: editHost.requestLeave(() => root.StackView.view.pop())
         feature: "addcue"
         anchors.fill: parent
         libraryId: typeof EditSessionRegistry !== "undefined"

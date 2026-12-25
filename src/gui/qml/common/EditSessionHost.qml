@@ -137,45 +137,33 @@ Item {
     readonly property bool ownsStagedChanges: host.dirty && host.editorOwner === host.feature
     readonly property bool writing: internal.session !== null && internal.session.writing === true
 
-    // --- Where this session's backups will go -----------------------------
-    // A cue backup is written before anything on the stick changes and it
-    // stays there afterwards, so a stick that cannot hold one sends its
-    // backups to local disk instead -- and undo stops being portable. That
-    // is worth knowing before staging the first change rather than after
-    // doing the work, so the question is asked here, on entering edit mode.
+    // --- Room for the backups ----------------------------------------------
+    // The backup of a save is written to the stick before anything else, and
+    // never anywhere else. A stick with less room than the largest one could
+    // need is told of on entering edit mode, before the work is done: only
+    // told, as most saves need far less. A save that does not fit is refused
+    // when it is made, with nothing written (noRoomDialog).
     //
-    // The rule itself lives in C++ (infrastructure/backup/stick_space.hpp)
-    // because the save has to make the same decision for real when it picks
-    // where to write; this only displays it. The numbers are here for the
-    // message, which has to name them -- "low on space" alone does not let
-    // anyone decide.
-    //
-    // A session that has not measured (or no session at all) reports zeros
-    // and false, which keeps every page silent.
+    // The session measures and decides (infrastructure/backup/
+    // stick_space.hpp). One that has not measured, or none, reports zeros and
+    // false, which keeps every page silent.
     readonly property real stickBytesFree: internal.session && internal.session.stickBytesFree !== undefined
         ? internal.session.stickBytesFree : 0
-    readonly property real stickBytesCapacity: internal.session && internal.session.stickBytesCapacity !== undefined
-        ? internal.session.stickBytesCapacity : 0
     readonly property real backupBytesWorstCase: internal.session
         && internal.session.backupBytesWorstCase !== undefined ? internal.session.backupBytesWorstCase : 0
-    // The reserve kept free beyond the backup (StickSpace::headroomBytes),
-    // so the "Not enough room" message can say what is needed in all.
-    readonly property real stickHeadroomBytes: internal.session && internal.session.stickHeadroomBytes !== undefined
-        ? internal.session.stickHeadroomBytes : 0
-    readonly property bool backupWouldGoLocal: internal.session
-        && internal.session.backupGoesLocal === true
+    readonly property bool backupMayNotFit: internal.session
+        && internal.session.backupMayNotFit === true
+    readonly property string stickInWords: host.stickLabel.length > 0 ? host.stickLabel : "the stick"
+    // Free Up Space for this stick, opened over this page by the window.
+    readonly property bool canOpenFreeUpSpace: host.feature !== "free-up-space"
+        && (host.rekordboxPath.length > 0 || host.enginePath.length > 0)
+        && typeof host.Window.window?.openFreeUpSpace === "function"
+    function openFreeUpSpace() {
+        if (host.canOpenFreeUpSpace) {
+            host.Window.window.openFreeUpSpace(host.stickLabel, host.rekordboxPath, host.enginePath);
+        }
+    }
 
-    // Accepted: edit anyway, backups land on this computer. Declined: the
-    // page takes the user back where they came from, as it does for Back.
-    //
-    // Every page has to act on Declined itself -- the host cannot pop a
-    // StackView it is not the pushed item of -- and for a long time none
-    // did, so Cancel on this question closed the dialog and changed
-    // nothing: the user carried on editing a stick they had just said
-    // not to back up locally. edit_session_decline_wiring_test now fails
-    // for any page that hosts a session without handling it.
-    signal backupLocationAccepted()
-    signal backupLocationDeclined()
     // A page that shows a finished save itself (Sync Cue Points: the list
     // is empty and says how many cues were synced) sets this, and a save
     // that landed whole then opens no summary. Anything short of that, an
@@ -241,24 +229,31 @@ Item {
         property var session: null
         property var pendingLeave: null
         property bool leaveAfterSave: false
-        property bool lowSpaceAsked: false
-        // True only while a decline is being acted on. See requestLeave().
-        property bool decliningLowSpace: false
+        property bool lowSpaceTold: false
+        // What the user asked to discard the changes for; see discardThen().
+        property var afterDiscard: null
 
-        function askAboutLowSpace() {
-            // Not while this page is under another one. The answer arrives
-            // from a worker thread, so it can land after the user has pushed
-            // a page on top -- a track's details over Browse Library -- and
-            // the question belongs to the page that owns the session.
+        function tellOfLowSpace() {
+            // Not while this page is under another one. The measurement
+            // arrives from a worker thread, so it can land after the user has
+            // pushed a page on top -- a track's details over Browse Library.
             // StackView hides every page below the top, so host.visible says
-            // exactly that: the question waits, and is put when the page is
-            // showing again (onVisibleChanged below). A decline then leaves
-            // this page, not whichever one happened to be on top.
-            if (!host.backupWouldGoLocal || internal.lowSpaceAsked || !host.visible) {
+            // exactly that: it waits until the page is showing again
+            // (onVisibleChanged below). Never on Free Up Space, which is
+            // where the user makes the room.
+            if (!host.backupMayNotFit || internal.lowSpaceTold || !host.visible || host.feature === "free-up-space") {
                 return;
             }
-            internal.lowSpaceAsked = true;
+            internal.lowSpaceTold = true;
             lowSpaceDialog.open();
+        }
+
+        function runAfterDiscard() {
+            const fn = internal.afterDiscard;
+            internal.afterDiscard = null;
+            if (fn) {
+                fn();
+            }
         }
 
         // What follows a summary, shown or skipped.
@@ -376,29 +371,27 @@ Item {
         // Usually false at this instant now: the measurement behind it
         // runs on a worker thread (see LibraryEditSession::
         // setLibraryPaths for why) and lands a moment later, which is
-        // what onBackupWouldGoLocalChanged below is for. Still checked
+        // what onBackupMayNotFitChanged below is for. Still checked
         // here because a remembered measurement answers immediately.
-        internal.askAboutLowSpace();
+        internal.tellOfLowSpace();
     }
 
-    // The measurement landing is what usually raises this dialog. Asked
+    // The measurement landing is what usually raises this dialog. Said
     // once: the property can settle more than once (a re-measure on the
-    // same session), and a question the user already answered must not
-    // be put to them again.
-    onBackupWouldGoLocalChanged: internal.askAboutLowSpace()
+    // same session).
+    onBackupMayNotFitChanged: internal.tellOfLowSpace()
     onVisibleChanged: {
-        // Hidden while the question is up. askAboutLowSpace() will not open
+        // Hidden while the notice is up. tellOfLowSpace() will not open
         // it over a hidden page, but a page that is still sliding out under
         // a push is visible until the transition ends -- an answer landing
         // in that window opens the dialog, then the page is hidden, and a
         // Popup does not close with its parent. It would sit over the new
-        // top page, and declining would leave that page. So it is put away
-        // (which is not a decline) and asked again when this page is showing.
+        // top page. So it is put away and said when this page is showing.
         if (!host.visible && lowSpaceDialog.visible) {
             lowSpaceDialog.close();
-            internal.lowSpaceAsked = false;
+            internal.lowSpaceTold = false;
         }
-        internal.askAboutLowSpace();
+        internal.tellOfLowSpace();
     }
 
     // Bytes as the user reads them, for the one place that needs it.
@@ -431,12 +424,7 @@ Item {
             internal.leaveAfterSave = true;
             return;
         }
-        // Not when leaving because the low-space question was declined:
-        // whatever is still staged then belongs to another page (this
-        // page's own was just discarded), and the unsaved-changes dialog
-        // would offer to save it -- someone else's work, through the very
-        // backup that was just declined.
-        if (host.dirty && !internal.decliningLowSpace) {
+        if (host.dirty) {
             internal.pendingLeave = leaveFn;
             unsavedDialog.open();
             return;
@@ -569,14 +557,20 @@ Item {
     // The Cancel button's click: one staged change is discarded at once,
     // several only once the dialog is answered.
     function requestDiscard() {
+        host.discardThen(null);
+    }
+    // `after` runs once they are discarded, not when the user keeps them.
+    function discardThen(after) {
         if (!host.ownsStagedChanges || host.writing) {
             return;
         }
+        internal.afterDiscard = after;
         if (host.session.pendingCount > 1) {
             discardDialog.open();
             return;
         }
         host.session.discard();
+        internal.runAfterDiscard();
     }
 
     MessageDialog {
@@ -607,8 +601,10 @@ Item {
         onAccepted: {
             if (host.session && host.ownsStagedChanges && !host.writing) {
                 host.session.discard();
+                internal.runAfterDiscard();
             }
         }
+        onRejected: internal.afterDiscard = null
     }
 
     UnsavedChangesDialog {
@@ -718,49 +714,61 @@ Item {
         onRemoveLockRequested: host.registry.removeLock(host.libraryId)
     }
 
-    // The first user of MessageDialog, asked at page open rather than at
-    // save time so that declining usually costs the user nothing. Usually,
-    // not always: the measurement behind it runs on a worker thread and can
-    // land after a first cue was already staged. Then the decline is named
-    // "Discard changes and leave" and discards before the page leaves, so the
-    // page's requestLeave() finds nothing unsaved to ask about -- the
-    // unsaved-changes dialog would otherwise offer Save, and saving is the
-    // one thing the user just declined.
+    // Said at page open rather than at save time, while nothing is staged and
+    // Free Up Space can still be used. It stops nothing.
     MessageDialog {
         id: lowSpaceDialog
         objectName: "lowSpaceDialog"
+        // Free Up Space saves too, and one page at a time can have changes
+        // staged: the measurement can land after the first was.
+        readonly property bool offersFreeUp: host.canOpenFreeUpSpace && !host.dirty && !host.writing
+        severity: SeabassDialog.Info
+        title: "Little room on " + host.stickInWords
+        headline: "Large changes may not fit on " + host.stickInWords + "."
+        detailText: "Before it saves, Seabass writes a backup to the stick, so that Undo works wherever the stick is. "
+            + "If you change every track, that can take up to " + host.humanSize(host.backupBytesWorstCase) + ". There is "
+            + host.humanSize(host.stickBytesFree) + " free.\n\n"
+            + "You can edit as usual, and most changes need far less. If a save does not fit, Seabass says so before "
+            + "it changes anything, and your changes stay staged."
+            + (lowSpaceDialog.offersFreeUp ? " Free Up Space shows what can go from the stick to make room." : "")
+        acceptText: "Continue"
+        alternateText: lowSpaceDialog.offersFreeUp ? "Free up space" : ""
+        alternateObjectName: "lowSpaceFreeUpButton"
+        showReject: false
+        onAlternateRequested: host.openFreeUpSpace()
+    }
+
+    // A save that was refused before it wrote anything, as it does not fit.
+    // Free Up Space cannot take ticks while this page has changes staged, so
+    // the way there discards them, and says so.
+    MessageDialog {
+        id: noRoomDialog
+        objectName: "noRoomDialog"
+        // The save's own words, with the room it needs and the room there is.
+        property string why: ""
+        readonly property int count: host.session ? host.session.pendingCount : 0
+        readonly property bool offersFreeUp: host.canOpenFreeUpSpace && host.ownsStagedChanges
         severity: SeabassDialog.Warning
-        title: host.stickLabel.length > 0 ? "Not enough room on " + host.stickLabel
-                                          : "Not enough room on the stick"
-        headline: "Editing this library needs to back up "
-            + host.humanSize(host.backupBytesWorstCase) + " before anything changes. Seabass also keeps "
-            + host.humanSize(host.stickHeadroomBytes) + " of a stick free, so "
-            + host.humanSize(host.backupBytesWorstCase + host.stickHeadroomBytes) + " in all. "
-            + (host.stickLabel.length > 0 ? host.stickLabel : "The stick") + " has "
-            + host.humanSize(host.stickBytesFree) + " free."
-        detailText: "The backup will be written to this computer instead. Undo will then work only "
-            + "here, not from another machine with the stick."
-            + (host.ownsStagedChanges && host.session
-               ? " The " + host.session.pendingCount + " change" + (host.session.pendingCount === 1 ? "" : "s")
-                 + " already staged can only be saved with that backup."
+        closePolicy: Popup.NoAutoClose
+        title: "Not enough room on " + host.stickInWords
+        headline: noRoomDialog.count === 0 ? "Nothing was saved."
+            : noRoomDialog.count === 1 ? "Your change is not saved yet. It is still staged."
+            : "Your " + noRoomDialog.count + " changes are not saved yet. They are still staged."
+        detailText: noRoomDialog.why
+            + (noRoomDialog.offersFreeUp
+               ? "\n\nFree Up Space shows what can go from the stick, but it cannot be used while changes are staged "
+                 + "here. To keep them, make room another way, for example by moving files that are not part of your "
+                 + "library off the stick. Or discard them and free up space first."
                : "")
-        acceptText: "Back up here and edit"
-        // With nothing of this page's staged, declining costs nothing and
-        // says so. With this page's changes staged it cannot: they only save
-        // with the backup being asked about. A plain Cancel used to send the
-        // user through the unsaved-changes dialog, whose default is Save --
-        // writing exactly the local backup they had just declined. So the
-        // choice is named for what it does, and it does that. Another page's
-        // staged changes are left alone either way.
-        rejectText: host.ownsStagedChanges ? "Discard changes and leave" : "Cancel"
-        onAccepted: host.backupLocationAccepted()
-        onRejected: {
-            if (host.ownsStagedChanges && host.session) {
-                host.session.discard();
-            }
-            internal.decliningLowSpace = true;
-            host.backupLocationDeclined();
-            internal.decliningLowSpace = false;
+        acceptText: "Keep editing"
+        acceptObjectName: "noRoomKeepButton"
+        alternateText: noRoomDialog.offersFreeUp ? "Discard and free up space" : ""
+        alternateObjectName: "noRoomFreeUpButton"
+        showReject: false
+        onAccepted: internal.afterSummary()
+        onAlternateRequested: {
+            internal.dropPendingLeave();
+            host.discardThen(() => host.openFreeUpSpace());
         }
     }
 
@@ -841,6 +849,11 @@ Item {
                 if (leaving && (summary.written > 0 || summary.alreadyDone > 0 || summary.reordered > 0)) {
                     internal.sayElsewhere(view, win, SaveSummary.wholeSaveText(summary));
                 }
+                return;
+            }
+            if (summary.noRoom === true) {
+                noRoomDialog.why = summary.error || "";
+                noRoomDialog.open();
                 return;
             }
             summaryDialog.show(summary);

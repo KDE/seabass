@@ -58,7 +58,6 @@ Page {
 
     EditSessionHost {
         id: editHost
-        onBackupLocationDeclined: editHost.requestLeave(() => root.StackView.view.pop())
         feature: "align-cues"
         saveLabel: "Align"
         quietCleanSaves: true

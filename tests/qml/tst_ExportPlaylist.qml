@@ -767,24 +767,17 @@ TestCase {
         compare(made.controller.calls[made.controller.calls.length - 1][0], "refresh");
     }
 
-    // No room for the backup on the stick: agreed to on this computer the
-    // page stays, declined it goes back.
-    function test_aBackupOnThisComputerIsAskedFirst_data() {
-        return [{tag: "accepted", accept: true}, {tag: "declined", accept: false}];
-    }
-    function test_aBackupOnThisComputerIsAskedFirst(data) {
+    // Little room on the other stick is said, and holds nothing up.
+    function test_littleRoomOnTheOtherStickIsSaid() {
         stickSpaceHooks.setNoRoom(true);
         const made = makePushedPage();
         const dialog = findChild(made.page, "lowSpaceDialog");
         tryCompare(dialog, "opened", true);
-        if (data.accept) {
-            dialog.accept();
-        } else {
-            dialog.reject();
-        }
+        compare(dialog.title, "Little room on OTHERSTICK");
+        dialog.accept();
         tryCompare(dialog, "visible", false);
         tryCompare(made.stack, "busy", false);
-        compare(made.stack.currentItem === made.page, data.accept);
+        verify(made.stack.currentItem === made.page);
     }
 
     // What the page reads of the other stick's edit session.
@@ -863,8 +856,7 @@ TestCase {
             {tag: "Back", leave: made => findChild(made.page.header, "backButton").clicked()},
             {tag: "Home", leave: made => findChild(made.page, "exportEditHost").requestLeave(() => made.stack.pop(null))},
             {tag: "stick gone", leave: made => made.stack.pop(null)},
-            {tag: "another page instead", leave: made => made.stack.replace(made.win.blank)},
-            {tag: "no backup here", leave: made => findChild(made.page, "exportEditHost").backupLocationDeclined()}];
+            {tag: "another page instead", leave: made => made.stack.replace(made.win.blank)}];
     }
     function test_leavingStopsTheReading(data) {
         const made = makePushedPage();

@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
-// The rule that decides where a save's backup goes.
+// The rule that says that a save's backup may not fit on its stick.
 //
 // The interesting part is not the free-space read -- it is that the size
 // of the backup is in the comparison. A single backup can be larger than
@@ -56,35 +56,30 @@ int main()
     {
         // Nothing measured: say nothing. Every caller that has not been
         // taught to supply these yet must stay silent rather than warn.
-        assert(!at(0, 0, 0).backupGoesLocal());
+        assert(!at(0, 0, 0).backupMayNotFit());
 
         // A 30 GB stick with room to spare.
-        assert(!at(30 * Gb, 20 * Gb, 318 * Mb).backupGoesLocal());
+        assert(!at(30 * Gb, 20 * Gb, 318 * Mb).backupMayNotFit());
 
-        // The same stick nearly full: 1.2 GB free, 812 MB to back up
-        // leaves 388 MB, under the 1 GB headroom.
-        assert(at(30 * Gb, 1200 * Mb, 812 * Mb).backupGoesLocal());
+        // The largest backup fits. That it takes the stick below what
+        // Seabass likes to keep free is no reason to say that it may not.
+        assert(!at(30 * Gb, 1200 * Mb, 812 * Mb).backupMayNotFit());
 
-        // Free space alone would have said this stick is fine.
-        assert(at(30 * Gb, 1200 * Mb, 1 * Mb).backupGoesLocal() == false);
-        std::cout << "case 1 (the backup's own size is in the comparison) OK\n";
+        // 800 MB free alone would not tell.
+        assert(at(30 * Gb, 800 * Mb, 812 * Mb).backupMayNotFit());
+        assert(!at(30 * Gb, 800 * Mb, 1 * Mb).backupMayNotFit());
+
+        // Free to the byte is not enough: a save writes more than its backup.
+        assert(at(30 * Gb, 100 * Mb, 100 * Mb).backupMayNotFit());
+        std::cout << "case 1 (the largest backup against the free space) OK\n";
     }
 
     {
-        // 2% of a 256 GB stick is 5.1 GB, so 3 GB free is tight there even
-        // though it would be plenty on a 30 GB one.
-        assert(at(256 * Gb, 3 * Gb, 100 * Mb).backupGoesLocal());
-        assert(!at(30 * Gb, 3 * Gb, 100 * Mb).backupGoesLocal());
+        // What a stick keeps in hand scales with it: 2% of a 256 GB stick is
+        // 5.1 GB, and no stick keeps less than one.
+        assert(at(256 * Gb, 0, 0).headroomBytes() == 256 * Gb / 50);
+        assert(at(30 * Gb, 0, 0).headroomBytes() == Gb);
         std::cout << "case 2 (headroom scales with the device) OK\n";
-    }
-
-    {
-        // A backup larger than the free space, with no underflow: the
-        // subtraction in the rule is on unsigned values, so getting this
-        // wrong would wrap and report plenty of room.
-        assert(at(30 * Gb, 100 * Mb, 2 * Gb).backupGoesLocal());
-        assert(at(30 * Gb, 100 * Mb, 100 * Mb).backupGoesLocal());
-        std::cout << "case 3 (a backup bigger than the free space does not wrap) OK\n";
     }
 
     // ---- the measurement ------------------------------------------------
@@ -95,7 +90,7 @@ int main()
         // An absent stick measures as nothing rather than throwing.
         StickSpace missing = measureStickSpace(root / "not-there");
         assert(missing.capacityBytes == 0 && missing.worstCaseBackupBytes == 0);
-        assert(!missing.backupGoesLocal());
+        assert(!missing.backupMayNotFit());
 
         writeFile(root / "PIONEER" / "USBANLZ" / "P001" / "ANLZ0000.EXT", 3000);
         writeFile(root / "PIONEER" / "USBANLZ" / "P002" / "ANLZ0000.EXT", 5000);

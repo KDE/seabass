@@ -97,7 +97,6 @@ Page {
     EditSessionHost {
         id: editHost
         objectName: "editHost"
-        onBackupLocationDeclined: editHost.requestLeave(() => root.StackView.view.pop())
         feature: "free-up-space"
         saveLabel: "Free Up Space"
         anchors.fill: parent

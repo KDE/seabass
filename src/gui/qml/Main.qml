@@ -202,6 +202,15 @@ ApplicationWindow {
     function sayDone(text) {
         windowToast.show(text);
     }
+    // Free Up Space for a stick, over the page that asks for it
+    // (EditSessionHost, when a save may not or does not fit).
+    function openFreeUpSpace(stickLabel, rekordboxPath, enginePath) {
+        stackView.push(pendingDeletionsPageComponent, {
+            stickLabel: stickLabel,
+            rekordboxPath: rekordboxPath,
+            enginePath: enginePath,
+        });
+    }
 
     // The player bar's details button: Browse's details pane on the track
     // that is loaded, going back to the Browse page that has it when

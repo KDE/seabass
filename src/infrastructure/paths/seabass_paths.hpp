@@ -288,8 +288,7 @@ void setLocalRootOverride(const fs::path &root);
 // ~/Seabass/backups/full -- whole-stick images. The user-facing default
 // for Backup USB Stick; changeable in settings.
 fs::path localFullBackupsDir();
-// ~/Seabass/backups -- also where cue backups go when the stick has no
-// room for them (see StickSpace::backupGoesLocal()).
+// ~/Seabass/backups. The backup of a save is not here but on its stick.
 fs::path localBackupsDir();
 // ~/Seabass/metadata -- Seabass's own bookkeeping: the local cue store,
 // edit-lock cookies, benchmark history. Not user-facing, but kept here

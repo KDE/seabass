@@ -41,7 +41,6 @@ Page {
 
     EditSessionHost {
         id: editHost
-        onBackupLocationDeclined: editHost.requestLeave(() => root.StackView.view.pop())
         feature: "cue-origins"
         saveLabel: "Put Back"
         anchors.fill: parent

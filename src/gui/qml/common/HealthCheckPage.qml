@@ -106,9 +106,6 @@ Page {
         id: editHost
         objectName: "healthCheckEditHost"
         quietCleanSaves: true
-        // Cancel on the low-space question leaves, as Back does -- see
-        // EditSessionHost's backupLocationDeclined for why it must.
-        onBackupLocationDeclined: editHost.requestLeave(() => root.StackView.view.pop())
         feature: "library-health"
         anchors.fill: parent
         libraryId: typeof EditSessionRegistry !== "undefined"

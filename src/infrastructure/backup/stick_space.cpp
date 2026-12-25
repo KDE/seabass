@@ -40,8 +40,8 @@ bool isAnalysisFile(const fs::path &path)
     // only into PCO2 are invisible to XDJ-RX2-era players (issue #33).
     //
     // So the worst case was missing roughly half the analysis bytes on a
-    // stick, which is what backupGoesLocal() decides against and what
-    // EditSessionHost's "Not enough room" dialog quotes at the user.
+    // stick, which is what backupMayNotFit() decides against and what
+    // EditSessionHost's "Little room" dialog quotes at the user.
     // Understating there says a backup fits when it does not.
     return ext == ".EXT" || ext == ".DAT";
 }
@@ -168,15 +168,10 @@ std::uint64_t StickSpace::headroomBytes() const
     return std::max<std::uint64_t>(OneGigabyte, capacityBytes / 50);  // 2%
 }
 
-bool StickSpace::backupGoesLocal() const
+bool StickSpace::backupMayNotFit() const
 {
-    if (capacityBytes == 0) {
-        return false;  // nothing measured, so nothing to warn about
-    }
-    if (worstCaseBackupBytes >= freeBytes) {
-        return true;  // it would not fit at all
-    }
-    return freeBytes - worstCaseBackupBytes < headroomBytes();
+    // Nothing measured, so nothing to warn about.
+    return capacityBytes != 0 && worstCaseBackupBytes >= freeBytes;
 }
 
 StickSpace measureStickFreeSpace(const fs::path &stickRoot)

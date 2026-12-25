@@ -76,9 +76,6 @@ Page {
         id: editHost
         savesInBackground: root.ownBatchStaged
         backgroundTag: root.ownBatchStaged ? "sync" : ""
-        // Cancel on the low-space question leaves, as Back does -- see
-        // EditSessionHost's backupLocationDeclined for why it must.
-        onBackupLocationDeclined: editHost.requestLeave(() => root.StackView.view.pop())
         // A save that landed whole is said with the toast below and the
         // list is read again from the stick, so it opens no summary.
         // Anything short of whole still gets the dialog.

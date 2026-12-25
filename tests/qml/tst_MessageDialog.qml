@@ -7,9 +7,9 @@ import QtQuick.Controls
 import QtTest
 import SeabassGui
 
-// The shared dialog frame and its ordinary-case preset, plus their first
-// real user: the gate that warns, on entering edit mode, that this stick
-// cannot hold a backup and undo will stop being portable.
+// The shared dialog frame and its ordinary-case preset, plus two of their
+// users in EditSessionHost: the notice, on entering edit mode, that a large
+// save may not fit on this stick, and the refusal of a save that did not.
 TestCase {
     id: testCase
     name: "MessageDialog"
@@ -34,13 +34,13 @@ TestCase {
             property bool dirty: false
             property bool writing: false
             property int pendingCount: 0
+            property var pendingDescriptions: []
             property string editorOwner: ""
             // What LibraryEditSession reports after measuring the stick.
-            property bool backupGoesLocal: false
+            property bool backupMayNotFit: false
             property real stickBytesFree: 0
             property real stickBytesCapacity: 0
             property real backupBytesWorstCase: 0
-            property real stickHeadroomBytes: 0
             property string writeLabel: ""
             property int writeCurrent: 0
             property int writeTotal: 0
@@ -388,337 +388,292 @@ TestCase {
                 title: "Could not read the library",
                 headline: "The database on WHALESHARK could not be opened.",
                 detailText: "The stick may have been removed, or the file may be damaged."}},
-            {name: "dialog-lowspace", props: {
-                severity: SeabassDialog.Warning,
-                title: "Not enough room on WHALESHARK",
-                headline: "Editing this library needs to back up 812 MB before anything changes, "
-                    + "and WHALESHARK has 1.2 GB free.",
-                detailText: "The backup will be written to this computer instead. Undo will then "
-                    + "work only here, not from another machine with the stick.",
-                acceptText: "Back up here and edit"}}
+            {name: "dialog-lowspace", make: () => {
+                const made = makeHostInWindow({backupMayNotFit: true, stickBytesCapacity: 30 * testCase.gb,
+                                               stickBytesFree: 300 * testCase.mb, backupBytesWorstCase: 812 * testCase.mb});
+                return {item: made.win.contentItem, dialog: findByObjectName(made.host, "lowSpaceDialog")};
+            }},
+            {name: "dialog-noroom", make: () => {
+                const made = makeHostInWindow({dirty: true, pendingCount: 12});
+                made.session.saveFinished({noRoom: true, error: testCase.refusal, written: 0, total: 12});
+                return {item: made.win.contentItem, dialog: findByObjectName(made.host, "noRoomDialog")};
+            }}
         ];
         for (var i = 0; i < shots.length; ++i) {
-            var dialog = createTemporaryObject(messageComponent, testCase, shots[i].props);
+            const shown = shots[i].make ? shots[i].make()
+                : {item: testCase, dialog: createTemporaryObject(messageComponent, testCase, shots[i].props)};
+            const dialog = shown.dialog;
             dialog.open();
             tryCompare(dialog, "opened", true);
-            waitForRendering(testCase);
-            var image = grabImage(testCase);
+            waitForRendering(shown.item);
+            const image = grabImage(shown.item);
             image.save(screenshotDir + "/" + shots[i].name + ".png");
             dialog.close();
             tryCompare(dialog, "opened", false);
         }
     }
 
-    // --- its first user: the low-space gate -------------------------------
+    // --- a stick with little room ------------------------------------------
+
+    // A save's own words (stick_full.hpp).
+    readonly property string refusal: "Not saved: there is not enough room on the stick. This save needs 3.1 MB free, "
+        + "for its backup and to put everything back should a write fail, and 1.2 MB is free. Nothing was changed. "
+        + "Make room on the stick, then save again."
+
+    // The app's window: it opens Free Up Space over the page.
+    Component {
+        id: windowComponent
+        Window {
+            width: 900
+            height: 700
+            visible: true
+            property var opened: []
+            function openFreeUpSpace(label, rekordboxPath, enginePath) {
+                opened = opened.concat([[label, rekordboxPath, enginePath]]);
+            }
+        }
+    }
+    function makeHostInWindow(sessionProps, hostProps) {
+        const win = createTemporaryObject(windowComponent, testCase);
+        const session = createTemporaryObject(sessionComponent, testCase, sessionProps);
+        const registry = createTemporaryObject(registryComponent, testCase, {session: session});
+        const host = hostComponent.createObject(win.contentItem, Object.assign(
+            {registry: registry, libraryId: "EB9F-F032", stickLabel: "WHALESHARK", rekordboxPath: "/x/PIONEER",
+             enginePath: "/x/Engine Library"}, hostProps ?? {}));
+        waitForRendering(host);
+        return {win: win, session: session, host: host};
+    }
+    function button(dialog, name) {
+        return findByObjectName(dialog.footer, name);
+    }
+    readonly property var tight: ({
+        backupMayNotFit: true,
+        stickBytesCapacity: 30 * testCase.gb,
+        stickBytesFree: 300 * testCase.mb,
+        backupBytesWorstCase: 812 * testCase.mb
+    })
 
     function test_silentWhenTheNumbersAreUnknown() {
-        // Every page that has not been taught to supply them yet.
-        var host = makeHost({});
-        compare(host.backupWouldGoLocal, false);
+        const host = makeHost({});
+        compare(host.backupMayNotFit, false);
         compare(findByObjectName(host, "lowSpaceDialog").opened, false);
     }
 
     function test_silentWhenTheStickHasRoom() {
-        var host = makeHost({
-            backupGoesLocal: false,
+        const host = makeHost({
+            backupMayNotFit: false,
             stickBytesCapacity: 30 * testCase.gb,
             stickBytesFree: 20 * testCase.gb,
             backupBytesWorstCase: 318 * testCase.mb
         });
-        compare(host.backupWouldGoLocal, false);
         compare(findByObjectName(host, "lowSpaceDialog").opened, false);
     }
 
-    function test_asksOnEnteringEditModeWhenTheStickIsTight() {
-        var host = makeHost({
-            backupGoesLocal: true,
-            stickBytesCapacity: 30 * testCase.gb,
-            stickBytesFree: 1.2 * testCase.gb,
-            backupBytesWorstCase: 812 * testCase.mb,
-            stickHeadroomBytes: testCase.gb
-        });
-        compare(host.backupWouldGoLocal, true);
-        var dialog = findByObjectName(host, "lowSpaceDialog");
+    // Said with both numbers, and what will happen; the way on is the
+    // default, and it costs nothing.
+    function test_saysThatALargeSaveMayNotFit() {
+        const made = makeHostInWindow(testCase.tight);
+        const dialog = findByObjectName(made.host, "lowSpaceDialog");
         tryCompare(dialog, "opened", true);
-
-        // The numbers have to be in the message: "low on space" alone does
-        // not let anyone decide.
-        compare(dialog.title, "Not enough room on WHALESHARK");
-        verify(dialog.headline.indexOf("812 MB") >= 0);
-        verify(dialog.headline.indexOf("1.2 GB") >= 0);
-        verify(dialog.detailText.indexOf("only") >= 0);
+        compare(dialog.title, "Little room on WHALESHARK");
+        verify(dialog.detailText.indexOf("812 MB") >= 0, "what a backup can take: " + dialog.detailText);
+        verify(dialog.detailText.indexOf("300 MB free") >= 0, "what is free: " + dialog.detailText);
+        verify(dialog.detailText.indexOf("your changes stay staged") >= 0, dialog.detailText);
+        verify(dialog.detailText.indexOf("this computer") < 0, "no backup is kept anywhere else: " + dialog.detailText);
+        verify(!button(dialog, "rejectButton").visible, "nothing to decline");
+        let left = false;
+        made.host.requestLeave(() => { left = true; });
+        compare(left, true, "and nothing holds the page");
+        button(dialog, "acceptButton").clicked();
+        tryCompare(dialog, "visible", false);
+        compare(made.session.discardCalls, 0);
+        compare(made.win.opened.length, 0);
     }
 
-    // The reserve is named, not hidden behind the verdict: the message
-    // says how much is needed in all, the backup plus the gigabyte
-    // Seabass keeps free on a stick, so "needs 1 MB, has 592 MB free"
-    // stops reading as enough room when it is not.
-    function test_theLowSpaceMessageNamesTheReserveItKeepsFree() {
-        var host = makeHost({
-            backupGoesLocal: true,
-            stickBytesCapacity: 30 * testCase.gb,
-            stickBytesFree: 1.2 * testCase.gb,
-            backupBytesWorstCase: 812 * testCase.mb,
-            stickHeadroomBytes: testCase.gb
-        });
-        var dialog = findByObjectName(host, "lowSpaceDialog");
+    // The measurement walks the analysis tree on a worker thread, so it
+    // mostly lands with the page already up.
+    function test_saysSoWhenTheMeasurementArrivesAfterThePageIsUp() {
+        const host = makeHost({});
+        const dialog = findByObjectName(host, "lowSpaceDialog");
+        compare(dialog.opened, false, "nothing to say until the numbers are in");
+        const session = host.registry.session;
+        session.stickBytesCapacity = 30 * testCase.gb;
+        session.stickBytesFree = 300 * testCase.mb;
+        session.backupBytesWorstCase = 812 * testCase.mb;
+        session.backupMayNotFit = true;
         tryCompare(dialog, "opened", true);
-        verify(dialog.headline.indexOf("812 MB") >= 0, "the backup itself: " + dialog.headline);
-        verify(dialog.headline.indexOf("1.0 GB") >= 0, "the reserve kept free: " + dialog.headline);
-        verify(dialog.headline.indexOf("1.8 GB") >= 0, "the two together: " + dialog.headline);
-        verify(dialog.headline.indexOf("1.2 GB") >= 0, "what the stick has free: " + dialog.headline);
+        verify(dialog.detailText.indexOf("812 MB") >= 0);
     }
 
-    // The measurement arrives late now -- it walks the analysis tree on a
-    // worker thread rather than freezing the page's construction for
-    // seconds -- so the gate has to open on the answer landing, not only
-    // on the page being built.
-    function test_asksWhenTheMeasurementArrivesAfterThePageIsUp() {
-        var host = makeHost({
-            backupGoesLocal: false,
-            stickBytesCapacity: 0,
-            stickBytesFree: 0,
-            backupBytesWorstCase: 0
-        });
-        var dialog = findByObjectName(host, "lowSpaceDialog");
-        compare(dialog.opened, false, "nothing to ask about until the numbers are in");
-
-        // What the worker finishing looks like from QML.
-        host.registry.session.stickBytesCapacity = 30 * testCase.gb;
-        host.registry.session.stickBytesFree = 1.2 * testCase.gb;
-        host.registry.session.backupBytesWorstCase = 812 * testCase.mb;
-        host.registry.session.backupGoesLocal = true;
-
-        tryCompare(dialog, "opened", true);
-        verify(dialog.headline.indexOf("812 MB") >= 0);
-    }
-
-    // And asked once. The property can settle more than once on one
-    // session; a question already answered must not be put again.
-    function test_doesNotAskTwiceIfTheAnswerSettlesAgain() {
-        var host = makeHost({
-            backupGoesLocal: true,
-            stickBytesCapacity: 30 * testCase.gb,
-            stickBytesFree: 1.2 * testCase.gb,
-            backupBytesWorstCase: 812 * testCase.mb
-        });
-        var dialog = findByObjectName(host, "lowSpaceDialog");
+    function test_saysItOnce() {
+        const host = makeHost(testCase.tight);
+        const dialog = findByObjectName(host, "lowSpaceDialog");
         tryCompare(dialog, "opened", true);
         dialog.close();
         tryCompare(dialog, "opened", false);
-
-        host.registry.session.backupGoesLocal = false;
-        host.registry.session.backupGoesLocal = true;
+        host.registry.session.backupMayNotFit = false;
+        host.registry.session.backupMayNotFit = true;
         wait(50);
-        compare(dialog.opened, false, "the gate must not re-ask once it has been answered");
+        compare(dialog.visible, false);
     }
 
-    // The threshold itself is C++'s, and tests/stick_space_test.cpp covers
-    // it -- including that the backup's own size is in the comparison and
-    // that headroom scales with the device. What matters here is only that
-    // the host shows whatever the session decided.
-    function test_theHostShowsWhatTheSessionDecided() {
-        var host = makeHost({
-            backupGoesLocal: true,
-            stickBytesCapacity: 256 * testCase.gb,
-            stickBytesFree: 3 * testCase.gb,
-            backupBytesWorstCase: 100 * testCase.mb
-        });
-        compare(host.backupWouldGoLocal, true);
-        tryCompare(findByObjectName(host, "lowSpaceDialog"), "opened", true);
-    }
-
-    function test_acceptingEditsAnyway() {
-        var host = makeHost({
-            backupGoesLocal: true,
-            stickBytesCapacity: 30 * testCase.gb,
-            stickBytesFree: 1.2 * testCase.gb,
-            backupBytesWorstCase: 812 * testCase.mb
-        });
-        var spy = signalSpy.createObject(testCase, {target: host, signalName: "backupLocationAccepted"});
-        var dialog = findByObjectName(host, "lowSpaceDialog");
+    function test_freeUpSpaceOpensFromTheNotice() {
+        const made = makeHostInWindow(testCase.tight);
+        const dialog = findByObjectName(made.host, "lowSpaceDialog");
         tryCompare(dialog, "opened", true);
-        findByObjectName(dialog.footer, "acceptButton").clicked();
-        tryCompare(spy, "count", 1);
+        verify(dialog.detailText.indexOf("Free Up Space") >= 0);
+        button(dialog, "lowSpaceFreeUpButton").clicked();
+        compare(made.win.opened, [["WHALESHARK", "/x/PIONEER", "/x/Engine Library"]]);
+        tryCompare(dialog, "visible", false);
     }
 
-    function test_cancellingBeforeAnythingIsStaged() {
-        var host = makeHost({
-            backupGoesLocal: true,
-            stickBytesCapacity: 30 * testCase.gb,
-            stickBytesFree: 1.2 * testCase.gb,
-            backupBytesWorstCase: 812 * testCase.mb
-        });
-        var spy = signalSpy.createObject(testCase, {target: host, signalName: "backupLocationDeclined"});
-        var dialog = findByObjectName(host, "lowSpaceDialog");
+    // Free Up Space cannot take ticks while a page has changes staged, this
+    // one or another.
+    function test_theNoticeOffersNoFreeUpSpaceWithChangesStaged() {
+        const made = makeHostInWindow(Object.assign({}, testCase.tight, {dirty: true, pendingCount: 2}));
+        const dialog = findByObjectName(made.host, "lowSpaceDialog");
         tryCompare(dialog, "opened", true);
-        findByObjectName(dialog.footer, "rejectButton").clicked();
-        tryCompare(spy, "count", 1);
-        compare(host.dirty, false);
+        verify(!button(dialog, "lowSpaceFreeUpButton").visible);
+        verify(dialog.detailText.indexOf("Free Up Space") < 0, dialog.detailText);
+        button(dialog, "acceptButton").clicked();
+        compare(made.session.pendingCount, 2, "nothing is discarded");
     }
 
-    // --- declining, and when the question may be put ---------------------
-
-    Component {
-        id: declineSpyComponent
-        SignalSpy {}
+    function test_freeUpSpaceItselfHasNoNotice() {
+        const made = makeHostInWindow(testCase.tight, {feature: "free-up-space"});
+        wait(50);
+        compare(findByObjectName(made.host, "lowSpaceDialog").visible, false);
+        compare(made.host.canOpenFreeUpSpace, false);
     }
 
     Component {
         id: stackComponent
         StackView { width: 800; height: 600 }
     }
-
     Component {
         id: coverComponent
         Rectangle { color: "black" }
     }
-
-    // Declining with nothing staged costs nothing: no discard, no save, and
-    // the page is asked to leave.
-    function test_decliningWithNothingStagedJustLeaves() {
-        var host = makeHost({
-            backupGoesLocal: true,
-            stickBytesCapacity: 30 * testCase.gb,
-            stickBytesFree: 1.2 * testCase.gb,
-            backupBytesWorstCase: 812 * testCase.mb
-        });
-        var session = host.registry.session;
-        var dialog = findByObjectName(host, "lowSpaceDialog");
-        tryCompare(dialog, "opened", true);
-        compare(dialog.rejectText, "Cancel");
-        var spy = createTemporaryObject(declineSpyComponent, testCase,
-                                        {target: host, signalName: "backupLocationDeclined"});
-        findByObjectName(dialog.footer, "rejectButton").clicked();
-        compare(spy.count, 1);
-        compare(session.discardCalls, 0);
-        compare(session.saveCalls, 0);
+    function makeStack(sessionProps) {
+        const session = createTemporaryObject(sessionComponent, testCase, sessionProps);
+        const registry = createTemporaryObject(registryComponent, testCase, {session: session});
+        const stack = createTemporaryObject(stackComponent, testCase);
+        const host = stack.push(hostComponent, {registry: registry, libraryId: "EB9F-F032",
+                                                stickLabel: "WHALESHARK"}, StackView.Immediate);
+        verify(host !== null);
+        return {session: session, stack: stack, host: host, dialog: findByObjectName(host, "lowSpaceDialog")};
     }
 
-    // The answer can land after a cue was staged. Then declining cannot be
-    // free: those changes only save with the backup being declined. It used
-    // to send the user to the unsaved-changes dialog, whose default is Save
-    // -- the very backup they had just said no to. Now it is named for what
-    // it does, it discards, and it never saves.
-    function test_decliningWithStagedChangesDiscardsInsteadOfSaving() {
-        var host = makeHost({
-            backupGoesLocal: true,
-            dirty: true,
-            pendingCount: 2,
-            stickBytesCapacity: 30 * testCase.gb,
-            stickBytesFree: 1.2 * testCase.gb,
-            backupBytesWorstCase: 812 * testCase.mb
-        });
-        var session = host.registry.session;
-        var dialog = findByObjectName(host, "lowSpaceDialog");
-        tryCompare(dialog, "opened", true);
-        compare(dialog.rejectText, "Discard changes and leave");
-        verify(dialog.detailText.indexOf("2 changes already staged") >= 0);
-        var spy = createTemporaryObject(declineSpyComponent, testCase,
-                                        {target: host, signalName: "backupLocationDeclined"});
-        findByObjectName(dialog.footer, "rejectButton").clicked();
-        compare(session.discardCalls, 1);
-        compare(session.saveCalls, 0);
-        compare(spy.count, 1);
-        // Discarded before the page is asked to leave, so its requestLeave()
-        // finds nothing unsaved to put a Save button in front of.
-        compare(host.dirty, false);
-    }
-
-    // The answer arrives from a worker thread, so it can land while another
-    // page covers this one -- a track's details over Browse Library. The
-    // question belongs to the page that owns the session; asked over the
-    // other page, its decline would leave the wrong one.
+    // The measurement can land while another page covers this one, a track's
+    // details over Browse Library.
     function test_waitsWhileItsPageIsCoveredByAnother() {
-        var session = createTemporaryObject(sessionComponent, testCase, {
-            backupGoesLocal: false,
-            stickBytesCapacity: 30 * testCase.gb,
-            stickBytesFree: 1.2 * testCase.gb,
-            backupBytesWorstCase: 812 * testCase.mb
-        });
-        var registry = createTemporaryObject(registryComponent, testCase, {session: session});
-        var stack = createTemporaryObject(stackComponent, testCase);
-        var host = stack.push(hostComponent, {registry: registry, libraryId: "EB9F-F032",
-                                              stickLabel: "WHALESHARK"}, StackView.Immediate);
-        verify(host !== null);
-        stack.push(coverComponent, {}, StackView.Immediate);
+        const made = makeStack(Object.assign({}, testCase.tight, {backupMayNotFit: false}));
+        made.stack.push(coverComponent, {}, StackView.Immediate);
         // The premise the host relies on: StackView hides what is underneath.
-        tryCompare(host, "visible", false);
-
-        var dialog = findByObjectName(host, "lowSpaceDialog");
-        session.backupGoesLocal = true;  // the worker's answer, landing while covered
+        tryCompare(made.host, "visible", false);
+        made.session.backupMayNotFit = true;
         // visible, not just opened: opened only turns true once the enter
-        // transition has finished, so checking it after a short wait passes
-        // even for a dialog that is already on its way up. And long enough
-        // for that transition to have run, had it started.
+        // transition has finished. And long enough for that to have run.
         wait(400);
-        compare(dialog.visible, false, "no question over a page that is not showing");
-        compare(dialog.opened, false, "no question over a page that is not showing");
-
-        stack.pop(StackView.Immediate);
-        tryCompare(host, "visible", true);
-        tryCompare(dialog, "opened", true);
+        compare(made.dialog.visible, false, "nothing over a page that is not showing");
+        made.stack.pop(StackView.Immediate);
+        tryCompare(made.host, "visible", true);
+        tryCompare(made.dialog, "opened", true);
     }
 
-    // The session is shared by every page on the library, so what is staged
-    // can be another page's. Declining must not discard it, and must leave
-    // without stopping to offer to save it.
-    function test_decliningLeavesAnotherPagesStagedChangesAlone() {
-        var session = createTemporaryObject(sessionComponent, testCase, {
-            backupGoesLocal: true,
-            dirty: true,
-            pendingCount: 3,
-            editorOwner: "addcue",
-            stickBytesCapacity: 30 * testCase.gb,
-            stickBytesFree: 1.2 * testCase.gb,
-            backupBytesWorstCase: 812 * testCase.mb
-        });
-        var registry = createTemporaryObject(registryComponent, testCase, {session: session});
-        var host = createTemporaryObject(hostComponent, testCase,
-                                         {registry: registry, libraryId: "EB9F-F032",
-                                          stickLabel: "WHALESHARK", feature: "sync"});
-        waitForRendering(host);
-        var dialog = findByObjectName(host, "lowSpaceDialog");
-        tryCompare(dialog, "opened", true);
-        compare(dialog.rejectText, "Cancel", "another page's changes are not this page's to discard");
-        var left = false;
-        host.backupLocationDeclined.connect(function() {
-            host.requestLeave(function() { left = true; });
-        });
-        findByObjectName(dialog.footer, "rejectButton").clicked();
-        compare(session.discardCalls, 0);
-        compare(session.saveCalls, 0);
-        compare(left, true, "declining leaves without asking about changes this page does not own");
-        compare(findByObjectName(host, "unsavedDialog").visible, false);
+    // Up when a push covers the page: it must not stay over the new top page,
+    // and comes back with its own.
+    function test_goesAwayIfItsPageIsCoveredWhileItIsUp() {
+        const made = makeStack(testCase.tight);
+        tryCompare(made.dialog, "opened", true);
+        made.stack.push(coverComponent, {}, StackView.Immediate);
+        tryCompare(made.host, "visible", false);
+        tryCompare(made.dialog, "visible", false);
+        made.stack.pop(StackView.Immediate);
+        tryCompare(made.dialog, "opened", true);
     }
 
-    // Asked while the page was showing, then covered -- a push that began
-    // before the answer landed and finished after. The question must not
-    // stay up over the new top page; it goes away, without that counting
-    // as a decline, and comes back when its page does.
-    function test_questionGoesAwayIfItsPageIsCoveredWhileItIsUp() {
-        var session = createTemporaryObject(sessionComponent, testCase, {
-            backupGoesLocal: true,
-            stickBytesCapacity: 30 * testCase.gb,
-            stickBytesFree: 1.2 * testCase.gb,
-            backupBytesWorstCase: 812 * testCase.mb
-        });
-        var registry = createTemporaryObject(registryComponent, testCase, {session: session});
-        var stack = createTemporaryObject(stackComponent, testCase);
-        var host = stack.push(hostComponent, {registry: registry, libraryId: "EB9F-F032",
-                                              stickLabel: "WHALESHARK"}, StackView.Immediate);
-        verify(host !== null);
-        var dialog = findByObjectName(host, "lowSpaceDialog");
-        tryCompare(dialog, "opened", true);
-        var spy = createTemporaryObject(declineSpyComponent, testCase,
-                                        {target: host, signalName: "backupLocationDeclined"});
+    // --- a save that does not fit ------------------------------------------
 
-        stack.push(coverComponent, {}, StackView.Immediate);
-        tryCompare(host, "visible", false);
+    // The save's own words, not the summary of a save that stopped half way.
+    function test_aSaveWithoutRoomSaysWhatItNeedsAndKeepsTheChanges() {
+        const made = makeHostInWindow({dirty: true, pendingCount: 2});
+        made.session.saveFinished({noRoom: true, error: testCase.refusal, written: 0, total: 2});
+        const dialog = findByObjectName(made.host, "noRoomDialog");
+        tryCompare(dialog, "opened", true);
+        compare(findByObjectName(made.host, "summaryDialog").visible, false);
+        compare(dialog.title, "Not enough room on WHALESHARK");
+        compare(dialog.headline, "Your 2 changes are not saved yet. They are still staged.");
+        verify(dialog.detailText.indexOf(testCase.refusal) === 0, dialog.detailText);
+        const dismissed = createTemporaryObject(signalSpy, testCase, {target: made.host, signalName: "summaryDismissed"});
+        button(dialog, "noRoomKeepButton").clicked();
         tryCompare(dialog, "visible", false);
-        compare(spy.count, 0, "putting the question away is not declining it");
+        compare(made.session.pendingCount, 2);
+        compare(made.session.discardCalls, 0);
+        compare(dismissed.count, 1);
+        compare(made.win.opened.length, 0);
+    }
 
-        stack.pop(StackView.Immediate);
+    function test_anotherErrorStillGetsTheSummary() {
+        const made = makeHostInWindow({dirty: true, pendingCount: 1});
+        made.session.saveFinished({noRoom: false, error: "The disk said no.", written: 0, total: 1});
+        tryCompare(findByObjectName(made.host, "summaryDialog"), "opened", true);
+        compare(findByObjectName(made.host, "noRoomDialog").visible, false);
+    }
+
+    // Saved on the way out and refused: the page stays, with what is staged,
+    // and a later save does not leave by itself.
+    function test_aLeaveThatWaitedForTheSaveIsDropped() {
+        const made = makeHostInWindow({dirty: true, pendingCount: 1});
+        let left = false;
+        made.host.requestLeave(() => { left = true; });
+        const unsaved = findByObjectName(made.host, "unsavedDialog");
+        tryCompare(unsaved, "opened", true);
+        unsaved.saveRequested();
+        unsaved.close();
+        compare(made.session.saveCalls, 1);
+        verify(made.host.leavingAfterSave);
+        made.session.saveFinished({noRoom: true, error: testCase.refusal, written: 0, total: 1});
+        const dialog = findByObjectName(made.host, "noRoomDialog");
         tryCompare(dialog, "opened", true);
+        compare(dialog.headline, "Your change is not saved yet. It is still staged.");
+        button(dialog, "noRoomKeepButton").clicked();
+        compare(left, false);
+        verify(!made.host.leavingAfterSave);
+    }
+
+    // Free Up Space needs the changes out of the way. One goes at once, for
+    // more the page asks as its Cancel button does.
+    function test_freeUpSpaceDiscardsFirst_data() {
+        return [
+            {tag: "one", pending: 1, answer: "", opens: true},
+            {tag: "more, agreed", pending: 3, answer: "confirmDiscardButton", opens: true},
+            {tag: "more, kept", pending: 3, answer: "keepEditingButton", opens: false}];
+    }
+    function test_freeUpSpaceDiscardsFirst(data) {
+        const made = makeHostInWindow({dirty: true, pendingCount: data.pending});
+        made.session.saveFinished({noRoom: true, error: testCase.refusal, written: 0, total: data.pending});
+        const dialog = findByObjectName(made.host, "noRoomDialog");
+        tryCompare(dialog, "opened", true);
+        compare(button(dialog, "noRoomFreeUpButton").text, "Discard and free up space");
+        button(dialog, "noRoomFreeUpButton").clicked();
+        if (data.answer.length > 0) {
+            const asked = findByObjectName(made.host, "discardDialog");
+            tryCompare(asked, "opened", true);
+            compare(made.win.opened.length, 0, "not before the answer");
+            button(asked, data.answer).clicked();
+            tryCompare(asked, "visible", false);
+        }
+        compare(made.win.opened.length, data.opens ? 1 : 0);
+        compare(made.session.pendingCount, data.opens ? 0 : data.pending);
+        if (!data.opens) {
+            // Kept: a later Cancel discards, and goes nowhere.
+            made.host.requestDiscard();
+            const asked = findByObjectName(made.host, "discardDialog");
+            tryCompare(asked, "opened", true);
+            button(asked, "confirmDiscardButton").clicked();
+            compare(made.session.pendingCount, 0);
+            compare(made.win.opened.length, 0);
+        }
     }
 }

@@ -4410,9 +4410,6 @@ Page {
     EditSessionHost {
         id: editHost
         objectName: "editHost"
-        // Cancel on the low-space question leaves, as Back does -- see
-        // EditSessionHost's backupLocationDeclined for why it must.
-        onBackupLocationDeclined: editHost.requestLeave(() => root.StackView.view.pop())
         feature: "addcue"
         // A save that landed whole is said over the list (savedToast
         // below), so it opens no summary; anything short of that still does.

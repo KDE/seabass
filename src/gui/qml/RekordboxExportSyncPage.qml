@@ -80,7 +80,6 @@ Page {
         id: editHost
         savesInBackground: root.ownBatchStaged
         backgroundTag: root.ownBatchStaged ? "rekordbox-export-sync" : ""
-        onBackupLocationDeclined: editHost.requestLeave(() => root.StackView.view.pop())
         feature: "rekordbox-export-sync"
         saveLabel: "Sync Engine"
         // A save that landed whole is the toast below; anything short of

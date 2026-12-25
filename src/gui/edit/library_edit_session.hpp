@@ -109,22 +109,18 @@ class LibraryEditSession : public QObject
     Q_PROPERTY(QString stickIdentityStrength READ stickIdentityStrength NOTIFY stickPresenceChanged)
     // {written, total, unit, cancelled, error} of the last save.
     Q_PROPERTY(QVariantMap lastSummary READ lastSummary NOTIFY saveFinished)
-    // Where this session's backups will go, measured once when the
-    // session opens. See infrastructure/backup/stick_space.hpp.
+    // Whether the stick may be too full for a save's backup, measured once
+    // when the session opens. See infrastructure/backup/stick_space.hpp.
     // NOTIFY, not CONSTANT: the measurement behind these runs on a worker
     // thread now (it is thousands of stats on a real stick) and lands
     // after the page is already up, so a binding has to be told.
-    Q_PROPERTY(bool backupGoesLocal READ backupGoesLocal NOTIFY stickSpaceChanged)
-    // Whether that measurement has come in: until then backupGoesLocal says
+    Q_PROPERTY(bool backupMayNotFit READ backupMayNotFit NOTIFY stickSpaceChanged)
+    // Whether that measurement has come in: until then backupMayNotFit says
     // what an earlier one found, or false because nothing is known yet.
     Q_PROPERTY(bool stickSpaceMeasured READ stickSpaceMeasured NOTIFY stickSpaceChanged)
     Q_PROPERTY(double stickBytesFree READ stickBytesFree NOTIFY stickSpaceChanged)
     Q_PROPERTY(double stickBytesCapacity READ stickBytesCapacity NOTIFY stickSpaceChanged)
     Q_PROPERTY(double backupBytesWorstCase READ backupBytesWorstCase NOTIFY stickSpaceChanged)
-    // The reserve the stick keeps free beyond the backup itself (see
-    // StickSpace::headroomBytes): the "Not enough room" message names it,
-    // so the figures it quotes add up to the verdict.
-    Q_PROPERTY(double stickHeadroomBytes READ stickHeadroomBytes NOTIFY stickSpaceChanged)
 
 public:
     LibraryEditSession(EditSessionRegistry *registry, QString libraryId, QString stickLabel, QString mountPoint,
@@ -246,7 +242,7 @@ public:
     // non-empty path fills in what is still unknown.
     void setLibraryPaths(const QString &rekordboxPath, const QString &enginePath);
     void setStickLabel(const QString &label);
-    bool backupGoesLocal() const { return m_stickSpace.backupGoesLocal(); }
+    bool backupMayNotFit() const { return m_stickSpace.backupMayNotFit(); }
     bool stickSpaceMeasured() const { return m_stickSpaceMeasured; }
     // Test seam: what measures a stick's space when a session opens, in
     // place of infrastructure::backup::measureStickSpace; empty restores
@@ -271,7 +267,6 @@ public:
     double stickBytesFree() const { return static_cast<double>(m_stickSpace.freeBytes); }
     double stickBytesCapacity() const { return static_cast<double>(m_stickSpace.capacityBytes); }
     double backupBytesWorstCase() const { return static_cast<double>(m_stickSpace.worstCaseBackupBytes); }
-    double stickHeadroomBytes() const { return static_cast<double>(m_stickSpace.headroomBytes()); }
 
     // True when this session's library is a stick backup being browsed --
     // read-only by construction. Asked of the paths on disk, so it is

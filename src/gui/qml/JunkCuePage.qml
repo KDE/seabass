@@ -52,9 +52,6 @@ Page {
     // Edit mode for this library: session, floating Save, leave guard.
     EditSessionHost {
         id: editHost
-        // Cancel on the low-space question leaves, as Back does -- see
-        // EditSessionHost's backupLocationDeclined for why it must.
-        onBackupLocationDeclined: editHost.requestLeave(() => root.StackView.view.pop())
         feature: "library-health"
         // The page does one thing, so the button says it. "Save" is the
         // default for a page that edits several kinds of thing; here the

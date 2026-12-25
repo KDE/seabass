@@ -45,9 +45,6 @@ Page {
     EditSessionHost {
         id: editHost
         objectName: "settingsEditHost"
-        // Cancel on the low-space question leaves, as Back does -- see
-        // EditSessionHost's backupLocationDeclined for why it must.
-        onBackupLocationDeclined: editHost.requestLeave(() => root.StackView.view.pop())
         feature: "settings"
         // A save that landed whole is said with the toast below; only one
         // that failed, was cancelled or came back with a warning opens the

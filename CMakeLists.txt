@@ -6434,11 +6434,6 @@ endif()
     target_compile_definitions(open_file_replace_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME open_file_replace_test COMMAND open_file_replace_test)
 
-    add_executable(edit_session_decline_wiring_test tests/edit_session_decline_wiring_test.cpp)
-    target_compile_definitions(edit_session_decline_wiring_test PRIVATE
-        SEABASS_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
-    add_test(NAME edit_session_decline_wiring_test COMMAND edit_session_decline_wiring_test)
-
     # SleepInhibitor: one system inhibitor however many operations overlap,
     # and, on a machine with logind, the real one listed while it is held.
     add_executable(sleep_inhibitor_test tests/sleep_inhibitor_test.cpp)
@@ -9670,7 +9665,7 @@ endforeach()
 # check it: a change to any file they scan can fail them, which no build
 # dependency shows. Label lint; tools/affected-tests.sh always runs them.
 foreach(_lint_test
-        analysis_file_writers_test edit_session_decline_wiring_test
+        analysis_file_writers_test
         kaitai_spec_matches_parser_test no_claude_trailers_test
         no_em_dashes_test no_file_clock_conversions_test
         no_product_name_spelling_test

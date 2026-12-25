@@ -43,7 +43,6 @@ Page {
     EditSessionHost {
         id: editHost
         objectName: "coverArtEditHost"
-        onBackupLocationDeclined: editHost.requestLeave(() => root.StackView.view.pop())
         // Back to the hub once the save the user asked for has been read,
         // with its cards re-counted from what was just written. Only then:
         // a cancelled or failed save leaves the page as it is.

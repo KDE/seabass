@@ -105,7 +105,6 @@ Page {
         id: editHost
         savesInBackground: root.ownBatchStaged
         backgroundTag: root.ownBatchStaged ? root.tagFor(root.controller.stagedAction) : ""
-        onBackupLocationDeclined: editHost.requestLeave(() => root.StackView.view.pop())
         // A save that landed whole is said with the toast below, in this
         // page's words; anything short of that gets the summary dialog.
         quietCleanSaves: true
