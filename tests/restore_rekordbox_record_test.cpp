@@ -31,11 +31,13 @@
 // 6. A restore that writes no library file (all are the backup's) leaves
 //    the record.
 // 7. A restore cancelled before it writes leaves it too.
+// 8. A backup of rekordbox's analysis files alone takes it away when one
+//    of them is written back.
 //
 // In 2, 4, 5 and 7 export.pdb changed since the backup, so the restore
 // writes it.
 //
-// argv[1]: tests/fixtures/anonymized_library. argv[2] (optional): 1 to 7,
+// argv[1]: tests/fixtures/anonymized_library. argv[2] (optional): 1 to 8,
 // one case alone.
 
 #include <QCoreApplication>
@@ -619,6 +621,41 @@ void testCancelled(const fs::path &fixture)
     std::cout << "case 7 (a cancel before the first write leaves the record) OK\n";
 }
 
+
+// 8. A backup of rekordbox's analysis files alone (a first backup that
+//    stopped before the databases): one of them written back takes the
+//    record away, for the cues are in them.
+void testAnalysisFilesOnly(const fs::path &fixture)
+{
+    std::cout << "case 8: a backup that holds only rekordbox's analysis files\n";
+    const auto stick = testing::makeEngineChangeStick(fixture, "restore_record_476_analysis_only");
+    const fs::path analysisOnly = testing::scratchRoot() / "restore_record_476_analysis_only_source";
+    fs::remove_all(analysisOnly);
+    fs::create_directories(analysisOnly / "PIONEER");
+    fs::copy(stick.pioneer / "USBANLZ", analysisOnly / "PIONEER" / "USBANLZ", fs::copy_options::recursive);
+    const fs::path archive = testing::scratchRoot() / "restore_record_476_analysis_only_backups" / "STICK.zip";
+    fs::remove_all(archive.parent_path());
+    backUp(analysisOnly, archive);
+    // One analysis file changed on the stick since (a minute later).
+    fs::path changed;
+    for (const auto &entry : fs::recursive_directory_iterator(stick.pioneer / "USBANLZ")) {
+        if (entry.is_regular_file()) {
+            changed = entry.path();
+            break;
+        }
+    }
+    assert(!changed.empty());
+    fs::last_write_time(changed, fs::last_write_time(changed) + std::chrono::minutes(1));
+    testing::plantBaseline(stick, someRecord(stick));
+    const app::RestoreSummary summary = restore(archive, stick.root);
+    assert(summary.status == app::RestoreSummary::Status::Restored && summary.filesWritten == 1);
+    const bool gone = !fs::exists(testing::baselineFileOf(stick));
+    std::cout << "  record after the restore: " << (gone ? "gone" : "still there") << "\n";
+    assert(gone && "an analysis file came back, so the record goes");
+    fs::remove_all(analysisOnly);
+    std::cout << "case 8 (an analysis file written back takes the record away) OK\n";
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -626,7 +663,7 @@ int main(int argc, char **argv)
     std::cout << std::unitbuf;  // every line out before a failed assert ends the run
     seabass::tests::assumeNothingElseRunning();
     if (argc < 2) {
-        std::cerr << "usage: restore_rekordbox_record_test <tests/fixtures/anonymized_library> [1-7]\n";
+        std::cerr << "usage: restore_rekordbox_record_test <tests/fixtures/anonymized_library> [1-8]\n";
         return 2;
     }
     qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
@@ -660,6 +697,9 @@ int main(int argc, char **argv)
     }
     if (which.empty() || which == "7") {
         testCancelled(fixture);
+    }
+    if (which.empty() || which == "8") {
+        testAnalysisFilesOnly(fixture);
     }
     std::cout << "restore_rekordbox_record_test: all cases OK\n";
     return 0;

@@ -1554,7 +1554,7 @@ namespace {
 // Sync after Rekordbox Export's record of the stick (#476): what the
 // libraries were when a Sync last saved. A backup without one was taken
 // before that Sync, so once the restore writes a library database (either
-// one alone too) the record describes libraries the stick no longer
+// one alone too) or one of rekordbox's analysis files, the record describes libraries the stick no longer
 // has, and Sync would take the restored rekordbox values for changes made
 // in rekordbox and tick them over the player's. It goes before the first
 // file is written: a file that fails, or a run that stops part way,
@@ -1573,6 +1573,9 @@ void removeRecordTheBackupLacks(const fs::path &targetRoot, const RestorePlan &p
         databases.insert(normalizedPathKey(database));
     }
     databases.insert(normalizedPathKey(pathToGenericUtf8(engine::engineMainDatabasePath(targetRoot).lexically_relative(targetRoot))));
+    // rekordbox's cues live in its analysis files: a backup may hold those
+    // without a database.
+    const std::string analysis = normalizedPathKey("PIONEER/USBANLZ") + "/";
     bool writesLibrary = false;
     for (const PlannedEntry &file : plan.files) {
         const std::string key = normalizedPathKey(pathToGenericUtf8(file.relative));
@@ -1581,7 +1584,7 @@ void removeRecordTheBackupLacks(const fs::path &targetRoot, const RestorePlan &p
         }
         const bool written = !file.unchanged && !(file.databaseMember && setsHeldOnTarget.count(file.setMainPath) != 0);
         const std::string library = file.databaseMember ? normalizedPathKey(file.setMainPath) : key;
-        writesLibrary = writesLibrary || (written && databases.count(library) != 0);
+        writesLibrary = writesLibrary || (written && (databases.count(library) != 0 || library.rfind(analysis, 0) == 0));
     }
     std::error_code ec;
     if (!writesLibrary || !fs::exists(fs::symlink_status(longPathSafe(record), ec))) {
