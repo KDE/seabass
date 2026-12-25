@@ -1116,6 +1116,40 @@ int main(int argc, char **argv)
     }
     std::cout << "case 14 (a row whose path cannot be read) OK\n";
 
+    // 15. One file when the track was chosen, a second under its key made
+    //     before Save, and a row in a third spelling, here capitals, that
+    //     may mean either: left alone and named, with its playlist. Chosen
+    //     again, it is refused before anything is staged.
+    {
+        Stick stick = freshStick(fixture, "third");
+        if (const auto twins = testing::makeTwinFiles(stick.at.root, "third")) {
+            const std::string composed = pathToUtf8(stick.at.root / pathFromUtf8(twins->composed));
+            const fs::path second = stick.at.root / pathFromUtf8(twins->decomposed);
+            const fs::path aside = stick.at.root / "aside.mp3";
+            fs::rename(second, aside);
+            testing::plantRekordboxRow(stick.at, twins->composed, "Composed", "Third One");
+            testing::plantEngineRowFor(stick.at, twins->composed, "Composed", "Third One");
+            const TrackDeletePlan chosen = choose(stick, composed);
+            fs::rename(aside, second);
+            testing::plantOneLibraryRow(stick.at, "Contents/Twins/THIRD\xC3\xA9.mp3", "Third");
+            const auto rows = testing::rowsOnStick(stick.at);
+            const auto entries = testing::rootPlaylistTracks(stick.at.db, "Third One");
+
+            const SaveLoopResult doubt = save(stick, {deleteOne(stick, chosen)});
+            require(doubt.error.isEmpty() && doubt.skippedIds.size() == 1, "a third spelling: a skip: " + doubt.error.toStdString());
+            require(doubt.notes.join(QLatin1Char(' ')).contains(QStringLiteral("\"Composed\" was not deleted")), "a third spelling: said");
+            require(testing::rowsOnStick(stick.at) == rows && !onPendingDeletions(stick, composed), "a third spelling: nothing is gone");
+            requireSame(testing::rootPlaylistTracks(stick.at.db, "Third One"), entries, "a third spelling: its playlist");
+
+            LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(stick.at.root));
+            const QString refusal = trackDeleteRefusal(
+                planTrackDelete(stick.at.pioneerPath(), stick.at.enginePath(), QString::fromStdString(composed)), QStringLiteral("Composed"));
+            require(refusal.contains(QStringLiteral("more than one file of this name")),
+                    "a third spelling, chosen again: refused, not: " + refusal.toStdString());
+            std::cout << "case 15 (a third spelling beside a file made before Save) OK\n";
+        }
+    }
+
     std::cout << "delete_track_from_stick_test: all cases passed\n";
     return 0;
 }

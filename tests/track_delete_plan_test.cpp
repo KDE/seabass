@@ -165,6 +165,20 @@ int main(int argc, char **argv)
         std::cout << "case 4 (two files under one path key) OK\n";
     }
 
+    // Two files of which the libraries name one, and a row in a third
+    // spelling, here capitals: it may mean either, so neither goes.
+    if (const auto twins = testing::makeTwinFiles(stick.root, "unlisted")) {
+        const std::string third = "Contents/Twins/UNLISTED\xC3\xA9.mp3";
+        testing::plantRekordboxRow(stick, twins->composed, "Unlisted composed");
+        testing::plantOneLibraryRow(stick, third, "Unlisted third");
+        for (const std::string &chosen : {twins->composed, third}) {
+            const TrackDeletePlan plan = reader.plan(pathToUtf8(stick.root / pathFromUtf8(chosen)));
+            require(plan.fileUnsure, chosen + ": beside a file no library names, it is not known which is meant");
+            requireRefusal(plan, QStringLiteral("more than one file of this name"));
+        }
+        std::cout << "case 5 (a third spelling beside a file no library names) OK\n";
+    }
+
     // A library that cannot be read: named, and nothing goes.
     {
         std::ofstream(pathFromUtf8(stick.db), std::ios::binary | std::ios::trunc) << "this is no database at all";
@@ -173,7 +187,7 @@ int main(int argc, char **argv)
                 "Engine is unreadable: " + plan.unreadable.join(QLatin1Char(' ')).toStdString());
         requireRefusal(plan, QStringLiteral("Engine DJ on this stick could not be read"));
     }
-    std::cout << "case 5 (a library that cannot be read) OK\n";
+    std::cout << "case 6 (a library that cannot be read) OK\n";
 
     std::cout << "track_delete_plan_test: all cases passed\n";
     return 0;
