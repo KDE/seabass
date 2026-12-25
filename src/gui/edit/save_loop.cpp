@@ -329,6 +329,13 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     // Room for the backup, but not to put the libraries back should a later
     // write fail (#470). Files still to be copied are counted too. The backup
     // goes, so what it took is free again and part of what is needed.
+    //
+    // Every save of a page comes through here, one in the background too. Not
+    // held to it: an undo and a put back (they ask for their own room), and
+    // what writes no database, as Free Up Space, for which this is 0. Outside
+    // of this loop: restoring or copying a whole stick and creating a library
+    // (each looks after its own room), formatting, and seabass-cli, which
+    // backs up but neither asks for this room nor puts back by itself.
     const auto refusedForRoom = [&] {
         const auto room = ctx.shortOfRoomToPutBack(mayWrite, /*withUndoCopy=*/true);
         if (!room) {
