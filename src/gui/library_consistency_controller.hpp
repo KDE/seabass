@@ -551,6 +551,8 @@ private:
     // reference format followed, "delete", or ""}. `adds` counts the rows
     // a created copy gets too. `conflict`: "" or why Seabass cannot tell
     // which playlist this is (#411), with no sides and no references.
+    // `unsureTracks`: tracks left as they are, their file cannot be told
+    // from another of almost the same name (#475).
     Q_PROPERTY(QVariantList playlistDifferences READ playlistDifferences NOTIFY playlistsChanged)
     // The playlist whose "Delete Playlist" is being looked up on the stick
     // (deletePlaylistEverywhere, off the GUI thread), or "": the page shows

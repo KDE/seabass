@@ -37,7 +37,8 @@ struct PlaylistSide
 {
     std::string format;
     bool hasPlaylist = false;
-    // Members of this library's playlist whose file it lists.
+    // Members of this library's playlist whose file it lists, those that
+    // cannot be told from another file (unsureTracks) among them.
     int members = 0;
     // Tracks some other library's playlist holds, that this library
     // lists, and that this library's playlist lacks: what this side
@@ -64,6 +65,11 @@ struct PlaylistDifference
 {
     std::string name;  // full path, "Folder/Playlist"
     std::vector<PlaylistSide> sides;
+    // Tracks in it, in some library, whose file cannot be told from another
+    // (the empty key, see PlaylistIndex), when the libraries do not name the
+    // same ones: counted once each by path, in no side's lists, and never
+    // added or taken out.
+    int unsureTracks = 0;
     // The playlist exists in only some of the libraries on the stick.
     bool missingSomewhere() const;
     const PlaylistSide *side(const std::string &format) const;
@@ -88,8 +94,9 @@ private:
 };
 
 // `key` spells a file path the way the caller compares paths (the
-// application's normalizedPathKey), injected so this stays free of the
-// filesystem. Playlists are returned by name, only those that differ.
+// application's StickTrackKeys), injected so this stays free of the
+// filesystem. Empty for a path that may be either of two files (#475): such
+// a row is a member of its playlist and matches no other row. Playlists are returned by name, only those that differ.
 std::vector<PlaylistDifference> findPlaylistDifferences(const std::vector<PlaylistCatalog> &catalogs,
                                                         const std::function<std::string(const std::string &)> &key);
 // The same over an index built once. `between` runs before each playlist

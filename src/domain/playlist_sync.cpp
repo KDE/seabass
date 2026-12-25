@@ -27,6 +27,9 @@ struct Indexed
     // Where the library lists each member within the playlist (the lowest
     // position among a file's rows), -1 when its reader could not say. Only used to put additions in the reference's order.
     std::map<std::string, std::map<std::string, int>> positionByPlaylist;
+    // Members whose file cannot be told from another, by their exact path:
+    // in none of the maps above, which hold the playlist all the same.
+    std::map<std::string, std::map<std::string, const Track *>> unsureByPlaylist;
 };
 
 // A playlist's members in the library's own order: by position, unknown
@@ -64,6 +67,14 @@ std::vector<Indexed> indexAll(const std::vector<PlaylistCatalog> &catalogs,
                 continue;
             }
             const std::string k = key(track.filePath);
+            if (k.empty()) {
+                for (const auto &membership : track.playlists) {
+                    index.membersByPlaylist[membership.name];
+                    index.positionByPlaylist[membership.name];
+                    index.unsureByPlaylist[membership.name].emplace(track.filePath, &track);
+                }
+                continue;
+            }
             index.byKey.emplace(k, &track);
             for (const auto &membership : track.playlists) {
                 index.membersByPlaylist[membership.name].emplace(k, &track);
@@ -168,7 +179,18 @@ std::vector<PlaylistDifference> findPlaylistDifferences(const PlaylistIndex &ind
         PlaylistDifference difference;
         difference.name = name;
         bool differs = false;
+        std::set<std::string> unsureTracks;
+        std::set<std::set<std::string>> unsureSets;  // one set where all agree; none in a library without the playlist
         for (const auto &here : indexed) {
+            std::set<std::string> unsureHere;
+            const auto unsureMembers = here.unsureByPlaylist.find(name);
+            if (unsureMembers != here.unsureByPlaylist.end()) {
+                for (const auto &[path, track] : unsureMembers->second) {
+                    unsureHere.insert(path);
+                }
+                unsureTracks.insert(unsureHere.begin(), unsureHere.end());
+            }
+            unsureSets.insert(unsureHere);
             PlaylistSide side;
             side.format = here.format;
             const auto mine = here.membersByPlaylist.find(name);
@@ -178,8 +200,9 @@ std::vector<PlaylistDifference> findPlaylistDifferences(const PlaylistIndex &ind
                 difference.sides.push_back(std::move(side));
                 continue;
             }
-            side.members = static_cast<int>(mine->second.size());
-            side.titles = titlesOfMembers(mine->second, name);
+            side.members = static_cast<int>(mine->second.size() + unsureHere.size());
+            side.titles = titlesOfMembers(mine->second.empty() && !unsureHere.empty() ? unsureMembers->second : mine->second,
+                                          name);
             std::set<std::string> lacking;
             std::set<std::string> extra;
             std::set<std::string> notEverywhere;
@@ -222,7 +245,10 @@ std::vector<PlaylistDifference> findPlaylistDifferences(const PlaylistIndex &ind
             differs = differs || !side.lacking.empty() || !side.extra.empty();
             difference.sides.push_back(std::move(side));
         }
-        if (differs) {
+        if (unsureSets.size() > 1) {
+            difference.unsureTracks = static_cast<int>(unsureTracks.size());
+        }
+        if (differs || difference.unsureTracks > 0) {
             differences.push_back(std::move(difference));
         }
     }

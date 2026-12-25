@@ -193,6 +193,33 @@ TestCase {
         verify(summary.text.indexOf("each says why, and what you can do.") > 0, summary.text);
     }
 
+    // Tracks whose file cannot be told from another stay as they are (#475):
+    // the row says so, and where that is all, nothing is there to pick.
+    function test_aTrackThatCannotBeToldStaysAndSaysWhy() {
+        const controller = createTemporaryObject(controllerComponent, testCase);
+        controller.playlistDifferences = [Object.assign({}, controller.playlistDifferences[0], {unsureTracks: 1}),
+            {name: "Peak", missingSomewhere: false, staged: "", unsureTracks: 2, sides: [],
+             references: [{format: "rekordbox", library: "rekordbox", adds: 0, removes: 0, swaps: 0, leftOut: 0}]},
+            controller.playlistDifferences[1]];
+        const page = createTemporaryObject(pageComponent, testCase, {sharedController: controller});
+        waitForRendering(page);
+        const rows = findChild(page, "playlistDifferences");
+        compare(rows.count, 3);
+        const one = findChild(rows.itemAt(0), "unsureTracksNote");
+        verify(one !== null && one.visible, "the note shows");
+        compare(one.text.indexOf("1 track stays as it is: the stick may have more than one file of this name"), 0, one.text);
+        verify(one.text.indexOf("\u2014") < 0 && one.text.indexOf("--") < 0, "no dashes on screen");
+        verify(findChild(rows.itemAt(0), "match_rekordbox").visible, "the rest can still be followed");
+        compare(findChild(rows.itemAt(1), "unsureTracksNote").text.indexOf("2 tracks stay as they are: "), 0);
+        verify(!findChild(rows.itemAt(1), "match_rekordbox").visible, "nothing to follow");
+        verify(!findChild(rows.itemAt(2), "unsureTracksNote").visible, "another row has no note");
+        const summary = findChild(page, "playlistsSummary");
+        verify(summary.text.indexOf("Pick which library") > 0, summary.text);
+        controller.playlistDifferences = [controller.playlistDifferences[1]];
+        verify(summary.text.indexOf("Pick which library") < 0, summary.text);
+        verify(summary.text.indexOf("each says why, and what you can do.") > 0, summary.text);
+    }
+
     // One playlist in different folders (#421): where each library has it,
     // one button per place, nothing chosen beforehand.
     function test_aMovedPlaylistSaysWhereItIs() {

@@ -44,6 +44,12 @@ HealthCheckPage {
         return items.slice(0, items.length - 1).join(", ") + " and " + items[items.length - 1];
     }
 
+    // Nothing to follow: all that differs is tracks that stay as they are.
+    function onlyUnsure(difference) {
+        return (difference.unsureTracks ?? 0) > 0
+            && !difference.references.some((r) => r.adds + r.removes + r.swaps > 0 || (r.creates ?? []).length > 0);
+    }
+
     // #421. "rekordbox and OneLibrary: in the folder "A"".
     function placeLine(place) {
         return root.spokenList(place.libraries) + ": " + (place.folder.length > 0 ? "in the folder \"" + place.folder + "\""
@@ -121,7 +127,7 @@ HealthCheckPage {
               + (root.differences.some((d) => (d.places ?? []).length > 0)
                  ? " not match" : " not hold the same tracks") + " in every library on this stick. A Pioneer player reads the "
               + "rekordbox side and a Denon player the Engine side, so the set changes with the player. "
-              + (root.differences.every((d) => (d.conflict ?? "").length + (d.heldBy ?? "").length > 0)
+              + (root.differences.every((d) => (d.conflict ?? "").length + (d.heldBy ?? "").length > 0 || root.onlyUnsure(d))
                  ? "Seabass cannot make them match by itself: each says why, and what you can do."
                  : "Pick which library each playlist should follow; Seabass makes the others match. Only tracks "
                    + "every library lists are compared, and order is not. A track added to a playlist goes at its "
@@ -280,6 +286,20 @@ HealthCheckPage {
                         color: Theme.textMuted
                         text: "These are different playlists: their folders and names only read the same. Following a "
                             + "library changes the others that have its playlist, and leaves the different one alone."
+                    }
+                    // Two files whose names differ only in how an accent is
+                    // stored, and a library that could mean either (#475).
+                    Label {
+                        objectName: "unsureTracksNote"
+                        readonly property int tracks: playlistRow.modelData.unsureTracks ?? 0
+                        visible: tracks > 0
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        color: Theme.warnText
+                        text: (tracks === 1 ? "1 track stays as it is" : tracks + " tracks stay as they are")
+                            + ": the stick may have more than one file of " + (tracks === 1 ? "this name" : "their names")
+                            + ", with other accents or capitals, and Seabass cannot tell which one each library means. "
+                            + "Settle the missing files in Library Health and Save, then check the library again."
                     }
                     // A playlist missing somewhere used to say Seabass
                     // could not create it (#61, before Browse could, #62)

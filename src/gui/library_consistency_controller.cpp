@@ -23,6 +23,7 @@
 #include "application/prefetch_registry.hpp"
 #include "application/track_file_presence.hpp"
 #include "application/use_cases/find_unreferenced_files.hpp"
+#include "application/use_cases/stick_track_keys.hpp"
 #include "application/use_cases/tracks_to_delete.hpp"
 #include "application/use_cases/unreferenced_tracks.hpp"
 #include "domain/clustered_cue.hpp"
@@ -820,7 +821,24 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                     foldPairedTracksChildren(catalog.tracks, catalog.format, rekordboxPath.toStdString(), engineTracks,
                                              enginePath.toStdString(), &unsure);
                 }
-                const auto key = [](const std::string &file) { return application::normalizedPathKey(file); };
+                // Two files of one path key are two tracks here (#475), and
+                // one that cannot be told from another has no key: it is
+                // neither added nor taken out. The rows name their files in
+                // full, so there is no root to put before them.
+                std::vector<std::string> spelled;
+                for (const auto &catalog : catalogs) {
+                    for (const auto &t : catalog.tracks) {
+                        if (t.streamingSource.empty()) {
+                            spelled.push_back(t.filePath);
+                        }
+                    }
+                }
+                const application::StickTrackKeys trackKeys({}, spelled, {});
+                const auto key = [&trackKeys](const std::string &file) {
+                    return trackKeys.unsure().empty() || !trackKeys.unsure().contains(application::normalizedPathKey(file))
+                               ? trackKeys.keyOf(file)
+                               : std::string();
+                };
                 // The rekordbox playlist's files, for the rule that
                 // OneLibrary gains only what rekordbox's copy holds.
                 const domain::PlaylistCatalog *rekordbox = nullptr;
@@ -3233,6 +3251,7 @@ QVariantList LibraryConsistencyController::playlistDifferences() const
         m["missingSomewhere"] = d.missingSomewhere();
         m["conflict"] = finding.conflict;
         m["heldBy"] = finding.heldBy;
+        m["unsureTracks"] = d.unsureTracks;
         QVariantList sides;
         for (const auto &side : d.sides) {
             QVariantMap sm;

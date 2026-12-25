@@ -255,6 +255,30 @@ int main()
         assert(!alignFromOneEnginePlaylist(twinned, diff[0], "engine", 5, key) && "an Engine reference is not narrowed");
         std::cout << "case 4 (one of two Engine playlists spelling a path is planned alone) OK\n";
     }
+    // A file that cannot be told from another has no key (#475).
+    {
+        const auto unsureKey = [](const std::string &path) {
+            return path.find("either") == std::string::npos ? path : std::string();
+        };
+        const std::vector<PlaylistCatalog> unsure = {
+            {"rekordbox", {row("rekordbox", "1", "a.mp3", {"Peak", "Same"}), row("rekordbox", "2", "either.mp3", {"Peak", "Same", "Only"})}},
+            {"engine", {row("engine", "21", "a.mp3", {"Same"}), row("engine", "22", "either3.mp3", {}),
+                        row("engine", "23", "either.mp3", {"Peak", "Same"}), row("engine", "24", "either2.mp3", {"Peak"})}},
+        };
+        const auto found = findPlaylistDifferences(unsure, unsureKey);
+        assert(found.size() == 2 && found[0].name == "Only" && found[1].name == "Peak"
+               && "\"Same\" names the same files in both");
+        const PlaylistDifference &only = found[0];
+        assert(only.unsureTracks == 1 && only.side("rekordbox")->members == 1 && only.side("rekordbox")->hasPlaylist);
+        assert(alignTo(only, "rekordbox", unsure, unsureKey).empty() && "no playlist is made for a track it cannot tell");
+        const PlaylistDifference &both = found[1];
+        assert(both.unsureTracks == 2 && both.side("engine")->members == 2 && both.side("engine")->hasPlaylist);
+        const auto followed = alignTo(both, "rekordbox", unsure, unsureKey);
+        assert(followed.size() == 1 && !followed[0].create && "Engine has the playlist, if only with what cannot be told");
+        assert(followed[0].add.size() == 1 && followed[0].add[0].sourceId == "21" && followed[0].remove.empty());
+        assert(alignTo(both, "engine", unsure, unsureKey).size() == 1 && "a.mp3 leaves rekordbox's, and nothing else");
+        std::cout << "case 5 (a file that cannot be told from another is never moved) OK\n";
+    }
     std::cout << "playlist_sync_test: all cases passed\n";
     return 0;
 }
