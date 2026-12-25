@@ -9440,7 +9440,8 @@ if(TARGET seabass_audio_qt AND SEABASS_TESTS)
         endif()
         foreach(_cues_after_write_case formats untouched late writes kept gone save failed another
                 grid grid-writes grid-kept analysed
-                rekordbox-mp3-place engine-mp3-place setting-off-place place-known snap-on-drawn-grid)
+                rekordbox-mp3-place engine-mp3-place setting-off-place place-known snap-on-drawn-grid
+                overlay-never-written overlay-file overlay-after-write)
             add_test(NAME playback_cues_after_write_${_cues_after_write_case}_test
                 COMMAND playback_cues_after_write_test
                 ${CMAKE_SOURCE_DIR}/tests/fixtures/cue-offsets ${_cues_after_write_case})

@@ -35,6 +35,11 @@
 //   place-known  which files have such a place, and when it is not known
 //   snap-on-drawn-grid  the beat nearest to a place of the player (#102): of
 //              the grid drawn for the side shown, and of no other
+//   overlay-never-written  hot cue pads edited and not saved (setStagedPads(),
+//              #102): seen in the cues and by the keys, the stick's cues
+//              untouched underneath, told once and nothing read for it
+//   overlay-file  they go with the file, not with the side
+//   overlay-after-write  taken off as the saved cues come in, in one change
 //
 // usage: playback_cues_after_write_test FIXTURE_DIR CASE
 
@@ -410,16 +415,18 @@ std::vector<CuePoint> dressed(double atMs)
 }
 
 // Written straight to the stick: DeviceLibrary's file is OneLibrary's too.
-void writeCues(const Stick &stick, const Row &row, double atMs)
+void writeCues(const Stick &stick, const Row &row, double atMs, const std::vector<CuePoint> &more = {})
 {
+    std::vector<CuePoint> cues = dressed(atMs);
+    cues.insert(cues.end(), more.begin(), more.end());
     if (row.format == Engine) {
-        LibdjinteropEngineCueWriter(stick.engine().toStdString()).writeHotCues(row.id.toStdString(), dressed(atMs));
+        LibdjinteropEngineCueWriter(stick.engine().toStdString()).writeHotCues(row.id.toStdString(), cues);
         return;
     }
     RekordboxCueWriter writer(stick.pioneer().toStdString());
     writer.setWritesCueNames(true);
     const std::string file = pathToUtf8(pathFromUtf8(row.file.toStdString()).filename());
-    writer.writeHotCues(rowOf(stick, Rekordbox, file).id.toStdString(), dressed(atMs));
+    writer.writeHotCues(rowOf(stick, Rekordbox, file).id.toStdString(), cues);
 }
 
 std::string bytesOf(const fs::path &file)
@@ -1495,6 +1502,297 @@ void testSnapOnDrawnGrid()
     check(!player.hasDrawnBeats() && !player.nearestBeat(5000).isValid(), "stopped");
 }
 
+QVariantMap padEdit(int pad, const char *kind)
+{
+    return {{QStringLiteral("pad"), pad}, {QStringLiteral("kind"), QString::fromLatin1(kind)}};
+}
+
+QVariantMap padEdit(int pad, const char *kind, double positionMs)
+{
+    QVariantMap edit = padEdit(pad, kind);
+    edit.insert(QStringLiteral("positionMs"), positionMs);
+    return edit;
+}
+
+QVariantMap named(QVariantMap edit, const char *name, const char *color)
+{
+    edit.insert(QStringLiteral("name"), QString::fromLatin1(name));
+    edit.insert(QStringLiteral("color"), QString::fromLatin1(color));
+    return edit;
+}
+
+// The cue on the pad, or its loop; empty for none.
+QVariantMap onPad(const QVariantList &cues, int pad, bool loop = false)
+{
+    for (const QVariant &value : cues) {
+        const QVariantMap cue = value.toMap();
+        if (cue.value("kind").toString() == QLatin1String("hot") && cue.value("hotCueNumber").toInt() == pad
+            && cue.value("isLoop").toBool() == loop) {
+            return cue;
+        }
+    }
+    return {};
+}
+
+bool unsaved(const QVariantMap &cue)
+{
+    return cue.value(QStringLiteral("unsaved")).toBool();
+}
+
+// How far the player has a cue of the Lavc file from where it is held (see
+// Lavc44100): 1105 samples earlier.
+constexpr double LavcShiftMs = -1105.0 / 44.1;
+
+void testOverlayNeverWritten()
+{
+    const Stick stick = copyStick("overlay_never_written");
+    for (const QString &format : {Rekordbox, OneLibrary, Engine}) {
+        const std::string name = format.toStdString();
+        const Row row = rowOf(stick, format, Lavc);
+        writeCues(stick, row, 1234);
+        const QVariantList before = freshCues(stick, row);
+        PlaybackController player;
+        loadListed(player, stick, row);
+        checkComes([&player] { return !player.analysisPending(); }, name + ": its analysis");
+        testing::settleAt(player, 0, false);
+        askForDetail(player);
+        const QVariantList stickHas = player.cues();
+        const QVariant place = player.cuePositionAt(5000.6);
+        const QVariantMap first = onPad(stickHas, 1);
+        check(sameCues(stickHas, before) && first.value("comment").toString() == QLatin1String("Drop")
+                  && onPad(stickHas, 3).isEmpty() && !onPad(stickHas, 2, true).isEmpty(),
+              name + ": a cue on pad 1, a loop on 2, 3 free");
+
+        const Told told(player);
+        QSignalSpy cuesTold(&player, &PlaybackController::cuesChanged);
+        QSignalSpy seeked(&player, &PlaybackController::seeked);
+        const int serial = player.trackSerial();
+        const auto lay = [&](const QVariantList &pads) { return player.setStagedPads(row.file, pads); };
+        const auto jumpsTo = [&](int pad, qint64 ms, const std::string &what) {
+            seeked.clear();
+            check(player.jumpToHotCue(pad) && seeked.count() == 1 && seeked.first().first().toLongLong() == ms,
+                  what + ": the key goes there");
+        };
+
+        const QVariantList edits{padEdit(1, "move", 2000), named(padEdit(3, "set", 3000), "New", "#00FF00")};
+        check(lay(edits), name + ": laid over the loaded track");
+        check(cuesTold.count() == 1, name + ": told once");
+        const QVariantMap moved = onPad(player.cues(), 1);
+        const QVariantMap added = onPad(player.cues(), 3);
+        checkAt(moved.value("positionMs").toDouble(), 2000 + LavcShiftMs, 0.01, name + ": the moved cue");
+        check(unsaved(moved) && moved.value("comment") == first.value("comment") && moved.value("color") == first.value("color"),
+              name + ": unsaved, its name and colour kept");
+        checkAt(added.value("positionMs").toDouble(), 3000 + LavcShiftMs, 0.01, name + ": the new cue");
+        check(unsaved(added) && added.value("comment").toString() == QLatin1String("New")
+                  && added.value("color").toString() == QLatin1String("#00FF00"), name + ": with its name and colour");
+        check(added.keys() == moved.keys(), name + ": a new cue has every part one of the stick's has");
+        check(player.cues().size() == stickHas.size() + 1 && onPad(player.cues(), 2, true) == onPad(stickHas, 2, true),
+              name + ": every other cue as it was");
+        jumpsTo(1, 1975, name + ": pad 1");
+        jumpsTo(3, 2975, name + ": pad 3");
+        check(player.stickCues() == stickHas, name + ": the stick's cues are untouched underneath");
+        check(player.cuePositionAt(5000.6) == place, name + ": and so is where a cue is written");
+        check(lay(edits) && cuesTold.count() == 1, name + ": the same pads are no news");
+
+        // Name and colour alone, then a colour left to the library.
+        check(lay({named(padEdit(1, "label"), "Again", "#0000FF")}) && cuesTold.count() == 2, name + ": other pads instead");
+        const QVariantMap label = onPad(player.cues(), 1);
+        check(label.value("positionMs") == first.value("positionMs") && label.value("comment").toString() == QLatin1String("Again")
+                  && label.value("color").toString() == QLatin1String("#0000FF") && unsaved(label),
+              name + ": a new name where the cue is");
+        check(onPad(player.cues(), 3).isEmpty(), name + ": the pads before are gone");
+        check(lay({padEdit(3, "set", 3000)}), name + ": no colour chosen");
+        check(onPad(player.cues(), 3).value("color").toString()
+                  == (format == Engine ? QStringLiteral("#AA55C4") : QString()), name + ": the one the save gives it");
+
+        // Engine has a loop and a cue side by side on one pad.
+        if (format == Engine) {
+            check(lay({padEdit(2, "set", 3000)}), name + ": a cue on the loop's pad");
+            check(onPad(player.cues(), 2, true) == onPad(stickHas, 2, true), name + ": beside it");
+            jumpsTo(2, 2975, name + ": the cue before the loop");
+        }
+        check(lay({padEdit(2, "clear")}) && player.cues() == stickHas, name + ": no loop is cleared");
+        check(lay({padEdit(1, "clear")}) && onPad(player.cues(), 1).isEmpty() && !player.jumpToHotCue(1),
+              name + ": a cleared pad is free");
+
+        // What there is nothing to show for.
+        QVariantMap nowhere = padEdit(3, "set");
+        nowhere.insert(QStringLiteral("positionMs"), QVariant());
+        check(lay({padEdit(3, "move", 3000), padEdit(3, "label"), nowhere, padEdit(9, "set", 3000), padEdit(3, "other", 3000)})
+                  && player.cues() == stickHas, name + ": no cue to move or name, no place, no such pad");
+
+        // The page's cues come in under the pads.
+        check(lay(edits), name + ": laid again");
+        cuesTold.clear();
+        check(player.takeCues(format, stick.library(format), row.id, {}) && cuesTold.count() == 1
+                  && player.stickCues().isEmpty() && player.cues().size() == 1 && unsaved(onPad(player.cues(), 3)),
+              name + ": over the stick's new cues too");
+        check(player.takeCues(format, stick.library(format), row.id, listedCues(stick, row)) && cuesTold.count() == 2,
+              name + ": and over those that were there");
+        check(lay({}) && cuesTold.count() == 3 && player.cues() == player.stickCues() && sameCues(player.cues(), before),
+              name + ": taken off, the stick's are there");
+        settle();
+        check(told.analysis + told.detail + told.loads == 0 && told.tempoAndKey.isEmpty() && player.trackSerial() == serial,
+              name + ": nothing else changed or was read");
+        check(sameCues(freshCues(stick, row), before), name + ": nor on the stick");
+    }
+}
+
+void testOverlayFile()
+{
+    const Stick stick = copyStick("overlay_file");
+    const Row row = rowOf(stick, Rekordbox, Lavc);
+    const Row engineSide = rowOf(stick, Engine, Lavc);
+    const Row other = rowOf(stick, Rekordbox, Lame);
+    writeCues(stick, row, 1234);
+    writeCues(stick, engineSide, 1234);
+    const QVariantList pads{padEdit(3, "set", 3000)};
+    const auto shows = [](const PlaybackController &p) { return unsaved(onPad(p.cues(), 3)); };
+    const auto show = [&](PlaybackController &p, const Stick &on, const Row &side) {
+        // The file stays the one that plays, whichever library lists it.
+        check(p.switchSide(side.format, on.library(side.format), side.id, row.file, QString(), QString(), QString(),
+                           listedCues(stick, side)), "a side shown: " + side.format.toStdString());
+    };
+    PlaybackController player;
+    check(!player.setStagedPads(row.file, pads), "nothing loaded");
+    load(player, stick, row, listedCues(stick, row));
+    check(!player.setStagedPads(other.file, pads) && !shows(player), "pads of another file are not taken");
+    check(player.setStagedPads(row.file, pads) && shows(player), "laid over");
+    testing::settleAt(player, 0, false);
+
+    QSignalSpy cuesTold(&player, &PlaybackController::cuesChanged);
+    show(player, stick, engineSide);
+    check(shows(player) && cuesTold.count() == 1, "still there on the other side, told once");
+    checkAt(onPad(player.cues(), 3).value("positionMs").toDouble(), 3000 + LavcShiftMs, 0.01, "at the same sound");
+    check(!unsaved(onPad(player.stickCues(), 1)) && onPad(player.stickCues(), 3).isEmpty(), "over that side's own cues");
+
+    // A browsed backup's side of the same audio.
+    const Stick backup = copyStick("overlay_file_backup");
+    check(seabass::infrastructure::local::writeBrowsedBackupMarker(backup.root, backup.root / "backup.zip", backup.root),
+          "marked as a browsed backup");
+    show(player, backup, row);
+    check(!shows(player) && !player.stickCues().isEmpty() && player.cues() == player.stickCues(), "a backup shows its own cues");
+    check(player.setStagedPads(row.file, pads) && !shows(player), "and no pads laid meanwhile");
+    show(player, stick, row);
+    check(shows(player), "back on the stick they are there");
+
+    load(player, stick, row, listedCues(stick, row));
+    check(shows(player), "the same file loaded again");
+    load(player, stick, other, listedCues(stick, other));
+    check(!shows(player) && player.cues() == player.stickCues(), "another track has none");
+    load(player, stick, row, listedCues(stick, row));
+    check(!shows(player), "and they do not come back by themselves");
+
+    // Laid by one who hears of the new track: part of that change.
+    cuesTold.clear();
+    {
+        QObject context;
+        QObject::connect(&player, &PlaybackController::trackChanged, &context,
+                         [&] { player.setStagedPads(row.file, pads); });
+        load(player, stick, row, listedCues(stick, row));
+    }
+    check(shows(player) && cuesTold.count() == 1, "laid as the track is told: told once");
+
+    player.loadFile(Rekordbox, stick.pioneer(), row.file, QString(), QString());
+    check(player.cues().isEmpty() && !player.setStagedPads(row.file, pads) && player.cues().isEmpty(),
+          "a file no library lists has none");
+    load(player, stick, row, listedCues(stick, row));
+    check(player.setStagedPads(row.file, pads), "laid over");
+    player.stop();
+    check(player.cues().isEmpty() && !player.setStagedPads(row.file, pads), "none when stopped");
+    load(player, stick, row, listedCues(stick, row));
+    check(!shows(player), "nor after it");
+}
+
+void testOverlayAfterWrite()
+{
+    const Stick stick = copyStick("overlay_after_write");
+    double at = 1234;
+    for (const QString &format : {Rekordbox, OneLibrary, Engine}) {
+        const std::string name = format.toStdString();
+        const Row row = rowOf(stick, format, Lavc);
+        CuePoint added;
+        added.kind = CuePoint::Kind::Hot;
+        added.hotCueNumber = 3;
+        added.positionMs = 3000;
+        added.color = "#E62828";
+        added.comment = "New";
+        writeCues(stick, row, at);
+        const QVariantList pads{named(padEdit(3, "set", 3000), "New", "#E62828")};
+        PlaybackController player;
+        load(player, stick, row, listedCues(stick, row));
+        check(player.setStagedPads(row.file, pads), name + ": laid over");
+
+        // Every time the cues are told, whether the pad is taken.
+        QList<bool> taken;
+        QObject context;
+        QObject::connect(&player, &PlaybackController::cuesChanged, &context,
+                         [&] { taken.append(!onPad(player.cues(), 3).isEmpty()); });
+        QSignalSpy readAgain(&player, &PlaybackController::rowReadAgain);
+
+        // As after a save that failed: nobody takes them off.
+        at += 100;
+        writeUnder(player, stick, [&] { writeCues(stick, row, at); });
+        settle();
+        check(readAgain.count() == 1 && readAgain.first().first().toBool() && taken == QList<bool>{true},
+              name + ": read again, told once");
+        check(unsaved(onPad(player.cues(), 3)) && sameCues(player.stickCues(), freshCues(stick, row)),
+              name + ": the pads stay over the new cues");
+        writeUnder(player, stick, [] {});
+        settle();
+        check(readAgain.count() == 2 && taken.size() == 1, name + ": read again with nothing new: said, the cues are no news");
+
+        // Saved: off as the stick's cue is in.
+        QObject saved;
+        QObject::connect(&player, &PlaybackController::rowReadAgain, &saved, [&](bool cuesRead) {
+            check(cuesRead && player.setStagedPads(row.file, {}), name + ": taken off");
+        });
+        taken.clear();
+        writeUnder(player, stick, [&] { writeCues(stick, row, at, {added}); });
+        check(unsaved(onPad(player.cues(), 3)) && taken.isEmpty(), name + ": there until the new cues are in");
+        settle();
+        const QVariantMap now = onPad(player.cues(), 3);
+        check(taken == QList<bool>{true}, name + ": one change, and the pad never free");
+        check(!unsaved(now) && now.value("comment").toString() == QLatin1String("New")
+                  && player.cues() == player.stickCues() && sameCues(player.cues(), freshCues(stick, row)),
+              name + ": the stick's own cue");
+        checkAt(now.value("positionMs").toDouble(), 3000 + LavcShiftMs, 0.51, name + ": where the pad was");
+        at += 100;
+    }
+
+    // An answer comes also where there are no cues in it.
+    const Row row = rowOf(stick, Rekordbox, Lavc);
+    const Row engineSide = rowOf(stick, Engine, Lavc);
+    {
+        PlaybackController player;
+        load(player, stick, Row{Rekordbox, QStringLiteral("99999"), row.file}, Stale);
+        QSignalSpy readAgain(&player, &PlaybackController::rowReadAgain);
+        writeUnder(player, stick, [] {});
+        settle();
+        check(readAgain.count() == 1 && !readAgain.first().first().toBool(), "a row that is gone: said, not read");
+    }
+    {
+        PlaybackController player;
+        load(player, stick, row, listedCues(stick, row));
+        testing::settleAt(player, 0, false);
+        QSignalSpy readAgain(&player, &PlaybackController::rowReadAgain);
+        writeUnder(player, stick, [] {});
+        check(player.switchSide(Engine, stick.engine(), engineSide.id, engineSide.file, QString(), QString(), QString(),
+                                listedCues(stick, engineSide)), "the side changed while it is read");
+        settle();
+        check(readAgain.count() == 1 && !readAgain.first().first().toBool(), "the last side's answer: said, not taken");
+    }
+    {
+        PlaybackController player;
+        load(player, stick, row, listedCues(stick, row));
+        QSignalSpy readAgain(&player, &PlaybackController::rowReadAgain);
+        writeUnder(player, stick, [] {});
+        load(player, stick, rowOf(stick, Rekordbox, Lame), {});
+        settle();
+        check(readAgain.isEmpty(), "another track loaded: nothing said of the last");
+    }
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -1508,7 +1806,9 @@ int main(int argc, char **argv)
         {"analysed", testAnalysed},
         {"rekordbox-mp3-place", testRekordboxMp3Place}, {"engine-mp3-place", testEngineMp3Place},
         {"setting-off-place", testSettingOffPlace}, {"place-known", testPlaceKnown},
-        {"snap-on-drawn-grid", testSnapOnDrawnGrid}};
+        {"snap-on-drawn-grid", testSnapOnDrawnGrid},
+        {"overlay-never-written", testOverlayNeverWritten}, {"overlay-file", testOverlayFile},
+        {"overlay-after-write", testOverlayAfterWrite}};
     if (argc < 3) {
         std::cerr << "usage: playback_cues_after_write_test FIXTURE_DIR CASE\n";
         return 2;
