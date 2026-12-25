@@ -2478,14 +2478,16 @@ void damagedEngineCues(Check &check, const fs::path &fixture)
 // ---- A10 ---------------------------------------------------------------------------
 
 // A PCO2 entry's name, colour id and RGB, as its bytes have them. Not the
-// palette code before the RGB, which only rekordbox knows.
+// palette code before the RGB, which only rekordbox knows. An RGB of zeros
+// and an entry that ends before it are both a cue without a colour.
 std::string wordsOf(const rig::CueEntry &cue)
 {
     const std::string &raw = cue.bytes;
     const std::size_t name = rig::getBE(raw, 40);
     const std::size_t colour = 44 + name + 1;
+    const std::string rgb = raw.size() >= colour + 3 ? raw.substr(colour, 3) : std::string();
     return "name " + hex(raw.substr(44, name)) + " colour id " + hex(raw.substr(28, 1)) + " RGB "
-        + (raw.size() >= colour + 3 ? hex(raw.substr(colour, 3)) : std::string("none"));
+        + (rgb.find_first_not_of('\0') == std::string::npos ? std::string("none") : hex(rgb));
 }
 
 std::vector<rig::CueEntry> modernCues(const VirtualStick &stick, const StickTrack &track)

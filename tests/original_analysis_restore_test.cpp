@@ -567,12 +567,14 @@ int main(int argc, char **argv)
     }
     invalidate();
     // Name, colour, kind and loop of every cue, places aside.
+    // Black is said as no colour: a cue without one reads as either, as its
+    // entry has it.
     const auto saidOf = [](const domain::Track &track) {
         std::string out;
         for (const auto &cue : track.cues) {
             out += (cue.kind == domain::CuePoint::Kind::Hot ? "pad " + std::to_string(cue.hotCueNumber) : std::string("memory"))
                 + (cue.isLoop ? " loop " + std::to_string(std::lround((cue.loopEndMs - cue.positionMs) / 100.0)) : "")
-                + " '" + cue.comment + "' " + cue.color + "; ";
+                + " '" + cue.comment + "' " + (cue.color == "#000000" ? std::string() : cue.color) + "; ";
         }
         return out;
     };
