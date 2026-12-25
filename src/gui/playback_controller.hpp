@@ -365,6 +365,10 @@ public:
     // Returns false, with nothing changed, where `filePath` is not the loaded
     // track's or no library lists what plays.
     Q_INVOKABLE bool setStagedPads(const QString &filePath, const QVariantList &pads);
+    // Such pads laid over the cues of a library of `format`: for a list that is
+    // not the player's (the track details'). `shiftMs` takes the places of the
+    // pads to the timeline `cues` are on.
+    static QVariantList layPads(const QVariantList &cues, const QVariantList &pads, double shiftMs, const QString &format);
 
     // Reads a track's waveform preview without touching playback state --
     // for a read-only preview (e.g. the Library page's per-track info
@@ -637,7 +641,8 @@ private:
     QVariantList m_shownCues;
     // Either differs from what the last cuesChanged told.
     bool m_cuesUntold = false;
-    // `stick` with the staged pads over them: the only place that lays them.
+    // `stick` with the staged pads over them (layPads()), where the track loaded
+    // can have any.
     QVariantList withStagedPads(const QVariantList &stick) const;
     // Sets both lists; tellOfCues() says so, once, if there is news.
     void takeStickCues(const QVariantList &cues);

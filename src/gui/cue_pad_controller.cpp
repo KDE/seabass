@@ -51,6 +51,11 @@ bool isPad(int pad)
     return pad >= 1 && pad <= Pads;
 }
 
+QString savingText()
+{
+    return QStringLiteral("Seabass is saving to the stick. Hot cues can be changed again when it is done.");
+}
+
 QString notChanged(int pad, const QString &why)
 {
     return QStringLiteral("Hot cue %1 was not changed: ").arg(pad) + why;
@@ -220,6 +225,7 @@ void CuePadController::attachSession()
                 const Change change = at->second;
                 m_staged.erase(at);
                 ++m_pendingRevision;
+                m_saveTookPads = true;
                 if (m_session->lastSkippedIds().contains(id)) {
                     const QString why = change->whyLeftAlone();
                     m_leftAlone[id] = QStringLiteral("Hot cue %1 was left alone: ").arg(change->staged().edit.pad)
@@ -233,10 +239,13 @@ void CuePadController::attachSession()
                     || (m_player && !m_player->currentLibraryPath().isEmpty()
                         && samePlace(QString::fromStdString(change->filePath()), m_player->currentFilePath()));
             });
-            connect(m_session, &LibraryEditSession::saveFinished, this, [this](const QVariantMap &) {
+            connect(m_session, &LibraryEditSession::saveFinished, this, [this](const QVariantMap &summary) {
                 // Saved or put back or undone: the catalogs may be others now.
                 m_index = {};
                 read();
+                if (std::exchange(m_saveTookPads, false) || summary.value(QStringLiteral("undo")).toBool()) {
+                    emit padsSaved();
+                }
             });
             connect(m_session, &LibraryEditSession::stateChanged, this, [this]() {
                 if (m_session->writing() && m_request.busy()) {
@@ -282,13 +291,18 @@ void CuePadController::tellPlayer()
         return;
     }
     const QString file = m_player->currentFilePath();
+    m_player->setStagedPads(file, stagedPads(file));
+}
+
+QVariantList CuePadController::stagedPads(const QString &file) const
+{
     QVariantList pads;
     for (int pad = 1; pad <= Pads; ++pad) {
-        const auto at = m_staged.find(CuePadChange::idFor(pad, file.toStdString()));
-        if (at == m_staged.end()) {
+        const Change change = stagedOn(file, pad);
+        if (!change) {
             continue;
         }
-        const PadEdit edit = at->second->staged().edit;
+        const PadEdit edit = change->staged().edit;
         const char *kind = edit.kind == PadEdit::Kind::Set ? "set"
             : edit.kind == PadEdit::Kind::Move             ? "move"
             : edit.kind == PadEdit::Kind::Label            ? "label"
@@ -304,7 +318,7 @@ void CuePadController::tellPlayer()
         }
         pads << map;
     }
-    m_player->setStagedPads(file, pads);
+    return pads;
 }
 
 void CuePadController::showTrack(const QString &format, const QString &libraryPath, const QString &sourceId,
@@ -384,7 +398,7 @@ QString CuePadController::whyNotNow() const
                               "saved yet are kept.");
     }
     if (m_session->writing()) {
-        return QStringLiteral("Seabass is saving to the stick. Hot cues can be changed again when it is done.");
+        return savingText();
     }
     if (m_state == State::Reading) {
         return QStringLiteral("Reading the cue points on the stick...");
@@ -481,9 +495,9 @@ void CuePadController::take(Read &&read)
     emit padsChanged();
 }
 
-CuePadController::Change CuePadController::stagedOn(int pad) const
+CuePadController::Change CuePadController::stagedOn(const QString &file, int pad) const
 {
-    const auto at = m_staged.find(CuePadChange::idFor(pad, m_file.toStdString()));
+    const auto at = m_staged.find(CuePadChange::idFor(pad, file.toStdString()));
     return at == m_staged.end() ? nullptr : at->second;
 }
 
@@ -492,13 +506,39 @@ bool CuePadController::hasUnsaved(const QString &filePath) const
     if (m_staged.empty() || filePath.isEmpty()) {
         return false;
     }
-    const std::string file = filePath.toStdString();
     for (int pad = 1; pad <= Pads; ++pad) {
-        if (m_staged.count(CuePadChange::idFor(pad, file)) > 0) {
+        if (stagedOn(filePath, pad)) {
             return true;
         }
     }
     return false;
+}
+
+QVariantList CuePadController::unsavedOn(const QString &filePath) const
+{
+    QVariantList edits;
+    for (int pad = 1; pad <= Pads && hasUnsaved(filePath); ++pad) {
+        if (const Change change = stagedOn(filePath, pad)) {
+            edits << QVariantMap{{QStringLiteral("pad"), pad}, {QStringLiteral("change"), change->description()}};
+        }
+    }
+    return edits;
+}
+
+QStringList CuePadController::leftAloneOn(const QString &filePath) const
+{
+    QStringList notes;
+    for (int pad = 1; pad <= Pads && !m_leftAlone.empty(); ++pad) {
+        if (const auto at = m_leftAlone.find(CuePadChange::idFor(pad, filePath.toStdString())); at != m_leftAlone.end()) {
+            notes << at->second;
+        }
+    }
+    return notes;
+}
+
+QVariantList CuePadController::withUnsaved(const QString &format, const QString &filePath, const QVariantList &cues) const
+{
+    return hasUnsaved(filePath) ? PlaybackController::layPads(cues, stagedPads(filePath), 0.0, format) : cues;
 }
 
 CuePadController::Shown CuePadController::shown(int pad) const
@@ -789,14 +829,14 @@ bool CuePadController::setInEveryLibrary(int pad)
     return stage(edit);
 }
 
-bool CuePadController::takeBack(int pad)
+bool CuePadController::takeBackOn(const QString &filePath, int pad)
 {
-    const Change change = isPad(pad) ? stagedOn(pad) : nullptr;
+    const Change change = isPad(pad) ? stagedOn(filePath, pad) : nullptr;
     if (!change || !m_session) {
         return refuse(QStringLiteral("There is no unsaved change of this hot cue to take back."));
     }
     if (m_session->writing()) {
-        return refuse(whyNotNow());
+        return refuse(savingText());
     }
     m_playerReads = false;
     m_session->unstage(change->id());

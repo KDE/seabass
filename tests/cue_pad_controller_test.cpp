@@ -20,6 +20,8 @@
 //   add-cue    Add Cue and a pad edit on one pad, either first
 //   player     what the player shows, through a save and without a flicker
 //   stick-gone the stick pulled and put back
+//   details    the edits of a track the pads are not shown of, as the track
+//              details ask for them; and when a list of tracks is out of date
 //
 // usage: cue_pad_controller_test FIXTURE_DIR CASE
 
@@ -817,6 +819,54 @@ void testStickGone()
           "back: read again, the edit still there");
 }
 
+void testDetails()
+{
+    const Stick stick = copyStick("pads_details");
+    Page page(stick, Lame);
+    const Row lame = rowOf(stick, Rekordbox, Lame);
+    const Row inEngine = rowOf(stick, Engine, Lame);
+    check(page.pads.setAt(6, PressedMs) && page.pads.clear(1), "a pad set, one cleared");
+    // The pads go on to another track, which has an edit of its own.
+    page.play(Lavc);
+    page.show(Lavc);
+    page.ready();
+    check(page.pads.clear(1), "one cleared on another track");
+
+    const QVariantList edits = page.pads.unsavedOn(lame.file);
+    check(edits.size() == 2 && edits.at(0).toMap().value("pad").toInt() == 1 && edits.at(1).toMap().value("pad").toInt() == 6,
+          "the two edits of the first track, in the order of the pads");
+    check(!edits.at(0).toMap().value("change").toString().isEmpty() && !edits.at(1).toMap().value("change").toString().isEmpty(),
+          "in words: " + edits.at(1).toMap().value("change").toString().toStdString());
+    check(page.pads.unsavedOn(QStringLiteral("/nowhere.mp3")).isEmpty(), "none of a track without any");
+    const QVariantList shown = page.pads.withUnsaved(Rekordbox, lame.file, lame.cues);
+    checkAt(onPad(shown, 6).value("positionMs").toDouble(), LameMs, 0.0, "its cues with them, on the timeline cues are held on");
+    check(onPad(shown, 1).isEmpty() && !onPad(shown, 3).isEmpty() && !onPad(lame.cues, 1).isEmpty(),
+          "pad 1 is off, the others stay");
+    const QVariantMap engines = onPad(page.pads.withUnsaved(Engine, inEngine.file, inEngine.cues), 6);
+    check(!engines.value("color").toString().isEmpty() && onPad(shown, 6).value("color").toString().isEmpty(),
+          "in Engine's colour for the pad there, in none here");
+
+    check(page.pads.takeBackOn(lame.file, 1), "taken back: " + page.pads.message().toStdString());
+    check(page.pads.unsavedOn(lame.file).size() == 1 && page.unsaved(1) && page.session->pendingCount() == 2,
+          "on that track, not on the one shown");
+    check(!page.pads.takeBackOn(lame.file, 1) && !page.pads.message().isEmpty(), "none left: said");
+
+    // Another program puts a cue on pad 6 of the first track.
+    writeCues(stick, Lame, {hot(1, 7000, "Drop", "#E62828"), hot(6, 9000, "Theirs")}, std::nullopt);
+    QSignalSpy outOfDate(&page.pads, &CuePadController::padsSaved);
+    run(page.session, [&] { page.session->save(); });
+    page.ready();
+    check(outOfDate.count() == 1, "the list of tracks is told once");
+    check(page.pads.leftAloneOn(lame.file).size() == 1 && page.pads.leftAloneOn(rowOf(stick, Rekordbox, Lavc).file).isEmpty(),
+          "left alone is said of the track it was");
+    QVariantMap undone = run(page.session, [&] { page.session->undoLastSave(); });
+    if (!undone.value("undoQuestion").toString().isEmpty()) {
+        undone = run(page.session, [&] { page.session->undoLastSaveOverAsked(); });
+    }
+    check(undone.value("error").toString().isEmpty(), "undone: " + undone.value("error").toString().toStdString());
+    check(outOfDate.count() >= 2, "and told of Undo Last Save");
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -826,7 +876,8 @@ int main(int argc, char **argv)
         {"staged-then-saved", testStagedThenSaved}, {"merged", testMerged}, {"left-alone", testLeftAlone},
         {"failed-save", testFailedSave}, {"between-edits", testBetweenEdits}, {"refusals", testRefusals},
         {"damaged", testDamaged}, {"late", testLate}, {"mp3-setting", testMp3Setting}, {"add-cue", testAddCue},
-        {"player", testPlayer}, {"stick-gone", testStickGone}};
+        {"player", testPlayer}, {"stick-gone", testStickGone},
+        {"details", testDetails}};
     if (argc < 3) {
         std::cerr << "usage: cue_pad_controller_test FIXTURE_DIR CASE\n";
         return 2;

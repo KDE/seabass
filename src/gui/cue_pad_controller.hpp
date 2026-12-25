@@ -134,11 +134,22 @@ public:
     // every library that lists the track.
     Q_INVOKABLE bool setInEveryLibrary(int pad);
     // The edit of the pad that is not saved goes.
-    Q_INVOKABLE bool takeBack(int pad);
+    Q_INVOKABLE bool takeBack(int pad) { return takeBackOn(m_file, pad); }
     Q_INVOKABLE void clearMessage() { setMessage({}); }
 
     // Whether pads of the track are edited and not saved.
     Q_INVOKABLE bool hasUnsaved(const QString &filePath) const;
+
+    // For the track details, which can show another track than `pads` has. The
+    // edits of a track not saved, a map for each: `pad`, and `change` in words.
+    Q_INVOKABLE QVariantList unsavedOn(const QString &filePath) const;
+    // Why the last save left edits of it alone, a sentence for each: see
+    // `leftAlone` of `pads`.
+    Q_INVOKABLE QStringList leftAloneOn(const QString &filePath) const;
+    // The library's cues of a track, on the timeline cues are held on, as they
+    // are with its edits saved.
+    Q_INVOKABLE QVariantList withUnsaved(const QString &format, const QString &filePath, const QVariantList &cues) const;
+    Q_INVOKABLE bool takeBackOn(const QString &filePath, int pad);
 
     // Test seams. Run by every read of the stick, on its worker thread,
     // before it reads; and what is asked whether a stick is read-only, no
@@ -151,6 +162,9 @@ signals:
     void playerChanged();
     void padsChanged();
     void messageChanged();
+    // A save or Undo Last Save ended that may have changed the cues of a
+    // track: a list of the stick's tracks is out of date.
+    void padsSaved();
 
 private:
     using Change = std::shared_ptr<const CuePadChange>;
@@ -184,7 +198,10 @@ private:
     // The edits staged in the session, as it has them now.
     void takeStaged();
     void tellPlayer();
-    Change stagedOn(int pad) const;
+    Change stagedOn(int pad) const { return stagedOn(m_file, pad); }
+    Change stagedOn(const QString &file, int pad) const;
+    // Those of a file, as PlaybackController::setStagedPads() takes them.
+    QVariantList stagedPads(const QString &file) const;
     QVariantMap padMap(int pad) const;
     // The cue shown on a pad with its edit applied, in the library the track
     // is shown from, else in the first that has one.
@@ -232,6 +249,8 @@ private:
     std::map<QString, Change> m_saved;
     std::map<QString, QString> m_leftAlone;
     int m_pendingRevision = 0;
+    // The save under way took edits, or left some alone.
+    bool m_saveTookPads = false;
     // A save took edits of the loaded track: they stay over the player's cues
     // until it has read them itself (PlaybackController::rowReadAgain()).
     bool m_playerReads = false;

@@ -1172,8 +1172,14 @@ QVariantList PlaybackController::withStagedPads(const QVariantList &stick) const
         || infrastructure::local::BrowsedBackupRoot::atOrAbove(pathFromUtf8(m_currentLibraryPath.toStdString()))) {
         return stick;
     }
-    QVariantList shown = stick;
-    for (const QVariant &value : m_stagedPads) {
+    return layPads(stick, m_stagedPads, m_cueShiftMs, m_currentFormat);
+}
+
+QVariantList PlaybackController::layPads(const QVariantList &cues, const QVariantList &pads, double shiftMs,
+                                         const QString &format)
+{
+    QVariantList shown = cues;
+    for (const QVariant &value : pads) {
         const QVariantMap edit = value.toMap();
         const QString kind = edit.value(QStringLiteral("kind")).toString();
         const int pad = edit.value(QStringLiteral("pad")).toInt();
@@ -1210,7 +1216,7 @@ QVariantList PlaybackController::withStagedPads(const QVariantList &stick) const
             // Where load() puts a cue of that place.
             const QVariantMap place{{QStringLiteral("positionMs"), positionMs}};
             cue.insert(QStringLiteral("positionMs"),
-                       shiftedCues({place}, m_cueShiftMs).first().toMap().value(QStringLiteral("positionMs")));
+                       shiftedCues({place}, shiftMs).first().toMap().value(QStringLiteral("positionMs")));
         }
         if (const QVariant name = edit.value(QStringLiteral("name")); name.isValid()) {
             cue.insert(QStringLiteral("comment"), name.toString());
@@ -1219,7 +1225,7 @@ QVariantList PlaybackController::withStagedPads(const QVariantList &stick) const
             cue.insert(QStringLiteral("color"), color.toString());
         }
         // The colour the save gives an Engine cue without one.
-        if (m_currentFormat == QLatin1String("engine") && cue.value(QStringLiteral("color")).toString().isEmpty()) {
+        if (format == QLatin1String("engine") && cue.value(QStringLiteral("color")).toString().isEmpty()) {
             const domain::PadColour own = domain::engineDefaultPadColour(pad);
             cue.insert(QStringLiteral("color"), QString::asprintf("#%02X%02X%02X", own.r, own.g, own.b));
         }
