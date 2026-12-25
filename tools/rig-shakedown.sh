@@ -1014,15 +1014,9 @@ fill_and_run() {  # <leave KB> <full test name> <records may appear: 0|1> <keep 
         sync
         echo "filler removed; $(/bin/df -hP "$F4_STICK" | awk 'NR==2 {print $4}') free again"
     fi
-    # A refused undo leaves the save in place, so the pre-save baseline is
-    # not what the stick should hold. The test has then compared the files
-    # before and after the refusal itself, and prints this line after it.
-    if grep -q "refused cleanly; the save stays" "$out/live-${test//:/_}.txt" 2>/dev/null; then
-        echo "the undo was refused and left the stick as the save did (compared by the test):"
-        echo "  not compared with the baseline from before the save"
-    else
-        unchanged_catalogs "$F4_STICK" || rc=1
-    fi
+    # A refused save wrote nothing, and the undo's test ends with the undo
+    # gone through: either way the stick is as it was before.
+    unchanged_catalogs "$F4_STICK" || rc=1
     return $rc
 }
 
@@ -1039,14 +1033,16 @@ full_stick() {
     fill_and_run 256 LiveFullStick::test_saveOnAFullStickFailsCleanly 0 "$keep"
 }
 
-# Issue #27: the same stick filled to leave room for the save and little
-# more. Besides its backup record (460 KB) a save now needs what putting it
-# back could take: twice the largest database (330 KB), 64 KB for each file
-# and 1 MB (#470), so about 2.5 MB, and 3 MB here. The undo then finds some
-# 2.5 MB and needs about 1.25 MB, so it normally fits: a save that leaves
-# its undo no room is what #470 refuses. The test takes either, a whole undo
-# or one refused for space that says so (one that blamed the backup is what
-# #27 was). Records may appear: the save's own, and the undo's copy.
+# Issue #27: the same stick filled to leave room for the save. Besides its
+# backup a save needs what putting it back could take: twice the largest
+# database, 64 KB for each file and 1 MB (#470). How much that is for this
+# save on the small virtual stick is measured, not worked out:
+# tests/full_stick_save_docker.sh <build> smallest-room-rig prints it. The
+# margin here is that and about 1 MB for a stick with larger databases.
+# The save leaves its undo enough room, so the test fills the stick again to
+# see it refused for space, saying so (a refusal that blamed the backup is
+# what #27 was), takes that filling away and sees it go through. Records may
+# appear: the save's own, and the undo's copy.
 # F4, the margin in between, and the only one of the three that can see
 # a backup record left behind.
 #
@@ -1058,7 +1054,7 @@ full_stick() {
 #           can run at all; the store clears up its own half-written
 #           record, nothing is left, and the check passes having tested
 #           nothing about the discard.
-#   3 MB    everything fits. The save succeeds; this is the undo's pass.
+#   4 MB    everything fits. The save succeeds; this is the undo's pass.
 #
 # Between them the backup fits (about 460 KB on these sticks) and what is
 # left does not do to put the save back, so it is refused before its first
@@ -1091,7 +1087,7 @@ full_stick_undo() {
     # already on the stick. C6 removes it.
     local keep=0
     f4_real_stick && rig_wants C6-target-too-small && keep=1
-    fill_and_run 3072 LiveFullStick::test_undoOnANearlyFullStick 1 "$keep"
+    fill_and_run 4096 LiveFullStick::test_undoOnANearlyFullStick 1 "$keep"
 }
 
 cli_sync_dry_run() {

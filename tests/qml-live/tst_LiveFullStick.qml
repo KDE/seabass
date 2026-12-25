@@ -174,57 +174,66 @@ TestCase {
         return all;
     }
 
-    // Issue #27: a save that fitted, and an undo with little room. The rig's
-    // second fill leaves what the save asks for (about 2.5 MB, #470), which
-    // normally does for its undo as well: that keeps a copy of what it
-    // overwrites and then writes the files back beside the old ones. Either
-    // the undo goes through whole, or it is refused for space up front --
-    // saying so, never "could not read the backup", and leaving the catalogs
-    // readable and the save as it was.
+    // Issue #27: a save that fitted, and an undo that does not. A save asks
+    // for more room than its undo needs (#470), so what the rig left for the
+    // one does for the other: the stick is filled again in between. The undo
+    // is refused for space up front, saying so, never "could not read the
+    // backup", with every library file as the save left it. Once that filling
+    // is gone, the same undo goes through whole.
+    readonly property int undoRoom: 384 * 1024
+    function cleanup() {
+        if (stickRoot.length > 0) {
+            stickFixture.emptyTheRigsStick(stickRoot);
+        }
+    }
+    function undoOnce(s) {
+        const undone = createTemporaryObject(spyComponent, testCase, {target: s, signalName: "saveFinished"});
+        s.undoLastSave();
+        tryVerify(() => undone.count > 0, 600000);
+        const undo = undone.signalArguments[0][0];
+        compare(EditSessionRegistry.anyWriting, false);
+        return undo;
+    }
     function test_undoOnANearlyFullStick() {
         if (typeof liveRigFullStick === "undefined" || !liveRigFullStick) {
             skip("SEABASS_RIG_FULL_STICK is not set: the rig fills the stick for this one");
         }
-        var run = stageOneCueAndSave();
-        var s = run.s, summary = run.summary;
+        const run = stageOneCueAndSave();
+        const s = run.s, summary = run.summary;
         // This is the undo's check, so the save has to have fitted: the
         // rig leaves room for it on this pass on purpose.
         compare(summary.error, "", "the save fitted (the rig's second fill leaves room for it)");
         compare(summary.written, run.staged);
         verify(s.canUndo === true, "the save left something to undo");
 
-        var saved = libraryFiles();
+        const saved = libraryFiles();
         verify(saved.length > 0, "there are library files to compare");
-        var undone = createTemporaryObject(spyComponent, testCase, {target: s, signalName: "saveFinished"});
-        s.undoLastSave();
-        tryVerify(function() { return undone.count > 0; }, 600000);
-        var undo = undone.signalArguments[0][0];
-        console.log("  undo on a nearly full stick: " + Live.summaryLine(undo));
-        compare(EditSessionRegistry.anyWriting, false);
+        const free = stickFixture.fillTheRigsStick(stickRoot, undoRoom);
+        console.log("  filled again after the save: " + free + " bytes free");
+        verify(free >= 0 && free < undoRoom + 64 * 1024, "the stick is full enough to refuse the undo");
+        const refused = undoOnce(s);
+        console.log("  undo on a nearly full stick: " + Live.summaryLine(refused));
         // Before anything reads the catalogs again.
-        var afterUndo = libraryFiles();
+        compare(libraryFiles(), saved, "a refused undo leaves every library file as the save left it");
+        verify(refused.error.indexOf("MB free on the stick") >= 0, "the undo says how much room it needs: " + refused.error);
+        verify(refused.error.indexOf("could not read") < 0 && refused.error.indexOf("damaged") < 0,
+               "and does not blame the backup: " + refused.error);
+        verify(s.canUndo === true, "and stays on offer");
 
-        var readBack = createTemporaryObject(scanController, testCase);
+        stickFixture.emptyTheRigsStick(stickRoot);
+        const undo = undoOnce(s);
+        console.log("  undo with that room back: " + Live.summaryLine(undo));
+        compare(undo.error, "", "the room a save asks for does for its undo");
+        // The runner then checks the catalogs against the baseline from
+        // before the save, which a whole undo returns them to.
+        compare(undo.written, undo.total, "an undo that reports success put everything back");
+        verify(undo.written > 0);
+
+        const readBack = createTemporaryObject(scanController, testCase);
         readBack.scan("rekordbox", rekordboxPath);
-        tryVerify(function() { return Live.settled(readBack); }, 300000);
+        tryVerify(() => Live.settled(readBack), 300000);
         verify(readBack.tracks.trackCount() > 0, "the catalogs still read after the undo");
         console.log("  catalogs still read: " + readBack.tracks.trackCount() + " tracks");
-
-        if (undo.error.length > 0) {
-            verify(undo.error.indexOf("MB free on the stick") >= 0 || undo.error.indexOf("could not write") >= 0
-                   || undo.error.indexOf("could not keep a copy") >= 0,
-                   "an undo that fails on a full stick says the stick is the problem: " + undo.error);
-            verify(undo.error.indexOf("could not read") < 0 && undo.error.indexOf("damaged") < 0,
-                   "and does not blame the backup: " + undo.error);
-            compare(afterUndo, saved, "a refused undo leaves every library file as the save left it");
-            console.log("  refused cleanly; the save stays and the stick's reference restore follows");
-        } else {
-            // A whole undo, or nothing: the runner then checks the catalogs
-            // against the baseline, which a whole undo returns them to.
-            compare(undo.written, undo.total, "an undo that reports success put everything back");
-            verify(undo.written > 0);
-            console.log("  the undo fitted; the catalogs are compared with the baseline next");
-        }
         EditSessionRegistry.closeSession(testCase.libraryId);
     }
 }

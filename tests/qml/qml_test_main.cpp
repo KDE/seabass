@@ -16,6 +16,7 @@
 #include <QDir>
 #include <QDirIterator>
 #include <QFileInfo>
+#include <QStorageInfo>
 #include <QElapsedTimer>
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -1119,6 +1120,43 @@ public:
         }
         m_roots.append(QString::fromStdString(seabass::pathToUtf8(root)));
         return m_roots.last();
+    }
+
+    // Fills the volume of `root` until about `leaveBytes` are free, and says
+    // what is free then; -1 when it could not. For the rig's stick alone,
+    // which its runner has filled already: one with more than 64 MB free is
+    // not that, and gets nothing written. The names are the runner's, which
+    // removes them should the test not get to emptyTheRigsStick().
+    Q_INVOKABLE double fillTheRigsStick(const QString &root, double leaveBytes) const
+    {
+        QStorageInfo volume(root);
+        if (!qEnvironmentVariableIsSet("SEABASS_RIG_FULL_STICK") || !volume.isValid()
+            || volume.bytesAvailable() > 64LL * 1024 * 1024) {
+            return -1;
+        }
+        // Looked at again after each piece: what is free is only known once
+        // it is on the stick. In clusters of the rig's sticks.
+        constexpr qint64 Cluster = 32 * 1024;
+        for (int piece = 0; piece < 8; ++piece) {
+            volume.refresh();
+            const qint64 clusters = (volume.bytesAvailable() - static_cast<qint64>(leaveBytes)) / Cluster;
+            if (clusters < 1) {
+                break;
+            }
+            if (!seabass::infrastructure::writeFileDurablyAtomic(
+                    QStringLiteral("%1/RIG-FILLER-undo%2.bin").arg(root).arg(piece).toStdString(),
+                    std::string(static_cast<std::size_t>(clusters * Cluster), 'f'))) {
+                return -1;
+            }
+        }
+        volume.refresh();
+        return static_cast<double>(volume.bytesAvailable());
+    }
+    Q_INVOKABLE void emptyTheRigsStick(const QString &root) const
+    {
+        for (int piece = 0; piece < 8; ++piece) {
+            QFile::remove(QStringLiteral("%1/RIG-FILLER-undo%2.bin").arg(root).arg(piece));
+        }
     }
 
     // Every file under a stick's root with its SHA-256, sorted: what a test
