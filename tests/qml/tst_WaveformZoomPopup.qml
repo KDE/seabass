@@ -60,6 +60,12 @@ TestCase {
             property bool playing: false
             property var waveform: []
             property var cues: [{kind: "hot", hotCueNumber: 1, positionMs: 64000, color: "#ff0000", isLoop: false}]
+            // Without the edits not saved (PlaybackController.stickCues).
+            property var stickCues: cues
+            property bool hasDrawnBeats: !noGrid
+            function nearestBeat(ms) { return noGrid ? undefined : Math.round(ms / beatMs) * beatMs; }
+            property var jumps: []
+            function jumpToHotCue(number) { jumps = jumps.concat([number]); return true; }
             property int trackSerial: 1
             // The real player's: its length is known for this track. Bound,
             // so always known unless a test sets it.
@@ -259,6 +265,7 @@ TestCase {
             property bool playing: false
             property var waveform: []
             property var cues: []
+            property var stickCues: []
             property int trackSerial: 1
             property var calls: []
             property var loads: []
@@ -2722,11 +2729,16 @@ TestCase {
     // own.
     function test_theOriginalIsAViewOfTheLoadedTrack() {
         const player = makeFakePlayer({position: 60000});
+        // A hot cue set and not saved (#102), which the original never had.
+        player.stickCues = player.cues;
+        player.cues = player.cues.concat([{kind: "hot", hotCueNumber: 2, positionMs: 70000, color: "", isLoop: false,
+                                           unsaved: true}]);
         const popup = makePopup(player);
         popup.sides = originalSidesFor(true);
         popup.openLoaded();
         tryCompare(popup, "opened", true);
         tryVerify(() => popup.pxPerMs > 0, 2000, "laid out");
+        compare(popup.lanes[0].cues.length, 2, "the library's side with the cue not saved");
         const box = findChild(popup.contentItem, "zoomSideBox");
         compare(box.visible, true, "the original kept: the box is shown");
         compare(box.count, 3, "now, the original, and Both");
@@ -2750,7 +2762,7 @@ TestCase {
         compare(lanesOf(popup).length, 1, "one lane");
         verify(onOriginalGrid(popup.lanes[0].ticks), "the original's grid");
         compare(popup.lanes[0].look, "rekordbox-blue", "in the original's look");
-        compare(popup.lanes[0].cues.length, 1, "with the track's cues");
+        compare(popup.lanes[0].cues.length, 1, "with the track's cues, as the stick has them");
         tryVerify(() => tilesOf(lanesOf(popup)[0]).length > 0
                   && tilesOf(lanesOf(popup)[0]).every((t) => t.look === "rekordbox-blue" && t.byteColumns > 0),
                   2000, "the original's columns drawn");
@@ -2765,6 +2777,7 @@ TestCase {
         verify(lanes[0].y + lanes[0].height <= lanes[1].y, "one above the other");
         verify(popup.lanes[0].ticks.length > 0 && !onOriginalGrid(popup.lanes[0].ticks), "the library's grid above");
         verify(onOriginalGrid(popup.lanes[1].ticks), "the original's below");
+        compare(popup.lanes.map((lane) => lane.cues.length), [2, 1], "the cue not saved only on the library's");
         compare(findChild(lanes[0], "waveformStrip").x, findChild(lanes[1], "waveformStrip").x, "in step");
         compare(popup.shownSpanMs, span);
 

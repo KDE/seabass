@@ -139,4 +139,24 @@ TestCase {
         verify(!ring.keyPressed(Qt.Key_9, false), "9 is not a pad");
         compare(fakePlayer.jumps, [4], "and a held key jumps once, not over and over");
     }
+
+    // The zoomed waveform's pads (#102) do more than jump, once per press.
+    function test_anOwnerWithPadsOfItsOwn() {
+        const pressed = [];
+        const keys = createTemporaryObject(ownKeysComponent, testCase, {press: (number) => pressed.push(number)});
+        shortcuts.active = false;
+        keyClick(Qt.Key_3);
+        keyClick(Qt.Key_8, Qt.KeypadModifier);
+        compare(pressed, [3, 8]);
+        compare(fakePlayer.jumps, [], "not the jump");
+        const repeating = (item) => Array.from({length: item.children.length}, (_, i) => item.children[i])
+            .filter((child) => child.resources.length > 0)
+            .map((child) => child.resources[0].autoRepeat);
+        compare(repeating(keys), Array(8).fill(false), "a key held down sets one cue");
+        compare(repeating(shortcuts), Array(8).fill(true), "and jumps on as before");
+    }
+    Component {
+        id: ownKeysComponent
+        HotCueShortcuts { playbackController: fakePlayer; repeats: false }
+    }
 }
