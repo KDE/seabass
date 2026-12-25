@@ -33,6 +33,7 @@ class AppSettingsController : public QObject
     Q_PROPERTY(double waveformZoomBars READ waveformZoomBars WRITE setWaveformZoomBars NOTIFY waveformZoomBarsChanged)
     Q_PROPERTY(bool showRemainingTime READ showRemainingTime WRITE setShowRemainingTime NOTIFY
                    showRemainingTimeChanged)
+    Q_PROPERTY(bool snapCuesToBeat READ snapCuesToBeat WRITE setSnapCuesToBeat NOTIFY snapCuesToBeatChanged)
     Q_PROPERTY(QString keyNotation READ keyNotation WRITE setKeyNotation NOTIFY keyNotationChanged)
     // The matching and cue preferences. They are not read from here by the
     // code that acts on them: each setter pushes the trio into
@@ -151,6 +152,11 @@ public:
     // either time switches both.
     bool showRemainingTime() const { return m_showRemainingTime; }
     void setShowRemainingTime(bool value);
+
+    // Q in the zoomed waveform popup (#102): a hot cue set there goes to the
+    // nearest beat of the grid drawn. On until it is switched off.
+    bool snapCuesToBeat() const { return m_snapCuesToBeat; }
+    void setSnapCuesToBeat(bool value);
 
     // How KeyBadge.qml renders a musical key everywhere it appears
     // (Browse Library's Key column, Library Statistics' "Tracks per
@@ -285,6 +291,7 @@ signals:
     void trackRowSizeChanged();
     void waveformZoomBarsChanged();
     void showRemainingTimeChanged();
+    void snapCuesToBeatChanged();
     void keyNotationChanged();
     void exactMatchSecondsChanged();
     void compareAudioSecondsChanged();
@@ -312,6 +319,7 @@ private:
     int m_trackRowSize = 2;
     double m_waveformZoomBars = 0.0;
     bool m_showRemainingTime = false;
+    bool m_snapCuesToBeat = true;
     QString m_keyNotation = QStringLiteral("camelot");
     int m_exactMatchSeconds = 2;
     int m_compareAudioSeconds = 10;

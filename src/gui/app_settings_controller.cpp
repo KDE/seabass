@@ -45,6 +45,7 @@ AppSettingsController::AppSettingsController(QObject *parent)
     m_trackRowSize = std::clamp(m_settings.value("trackRowSize", 2).toInt(), 0, 4);
     m_waveformZoomBars = std::max(0.0, m_settings.value("waveformZoomBars", 0.0).toDouble());
     m_showRemainingTime = m_settings.value("showRemainingTime", false).toBool();
+    m_snapCuesToBeat = m_settings.value("snapCuesToBeat", true).toBool();
     m_keyNotation = m_settings.value("keyNotation", "camelot").toString();
     // A stored value that is none of the choices reads as the default,
     // so the page shows the range that is in force.
@@ -184,6 +185,16 @@ void AppSettingsController::setShowRemainingTime(bool value)
     m_showRemainingTime = value;
     m_settings.setValue("showRemainingTime", value);
     emit showRemainingTimeChanged();
+}
+
+void AppSettingsController::setSnapCuesToBeat(bool value)
+{
+    if (m_snapCuesToBeat == value) {
+        return;
+    }
+    m_snapCuesToBeat = value;
+    m_settings.setValue("snapCuesToBeat", value);
+    emit snapCuesToBeatChanged();
 }
 
 bool AppSettingsController::audioComparisonSupported()

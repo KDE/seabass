@@ -860,7 +860,7 @@ TestCase {
     ]
     // What AppSettingsController keeps that is no business of Preferences.
     readonly property var keptElsewhere: ["preferredFormat", "waveformZoomBars", "showRemainingTime",
-        "lastPlaylistName", "homeGroup", "trackRowSize"]
+        "lastPlaylistName", "homeGroup", "trackRowSize", "snapCuesToBeat"]
     readonly property var readOnlyFacts: ["objectName", "analysisTempoRanges", "analysisTempoLowBpm",
         "analysisTempoHighBpm", "audioComparisonSupported", "exactMatchMaxSeconds", "compareAudioMaxSeconds",
         "homeGroupKeys", "experimentalBuildSupported"]
