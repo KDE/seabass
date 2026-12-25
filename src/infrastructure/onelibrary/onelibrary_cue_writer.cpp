@@ -4456,15 +4456,23 @@ int OneLibraryCueWriter::setTempoAndKeyForPath(const std::string &filePath, doub
 }
 
 OneLibraryCueWriter::FilledGaps OneLibraryCueWriter::fillGapsForContent(int64_t contentId, double bpm,
-                                                                        const std::string &key,
+                                                                        const std::string &keyGiven,
                                                                         const std::string &imagePath,
                                                                         std::optional<int> playCount)
 {
-    if (!(bpm >= 0.0) || bpm >= 1000.0 || !domain::isStorableText(key)) {
-        throw std::invalid_argument("onelibrary: not a tempo or key a content row holds");
-    }
     checkNotStale();
     FilledGaps result;
+    // A tempo or key no content row holds (a damaged export.pdb row) is
+    // left out, as a cover not on the stick is: never a failed save.
+    if (!(bpm >= 0.0) || bpm >= 1000.0) {
+        result.leftOut.push_back("the tempo " + std::to_string(bpm) + ", which no content row holds");
+        bpm = 0.0;
+    }
+    std::string key = keyGiven;
+    if (!domain::isStorableText(key)) {
+        result.leftOut.push_back("a key that is not storable text");
+        key.clear();
+    }
     std::string image = imagePath.empty() ? std::string() : toContentPath(m_stickRoot, imagePath);
     if (!imagePath.empty() && (image.empty() || image.find("/../") != std::string::npos)) {
         result.leftOut.push_back("the cover " + imagePath + ", which is not on this stick");
@@ -4557,7 +4565,7 @@ OneLibraryCueWriter::FilledGaps OneLibraryCueWriter::fillGapsForContent(int64_t 
         }
     });
     refreshStalenessBaseline();
-    result.written = static_cast<int>(filled.size());
+    result.written = filled;
     return result;
 }
 

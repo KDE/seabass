@@ -274,14 +274,14 @@ std::vector<std::string> catalogsWrittenBy(const DuplicateCleanupPlan &plan);
 // export.pdb row's, cues (mergedCuesFor()) and fields alike.
 bool givesOneLibrary(const Track &removed);
 
-// What the kept copy's OneLibrary row takes where it has none, when such a
-// copy leaves: the tempo, key and cover export.pdb's kept row ends up with
+// What the kept copy's OneLibrary row takes where it has none, whichever
+// libraries the removed copies are listed in: the tempo, key and cover export.pdb's kept row ends up with
 // after this Clean Up (#464), so the two Pioneer libraries agree. That is
 // the row's own value, else what the plan fills it with from a donor's
 // export.pdb row when `pdbTakesDonors` (a Clean Up from the rekordbox page;
 // the only one that fills export.pdb); never a value of Engine's. Empty
 // fields when the kept copy has no export.pdb row. Nothing when it has no
-// OneLibrary row or no copy leaves without one.
+// OneLibrary row.
 struct OneLibraryGifts
 {
     double bpm = 0.0;

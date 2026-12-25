@@ -579,13 +579,15 @@ public:
     // (image_id; `imagePath` absolute) each only where that column is NULL
     // or 0 at the moment of writing, so a value a DJ set stays; the play
     // count raised to `playCount` where it holds less, never lowered. Left
-    // out, and named in `leftOut`, never thrown: a cover not on this stick,
-    // a key or image table with other columns than this build knows. A
+    // out, and named in `leftOut`, never thrown: a tempo outside 0 to 1000
+    // or a key that is not storable text (a damaged export.pdb row), a
+    // cover not on this stick, a key or image table with other columns
+    // than this build knows. `written` names the columns written. A
     // column the content table lacks is skipped. One transaction, read
     // back. Throws OneLibraryRowMissing when there is no such row.
     struct FilledGaps
     {
-        int written = 0;
+        std::vector<std::string> written;
         std::vector<std::string> leftOut;
     };
     FilledGaps fillGapsForContent(int64_t contentId, double bpm, const std::string &key, const std::string &imagePath,

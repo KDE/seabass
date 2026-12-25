@@ -1383,10 +1383,19 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
                         log.record("cleanup: left out of the OneLibrary survivor row id=" + targets.survivorSourceId
                                    + ": " + what);
                     }
-                    if (filled.written > 0) {
+                    if (!filled.written.empty()) {
+                        std::string columns;
+                        for (const std::string &column : filled.written) {
+                            const std::string field = column == "bpmx100"       ? "its tempo"
+                                                      : column == "key_id"      ? "its key"
+                                                      : column == "image_id"    ? "its cover"
+                                                      : column == "djPlayCount" ? "a higher play count"
+                                                                                : column;
+                            columns += (columns.empty() ? "" : ", ") + field;
+                        }
                         sw.session.noteItemApplied();
-                        log.record("cleanup: filled the OneLibrary survivor row id=" + targets.survivorSourceId
-                                   + " where it had nothing, and raised its play count");
+                        log.record("cleanup: gave the OneLibrary survivor row id=" + targets.survivorSourceId + " "
+                                   + columns);
                     }
                 }
             } catch (const std::exception &e) {

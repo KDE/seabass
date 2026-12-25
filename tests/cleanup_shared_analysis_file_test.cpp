@@ -511,6 +511,8 @@ void untoldCase()
 //   two     the same without B: x and z in both
 //   apart   the kept copy's rows name different files: each library keeps
 //           its own, x in export.pdb only and z in OneLibrary only
+//   apartb  apart with B too: B's y reaches both libraries (#464), x stays
+//           in export.pdb only and z in OneLibrary only
 //   shifted A's two libraries hold a memory cue and a loop a few ms apart,
 //           A 250 ms off K: exactly one of each in both libraries
 //   pad     A's export.pdb and OneLibrary rows hold different cues on one
@@ -535,6 +537,8 @@ int main(int argc, char **argv)
         runCase(which, false, false, {true, false, true, true, false, true});
     } else if (which == "apart") {
         runCase(which, false, true, {true, false, false, false, false, true});
+    } else if (which == "apartb") {
+        runCase(which, true, true, {true, true, false, false, true, true});
     } else if (which == "shifted") {
         shiftedCase();
     } else if (which == "pad") {
@@ -542,7 +546,7 @@ int main(int argc, char **argv)
     } else if (which == "untold") {
         untoldCase();
     } else {
-        std::cerr << "usage: cleanup_shared_analysis_file_test three|two|apart|shifted|pad|untold\n";
+        std::cerr << "usage: cleanup_shared_analysis_file_test three|two|apart|apartb|shifted|pad|untold\n";
         return 2;
     }
     return failures ? 1 : 0;

@@ -618,8 +618,9 @@ bool givesOneLibrary(const Track &removed)
 
 std::optional<OneLibraryGifts> oneLibraryGiftsFor(const DuplicateCleanupPlan &plan, bool pdbTakesDonors)
 {
-    if (rowIdIn(plan.survivor, "onelibrary").empty()
-        || std::none_of(plan.toRemove.begin(), plan.toRemove.end(), givesOneLibrary)) {
+    // Whichever libraries the removed copies are listed in: export.pdb's
+    // kept row ends up with these fields either way.
+    if (rowIdIn(plan.survivor, "onelibrary").empty()) {
         return std::nullopt;
     }
     // A track's export.pdb row: its own fields when uncollapsed and read
@@ -828,7 +829,12 @@ std::vector<std::string> catalogsWrittenBy(const DuplicateCleanupPlan &plan)
     // The page's format is not the plan's: the fields counted as if
     // export.pdb took the donors', so OneLibrary is written whenever the
     // save may give it something; the save fills only what it does give.
-    if (const auto gifts = oneLibraryGiftsFor(plan, /*pdbTakesDonors=*/true)) {
+    // A plan that takes copies out of OneLibrary writes it already; this
+    // is for one that would not, a copy leaving with export.pdb rows only.
+    const auto gifts = std::any_of(plan.toRemove.begin(), plan.toRemove.end(), givesOneLibrary)
+        ? oneLibraryGiftsFor(plan, /*pdbTakesDonors=*/true)
+        : std::nullopt;
+    if (gifts) {
         CatalogRowRef plus;
         for (const auto &row : plan.survivor.catalogRows) {
             plus = row.format == "onelibrary" ? row : plus;

@@ -32,6 +32,10 @@
 //             through
 //   spelling  the plan spells the kept file's path another way: the row is
 //             written by its id all the same
+//   badrow    the kept export.pdb row reads as damaged (tempo 1500, a key
+//             that is not text): both left out, the save goes through
+//   listed    the removed copy is listed in OneLibrary too: the kept row
+//             still takes export.pdb's kept tempo and key
 //   undo      Undo Last Save puts the kept OneLibrary row back as it was
 //   unlisted  the removed copy's OneLibrary row is deleted from the scratch
 //             library before the scan, and the real scan and planner make the
@@ -573,6 +577,83 @@ void spellingCase()
     }
 }
 
+// The kept export.pdb row as a damaged one reads: a tempo no content row
+// holds and a key that is not text. Left out of OneLibrary, the save goes
+// through.
+void badRowCase()
+{
+    const std::string caseName = "badrow";
+    const Stick stick = freshStick(caseName);
+    const std::string id = clearedKeptRow(stick, caseName, 0);
+    if (id.empty()) {
+        return;
+    }
+    auto plan = scannedPlan(stick, caseName);
+    if (!plan) {
+        return;
+    }
+    for (auto &ref : plan->survivor.catalogRows) {
+        if (ref.format == "rekordbox") {
+            ref.bpm = 1500.0;
+            ref.key = "\xFF\xFE";
+        }
+    }
+    plan->group.tracks[0] = plan->survivor;
+    const SaveLoopResult result =
+        save(stick, {std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"), stick.pioneerQ(), *plan, 1)});
+    const Fields got = fieldsOf(stick, id);
+    const std::string keyId = text(stick, "SELECT key_id FROM content WHERE content_id = " + id);
+    std::cout << "case badrow: bpmx100 " << got.bpm << ", key_id " << keyId << "\n";
+    if (!cleaned(caseName, result)) {
+        return;
+    }
+    if (got.bpm != "NULL" || keyId != "NULL") {
+        fail(caseName, "a tempo or key no content row holds went into the kept OneLibrary row");
+    }
+}
+
+// Every removed copy listed in OneLibrary too, the common case: the kept
+// OneLibrary row still takes export.pdb's kept tempo and key.
+void listedCase()
+{
+    const std::string caseName = "listed";
+    const Stick stick = freshStick(caseName);
+    const auto keptPdb = rekordboxRowOf(stick, File);
+    if (!keptPdb || keptPdb->bpm <= 0.0 || !givePdbKey(stick, *keptPdb, "Am")) {
+        fail(caseName, "the kept export.pdb row has no tempo or could not be given a key");
+        return;
+    }
+    const std::string id = clearedKeptRow(stick, caseName, 0);
+    if (id.empty()) {
+        return;
+    }
+    const auto rows = cleanupScan(stick);
+    const auto survivor = scannedCopy(rows, File);
+    const auto doomed = scannedCopy(rows, TwinFile);
+    if (!survivor || !doomed || domain::rowIdIn(*doomed, "onelibrary").empty()) {
+        fail(caseName, "the removed copy is not listed in OneLibrary");
+        return;
+    }
+    domain::DuplicateCleanupPlan plan;
+    plan.survivor = *survivor;
+    plan.toRemove = {*doomed};
+    plan.group.tracks = {*survivor, *doomed};
+    plan.removedShiftMs = {0.0};
+    plan.mergedCuesForSurvivor = domain::mergedCuesFor(plan, "rekordbox");
+    const SaveLoopResult result =
+        save(stick, {std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"), stick.pioneerQ(), plan, 1)});
+    const auto after = rekordboxRowOf(stick, File);
+    const Fields got = fieldsOf(stick, id);
+    std::cout << "case listed: bpmx100 " << got.bpm << ", key " << got.key << " (export.pdb's "
+              << (after ? bpmx100Of(after->bpm) + "/" + after->key : "?") << ")\n";
+    if (!cleaned(caseName, result)) {
+        return;
+    }
+    if (!after || got.bpm != bpmx100Of(after->bpm) || after->key.empty() || got.key != after->key) {
+        fail(caseName, "the kept OneLibrary row did not take export.pdb's kept tempo and key");
+    }
+}
+
 // Undo Last Save puts the kept OneLibrary row back.
 void undoCase()
 {
@@ -749,12 +830,16 @@ int main(int argc, char **argv)
         strangeKeyCase();
     } else if (which == "spelling") {
         spellingCase();
+    } else if (which == "badrow") {
+        badRowCase();
+    } else if (which == "listed") {
+        listedCase();
     } else if (which == "undo") {
         undoCase();
     } else if (which == "unlisted") {
         unlistedCase();
     } else {
-        std::cerr << "usage: cleanup_onelibrary_kept_row_test cues|enginepage|fields|tempo|engine|strangekey|spelling|undo|unlisted\n";
+        std::cerr << "usage: cleanup_onelibrary_kept_row_test cues|enginepage|fields|tempo|engine|strangekey|spelling|badrow|listed|undo|unlisted\n";
         return 2;
     }
     return failures ? 1 : 0;
