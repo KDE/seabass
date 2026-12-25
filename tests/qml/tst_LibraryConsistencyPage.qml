@@ -574,7 +574,8 @@ TestCase {
             {kind: "choose", format: "engine", survivor: {},
              copies: [track("1", "/stick/Music/House/track.mp3"), track("2", "/stick/Music/Techno/track.mp3")],
              brokenTracks: [track("3", "/stick/Music/Old/track.mp3")], cueMergeNeeded: false,
-             cuesCannotBeLinedUp: false, heldBack: "", staged: false, stagedDescription: ""}]});
+             cuesCannotBeLinedUp: false, heldBack: "", staged: false, stagedDescription: "",
+             changedSinceChosen: false}]});
         var page = createTemporaryObject(pageComponent, testCase, {sharedController: controller});
         verify(page !== null, "the page must instantiate");
         waitForRendering(page);
@@ -619,7 +620,8 @@ TestCase {
             {kind: "choose", format: "engine", survivor: {},
              copies: [track("1", "/stick/Music/House/track.mp3"), track("2", "/stick/Music/Techno/track.mp3")],
              brokenTracks: [track("3", "/stick/Music/Old/track.mp3"), track("4", "/stick/Music/Older/track.mp3")],
-             cueMergeNeeded: false, cuesCannotBeLinedUp: false, heldBack: "", staged: false, stagedDescription: ""}]});
+             cueMergeNeeded: false, cuesCannotBeLinedUp: false, heldBack: "", staged: false, stagedDescription: "",
+             changedSinceChosen: false}]});
         var page = createTemporaryObject(pageComponent, testCase, {sharedController: controller});
         verify(page !== null, "the page must instantiate");
         waitForRendering(page);
