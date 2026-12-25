@@ -1149,6 +1149,14 @@ ChangeOutcome ImportTrackChange::apply(SaveContext &ctx)
     return outcome;
 }
 
+std::vector<std::string> ImportTrackChange::genresWritten() const
+{
+    if (m_deviceLibraryId == 0 && m_oneLibraryId < 0 && m_engineId < 0) {
+        return {};
+    }
+    return {destinationFile()};
+}
+
 ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
 {
     m_deviceLibraryId = 0;

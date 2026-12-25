@@ -244,6 +244,7 @@ int main(int argc, char **argv)
         assert(change->unitKeys().contains(ImportTrackChange::unitKeyFor(stickPath)));
         assert(change->formatsTouched() == AllThree);
         assert(change->destinationFile() == pathToUtf8(destination));
+        assert(change->genresWritten().empty() && "no genre written before it ran (#368)");
 
         const SaveLoopResult saved = testing::saveChanges({change}, stick.pioneerPath(), stick.enginePath());
         if (!saved.error.isEmpty()) {
@@ -253,6 +254,9 @@ int main(int argc, char **argv)
         assert(testing::fileBytes(destination) == sourceBytes && "the file is on the stick, byte for byte");
         assert(testing::fileBytes(source) == sourceBytes && "and the one on the computer is as it was");
         assert(change->deviceLibraryId() > 0 && change->oneLibraryId() > 0 && change->engineId() > 0);
+        // #368: each new row carries the tag's genre, so the save is told
+        // the file's genre was written.
+        assert(change->genresWritten() == std::vector<std::string>{pathToUtf8(destination)});
 
         const Counts after = countsOf(stick);
         assert(after.deviceLibrary == before.deviceLibrary + 1 && after.oneLibrary == before.oneLibrary + 1

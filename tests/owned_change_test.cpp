@@ -120,6 +120,7 @@ public:
     QString refusalBeforeSave(SaveContext &) override { return QStringLiteral("refused"); }
     SourceStick sourceStick() const override { return {QStringLiteral("/a"), QStringLiteral("id")}; }
     ChangeOutcome apply(SaveContext &) override { return ChangeOutcome::success(); }
+    std::vector<std::string> genresWritten() const override { return {"/a/Contents/x.mp3"}; }
 
 private:
     int &m_calls;
@@ -240,6 +241,8 @@ int main(int argc, char **argv)
             assert(calls == 1 && "the step before the save reaches the wrapped change");
             assert(probe.refusalBeforeSave(ctx) == QStringLiteral("refused") && probe.sourceStick().strongId == QStringLiteral("id")
                    && "its refusal and the stick it copies from are the wrapped change's");
+            assert(probe.genresWritten() == std::vector<std::string>{"/a/Contents/x.mp3"}
+                   && "the genres it wrote are the wrapped change's (#368)");
         }
         assert(OwnedChange(rekordboxExportSyncOwner(), syncChange(stick)).id()
                == QStringLiteral("rekordbox-export-sync:sync:engine:6"));

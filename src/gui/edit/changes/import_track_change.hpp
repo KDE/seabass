@@ -592,6 +592,9 @@ public:
     ChangeOutcome apply(SaveContext &ctx) override;
     // export.pdb only through sharedPdbRows().
     bool sharesHeldWrites() const override;
+    // The file on the stick once a row of it was made in any library: each
+    // new row carries the genre of the file's tag, none included (#368).
+    std::vector<std::string> genresWritten() const override;
 
     // The file on the stick: where it is, or will be.
     std::string destinationFile() const;
