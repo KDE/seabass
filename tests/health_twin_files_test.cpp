@@ -7,6 +7,9 @@
 // of its own, and deleting one leaves the other's rows. Where the stick
 // cannot tell which of the two a library means, neither is deleted. From the
 // scan to Save, with the page's own controller.
+//
+// And "Playlists" on the same stick (#475): following a library never adds or
+// takes out the other of two such files.
 
 #include "nothing_else_running.hpp"
 #include "twin_files_fixture.hpp"
@@ -45,6 +48,79 @@ void check(bool ok, const std::string &what)
     if (!ok) {
         std::cerr << "FAIL: " << what << std::endl;
         ++failed;
+    }
+}
+
+// Playlists for "Playlists", each in the libraries it names; OneLibrary has
+// none of them, so every one is a finding whatever the paths are taken for.
+void plantPlaylists(const testing::EngineChangeStick &stick)
+{
+    // rekordbox has the composed one in the playlist, Engine the other.
+    const auto follow = testing::makeTwinFiles(stick.root, "follow");
+    testing::plantRekordboxRow(stick, follow->composed, "Follow composed", "Twin Follow");
+    testing::plantEngineRowFor(stick, follow->composed, "Follow composed");
+    testing::plantEngineRowFor(stick, follow->decomposed, "Follow decomposed", "Twin Follow");
+    // Both have "anchor" in it, and Engine a file rekordbox does not list.
+    const auto anchor = testing::makeTwinFiles(stick.root, "anchor");
+    const auto kept = testing::makeTwinFiles(stick.root, "kept");
+    testing::plantRekordboxRow(stick, anchor->composed, "Anchor composed", "Twin Out");
+    testing::plantEngineRowFor(stick, anchor->composed, "Anchor composed", "Twin Out");
+    testing::plantRekordboxRow(stick, kept->composed, "Kept composed");
+    testing::plantEngineRowFor(stick, kept->decomposed, "Kept decomposed", "Twin Out");
+    // Engine's third spelling could be either file.
+    const auto doubt = testing::makeTwinFiles(stick.root, "doubt");
+    testing::plantRekordboxRow(stick, doubt->composed, "Doubt composed", "Twin Unsure");
+    testing::plantEngineRowFor(stick, doubt->decomposed, "Doubt decomposed");
+    testing::plantEngineRowFor(stick, "Contents/Twins/DOUBT\xC3\xA9.mp3", "Doubt third");
+    // One file, spelled in two ways.
+    const std::string single = "Contents/Twins/single\xC3\xA9.mp3";
+    std::ofstream(stick.root / pathFromUtf8(single), std::ios::binary) << "the only one";
+    testing::plantRekordboxRow(stick, single, "Single", "Twin Single");
+    testing::plantEngineRowFor(stick, "Contents/Twins/singlee\xCC\x81.mp3", "Single");
+}
+
+// The finding for the playlist `name`, and what following rekordbox does.
+std::pair<QVariantMap, QVariantMap> followingRekordbox(const gui::LibraryConsistencyController &health, const QString &name)
+{
+    for (const QVariant &item : health.playlistDifferences()) {
+        const QVariantMap difference = item.toMap();
+        if (difference["name"].toString() != name) {
+            continue;
+        }
+        for (const QVariant &reference : difference["references"].toList()) {
+            if (reference.toMap()["format"].toString() == QStringLiteral("rekordbox")) {
+                return {difference, reference.toMap()};
+            }
+        }
+    }
+    requireTwin(false, name.toStdString() + " is a finding, and rekordbox can be followed");
+    return {};
+}
+
+void checkPlaylists(const gui::LibraryConsistencyController &health)
+{
+    {
+        const auto [difference, follow] = followingRekordbox(health, QStringLiteral("Twin Follow"));
+        check(follow["adds"].toInt() == 1, "the file rekordbox has in the playlist goes into Engine's, not "
+                                               + std::to_string(follow["adds"].toInt()));
+        check(follow["removes"].toInt() == 0 && follow["swaps"].toInt() == 0, "and the other one stays there");
+    }
+    {
+        const auto [difference, follow] = followingRekordbox(health, QStringLiteral("Twin Out"));
+        check(follow["removes"].toInt() == 0, "a file rekordbox does not list is not taken out of Engine's playlist");
+        check(follow["adds"].toInt() == 0, "and nothing goes in");
+    }
+    {
+        const auto [difference, follow] = followingRekordbox(health, QStringLiteral("Twin Unsure"));
+        check(follow["adds"].toInt() == 0 && follow["creates"].toStringList().isEmpty(),
+              "nothing is made of a file that cannot be told from another");
+        check(difference["unsureTracks"].toInt() == 1, "and the finding says there is one");
+    }
+    {
+        const auto [difference, follow] = followingRekordbox(health, QStringLiteral("Twin Single"));
+        check(follow["creates"].toStringList().size() == 1 && follow["adds"].toInt() == 1,
+              "one file spelled in two ways is one track");
+        check(difference["unsureTracks"].toInt() == 0, "and nothing is unsure about it");
     }
 }
 
@@ -98,6 +174,7 @@ int main(int argc, char **argv)
     const bool folds = std::filesystem::exists(stick.root / pathFromUtf8("Contents/Twins/UNSURE\xC3\xA9.mp3"));
     const QString twoFiles = QStringLiteral("stays: two files on the stick have almost the same name");
     const QString missingFile = QStringLiteral("is not deleted: the stick may have more than one file of this name");
+    plantPlaylists(stick);
 
     auto *registry = gui::EditSessionRegistry::instance();
     auto *session = registry->openSession(registry->libraryIdForPath(stick.pioneerPath()), QStringLiteral("STICK"),
@@ -109,6 +186,7 @@ int main(int argc, char **argv)
     QCoreApplication::processEvents();
     requireTwin(health.errorMessage().isEmpty(), "the scan reads: " + health.errorMessage().toStdString());
     requireTwin(health.stickHasPlaylists(), "the stick has playlists");
+    checkPlaylists(health);
 
     // Each planted file's line: its path, and the libraries listing it.
     std::map<std::string, std::pair<QString, QString>> listed;
