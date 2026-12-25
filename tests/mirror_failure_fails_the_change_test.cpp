@@ -297,7 +297,39 @@ bool hasCueAt(const Track &track, double ms)
 // tracks[1], the copy it removes.
 using MakeChange = std::function<std::shared_ptr<PendingChange>(const fs::path &, const std::vector<Track> &)>;
 
-void bothWays(const std::string &what, std::size_t tracksNeeded, bool firstNeedsACue, const MakeChange &make)
+// A repair only runs when the file of the copy it keeps is on the stick
+// (#449), and the committed fixtures hold no audio. Puts a small file at
+// that path, inside the scratch copy and nowhere else.
+void putKeptFileOnStick(const std::string &audioPath)
+{
+    const fs::path file = seabass::pathFromUtf8(audioPath);
+    const auto rel = file.lexically_relative(seabass::testing::scratchRoot());
+    if (rel.empty() || *rel.begin() == "..") {
+        std::cerr << "FAIL: the kept copy's file does not lie inside the test scratch root: " << audioPath << "\n";
+        std::exit(1);
+    }
+    std::error_code ec;
+    fs::create_directories(file.parent_path(), ec);
+    std::ofstream(file, std::ios::binary) << "fake audio data";
+    if (!fs::is_regular_file(file)) {
+        std::cerr << "FAIL: the kept copy's file could not be put on the stick: " << audioPath << "\n";
+        std::exit(1);
+    }
+}
+
+// A change left alone names itself, with the note that says why, rather
+// than surfacing as "wrote nothing".
+void assertNotLeftAlone(const std::string &what, const SaveLoopResult &result)
+{
+    if (!result.leftAloneIds.isEmpty() || !result.skippedIds.isEmpty()) {
+        std::cerr << "FAIL: " << what << ": the change was left alone, not applied; notes: "
+                  << result.notes.join(QStringLiteral(" | ")).toStdString() << "\n";
+        std::exit(1);
+    }
+}
+
+void bothWays(const std::string &what, std::size_t tracksNeeded, bool firstNeedsACue, const MakeChange &make,
+              const std::function<void(const std::vector<Track> &)> &prepare = {})
 {
     // ---- writable mirror: must go through AND change the stick --------
     {
@@ -309,8 +341,12 @@ void bothWays(const std::string &what, std::size_t tracksNeeded, bool firstNeeds
                       << (firstNeedsACue ? ", the first carrying a cue" : "") << "\n";
             std::exit(1);
         }
+        if (prepare) {
+            prepare(tracks);
+        }
         const auto before = snapshot(root);
         const SaveLoopResult result = runOne(root, make(root, tracks));
+        assertNotLeftAlone(what + " baseline", result);
         if (!result.error.isEmpty()) {
             std::cerr << what << " baseline failed: " << result.error.toStdString() << "\n";
         }
@@ -330,6 +366,9 @@ void bothWays(const std::string &what, std::size_t tracksNeeded, bool firstNeeds
         const fs::path root = freshCopy("seabass_mirror_ro_" + what);
         const std::vector<Track> tracks = mirroredTracks(root, tracksNeeded, firstNeedsACue);
         assert(!tracks.empty() && "the same fixture must still offer the same tracks");
+        if (prepare) {
+            prepare(tracks);
+        }
         setMirrorReadOnly(root, true);
         const auto before = snapshot(root);
 
@@ -400,7 +439,7 @@ int main()
         extra.positionMs = 8765.0;
         issue.survivorCues.push_back(extra);
         return std::make_shared<RepairIssueChange>(seabass::gui::pathToQString(root), issue, 1);
-    });
+    }, [](const std::vector<Track> &tracks) { putKeptFileOnStick(tracks.front().filePath); });
 
     // RestoreMetadataChange -- Restore Metadata's cue write.
     bothWays("restore-metadata", 1, false, [](const fs::path &root, const std::vector<Track> &tracks) {
@@ -868,6 +907,7 @@ int main()
         const fs::path root = freshCopy("seabass_repair_unlisted_broken");
         const std::vector<Track> pair = mirroredTracks(root, 2, false);
         assert(pair.size() == 2);
+        putKeptFileOnStick(pair[0].filePath);
         const auto before = snapshot(root);
 
         LibraryConsistencyIssue issue;
@@ -876,6 +916,7 @@ int main()
         issue.brokenGroup = {withAPathTheMirrorDoesNotKnow(pair[1], "broken")};
         const SaveLoopResult result =
             runOne(root, std::make_shared<RepairIssueChange>(seabass::gui::pathToQString(root), issue, 1));
+        assertNotLeftAlone("repair-unlisted-broken", result);
 
         if (!result.error.isEmpty()) {
             std::cerr << "repair-unlisted-broken: refused a broken row Device Library Plus never listed: "
@@ -897,13 +938,19 @@ int main()
         const fs::path root = freshCopy("seabass_repair_444_mixed");
         const std::vector<Track> four = mirroredTracks(root, 4, true);
         assert(four.size() == 4);
+        putKeptFileOnStick(four[0].filePath);
         LibraryConsistencyIssue ordinaryIssue;
         ordinaryIssue.kind = LibraryConsistencyIssue::Kind::Repairable;
         ordinaryIssue.survivor = four[0];
         ordinaryIssue.brokenGroup = {four[1]};
         LibraryConsistencyIssue heldIssue;
         heldIssue.kind = LibraryConsistencyIssue::Kind::Repairable;
-        const Track keptButUnlisted = withAPathTheMirrorDoesNotKnow(four[3], "kept-444");
+        Track keptButUnlisted = withAPathTheMirrorDoesNotKnow(four[3], "kept-444");
+        // The file check comes first, so this copy's file has to be on the
+        // stick for the hold to be what stops the repair: an unlisted path
+        // inside the scratch copy, which the mirror still does not know.
+        keptButUnlisted.filePath = seabass::pathToUtf8(root.parent_path() / "Contents" / "UNLISTED" / "kept-444.mp3");
+        putKeptFileOnStick(keptButUnlisted.filePath);
         heldIssue.survivor = keptButUnlisted;
         heldIssue.brokenGroup = {four[2]};
         heldIssue.survivorCues = four[3].cues;
@@ -916,6 +963,10 @@ int main()
         const SaveLoopResult result = runMany(root, {held, ordinary});
 
         const std::string notes = result.notes.join(QStringLiteral(" | ")).toStdString();
+        if (!result.appliedIds.contains(ordinary->id())) {
+            std::cerr << "FAIL: repair-444-mixed: the ordinary repair was left alone, not applied; notes: " << notes << "\n";
+            std::exit(1);
+        }
         if (!result.error.isEmpty() || result.leftAloneIds != QStringList{held->id()}) {
             std::cerr << "repair-444-mixed: " << result.error.toStdString() << " notes: " << notes << "\n";
         }
