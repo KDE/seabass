@@ -510,7 +510,8 @@ std::map<GenreTrack, std::string> genresToRecord(const std::vector<GenreTrack> &
     for (const GenreTrack &track : recordTracks) {
         if (const auto now = after.agreed.find(track); now != after.agreed.end()) {
             out[track] = now->second;
-        } else if (agreedKeys.count(track.first) != 0 || after.unknownKeys.count(track.first) != 0) {
+        } else if (after.forgetAll || agreedKeys.count(track.first) != 0
+                   || after.unknownKeys.count(track.first) != 0) {
             continue;  // forgotten: what was counted before may no longer hold
         } else if (const auto before = counted.find(track); before != counted.end()) {
             out[track] = before->second;

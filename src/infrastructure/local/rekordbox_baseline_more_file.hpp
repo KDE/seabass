@@ -299,6 +299,10 @@ struct GenresAfterCommit
     // This save changed a genre: the record must move with it (a write, for
     // recordSave). `agreed` alone does not say so, as it lists every track.
     bool changed = false;
+    // A change of this save could not say which genres it wrote (its
+    // genresWritten() threw): any file's may have moved, so nothing counted
+    // before is carried, and only `agreed` is recorded.
+    bool forgetAll = false;
 };
 
 // The genres to record beside a record of `recordTracks`, per track:
@@ -306,7 +310,8 @@ struct GenresAfterCommit
 // - its pathKey in `after.agreed` under another spelling of the path, or
 //   in `after.unknownKeys`: none (forgotten, never the old one carried as
 //   if it still held);
-// - otherwise the genre `counted` before the record was written, if any.
+// - otherwise the genre `counted` before the record was written, if any,
+//   unless `after.forgetAll`.
 // A track the record does not list gets no line.
 std::map<GenreTrack, std::string> genresToRecord(const std::vector<GenreTrack> &recordTracks,
                                                  const std::map<GenreTrack, std::string> &counted,

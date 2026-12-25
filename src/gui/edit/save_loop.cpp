@@ -1002,6 +1002,10 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                 // not, the record moves all the same.
                 after.genres.agreed.clear();
                 after.genres.unknownKeys = writtenGenreKeys(stickRoot, genresWritten);
+                // A change that could not say what it wrote may have written
+                // any file's genre: every recorded genre is forgotten, none
+                // carried as if it still held.
+                after.genres.forgetAll = !writtenKnown;
                 after.genres.changed = after.genres.changed || !genresWritten.empty() || !writtenKnown;
                 try {
                     ctx.log().record("save: genres not read back: " + why);
@@ -1039,7 +1043,12 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                 const bool current = baselineAtStart.exists && baselineAtStart.baselineSequence
                     && baselineAtStart.pdbSequence && *baselineAtStart.baselineSequence == *baselineAtStart.pdbSequence;
                 const bool sync = ctx.rekordboxBaselineRecordedBySave();
-                const bool needed = !genresWritten.empty() || sync || !current || !baselineAtStart.inStep;
+                // Without a rekordbox path no record is written, only g for a
+                // genre this save wrote (recordGenresAlone): nothing else
+                // needs the libraries, so a rating opens none of them.
+                const bool needed = ctx.rekordboxPath().isEmpty()
+                    ? !genresWritten.empty() || sync
+                    : !genresWritten.empty() || sync || !current || !baselineAtStart.inStep;
                 if (!nothingRun && !undo && (recordThere || sync) && needed) {
                     save_activity::stage(QStringLiteral("loop: reading the genres back"));
                     ctx.status(QStringLiteral("Reading the genres back from the stick"));

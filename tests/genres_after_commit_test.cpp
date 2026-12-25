@@ -791,9 +791,11 @@ int main(int argc, char **argv)
         const GenresAfterCommit &g = caught->genres;
         assert(caught->ran && g.agreed.empty() && g.changed);
         assert(g.unknownKeys == std::set<std::string>{s.u.genreTrack.first} && "the key worked out before the throw");
+        assert(g.forgetAll && "a change that could not say what it wrote");
         assert(!recorded(s, s.u) && "forgotten");
-        assert(recorded(s, s.v) == std::optional<std::string>("Kept") && "the others carried");
-        std::cout << "case 12 (genresWritten throws: the save stands, written keys unknown, one warning) OK\n";
+        assert(!recorded(s, s.t) && "T, whose change could not say it wrote T, forgotten too");
+        assert(!recorded(s, s.v) && "and every other genre: none carried as if it still held");
+        std::cout << "case 12 (genresWritten throws: the save stands, every recorded genre forgotten, one warning) OK\n";
     }
 
     // 13. When the libraries are read.
@@ -828,6 +830,21 @@ int main(int argc, char **argv)
         const auto ms = [](auto d) { return std::chrono::duration_cast<std::chrono::milliseconds>(d).count(); };
         std::cout << "case 13 (a rating on a current, in-step record reads no library, " << ms(quick)
                   << " ms; not in step reads them, " << ms(slow) << " ms) OK\n";
+
+        // Without the rekordbox path no record is written: a rating reads
+        // no library, whether the record is in step or not; a genre does.
+        const std::string companionNow = testing::fileBytes(companionOf(s));
+        reads = genreLibraryReadsForTesting();
+        saved = save(s, {std::make_shared<EngineRatingChange>(s, s.u, 40)}, false);
+        report(saved, "rating, no rekordbox path");
+        assert(saved.error.isEmpty() && saved.warning.isEmpty());
+        assert(genreLibraryReadsForTesting() == reads && "a rating on an Engine-only save opens no library");
+        assert(testing::fileBytes(companionOf(s)) == companionNow);
+        saved = save(s, {std::make_shared<EngineGenreChange>("test:u2", s, s.u, "Dub")}, false);
+        report(saved, "genre, no rekordbox path");
+        assert(saved.error.isEmpty());
+        assert(genreLibraryReadsForTesting() == reads + 1 && "a genre written: read back");
+        std::cout << "case 13b (no rekordbox path: a rating reads no library, a genre does) OK\n";
     }
 
     // 14. Undo of an Engine-only save.
