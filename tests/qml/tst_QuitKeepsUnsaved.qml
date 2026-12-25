@@ -321,12 +321,19 @@ QuitTestCase {
         compare(list.itemAtIndex(trackRow).cuesUnsaved, true, "the track's");
         if (screenshotDir && screenshotDir.length > 0) {
             const width = w.width;
+            // The copied stick is mounted nowhere, which the window says in
+            // front of the list.
+            const gone = findChild(w, "stickGoneDialog");
+            gone.close();
+            tryCompare(gone, "visible", false);
             for (const size of [["", width], ["-narrow", 700]]) {
                 w.width = size[1];
+                tryCompare(page, "width", size[1]);
                 waitForPolish(w);
                 grabImage(page).save(screenshotDir + "/cue-pads-row-dot" + size[0] + ".png");
             }
             w.width = width;
+            tryCompare(page, "width", width);
             waitForPolish(w);
         }
         panel.showFor(track);
