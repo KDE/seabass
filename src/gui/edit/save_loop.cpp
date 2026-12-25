@@ -341,6 +341,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         const std::uint64_t free = std::max(
             infrastructure::backup::availableBytes(pathFromUtf8(ctx.stickRoot())).value_or(room->free), room->free);
         result.error = QString::fromStdString(shortOfRoomMessage(room->needed + (free - room->free), free));
+        result.noRoom = true;
         ctx.progress().finish();
         return true;
     };
@@ -395,7 +396,8 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             const std::string prefix = "could not back up before saving: ";
             const std::string why = what.rfind(prefix, 0) == 0 ? what : prefix + what;
             ctx.log().record("save: " + why);
-            result.error = isStickFull(e) ? QString::fromStdString(stickFullMessage(true)) : QString::fromUtf8(why);
+            result.noRoom = isStickFull(e);
+            result.error = result.noRoom ? QString::fromStdString(stickFullMessage(true)) : QString::fromUtf8(why);
             ctx.progress().finish();
             return result;
         }
@@ -944,12 +946,13 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                                              undo ? QStringLiteral("this undo") : QStringLiteral("this save"));
                 }
                 if (!undo) {
-                    result.error += QStringLiteral(". To put it back, make sure that the stick is plugged in, then press "
-                                                   "Discard and Undo Last Save. It discards your changes and restores "
-                                                   "this save's backup");
+                    result.error += QStringLiteral(". To put it back, make sure that the stick is plugged in and has "
+                                                   "some room free, then press Discard and Undo Last Save. It "
+                                                   "discards your changes and restores this save's backup");
                 } else if (!undo->isCarryOnsPutBack()) {
-                    result.error += QStringLiteral(". Make sure that the stick is plugged in, then press Undo Last Save "
-                                                   "again. It restores the backup made before that save");
+                    result.error += QStringLiteral(". Make sure that the stick is plugged in and has some room free, "
+                                                   "then press Undo Last Save again. It restores the backup made "
+                                                   "before that save");
                 }
             }
             result.error += QLatin1Char('.');

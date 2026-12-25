@@ -2091,6 +2091,8 @@ void LibraryEditSession::onSaveFinished()
         {"rolledBack", result.rolledBack},
         // The stick's write lock was held elsewhere: nothing was written.
         {"stickBusy", result.stickBusy},
+        // Too little room on the stick: nothing was written (#470).
+        {"noRoom", result.noRoom},
         // Shown by the page's panel rather than the modal dialog
         // (saveInBackground): a clean one ends there, with no summary.
         {"passive", m_writingPassively},
@@ -2747,7 +2749,10 @@ QVariantMap LibraryEditSession::bothHalvesSummary(const QVariantMap &first, cons
     // Never "nothing was changed": the first half is on the stick.
     both[QStringLiteral("rolledBack")] = false;
     both[QStringLiteral("stickBusy")] = second.value(QStringLiteral("stickBusy"));
+    // Nor "no room, nothing was written", for the same reason.
+    both[QStringLiteral("noRoom")] = false;
     QString why = second.value(QStringLiteral("error")).toString().trimmed();
+    why.replace(QLatin1String("Nothing was changed"), QLatin1String("Nothing more was changed"));
     if (why.isEmpty()) {
         both[QStringLiteral("error")] = QString();
         return both;

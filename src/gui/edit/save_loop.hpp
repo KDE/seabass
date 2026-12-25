@@ -30,6 +30,9 @@ struct SaveLoopResult
     // Undo Last Save refused over work written on the stick since its save
     // (the offer goes). #413.
     bool undoNewerWork = false;
+    // Refused before anything was written, for want of room on the stick:
+    // the page says so with what can be done about it (#470).
+    bool noRoom = false;
     // SaveContext::undoAsk(): the undo asks before it goes on over these
     // files (their keys); its error is the question.
     UndoAsked undoAsk;

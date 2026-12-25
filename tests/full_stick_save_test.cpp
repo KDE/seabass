@@ -433,6 +433,16 @@ std::uint64_t backupBytesOf(const Make &make, bool playlist)
     return stick.backupBytes() - before;
 }
 
+// What the look at the room asks for that save, for the files it declares.
+std::uint64_t neededFor(const Make &make)
+{
+    Stick stick("needed");
+    withPlaylist(stick);
+    application::CancellationToken token;
+    SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, stick.pioneerQ(), stick.engineQ());
+    return SaveContext::roomToPutBack(make(stick)->filesToBackup(ctx));
+}
+
 // Refused with nothing written; with room the same edits save, and undo.
 void refused(const std::string &name, const Make &make, bool playlist, std::uint64_t room,
              const std::vector<const char *> &says)
@@ -453,6 +463,7 @@ void refused(const std::string &name, const Make &make, bool playlist, std::uint
     }
     same(before, stick.contents(), name + ": refused");
     check(editing.session->pendingCount() == 1, name + ": the edit stays staged");
+    check(editing.session->lastSummary().value(QStringLiteral("noRoom")).toBool(), name + ": said as a lack of room");
     check(stick.records() == records, name + ": no backup of it is left");
     check(!editing.session->interruptedSave() && !editing.session->canUndo(), name + ": nothing to undo is offered");
     check(!fs::exists(backup::interruptedSaveNote(stick.backups())), name + ": no note of an unfinished save");
@@ -493,6 +504,9 @@ void filledMeanwhile(const std::string &name, const Make &make, bool playlist, b
             changed += after.count(file) && after.at(file) == bytes ? "" : " " + file;
         }
         std::cout << "  " << name << " left changed:" << changed << "\n";
+        check(!editing.session->lastSummary().value(QStringLiteral("noRoom")).toBool(),
+              name + ": not said as a save that wrote nothing");
+        check(has(error, "has some room free"), name + ": says that putting it back takes room");
         check(!changed.empty(), name + ": the save is left half done, or the case shows nothing");
         check(has(error, "may still hold what this save wrote"), name + ": says which library is not as before");
         check(has(error, "Engine") == has(changed, "m.db"), name + ": Engine is named when it is one");
@@ -543,6 +557,33 @@ void fits()
     stick.leave(ForAJournalOnly);
     const std::string error = editing.save();
     check(error.empty() && testing::fileBytes(pathFromUtf8(file)) == "changed\n", "no database: saved: " + error);
+}
+
+// A click that saves in two halves, the folders last: with the first on the
+// stick, "Nothing was changed" is not so.
+void secondHalf()
+{
+    Stick stick("second-half");
+    const auto before = stick.contents();
+    Editing editing(stick, "second-half");
+    check(editing.session->stage(rating(stick)), "second half: the rating is staged");
+    check(editing.session->stage(std::make_unique<CreateFolderChange>(stick.pioneerQ(), stick.engineQ(), "Folder", AllThree)),
+          "second half: the folder is staged");
+    const auto filled = QObject::connect(editing.session, &LibraryEditSession::changeApplied, editing.session,
+                                         [&stick] { stick.leave(ForAJournalOnly); });
+    const std::string error = editing.save();
+    QObject::disconnect(filled);
+    std::cout << "  second-half says: " << error << "\n";
+    check(has(error, "Your other edits are saved") && has(error, "Nothing more was changed")
+              && !has(error, "Nothing was changed"),
+          "second half: says what is on the stick and what is not");
+    check(!editing.session->lastSummary().value(QStringLiteral("noRoom")).toBool(),
+          "second half: not said as a save that wrote nothing");
+    check(editing.session->pendingCount() == 1, "second half: the folder stays staged");
+    stick.makeRoom();
+    const std::string again = editing.save();
+    check(again.empty() && editing.session->pendingCount() == 0, "second half: saved once there is room: " + again);
+    check(stick.contents() != before, "second half: and on the stick");
 }
 
 // An undo asks for its own room, which is less than a save has to have: one
@@ -614,6 +655,15 @@ int main(int argc, char **argv)
              {"last-byte-playlist", [&] { refused("last-byte-playlist", playlistAdd, true, 0, full); }},
              {"tight-rating", [&] { tight("tight-rating", rating, false); }},
              {"tight-playlist", [&] { tight("tight-playlist", playlistAdd, true); }},
+             // Enough to put it back, not with the backup as well: a playlist
+             // edit makes its backup while it is applied only with room for
+             // both. One more file may be counted than the edit declares.
+             {"playlist-not-both",
+              [&] {
+                  const std::uint64_t record = backupBytesOf(playlistAdd, true);
+                  check(record > 160 * Kib, "the backup is large enough to tell the two apart");
+                  refused("not-both", playlistAdd, true, neededFor(playlistAdd) + 64 * Kib + record / 2, shortOfRoom);
+              }},
              {"tight-align", [&] { tight("tight-align", align, false); }},
              // Room for a copy of the largest database, not for what else
              // a save may add: refused, to be sure.
@@ -628,6 +678,7 @@ int main(int argc, char **argv)
                   };
                   refused("rest", rest, false, backupBytesOf(rest, false) + ForAJournalOnly, shortOfRoom);
               }},
+             {"second-half", secondHalf},
              {"fits", fits},
              {"undo-fits", undoFits},
              {"filled-rating-undo", [] { filledMeanwhile("filled-rating-undo", rating, false, false); }},
