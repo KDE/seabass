@@ -1295,7 +1295,11 @@ void coversInDatabase()
     std::vector<infrastructure::engine::ArtworkEntry> entries;
     for (int i = 0; i < Covers; ++i) {
         infrastructure::engine::ArtworkEntry entry;
-        entry.trackId = testing::sqlScalar(database, "SELECT id FROM Track ORDER BY id LIMIT 1 OFFSET " + std::to_string(i) + ";");
+        // One without art yet: a track with an art row of the other kind gets
+        // its image as a file.
+        entry.trackId = testing::sqlScalar(database, "SELECT t.id FROM Track t LEFT JOIN AlbumArt a ON a.id = t.albumArtId "
+                                                     "WHERE coalesce(length(a.hash), 0) = 0 ORDER BY t.id LIMIT 1 OFFSET "
+                                                         + std::to_string(i) + ";");
         entry.title = "T" + std::to_string(i);
         entry.storage = infrastructure::engine::ArtworkStorage::ImportedPath;
         const fs::path image = stick.pioneer / "Artwork" / ("cover" + std::to_string(i) + ".jpg");
@@ -1313,19 +1317,25 @@ void coversInDatabase()
         return changes;
     };
     const auto before = stick.contents();
-    const std::uint64_t withoutCovers = SaveContext::roomToSave({{database, {}}});
     Editing editing(stick, name);
     check(editing.session->stageAll(repairs()), name + ": staged");
-    stick.leave(withoutCovers + Covers * 256 * Kib - 64 * Kib);
+    // The same answer all through the save, so what the backup takes is no
+    // part of it.
+    const std::uint64_t enough = SaveContext::roomToPutBack({{database, {}}}) + Covers * 256 * Kib;
+    backup::spaceMeterForTesting() = [enough](const fs::path &, std::error_code &) {
+        backup::SpaceFigures figures;
+        figures.filesystemBytes = enough - 64 * Kib;
+        return std::optional<backup::SpaceFigures>(figures);
+    };
     std::string error = editing.save();
+    backup::spaceMeterForTesting() = {};
     std::cout << "  " << name << " says: " << error << "\n";
     check(has(error, "not enough room on the stick") && has(error, "Nothing was changed"), name + ": refused before it writes: " + error);
     same(before, stick.contents(), name + ": refused");
     if (error.empty()) {
         return;
     }
-    stick.makeRoom();
-    stick.leave(withoutCovers + Covers * 256 * Kib + 384 * Kib);
+    stick.leave(SaveContext::roomToSave({{database, {}}}) + Covers * 256 * Kib + 384 * Kib);
     error = editing.save();
     check(error.empty() && editing.session->pendingCount() == 0, name + ": saved with room for them: " + error);
     check(fs::file_size(pathFromUtf8(database)) > Covers * 256 * Kib, name + ": the covers are in the database");
