@@ -1,0 +1,629 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// Browse's "Delete from Stick..." at Save (DeleteTracksChange::forTrack):
+// one track, in playlists, out of every library that lists it, on copies of
+// a real stick (tests/fixtures/anonymized_library) through the real save
+// loop. Each stick gets four tracks of its own in all three libraries and
+// two playlists holding them in different orders; the second track goes.
+
+#include <QString>
+#include <QStringList>
+
+#include <algorithm>
+#include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include <djinterop/djinterop.hpp>
+
+#include "application/path_key.hpp"
+#include "application/ports/cancellation_token.hpp"
+#include "gui/edit/changes/delete_tracks_change.hpp"
+#include "gui/edit/changes/playlist_edit_changes.hpp"
+#include "gui/edit/changes/track_field_edit_change.hpp"
+#include "gui/library_catalog_cache.hpp"
+#include "gui/stick_catalogs.hpp"
+#include "infrastructure/cleanup/pending_deletion_manifest.hpp"
+#include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/rekordbox/pdb_row_writer.hpp"
+#include "engine_change_fixture.hpp"
+#include "scratch_path.hpp"
+
+using namespace seabass;
+using namespace seabass::gui;
+namespace fs = std::filesystem;
+using infrastructure::onelibrary::OneLibraryCueWriter;
+using infrastructure::rekordbox::PdbRowWriter;
+
+namespace
+{
+
+const std::string Alpha = "Delete Alpha";
+const std::string Beta = "Delete Beta";
+const QStringList AllLibraries{QStringLiteral("rekordbox"), QStringLiteral("onelibrary"), QStringLiteral("engine")};
+
+[[noreturn]] void fail(const std::string &why)
+{
+    std::cerr << "delete_track_from_stick_test: " << why << "\n";
+    std::exit(1);
+}
+
+void require(bool ok, const std::string &why)
+{
+    if (!ok) {
+        fail(why);
+    }
+}
+
+template<typename Id>
+std::string text(const std::vector<Id> &ids)
+{
+    std::string out = "[";
+    for (const Id id : ids) {
+        out += " " + std::to_string(id);
+    }
+    return out + " ]";
+}
+
+template<typename Id>
+void requireSame(const std::vector<Id> &got, const std::vector<Id> &expected, const std::string &what)
+{
+    require(got == expected, what + ": " + text(got) + ", expected " + text(expected));
+}
+
+struct Stick
+{
+    testing::EngineChangeStick at;
+    std::string pdbFile;
+    std::string oneLibraryFile;
+    // Tracks 0 to 3, by their ids in each library.
+    std::vector<std::string> files;
+    std::vector<std::uint32_t> pdb;
+    std::vector<std::int64_t> oneLibrary;
+    std::vector<std::int64_t> engine;
+
+    std::string pioneerUtf8() const { return pathToUtf8(at.pioneer); }
+};
+
+std::string file(const Stick &stick, const std::string &name)
+{
+    return pathToUtf8(stick.at.root / "Contents" / "Delete" / name);
+}
+
+void sql(const Stick &stick, const std::string &statement)
+{
+    require(testing::sqlExec(stick.at.db, statement), statement);
+}
+
+std::uint32_t pdbPlaylistId(const PdbRowWriter &rows, const std::string &name)
+{
+    for (const auto &node : rows.playlistTree()) {
+        if (node.name == name && node.parentId == 0) {
+            return node.id;
+        }
+    }
+    return 0;
+}
+
+// `tracks` (indexes) at the end of the top-level playlist `name`, made
+// where it is not there, in the libraries named.
+void list(const Stick &stick, const std::string &name, const std::vector<std::size_t> &tracks,
+          const QStringList &libraries = AllLibraries)
+{
+    if (libraries.contains(QStringLiteral("rekordbox"))) {
+        PdbRowWriter rows(stick.pdbFile);
+        std::uint32_t id = pdbPlaylistId(rows, name);
+        id = id != 0 ? id : rows.createPlaylist(0, name, false);
+        std::vector<std::uint32_t> ids;
+        for (const std::size_t t : tracks) {
+            ids.push_back(stick.pdb.at(t));
+        }
+        rows.appendPlaylistEntries(id, ids);
+        require(rows.commit(), "export.pdb written");
+    }
+    if (libraries.contains(QStringLiteral("onelibrary"))) {
+        OneLibraryCueWriter writer(stick.pioneerUtf8());
+        const std::int64_t id = writer.createPlaylist("", name, false);
+        for (const std::size_t t : tracks) {
+            require(writer.addToPlaylistById(id, stick.files.at(t)), "added in OneLibrary");
+        }
+    }
+    if (libraries.contains(QStringLiteral("engine"))) {
+        auto db = djinterop::engine::load_database(stick.at.engineUtf8());
+        auto playlist = db.create_root_playlist(name);
+        for (const std::size_t t : tracks) {
+            playlist.add_track_back(*db.track_by_id(stick.engine.at(t)));
+        }
+    }
+}
+
+// A track in the libraries named, 0 as its id in the others.
+void plantTrack(Stick &stick, const std::string &name, const QStringList &libraries = AllLibraries)
+{
+    const std::string path = file(stick, name);
+    fs::create_directories(pathFromUtf8(path).parent_path());
+    std::ofstream(pathFromUtf8(path), std::ios::binary) << "not really audio";
+    std::uint32_t pdbId = 0;
+    std::int64_t oneLibraryId = 0;
+    std::int64_t engineId = 0;
+    if (libraries.contains(QStringLiteral("rekordbox"))) {
+        PdbRowWriter rows(stick.pdbFile);
+        PdbRowWriter::NewTrack track;
+        track.pathOnStick = "/Contents/Delete/" + name;
+        track.title = "Title " + name;
+        track.date = "2026-12-25";
+        pdbId = rows.addTrack(track);
+        require(rows.commit(), "export.pdb written");
+    }
+    if (libraries.contains(QStringLiteral("onelibrary"))) {
+        OneLibraryCueWriter::NewTrack track;
+        track.filePath = path;
+        track.title = "Title " + name;
+        track.date = "2026-12-25";
+        oneLibraryId = OneLibraryCueWriter(stick.pioneerUtf8()).addTrack(track);
+    }
+    if (libraries.contains(QStringLiteral("engine"))) {
+        auto db = djinterop::engine::load_database(stick.at.engineUtf8());
+        djinterop::track_snapshot snapshot;
+        snapshot.relative_path = "../Contents/Delete/" + name;
+        snapshot.title = "Title " + name;
+        engineId = db.create_track(snapshot).id();
+    }
+    stick.files.push_back(path);
+    stick.pdb.push_back(pdbId);
+    stick.oneLibrary.push_back(oneLibraryId);
+    stick.engine.push_back(engineId);
+}
+
+Stick freshStick(const fs::path &fixture, const std::string &name)
+{
+    Stick stick;
+    stick.at = testing::makeEngineChangeStick(fixture, "delete_track_" + name);
+    stick.pdbFile = pathToUtf8(stick.at.pioneer / "rekordbox" / "export.pdb");
+    stick.oneLibraryFile = OneLibraryCueWriter::dbPathFor(stick.pioneerUtf8());
+    for (const char *track : {"d0.mp3", "d1.mp3", "d2.mp3", "d3.mp3"}) {
+        plantTrack(stick, track);
+    }
+    list(stick, Alpha, {0, 1, 2, 3});
+    list(stick, Beta, {3, 1, 0});
+    // Engine's import counter level with export.pdb, as any earlier save
+    // leaves it (levelImportCounter(), for the fixture before planting).
+    const auto state = infrastructure::engine::readRekordboxImportState(stick.at.engineUtf8(), stick.pioneerUtf8());
+    std::string error;
+    require(state.error.empty()
+                && infrastructure::engine::markRekordboxLibraryImported(stick.at.engineUtf8(), state.librarySequence, &error),
+            "the import counter is level: " + state.error + error);
+    return stick;
+}
+
+// What Browse hands over for a file: every library's row, a stand-in for
+// each library without one, and the names of its playlists.
+struct Chosen
+{
+    DeleteTracksChange::Entry entry;
+    std::set<std::string> playlists;
+};
+
+Chosen choose(const Stick &stick, const std::string &path)
+{
+    LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(stick.at.root));
+    const StickCatalogRead read = readAllStickCatalogTracks(stick.pioneerUtf8(), application::CancellationToken::none());
+    require(read.failed.empty(), "every library on the stick reads");
+    Chosen chosen;
+    chosen.entry.filePath = path;
+    const auto take = [&](const char *format, const std::optional<std::vector<domain::Track>> &tracks) {
+        require(tracks.has_value(), std::string(format) + " is on the stick");
+        bool has = false;
+        for (const domain::Track &row : *tracks) {
+            if (application::samePath(row.filePath, path)) {
+                has = true;
+                chosen.entry.title = row.title;
+                chosen.entry.rows.push_back(row);
+                for (const auto &membership : row.playlists) {
+                    chosen.playlists.insert(membership.name);
+                }
+            }
+        }
+        if (!has) {
+            domain::Track row;
+            row.format = format;
+            row.filePath = path;
+            chosen.entry.rows.push_back(row);
+            chosen.entry.standIns.push_back(format);
+        }
+    };
+    take("rekordbox", read.catalogs.rekordbox);
+    take("onelibrary", read.catalogs.oneLibrary);
+    take("engine", read.catalogs.engine);
+    return chosen;
+}
+
+std::shared_ptr<PendingChange> deleteOne(const Stick &stick, const Chosen &chosen)
+{
+    return std::shared_ptr<PendingChange>(
+        DeleteTracksChange::forTrack(stick.at.pioneerPath(), stick.at.enginePath(), chosen.entry, chosen.playlists));
+}
+
+SaveLoopResult save(const Stick &stick, const std::vector<std::shared_ptr<PendingChange>> &changes)
+{
+    return testing::saveChanges(changes, stick.at.pioneerPath(), stick.at.enginePath());
+}
+
+void requireLanded(const SaveLoopResult &result, const std::string &what)
+{
+    require(result.error.isEmpty(), what + ": the save failed: " + result.error.toStdString());
+    require(result.skippedIds.isEmpty(), what + ": something was skipped");
+}
+
+bool onPendingDeletions(const Stick &stick, const std::string &path)
+{
+    const infrastructure::cleanup::PendingDeletionManifest manifest(
+        pathToUtf8(infrastructure::paths::stickPendingDeletions(stick.at.root)));
+    const auto listed = manifest.list();
+    return std::any_of(listed.begin(), listed.end(), [&](const auto &entry) { return application::samePath(entry.filePath, path); });
+}
+
+// The playlist `name` holds exactly `tracks` (indexes), in that order, in
+// all three libraries, and OneLibrary numbers them 1, 2, 3.
+void requirePlaylist(const Stick &stick, const std::string &name, const std::vector<std::size_t> &tracks, const std::string &what)
+{
+    std::vector<std::uint32_t> pdb;
+    std::vector<std::int64_t> oneLibrary;
+    std::vector<std::int64_t> engine;
+    for (const std::size_t t : tracks) {
+        pdb.push_back(stick.pdb.at(t));
+        oneLibrary.push_back(stick.oneLibrary.at(t));
+        engine.push_back(stick.engine.at(t));
+    }
+    const PdbRowWriter rows(stick.pdbFile);
+    requireSame(rows.playlistTrackIds(pdbPlaylistId(rows, name)), pdb, what + ": " + name + " in export.pdb");
+    std::vector<std::int64_t> got;
+    std::vector<std::int64_t> numbers;
+    std::vector<std::int64_t> counted;
+    OneLibraryCueWriter writer(stick.pioneerUtf8());
+    for (const auto &[id, sequence] : writer.playlistContent(name)) {
+        got.push_back(id);
+        numbers.push_back(sequence);
+        counted.push_back(static_cast<std::int64_t>(counted.size()) + 1);
+    }
+    requireSame(got, oneLibrary, what + ": " + name + " in OneLibrary");
+    requireSame(numbers, counted, what + ": " + name + "'s numbers in OneLibrary");
+    requireSame(testing::rootPlaylistTracks(stick.at.db, name), engine, what + ": " + name + " in Engine");
+}
+
+// Which libraries still have a row of track `t`.
+QStringList having(const Stick &stick, std::size_t t)
+{
+    QStringList libraries;
+    if (PdbRowWriter(stick.pdbFile).trackExists(stick.pdb.at(t))) {
+        libraries << QStringLiteral("rekordbox");
+    }
+    for (const auto &[id, path] : OneLibraryCueWriter(stick.pioneerUtf8()).contentPaths()) {
+        if (id == stick.oneLibrary.at(t)) {
+            libraries << QStringLiteral("onelibrary");
+        }
+    }
+    if (testing::sqlScalar(stick.at.db, "SELECT count(*) FROM Track WHERE id = " + std::to_string(stick.engine.at(t))) > 0) {
+        libraries << QStringLiteral("engine");
+    }
+    return libraries;
+}
+
+struct Bytes
+{
+    std::string pdb;
+    std::string oneLibrary;
+    std::string engine;
+};
+
+Bytes databases(const Stick &stick)
+{
+    return {testing::fileBytes(pathFromUtf8(stick.pdbFile)), testing::fileBytes(pathFromUtf8(stick.oneLibraryFile)),
+            testing::fileBytes(pathFromUtf8(stick.at.db))};
+}
+
+void requireSameBytes(const Bytes &now, const Bytes &before, const std::string &what)
+{
+    require(now.pdb == before.pdb, what + ": export.pdb is as it was");
+    require(now.oneLibrary == before.oneLibrary, what + ": exportLibrary.db is as it was");
+    require(now.engine == before.engine, what + ": m.db is as it was");
+}
+
+// Every file but Seabass's own and SQLite's side files.
+std::set<std::string> filesOn(const Stick &stick)
+{
+    std::set<std::string> files;
+    for (const auto &entry : fs::recursive_directory_iterator(stick.at.root)) {
+        const std::string relative = pathToGenericUtf8(entry.path().lexically_relative(stick.at.root));
+        const std::string extension = relative.size() > 4 ? relative.substr(relative.size() - 4) : std::string();
+        if (entry.is_regular_file() && relative.rfind("Seabass/", 0) != 0 && extension != "-wal" && extension != "-shm") {
+            files.insert(relative);
+        }
+    }
+    return files;
+}
+
+std::uint32_t u32(const std::string &bytes, std::size_t at)
+{
+    std::uint32_t value = 0;
+    for (int i = 3; i >= 0; --i) {
+        value = (value << 8) | static_cast<unsigned char>(bytes[at + static_cast<std::size_t>(i)]);
+    }
+    return value;
+}
+
+// The playlist entries' last page led away from the table's empty page:
+// entries that need a page of their own find none (PdbPageFull).
+void takeRoomFromPlaylistEntries(const Stick &stick)
+{
+    std::string bytes = testing::fileBytes(pathFromUtf8(stick.pdbFile));
+    const std::uint32_t lenPage = u32(bytes, 4);
+    const std::uint32_t tables = u32(bytes, 8);
+    bool bent = false;
+    for (std::uint32_t t = 0; t < tables; ++t) {
+        const std::size_t entry = 28 + 16 * static_cast<std::size_t>(t);
+        if (u32(bytes, entry) == 8) {
+            const std::size_t next = static_cast<std::size_t>(u32(bytes, entry + 12)) * lenPage + 12;
+            const std::uint32_t elsewhere = u32(bytes, next) + 12345;
+            for (int i = 0; i < 4; ++i) {
+                bytes[next + static_cast<std::size_t>(i)] = static_cast<char>((elsewhere >> (8 * i)) & 0xff);
+            }
+            bent = true;
+        }
+    }
+    require(bent, "export.pdb has a playlist entries table");
+    std::ofstream(pathFromUtf8(stick.pdbFile), std::ios::binary | std::ios::trunc) << bytes;
+}
+
+}  // namespace
+
+int main(int argc, char **argv)
+{
+    if (argc < 2) {
+        std::cerr << "usage: delete_track_from_stick_test <anonymized_library dir>\n";
+        return 2;
+    }
+    const fs::path fixture = pathFromUtf8(argv[1]);
+    testing::sandboxSeabassHome(testing::scratchRoot() / "delete_track_from_stick_home");
+    const std::set<std::string> both{Alpha, Beta};
+
+    // 1. In all three libraries and two playlists: gone from all of them,
+    //    every other entry in its order; the file stays and is listed for
+    //    Free Up Space. In Engine's Alpha it is there twice, the second time
+    //    under another library's uuid, as m.db allows. Undo Last Save brings
+    //    back every byte.
+    {
+        Stick stick = freshStick(fixture, "everywhere");
+        const std::string alphaId = testing::sqlRows(stick.at.db, "SELECT id FROM Playlist WHERE title = '" + Alpha + "'")[0][0];
+        sql(stick, "INSERT INTO PlaylistEntity (listId, trackId, databaseUuid, nextEntityId, membershipReference) VALUES (" + alphaId
+                       + ", " + std::to_string(stick.engine[1]) + ", 'another-library', 0, 0)");
+        sql(stick, "UPDATE PlaylistEntity SET nextEntityId = (SELECT max(id) FROM PlaylistEntity) WHERE listId = " + alphaId
+                       + " AND nextEntityId = 0 AND id <> (SELECT max(id) FROM PlaylistEntity)");
+        requireSame(testing::rootPlaylistTracks(stick.at.db, Alpha),
+                    {stick.engine[0], stick.engine[1], stick.engine[2], stick.engine[3], stick.engine[1]},
+                    "precondition: twice in Engine's Alpha");
+        const Chosen chosen = choose(stick, stick.files[1]);
+        require(chosen.entry.standIns.empty() && chosen.playlists == both, "precondition: in all three libraries and both playlists");
+        require(having(stick, 1) == AllLibraries, "precondition: a row in each");
+        const Bytes before = databases(stick);
+        const std::set<std::string> filesBefore = filesOn(stick);
+
+        const auto change = deleteOne(stick, chosen);
+        require(change->owner() == QStringLiteral("addcue") && change->appliesLast(), "Browse's, and written after its other edits");
+        const SaveLoopResult result = save(stick, {change});
+        requireLanded(result, "one track");
+        require(having(stick, 1).isEmpty(), "its rows are gone: " + having(stick, 1).join(QLatin1Char(' ')).toStdString());
+        requirePlaylist(stick, Alpha, {0, 2, 3}, "one track");
+        requirePlaylist(stick, Beta, {3, 0}, "one track");
+        for (const std::size_t other : {0, 2, 3}) {
+            require(having(stick, other) == AllLibraries, "track " + std::to_string(other) + " stays in every library");
+        }
+        require(testing::sqlScalar(stick.at.db, "SELECT count(*) FROM PlaylistEntity WHERE trackId = " + std::to_string(stick.engine[1])) == 0,
+                "no Engine entry names it");
+        require(filesOn(stick) == filesBefore, "every file stays: the track's own, analysis files and covers");
+        require(onPendingDeletions(stick, stick.files[1]), "the file is listed for Free Up Space");
+        require(result.notes.isEmpty(), "nothing to be told: " + result.notes.join(QLatin1Char(' ')).toStdString());
+        require(result.info.join(QLatin1Char(' ')).contains(QStringLiteral("Free Up Space")), "the summary says the file stays");
+
+        const SaveLoopResult undone = testing::undoSave(result, stick.at.pioneerPath(), stick.at.enginePath());
+        require(undone.error.isEmpty(), "the undo: " + undone.error.toStdString());
+        requireSameBytes(databases(stick), before, "undone");
+        require(!onPendingDeletions(stick, stick.files[1]), "undone: the file is no longer listed for Free Up Space");
+        requirePlaylist(stick, Beta, {3, 1, 0}, "undone");
+    }
+    std::cout << "case 1 (a track in two playlists out of all three libraries, and back) OK\n";
+
+    // 2. In one or two libraries only: gone from those, the others untouched.
+    {
+        Stick stick = freshStick(fixture, "some");
+        plantTrack(stick, "engineonly.mp3", {QStringLiteral("engine")});
+        plantTrack(stick, "two.mp3", {QStringLiteral("rekordbox"), QStringLiteral("engine")});
+        list(stick, "Delete Engine", {4, 5}, {QStringLiteral("engine")});
+        list(stick, "Delete Pdb", {5, 0}, {QStringLiteral("rekordbox")});
+        Bytes before = databases(stick);
+        const Chosen engineOnly = choose(stick, stick.files[4]);
+        require(engineOnly.entry.standIns == std::vector<std::string>{"rekordbox", "onelibrary"}, "precondition: Engine alone has it");
+        requireLanded(save(stick, {deleteOne(stick, engineOnly)}), "Engine alone");
+        requireSame(testing::rootPlaylistTracks(stick.at.db, "Delete Engine"), {stick.engine[5]}, "Engine alone");
+        require(databases(stick).pdb == before.pdb, "export.pdb is not written");
+        require(onPendingDeletions(stick, stick.files[4]), "the file is listed");
+
+        const Chosen two = choose(stick, stick.files[5]);
+        require(two.entry.standIns == std::vector<std::string>{"onelibrary"}, "precondition: OneLibrary has not got it");
+        requireLanded(save(stick, {deleteOne(stick, two)}), "two libraries");
+        const PdbRowWriter rows(stick.pdbFile);
+        requireSame(rows.playlistTrackIds(pdbPlaylistId(rows, "Delete Pdb")), {stick.pdb[0]}, "two libraries, export.pdb");
+        requireSame(testing::rootPlaylistTracks(stick.at.db, "Delete Engine"), {}, "two libraries, Engine");
+        requirePlaylist(stick, Alpha, {0, 1, 2, 3}, "the other tracks");
+    }
+    std::cout << "case 2 (in one or two libraries only) OK\n";
+
+    // 3. The stick changed since the user was told: in a playlist not
+    //    named by then, it goes from there too and the summary says so; gone
+    //    from one library already, it goes from the others; gone from all,
+    //    nothing is done and the summary says that.
+    {
+        Stick stick = freshStick(fixture, "changed");
+        const Chosen chosen = choose(stick, stick.files[1]);
+        list(stick, "Delete Late", {2, 1}, {QStringLiteral("rekordbox")});
+        const SaveLoopResult result = save(stick, {deleteOne(stick, chosen)});
+        requireLanded(result, "a playlist not named");
+        require(having(stick, 1).isEmpty(), "it goes all the same");
+        const PdbRowWriter rows(stick.pdbFile);
+        requireSame(rows.playlistTrackIds(pdbPlaylistId(rows, "Delete Late")), {stick.pdb[2]}, "a playlist not named");
+        const QString notes = result.notes.join(QLatin1Char(' '));
+        require(notes.contains(QStringLiteral("\"Delete Late\"")) && !notes.contains(QString::fromStdString(Alpha)),
+                "the summary names that playlist alone: " + notes.toStdString());
+
+        const Chosen second = choose(stick, stick.files[2]);
+        {
+            PdbRowWriter gone(stick.pdbFile);
+            for (const std::uint32_t playlist : gone.playlistsHolding(stick.pdb[2])) {
+                gone.removePlaylistEntries(playlist, {stick.pdb[2]});
+            }
+            require(gone.removeTrack(stick.pdb[2]) && gone.commit(), "gone from export.pdb meanwhile");
+        }
+        requireLanded(save(stick, {deleteOne(stick, second)}), "gone from one library");
+        require(having(stick, 2).isEmpty(), "gone from one library: it goes from the others");
+        require(onPendingDeletions(stick, stick.files[2]), "gone from one library: the file is listed");
+
+        const SaveLoopResult again = save(stick, {deleteOne(stick, second)});
+        require(again.error.isEmpty() && again.skippedIds.size() == 1, "gone from all: a skip");
+        require(again.notes.join(QLatin1Char(' ')).contains(QStringLiteral("already gone")), "gone from all: said");
+    }
+    std::cout << "case 3 (the stick changed since the confirmation) OK\n";
+
+    // 4. With other edits of the track in the same save: a rating and an
+    //    add to a playlist land first and go with it, nothing fails and no
+    //    playlist is said to be a surprise. And the same file deleted with a
+    //    playlist's tracks as well: done once, no error.
+    {
+        Stick stick = freshStick(fixture, "edited");
+        list(stick, "Delete Gamma", {0});
+        const Chosen chosen = choose(stick, stick.files[1]);
+        const auto rows = findTrackRows(stick.at.pioneerPath(), stick.at.enginePath(), stick.files[1]);
+        require(rows.refusal().empty(), "precondition: the track can be rated: " + rows.refusal());
+        const auto result = save(stick, {std::make_shared<TrackFieldEditChange>(stick.at.pioneerPath(), stick.at.enginePath(), stick.files[1], "d1",
+                                                                                TrackFieldValue{TrackField::Rating, 4, {}}, rows),
+                                         std::make_shared<AddToPlaylistChange>(stick.at.pioneerPath(), stick.at.enginePath(), "Delete Gamma",
+                                                                               stick.files[1], QStringLiteral("d1"), AllLibraries),
+                                         deleteOne(stick, chosen)});
+        requireLanded(result, "with other edits");
+        require(result.leftAloneIds.isEmpty() && result.notes.isEmpty(),
+                "with other edits: nothing left alone, no surprise: " + result.notes.join(QLatin1Char(' ')).toStdString());
+        require(having(stick, 1).isEmpty(), "with other edits: gone");
+        requirePlaylist(stick, "Delete Gamma", {0}, "with other edits");
+
+        const Chosen second = choose(stick, stick.files[2]);
+        const auto twice = save(stick, {deleteOne(stick, second),
+                                        std::shared_ptr<PendingChange>(DeleteTracksChange::forPlaylist(
+                                            stick.at.pioneerPath(), stick.at.enginePath(), Alpha, {second.entry}))});
+        requireLanded(twice, "the same file twice in one save");
+        require(having(stick, 2).isEmpty(), "the same file twice: gone");
+    }
+    std::cout << "case 4 (with other edits of the track in one save) OK\n";
+
+    // 5. The delete fails in the last library, after the other two were
+    //    written: everything is as it was, the list for Free Up Space too.
+    {
+        Stick stick = freshStick(fixture, "halfway");
+        sql(stick, "CREATE TABLE SomethingNew (trackId INTEGER)");
+        sql(stick, "INSERT INTO SomethingNew VALUES (" + std::to_string(stick.engine[1]) + ")");
+        const Chosen chosen = choose(stick, stick.files[1]);
+        const Bytes before = databases(stick);
+        const SaveLoopResult result = save(stick, {deleteOne(stick, chosen)});
+        require(result.error.contains(QStringLiteral("SomethingNew")), "Engine refuses: " + result.error.toStdString());
+        require(result.rolledBack && result.appliedIds.isEmpty(), "the save went back");
+        requireSameBytes(databases(stick), before, "failed halfway");
+        require(!onPendingDeletions(stick, stick.files[1]), "failed halfway: the file is not listed");
+    }
+    std::cout << "case 5 (a failure in the last library puts all three back) OK\n";
+
+    // 6. No room in export.pdb for the playlist's other entries: nothing is
+    //    written anywhere, and the message says which playlist and what next.
+    {
+        Stick stick = freshStick(fixture, "noroom");
+        {
+            PdbRowWriter rows(stick.pdbFile);
+            std::vector<std::uint32_t> many{stick.pdb[1]};
+            for (const auto &[id, path] : rows.trackFilePaths()) {
+                if (id != stick.pdb[1]) {
+                    many.push_back(id);
+                }
+            }
+            // One page takes fewer than 300 entries.
+            require(many.size() > 300, "precondition: more tracks than one page has room for");
+            rows.appendPlaylistEntries(rows.createPlaylist(0, "Delete Long", false), many);
+            require(rows.commit(), "export.pdb written");
+        }
+        takeRoomFromPlaylistEntries(stick);
+        const Chosen chosen = choose(stick, stick.files[1]);
+        const Bytes before = databases(stick);
+        const SaveLoopResult result = save(stick, {deleteOne(stick, chosen)});
+        require(result.error.contains(QStringLiteral("\"Delete Long\"")) && result.error.contains(QStringLiteral("Keep on Stick")),
+                "the message: " + result.error.toStdString());
+        require(result.appliedIds.isEmpty(), "nothing landed");
+        requireSameBytes(databases(stick), before, "no room");
+        require(!onPendingDeletions(stick, stick.files[1]), "no room: the file is not listed");
+    }
+    std::cout << "case 6 (no room for the playlist's other entries) OK\n";
+
+    // 7. The other two callers still leave a track in a playlist alone.
+    {
+        Stick stick = freshStick(fixture, "others");
+        const Chosen chosen = choose(stick, stick.files[1]);
+        const Bytes before = databases(stick);
+        const std::vector<std::shared_ptr<PendingChange>> callers{
+            std::make_shared<DeleteTracksChange>(stick.at.pioneerPath(), stick.at.enginePath(), std::vector{chosen.entry}),
+            std::shared_ptr<PendingChange>(
+                DeleteTracksChange::forPlaylist(stick.at.pioneerPath(), stick.at.enginePath(), "Gone", {chosen.entry}))};
+        for (const auto &change : callers) {
+            const SaveLoopResult result = save(stick, {change});
+            require(result.error.isEmpty() && result.skippedIds.contains(change->id()), change->id().toStdString() + " is a skip");
+            requirePlaylist(stick, Alpha, {0, 1, 2, 3}, change->id().toStdString());
+        }
+        require(databases(stick).pdb == before.pdb, "export.pdb is as it was");
+    }
+    std::cout << "case 7 (Library Health and a playlist's delete leave a listed track alone) OK\n";
+
+    // 8. A second Engine row for the same file, spelt another way and in a
+    //    playlist of its own: both go.
+    {
+        Stick stick = freshStick(fixture, "twin");
+        std::int64_t twin = 0;
+        {
+            auto db = djinterop::engine::load_database(stick.at.engineUtf8());
+            djinterop::track_snapshot snapshot;
+            snapshot.relative_path = "../Contents//Delete/d1.mp3";
+            snapshot.title = "Twin";
+            auto track = db.create_track(snapshot);
+            twin = track.id();
+            db.create_root_playlist("Delete Twin").add_track_back(track);
+        }
+        const Chosen chosen = choose(stick, stick.files[1]);
+        require(chosen.playlists.count("Delete Twin") == 1, "precondition: the other row is read as the same file");
+        requireLanded(save(stick, {deleteOne(stick, chosen)}), "two rows for one file");
+        require(having(stick, 1).isEmpty(), "two rows for one file: the first is gone");
+        require(testing::sqlScalar(stick.at.db, "SELECT count(*) FROM Track WHERE id = " + std::to_string(twin)) == 0,
+                "two rows for one file: the second is gone");
+        requireSame(testing::rootPlaylistTracks(stick.at.db, "Delete Twin"), {}, "two rows for one file");
+        requirePlaylist(stick, Beta, {3, 0}, "two rows for one file");
+    }
+    std::cout << "case 8 (two rows for one file) OK\n";
+
+    std::cout << "delete_track_from_stick_test: all cases passed\n";
+    return 0;
+}

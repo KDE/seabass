@@ -7193,6 +7193,19 @@ endif()
     set_tests_properties(delete_tracks_spelling_test PROPERTIES LABELS "integration"
         ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
 
+    # Browse's "Delete from Stick...": one track, in playlists, out of all
+    # three libraries through the save loop, and back.
+    add_executable(delete_track_from_stick_test tests/delete_track_from_stick_test.cpp src/gui/stick_catalogs.cpp)
+    target_include_directories(delete_track_from_stick_test PRIVATE src tests)
+    target_link_libraries(delete_track_from_stick_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB DjInterop SQLite::SQLite3)
+    if(NOT WIN32)
+        target_link_libraries(delete_track_from_stick_test PRIVATE ${CMAKE_DL_LIBS})
+    endif()
+    add_test(NAME delete_track_from_stick_test COMMAND delete_track_from_stick_test
+        ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
+    set_tests_properties(delete_track_from_stick_test PROPERTIES LABELS "integration"
+        ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
+
     # #347: a playlist exported from one copy of the fixture stick to
     # another, saved, and read back in all three libraries, then undone.
     add_executable(playlist_export_test tests/playlist_export_test.cpp

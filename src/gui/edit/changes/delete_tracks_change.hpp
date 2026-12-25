@@ -8,6 +8,8 @@
 #include <QStringList>
 
 #include <memory>
+#include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -43,6 +45,12 @@ namespace seabass::gui
 // has of the file, all are the file: it stays when any of them is in a
 // playlist, and goes from all of them otherwise. Where the stick cannot
 // tell whose a row is, the track is left alone and the summary names it.
+//
+// Browse's "Delete from Stick..." is the exception (forTrack()): the user
+// chose this one track and was told its playlists, so it is taken out of
+// them too, the other entries keeping their order. A playlist it got into
+// after that does not keep it, but is named in the summary; a library that
+// no longer lists it has nothing to remove.
 class DeleteTracksChange : public PendingChange
 {
 public:
@@ -70,8 +78,15 @@ public:
     static std::unique_ptr<DeleteTracksChange> forPlaylist(QString pioneerRoot, QString enginePath, std::string playlist,
                                                            std::vector<Entry> entries);
 
+    // One track, in playlists or not, for Browse's editor ("addcue").
+    // `playlistsNamed`: those the user was told it is taken out of, by
+    // their full paths as the stick had them.
+    static std::unique_ptr<DeleteTracksChange> forTrack(QString pioneerRoot, QString enginePath, Entry entry,
+                                                        std::set<std::string> playlistsNamed);
+
     static QString idFor();
     static QString idForPlaylist(const std::string &playlist);
+    static QString idForTrack(const std::string &filePath);
 
     QString id() const override;
     QString owner() const override;
@@ -89,7 +104,13 @@ public:
     // a track into another playlist to keep it. A cancel stops it
     // instead, and Browse then drops it (PlaylistEditController): the
     // tracks stay on the stick, in no playlist.
-    bool appliesLast() const override { return !m_playlist.empty(); }
+    // One track (forTrack()) as well: the save's other edits of it still
+    // find its rows, and its playlists are looked up as those edits left them.
+    bool appliesLast() const override { return !m_playlist.empty() || m_playlistsNamed; }
+    // forTrack() only: the playlists the stick has the track in as the save
+    // starts, before the save's own edits, to say which were not named.
+    void beforeSave(SaveContext &ctx) override;
+    bool looksAtStickBeforeSave() const override { return m_playlistsNamed.has_value(); }
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
     ChangeOutcome apply(SaveContext &ctx) override;
 
@@ -102,6 +123,9 @@ private:
     // Set for a playlist's tracks (forPlaylist()); empty for Library
     // Health's tracks in no playlist.
     std::string m_playlist;
+    // Set for one track (forTrack()).
+    std::optional<std::set<std::string>> m_playlistsNamed;
+    std::set<std::string> m_playlistsNotNamed;
     int m_deleted = 0;
 };
 

@@ -2697,6 +2697,15 @@ bool PdbRowWriter::trackInAnyPlaylist(uint32_t trackId) const
     return !findAllPlaylistEntriesForTrack(m_buffer, trackId).empty();
 }
 
+std::set<uint32_t> PdbRowWriter::playlistsHolding(uint32_t trackId) const
+{
+    std::set<uint32_t> playlists;
+    for (const auto &m : findAllPlaylistEntriesForTrack(m_buffer, trackId)) {
+        playlists.insert(m.playlistId);
+    }
+    return playlists;
+}
+
 std::vector<PdbRowWriter::TrackPathRow> PdbRowWriter::trackPathRows() const
 {
     std::vector<TrackPathRow> rows;

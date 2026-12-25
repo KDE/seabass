@@ -19,8 +19,10 @@
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
+#include "gui/library_catalog_cache.hpp"
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
+#include "infrastructure/engine/engine_track_rows.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -34,6 +36,26 @@ namespace
 {
 
 constexpr const char *Label = "delete-unplaylisted-tracks";
+
+// The files this save deleted already, by normalizedPathKey: one track and
+// the tracks of a deleted playlist can name the same file.
+constexpr const char *DeletedKey = "delete-tracks:deleted";
+using DeletedFiles = std::set<std::string>;
+
+// `playlist` (an id of export.pdb) as Browse spells it, for a message.
+std::string spelledPlaylist(const infrastructure::rekordbox::PdbRowWriter &pdb, uint32_t playlist)
+{
+    std::map<uint32_t, infrastructure::rekordbox::PdbRowWriter::PlaylistTreeNode> byId;
+    for (auto &node : pdb.playlistTree()) {
+        byId[node.id] = node;
+    }
+    std::string path;
+    int guard = 0;
+    for (auto node = byId.find(playlist); node != byId.end() && guard < 64; node = byId.find(node->second.parentId), ++guard) {
+        path = path.empty() ? node->second.name : node->second.name + "/" + path;
+    }
+    return path;
+}
 
 std::string exportPdbOf(const std::string &pioneerRoot)
 {
@@ -81,6 +103,15 @@ std::unique_ptr<DeleteTracksChange> DeleteTracksChange::forPlaylist(QString pion
     return change;
 }
 
+std::unique_ptr<DeleteTracksChange> DeleteTracksChange::forTrack(QString pioneerRoot, QString enginePath, Entry entry,
+                                                                 std::set<std::string> playlistsNamed)
+{
+    auto change = std::make_unique<DeleteTracksChange>(std::move(pioneerRoot), std::move(enginePath),
+                                                       std::vector<Entry>{std::move(entry)});
+    change->m_playlistsNamed = std::move(playlistsNamed);
+    return change;
+}
+
 QString DeleteTracksChange::idFor()
 {
     return QStringLiteral("library-health:delete-unplaylisted");
@@ -91,18 +122,29 @@ QString DeleteTracksChange::idForPlaylist(const std::string &playlist)
     return QStringLiteral("addcue:delete-playlist-tracks:") + QString::fromStdString(playlist);
 }
 
+QString DeleteTracksChange::idForTrack(const std::string &filePath)
+{
+    return QStringLiteral("addcue:delete-track:") + QString::fromStdString(application::normalizedPathKey(filePath));
+}
+
 QString DeleteTracksChange::id() const
 {
+    if (m_playlistsNamed) {
+        return idForTrack(m_entries.front().filePath);
+    }
     return m_playlist.empty() ? idFor() : idForPlaylist(m_playlist);
 }
 
 QString DeleteTracksChange::owner() const
 {
-    return m_playlist.empty() ? QStringLiteral("library-health") : QStringLiteral("addcue");
+    return m_playlist.empty() && !m_playlistsNamed ? QStringLiteral("library-health") : QStringLiteral("addcue");
 }
 
 QString DeleteTracksChange::description() const
 {
+    if (m_playlistsNamed) {
+        return QStringLiteral("Delete \"%1\" from the stick").arg(QString::fromStdString(m_entries.front().title));
+    }
     if (!m_playlist.empty()) {
         const QString playlist = QString::fromStdString(m_playlist);
         return m_entries.size() == 1
@@ -134,7 +176,7 @@ QString DeleteTracksChange::verb() const
 
 int DeleteTracksChange::unitsWritten() const
 {
-    return m_deleted;
+    return m_playlistsNamed ? 1 : m_deleted;
 }
 
 bool DeleteTracksChange::has(const std::string &format) const
@@ -174,6 +216,40 @@ std::vector<BackupTarget> DeleteTracksChange::filesToBackup(SaveContext &) const
         targets.push_back({engineDbOf(m_enginePath.toStdString()), Label});
     }
     return targets;
+}
+
+void DeleteTracksChange::beforeSave(SaveContext &ctx)
+{
+    m_playlistsNotNamed.clear();
+    if (!m_playlistsNamed) {
+        return;
+    }
+    const std::string key = application::normalizedPathKey(m_entries.front().filePath);
+    for (const char *format : {"rekordbox", "onelibrary", "engine"}) {
+        if (!has(format)) {
+            continue;
+        }
+        const QString &path = std::string(format) == "engine" ? m_enginePath : m_pioneerRoot;
+        try {
+            for (const domain::Track &row : LibraryCatalogCache::instance().tracksFor(
+                     format, path.toStdString(), LibraryCatalogCache::Detail::Tracks,
+                     application::NullProgressReporter::instance(), ctx.cancel())) {
+                if (application::normalizedPathKey(row.filePath) != key) {
+                    continue;
+                }
+                for (const auto &membership : row.playlists) {
+                    if (m_playlistsNamed->count(membership.name) == 0) {
+                        m_playlistsNotNamed.insert(membership.name);
+                    }
+                }
+            }
+        } catch (const std::exception &e) {
+            // Only what the summary says hangs on this: a library that does
+            // not read fails the delete itself, in apply().
+            ctx.log().record(std::string(Label) + ": the playlists of \"" + m_entries.front().filePath + "\" in " + format
+                             + " could not be read before the save: " + e.what());
+        }
+    }
 }
 
 ChangeOutcome DeleteTracksChange::apply(SaveContext &ctx)
@@ -273,8 +349,14 @@ ChangeOutcome DeleteTracksChange::apply(SaveContext &ctx)
                                       + "\" since Seabass read the stick, so nothing was saved. "
                                         "Check the stick again, then delete the tracks again.");
         };
+        auto &deletedFiles = ctx.sharedForWholeSave<DeletedFiles>(DeletedKey, [] { return std::make_unique<DeletedFiles>(); });
+        bool deletedBefore = false;
         std::vector<Resolved> doomed;
         for (const auto &e : m_entries) {
+            if (deletedFiles.count(application::normalizedPathKey(e.filePath)) > 0) {
+                deletedBefore = true;
+                continue;
+            }
             Resolved r;
             r.entry = &e;
             // The files the plan told apart are still apart, and the
@@ -310,7 +392,7 @@ ChangeOutcome DeleteTracksChange::apply(SaveContext &ctx)
                     found = !ids.empty();
                     r.engineIds.insert(ids.begin(), ids.end());
                 }
-                if (!found && !standIn && !ask.unsure) {
+                if (!found && !standIn && !ask.unsure && !m_playlistsNamed) {
                     throw changedSince(e, row.format);
                 }
             }
@@ -322,6 +404,10 @@ ChangeOutcome DeleteTracksChange::apply(SaveContext &ctx)
                                                   "means. Check the stick again: Seabass then shows whether the track "
                                                   "can be deleted, and what to do first if not.")
                                        .arg(QString::fromStdString(e.title.empty() ? e.filePath : e.title)));
+                continue;
+            }
+            if (m_playlistsNamed) {
+                doomed.push_back(std::move(r));
                 continue;
             }
             bool listed = std::any_of(r.rekordboxIds.begin(), r.rekordboxIds.end(),
@@ -338,7 +424,7 @@ ChangeOutcome DeleteTracksChange::apply(SaveContext &ctx)
             }
         }
         if (doomed.empty()) {
-            return ChangeOutcome::skip();
+            return deletedBefore ? ChangeOutcome::success() : ChangeOutcome::skip();
         }
 
         // The pending-deletions list is put back with the databases if this
@@ -353,6 +439,21 @@ ChangeOutcome DeleteTracksChange::apply(SaveContext &ctx)
         std::vector<std::string> removedFrom(doomed.size());
         for (size_t i = 0; i < doomed.size(); ++i) {
             for (const uint32_t id : doomed[i].rekordboxIds) {
+                // Only one track's delete (forTrack()) gets here with any.
+                for (const uint32_t playlist : pdb->playlistsHolding(id)) {
+                    try {
+                        pdb->removePlaylistEntries(playlist, {id});
+                    } catch (const infrastructure::rekordbox::PdbPageFull &full) {
+                        ctx.log().record(std::string(Label) + ": \"" + doomed[i].entry->filePath + "\" not taken out of playlist "
+                                         + std::to_string(playlist) + ": " + full.what());
+                        return ChangeOutcome::failure(
+                            QStringLiteral("\"%1\" was not deleted: DeviceLibrary has no room to write the playlist \"%2\" "
+                                           "again without it, so nothing was saved. Choose Keep on Stick for the track, "
+                                           "then Save again to save your other edits.")
+                                .arg(QString::fromStdString(doomed[i].entry->title),
+                                     QString::fromStdString(spelledPlaylist(*pdb, playlist))));
+                    }
+                }
                 if (pdb->removeTrack(id)) {
                     pdbChanged = true;
                     removedFrom[i] = removedFrom[i].empty() ? "rekordbox" : removedFrom[i];
@@ -375,7 +476,19 @@ ChangeOutcome DeleteTracksChange::apply(SaveContext &ctx)
             pdbSession->noteItemApplied();
         }
         if (!engineIds.empty()) {
-            if (infrastructure::engine::removeEngineTracks(engineSession->writeRoot(), engineIds) != static_cast<int>(engineIds.size())) {
+            int removed = 0;
+            if (m_playlistsNamed) {
+                // Its playlist entries with it, which removeEngineTracks()
+                // refuses.
+                std::string error;
+                removed = infrastructure::engine::removeEngineTrackRows(engineDbOf(engineSession->writeRoot()), engineIds, &error);
+                if (removed < 0) {
+                    throw std::runtime_error("engine: could not remove the track: " + error);
+                }
+            } else {
+                removed = infrastructure::engine::removeEngineTracks(engineSession->writeRoot(), engineIds);
+            }
+            if (removed != static_cast<int>(engineIds.size())) {
                 return ChangeOutcome::failure(QStringLiteral("Engine did not remove every track it was asked to"));
             }
             engineSession->noteItemApplied();
@@ -398,12 +511,33 @@ ChangeOutcome DeleteTracksChange::apply(SaveContext &ctx)
                                               : removedFrom[i] == "onelibrary" ? infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer)
                                                                                 : exportPdbOf(pioneer));
             manifest.append(pending);
+            if (deletedFiles.empty() && m_playlistsNamed) {
+                ctx.addSummaryInfo(QStringLiteral("The file of a deleted track stays on the stick until you run Free Up Space."),
+                                   QStringLiteral("the file stays until you run Free Up Space"));
+            }
+            deletedFiles.insert(application::normalizedPathKey(e->filePath));
             ++m_deleted;
             ctx.log().record(std::string(Label) + ": removed \"" + e->title + "\" (" + e->filePath
                              + ") from every library that listed it; the file waits on the pending-deletions list");
         }
     } catch (const std::exception &e) {
         return ChangeOutcome::failure(QString::fromStdString(e.what()));
+    }
+    if (m_playlistsNamed) {
+        const QString title = QString::fromStdString(m_entries.front().title);
+        if (m_deleted == 0) {
+            ctx.addSummaryNote(QStringLiteral("\"%1\" was already gone: no library on the stick lists it any more, so there "
+                                              "was nothing to delete.")
+                                   .arg(title));
+        } else if (!m_playlistsNotNamed.empty()) {
+            QStringList names;
+            for (const std::string &playlist : m_playlistsNotNamed) {
+                names << QStringLiteral("\"%1\"").arg(QString::fromStdString(playlist));
+            }
+            ctx.addSummaryNote(QStringLiteral("\"%1\" had got into %2 since you chose to delete it, and was taken out of there "
+                                              "too. Undo Last Save brings it back.")
+                                   .arg(title, names.join(QStringLiteral(", "))));
+        }
     }
     return m_deleted > 0 ? ChangeOutcome::success() : ChangeOutcome::skip();
 }

@@ -650,6 +650,10 @@ public:
     std::vector<std::pair<uint32_t, std::string>> trackFilePaths() const;
     // Whether any playlist has an entry for the track.
     bool trackInAnyPlaylist(uint32_t trackId) const;
+    // The ids of the playlists with an entry for the track, one a folder
+    // or no playlist (any more) has as well: what removePlaylistEntries()
+    // has to be asked for before the track's row goes.
+    std::set<uint32_t> playlistsHolding(uint32_t trackId) const;
 
     // The playlist tree as export.pdb holds it now: every playlist and
     // folder, with its parent (0 for the top level) and its place there.
