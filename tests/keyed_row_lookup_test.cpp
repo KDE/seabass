@@ -1103,6 +1103,52 @@ int main(int argc, char **argv)
             paths::setFolderListingRuleForTesting({});
         }
 
+        // Two files of one key, and a third spelling that opens one of
+        // them: exFAT and FAT32 keep "Café" in both forms of the accent,
+        // and open "CAFé" as one of the two without listing it (#473).
+        // Which one is not known. The third is a file here, taken off the
+        // listing. A backslash is a separator, as it is to the key.
+        {
+            const fs::path folder = contents / "Accents";
+            const std::string composed = "Caf\xC3\xA9.mp3";
+            const std::string decomposed = "Cafe\xCC\x81.mp3";
+            const std::string third = "CAF\xC3\xA9.mp3";
+            const auto at = [&](const std::string &name) { return pathToUtf8(folder / pathFromUtf8(name)); };
+            write(pathFromUtf8(at(composed)), "one");
+            write(pathFromUtf8(at(decomposed)), "two");
+            paths::FolderNames plain;
+            if (plain.of(folder) && plain.of(folder)->size() == 2) {
+                const auto backslashed = [&](const std::string &name) { return pathToUtf8(contents) + "\\Accents\\" + name; };
+                for (const auto &ask : {paths::sameFileOnStick, paths::isRowOfFile}) {
+                    require(ask(backslashed(composed), at(composed), plain) == std::optional<bool>(true),
+                            "14: a file spelled with backslashes is that file");
+                    require(ask(backslashed(composed), at(decomposed), plain) == std::optional<bool>(false),
+                            "14: and not the other one");
+                }
+                write(pathFromUtf8(at(third)), "opens as one of them");
+                std::set<std::string> listsOnly{composed, decomposed};
+                paths::setFolderListingRuleForTesting([&](const fs::path &listed, std::set<std::string> &names) {
+                    if (listed == folder) {
+                        names = listsOnly;
+                    }
+                });
+                paths::FolderNames folders;
+                for (const std::string &name : {composed, decomposed}) {
+                    require(!paths::isRowOfFile(at(third), at(name), folders) && !paths::isRowOfFile(at(name), at(third), folders),
+                            "14: whose row a third spelling is, beside two files, cannot be answered");
+                }
+                require(paths::isRowOfFile(at(composed), at(decomposed), folders) == std::optional<bool>(false),
+                        "14: the two are two files");
+                listsOnly = {composed};
+                paths::FolderNames one;
+                require(paths::isRowOfFile(at(third), at(composed), one) == std::optional<bool>(true),
+                        "14: beside one file it is that file's");
+                paths::setFolderListingRuleForTesting({});
+            } else {
+                std::cout << "case 14: SKIPPED the accents on a disk that takes both forms for one name\n";
+            }
+        }
+
         // Relative paths are not asked of the folders, wherever the
         // process is.
         {
