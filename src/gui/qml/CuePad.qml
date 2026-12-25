@@ -97,6 +97,8 @@ AbstractButton {
     }
     TapHandler {
         acceptedButtons: Qt.RightButton
+        // A finger has no buttons, and would open the menu with every tap.
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
         onPressedChanged: {
             if (pressed) {
                 root.pressBegan();
