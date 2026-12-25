@@ -7,6 +7,7 @@
 #include "gui/async_request.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/edit/save_activity.hpp"
+#include "gui/edit/stick_full.hpp"
 
 #include "gui/future_result.hpp"
 #include "gui/main_thread_shared.hpp"
@@ -1303,6 +1304,15 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                 } catch (const infrastructure::backup::StickBusyError &) {
                     result.stickBusy = true;
                     throw;
+                } catch (const std::exception &e) {
+                    // The lock makes its folder: on a stick with nothing free
+                    // that is the first write to fail (#470).
+                    if (!isStickFull(e)) {
+                        throw;
+                    }
+                    result.noRoom = true;
+                    result.error = QString::fromStdString(stickFullMessage(true));
+                    return result;
                 }
             }
             auto status = [bridge](const QString &text) { bridge->warn(text.toStdString()); };
