@@ -82,6 +82,7 @@
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/progress_reporter.hpp"
 #include "domain/imported_track.hpp"
+#include "domain/matching_policy.hpp"
 #include "domain/playlist_tracks_deletion.hpp"
 #include "domain/sync_planning.hpp"
 #include "gui/edit/changes/add_cue_change.hpp"
@@ -2744,7 +2745,24 @@ int main(int argc, char **argv)
     //     never moved, wherever it lies.
     // 34. The same track with its main cue set by hand at 8 s (the stand-in
     //     file plays 10): a cue the DJ set, so Engine's go along.
-    const auto mainCueAlone = [&](const std::string &name, double mainCueMs, bool untouched) {
+    // 35. Set by hand at 500 ms: a cue Engine's row writer leaves out as
+    //     junk, so it decides nothing: rekordbox's hot cues go along.
+    // 36. The same with "Ignore cues at 0:00" off: it is a cue, written.
+    // 37. Case 33 with A's m.db in write-ahead-log mode: neither preparing
+    //     nor saving leaves anything beside it on A (#110), and the export
+    //     is not refused for a change A did not have.
+    const fs::path aDatabase2 = pathFromUtf8(a.engineUtf8()) / "Database2";
+    const auto besideMDb = [&]() {
+        std::string found;
+        for (const char *name : {"m.db-wal", "m.db-shm", "m.db-journal"}) {
+            if (fs::exists(aDatabase2 / name)) {
+                found += std::string(found.empty() ? "" : ", ") + name;
+            }
+        }
+        return found;
+    };
+    const auto mainCueAlone = [&](const std::string &name, double mainCueMs, bool untouched, bool expectEngines,
+                                  bool wal = false) {
         bareAgain();
         const domain::Track cued = *byPlace(readBack(a).rekordbox, a.root).at(key(first)).front();
         require(!cued.cues.empty(), name + ": rekordbox has cues of the track");
@@ -2779,6 +2797,11 @@ int main(int argc, char **argv)
             quickCues.is_main_cue_adjusted = !untouched;
             performance.set_quick_cues(rowId, quickCues);
         }
+        if (wal) {
+            require(testing::sqlExec(pathToUtf8(aDatabase2 / "m.db"), "PRAGMA journal_mode=WAL;")
+                        && besideMDb().empty(),
+                    name + ": A's m.db is in write-ahead-log mode, nothing beside it");
+        }
         LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(a.root));
         const domain::Track onAEngine = *byPlace(readBack(a).engine, a.root).at(key(first)).front();
         require(onAEngine.cues.size() == 1 && onAEngine.cues.front().kind == domain::CuePoint::Kind::Memory
@@ -2787,6 +2810,9 @@ int main(int argc, char **argv)
                 name + ": A's Engine row holds only its main cue, placed for sure (" + std::to_string(onAEngine.cues.size())
                     + " cue(s))");
         const PreparedPlaylistExport ready = staged();
+        if (wal) {
+            expect(besideMDb().empty(), name + ": nothing beside A's m.db after preparing: " + besideMDb());
+        }
         // (Case 32's other tracks still have Engine cues at a guess.)
         expect(std::none_of(ready.warnings.begin(), ready.warnings.end(),
                             [&](const std::string &text) {
@@ -2796,12 +2822,19 @@ int main(int argc, char **argv)
                name + ": nothing of the track is said to stay behind");
         const auto done = saveOnB(ready);
         expect(done.error.isEmpty() && done.skippedIds.isEmpty(), name + ": it saves: " + done.error.toStdString());
-        // A's rekordbox cues in every library of B; set by hand, Engine's
-        // own in Engine DJ (below).
-        if (untouched) {
+        if (wal) {
+            expect(besideMDb().empty(), name + ": nothing beside A's m.db after saving: " + besideMDb());
+            require(testing::sqlExec(pathToUtf8(aDatabase2 / "m.db"), "PRAGMA journal_mode=DELETE;"),
+                    name + ": A's m.db back out of write-ahead-log mode");
+        }
+        // A's rekordbox cues in every library of B; Engine's own taken, in
+        // Engine DJ (below).
+        if (!expectEngines) {
             expectAsOnA(first, name);
         }
-        const auto onBEngine = byPlace(readBack(b).engine, b.root);
+        // Named: byPlace() keeps pointers into what it is given.
+        const Libraries onB = readBack(b);
+        const auto onBEngine = byPlace(onB.engine, b.root);
         const auto row = onBEngine.find(key(first));
         const auto near = [&](const std::vector<domain::CuePoint> &cues) {
             return std::any_of(cues.begin(), cues.end(),
@@ -2813,9 +2846,9 @@ int main(int argc, char **argv)
             const auto line = log.find(named);
             const std::size_t lineStart = line == std::string::npos ? 0 : log.rfind('\n', line) + 1;
             return line != std::string::npos
-                   && log.substr(lineStart, line - lineStart).find(pathFromUtf8(first).filename().string()) != std::string::npos;
+                   && log.substr(lineStart, line - lineStart).find(pathToUtf8(pathFromUtf8(first).filename())) != std::string::npos;
         };
-        if (untouched) {
+        if (!expectEngines) {
             expect(row != onBEngine.end() && (!near(row->second.front()->cues) || near(cued.cues)),
                    name + ": B's Engine row has no cue where A's main cue was");
             expect(namesLibrary("rekordbox"), name + ": B's log names rekordbox as where Engine's cues came from");
@@ -2825,13 +2858,22 @@ int main(int argc, char **argv)
             expect(namesLibrary("engine"), name + ": B's log names Engine DJ as where Engine's cues came from");
         }
     };
-    mainCueAlone("33", 1400.0, true);
+    mainCueAlone("33", 1400.0, true, false);
     std::cout << "case 33 (Engine's untouched main cue alone, 1.4 s in: rekordbox's hot cues instead) done\n";
-    mainCueAlone("34", 8000.0, false);
+    mainCueAlone("34", 8000.0, false, true);
     std::cout << "case 34 (Engine's main cue set by hand at 8 s: Engine's cues go along) done\n";
+    mainCueAlone("35", 500.0, false, false);
+    std::cout << "case 35 (Engine's main cue set by hand at 500 ms: junk to its writer, rekordbox's hot cues) done\n";
+    domain::MatchingPolicy::set(domain::MatchingPolicy::DefaultExactMatchSeconds,
+                                domain::MatchingPolicy::DefaultCompareAudioSeconds, false);
+    mainCueAlone("36", 500.0, false, true);
+    domain::MatchingPolicy::reset();
+    std::cout << "case 36 (the same with \"Ignore cues at 0:00\" off: Engine's main cue goes along) done\n";
+    mainCueAlone("37", 1400.0, true, false, true);
+    std::cout << "case 37 (A's m.db in write-ahead-log mode: nothing left beside it) done\n";
 
     if (failures > 0) {
-        std::cerr << failures << " check(s) of cases 19 to 34 failed\n";
+        std::cerr << failures << " check(s) of cases 19 to 37 failed\n";
         return 1;
     }
     return 0;

@@ -18,6 +18,7 @@
 #include <set>
 
 #include "application/path_key.hpp"
+#include "application/ports/cancellation_token.hpp"
 #include "application/ports/progress_reporter.hpp"
 #include "application/ports/track_metadata_probe.hpp"
 #include "application/ports/track_tag_reader.hpp"
@@ -410,15 +411,17 @@ playlist_export_rules::EngineMainCueUntouched mainCueLookupOf(const QString &eng
     }
     struct State
     {
-        std::string database;
+        std::string engineLibrary;
         std::map<std::string, std::optional<bool>> known;
-        std::shared_ptr<void> hold;
+        // The database as every read of a stick opens it (#110): a copy
+        // where opening the stick's own would leave a write-ahead log
+        // beside it, which catalogFilesStamp() would take for a change.
+        // The connection after it, so that it closes first.
+        std::optional<infrastructure::StickDatabaseRead> read;
         std::unique_ptr<infrastructure::engine::EngineAnalysisRowAccess> rows;
     };
     auto state = std::make_shared<State>();
-    state->database = pathToUtf8(pathFromUtf8(enginePath.toStdString())
-                                 / std::string(infrastructure::engine::Database2Dir)
-                                 / std::string(infrastructure::engine::MainDbName));
+    state->engineLibrary = enginePath.toStdString();
     return [state, heldOpen](const domain::CatalogRowRef &row) -> std::optional<bool> {
         if (const auto found = state->known.find(row.sourceId); found != state->known.end()) {
             return found->second;
@@ -426,19 +429,23 @@ playlist_export_rules::EngineMainCueUntouched mainCueLookupOf(const QString &eng
         std::optional<bool> answer;
         try {
             if (!state->rows) {
-                state->hold = infrastructure::holdStickRead(state->database);
-                state->rows = std::make_unique<infrastructure::engine::EngineAnalysisRowAccess>(state->database);
+                state->read.emplace(infrastructure::StickDatabaseRead::engine(state->engineLibrary));
+                state->rows = std::make_unique<infrastructure::engine::EngineAnalysisRowAccess>(state->read->pathUtf8());
             }
             std::string error;
             if (const auto blobs = state->rows->readCueBlobs(std::stoll(row.sourceId), &error)) {
                 answer = infrastructure::engine::mainCueUntouchedIn(blobs->quickCues);
             }
+        } catch (const application::OperationCancelled &) {
+            state->rows.reset();
+            state->read.reset();
+            throw;
         } catch (const std::exception &) {
             answer.reset();
         }
         if (!heldOpen) {
             state->rows.reset();
-            state->hold.reset();
+            state->read.reset();
         }
         state->known.emplace(row.sourceId, answer);
         return answer;
@@ -580,7 +587,9 @@ bool holdsCuesADjSet(const domain::CatalogRowRef &row, const EngineMainCueUntouc
     if (!mainCueUntouched) {
         return !domain::withoutJunkCues(row.cues).empty();
     }
-    return !*mainCueUntouched;
+    // One set by hand still only where Engine's row writer writes it: a
+    // cue it leaves out as junk decides nothing.
+    return !*mainCueUntouched && !domain::withoutJunkCues(row.cues).empty();
 }
 
 const domain::CatalogRowRef *rowWhoseCuesToTake(const domain::Track &track, const EngineMainCueUntouched &given)
@@ -628,7 +637,7 @@ bool engineCuesStayBehind(const domain::Track &track, const EngineMainCueUntouch
 {
     const domain::CatalogRowRef *engine = rowIn(track, "engine");
     return engine != nullptr && domain::anyCueAtAGuess(domain::withoutJunkCues(engine->cues))
-           && !domain::anyCueAtAGuess(cuesToTake(track, untouched));
+           && holdsCuesADjSet(*engine, untouched) && !domain::anyCueAtAGuess(cuesToTake(track, untouched));
 }
 
 std::string engineCuesStayBehindWarning(const std::vector<std::string> &titles)
@@ -821,6 +830,7 @@ StickSourceMoment::Tracks tracksNow(const std::string &libraryPath, const std::v
     }
     const auto untouched = mainCueLookupOf(enginePath, true);
     for (const domain::Track &track : application::collapseCatalogRows(allRows(read.catalogs))) {
+        cancel.throwIfCancelled();
         tracks.byFile[application::normalizedPathKey(track.filePath)].emplace_back(
             track.filePath, stickSourceOf(track, pioneerRoot, enginePath, untouched));
     }

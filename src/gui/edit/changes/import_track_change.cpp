@@ -1983,11 +1983,21 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
                     }
                 }
                 const fs::path otherLibrary = pathFromUtf8(stickSource->engineLibraryDir);
-                const std::string otherDatabase = pathToUtf8(
-                    otherLibrary / std::string(infrastructure::engine::Database2Dir)
-                    / std::string(infrastructure::engine::MainDbName));
-                const std::shared_ptr<void> readHold = infrastructure::holdStickRead(otherDatabase);
-                infrastructure::engine::EngineAnalysisRowAccess otherRows(otherDatabase);
+                // As every read of a stick's database opens it (#110): a
+                // copy where opening the stick's own would leave a
+                // write-ahead log beside it, which the next look at the
+                // stick would take for a change.
+                std::optional<infrastructure::StickDatabaseRead> otherRead;
+                try {
+                    otherRead.emplace(infrastructure::StickDatabaseRead::engine(stickSource->engineLibraryDir));
+                } catch (const application::OperationCancelled &) {
+                    throw;
+                } catch (const std::exception &e) {
+                    return ChangeOutcome::failure(
+                        QStringLiteral("The Engine analysis of %1 on the other stick cannot be read (%2).")
+                            .arg(subject(), QString::fromStdString(e.what())));
+                }
+                infrastructure::engine::EngineAnalysisRowAccess otherRows(otherRead->pathUtf8());
                 std::string readError;
                 // The row by the id staged, only while it is still this
                 // track's: an id the other stick has given to another file

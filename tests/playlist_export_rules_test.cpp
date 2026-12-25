@@ -623,10 +623,21 @@ void mainCueToldByItsRow()
     check(cuesToTake(trackOf(1400.0), told(true)).size() == djs.size()
               && cuesToTake(trackOf(1400.0), told(true)).front().kind == CuePoint::Kind::Hot, "rekordbox's hot cues are taken, no main cue with them");
     check(fromWith(40000.0, false) == "engine", "a main cue set by hand at 40 s is Engine's cue: Engine's go along");
-    check(fromWith(500.0, false) == "engine", "one set by hand in the first second is too");
+    // In the first second, one set by hand is junk to Engine's row writer
+    // (createEngineTrack()), which would write neither it nor rekordbox's:
+    // a cue that is not written decides nothing.
+    check(fromWith(500.0, false) == "rekordbox", "one set by hand in the first second keeps no hot cues away");
     check(fromWith(1400.0, std::nullopt) == "engine" && fromWith(286.0, std::nullopt) == "rekordbox",
           "where the row cannot tell, by its place as before");
     check(!engineCuesStayBehind(trackOf(1400.0), told(true)), "nothing said to stay behind");
+    // An untouched main cue placed at a guess is no cue to miss either.
+    {
+        seabass::domain::Track guessed = trackOf(1400.0);
+        guessed.catalogRows[1].cues.front().guessedRateOf = "file";
+        check(!engineCuesStayBehind(guessed, told(true)),
+              "an untouched main cue at a guessed rate is not said to stay behind");
+        check(engineCuesStayBehind(guessed, told(false)), "one set by hand at a guessed rate is");
+    }
     // "Ignore cues at 0:00" off: a cue in the first second is one, but an
     // untouched main cue there still is not.
     seabass::domain::MatchingPolicy::set(seabass::domain::MatchingPolicy::DefaultExactMatchSeconds,
@@ -634,6 +645,7 @@ void mainCueToldByItsRow()
     check(fromWith(286.0, true) == "rekordbox", "with the setting off, an untouched main cue at 286 ms is none");
     check(fromWith(286.0, std::nullopt) == "engine", "with the setting off and no answer, by its place: Engine's");
     check(fromWith(286.0, false) == "engine", "with the setting off, one set by hand there is Engine's");
+    check(fromWith(500.0, false) == "engine", "with the setting off, one set by hand at 500 ms is Engine's");
     seabass::domain::MatchingPolicy::reset();
     require(failed == 0, "Engine's main cue told by its row: " + std::to_string(failed) + " failed");
     std::cout << "Engine's main cue told by its row OK\n";
