@@ -740,7 +740,8 @@ Item {
 
     // A save that was refused before it wrote anything, as it does not fit.
     // Free Up Space cannot take ticks while this page has changes staged, so
-    // the way there discards them, and says so.
+    // the way there discards them, and says how many: one goes without the
+    // question that several get (discardThen()).
     MessageDialog {
         id: noRoomDialog
         objectName: "noRoomDialog"
@@ -758,7 +759,9 @@ Item {
             + (noRoomDialog.offersFreeUp
                ? "\n\nFree Up Space shows what can go from the stick, but it cannot be used while changes are staged "
                  + "here. To keep them, make room another way, for example by moving files that are not part of your "
-                 + "library off the stick. Or discard them and free up space first."
+                 + "library off the stick. Or press Discard and free up space. "
+                 + (noRoomDialog.count === 1 ? "Your 1 unsaved change will be lost."
+                                             : "Your " + noRoomDialog.count + " unsaved changes will be lost.")
                : "")
         acceptText: "Keep editing"
         acceptObjectName: "noRoomKeepButton"

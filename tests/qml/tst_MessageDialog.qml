@@ -614,6 +614,16 @@ TestCase {
         compare(made.win.opened.length, 0);
     }
 
+    // Nothing to press that would discard: nothing said to be lost.
+    function test_withoutFreeUpSpaceNothingIsSaidToBeLost() {
+        const host = makeHost({dirty: true, pendingCount: 2});
+        host.registry.session.saveFinished({noRoom: true, error: testCase.refusal, written: 0, total: 2});
+        const dialog = findByObjectName(host, "noRoomDialog");
+        tryCompare(dialog, "opened", true);
+        verify(!button(dialog, "noRoomFreeUpButton").visible);
+        compare(dialog.detailText, testCase.refusal);
+    }
+
     function test_anotherErrorStillGetsTheSummary() {
         const made = makeHostInWindow({dirty: true, pendingCount: 1});
         made.session.saveFinished({noRoom: false, error: "The disk said no.", written: 0, total: 1});
@@ -646,9 +656,11 @@ TestCase {
     // more the page asks as its Cancel button does.
     function test_freeUpSpaceDiscardsFirst_data() {
         return [
-            {tag: "one", pending: 1, answer: "", opens: true},
-            {tag: "more, agreed", pending: 3, answer: "confirmDiscardButton", opens: true},
-            {tag: "more, kept", pending: 3, answer: "keepEditingButton", opens: false}];
+            {tag: "one", pending: 1, lost: "Your 1 unsaved change will be lost.", answer: "", opens: true},
+            {tag: "more, agreed", pending: 3, lost: "Your 3 unsaved changes will be lost.",
+             answer: "confirmDiscardButton", opens: true},
+            {tag: "more, kept", pending: 3, lost: "Your 3 unsaved changes will be lost.",
+             answer: "keepEditingButton", opens: false}];
     }
     function test_freeUpSpaceDiscardsFirst(data) {
         const made = makeHostInWindow({dirty: true, pendingCount: data.pending});
@@ -656,6 +668,7 @@ TestCase {
         const dialog = findByObjectName(made.host, "noRoomDialog");
         tryCompare(dialog, "opened", true);
         compare(button(dialog, "noRoomFreeUpButton").text, "Discard and free up space");
+        verify(dialog.detailText.indexOf(data.lost) >= 0, "says what is lost: " + dialog.detailText);
         button(dialog, "noRoomFreeUpButton").clicked();
         if (data.answer.length > 0) {
             const asked = findByObjectName(made.host, "discardDialog");
