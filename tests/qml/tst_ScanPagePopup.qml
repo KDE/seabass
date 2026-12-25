@@ -597,8 +597,10 @@ TestCase {
         compare(t.sidebar.summaryShown, false, "nor while the card asks");
         t.card.close();
         tryCompare(t.card, "confirming", false);
-        // Hover is the summary's again once the drag is over.
+        // Hover is the summary's again once the drag is over and the
+        // pointer has moved: more than one move, as a hand does it.
         const other = playlistRow(t, "Held Reversed");
+        mouseMove(other, 30, other.height / 2);
         mouseMove(other, other.width / 2, other.height / 2);
         tryVerify(() => t.sidebar.summaryShown, 3000, "a summary after the drag");
         mouseMove(t.page, 2, 2);
