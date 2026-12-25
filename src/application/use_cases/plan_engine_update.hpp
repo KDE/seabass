@@ -68,6 +68,12 @@ domain::EngineUpdateInput buildEngineUpdateInput(std::vector<domain::Track> reko
                                                  std::vector<domain::Track> engine, EngineUpdateStickFacts facts);
 
 
+// The planner's own pairing (EngineUpdatePlanner::plan): Engine's
+// streaming rows left out, then matchTracks within one stick. Each pair
+// points into the arguments.
+std::vector<std::pair<const domain::Track *, const domain::Track *>>
+engineUpdatePairs(const std::vector<domain::Track> &rekordbox, const std::vector<domain::Track> &engine);
+
 // The sentence the page and seabass-cli lead with: what the proposal was
 // compared against. With a baseline, the export it was recorded at;
 // without one, the first run's rule, each sentence saying what and to

@@ -61,11 +61,33 @@ domain::EngineUpdateInput buildEngineUpdateInput(std::vector<domain::Track> reko
 }
 
 
+std::vector<std::pair<const domain::Track *, const domain::Track *>>
+engineUpdatePairs(const std::vector<domain::Track> &rekordbox, const std::vector<domain::Track> &engine)
+{
+    std::vector<domain::Track> rows;
+    std::vector<const domain::Track *> original;
+    for (const auto &track : engine) {
+        if (track.streamingSource.empty()) {
+            rows.push_back(track);
+            original.push_back(&track);
+        }
+    }
+    std::vector<std::pair<const domain::Track *, const domain::Track *>> pairs;
+    for (const auto &[r, e] : domain::matchTracks(rekordbox, rows, domain::MatchScope::OneStick)) {
+        pairs.emplace_back(r, original[static_cast<std::size_t>(e - rows.data())]);
+    }
+    return pairs;
+}
+
 std::string engineUpdateIntroText(const domain::EngineUpdateProposal &proposal)
 {
     if (proposal.hasBaseline) {
         return "Compared with how this stick looked when Seabass last saved it, export "
-               + std::to_string(proposal.baselineSequence) + ".";
+               + std::to_string(proposal.baselineSequence) + "."
+               + (proposal.authorUnknown && !proposal.empty()
+                      ? " An older Seabass may have saved to this stick since without recording it. Where Seabass "
+                        "cannot tell who changed something, it asks."
+                      : "");
     }
     return "No earlier record of this stick. What rekordbox has and Engine lacks is taken as added in rekordbox "
            "and is selected; what Engine has and rekordbox lacks is left for you to decide. Anything you leave "

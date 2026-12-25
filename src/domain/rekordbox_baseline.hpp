@@ -129,6 +129,12 @@ struct RekordboxBaseline
     std::string engineUuid;
     std::int64_t recordedAtUnix = 0;  // for the reader of the file; never decides anything
     std::string writer;               // the Seabass version that wrote it, same
+    // Seabass saved to the stick without recording what it changed, or may
+    // have: a Seabass from before #457 wrote the record or saved after it.
+    // What differs from the record on rekordbox's side is then rekordbox's
+    // or Seabass's own, and the planner asks before it takes anything out
+    // of Engine or renames it there.
+    bool authorUnknown = false;
     std::vector<BaselineTrack> tracks;
     std::vector<BaselinePlaylist> playlists;
     // Items the user declined, by itemKey, each with a hash of rekordbox's
@@ -387,5 +393,78 @@ RekordboxBaseline nextBaseline(const RekordboxBaseline *previous, const std::vec
                                const std::function<std::string(const std::string &)> &stickRelativeOf,
                                const std::function<std::string(const std::string &)> &pathKeyOf,
                                BaselineGaps *gaps = nullptr);
+
+// Engine after a save, as adoptAgreed compares it: its tracks under the
+// record's keys, its playlists by path.
+struct EngineAfterSave
+{
+    struct Track
+    {
+        std::optional<int> rating;
+        std::string comment;
+        int rows = 1;  // more than one for a file: which is meant is not known
+    };
+    struct Node
+    {
+        bool folder = false;
+        int count = 1;  // more than one node at the path: which is meant is not known
+        std::vector<std::string> members;
+        std::vector<std::string> titles;  // top level first; empty when not known
+        // The save made this one or put it at this path; not known is no.
+        bool putHereBySave = false;
+    };
+    std::map<std::string, Track> tracks;
+    std::map<std::string, Node> playlists;
+};
+
+struct AdoptedChanges
+{
+    int taken = 0;                  // items the record now has as both libraries have them
+    std::vector<std::string> left;  // keys of the items rekordbox has otherwise than the record
+};
+
+// Whether a sync without a record of the track has nothing to settle about
+// its rating and comment: each is alike in both, or rekordbox has none and
+// Engine's is its own. A question where both have one and they differ, a
+// change to sync where only rekordbox has one.
+bool ratingAndCommentSettled(std::optional<int> rekordboxRating, const std::string &rekordboxComment,
+                             std::optional<int> engineRating, const std::string &engineComment);
+
+// Moves the record on after a save of Seabass's own (#457), item by item
+// and only to what rekordbox and Engine now both have: a playlist's place
+// and name, each member, the order, a track, its rating, its comment.
+// Without it the next sync takes a playlist Seabass deleted for one
+// rekordbox deleted, and undoes what the player did with it since. Who
+// changed an item, and in how many saves, does not matter: with both alike
+// there is nothing left to sync, and a later change is a new one. Whatever
+// is not clearly the same in both stays as the record had it, and the next
+// sync offers it: changed in one library, two playlists at Engine's path,
+// two Engine rows of one file.
+//
+// `before` and `after` are baselineFrom over export.pdb right before and
+// right after the save; the same one twice for a save that left it alone.
+// What differs between them is the save's own. That decides only where both
+// having it does not say enough:
+// - A playlist new to the record, or one whose old path another playlist
+//   has now, is taken whole or not at all, unless the save made it so in
+//   both: a save into rekordbox alone leaves Engine's old one at the path.
+//   Nor one at the recorded place of another that rekordbox has elsewhere.
+// - A track new to the record is taken only with nothing to settle about
+//   its rating and comment (ratingAndCommentSettled).
+// - A playlist whose name or place is still open, and which shares no track
+//   with the recorded one or has its old path taken by another: the id may
+//   be another playlist's by now. Its list is taken whole where both have
+//   the same, or else only the save's own members and moves.
+// - A row's id and analysis file, which Engine does not have.
+//
+// `held`: keys of ratings and comments with an answer that still holds.
+// They keep the recorded value, which the answer stands for. Any other
+// answer to an item taken here is dropped with the old value.
+//
+// Cues are recordSeabassWrites'; a row that comes new is taken as `after`
+// has it, so the caller fills in its cues first. The sequence is the
+// caller's.
+AdoptedChanges adoptAgreed(RekordboxBaseline &record, const RekordboxBaseline &before, const RekordboxBaseline &after,
+                           const EngineAfterSave &engine, const std::set<std::string> &held = {});
 
 }  // namespace seabass::domain

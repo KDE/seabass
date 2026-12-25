@@ -308,11 +308,16 @@ public:
     // Runs every after-commit hook once, in the order registered; the
     // messages of those that threw, in that order.
     std::vector<QString> runAfterCommitHooks(const AfterCommit &after);
-    // A change of this save records the rekordbox baseline itself, the
-    // origin ledger included (RecordRekordboxBaselineChange), so the save
-    // loop's own ledger step leaves the file alone.
+    // A change of this save settles the rekordbox baseline itself: it
+    // records it, the origin ledger included (RecordRekordboxBaselineChange),
+    // or puts it back from a backup (RestoreBackupsChange). The save loop's
+    // own ledger step leaves the file alone.
     void noteRekordboxBaselineRecordedBySave() { m_baselineRecordedBySave = true; }
     bool rekordboxBaselineRecordedBySave() const { return m_baselineRecordedBySave; }
+    // Whether the record has every change Seabass made, as this save left
+    // it (RekordboxBaseline::authorUnknown); no unless said.
+    void noteRecordInStep(bool inStep) { m_recordInStep = inStep; }
+    bool recordInStep() const { return m_recordInStep; }
 
     void onFinish(std::function<void(bool ok)> hook);
     // Runs every hook once, creation order; a throwing hook does not stop
@@ -376,6 +381,12 @@ private:
     std::vector<std::function<void(const AfterCommit &)>> m_afterCommitHooks;
     bool m_afterCommitRan = false;
     bool m_baselineRecordedBySave = false;
+    bool m_recordInStep = false;
+    // The save's first "backed up" line is on the stick before the save
+    // writes there: pulled halfway, the stick would else keep what was
+    // written and an "in step" line from before it as the log's last (#457).
+    void syncBackupLine();
+    bool m_backupLineSynced = false;
 
     // Whether this save has a stick to log to; tests run without one.
     bool hasStick() const { return !m_rekordboxPath.isEmpty() || !m_enginePath.isEmpty(); }

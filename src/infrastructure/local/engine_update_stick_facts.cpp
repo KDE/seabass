@@ -44,6 +44,9 @@ application::EngineUpdateStickFacts readEngineUpdateStickFacts(const std::string
     if (!error.empty()) {
         throw std::runtime_error(error);
     }
+    if (facts.baseline && !facts.baseline->authorUnknown) {
+        facts.baseline->authorUnknown = savedSinceRecordInStep(pathFromUtf8(facts.stickRoot));
+    }
     facts.fileExists = application::fileExistsUnder(facts.stickRoot);
     return facts;
 }

@@ -315,6 +315,7 @@ void SaveContext::backupAllNow(const std::vector<BackupTarget> &targets, bool co
             }
             archiveStore().recordAbsent(record.id, absent);
             log().record(label + ": backed up " + std::to_string(files.size()) + " file(s) -> " + record.path);
+            syncBackupLine();
             for (const std::string &file : absent) {
                 log().record(label + ": " + pathToUtf8(pathFromUtf8(file).filename())
                              + " is not there yet; undoing this save removes it");
@@ -439,6 +440,14 @@ void SaveContext::discardBackupsTakenThisSave()
     }
 }
 
+void SaveContext::syncBackupLine()
+{
+    if (!m_backupLineSynced) {
+        log().sync();
+        m_backupLineSynced = true;
+    }
+}
+
 bool SaveContext::backupOnce(const std::string &file, const std::string &label)
 {
     // Before the dedup: a file backed up once for the whole save is still
@@ -478,6 +487,7 @@ bool SaveContext::backupOnce(const std::string &file, const std::string &label)
         record = archiveStore().addToArchive(existing->second, {file});
     }
     log().record(label + ": backed up " + pathToUtf8(pathFromUtf8(file).filename()) + " -> " + record.path);
+    syncBackupLine();
     m_backedUp[application::normalizedPathKey(file)] = record.id;
     return true;
 }

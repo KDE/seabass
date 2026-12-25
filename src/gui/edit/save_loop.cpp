@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
+#include "application/path_key.hpp"
 #include "gui/edit/save_loop.hpp"
 
 #include <QSet>
@@ -195,14 +196,25 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     // origin ledger after the commit needs to know whether it was current
     // now. And the file joins the backups, under the first record's label,
     // so Undo puts it back with the catalogs. Only when a change declared
-    // something to back up: a save that declares nothing (Undo Last Save
-    // itself) writes no rekordbox cue or rating, so its ledger step never
-    // writes the baseline, and an extra record would be a copy nothing
-    // restores. A save without a rekordbox path keeps out of it entirely.
-    const BaselineAtSaveStart baselineAtStart = readBaselineAtSaveStart(ctx);
+    // something to back up; a save that declares nothing may still have its
+    // ledger step move the record on after the commit (#404), and that step
+    // backs the file up itself under "rekordbox-baseline". Undo Last Save is
+    // kept out of the ledger step by its beforeSave
+    // (noteRekordboxBaselineRecordedBySave), not by declaring nothing: it
+    // puts the baseline back from the backup with export.pdb. A save
+    // without a rekordbox path keeps out of it entirely.
+    BaselineAtSaveStart baselineAtStart = readBaselineAtSaveStart(ctx);
     const std::string baselineLabel = upfront.empty() ? std::string("rekordbox-baseline") : upfront.front().label;
     if (baselineAtStart.exists && !upfront.empty()) {
         upfront.push_back({baselineAtStart.file, baselineLabel});
+    }
+    bool mayWriteExportPdb = importLevelWanted && upfront.empty();  // nothing declared: not known
+    if (importLevelWanted && !upfront.empty()) {
+        const std::string pdbKey = application::normalizedPathKey(
+            FormatWriteSession::databaseFileFor("rekordbox", ctx.rekordboxPath().toStdString()));
+        mayWriteExportPdb = std::any_of(upfront.begin(), upfront.end(), [&](const BackupTarget &target) {
+            return application::normalizedPathKey(target.file) == pdbKey;
+        });
     }
 
     // One save, one bar (#58): announced once, with everything it will
@@ -238,6 +250,12 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     // landed (PendingChange::beforeSave).
     for (const auto &change : changes) {
         change->beforeSave(ctx);
+    }
+    // export.pdb as it is before the first write, for the record of what
+    // this save changed there (#457). After the beforeSave calls: Undo Last
+    // Save and the page's own save say in theirs that the record is theirs.
+    if (baselineAtStart.exists && !ctx.rekordboxBaselineRecordedBySave() && mayWriteExportPdb) {
+        readRekordboxBeforeSave(ctx, baselineAtStart);
     }
 
     size_t done = 0;
@@ -377,7 +395,8 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         for (const QString &warning : ctx.runAfterCommitHooks(after)) {
             afterCommitWarnings << warning;
         }
-        if (!ctx.rekordboxBaselineRecordedBySave()) {
+        const bool nothingRun = result.cancelled && result.appliedIds.isEmpty();
+        if (!ctx.rekordboxBaselineRecordedBySave() && !nothingRun) {
             const QString ledger = recordOriginLedger(ctx, baselineAtStart, after, baselineLabel);
             if (!ledger.isEmpty()) {
                 ctx.log().record("save: " + ledger.toStdString());
@@ -385,6 +404,8 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             }
         }
     }
+    // Last, after every backup of this save, its hooks' own included.
+    logRecordInStep(ctx, baselineAtStart, !rollbackError);
     // Everything this save left for the kernel to write later (the backup
     // archive, the log) is written now, while the dialog still says the
     // stick is being committed, and not at eject. See flushFilesystemOf().

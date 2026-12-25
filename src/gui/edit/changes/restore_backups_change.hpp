@@ -34,6 +34,7 @@ public:
     QString unit() const override { return QStringLiteral("undo steps"); }
     QStringList formatsTouched() const override { return {"rekordbox", "engine", "onelibrary"}; }
 
+    void beforeSave(SaveContext &ctx) override;
     ChangeOutcome apply(SaveContext &ctx) override;
 
 private:

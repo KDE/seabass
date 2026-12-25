@@ -396,6 +396,7 @@ void eachRow(const EngineUpdateProposal &p, Fn &&fn)
     all(p.restoresToRekordbox);
     all(p.cuesToRekordbox);
     all(p.conflicts);
+    all(p.notAdded);
     all(p.engineOwnKept);
 }
 
@@ -686,6 +687,159 @@ int main()
         std::cout << "Engine's own kept OK\n";
     }
 
+    // A record an older Seabass left behind: what differs on rekordbox's
+    // side may be Seabass's own, and Engine's the DJ's since. What takes out,
+    // renames or reorders is asked, what adds is ticked, and rekordbox is
+    // never named alone.
+    {
+        World w;
+        w.rekordbox = {rb("1", "Music/A.mp3", {{"Old", 0}, {"Mix", 0}, {"Row", 0}}),
+                       rb("2", "Music/B.mp3", {{"Mix", 1}, {"Row", 1}}), rb("3", "Music/C.mp3", {{"Row", 2}}),
+                       rb("4", "Music/D.mp3", {{"Gone", 0}})};
+        w.engine = {en("e1", "Music/A.mp3", {{"Old", 0}, {"Mix", 0}, {"Row", 0}}),
+                    en("e2", "Music/B.mp3", {{"Mix", 1}, {"Row", 1}}), en("e3", "Music/C.mp3", {{"Row", 2}}),
+                    en("e4", "Music/D.mp3", {{"Gone", 0}})};
+        w.rekordboxPlaylists = {{"Old", false, 1}, {"Mix", false, 2}, {"Row", false, 3}, {"Gone", false, 4}};
+        w.enginePlaylists = {{"Old", false, 1}, {"Mix", false, 1}, {"Row", false, 1}, {"Gone", false, 1}};
+        auto base = baselineOf(w);
+        w.rekordbox = {rb("1", "Music/A.mp3", {{"New", 0}, {"Mix", 0}, {"Row", 2}}),
+                       rb("2", "Music/B.mp3", {{"Row", 0}}), rb("3", "Music/C.mp3", {{"Row", 1}, {"Mix", 1}}),
+                       rb("5", "Music/E.mp3", {{"Made", 0}})};
+        w.rekordboxPlaylists = {{"New", false, 1}, {"Mix", false, 2}, {"Row", false, 3}, {"Made", false, 5}};
+        const auto known = plan(w, base);
+        assert(known.conflicts.empty() && !known.authorUnknown);
+        assert(known.playlistsToRename.size() == 1 && known.playlistsToDelete.size() == 1
+               && known.tracksToRemove.size() == 1);
+        base.authorUnknown = true;
+        const auto p = plan(w, base);
+        assert(p.authorUnknown);
+        assert(p.playlistsToRename.empty() && p.playlistsToDelete.empty() && p.tracksToRemove.empty());
+        assert(p.playlistsToCreate.size() == 1 && p.playlistsToCreate[0].header.checkedByDefault);
+        assert(p.tracksToAdd.size() == 1 && p.tracksToAdd[0].header.checkedByDefault);
+        assert(p.membership.size() == 2);
+        for (const auto &edit : p.membership) {
+            assert(edit.kind == MembershipEdit::Kind::Add && edit.header.checkedByDefault);
+        }
+        std::map<std::string, const EngineUpdateConflict *> asked;
+        for (const auto &conflict : p.conflicts) {
+            assert(conflict.header.reason == EngineUpdateReason::OriginUnknown && conflict.header.conflict);
+            assert(!conflict.header.checkedByDefault && conflict.engineChoice.empty());
+            assert(!conflict.rekordboxSide.empty() && !conflict.engineSide.empty());
+            assert(conflict.header.reasonText.rfind("rekordbox ", 0) != 0
+                   || conflict.header.reasonText.rfind("rekordbox or an older Seabass ", 0) == 0);
+            asked[conflict.header.key] = &conflict;
+        }
+        assert(asked.size() == 5 && p.conflicts.size() == 5);
+        assert(std::holds_alternative<PlaylistRename>(asked.at("playlist:1")->rekordboxChoice.at(0)));
+        assert(std::holds_alternative<PlaylistDelete>(asked.at("playlist:4")->rekordboxChoice.at(0)));
+        assert(std::holds_alternative<TrackToRemove>(asked.at("track:music/d.mp3")->rekordboxChoice.at(0)));
+        assert(asked.at("track:music/d.mp3")->pathKey == "music/d.mp3");
+        const auto &member = *asked.at("member:2:music/b.mp3");
+        assert(member.rekordboxChoice.size() == 1 && member.pathKey == "music/b.mp3");
+        // One question for the playlist's order, with every move of it.
+        const auto &order = *asked.at("order:3");
+        assert(order.rekordboxChoice.size() == 2);
+        assert(std::get<MembershipEdit>(order.rekordboxChoice[0]).kind == MembershipEdit::Kind::Remove);
+        assert(std::get<MembershipEdit>(order.rekordboxChoice[1]).kind == MembershipEdit::Kind::Add);
+        // Left out once, a question stays out as any other.
+        base.declined["playlist:1"] = asked.at("playlist:1")->header.rekordboxState;
+        const auto again = plan(w, base);
+        assert(again.conflicts.size() == 4);
+        std::cout << "a record that cannot say who changed something asks OK\n";
+    }
+
+    // What is in a refused playlist, or a member no row can place, stays
+    // out of the record of a save that syncs something else (#457): with
+    // the obstacle gone it is offered.
+    {
+        World old;
+        old.rekordbox = {rb("1", "Music/A.mp3", {{"P", 0}}), rb("2", "Music/B.mp3", {{"P", 1}}), rb("3", "Music/C.mp3")};
+        old.engine = {en("e1", "Music/A.mp3", {{"P", 0}}), en("e2", "Music/B.mp3", {{"P", 1}}), en("e3", "Music/C.mp3")};
+        old.rekordboxPlaylists = {{"P", false, 1}};
+        old.enginePlaylists = {{"P", false, 1}};
+        const auto base = baselineOf(old);
+        World clear = old;  // rekordbox took B out, put C in and rated it
+        clear.rekordbox = {rb("1", "Music/A.mp3", {{"P", 1}}), rb("2", "Music/B.mp3"),
+                           rb("3", "Music/C.mp3", {{"P", 0}}, 80)};
+        clear.rekordbox[2].comment = "new";
+        clear.rekordbox[2].cues = {hot(1, 1000.0)};
+        const auto keysOf = [](const EngineUpdateProposal &p) {
+            std::set<std::string> keys;
+            for (const auto &edit : p.membership) {
+                keys.insert(edit.header.key);
+            }
+            for (const auto &edit : p.metadataToEngine) {
+                keys.insert(edit.header.key);
+            }
+            for (const auto &edit : p.cuesToEngine) {
+                for (const auto &item : edit.header.cueItems) {
+                    keys.insert(item.key);
+                }
+            }
+            return keys;
+        };
+        const auto offered = keysOf(plan(clear, base));
+        const std::set<std::string> all{"member:1:music/b.mp3", "member:1:music/c.mp3", "rating:music/c.mp3",
+                                        "comment:music/c.mp3", cueItemKey("music/c.mp3", hot(1, 1000.0))};
+        assert(offered == all);
+        const auto comesBack = [&](const World &refused, const char *name) {
+            const auto p = plan(refused, base);
+            assert(!p.declinedSuppressed.empty() && p.declinedBefore == 0 && "refused, not declined");
+            const auto done = keysOf(p);
+            const auto next = keysOf(plan(clear, recordAfterSave(base, refused, p)));
+            for (const auto &key : all) {
+                if (!done.count(key) && !next.count(key)) {
+                    std::cerr << "FAIL: " << name << ": " << key << " is never offered\n";
+                }
+                assert(done.count(key) || next.count(key));
+            }
+        };
+        World refused = clear;
+        refused.enginePlaylists = {{"P", false, 2}, {"P", false, 2}};
+        comesBack(refused, "two playlists at the path");
+        refused = clear;
+        refused.engine.push_back(en("e4", "music/c.mp3"));
+        comesBack(refused, "two rows of the track put in");
+        refused = clear;
+        refused.engine.push_back(en("e4", "music/b.mp3"));
+        comesBack(refused, "two rows of the track taken out");
+        // Two of rekordbox's at the path too: each of them waits.
+        World pair = clear;
+        pair.rekordbox[2].playlists.push_back({"P", 1, 2});
+        pair.rekordbox[2].playlists[0].playlistId = 1;
+        pair.rekordbox[0].playlists = {{"P", 1, 1}, {"P", 0, 2}};
+        pair.rekordboxPlaylists = {{"P", false, 1}, {"P", false, 2}};
+        pair.enginePlaylists = {{"P", false, 2}, {"P", false, 2}};
+        auto two = base;
+        two.playlists.push_back(two.playlists[0]);
+        two.playlists.back().id = 2;
+        two.playlists.back().members = {"music/a.mp3"};
+        const auto waits = recordAfterSave(two, pair, plan(pair, two));
+        assert(recorded(waits, 1)->members == recorded(two, 1)->members);
+        assert(recorded(waits, 2)->members == recorded(two, 2)->members);
+        // A file rekordbox lists and the stick has not got yet.
+        World later = clear;
+        later.rekordbox.push_back(rb("5", "Music/Late.mp3", {{"P", 2}}));
+        refused = later;
+        refused.missingFiles = {"Music/Late.mp3"};
+        const auto record = recordAfterSave(base, refused, plan(refused, base));
+        assert(keysOf(plan(later, record)).count("member:1:music/late.mp3") == 1 && "in its playlist once it is there");
+        // Reordered, and a cue taken out: the record keeps both as they were.
+        World ordered = old;
+        ordered.rekordbox[0].cues = {hot(2, 2000.0)};
+        ordered.engine[0].cues = {hot(2, 2000.0)};
+        const auto withCue = baselineOf(ordered);
+        ordered.rekordbox = {rb("1", "Music/A.mp3", {{"P", 1}}), rb("2", "Music/B.mp3", {{"P", 0}}), rb("3", "Music/C.mp3")};
+        World twoLists = ordered;
+        twoLists.enginePlaylists = {{"P", false, 2}, {"P", false, 2}};
+        assert(recorded(recordAfterSave(withCue, twoLists, plan(twoLists, withCue)), 1)->members
+               == recorded(withCue, 1)->members);
+        World twoRows = ordered;
+        twoRows.engine.push_back(en("e4", "music/a.mp3"));
+        assert(recordAfterSave(withCue, twoRows, plan(twoRows, withCue)).findTrack("music/a.mp3")->cues.size() == 1);
+        std::cout << "a refused change stays out of the record OK\n";
+    }
+
     // A playlist renamed in rekordbox, by its id; a renamed folder takes
     // its playlist along without a row of its own.
     {
@@ -973,6 +1127,7 @@ int main()
             assert(p.playlistsToCreate.empty() && p.playlistsToDelete.empty());
             assert(std::count(p.declinedSuppressed.begin(), p.declinedSuppressed.end(), "member:5:music/z.mp3") == 1
                    && "the same playlist renamed keeps its decline, as before this rule");
+            assert(p.declinedBefore == 1);
         }
         {
             const auto [w, base] = world(false);

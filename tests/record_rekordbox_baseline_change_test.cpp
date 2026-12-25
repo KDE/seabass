@@ -13,6 +13,8 @@
 // 3. A save that stops at a failing change records the items of the
 //    changes that landed and keeps the previous value of the others; a
 //    save where nothing landed records nothing.
+//    3b. #457: over a record without all of Seabass's own changes, the
+//    new one is without them too as long as a change did not land.
 // 4. A wrapped SyncPlanChange onto rekordbox is in the ledger: the
 //    track's cues are the written set, of Seabass origin.
 // 5. #99: rekordbox gave the recorded "Old"'s id to a new playlist, and
@@ -240,6 +242,41 @@ int main(int argc, char **argv)
         assert(testing::fileBytes(testing::baselineFileOf(stick)) == before && "nothing landed, nothing recorded");
         std::cout << "case 3 (a stopped save records only what landed; nothing landed records nothing) OK\n";
     }
+
+    // 3b. #457: the record before did not have all of Seabass's own changes,
+    //     and the page left nothing open. One change did not land: that one
+    //     is open after all, and the new record says so. A record that had
+    //     them all still does.
+    for (const bool notInStep : {false, true}) {
+        const auto stick = testing::makeEngineChangeStick(fixture, notInStep ? "record_open_after_all" : "record_in_step");
+        testing::levelImportCounter(stick);
+        const auto tracks = testing::rekordboxTracks(stick, 1);
+        domain::RekordboxBaseline previous;
+        previous.pdbSequence = 100;
+        previous.authorUnknown = notInStep;
+        previous.tracks = {testing::baselineRow(stick, tracks[0], 1, ValueOrigin::Rekordbox, 4000.0)};
+        testing::plantBaseline(stick, previous);
+        domain::RekordboxBaseline next = previous;
+        next.authorUnknown = false;
+        next.tracks = {testing::baselineRow(stick, tracks[0], 3, ValueOrigin::Unknown, 4000.0)};
+        const QString failId = QStringLiteral("rekordbox-export-sync:fail");
+        auto change = std::make_shared<RecordRekordboxBaselineChange>(
+            testing::stickRootOf(stick), next,
+            RecordRekordboxBaselineChange::AppliedBy{{failId.toStdString(), {"rating:" + testing::keyOf(stick, tracks[0])}}},
+            std::set<std::string>{});
+        if (notInStep) {
+            change->replacesRecordNotInStep();
+        }
+        const SaveLoopResult saved = testing::saveChanges(
+            {owned(testing::syncOntoEngine(stick)),
+             std::make_shared<CancellingChange>(QStringLiteral("rekordbox-export-sync:stop")),
+             std::make_shared<testing::FailingChange>(failId), change},
+            stick.pioneerPath(), stick.enginePath());
+        assert(saved.cancelled && saved.failedId.isEmpty());
+        const auto recorded = testing::readBaseline(stick);
+        assert(recorded && recorded->authorUnknown == notInStep);
+    }
+    std::cout << "case 3b (a change that did not land leaves a record not in step so) OK\n";
 
     // 4. The ledger: a wrapped sync onto a rekordbox track writes its cues,
     //    and the record has them as the track's set, of Seabass origin,

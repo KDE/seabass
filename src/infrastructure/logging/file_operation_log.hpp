@@ -33,6 +33,7 @@ public:
     explicit FileOperationLog(std::string logFilePath);
 
     void record(const std::string &message) override;
+    void sync() override;
 
 private:
     std::string m_logFilePath;

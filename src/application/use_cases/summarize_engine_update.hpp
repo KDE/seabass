@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "domain/engine_update_planning.hpp"
 #include "domain/rekordbox_baseline.hpp"
 #include "domain/track.hpp"
 
@@ -24,6 +25,17 @@ enum class EngineUpdateNeed { None, Cues, Library };
 
 // The role's spelling: "", "cues", "library".
 std::string engineUpdateNeedName(EngineUpdateNeed need);
+
+// Whether the plan holds anything for the library: an edit, or a
+// conflict with a side to choose, that is not a cue's. Engine's own
+// items, the suppressed keys and the refusals (a file not on the stick, a
+// path Engine cannot hold twice, rows to Clean Up first) are information:
+// the page shows them, and Sync can do nothing about them.
+bool engineUpdateTouchesLibrary(const domain::EngineUpdateProposal &proposal);
+
+// Whether a question or a refusal about the library stays open, whatever its
+// sides; not a cue's, a beat grid's or a waveform's.
+bool engineUpdateLeavesOpen(const domain::EngineUpdateProposal &proposal);
 
 // The badge's cheap answer, from the catalogs at the Tracks stage (no
 // cues, no file sizes): it never runs EngineUpdatePlanner, which needs

@@ -39,6 +39,11 @@
 // uuid, the writer, declined hashes) escape tab, newline and backslash as
 // \t \n \\, BackupManifest's rule and helpers.
 //
+// A record every later save keeps in step (#457) says so at the end of its
+// writer field (RecordsOwnSaves), the one field an older Seabass takes as
+// it comes and replaces with its own name when it writes the record: such a
+// record reads as RekordboxBaseline::authorUnknown again.
+//
 // The c line carries the cue's comment, which the plan's grammar left
 // out: CuePoint has one, and a round trip has to keep it.
 //
@@ -72,6 +77,28 @@ std::optional<domain::RekordboxBaseline> readRekordboxBaseline(const std::filesy
 // nullopt, error empty; malformed or other-version header: error set).
 std::optional<std::uint64_t> readRekordboxBaselineSequence(const std::filesystem::path &stickRoot,
                                                            std::string *error);
+
+// What a save writes to the stick's log when it leaves the record in step
+// with everything Seabass changed: its last line, once all of it is written.
+// With RecordInStepBefore behind it, the record was so before the save too,
+// and is again once the save is undone.
+inline constexpr const char *RecordInStepLogLine = "rekordbox baseline: in step with this save";
+inline constexpr const char *RecordInStepBefore = ", as before it";
+// What Undo Last Save writes when it does not leave the record so: it takes
+// no backup, and the undone save's line would go on vouching for the record.
+inline constexpr const char *RecordNotInStepLogLine = "rekordbox baseline: may miss changes of an earlier save";
+
+// Whether the stick's log has a save after the last one that left the
+// record in step: an older Seabass's (it moves export.pdb on and may leave
+// the record alone), or one cut off. Every save logs the backup it takes
+// ("... backed up ..."), and has since 1.0.0. True as well when the log does
+// not say: it is missing, cannot be read, has no such line, or ends within a
+// line. `before`, if given: whether the last such line has RecordInStepBefore.
+bool savedSinceRecordInStep(const std::filesystem::path &stickRoot, bool *before = nullptr);
+
+// Whether the stick has a record that says it is in step and no save since
+// says otherwise. The header only, as readRekordboxBaselineSequence.
+bool rekordboxBaselineInStep(const std::filesystem::path &stickRoot);
 
 // Serialises `baseline` in the grammar above, compresses it, calls
 // `beforeWrite` with the file's path (UTF-8) before anything on the stick

@@ -2423,6 +2423,12 @@ target_link_libraries(rekordbox_baseline_test PRIVATE seabass_core_testing)
 target_include_directories(rekordbox_baseline_test PRIVATE src)
 add_test(NAME rekordbox_baseline_test COMMAND rekordbox_baseline_test)
 
+# #457: what a save of Seabass's own takes into the record.
+add_executable(adopt_agreed_test tests/adopt_agreed_test.cpp)
+target_link_libraries(adopt_agreed_test PRIVATE seabass_core_testing)
+target_include_directories(adopt_agreed_test PRIVATE src)
+add_test(NAME adopt_agreed_test COMMAND adopt_agreed_test)
+
 # The baseline's file on the stick: gzip around BackupManifest-style TSV
 # with a #sha256 line. Round trip of every field, and every way the file
 # can be wrong refused with an error naming it.
@@ -3280,7 +3286,8 @@ if(TARGET seabass_edit)
     if(TARGET seabass_taglib)
         target_link_libraries(testshark_t73_test PRIVATE seabass_taglib)
     endif()
-    foreach(_t73_case fixture proposal save replay folder reused reusedrenamed kindrefused conflictedparent foldermovedout folderholdsown)
+    foreach(_t73_case fixture proposal save replay folder reused reusedrenamed kindrefused conflictedparent foldermovedout folderholdsown
+            ownsaves failedsave answeredbackwards)
         add_test(NAME testshark_t73_${_t73_case}_test COMMAND testshark_t73_test
             ${CMAKE_SOURCE_DIR}/tests/fixtures/testshark_t73 ${_t73_case})
         set_tests_properties(testshark_t73_${_t73_case}_test PROPERTIES LABELS "integration"

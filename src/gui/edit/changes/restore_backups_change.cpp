@@ -14,8 +14,10 @@
 #include <string>
 #include <vector>
 
+#include "gui/edit/rekordbox_baseline_ledger.hpp"
 #include "gui/edit/save_context.hpp"
 #include "infrastructure/backup/filesystem_backup_store.hpp"
+#include "infrastructure/local/rekordbox_baseline_file.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
 namespace seabass::gui
@@ -26,6 +28,17 @@ RestoreBackupsChange::RestoreBackupsChange(std::vector<UndoableBackup> backups) 
 QString RestoreBackupsChange::description() const
 {
     return QStringLiteral("Undo the last save (%1 backup(s))").arg(m_backups.size());
+}
+
+void RestoreBackupsChange::beforeSave(SaveContext &ctx)
+{
+    ctx.noteRekordboxBaselineRecordedBySave();
+    bool before = false;
+    const std::string stickRoot = ctx.stickRoot();
+    if (!stickRoot.empty() && infrastructure::local::savedSinceRecordInStep(pathFromUtf8(stickRoot), &before)) {
+        before = false;
+    }
+    ctx.onAfterCommit([&ctx, before](const SaveContext::AfterCommit &) { noteRecordAfterUndo(ctx, before); });
 }
 
 ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
@@ -67,6 +80,12 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
             }
         }
     }
+
+    // Until the end says how the record is (logRecordInStep): the stick may
+    // be pulled between two files, and the last line there is the undone
+    // save's.
+    ctx.log().record(infrastructure::local::RecordNotInStepLogLine);
+    ctx.log().sync();
 
     int restored = 0;
     for (auto it = m_backups.rbegin(); it != m_backups.rend(); ++it) {

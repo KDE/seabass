@@ -293,6 +293,28 @@ std::vector<std::string> heldWithAnswer(const std::vector<Row> &rows, const Row 
     return held;
 }
 
+// Whether something of the library stays as it was after this save, neither
+// applied nor declined: a record that could not say who changed what still
+// cannot (RekordboxBaseline::authorUnknown). Not cues and analysis, whose
+// writes a record has always had.
+bool leavesOpen(const std::vector<Row> &rows, const std::set<std::string> &applied,
+                const std::map<std::string, std::string> &declined)
+{
+    const auto open = [&](const std::string &key) {
+        return key.rfind("cue:", 0) != 0 && key.rfind("analysis:", 0) != 0 && !applied.count(key)
+            && !declined.count(key);
+    };
+    return std::any_of(rows.begin(), rows.end(), [&](const Row &row) {
+        if (row.section == Section::Conflicts) {
+            const auto conflicts = RekordboxExportSyncListModel::conflictsOf(row);
+            return std::any_of(conflicts.begin(), conflicts.end(),
+                               [&](const auto *conflict) { return open(conflict->header.key); });
+        }
+        return RekordboxExportSyncListModel::writable(row.section) && open(row.header.key);
+    });
+}
+
+
 }  // namespace
 
 RekordboxExportSyncController::RekordboxExportSyncController(QObject *parent) : StagedCueEditController(parent)
@@ -649,6 +671,11 @@ void RekordboxExportSyncController::stageSelected()
         std::stable_partition(list.begin(), list.end(), [&](std::size_t i) { return rows[i].fromConflictUid < 0; });
     };
     answersLast(cuesToEngine);
+    // The renames in the plan's order, not in the one their conflicts were
+    // answered in: each one's from-path assumes those before it (#455).
+    std::stable_sort(renames.begin(), renames.end(), [&](std::size_t a, std::size_t b) {
+        return std::get<PlaylistRename>(*rows[a].edit).turn < std::get<PlaylistRename>(*rows[b].edit).turn;
+    });
     answersLast(restoresCues);
 
     const QString rekordboxPath = m_rekordboxPath;
@@ -1015,6 +1042,7 @@ void RekordboxExportSyncController::stageSelected()
         domain::nextBaseline(analysis.baseline ? &*analysis.baseline : nullptr, analysis.rekordbox,
                              analysis.rekordboxPlaylists, analysis.currentSequence, offered, applied, declined,
                              stickRelativeOf, pathKeyOf);
+    next.authorUnknown = analysis.baseline && analysis.baseline->authorUnknown && leavesOpen(rows, applied, declined);
     const int changeCount = static_cast<int>(changes.size());
     std::set<std::string> reusedIds;
     for (const auto &key : offered) {
@@ -1022,8 +1050,12 @@ void RekordboxExportSyncController::stageSelected()
             reusedIds.insert(key);
         }
     }
-    changes.push_back(std::make_unique<RecordRekordboxBaselineChange>(analysis.stickRoot, std::move(next),
-                                                                      std::move(appliedBy), std::move(reusedIds)));
+    auto record = std::make_unique<RecordRekordboxBaselineChange>(analysis.stickRoot, std::move(next),
+                                                                  std::move(appliedBy), std::move(reusedIds));
+    if (analysis.baseline && analysis.baseline->authorUnknown) {
+        record->replacesRecordNotInStep();
+    }
+    changes.push_back(std::move(record));
 
     std::vector<QString> descriptions;
     QStringList ids;

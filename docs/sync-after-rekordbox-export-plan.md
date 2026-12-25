@@ -302,6 +302,46 @@ page shows them. The fallback compares by pathKey and playlist path
 only: a file the stick lacks still reads `"library"` (the page then
 shows it as a refusal).
 
+**What a save of Seabass's own leaves in the record (2026-12-24, #457):**
+after every save, one into Engine alone too, the record moves on item by
+item to what rekordbox and Engine now both have: a playlist's place and
+name, each member, the order, a track, its rating, its comment
+(`domain::adoptAgreed`). Who changed it, and in how many saves, does not
+matter: with both alike nothing is left to sync, and a later change on the
+player is a new one. Whatever is not clearly the same in both stays as the
+record had it and is offered: changed in one library, two playlists at
+Engine's path, two Engine rows of one file. A track new to the record goes
+in once its rating and comment need no answer: alike in both, or
+rekordbox has none and Engine's is its own
+(`domain::ratingAndCommentSettled`). Before this, only the sequence
+moved, and the next sync took Seabass's own delete for rekordbox's and
+undid what the player had done since. The save loop reads export.pdb
+before its first write and after its commit; when either read fails the
+save counts and the record stays whole as it was, its sequence too. The
+sequence moves on when a sync would touch nothing (#451), whatever items
+are still open. A sync from the page keeps what it refused out of the
+record in the same way: the members and order of a refused playlist, and
+the rating, comment and cues of a file Engine has twice.
+
+Known limit: a change that cannot be synced yet does not hold the
+sequence back, so the badge is quiet: there is nothing a sync could do.
+That goes for two Engine playlists at one path, another title there, two
+Engine rows of one file, a file not on the stick, a folder where a
+playlist should be, and a delete held up by what is inside. The record
+keeps the item open, and the page offers it once the obstacle is gone;
+the badge says so only after rekordbox's next export.
+
+**Whose change it was (#457):** an older Seabass saved playlists and left
+the record alone, so on such a stick the record cannot say whether
+rekordbox or Seabass made a change. The record's writer field ends in
+", records its own saves" once a save has brought the record level, and
+the stick's log (`Seabass/seabass.log`) says after each save that the
+record is in step. Without either, or with a save logged after it that
+does not say so, `RekordboxBaseline::authorUnknown` is set and the page
+asks: removals, renames, deletes and orders come as questions, nothing
+ticked, and rekordbox is not named as the cause. What only adds stays
+ticked. A save with nothing left open settles it.
+
 ## Domain
 
 New `src/domain/rekordbox_baseline.{hpp,cpp}` (types, `baselineFrom`,

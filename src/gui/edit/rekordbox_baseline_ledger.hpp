@@ -7,6 +7,8 @@
 #include <QString>
 
 #include <cstdint>
+#include <map>
+#include <set>
 #include <optional>
 #include <string>
 #include <vector>
@@ -49,23 +51,55 @@ struct BaselineAtSaveStart
     std::optional<std::uint64_t> baselineSequence;
     std::optional<std::uint64_t> pdbSequence;
     std::string error;  // the header could not be read
+    // The record has every change Seabass made so far
+    // (rekordboxBaselineInStep): a save that keeps it so says so in the log.
+    // Also asked of a save without a rekordbox path, which changes nothing
+    // the record holds.
+    bool inStep = false;
+    // And had them before the last save too (RecordInStepBefore).
+    bool inStepBefore = false;
+    // Whether the record is there could not be told (why): never taken
+    // for no record, and never written over.
+    std::string notLookedAt;
+    // export.pdb's tracks and playlists before the save wrote anything
+    // (readRekordboxBeforeSave), in the record's shape and without cues:
+    // what differs from it after the save is the save's own (#457). Unset
+    // with a reason in sideError when it could not be read; unset without
+    // one when the save has nothing to write there.
+    std::optional<domain::RekordboxBaseline> side;
+    std::string sideError;
+    // Engine's playlists at that time, read with `side`: path to id.
+    std::map<std::string, std::int64_t> enginePlaylists;
 };
 BaselineAtSaveStart readBaselineAtSaveStart(const SaveContext &ctx);
+// Fills `start.side`. For a save that may write export.pdb on a stick with
+// a record: it reads the whole of export.pdb.
+void readRekordboxBeforeSave(const SaveContext &ctx, BaselineAtSaveStart &start);
 
-// The origin ledger of a save that wrote the rekordbox side and does not
-// record the baseline itself: merges the save's rekordbox writes into the
-// baseline as Seabass's own (domain::recordSeabassWrites), and advances
-// its pdb sequence to export.pdb's after the save only when the baseline
-// was current at save start (its sequence equal to export.pdb's then). Not
-// current means rekordbox exported in between, and advancing would hide
-// that export's changes; then only the ledger is merged.
+// The record after a save that does not make it itself. First, item by
+// item, what rekordbox and Engine both have now, whoever changed it and in
+// however many saves (domain::adoptAgreed, #457): after every save, one that
+// wrote to Engine alone included. Then the save's rekordbox writes as
+// Seabass's own (domain::recordSeabassWrites).
 //
-// Nothing when the stick had no baseline or the save wrote nothing on the
-// rekordbox side. Written atomically, `label`'s record backing the file up
-// first if the upfront pass did not. Returns a warning, empty when it
-// recorded or had nothing to record.
+// The record's pdb sequence says which export has been dealt with. It
+// follows export.pdb where the record was current at save start (its
+// sequence equal to export.pdb's then), whatever moved it (#404). Not
+// current means rekordbox exported in between: then it moves on only once
+// Sync would have nothing to write or to ask in the library (#451). What
+// Sync refuses, and cues, grids and waveforms, do not hold the sequence
+// back; the record keeps its own value of them, so they are still offered.
 QString recordOriginLedger(SaveContext &ctx, const BaselineAtSaveStart &start, const SaveContext::AfterCommit &after,
                            const std::string &label);
+// What Undo Last Save put back is in step when the record says so, and either
+// the save it took back found it so (`before`, from that save's line in the
+// log) or the record is at export.pdb's sequence.
+void noteRecordAfterUndo(SaveContext &ctx, bool before);
+// The last line of a save in the stick's log (RecordInStepLogLine), once its
+// record and everything else is written: when the save left the record in
+// step, or failed and went back to where it was. After Undo Last Save always
+// one line, the other one if the record is not in step.
+void logRecordInStep(SaveContext &ctx, const BaselineAtSaveStart &start, bool wentBack);
 
 // "Seabass <version>", the baseline header's writer.
 std::string baselineWriter();

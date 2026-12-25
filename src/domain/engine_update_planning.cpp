@@ -308,6 +308,7 @@ public:
     EngineUpdateProposal run()
     {
         out.hasBaseline = base != nullptr;
+        out.authorUnknown = authorUnknown();
         out.baselineSequence = base ? base->pdbSequence : 0;
         out.currentSequence = in.currentSequence;
         index();
@@ -317,6 +318,9 @@ public:
         planMetadata();
         planCues();
         suppressDeclined();
+        out.declinedBefore = out.declinedSuppressed.size();
+        askWhereAuthorUnknown();
+        holdWhatIsRefused();
         // Held with the refusal they depend on (kindChanged's cascade).
         std::set<std::string> held(out.declinedSuppressed.begin(), out.declinedSuppressed.end());
         held.insert(heldBack.begin(), heldBack.end());
@@ -356,6 +360,7 @@ private:
     };
     std::map<std::uint32_t, PlaylistStatus> status;
     std::vector<std::pair<std::string, std::string>> renamesInOrder;
+    int renameTurns = 0;  // PlaylistRename::turn
     std::set<std::string> claimedEnginePaths;
     // rekordbox playlist ids the record knows as another item that this
     // one certainly is not (reusedForAnother): the record's item of the
@@ -400,6 +405,15 @@ private:
     {
         const auto it = eCount.find(path);
         return it == eCount.end() ? 0 : it->second;
+    }
+
+    bool authorUnknown() const { return base && base->authorUnknown; }
+
+    // Who made a change the record does not have (RekordboxBaseline::
+    // authorUnknown): never rekordbox alone where nothing says so.
+    std::string changer() const
+    {
+        return authorUnknown() ? std::string("rekordbox or an older Seabass") : std::string("rekordbox");
     }
 
     std::string since() const
@@ -601,7 +615,7 @@ private:
                 }
                 if (base) {
                     add.header = makeHeader(itemKeyText, true, false, EngineUpdateReason::RekordboxAdded,
-                                            "rekordbox added this track" + since(), state);
+                                            changer() + " added this track" + since(), state);
                 } else {
                     add.header = makeHeader(itemKeyText, true, false, EngineUpdateReason::NoBaselineAddition,
                                             "No earlier record of this stick: rekordbox lists this track and "
@@ -621,7 +635,7 @@ private:
             if (base) {
                 if (b) {
                     remove.header = makeHeader(itemKeyText, true, false, EngineUpdateReason::RekordboxRemoved,
-                                               "rekordbox removed this track" + since(), state);
+                                               changer() + " removed this track" + since(), state);
                     out.tracksToRemove.push_back(std::move(remove));
                 } else {
                     EngineOwnItem kept;
@@ -1226,6 +1240,7 @@ private:
             auto &choice = conflict.engineChoice;
             PlaylistRename rename;
             rename.pdbId = r.id;
+            rename.turn = ++renameTurns;
             rename.fromPath = from;
             rename.toPath = r.path;
             rename.header = makeHeader(key, true, false, EngineUpdateReason::RekordboxRenamed,
@@ -1382,6 +1397,9 @@ private:
             const std::string at = countAt(path) > 1 ? path : parent;
             claimedEnginePaths.insert(at);
             ambiguous(first.id, at, state);
+            for (const BaselinePlaylist *p : rest) {
+                holdPlaylist(p->id);
+            }
             settle(parentDeps);
             return;
         }
@@ -1688,7 +1706,7 @@ private:
                 claimedEnginePaths.insert(b->path);
                 EngineUpdateConflict conflict;
                 conflict.header = makeHeader(key, false, true, EngineUpdateReason::BothChanged,
-                                             "rekordbox moved this " + what + " from " + quoted(b->path) + " to "
+                                             changer() + " moved this " + what + " from " + quoted(b->path) + " to "
                                                  + quoted(r.path) + ", into " + quoted(parent) + ", which "
                                                  + engineName
                                                  + " deleted since Seabass last recorded the stick; moving it there "
@@ -1707,6 +1725,7 @@ private:
                 conflict.rekordboxChoice.emplace_back(std::move(folder));
                 PlaylistRename move;
                 move.pdbId = r.id;
+                move.turn = ++renameTurns;
                 move.fromPath = from;
                 move.toPath = r.path;
                 move.header = makeHeader(key, true, false, EngineUpdateReason::RekordboxRenamed,
@@ -1746,11 +1765,12 @@ private:
                 if (ownChange) {
                     PlaylistRename rename;
                     rename.pdbId = r.id;
+                    rename.turn = ++renameTurns;
                     rename.fromPath = pathAfterRenames(b->path);
                     rename.toPath = r.path;
                     rename.header = makeHeader(key, true, false, EngineUpdateReason::RekordboxRenamed,
                                                unsureWhich ? keptByTheRenameText(*b, r)
-                                                           : "rekordbox renamed this playlist from " + quoted(b->path)
+                                                           : changer() + " renamed this playlist from " + quoted(b->path)
                                                        + " to " + quoted(r.path) + since(),
                                                state, parentDeps);
                     renamesInOrder.emplace_back(rename.fromPath, rename.toPath);
@@ -1787,7 +1807,7 @@ private:
                                            "Create " + quoted(r.path) + " in " + engineName, state, parentDeps);
                 EngineUpdateConflict conflict;
                 conflict.header = makeHeader(key, false, true, EngineUpdateReason::BothChanged,
-                                             "rekordbox renamed this playlist to " + quoted(r.path) + " and "
+                                             changer() + " renamed this playlist to " + quoted(r.path) + " and "
                                                  + engineName + " no longer has " + quoted(b->path),
                                              state, parentDeps);
                 conflict.rekordboxSide = "Create " + quoted(r.path) + " in " + engineName;
@@ -1810,6 +1830,7 @@ private:
                     }
                     PlaylistRename rename;
                     rename.pdbId = r.id;
+                    rename.turn = ++renameTurns;
                     rename.fromPath = pathAfterRenames(*guess);
                     rename.toPath = r.path;
                     rename.header = makeHeader(key, true, false, EngineUpdateReason::NoBaselineRenameGuess,
@@ -1855,7 +1876,7 @@ private:
                                            "Create " + quoted(r.path) + " in " + engineName, state, parentDeps);
                 EngineUpdateConflict conflict;
                 conflict.header = makeHeader(key, false, true, EngineUpdateReason::BothChanged,
-                                             std::string("rekordbox created this ") + (r.folder ? "folder" : "playlist")
+                                             changer() + " created this " + (r.folder ? "folder" : "playlist")
                                                  + " inside " + quoted(parent) + ", which " + engineName
                                                  + " does not have; creating it makes the folder too",
                                              state, parentDeps);
@@ -1875,7 +1896,7 @@ private:
             }
             if (base) {
                 create.header = makeHeader(key, true, false, EngineUpdateReason::RekordboxAdded,
-                                           std::string("rekordbox created this ") + (r.folder ? "folder" : "playlist")
+                                           changer() + " created this " + (r.folder ? "folder" : "playlist")
                                                + since(),
                                            state, parentDeps);
             } else {
@@ -1978,7 +1999,7 @@ private:
                     EngineUpdateConflict conflict;
                     conflict.header = makeHeader(
                         key, false, true, EngineUpdateReason::BothChanged,
-                        std::string("rekordbox deleted this ") + (b->folder ? "folder" : "playlist") + ", and "
+                        changer() + " deleted this " + (b->folder ? "folder" : "playlist") + ", and "
                             + engineName + "'s copy holds " + names
                             + ", which this sync does not delete or move out of it; deleting it would take "
                             + (leftInside.size() == 1 ? "that" : "them") + " along. Delete or move "
@@ -2004,7 +2025,7 @@ private:
                                             "Delete " + quoted(b->path) + " from " + engineName, state, deleteDeps);
                     EngineUpdateConflict conflict;
                     conflict.header = makeHeader(key, false, true, EngineUpdateReason::BothChanged,
-                                                 "rekordbox deleted this playlist and " + engineName
+                                                 changer() + " deleted this playlist and " + engineName
                                                      + "'s copy changed since Seabass last recorded the stick",
                                                  state, deleteDeps);
                     conflict.rekordboxSide = "Delete " + quoted(b->path) + " from " + engineName;
@@ -2014,7 +2035,7 @@ private:
                     continue;
                 }
                 del.header = makeHeader(key, true, false, EngineUpdateReason::RekordboxRemoved,
-                                        std::string("rekordbox deleted this ") + (b->folder ? "folder" : "playlist")
+                                        changer() + " deleted this " + (b->folder ? "folder" : "playlist")
                                             + since()
                                             + (deleteDeps.empty() ? std::string()
                                                                   : "; what it holds is deleted or moved out first, "
@@ -2127,13 +2148,16 @@ private:
             // Members only Engine's copy holds, of tracks rekordbox lists.
             for (const auto &key : em) {
                 if (!eligible(key) || rSet.count(key)) {
+                    if (duplicateKeys.count(key) && !rSet.count(key) && bSet.count(key)) {
+                        heldBack.insert(memberItemKey(r.id, key));
+                    }
                     continue;
                 }
                 const std::string itemKeyText = memberItemKey(r.id, key);
                 if (bp && bSet.count(key)) {
                     auto edit = removeEdit(key, itemKeyText);
                     finish(edit, true, EngineUpdateReason::RekordboxRemoved,
-                           "rekordbox took this track out of " + quoted(path) + since(), key);
+                           changer() + " took this track out of " + quoted(path) + since(), key);
                     removes.push_back(std::move(edit));
                 } else if (bp) {
                     EngineOwnItem kept;
@@ -2168,10 +2192,14 @@ private:
             std::set<std::string> addSet;
             for (const auto &key : rm) {
                 if (!eligible(key) || eSet.count(key)) {
+                    if (!eligible(key) && !eSet.count(key)) {
+                        heldBack.insert(memberItemKey(r.id, key));
+                    }
                     continue;
                 }
                 // A track Engine neither lists nor gets: its own row says why.
                 if (!engineRow(key) && !addedKeys.count(key)) {
+                    heldBack.insert(memberItemKey(r.id, key));
                     continue;
                 }
                 if (bp && bSet.count(key)) {
@@ -2225,7 +2253,10 @@ private:
                     const auto rb = keepOnly(rc, inAll);
                     const auto eb = keepOnly(ec, inAll);
                     const auto bb = keepOnly(firstOccurrences(bp->members), inAll);
-                    if (eb == bb && rb != bb) {
+                    if (eb == bb && rb != bb && authorUnknown()) {
+                        // One question for the playlist, not one a track.
+                        wholeOrder = true;
+                    } else if (eb == bb && rb != bb) {
                         // rekordbox's change: each move its own item.
                     } else if (rb == bb && eb != bb) {
                         EngineOwnItem keptRow;
@@ -2297,14 +2328,14 @@ private:
                     if (!isMove) {
                         const bool known = bp || (base && st.created);
                         finish(add, true, known ? EngineUpdateReason::RekordboxAdded : EngineUpdateReason::NoBaselineAddition,
-                               known ? "rekordbox added this track to " + quoted(path) + since()
+                               known ? changer() + " added this track to " + quoted(path) + since()
                                      : "No earlier record of this playlist: rekordbox's " + quoted(path)
                                          + " holds this track and " + engineName + "'s does not",
                                key);
                         adds.push_back(std::move(add));
                     } else if (!wholeOrder) {
                         auto remove = removeEdit(key, memberItemKey(r.id, key));
-                        const std::string text = "rekordbox moved this track within " + quoted(path) + since();
+                        const std::string text = changer() + " moved this track within " + quoted(path) + since();
                         finish(remove, true, orderReason, text, key);
                         finish(add, true, orderReason, text, key);
                         removes.push_back(std::move(remove));
@@ -2334,6 +2365,123 @@ private:
                 out.membership.push_back(std::move(edit));
             }
         }
+    }
+
+    // The record keeps a playlist's members and order under this id.
+    void holdPlaylist(std::uint32_t id)
+    {
+        for (const BaselinePlaylist *list : {base ? base->findPlaylist(id) : nullptr, now.findPlaylist(id)}) {
+            for (const auto &member : list ? list->members : std::vector<std::string>()) {
+                heldBack.insert(memberItemKey(id, member));
+            }
+        }
+        heldBack.insert(orderItemKey(id));
+    }
+
+    // A refusal names the playlist or the file, and nothing of what is in
+    // it: rekordbox's changes there would go into the record with the next
+    // save of the page as if they were synced, and never be offered (#457).
+    void holdWhatIsRefused()
+    {
+        for (const auto &conflict : out.conflicts) {
+            const auto item = parseItemKey(conflict.header.key);
+            if (!item || !conflict.rekordboxChoice.empty() || !conflict.engineChoice.empty()) {
+                continue;
+            }
+            if (item->kind == ItemKey::Kind::Playlist) {
+                holdPlaylist(item->playlistId);
+            } else if (item->kind == ItemKey::Kind::Track) {
+                heldBack.insert(ratingItemKey(item->pathKey));
+                heldBack.insert(commentItemKey(item->pathKey));
+                if (const BaselineTrack *b = base ? base->findTrack(item->pathKey) : nullptr) {
+                    for (const auto &cue : b->cues) {
+                        heldBack.insert(cueItemKey(item->pathKey, cue.cue));
+                    }
+                }
+                if (const auto r = rByKey.find(item->pathKey); r != rByKey.end()) {
+                    for (const auto &cue : r->second->cues) {
+                        heldBack.insert(cueItemKey(item->pathKey, cue));
+                    }
+                }
+            }
+        }
+    }
+
+    // A record that cannot say who changed something (authorUnknown): what
+    // takes something out of Engine, renames it there or puts its order
+    // back becomes a question, last of all, so the rows it is made from are
+    // the ones the plan would have ticked. An older Seabass may have made
+    // the change in both libraries, and the DJ changed Engine's since; a
+    // tick would undo that. What only adds stays ticked: a wrong guess
+    // there loses nothing.
+    void askWhereAuthorUnknown()
+    {
+        if (!authorUnknown()) {
+            return;
+        }
+        const std::string engineName = catalogDisplayName("engine");
+        const auto ask = [&](EngineUpdateItemHeader header, const std::string &pathKey, std::string rekordboxSide,
+                             std::string engineSide, std::vector<EngineUpdateEdit> choice) {
+            EngineUpdateConflict conflict;
+            conflict.header = std::move(header);
+            conflict.header.checkedByDefault = false;
+            conflict.header.conflict = true;
+            conflict.header.reason = EngineUpdateReason::OriginUnknown;
+            conflict.pathKey = pathKey;
+            conflict.rekordboxSide = std::move(rekordboxSide);
+            conflict.engineSide = std::move(engineSide);
+            conflict.rekordboxChoice = std::move(choice);
+            out.conflicts.push_back(std::move(conflict));
+        };
+        for (auto &rename : out.playlistsToRename) {
+            const std::string from = quoted(std::as_const(rename.fromPath));
+            const std::string to = quoted(std::as_const(rename.toPath));
+            const auto header = rename.header;
+            ask(header, {}, "Rename " + from + " to " + to + " in " + engineName, "Keep " + from + " in " + engineName,
+                {std::move(rename)});
+        }
+        out.playlistsToRename.clear();
+        for (auto &del : out.playlistsToDelete) {
+            const std::string path = quoted(std::as_const(del.path));
+            const auto header = del.header;
+            ask(header, {}, "Delete " + path + " from " + engineName, "Keep " + path + " in " + engineName,
+                {std::move(del)});
+        }
+        out.playlistsToDelete.clear();
+        for (auto &remove : out.tracksToRemove) {
+            const auto header = remove.header;
+            const std::string key = remove.pathKey;
+            ask(header, key, "Remove this track from " + engineName, "Keep it in " + engineName, {std::move(remove)});
+        }
+        out.tracksToRemove.clear();
+
+        std::vector<MembershipEdit> stay;
+        std::map<std::string, std::vector<EngineUpdateEdit>> orders;  // by the order item's key
+        std::vector<MembershipEdit> firstOfOrder;
+        for (auto &edit : out.membership) {
+            const auto item = parseItemKey(edit.header.key);
+            const std::string path = quoted(std::as_const(edit.playlistPath));
+            if (item && item->kind == ItemKey::Kind::Order) {
+                auto &moves = orders[edit.header.key];
+                if (moves.empty()) {
+                    firstOfOrder.push_back(edit);
+                }
+                moves.emplace_back(std::move(edit));
+            } else if (edit.header.reason == EngineUpdateReason::RekordboxRemoved) {
+                const auto header = edit.header;
+                const std::string key = edit.pathKey;
+                ask(header, key, "Take it out of " + path + " in " + engineName, "Keep it in " + path,
+                    {std::move(edit)});
+            } else {
+                stay.push_back(std::move(edit));
+            }
+        }
+        for (const auto &first : firstOfOrder) {
+            const std::string path = quoted(first.playlistPath);
+            ask(first.header, {}, "Give " + path + " rekordbox's order in " + engineName,
+                "Keep " + engineName + "'s order of " + path, std::move(orders[first.header.key]));
+        }
+        out.membership = std::move(stay);
     }
 
     void planMetadata()
@@ -3334,7 +3482,7 @@ private:
             }
             EngineUpdateConflict held;
             held.header = makeHeader(del.header.key, false, true, EngineUpdateReason::BothChanged,
-                                     std::string("rekordbox deleted this ") + (del.folder ? "folder" : "playlist")
+                                     changer() + " deleted this " + (del.folder ? "folder" : "playlist")
                                          + ", which waits on " + waitsOn
                                          + ", left out at an earlier sync; deleting it now would take that along, "
                                            "so "

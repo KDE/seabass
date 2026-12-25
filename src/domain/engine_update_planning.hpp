@@ -220,6 +220,10 @@ struct PlaylistRename
     // them in order finds it there.
     std::string fromPath;
     std::string toPath;
+    // Its place among this plan's renames, those a conflict's answer makes
+    // too: `fromPath` holds in this order only, never in the order the
+    // conflicts are listed or answered (#455).
+    int turn = 0;
 };
 
 struct PlaylistDelete
@@ -345,6 +349,7 @@ struct EngineOwnItem
 struct EngineUpdateProposal
 {
     bool hasBaseline = false;
+    bool authorUnknown = false;  // the record's own (RekordboxBaseline::authorUnknown)
     std::uint64_t baselineSequence = 0;
     std::uint64_t currentSequence = 0;
 
@@ -376,6 +381,9 @@ struct EngineUpdateProposal
     // conflict that holds items only while it is open lists them as its
     // own (EngineUpdateConflict::heldWhileOpen), not here.
     std::vector<std::string> declinedSuppressed;
+    // How many of those the user declined; the others are held with a
+    // refusal, and nobody declined them.
+    std::size_t declinedBefore = 0;
 
     // Nothing to write and nothing to decide. Engine's own, the refusals
     // and the suppressed keys are information and do not count.
@@ -398,6 +406,7 @@ struct EnginePlaylistInfo
     // a "/", so `path` cannot be cut back into them (#327, #328). A stopgap
     // for #324's playlist path type.
     std::vector<std::string> titles;
+    std::int64_t id = 0;  // Engine's own; 0 when the reader does not say
 };
 
 struct EngineUpdateInput

@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "infrastructure/logging/file_operation_log.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/utc_timestamp.hpp"
 
 #include <chrono>
@@ -41,6 +42,13 @@ void FileOperationLog::record(const std::string &message)
     }
     m_out << timestampNow() << "  " << message << "\n";
     m_out.flush();
+}
+
+void FileOperationLog::sync()
+{
+    if (m_out.is_open()) {
+        flushFilesystemOf(m_logFilePath);  // a record, not a gate: a failure is not one of the save's
+    }
 }
 
 }  // namespace seabass::infrastructure::logging
