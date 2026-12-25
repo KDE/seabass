@@ -510,7 +510,8 @@ TestCase {
         const dialog = findByObjectName(host, "lowSpaceDialog");
         tryCompare(dialog, "opened", true);
         dialog.close();
-        tryCompare(dialog, "opened", false);
+        // Not `opened`: a style that fades it out shows it for longer.
+        tryCompare(dialog, "visible", false);
         host.registry.session.backupMayNotFit = false;
         host.registry.session.backupMayNotFit = true;
         wait(50);

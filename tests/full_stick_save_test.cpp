@@ -133,7 +133,7 @@ struct Stick
     // Made up; atomic, as a save's own thread asks.
     std::atomic<std::uint64_t> capacity{std::uint64_t{1} << 40};
 
-    // `rigs`: the rig's libraries instead, as they are.
+    // `rigs`: the rig's libraries instead.
     explicit Stick(const std::string &name, bool rigs = false)
         : root(sticks / name), pioneer(root / "PIONEER"), engine(root / "Engine Library")
     {
@@ -146,13 +146,14 @@ struct Stick
         check(!ec, name + ": the Engine side copies: " + ec.message());
         if (!rigs) {
             file = fileInAllThree();
-            // Undo leaves the import counter where a save put it: level before.
-            const auto counters = infrastructure::engine::readRekordboxImportState(pathToUtf8(engine), pathToUtf8(pioneer));
-            std::string error;
-            check(counters.error.empty()
-                      && infrastructure::engine::markRekordboxLibraryImported(pathToUtf8(engine), counters.librarySequence, &error),
-                  name + ": the import counter is level: " + counters.error + error);
         }
+        // Undo leaves the import counter where a save put it: level before, as
+        // the rig's small stick is too.
+        const auto counters = infrastructure::engine::readRekordboxImportState(pathToUtf8(engine), pathToUtf8(pioneer));
+        std::string error;
+        check(counters.error.empty()
+                  && infrastructure::engine::markRekordboxLibraryImported(pathToUtf8(engine), counters.librarySequence, &error),
+              name + ": the import counter is level: " + counters.error + error);
         if (!realFileSystem) {
             backup::spaceMeterForTesting() = [this](const fs::path &path, std::error_code &) {
                 backup::SpaceFigures figures;
@@ -316,14 +317,6 @@ std::unique_ptr<PendingChange> align(const Stick &stick)
                                              static_cast<int>(cues.size()));
 }
 
-void withPlaylist(const Stick &stick)
-{
-    const SaveLoopResult made = testing::saveChanges(
-        {std::make_shared<CreatePlaylistChange>(stick.pioneerQ(), stick.engineQ(), Playlist, AllThree)}, stick.pioneerQ(),
-        stick.engineQ());
-    check(made.error.isEmpty(), "the playlist is made: " + made.error.toStdString());
-}
-
 // Something else fills the stick in the middle of a save: a change of the
 // same editor that only does that, once.
 class FillStick : public PendingChange
@@ -429,6 +422,17 @@ struct Editing
         return ended();
     }
 };
+
+// Saved as a page does, which ends with the note of the save gone: left there,
+// it reads as a save that did not finish.
+void withPlaylist(const Stick &stick)
+{
+    Editing editing(stick, pathToUtf8(stick.root.filename()) + "-playlist");
+    check(editing.session->stage(std::make_unique<CreatePlaylistChange>(stick.pioneerQ(), stick.engineQ(), Playlist, AllThree)),
+          "the playlist is staged");
+    const std::string error = editing.save();
+    check(error.empty(), "the playlist is made: " + error);
+}
 
 void same(const std::map<std::string, std::string> &before, const std::map<std::string, std::string> &after,
           const std::string &what)
