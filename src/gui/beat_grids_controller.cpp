@@ -15,6 +15,7 @@
 #include <QTimer>
 
 #include <algorithm>
+#include <limits>
 #include <cctype>
 #include <cmath>
 #include <filesystem>
@@ -2844,7 +2845,11 @@ void BeatGridsController::stageEngineAnalysisChanges(bool restore, const QString
         auto change = std::make_unique<EngineAnalysisChange>(restore ? Kind::Restore : Kind::LetPlayerAnalyse,
                                                              m_library->enginePath, m_library->stickRoot, *item,
                                                              overview, count, changes.empty(), tally);
-        change->setOverCues(anyway);
+        // As far as the row said: more cue points off the beat at the save
+        // leave the row all the same.
+        const bool counted = anyway && state->restore
+                             && state->restore->outcome == application::EngineAnalysisRestoreResult::Outcome::CuesOffBeat;
+        change->setOverCues(anyway, counted ? state->restore->cuesOffBeat : std::numeric_limits<int>::max());
         changes.push_back(std::move(change));
         ids << CopyAnalysisChange::idFor(item->engineTrackId);
     }

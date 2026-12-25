@@ -1529,11 +1529,22 @@ ChangeOutcome EngineAnalysisChange::apply(SaveContext &ctx)
         using Outcome = application::EngineAnalysisRestoreResult::Outcome;
         application::EngineAnalysisRestoreOptions options;
         options.overCues = m_overCues;
+        options.overCuesUpTo = m_overCuesUpTo;
         // The cue points stay where they are: measured as they are.
         const auto result = writer.restoreEngineAnalysis(m_item.engineTrackId, m_item.ledgerKey, options,
                                                          application::CuesToMeasure::rowsNow());
         done = result.outcome == Outcome::Restored || result.outcome == Outcome::AlreadyEngines;
         why = result.reason.empty() ? std::string("nothing kept to put back") : result.reason;
+        // A cue point set or moved since the page looked (#453): the track
+        // by name in the summary, not only in the log.
+        if (result.outcome == Outcome::CuesOffBeat || result.outcome == Outcome::CuesNotCompared) {
+            ctx.addSummaryNote(QStringLiteral("%1 kept Engine's analysis it has: %2. The Beat Grids & Waveforms page "
+                                              "shows it again, with \"Restore the grid anyway\".")
+                                   .arg(subject(), result.outcome == Outcome::CuesOffBeat
+                                                       ? QString::fromStdString(result.reason)
+                                                       : QStringLiteral("the player's grid could not be compared with "
+                                                                        "the cue points on the track")));
+        }
     } else {
         using Outcome = application::LetPlayerAnalyseResult::Outcome;
         const auto result = writer.letPlayerAnalyseAgain(m_item.engineTrackId, m_item.ledgerKey, false);

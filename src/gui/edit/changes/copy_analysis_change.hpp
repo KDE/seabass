@@ -537,7 +537,13 @@ public:
     // "Restore the grid anyway" (#453): also where the player's grid would
     // move the beat from under a cue point set on today's grid. Only a
     // row's own control sets it.
-    void setOverCues(bool overCues) { m_overCues = overCues; }
+    // `upTo`: the most cue points the row said would end up off the beat;
+    // more at the save leave the row all the same (#453).
+    void setOverCues(bool overCues, int upTo)
+    {
+        m_overCues = overCues;
+        m_overCuesUpTo = upTo;
+    }
     bool overCues() const { return m_overCues; }
 
     QString id() const override;
@@ -561,6 +567,7 @@ private:
     bool m_declaresFiles = true;
     std::shared_ptr<AnalysisSaveTally> m_tally;
     bool m_overCues = false;
+    int m_overCuesUpTo = 0;
 };
 
 }  // namespace seabass::gui
