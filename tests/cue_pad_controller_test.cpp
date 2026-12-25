@@ -930,6 +930,22 @@ void testDetails()
     }
     check(undone.value("error").toString().isEmpty(), "undone: " + undone.value("error").toString().toStdString());
     check(!outOfDate.isEmpty() && filesTold().isEmpty(), "and told of Undo Last Save, which is about any track");
+
+    // Carry On puts an interrupted save back and then saves, so any track
+    // may have changed. What the session says then is what counts here; that
+    // it says so is carry_on_interrupted_save_test's.
+    page.ready();
+    outOfDate.clear();
+    const auto savesPad = [&page](int pad, const QVariantMap &summary) {
+        check(page.pads.setAt(pad, PressedMs), "a pad set: " + page.pads.message().toStdString());
+        emit page.session->changeApplied(page.session->pendingIds().last());
+        emit page.session->saveFinished(summary);
+        page.ready();
+    };
+    savesPad(4, {});
+    check(outOfDate.count() == 1 && filesTold().size() == 1, "a save alone is about the track it changed");
+    savesPad(5, {{QStringLiteral("putBackFirst"), true}});
+    check(outOfDate.count() == 1 && filesTold().isEmpty(), "a save after a put back is about any track");
 }
 
 // The rows of a library, read whole and past every cache.
