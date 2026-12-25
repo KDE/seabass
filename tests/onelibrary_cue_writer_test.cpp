@@ -224,6 +224,110 @@ int writesForTheUnlistedTwin()
     return failures;
 }
 
+// Which rows a file is listed by when none is spelled as it is (#473), by
+// what the stick holds: the writer's lookup, and the ratings read for a
+// save, which must name the same rows. Returns how many cases failed.
+int rowsOfAnotherSpelling()
+{
+    const std::string asked = "Contents/" + CafeComposed + ".mp3";
+    const std::string twin = "Contents/" + CafeDecomposed + ".mp3";
+    const std::string capitals = "Contents/CAF\xC3\x89.mp3";
+    const std::string twinCapitals = "Contents/CAFE\xCC\x81.mp3";
+    const std::string inFolder = "Contents/" + CafeComposed + "/x.mp3";
+    const std::string inTwinFolder = "Contents/" + CafeDecomposed + "/x.mp3";
+    using Ids = std::vector<int64_t>;
+    // `rows` are stored paths, ids from 1; `files` are put on the stick,
+    // `unlookable` is made a link loop. `twoForms`: only for a disk that
+    // keeps the two forms of an accent apart.
+    struct Setup
+    {
+        std::string what;
+        std::string file;
+        std::vector<std::string> rows;
+        std::vector<std::string> files;
+        std::string unlookable;
+        Ids expected;
+        bool twoForms = false;
+        bool twoSpellings = false;
+    };
+    const std::vector<Setup> setups = {
+        {"another file's row", asked, {"/" + twin}, {asked, twin}, "", {}, true},
+        {"only the asked spelling is there", asked, {"/" + twin}, {asked}, "", {1}},
+        {"only the row's spelling is there", asked, {"/" + twin}, {twin}, "", {1}},
+        {"the file is missing", asked, {"/" + twin}, {"Contents/else.mp3"}, "", {1}},
+        {"no music on the stick at all", asked, {"/" + twin}, {}, "", {1}},
+        {"a file where the folder should be", inFolder, {"/" + inTwinFolder}, {"Contents"}, "", {1}},
+        {"one file, in a third spelling", asked, {"/" + twin}, {capitals}, "", {1}},
+        {"two files, in two others", asked, {"/" + twin}, {capitals, twinCapitals}, "", {}, true},
+        {"the row's file cannot be looked at", asked, {"/" + twin}, {asked}, twin, {}, true},
+        {"the asked file cannot be looked at", asked, {"/" + twin}, {twin}, asked, {}, true},
+        {"the folder cannot be looked at", asked, {"/" + twin}, {}, "Contents", {}},
+        {"the exact spelling, which asks nothing", asked, {"/" + twin, "/" + asked}, {}, "Contents", {2}},
+        {"another file's row before the file's own", asked, {"/" + twin, "/./" + asked}, {asked, twin}, "", {2}, true},
+        {"the file twice in one other spelling", asked, {"/" + twin, "/" + twin}, {asked}, "", {1, 2}},
+        {"two other spellings", asked, {"/" + twin, "/" + capitals}, {}, "", {}, false, true},
+        {"a folder in another spelling", inFolder, {"/" + inTwinFolder}, {inFolder}, "", {1}},
+        {"another folder, its file gone", inFolder, {"/" + inTwinFolder},
+         {inFolder, "Contents/" + CafeDecomposed + "/y.mp3"}, "", {}, true},
+    };
+    const auto shown = [](const Ids &ids) {
+        std::string out = "[";
+        for (const int64_t id : ids) {
+            out += " " + std::to_string(id);
+        }
+        return out + " ]";
+    };
+    int failures = 0;
+    for (const Setup &setup : setups) {
+        const fs::path scratch = freshScratch();
+        const fs::path pioneerRoot = scratch / "PIONEER";
+        if (setup.twoForms && !tellsAccentFormsApart(scratch)) {
+            std::cout << "SKIPPED on a disk that takes both forms of an accent for one name: " << setup.what << "\n";
+            continue;
+        }
+        createTwinFixture(pioneerRoot);
+        for (const std::string &row : setup.rows) {
+            execOn(pioneerRoot, "INSERT INTO content (title, path, rating) VALUES ('Row', '" + row + "', 3);");
+        }
+        for (const std::string &file : setup.files) {
+            if (!putFile(scratch / pathFromUtf8(file), "audio of " + file)) {
+                std::cerr << "FAIL: " << setup.what << ": " << file << " was not made\n";
+                ++failures;
+            }
+        }
+        if (!setup.unlookable.empty() && !seabass::testing::makeUnlookable(scratch / pathFromUtf8(setup.unlookable))) {
+            continue;
+        }
+        const std::string file = pathToUtf8(scratch / pathFromUtf8(setup.file));
+        OneLibraryCueWriter writer(pathToUtf8(pioneerRoot));
+        Ids found;
+        bool inTwoSpellings = false;
+        try {
+            found = writer.contentIdsForFile(file);
+        } catch (const OneLibraryRowInTwoSpellings &) {
+            inTwoSpellings = true;
+        } catch (const OneLibraryRowMissing &) {
+        }
+        OneLibraryRatingsLeftOut leftOut;
+        const auto ratings = oneLibraryRatingsOf(pathToUtf8(pioneerRoot), {file}, &leftOut);
+        Ids rated;
+        if (const auto it = ratings.find(file); it != ratings.end()) {
+            for (const OneLibraryRatingAsRead &row : it->second) {
+                rated.push_back(row.contentId);
+            }
+        }
+        if (found != setup.expected || writer.hasTrackAtPath(file) == setup.expected.empty() || rated != setup.expected
+            || inTwoSpellings != setup.twoSpellings || (leftOut.twoSpellings.count(file) > 0) != setup.twoSpellings) {
+            std::cerr << "FAIL: rows of another spelling, " << setup.what << ": found " << shown(found) << ", rated "
+                      << shown(rated) << ", expected " << shown(setup.expected) << "\n";
+            ++failures;
+            continue;
+        }
+        std::cout << "case #473 (" << setup.what << ": " << shown(found) << ") OK\n";
+    }
+    return failures;
+}
+
 }  // namespace
 
 int main()
@@ -1795,7 +1899,7 @@ int main()
         }
     }
 
-    if (writesForTheUnlistedTwin() != 0) {
+    if (writesForTheUnlistedTwin() + rowsOfAnotherSpelling() != 0) {
         return 1;
     }
 

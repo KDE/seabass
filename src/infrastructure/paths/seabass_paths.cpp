@@ -10,6 +10,7 @@
 #endif
 #include "application/path_key.hpp"
 #include "infrastructure/paths/file_times.hpp"
+#include "infrastructure/paths/presence.hpp"
 #include "infrastructure/file_clock.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/long_paths.hpp"
@@ -381,6 +382,89 @@ std::optional<bool> sameFileOnStick(const std::string &a, const std::string &b, 
             folder /= listsOne ? ours[i] : theirs[i];
         }
         return true;
+    } catch (const std::exception &) {
+        // A path that is not UTF-8, or no memory to spell it.
+        return std::nullopt;
+    }
+}
+
+std::optional<bool> isRowOfFile(const std::string &rowFile, const std::string &file, FolderNames &folders)
+{
+    if (spelledAlike(rowFile, file)) {
+        return true;
+    }
+    try {
+        const fs::path first = fs::absolute(pathFromUtf8(rowFile)).lexically_normal();
+        const fs::path second = fs::absolute(pathFromUtf8(file)).lexically_normal();
+        if (const auto told = sameFileOnStick(pathToUtf8(first), pathToUtf8(second), folders)) {
+            return told;
+        }
+        const Looked row = lookAt(first);
+        const Looked wanted = lookAt(second);
+        if (row.cannotTell() || wanted.cannotTell() || (!row.notThere() && !wanted.notThere())) {
+            return std::nullopt;
+        }
+        const auto partsOf = [](const fs::path &path) {
+            std::vector<fs::path> parts;
+            for (const fs::path &part : path.relative_path()) {
+                if (!part.empty()) {
+                    parts.push_back(part);
+                }
+            }
+            return parts;
+        };
+        const std::vector<fs::path> ours = partsOf(first);
+        const std::vector<fs::path> theirs = partsOf(second);
+        if (ours.size() != theirs.size() || first.root_path() != second.root_path()) {
+            return std::nullopt;
+        }
+        // From the last folder both spellings lead through that is there.
+        std::size_t depth = 0;
+        fs::path start = first.root_path();
+        while (depth + 1 < ours.size() && ours[depth] == theirs[depth]) {
+            start /= ours[depth++];
+        }
+        for (Looked at = lookAt(start); !at.isFolder(); at = lookAt(start)) {
+            if (at.cannotTell()) {
+                return std::nullopt;
+            }
+            if (!at.notThere() || depth == 0) {
+                return true;  // no folder, so no file below it
+            }
+            start = start.parent_path();
+            --depth;
+        }
+        // What the folders below hold under the key, level by level.
+        std::vector<fs::path> held{start};
+        for (; depth < ours.size(); ++depth) {
+            const std::string one = pathToUtf8(ours[depth]);
+            const std::string other = pathToUtf8(theirs[depth]);
+            const std::string key = application::normalizedPathKey(one);
+            std::vector<fs::path> below;
+            for (const fs::path &folder : held) {
+                const Looked at = lookAt(folder);
+                if (at.cannotTell()) {
+                    return std::nullopt;
+                }
+                if (!at.isFolder()) {
+                    continue;
+                }
+                const auto &names = folders.of(folder, true);
+                if (!names) {
+                    return std::nullopt;
+                }
+                if (one != other && names->count(one) > 0 && names->count(other) > 0) {
+                    return false;
+                }
+                for (const std::string &name : *names) {
+                    if (name == one || name == other || application::normalizedPathKey(name) == key) {
+                        below.push_back(folder / pathFromUtf8(name));
+                    }
+                }
+            }
+            held = std::move(below);
+        }
+        return held.size() <= 1 ? std::optional<bool>(true) : std::nullopt;
     } catch (const std::exception &) {
         // A path that is not UTF-8, or no memory to spell it.
         return std::nullopt;

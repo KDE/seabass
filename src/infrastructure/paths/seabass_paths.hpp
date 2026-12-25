@@ -188,6 +188,18 @@ private:
 // before the listing, the kept listing answers. Never throws.
 std::optional<bool> sameFileOnStick(const std::string &a, const std::string &b, FolderNames &folders);
 
+// Whether a catalog row naming `rowFile` is a row of the file `file`, for
+// two paths that share an application::normalizedPathKey (#473):
+// sameFileOnStick() where both are there. Where one or both are not, by
+// what the folders hold under that key: at most one file is that one,
+// whichever way it is spelled, since there is no other the row could mean
+// (FAT32 on Linux says "é.mp3" is not there beside "É.mp3", and will not
+// make it either; and a file that is missing keeps its row). False where a
+// folder on the way lists both spellings, two places. nullopt with two or
+// more files under the key, or where a path or a folder cannot be looked
+// at. Paths spelled alike are answered without a look. Never throws.
+std::optional<bool> isRowOfFile(const std::string &rowFile, const std::string &file, FolderNames &folders);
+
 // For tests: `rule` may change every listing FolderNames reads, as a
 // filesystem folding case lists one name where the test's disk has
 // several. An empty rule takes it away.

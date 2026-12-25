@@ -23,6 +23,7 @@
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/onelibrary/onelibrary_rating_as_read.hpp"
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
 
 namespace seabass::infrastructure::onelibrary
 {
@@ -498,6 +499,15 @@ public:
     // method that writes throws. Throws when the copy cannot be made.
     static std::unique_ptr<OneLibraryCueWriter> lookingAt(const std::string &pioneerRoot);
 
+    // How the methods below find the rows of a file path: the rows spelled
+    // exactly so; with none, those in one other spelling of the path (letter
+    // case, how an accent is stored), and only while the stick says they are
+    // that file's (paths::isRowOfFile()). Two files can share a path but for
+    // the accent's form, and the other one's row is not this one's (#473):
+    // then, and where the stick cannot tell, OneLibrary does not list the
+    // file. A row whose file is missing is still found. A removal that names
+    // a replacement asks more of the rows (removeTrackByPathReplacingWith()).
+
     // True if a content row lists this (absolute) file path. For a caller
     // whose row may already have gone earlier in the same save -- a
     // rekordbox repair mirrors its row removal here -- and that must tell
@@ -945,6 +955,9 @@ private:
     // another spelling).
     bool removedRowIsAnotherFile(int64_t removedId, const std::string &removedContentPath,
                                  const std::string &removedFilePath);
+    // Every content row of the file at `contentPath`, oldest first. Throws
+    // OneLibraryRowInTwoSpellings, or OneLibraryRowMissing for none.
+    std::vector<int64_t> contentIdsOfFile(SqlCipherDb &db, const std::string &contentPath);
     // addToPlaylist's append to the playlist of this id, without asking
     // what kind of node it is: the path form keeps writing where it always
     // has, addToPlaylistById refuses a folder first.
@@ -1105,6 +1118,7 @@ private:
 
     std::string m_pioneerRoot;
     std::string m_stickRoot;
+    paths::FolderNames m_folders;  // listings for contentIdsOfFile()
     // The stick's PIONEER folder, where the analysis files are: pioneerRoot
     // itself, or realStickRoot/PIONEER when the database is a copy.
     std::string m_anlzRoot;

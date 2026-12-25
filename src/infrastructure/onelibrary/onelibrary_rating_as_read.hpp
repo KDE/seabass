@@ -31,8 +31,8 @@ struct OneLibraryRatingAsRead
     bool operator==(const OneLibraryRatingAsRead &) const = default;
 };
 // Every row of one file, by content id, the way a write finds the file's
-// rows (the exact spelling, else the one other spelling the stick's
-// filesystem folds to it): empty when no row lists the file.
+// rows (the exact spelling, else the one other spelling the stick says is
+// the same file): empty when no row lists the file.
 using OneLibraryRatingsAsRead = std::vector<OneLibraryRatingAsRead>;
 
 // A stored rating as the readers give it: 0 stars is no rating, as NULL
