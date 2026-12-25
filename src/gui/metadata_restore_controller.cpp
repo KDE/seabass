@@ -241,6 +241,10 @@ MetadataRestoreAnalysisResult runAnalysisTask(QString libraryPath, int stickTrac
                                               application::CancellationToken cancel)
 {
     MetadataRestoreAnalysisResult result;
+    // Set by a save that waits for the planner's read of Engine's library
+    // (held where it is read in place): the comparison stops for it, told
+    // apart from the page's own cancel.
+    application::CancellationToken saveWaits;
     try {
         const auto readUnits = plannedUnitsForAllStickCatalogs(libraryPath.toStdString(), cancel);
         application::PhasedProgress progress(*reporter, "Reading this stick",
@@ -258,7 +262,7 @@ MetadataRestoreAnalysisResult runAnalysisTask(QString libraryPath, int stickTrac
         auto matched = domain::planMetadataRestore(*stickTracks, store.readAll(),
                                                    catalogsLastModified(libraryPath.toStdString()), true);
         infrastructure::local::AnalysisRestorePlanner planner(store, *stickTracks,
-                                                              pathFromQString(libraryPath).parent_path(), from, cancel);
+                                                              pathFromQString(libraryPath).parent_path(), from, saveWaits);
         result.sticks = store.analysisSticks();
         const auto cueOrigins = store.cueOrigins(from.only ? *from.only : from.stick, !from.only);
         const auto ownCueOrigins = from.only && *from.only != from.stick ? MetadataStore::CueOriginsBlocks{}
@@ -269,8 +273,9 @@ MetadataRestoreAnalysisResult runAnalysisTask(QString libraryPath, int stickTrac
         const auto namesOnStick = cueOriginsKeysOf(*stickTracks, libraryPath);
         progress.start("Comparing beat grids and waveforms", matched.size());
         for (std::size_t i = 0; i < matched.size(); ++i) {
-            if (cancel.cancelled()) {
+            if (cancel.cancelled() || saveWaits.cancelled()) {
                 result.cancelled = true;
+                result.stoppedForSave = saveWaits.cancelled() && !cancel.cancelled();
                 return result;
             }
             progress.tick(i);
@@ -299,6 +304,7 @@ MetadataRestoreAnalysisResult runAnalysisTask(QString libraryPath, int stickTrac
         progress.finish();
     } catch (const application::OperationCancelled &) {
         result.cancelled = true;
+        result.stoppedForSave = saveWaits.cancelled() && !cancel.cancelled();
     } catch (const std::exception &e) {
         result.errorMessage = userFacingReadError(QString::fromUtf8(e.what()));
     }
@@ -836,6 +842,10 @@ void MetadataRestoreController::compareAnalyses()
         },
         {
             [this, giveUp](MetadataRestoreAnalysisResult &&result) {
+                if (result.cancelled && result.stoppedForSave) {
+                    giveUp(QString::fromUtf8(ComparingStoppedForSave));
+                    return;
+                }
                 if (result.cancelled || !result.errorMessage.isEmpty()) {
                     giveUp(result.errorMessage);
                     return;
@@ -1109,6 +1119,11 @@ void MetadataRestoreController::answerPads(int row, bool engine)
     }
     // As it was before the answer, for the row staged again once measured.
     const bool analysisTicked = m_model.isAnalysisStaged(index);
+    // The answer to the grid over cue points was for the cue points the
+    // answer before left: the row asks again once measured, and a save in
+    // between never takes the old answer (an answer to "cannot be told"
+    // would cover any number of cue points off the beat).
+    m_model.setGridOverCuesAnswered(index, false);
     // Off first: what is staged was made with the answer before.
     stageAs({{index, false, m_model.isAnalysisStaged(index)}}, 1);
     if (m_model.isMetadataStaged(index)) {

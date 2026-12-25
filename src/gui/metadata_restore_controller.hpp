@@ -46,7 +46,14 @@ struct MetadataRestoreAnalysisResult
     infrastructure::local::MetadataStore::AnalysisFrom from;
     QString errorMessage;
     bool cancelled = false;
+    // Cancelled because a save waited for the stick (not the page's own
+    // cancel): the page says so.
+    bool stoppedForSave = false;
 };
+
+// What the page says when a save stopped the comparison.
+inline constexpr const char *ComparingStoppedForSave =
+    "Comparing stopped because a save needed the stick. Tick it again to compare.";
 
 // A grid measured again under the cue points the save leaves (#453): the
 // rows whose pads were answered since the comparison, which leaves the

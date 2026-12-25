@@ -1086,6 +1086,30 @@ TestCase {
         compare(metadataRestoreFixture.stagedAnyway(page.controller, 0).staged, false,
                 "the grid over today's cue points is not staged unanswered");
     }
+    // A pad answer takes back "Restore the grid anyway" at once (#453,
+    // round 4): answered for "cannot be told", which covers any number of
+    // cue points, a save before the grid is measured again would put it
+    // over all of them.
+    function test_aPadAnswerTakesBackAnyway() {
+        const page = make();
+        tryVerify(() => !page.controller.busy, 5000);
+        verify(metadataRestoreFixture.fillWithAPadQuestion(page.controller));
+        verify(metadataRestoreFixture.offerAnalyses(page.controller));
+        verify(metadataRestoreFixture.setGridOverCuesWithCues(page.controller, 0, "CannotTell", 0, "CannotTell", 0));
+        verify(metadataRestoreFixture.measureGridsAgainAs(page.controller, "CannotTell", 0));
+        page.controller.restoreGridAnyway(0, true);
+        const told = metadataRestoreFixture.stagedAnyway(page.controller, 0);
+        verify(told.staged && told.answered, "answered: the grid is staged anyway");
+        page.controller.answerPads(0, true);
+        // At once, as a save straight after the answer would find it.
+        compare(metadataRestoreFixture.stagedAnyway(page.controller, 0).staged, false,
+                "the pads answered: the grid waits for an answer again");
+        tryVerify(() => !metadataRestoreFixture.measuringGridsAgain(page.controller), 5000, "measured again");
+        waitForRendering(page);
+        compare(metadataRestoreFixture.stagedAnyway(page.controller, 0).staged, false, "and after the measure too");
+        const box = findChild(findChild(page, "proposalList").itemAtIndex(0), "restoreAnywayCheckBox");
+        verify(box.visible && !box.checked, "the row asks again");
+    }
     function test_aRowSaysWhatOfTheStickGoes() {
         const page = make();
         tryVerify(() => !page.controller.busy, 5000);
