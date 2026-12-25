@@ -59,6 +59,7 @@
 #include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/backup/stick_space.hpp"
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/engine/engine_import_state.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
@@ -144,12 +145,11 @@ struct Stick
         if (!rigs) {
             file = fileInAllThree();
             // Undo leaves the import counter where a save put it: level before.
-            testing::EngineChangeStick level;
-            level.root = root;
-            level.pioneer = pioneer;
-            level.engine = engine;
-            level.db = pathToUtf8(engine / "Database2" / "m.db");
-            testing::levelImportCounter(level);
+            const auto counters = infrastructure::engine::readRekordboxImportState(pathToUtf8(engine), pathToUtf8(pioneer));
+            std::string error;
+            check(counters.error.empty()
+                      && infrastructure::engine::markRekordboxLibraryImported(pathToUtf8(engine), counters.librarySequence, &error),
+                  name + ": the import counter is level: " + counters.error + error);
         }
         if (!realFileSystem) {
             backup::spaceMeterForTesting() = [this](const fs::path &path, std::error_code &) {
@@ -400,14 +400,30 @@ struct Editing
         }
         return finished.takeFirst().at(0).toMap().value(QStringLiteral("error")).toString().toStdString();
     }
+    // Neither starts with nothing to do, and then says nothing either: told
+    // here, not waited for.
     std::string save()
     {
+        if (session->pendingCount() == 0) {
+            return "(nothing staged to save)";
+        }
         session->save();
         return ended();
     }
+    // Answers yes when it asks first, as it does after a save that stopped
+    // halfway.
     std::string undo()
     {
+        if (!session->canUndo()) {
+            return "(no undo is offered)";
+        }
         session->undoLastSave();
+        const std::string error = ended();
+        if (session->lastSummary().value(QStringLiteral("undoQuestion")).toString().isEmpty()) {
+            return error;
+        }
+        std::cout << "  Undo asks: " << error << "\n";
+        session->undoLastSaveOverAsked();
         return ended();
     }
 };
@@ -532,6 +548,7 @@ void filledMeanwhile(const std::string &name, const Make &make, bool playlist, b
         } else {
             editing.session->discard();
             const std::string full = editing.undo();
+            std::cout << "  " << name << " undone on the full stick says: " << full << "\n";
             check(!full.empty(), name + ": Undo on the full stick says it cannot");
             same(after, stick.contents(), name + ": and changes nothing");
             stick.makeRoom();
