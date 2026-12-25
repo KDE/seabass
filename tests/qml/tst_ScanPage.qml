@@ -315,8 +315,32 @@ TestCase {
                 pendingRevision++;
                 return true;
             }
+            // "Delete from Stick...": the same, for one track.
+            property var nextTrackPlan: ({libraries: ["DeviceLibrary", "OneLibrary", "Engine DJ"], playlists: ["Peak"],
+                                          named: ["Peak"], megabytes: 12})
+            property var tracksChosen: []
+            signal deleteTrackPlanned(var plan)
+            function planDeleteTrack(rekordboxPath, enginePath, filePath, title) {
+                calls.push(["planTrack", rekordboxPath, enginePath, filePath, title]);
+                deleteTrackPlanned(Object.assign({filePath: filePath, title: title}, nextTrackPlan));
+                return true;
+            }
+            function deleteTrack(rekordboxPath, enginePath, filePath, title, named) {
+                calls.push(["deleteTrack", rekordboxPath, enginePath, filePath, title, named]);
+                tracksChosen = tracksChosen.concat([filePath]);
+                pendingRevision++;
+                return true;
+            }
+            function keepTrack(filePath) {
+                calls.push(["keepTrack", filePath]);
+                tracksChosen = tracksChosen.filter(f => f !== filePath);
+                pendingRevision++;
+            }
+            function isTrackChosenForDelete(filePath) { return tracksChosen.indexOf(filePath) >= 0; }
             function isTracksDeleteStaged(playlist) { return staged["t:" + playlist] === true; }
-            function isTrackDeleteStaged(filePath) { return tracksGoing.indexOf(filePath) >= 0; }
+            function isTrackDeleteStaged(filePath) {
+                return tracksGoing.indexOf(filePath) >= 0 || isTrackChosenForDelete(filePath);
+            }
             function keepInPlaylist(playlist, filePath) {
                 calls.push(["keepIn", playlist, filePath]);
                 delete staged["r:" + playlist + "|" + filePath];
@@ -385,6 +409,7 @@ TestCase {
             property string streamingSource: ""
             property bool pendingAddition: false
             property bool pendingMove: false
+            property bool pendingImport: false
             // In "Peak", the playlist the menu tests show.
             property var playlistNames: ["Peak"]
         }
@@ -1544,6 +1569,123 @@ TestCase {
         compare(findChild(dialog, "deleteWithTracksDetail").text, data.detail);
         dialog.reject();
         tryCompare(dialog, "visible", false);
+        cleanupExperimental();
+    }
+
+    // "Delete from Stick..." in the row menu: the controller reads the
+    // stick, the question says what goes and what stays, OK stages it with
+    // the playlists it named, and the same entry takes it back.
+    function test_deletingATrackFromTheStickAsksStagesAndKeeps() {
+        const page = makeEditingPage();
+        const fake = page.playlistEditController;
+        const menu = findChild(page, "trackMenu");
+        const item = findChild(page, "deleteTrackItem");
+        const dialog = findChild(page, "deleteTrackDialog");
+        const row = createTemporaryObject(fakeRowComponent, testCase);
+        page.shownPlaylist = "Peak";
+        page.openTrackMenu(row, page);
+        tryCompare(menu, "opened", true);
+        compare(item.visible, true);
+        compare(item.enabled, true);
+        compare(item.text, "Delete from Stick...");
+        verify(item.y > findChild(page, "removeFromPlaylistItem").y, "below Remove from playlist");
+        waitForRendering(page);
+        saveScreenshot(page, "browse_delete_track_menu");
+        item.triggered();
+        const paths = ["/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "/nonexistent/a.mp3",
+                       "A Track"];
+        compare(JSON.stringify(fake.calls), JSON.stringify([["planTrack"].concat(paths)]), "read first, nothing staged");
+        tryCompare(dialog, "opened", true);
+        compare(findChild(dialog, "deleteTrackHeadline").text, "Delete \"A Track\" from this stick?");
+        waitForRendering(page);
+        saveScreenshot(page, "browse_delete_track_dialog");
+        dialog.reject();
+        tryCompare(dialog, "visible", false);
+        compare(fake.calls.length, 1, "Cancel stages nothing");
+
+        fake.planDeleteTrack(...paths);
+        tryCompare(dialog, "opened", true);
+        dialog.accept();
+        compare(JSON.stringify(fake.calls[2]), JSON.stringify(["deleteTrack"].concat(paths, [["Peak"]])),
+                "with the playlists it named");
+        tryCompare(dialog, "visible", false);
+        menu.close();
+        tryCompare(menu, "visible", false);
+
+        page.openTrackMenu(row, page);
+        tryCompare(menu, "opened", true);
+        compare(item.text, "Keep on Stick");
+        compare(item.enabled, true);
+        item.triggered();
+        compare(JSON.stringify(fake.calls[3]), JSON.stringify(["keepTrack", "/nonexistent/a.mp3"]));
+        compare(item.text, "Delete from Stick...");
+        menu.close();
+        tryCompare(menu, "visible", false);
+
+        // With all tracks shown as well.
+        page.shownPlaylist = "";
+        page.openTrackMenu(row, page);
+        tryCompare(menu, "opened", true);
+        compare(item.visible, true);
+        compare(findChild(page, "removeFromPlaylistItem").visible, false);
+        menu.close();
+        cleanupExperimental();
+    }
+
+    // What the question says for one library, no playlist, no known size,
+    // and more playlists than it names.
+    function test_theDeleteTrackQuestionSaysWhatGoes_data() {
+        const end = "If rekordbox still has the track, its next export can bring it back. Nothing changes until you Save.";
+        return [
+            {tag: "one playlist", plan: {libraries: ["DeviceLibrary", "OneLibrary", "Engine DJ"], playlists: ["Peak"], megabytes: 12},
+             detail: "It is taken out of DeviceLibrary, OneLibrary and Engine DJ and out of the playlist \"Peak\". "
+                     + "Its file (12 MB) stays until you run Free Up Space. " + end},
+            {tag: "three", plan: {libraries: ["DeviceLibrary", "OneLibrary"], playlists: ["A", "B", "C"], megabytes: 12},
+             detail: "It is taken out of DeviceLibrary and OneLibrary and out of 3 playlists: A, B, C. "
+                     + "Its file (12 MB) stays until you run Free Up Space. " + end},
+            {tag: "seven", plan: {libraries: ["Engine DJ"], playlists: ["A", "B", "C", "D", "E", "F", "G"], megabytes: 12},
+             detail: "It is taken out of Engine DJ and out of 7 playlists: A, B, C, D, E and 2 more. "
+                     + "Its file (12 MB) stays until you run Free Up Space. " + end},
+            {tag: "no playlist, no size", plan: {libraries: ["Engine DJ"], playlists: [], megabytes: 0},
+             detail: "It is taken out of Engine DJ. Its file stays until you run Free Up Space. " + end},
+        ];
+    }
+    function test_theDeleteTrackQuestionSaysWhatGoes(data) {
+        const page = makeEditingPage();
+        const fake = page.playlistEditController;
+        const dialog = findChild(page, "deleteTrackDialog");
+        fake.nextTrackPlan = data.plan;
+        fake.planDeleteTrack("", "", "/nonexistent/a.mp3", "A Track");
+        tryCompare(dialog, "opened", true);
+        compare(findChild(dialog, "deleteTrackDetail").text, data.detail);
+        dialog.reject();
+        tryCompare(dialog, "visible", false);
+        cleanupExperimental();
+    }
+
+    // Rows it is not for: greyed, saying why.
+    function test_deleteFromStickIsGreyedWithTheReason_data() {
+        return [
+            {tag: "streaming", row: {filePath: "", streamingSource: "Tidal"}, going: [],
+             text: "Delete from Stick... (streaming track, no local file)"},
+            {tag: "not saved yet", row: {pendingImport: true}, going: [], text: "Delete from Stick... (after saving)"},
+            {tag: "goes with its playlist", row: {}, going: ["/nonexistent/a.mp3"],
+             text: "Delete from Stick... (goes with its playlist)"},
+        ];
+    }
+    function test_deleteFromStickIsGreyedWithTheReason(data) {
+        const page = makeEditingPage();
+        const menu = findChild(page, "trackMenu");
+        const item = findChild(page, "deleteTrackItem");
+        page.playlistEditController.tracksGoing = data.going;
+        const row = createTemporaryObject(fakeRowComponent, testCase, data.row);
+        page.shownPlaylist = "";
+        page.openTrackMenu(row, page);
+        tryCompare(menu, "opened", true);
+        compare(item.visible, true);
+        compare(item.enabled, false);
+        compare(item.text, data.text);
+        menu.close();
         cleanupExperimental();
     }
 

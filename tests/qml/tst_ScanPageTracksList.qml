@@ -1368,6 +1368,109 @@ TestCase {
         }
     }
 
+    // "Delete from Stick..." on one track, with the real controller: asked,
+    // staged behind its other edits, taken back, kept over a crash, saved.
+    function test_aTrackDeletedFromARealStick() {
+        const t = leftOverCopy();
+        realAppSettings.experimentalFeaturesEnabled = false;
+        const page1 = leftOverPage(t);
+        const browse1 = page1.playlistEditController;
+        const session = leftOverSession(t);
+        const file = browse1.leftOverEditsFile(t.pioneer, t.engine);
+        const dialog = findChild(page1, "deleteTrackDialog");
+        const gone = t.order[1];
+
+        // A move and a new name of its playlist, staged before.
+        staged(browse1, browse1.moveInPlaylist(t.pioneer, t.engine, t.playlist, gone, "Going", 3));
+        const renamed = t.playlist + " Kept";
+        staged(browse1, browse1.renamePlaylist(t.pioneer, t.engine, t.playlist, renamed.split("/").pop()));
+        compare(session.pendingCount, 2);
+
+        verify(browse1.planDeleteTrack(t.pioneer, t.engine, gone, "Going"), browse1.errorMessage);
+        tryCompare(dialog, "opened", true, 60000);
+        compare(browse1.errorMessage, "");
+        compare(session.pendingCount, 2, "asking stages nothing");
+        verify(dialog.plan.libraries.indexOf("OneLibrary") >= 0, JSON.stringify(dialog.plan));
+        verify(dialog.plan.playlists.indexOf(renamed) >= 0, "by the name the list shows: " + JSON.stringify(dialog.plan));
+        verify(dialog.plan.playlists.indexOf(t.playlist) < 0, "not by the old one");
+        verify(dialog.plan.named.indexOf(t.playlist) >= 0, "Save goes by the stick's name");
+        dialog.accept();
+        tryCompare(browse1, "busy", false, 60000);
+        compare(browse1.errorMessage, "");
+        compare(session.pendingCount, 3);
+        compare(browse1.isTrackChosenForDelete(gone), true);
+        compare(browse1.isTrackDeleteStaged(gone), true, "struck out");
+        compare(browse1.isTrackDeleteStaged(t.order[0]), false);
+
+        // Nothing of it changes in a playlist while it waits to go.
+        compare(browse1.addToPlaylist(t.pioneer, t.engine, "Playlist 000", gone, "Going"), false);
+        verify(browse1.errorMessage.indexOf("Keep on Stick") > 0, browse1.errorMessage);
+        compare(browse1.moveInPlaylist(t.pioneer, t.engine, renamed, gone, "Going", 0), false);
+        verify(browse1.errorMessage.indexOf("Keep on Stick") > 0, browse1.errorMessage);
+        compare(browse1.planDeleteTrack(t.pioneer, t.engine, gone, "Going"), false);
+        verify(browse1.errorMessage.indexOf("already") > 0, browse1.errorMessage);
+        compare(session.pendingCount, 3);
+
+        // Kept: its other edits stay as they were.
+        browse1.keepTrack(gone);
+        compare(session.pendingCount, 2);
+        compare(browse1.isTrackDeleteStaged(gone), false);
+        compare(browse1.isMoveStaged(renamed, gone), true, "the move is still there");
+
+        // Staged again, and kept across a crash.
+        staged(browse1, browse1.deleteTrack(t.pioneer, t.engine, gone, "Going", [t.playlist]));
+        const descriptions = JSON.stringify(session.pendingDescriptions);
+        verify(stickFixture.readText(file).indexOf("\"kind\": \"deleteTrack\"") > 0, stickFixture.readText(file));
+        crash(page1, t, file);
+        const page2 = leftOverPage(t);
+        const browse2 = page2.playlistEditController;
+        const left = findChild(page2, "leftOverEditsDialog");
+        tryCompare(left, "opened", true);
+        const spy = createTemporaryObject(leftOverKeptSpy, testCase, {target: browse2});
+        findChild(left, "keepLeftOverEditsButton").clicked();
+        tryCompare(spy, "count", 1, 60000);
+        compare(spy.signalArguments[0][0], 3, JSON.stringify(spy.signalArguments[0][2]));
+        compare(JSON.stringify(session.pendingDescriptions), descriptions);
+        compare(browse2.isTrackChosenForDelete(gone), true);
+
+        // Saved. While the save writes nothing more can be asked for.
+        let summary = null;
+        const done = (result) => { summary = result; };
+        session.saveFinished.connect(done);
+        session.save();
+        tryVerify(() => session.writing || summary !== null, 60000);
+        verify(session.writing, "the save is still writing");
+        compare(browse2.planDeleteTrack(t.pioneer, t.engine, t.order[0], "Another"), false, "refused while a save writes");
+        verify(browse2.errorMessage.length > 0);
+        tryVerify(() => summary !== null, 120000, "the save finishes");
+        session.saveFinished.disconnect(done);
+        compare(summary.error, "", JSON.stringify(summary));
+        compare(session.pendingCount, 0);
+        verify(browse2.lastSavedSummary.endsWith("\"Going\" deleted from the stick, its file stays until you run Free Up Space"),
+               browse2.lastSavedSummary);
+        const name = gone.replace(/\\/g, "/").split("/").pop();
+        const queued = stickFixture.readText(t.stick + "/Seabass/orphaned/pending-deletions.jsonl");
+        verify(queued.indexOf(name) >= 0, name + " waits on the list Free Up Space deletes from");
+        for (const format of ["onelibrary", "rekordbox", "engine"]) {
+            const scan = createTemporaryObject(leftOverScanComponent, testCase);
+            scan.scan(format, format === "engine" ? t.engine : t.pioneer);
+            tryVerify(() => !scan.busy && scan.tracks.trackCount() > 0, 120000, format + " scanned");
+            const files = [];
+            for (let i = 0; i < scan.tracks.trackCount(); ++i) {
+                files.push(scan.tracks.trackAt(i).filePath);
+            }
+            verify(files.indexOf(gone) < 0, format + " still lists it");
+            if (format === "onelibrary") {
+                scan.filterByPlaylist(renamed);
+                const rest = [];
+                for (let i = 0; i < scan.tracks.trackCount(); ++i) {
+                    rest.push(scan.tracks.trackAt(i).filePath);
+                }
+                compare(JSON.stringify(rest), JSON.stringify(t.order.filter(f => f !== gone)), "the others in their order");
+            }
+        }
+    }
+
     function test_aSaveThatWritesEverythingLeavesNoBatch() {
         const t = leftOverCopy();
         realAppSettings.experimentalFeaturesEnabled = false;

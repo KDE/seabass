@@ -2727,6 +2727,44 @@ Page {
                                                                          deleteWithTracksDialog.titles)
     }
 
+    // What deleting one track comes to, as the controller read it from
+    // every library on the stick (deleteTrackPlanned). OK stages it.
+    SeabassDialog {
+        id: deleteTrackDialog
+        objectName: "deleteTrackDialog"
+        property var plan: ({})
+        readonly property var playlists: plan.playlists ?? []
+        // As many playlists as are named; the rest are counted.
+        readonly property int namedAtMost: 5
+        readonly property string outOf: {
+            const n = playlists.length;
+            if (n === 0) {
+                return "";
+            }
+            if (n === 1) {
+                return qsTr(" and out of the playlist \"%1\"").arg(playlists[0]);
+            }
+            const names = playlists.slice(0, namedAtMost).join(", ");
+            return n > namedAtMost ? qsTr(" and out of %1 playlists: %2 and %3 more").arg(n).arg(names).arg(n - namedAtMost)
+                                   : qsTr(" and out of %1 playlists: %2").arg(n).arg(names);
+        }
+        severity: SeabassDialog.Warning
+        title: qsTr("Delete track from the stick")
+        messageObjectName: "deleteTrackHeadline"
+        detailObjectName: "deleteTrackDetail"
+        headline: qsTr("Delete \"%1\" from this stick?").arg(plan.title ?? "")
+        detailText: [
+            qsTr("It is taken out of %1%2.").arg(deleteWithTracksDialog.names(plan.libraries ?? [])).arg(outOf),
+            (plan.megabytes ?? 0) > 0 ? qsTr("Its file (%1 MB) stays until you run Free Up Space.").arg(plan.megabytes)
+                                      : qsTr("Its file stays until you run Free Up Space."),
+            qsTr("If rekordbox still has the track, its next export can bring it back."),
+            qsTr("Nothing changes until you Save.")
+        ].join(" ")
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        onAccepted: root.playlistEditController.deleteTrack(root.rekordboxPath, root.enginePath, plan.filePath,
+                                                            plan.title, plan.named ?? [])
+    }
+
     // The playlist dialogs wear SeabassDialog's frame, which is what
     // insets their buttons from the edge: a plain Dialog left them flush
     // against the frame's right and bottom border.
@@ -3006,6 +3044,10 @@ Page {
             deleteWithTracksDialog.megabytes = plan.megabytes ?? 0;
             deleteWithTracksDialog.leftAlone = plan.leftAlone ?? "";
             deleteWithTracksDialog.open();
+        }
+        function onDeleteTrackPlanned(plan) {
+            deleteTrackDialog.plan = plan;
+            deleteTrackDialog.open();
         }
         function onFolderDeletePlanned(plan) {
             const playlists = plan.playlists ?? 0;
@@ -3417,7 +3459,7 @@ Page {
             text: qsTr("Add to... (after saving)")
         }
         MenuSeparator {
-            visible: trackMenu.canRemove || dontImportItem.visible
+            visible: trackMenu.canRemove || dontImportItem.visible || deleteTrackItem.visible
             height: visible ? implicitHeight : 0
         }
         // Takes this one row out of the import's batch; the last row takes
@@ -3461,6 +3503,34 @@ Page {
             height: visible ? implicitHeight : 0
             text: qsTr("Keep at its place in \"%1\"").arg(root.shownPlaylist)
             onTriggered: root.playlistEditController.keepPositionInPlaylist(root.shownPlaylist, trackMenu.filePath)
+        }
+        // Out of every library on the stick. Asks first
+        // (deleteTrackDialog); staged, this same item takes it back.
+        MenuItem {
+            id: deleteTrackItem
+            objectName: "deleteTrackItem"
+            readonly property bool offered: "planDeleteTrack" in root.playlistEditController
+            readonly property bool chosen: offered && root.playlistEditController.pendingRevision >= 0
+                && root.playlistEditController.isTrackChosenForDelete(trackMenu.filePath)
+            // With a playlist that is deleted with its tracks.
+            readonly property bool goesAlready: offered && !chosen && root.playlistEditController.pendingRevision >= 0
+                && root.playlistEditController.isTrackDeleteStaged(trackMenu.filePath)
+            enabled: !root.copyingToStick && !trackMenu.streaming && !trackMenu.pendingImport && !goesAlready
+            visible: offered && (trackMenu.filePath.length > 0 || trackMenu.streaming)
+            height: visible ? implicitHeight : 0
+            text: chosen ? qsTr("Keep on Stick")
+                : trackMenu.streaming ? qsTr("Delete from Stick... (streaming track, no local file)")
+                : trackMenu.pendingImport ? qsTr("Delete from Stick... (after saving)")
+                : goesAlready ? qsTr("Delete from Stick... (goes with its playlist)")
+                : qsTr("Delete from Stick...")
+            onTriggered: {
+                if (chosen) {
+                    root.playlistEditController.keepTrack(trackMenu.filePath);
+                } else {
+                    root.playlistEditController.planDeleteTrack(root.rekordboxPath, root.enginePath, trackMenu.filePath,
+                                                                trackMenu.row.title);
+                }
+            }
         }
         MenuSeparator {
             visible: trackMenu.canAdd && !trackMenu.canRemove
