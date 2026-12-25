@@ -48,7 +48,8 @@ QString padEditRefusal(const PadEdit &edit, const PadHeld &held, const TrackRows
 //
 // Two edits of a track on two pads are two changes and both land. Two of one
 // pad are one: the later takes the earlier's place (id()), so it has to be
-// made with what the stick holds, not with what the first would have left.
+// made with what the stick holds, not with what the first would have left
+// (mergePadEdits()).
 class CuePadChange : public PendingChange
 {
 public:

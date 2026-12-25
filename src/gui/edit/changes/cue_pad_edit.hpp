@@ -8,6 +8,7 @@
 #include <string>
 
 #include "domain/track.hpp"
+#include "gui/edit/changes/track_rows.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 
 namespace seabass::gui
@@ -57,5 +58,28 @@ std::string cuePadName(int pad, const std::string &name);
 // The edit with its name so, and no colour for black, which is how a cue
 // without one reads.
 PadEdit asWritten(PadEdit edit);
+
+// An edit of a pad with what it was made on: where the libraries list the
+// track, and what they had on the pad.
+struct StagedPad
+{
+    PadEdit edit;
+    TrackRows rows;
+    PadHeld held;
+};
+
+// What to stage when `then` follows `staged`, an edit of the same pad of the
+// same track that is not saved yet; nothing when the pad is then as the stick
+// has it, and what was staged goes.
+//
+// `rows` and `held` stay the first edit's: with the second's, a stick changed
+// between the two would be taken for what the user had seen.
+//
+// A cleared pad stays cleared when a Move or a Label follows: it shows as
+// free, with no cue to move or name.
+//
+// A cue the libraries have at different places has no one place to go back
+// to: a Move to either of them stays staged.
+std::optional<StagedPad> mergePadEdits(const std::optional<StagedPad> &staged, const StagedPad &then);
 
 }  // namespace seabass::gui

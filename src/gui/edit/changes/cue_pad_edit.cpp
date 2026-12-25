@@ -4,15 +4,157 @@
 
 #include "gui/edit/changes/cue_pad_edit.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
+#include <stdexcept>
+#include <utility>
 
 #include "domain/cue_origins.hpp"
 #include "domain/engine_pad_colours.hpp"
+#include "infrastructure/engine/engine_cue_label.hpp"
 
 namespace seabass::gui
 {
 
+namespace
+{
+
 using domain::CuePoint;
+using infrastructure::rekordbox::PadInLists;
+
+// rekordbox keeps whole milliseconds.
+constexpr double SamePlaceWithinMs = 0.5;
+
+// The pads whose old list is in the .DAT, and in every export.
+constexpr int PadsOfOlderPlayers = 3;
+
+bool isAt(const CuePoint &cue, double ms)
+{
+    return std::abs(cue.positionMs - ms) <= SamePlaceWithinMs;
+}
+
+std::string upper(std::string text)
+{
+    std::transform(text.begin(), text.end(), text.begin(),
+                   [](char c) { return c >= 'a' && c <= 'z' ? static_cast<char>(c - 'a' + 'A') : c; });
+    return text;
+}
+
+// Whether a library's cue has the name, or the colour, as a write of it
+// would leave it. `cue` is Engine's, or of rekordbox's newer list.
+bool isNamed(const CuePoint &cue, int pad, const std::string &name, bool engine)
+{
+    return cuePadName(pad, cue.comment) == (engine ? infrastructure::engine::engineCueLabel(name) : name);
+}
+bool isColoured(const CuePoint &cue, int pad, const std::string &color, bool engine)
+{
+    if (engine) {
+        return upper(cue.color) == upper(color.empty() ? enginePadColour(pad) : color);
+    }
+    return upper(domain::hasColour(cue.color) ? cue.color : std::string()) == upper(color);
+}
+
+// Whether `is` says so of every cue that can have a name and a colour, one
+// at least.
+template <typename Is>
+bool everywhere(const PadHeld &held, Is is)
+{
+    bool any = false;
+    for (const auto &[cue, engine] : {std::pair<const std::optional<CuePoint> *, bool>{&held.rekordbox.newer, false},
+                                      std::pair<const std::optional<CuePoint> *, bool>{&held.oneLibrary.newer, false},
+                                      std::pair<const std::optional<CuePoint> *, bool>{&held.engine, true}}) {
+        if (*cue) {
+            any = true;
+            if (!is(**cue, engine)) {
+                return false;
+            }
+        }
+    }
+    return any;
+}
+
+bool isBackAtItsPlace(const PadEdit &edit, const PadHeld &held)
+{
+    for (const std::optional<CuePoint> *cue :
+         {&held.rekordbox.newer, &held.rekordbox.older, &held.oneLibrary.newer, &held.oneLibrary.older, &held.engine}) {
+        if (*cue && !isAt(**cue, edit.positionMs)) {
+            return false;
+        }
+    }
+    return held.any();
+}
+
+// Whether every library that lists the track has the cue `edit` sets.
+bool isTheCueThere(const PadEdit &edit, const TrackRows &rows, const PadHeld &held)
+{
+    const auto listed = [](const CatalogRows &row) { return row.state == CatalogRows::State::Listed; };
+    const auto lacks = [&](const PadInLists &lists) {
+        return lists.twice || !lists.newer || lists.newer->isLoop || (!lists.older && edit.pad <= PadsOfOlderPlayers);
+    };
+    if ((listed(rows.rekordbox) && lacks(held.rekordbox)) || (listed(rows.oneLibrary) && lacks(held.oneLibrary))
+        || (listed(rows.engine) && !held.engine)) {
+        return false;
+    }
+    return isBackAtItsPlace(edit, held) && everywhere(held, [&](const CuePoint &cue, bool engine) {
+               return isNamed(cue, edit.pad, edit.name.value_or(std::string()), engine)
+                   && isColoured(cue, edit.pad, edit.color.value_or(std::string()), engine);
+           });
+}
+
+PadEdit oneEdit(const PadEdit &first, const PadEdit &then)
+{
+    using Kind = PadEdit::Kind;
+    if (then.kind == Kind::Set || then.kind == Kind::Clear) {
+        return then;
+    }
+    if (first.kind == Kind::Clear) {
+        return first;
+    }
+    PadEdit both = first;
+    if (then.kind == Kind::Move) {
+        both.kind = first.kind == Kind::Label ? Kind::Move : first.kind;
+        both.positionMs = then.positionMs;
+    }
+    if (then.name) {
+        both.name = then.name;
+    }
+    if (then.color) {
+        both.color = then.color;
+    }
+    return both;
+}
+
+// `staged` without what the stick has already, or nothing.
+std::optional<StagedPad> whatChanges(StagedPad staged)
+{
+    using Kind = PadEdit::Kind;
+    PadEdit &edit = staged.edit;
+    const PadHeld &held = staged.held;
+    if (edit.kind == Kind::Clear) {
+        return held.any() ? std::optional(std::move(staged)) : std::nullopt;
+    }
+    if (edit.kind == Kind::Set) {
+        return isTheCueThere(edit, staged.rows, held) ? std::nullopt : std::optional(std::move(staged));
+    }
+    if (edit.name && everywhere(held, [&](const CuePoint &cue, bool engine) { return isNamed(cue, edit.pad, *edit.name, engine); })) {
+        edit.name.reset();
+    }
+    if (edit.color
+        && everywhere(held, [&](const CuePoint &cue, bool engine) { return isColoured(cue, edit.pad, *edit.color, engine); })) {
+        edit.color.reset();
+    }
+    if (edit.kind == Kind::Move && isBackAtItsPlace(edit, held)) {
+        edit.kind = Kind::Label;
+        edit.positionMs = 0.0;
+    }
+    if (edit.kind == Kind::Label && !edit.name && !edit.color) {
+        return std::nullopt;
+    }
+    return staged;
+}
+
+}  // namespace
 
 std::string enginePadColour(int pad)
 {
@@ -46,6 +188,17 @@ PadEdit asWritten(PadEdit edit)
         edit.color = std::string();
     }
     return edit;
+}
+
+std::optional<StagedPad> mergePadEdits(const std::optional<StagedPad> &staged, const StagedPad &then)
+{
+    if (!staged) {
+        return whatChanges({asWritten(then.edit), then.rows, then.held});
+    }
+    if (staged->edit.pad != then.edit.pad) {
+        throw std::invalid_argument("mergePadEdits: edits of two pads");
+    }
+    return whatChanges({oneEdit(asWritten(staged->edit), asWritten(then.edit)), staged->rows, staged->held});
 }
 
 }  // namespace seabass::gui
