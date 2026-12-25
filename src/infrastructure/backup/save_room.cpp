@@ -31,6 +31,10 @@ namespace
 // and folds it from 1000 pages of 4096 bytes on, each with a header of 24
 // (SQLCipher's defaults, which nothing here changes); then it is written from
 // its start again. The commit that gets it there can bring 64 pages more.
+// A new order for a large playlist is one commit too and can bring more: some
+// 100 pages at 2000 tracks and 175 at 10000, in a model of the table. That is
+// 460 KB over, which the 1 MiB on top of the figure takes. Moving a folder's
+// tracks and deleting a playlist are not measured.
 constexpr std::uint64_t OneLibraryLogBytes = (1000 + 64) * (4096 + 24);
 
 // How large a save may leave `file`, `now` bytes, none when it is not there
