@@ -402,6 +402,17 @@ void keptCopiesDiffer(const std::filesystem::path &fixture)
     check(health.statusMessage().contains(QStringLiteral("4 rows wait because rekordbox and OneLibrary")),
           "and it says so: " + health.statusMessage().toStdString());
 
+    // By hand, rekordbox's repair takes OneLibrary's entry along: said only
+    // where OneLibrary has another copy, not where it still asks or agrees.
+    const QString goesToo = QStringLiteral("OneLibrary's entry goes to this copy too.");
+    for (const int track : {0, 4}) {
+        health.repairOne(p.rowOf("rekordbox", track));
+        require(p.staged("rekordbox", track), "rekordbox's repair is staged: " + health.errorMessage().toStdString());
+        check(!health.statusMessage().contains(goesToo),
+              "nothing said where OneLibrary asks or agrees: " + health.statusMessage().toStdString());
+        health.unstageIssue(p.rowOf("rekordbox", track));
+    }
+
     // Chosen in OneLibrary, where rekordbox does not offer it.
     p.choose("onelibrary", 0, 1);
     p.choose("onelibrary", 1, 1);
@@ -413,6 +424,8 @@ void keptCopiesDiffer(const std::filesystem::path &fixture)
     // By hand, in both orders.
     health.repairOne(p.rowOf("rekordbox", 0));
     require(p.staged("rekordbox", 0), "rekordbox's repair is staged: " + health.errorMessage().toStdString());
+    check(health.statusMessage() == goesToo,
+          "and it says OneLibrary's entry goes along: " + health.statusMessage().toStdString());
     health.repairOne(p.rowOf("onelibrary", 0));
     check(!p.staged("onelibrary", 0) && says(refused),
           "OneLibrary's is refused after rekordbox's: " + health.errorMessage().toStdString());

@@ -2610,7 +2610,25 @@ void LibraryConsistencyController::repairOne(int index)
     }
     setErrorMessage({});
     setStatusMessage({});
-    stageIssue(index);
+    if (!stageIssue(index)) {
+        return;
+    }
+    // rekordbox's repair takes OneLibrary's entry to its copy even where
+    // OneLibrary shows another one for the missing file (#449).
+    const auto &issues = m_model.issues();
+    const auto &issue = issues[static_cast<size_t>(index)];
+    if (issueFormat(issue) != QLatin1String("rekordbox") || !issue.survivor) {
+        return;
+    }
+    const std::string keeps = application::normalizedPathKey(issue.survivor->filePath);
+    const auto others = otherLibraryRows()[static_cast<size_t>(index)];
+    if (std::any_of(others.begin(), others.end(), [&](std::size_t other) {
+            const auto &row = issues[other];
+            return issueFormat(row) == QLatin1String("onelibrary") && row.kind != LibraryConsistencyIssue::Kind::ChooseCopy
+                && row.survivor && application::normalizedPathKey(row.survivor->filePath) != keeps;
+        })) {
+        setStagedStatusMessage(QStringLiteral("OneLibrary's entry goes to this copy too."));
+    }
 }
 
 void LibraryConsistencyController::deleteOrphan(int index)
