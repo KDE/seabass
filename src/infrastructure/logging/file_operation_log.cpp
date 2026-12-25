@@ -69,6 +69,13 @@ void FileOperationLog::holdRootAsGiven()
 
 void FileOperationLog::record(const std::string &message)
 {
+    if (m_out.is_open() && !m_out) {
+        // The last line did not go in: the stick was full. Free Up Space
+        // makes room on it, and what it deletes has to be in the log (#471).
+        // So has the line itself: savedSinceRecordInStep() reads them.
+        m_out.close();
+        m_out.clear();
+    }
     if (!m_out.is_open()) {
         // The log lives under <stick>/Seabass now: ofstream will not
         // create the directory, and an unopened log drops every line
@@ -82,19 +89,28 @@ void FileOperationLog::record(const std::string &message)
         } else {
             paths::makeFolderOnStick(file.parent_path(), pathFromUtf8(m_stickRoot), ec, &m_rootAsGiven);
         }
+        // Unbuffered: a line that did not go in stays in m_unwritten alone.
+        m_out.rdbuf()->pubsetbuf(nullptr, 0);
         m_out.open(file, std::ios::app);
-        if (m_out && !m_headed) {
-            m_out << timestampNow() << "  " << writerLine() << "\n";
-            m_headed = true;
-        }
     }
     if (!m_out) {
         // The log is a record, not a gate: a stick that cannot be written
         // must not fail the save that was trying to describe itself.
         return;
     }
-    m_out << timestampNow() << "  " << message << "\n";
+    std::string text = std::move(m_unwritten);
+    m_unwritten.clear();
+    if (!m_headed && text.empty()) {
+        text = timestampNow() + "  " + writerLine() + "\n";
+    }
+    text += timestampNow() + "  " + message + "\n";
+    m_out << text;
     m_out.flush();
+    if (m_out) {
+        m_headed = true;
+    } else {
+        m_unwritten = std::move(text);
+    }
 }
 
 void FileOperationLog::release()

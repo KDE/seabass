@@ -65,6 +65,7 @@ private:
     std::string m_logFilePath;
     std::ofstream m_out;
     bool m_headed = false;  // the writer's line is first in the file, once
+    std::string m_unwritten;  // the lines a full stick did not take, for the next record()
 };
 
 }  // namespace seabass::infrastructure::logging
