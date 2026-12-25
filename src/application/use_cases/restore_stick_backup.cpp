@@ -1728,12 +1728,12 @@ namespace {
 //
 // The record's companion (Seabass/rekordbox-baseline-more.tsv.gz, #368)
 // speaks of the same libraries: the tracks deleted from them, the genres
-// both held. Kept, a restored track would still count as deleted. So it
-// goes with the record, by the same rule and at the same moment, with one
-// difference: a backup that holds a companion but no record brings its
-// companion back, and the stick's is not taken away first. A backup that
-// holds both restores its own companion after the stick's has gone; one
-// that is already the backup's stays.
+// both held. Kept, a restored track would still count as deleted. It is
+// decided apart from the record, since a deletion writes the companion and
+// leaves the record as it was: the stick's goes when a library file is
+// written or the record goes, at the same moment, unless it already is the
+// backup's. A backup that holds its own writes it afterwards, as any file;
+// if that write fails, the stick has no companion rather than a stale one.
 void removeRecordTheBackupLacks(const fs::path &targetRoot, const RestorePlan &plan,
                                 const std::set<std::string> &setsHeldOnTarget, RestoreSummary &summary)
 {
@@ -1771,14 +1771,11 @@ void removeRecordTheBackupLacks(const fs::path &targetRoot, const RestorePlan &p
     // backup's that fails must not leave the later one over the older
     // libraries.
     const bool removes = backupRecord != nullptr ? !backupRecord->unchanged : writesLibrary;
-    if (!removes) {
+    const bool removesCompanion =
+        (writesLibrary || removes) && !(backupCompanion != nullptr && backupCompanion->unchanged);
+    if (!removes && !removesCompanion) {
         return;
     }
-    // The companion goes whenever the record does, unless the backup brings
-    // back a companion without a record, or the stick's already is the
-    // backup's.
-    const bool removesCompanion =
-        backupCompanion == nullptr || (backupRecord != nullptr && !backupCompanion->unchanged);
     const std::string libraries = ", does not describe the libraries this backup brings back and could not be ";
     bool removed = false;
     const auto removeFromStick = [&](const fs::path &file, const std::string &what, const std::string &advice) {
@@ -1799,9 +1796,11 @@ void removeRecordTheBackupLacks(const fs::path &targetRoot, const RestorePlan &p
         }
         removed = true;
     };
-    removeFromStick(record, ", the record of the last Sync after Rekordbox Export",
-                    ". Sync may take the restored rekordbox values for changes made in rekordbox; remove the file "
-                    "before you sync.");
+    if (removes) {
+        removeFromStick(record, ", the record of the last Sync after Rekordbox Export",
+                        ". Sync may take the restored rekordbox values for changes made in rekordbox; remove the "
+                        "file before you sync.");
+    }
     if (removesCompanion) {
         removeFromStick(companion, ", the companion of the record of the last Sync after Rekordbox Export",
                         ". Sync may take restored tracks for deleted ones; remove the file before you sync.");

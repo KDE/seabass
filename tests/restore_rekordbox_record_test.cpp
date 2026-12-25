@@ -38,6 +38,11 @@
 // 10. A record that cannot be looked at is a warning (not on Windows).
 // 11. A backup that holds a companion (#368) but no record brings its
 //     companion back, while the stick's record goes.
+// 12. A backup with the stick's record and no companion, a library file
+//     written: the companion goes, the record stays (a deletion since the
+//     backup wrote the companion and left the record as it was).
+// 13. As 12, but the backup holds a companion of its own whose write
+//     fails: the stick has no companion, not its stale one.
 //
 // The record's companion (Seabass/rekordbox-baseline-more.tsv.gz) goes
 // with the record in 4, and stays with it in 6 and 7.
@@ -45,7 +50,7 @@
 // In 2, 4, 5 and 7 export.pdb changed since the backup, so the restore
 // writes it.
 //
-// argv[1]: tests/fixtures/anonymized_library. argv[2] (optional): 1 to 11,
+// argv[1]: tests/fixtures/anonymized_library. argv[2] (optional): 1 to 13,
 // one case alone.
 
 #include <QCoreApplication>
@@ -833,6 +838,73 @@ void testBackupCompanionWithoutRecord(const fs::path &fixture)
     std::cout << "case 11 (a backup's companion without a record comes back) OK\n";
 }
 
+
+// Bytes that do not compress to almost nothing, so a flipped byte in the
+// middle of the archive entry lands in its data.
+std::string noise(std::size_t size, unsigned seed)
+{
+    std::string out(size, '\0');
+    unsigned x = seed * 2654435761u + 1;
+    for (char &c : out) {
+        x = x * 1103515245u + 12345u;
+        c = static_cast<char>('a' + (x >> 16) % 26);
+    }
+    return out;
+}
+
+// 12. The backup holds the stick's record and no companion. Since the
+//     backup a track was deleted: the companion written, the record left
+//     as it was. The restore brings the track back (export.pdb written):
+//     the record stays, the companion goes.
+void testCompanionGoesRecordStays(const fs::path &fixture)
+{
+    std::cout << "case 12: an unchanged record, no companion in the backup, a library written\n";
+    const auto stick = testing::makeEngineChangeStick(fixture, "restore_record_476_companion_alone");
+    const fs::path archive = testing::scratchRoot() / "restore_record_476_companion_alone_backups" / "STICK.zip";
+    fs::remove_all(archive.parent_path());
+    testing::plantBaseline(stick, someRecord(stick));
+    backUp(stick.root, archive);
+    const std::string recordBytes = readFile(testing::baselineFileOf(stick));
+    rekordboxChangedSinceBackup(stick);
+    writeFile(companionOf(stick), "the companion of a later save: a track deleted");
+    const app::RestoreSummary summary = restore(archive, stick.root);
+    assert(summary.status == app::RestoreSummary::Status::Restored && summary.warnings.empty());
+    const bool kept = fs::exists(testing::baselineFileOf(stick));
+    const bool companionGone = !fs::exists(companionOf(stick));
+    std::cout << "  record after the restore: " << (kept ? "still there" : "gone") << ", its companion: "
+              << (companionGone ? "gone" : "still there") << "\n";
+    assert(kept && readFile(testing::baselineFileOf(stick)) == recordBytes && "the backup's record, unchanged, stays");
+    assert(companionGone && "a library came back, so the companion the backup lacks goes");
+    std::cout << "case 12 (a library written takes the companion away, the unchanged record stays) OK\n";
+}
+
+// 13. As 12, but the backup holds a companion of its own, other than the
+//     stick's, and its write fails (a byte of its entry damaged): the
+//     stick's later companion does not stay over the older libraries.
+void testBackupCompanionFails(const fs::path &fixture)
+{
+    std::cout << "case 13: the backup's own companion cannot be written\n";
+    const auto stick = testing::makeEngineChangeStick(fixture, "restore_record_476_own_companion_fails");
+    const fs::path archive = testing::scratchRoot() / "restore_record_476_own_companion_fails_backups" / "STICK.zip";
+    fs::remove_all(archive.parent_path());
+    testing::plantBaseline(stick, someRecord(stick));
+    writeFile(companionOf(stick), noise(4000, 13));
+    backUp(stick.root, archive);
+    rekordboxChangedSinceBackup(stick);
+    writeFile(companionOf(stick), "the companion of a later save: a track deleted");
+    const std::string entry = "Seabass/rekordbox-baseline-more.tsv.gz";
+    flipByteOfEntry(archive, entry);
+    const app::RestoreSummary summary = restore(archive, stick.root);
+    assert(std::any_of(summary.writeErrors.begin(), summary.writeErrors.end(),
+                       [&entry](const std::string &error) { return error.find(entry) != std::string::npos; })
+           && "the backup's companion could not be written");
+    const bool companionGone = !fs::exists(companionOf(stick));
+    std::cout << "  companion after the restore: " << (companionGone ? "gone" : "still there") << "\n";
+    assert(companionGone && "the stick's later companion does not stay when the backup's fails");
+    assert(fs::exists(testing::baselineFileOf(stick)) && "the unchanged record stays");
+    std::cout << "case 13 (a failed write of the backup's companion leaves no companion) OK\n";
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -840,7 +912,7 @@ int main(int argc, char **argv)
     std::cout << std::unitbuf;  // every line out before a failed assert ends the run
     seabass::tests::assumeNothingElseRunning();
     if (argc < 2) {
-        std::cerr << "usage: restore_rekordbox_record_test <tests/fixtures/anonymized_library> [1-11]\n";
+        std::cerr << "usage: restore_rekordbox_record_test <tests/fixtures/anonymized_library> [1-13]\n";
         return 2;
     }
     qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
@@ -888,6 +960,12 @@ int main(int argc, char **argv)
 #endif
     if (which.empty() || which == "11") {
         testBackupCompanionWithoutRecord(fixture);
+    }
+    if (which.empty() || which == "12") {
+        testCompanionGoesRecordStays(fixture);
+    }
+    if (which.empty() || which == "13") {
+        testBackupCompanionFails(fixture);
     }
     std::cout << "restore_rekordbox_record_test: all cases OK\n";
     return 0;
