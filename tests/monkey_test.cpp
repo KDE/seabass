@@ -29,7 +29,10 @@
 // Environment: SEABASS_MONKEY_SEEDS (3), SEABASS_MONKEY_STEPS (25),
 // SEABASS_MONKEY_FIRST_SEED (1), SEABASS_MONKEY_REPLAY (a printed step
 // row, run once without shrinking), SEABASS_MONKEY_AUDIO (track import,
-// not in stage 1: the fixture carries no audio).
+// not in stage 1: the fixture carries no audio), SEABASS_MONKEY_SHOWN (1:
+// adds, removes and moves are made as Browse makes them, shown in
+// rekordbox, so a save writes the shown list's whole order; 0: by index
+// alone, as no page of the app makes them).
 
 #include <QCoreApplication>
 #include <QEvent>
@@ -116,6 +119,14 @@ const char *const KindNames[KindCount] = {"add",  "remove", "move",      "rename
 bool isOutside(Kind kind)
 {
     return kind == Kind::Player || kind == Kind::Rekordbox || kind == Kind::PlayerList || kind == Kind::RekordboxList;
+}
+
+// Whether playlist edits name the library they were made in, as Browse's
+// do (SEABASS_MONKEY_SHOWN, on unless 0).
+bool shownAsBrowse()
+{
+    static const bool shown = qgetenv("SEABASS_MONKEY_SHOWN") != "0";
+    return shown;
 }
 
 struct Step
@@ -1189,9 +1200,13 @@ private:
                 }
                 promise.rel = candidates[step.b % candidates.size()];
                 const TrackFacts &facts = rb.tracks.at(promise.rel);
-                change = std::make_unique<gui::AddToPlaylistChange>(pioneer, engine, list, facts.filePath,
-                                                                    QString::fromStdString(facts.title),
-                                                                    m_stick.libraries);
+                auto edit = std::make_unique<gui::AddToPlaylistChange>(pioneer, engine, list, facts.filePath,
+                                                                       QString::fromStdString(facts.title),
+                                                                       m_stick.libraries);
+                if (shownAsBrowse()) {
+                    edit->shownIn(QStringLiteral("rekordbox"));
+                }
+                change = std::move(edit);
                 break;
             }
             case Kind::Remove: {
@@ -1201,9 +1216,13 @@ private:
                 }
                 promise.rel = entries[step.b % entries.size()];
                 const TrackFacts &facts = rb.tracks.at(promise.rel);
-                change = std::make_unique<gui::RemoveFromPlaylistChange>(pioneer, engine, list, facts.filePath,
-                                                                         QString::fromStdString(facts.title),
-                                                                         m_stick.libraries);
+                auto edit = std::make_unique<gui::RemoveFromPlaylistChange>(pioneer, engine, list, facts.filePath,
+                                                                            QString::fromStdString(facts.title),
+                                                                            m_stick.libraries);
+                if (shownAsBrowse()) {
+                    edit->shownIn(QStringLiteral("rekordbox"));
+                }
+                change = std::move(edit);
                 break;
             }
             case Kind::Move: {
@@ -1223,9 +1242,13 @@ private:
                     promise.toIndex = (from + 1) % n;
                 }
                 const TrackFacts &facts = rb.tracks.at(promise.rel);
-                change = std::make_unique<gui::MoveInPlaylistChange>(pioneer, engine, list, facts.filePath,
-                                                                     QString::fromStdString(facts.title),
-                                                                     promise.toIndex, m_stick.libraries);
+                auto move = std::make_unique<gui::MoveInPlaylistChange>(pioneer, engine, list, facts.filePath,
+                                                                        QString::fromStdString(facts.title),
+                                                                        promise.toIndex, m_stick.libraries);
+                if (shownAsBrowse()) {
+                    move->shownIn(QStringLiteral("rekordbox"));
+                }
+                change = std::move(move);
                 break;
             }
             case Kind::Rename: {
