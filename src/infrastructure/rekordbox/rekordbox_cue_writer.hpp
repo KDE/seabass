@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <functional>
 #include <string>
@@ -236,8 +237,12 @@ struct PadInLists
 
     bool any() const { return newer || older; }
 };
+// Pads 1 to 8, each file read once.
+using PadsInLists = std::array<PadInLists, 8>;
 // Nothing when a cue list of either file is damaged, any of them: what it
 // holds cannot be told. Throws when a file cannot be read.
+std::optional<PadsInLists> hotCuePadsOf(const std::string &pioneerRoot, const std::string &analyzePath);
+// One of them.
 std::optional<PadInLists> hotCuePadOf(const std::string &pioneerRoot, const std::string &analyzePath, int pad);
 
 // The bytes of a .DAT with `cues`, its .EXT's, in its legacy lists: hot cues

@@ -7,6 +7,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <array>
 #include <optional>
 #include <string>
 #include <vector>
@@ -27,6 +28,22 @@ std::optional<domain::CuePoint> cueOnPad(const std::vector<domain::CuePoint> &cu
 // on from "... was left alone: ". For a page to ask before staging, and asked
 // again at the save.
 QString padEditRefusal(const PadEdit &edit, const PadHeld &held, const TrackRows &rows);
+
+// Every hot cue pad of a track, as `held` of an edit of it.
+struct TrackPads
+{
+    // Pads 1 to 8. Nothing unless every library that lists the track could
+    // be read: a pad whose cue does not read is not a free pad.
+    std::optional<std::array<PadHeld, 8>> held;
+    // Why there is nothing, and what to do; reads on from "... was left
+    // alone: ".
+    QString why;
+    std::string detail;  // the raw text, for the log
+};
+// Reads each file once, an analysis file two libraries share too, and writes
+// nothing on the stick, as the databases are read from a copy. Away from the
+// screen's thread: a stick is slow. `rows` is what findTrackRows() gave.
+TrackPads readTrackPads(const QString &pioneerRoot, const QString &enginePath, const TrackRows &rows);
 
 // One hot cue pad of one track set, moved, named or cleared in every library on the
 // stick that lists the track (#102): the analysis files DeviceLibrary keeps

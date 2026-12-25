@@ -1898,7 +1898,7 @@ std::optional<std::string> OneLibraryCueWriter::storedPathOf(int64_t contentId)
 
 std::optional<std::string> OneLibraryCueWriter::analysisPathOf(int64_t contentId)
 {
-    SqlCipherDb &db = writeConnection();
+    SqlCipherDb &db = askConnection();
     const auto files = analysisFilesOf(db, {contentId}, hasAnalysisPathColumn(db));
     return files.empty() ? std::nullopt : std::optional<std::string>(files.front());
 }

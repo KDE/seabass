@@ -847,17 +847,33 @@ bool writeCueFiles(const std::string &extPath, const AnlzFile &file, const std::
 
 std::optional<PadInLists> hotCuePadOf(const std::string &pioneerRoot, const std::string &analyzePath, int pad)
 {
+    const std::optional<PadsInLists> pads = hotCuePadsOf(pioneerRoot, analyzePath);
+    if (!pads) {
+        return std::nullopt;
+    }
+    return pad >= 1 && pad <= static_cast<int>(pads->size()) ? (*pads)[static_cast<std::size_t>(pad - 1)] : PadInLists{};
+}
+
+std::optional<PadsInLists> hotCuePadsOf(const std::string &pioneerRoot, const std::string &analyzePath)
+{
     const AnlzFile ext = AnlzFile::readRaw(extAnlzPath(pioneerRoot, analyzePath));
     const AnlzFile dat = AnlzFile::readRaw(datAnlzPath(pioneerRoot, analyzePath));
-    PadInLists lists;
-    const auto note = [&](std::optional<domain::CuePoint> &list, const auto &entry) {
+    PadsInLists pads;
+    // The cue in the pad's list `which`; none for an entry on no pad.
+    const auto note = [&](std::optional<domain::CuePoint> PadInLists::*which, const auto &entry) -> domain::CuePoint * {
+        if (entry.hotCueNumber < 1 || entry.hotCueNumber > pads.size()) {
+            return nullptr;
+        }
+        PadInLists &lists = pads[entry.hotCueNumber - 1];
+        std::optional<domain::CuePoint> &list = lists.*which;
         lists.twice = lists.twice || list;
         domain::CuePoint &cue = list.emplace();
         cue.kind = domain::CuePoint::Kind::Hot;
-        cue.hotCueNumber = pad;
+        cue.hotCueNumber = static_cast<int>(entry.hotCueNumber);
         cue.positionMs = entry.timeMs;
         cue.isLoop = entry.isLoop;
         cue.loopEndMs = entry.loopEndMs;
+        return &cue;
     };
     try {
         for (const AnlzFile *file : {&ext, &dat}) {
@@ -871,17 +887,14 @@ std::optional<PadInLists> hotCuePadOf(const std::string &pioneerRoot, const std:
                 }
                 if (section.fourcc == PcobFourcc) {
                     for (const LegacyCueEntry &entry : AnlzLegacyCueCodec::decodeCues(section.rawBytes)) {
-                        if (entry.hotCueNumber == static_cast<uint32_t>(pad)) {
-                            note(lists.older, entry);
-                        }
+                        note(&PadInLists::older, entry);
                     }
                     continue;
                 }
                 for (const RawHotCueEntry &entry : AnlzCueCodec::decodeHotCues(section.rawBytes, CueListTypeHot)) {
-                    if (entry.hotCueNumber == static_cast<uint32_t>(pad)) {
-                        note(lists.newer, entry);
-                        lists.newer->comment = commentOf(entry);
-                        lists.newer->color = colourOf(entry);
+                    if (domain::CuePoint *cue = note(&PadInLists::newer, entry)) {
+                        cue->comment = commentOf(entry);
+                        cue->color = colourOf(entry);
                     }
                 }
             }
@@ -889,7 +902,7 @@ std::optional<PadInLists> hotCuePadOf(const std::string &pioneerRoot, const std:
     } catch (const std::exception &) {
         return std::nullopt;
     }
-    return lists;
+    return pads;
 }
 
 bool RekordboxCueWriter::writeHotCuePad(const std::string &analyzePath, int pad, const std::optional<domain::CuePoint> &cue,

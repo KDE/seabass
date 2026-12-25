@@ -355,7 +355,8 @@ public:
     std::optional<std::string> storedPathOf(int64_t contentId);
     // The analysis file the row names (content.analysisDataFilePath, from
     // the stick's root), as analysisFileCuesOf() finds it; nothing when it
-    // names none. Reads only, as storedPathOf() does.
+    // names none. Reads only, as storedPathOf() does, and so also through a
+    // writer made by lookingAt().
     std::optional<std::string> analysisPathOf(int64_t contentId);
     // The content rows whose stored analysis path names the analysis file
     // `analyzePath` or one of its siblings, by rekordbox::analysisFileSetKeys()
