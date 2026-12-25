@@ -11,6 +11,7 @@
 #include "gui/unsupported_schema.hpp"
 
 #include <QDateTime>
+#include <QDebug>
 #include <QHash>
 #include <QSettings>
 #include <QUrl>
@@ -25,12 +26,14 @@
 #include <numeric>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <system_error>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
 
 #include "domain/camelot_key.hpp"
+#include "domain/matching_policy.hpp"
 #include "domain/mix_fit.hpp"
 #include "domain/track_matching.hpp"
 #include "domain/track_scope.hpp"
@@ -400,6 +403,13 @@ namespace
 {
 
 LibraryCatalogCache *s_catalogCacheForTesting = nullptr;
+
+std::function<void()> &rowReadGate()
+{
+    static std::function<void()> gate;
+    return gate;
+}
+
 QVariantMap s_playlistOwnNamesForTesting;
 QVariantList s_playlistNodesForTesting;
 
@@ -590,6 +600,11 @@ void ScanController::setCatalogCacheForTesting(LibraryCatalogCache *cache)
     s_catalogCacheForTesting = cache;
 }
 
+void ScanController::setRowReadGateForTesting(std::function<void()> gate)
+{
+    rowReadGate() = std::move(gate);
+}
+
 void ScanController::setPlaylistOwnNamesForTesting(const QVariantMap &names)
 {
     s_playlistOwnNamesForTesting = names;
@@ -622,6 +637,9 @@ void ScanController::scan(const QString &format, const QString &path, const QStr
     if (m_busy) {
         return;  // a scan is already running, never overlap two
     }
+    // This scan reads them.
+    m_rowsRequest.cancel();
+    m_rowsToRead.clear();
     // A cue phase still running belongs to the list this scan replaces.
     m_scanCancel.cancel();
     setCuesPending(false);
@@ -668,6 +686,8 @@ void ScanController::scan(const QString &format, const QString &path, const QStr
     m_scanPath = path;
     m_scanCancel = application::CancellationToken();
     ++m_scanGeneration;
+    m_scanReading = true;
+    m_scanCorrectsMp3 = domain::MatchingPolicy::correctMp3CueTiming();
     // A read: its own thread, not the writes' pool (see runRead()).
     m_watcher.setFuture(runRead([cache, format, path, siblingRekordboxPath, reporter, relay, cancel = m_scanCancel,
                                  generation = m_scanGeneration]() {
@@ -712,10 +732,91 @@ void ScanController::onScanFinished()
         result.generation = m_scanGeneration;
         result.errorMessage = thrown;
     }
-    if (!result.cancelled && result.errorMessage.isEmpty() && result.phase == ScanTaskResult::Phase::Tracks) {
-        return;  // published through the relay already, and that was all
+    m_scanReading = false;
+    // A result of Phase::Tracks was published through the relay already.
+    if (result.cancelled || !result.errorMessage.isEmpty() || result.phase != ScanTaskResult::Phase::Tracks) {
+        handleResult(result);
     }
-    handleResult(result);
+    if (!m_scanReading && !m_rowsToRead.isEmpty()) {
+        readRowsAgain({});
+    }
+}
+
+void ScanController::readRowsAgain(const QStringList &files)
+{
+    m_rowsToRead += files;
+    if (m_scanReading || m_rowsToRead.isEmpty()) {
+        return;
+    }
+    const auto notRead = [this](const QString &) {
+        m_rowsToRead.clear();
+        emit rowsNotRead();
+    };
+    if (m_listedGeneration != m_scanGeneration
+        || m_scanCorrectsMp3 != domain::MatchingPolicy::correctMp3CueTiming()) {
+        notRead({});
+        return;
+    }
+    // Restarted: a read under way may have seen the stick before this save.
+    m_rowsRequest.restart(
+        QStringLiteral("rows"), stickRootOf(m_scanPath),
+        [tracks = m_allTracks, files = m_rowsToRead, format = m_scanFormat.toStdString(),
+         path = m_scanPath.toStdString(), gate = rowReadGate()](application::CancellationToken cancel) {
+            if (gate) {
+                gate();
+            }
+            std::set<std::string> wanted;
+            for (const QString &file : files) {
+                wanted.insert(application::normalizedPathKey(file.toStdString()));
+            }
+            std::vector<bool> takes(tracks.size(), false);
+            std::set<std::string> found;
+            std::set<std::string> analyses;
+            for (std::size_t i = 0; i < tracks.size(); ++i) {
+                if (tracks[i].filePath.empty()) {
+                    continue;
+                }
+                const std::string key = application::normalizedPathKey(tracks[i].filePath);
+                if (wanted.contains(key)) {
+                    takes[i] = true;
+                    found.insert(key);
+                    if (!tracks[i].analysisFile.empty()) {
+                        analyses.insert(tracks[i].analysisFile);
+                    }
+                }
+            }
+            if (found.size() != wanted.size()) {
+                throw std::runtime_error("a saved file is not in the list");
+            }
+            // Another file's row can name the same analysis file, whose cues
+            // are its own then.
+            std::vector<domain::Track> rows;
+            for (std::size_t i = 0; i < tracks.size(); ++i) {
+                if (takes[i] || analyses.contains(tracks[i].analysisFile)) {
+                    rows.push_back(tracks[i]);
+                }
+            }
+            LibraryCatalogCache::readCuesAgain(format, path, rows, cancel);
+            return rows;
+        },
+        {[this](std::vector<domain::Track> &&rows) { takeRows(std::move(rows)); },
+         [notRead](const QString &why) {
+             qWarning().noquote() << "browse: the saved tracks could not be read by themselves:" << why;
+             notRead(why);
+         },
+         [] {}});
+}
+
+void ScanController::takeRows(std::vector<domain::Track> &&rows)
+{
+    m_rowsToRead.clear();
+    for (domain::Track &row : rows) {
+        if (const domain::Track *listed = trackWithSourceId(row.sourceId)) {
+            m_allTracks[static_cast<std::size_t>(listed - m_allTracks.data())] = std::move(row);
+        }
+    }
+    applyFilters(true);
+    emit tracksPublished(true);
 }
 
 void ScanController::handleResult(ScanTaskResult &result)
@@ -738,6 +839,7 @@ void ScanController::handleResult(ScanTaskResult &result)
             supersedeLandedRows();
             applyFilters(true);
         }
+        m_listedGeneration = 0;
         setErrorMessage(result.errorMessage, result.accessDenied, result.unsupportedSchema);
         setCuesPending(false);
         setBusy(false);
@@ -779,6 +881,7 @@ void ScanController::nameMemberships(std::vector<domain::Track> &tracks) const
 
 void ScanController::publishTracks(ScanTaskResult &result)
 {
+    m_listedGeneration = result.generation;
     // First of all what each playlist is called: by the tree, which has the
     // empty ones, and by the tracks, for one the tree does not list.
     m_playlistsNamed = {};

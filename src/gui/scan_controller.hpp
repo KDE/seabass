@@ -12,6 +12,7 @@
 #include <QVariantMap>
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -23,6 +24,7 @@
 #include "application/ports/cancellation_token.hpp"
 #include "domain/playlist_names.hpp"
 #include "domain/track.hpp"
+#include "gui/async_request.hpp"
 #include "gui/mix_fit_controller.hpp"
 #include "gui/recordings_controller.hpp"
 
@@ -382,6 +384,10 @@ public:
     // order. Cleared by an empty list.
     static void setPlaylistNodesForTesting(const QVariantList &nodes);
 
+    // Test seam: run by every readRowsAgain(), on its worker thread, before
+    // it reads. Empty for none.
+    static void setRowReadGateForTesting(std::function<void()> gate);
+
     TrackListModel *tracksModel() { return &m_model; }
     MixFitController *mixFit() const { return m_mixFit; }
     bool busy() const { return m_busy; }
@@ -696,6 +702,14 @@ public:
     // its thread.
     Q_INVOKABLE void cancelScan();
 
+    // The tracks of these audio files have other cues on the stick now (a
+    // save): only their rows are read again and changed where they stand,
+    // then tracksPublished(true). While a scan reads, once it is over, as
+    // what it lands may be from before the save; a scan() started meanwhile
+    // reads them anyway. rowsNotRead() when it cannot be done: the list is
+    // out of date then, and only a scan() helps.
+    Q_INVOKABLE void readRowsAgain(const QStringList &files);
+
 signals:
     void busyChanged();
     void scanProgressChanged();
@@ -707,8 +721,10 @@ signals:
     // Each time the list is published: once for Engine and OneLibrary,
     // twice for rekordbox (the catalog, then its cues), once when a
     // rekordbox scan is cancelled between the two. cuesLanded: this is
-    // the second one, the same rows updated where they stand.
+    // the second one, the same rows updated where they stand. After a
+    // readRowsAgain() too.
     void tracksPublished(bool cuesLanded);
+    void rowsNotRead();
     // The Full stage landed: rows that had no length show one now. The
     // rows update where they stand; nothing else about the page changes.
     void detailsPublished();
@@ -745,11 +761,21 @@ private:
     void publishTracks(ScanTaskResult &result);
     void publishCues(ScanTaskResult &result);
     void publishDetails(ScanTaskResult &result);
+    void takeRows(std::vector<domain::Track> &&rows);
 
     TrackListModel m_model;
     QFutureWatcher<ScanTaskResult> m_watcher;
     application::CancellationToken m_scanCancel;  // fresh per scan(), so a stale cancel never hits a new scan
     std::uint64_t m_scanGeneration = 0;
+    // The scan whose tracks are listed, 0 after one that failed.
+    std::uint64_t m_listedGeneration = 0;
+    // The task of the last scan() is not over: the cues and details it has
+    // still to land would replace m_allTracks.
+    bool m_scanReading = false;
+    // The MP3 cue timing setting the last scan() began under.
+    bool m_scanCorrectsMp3 = true;
+    // For readRowsAgain(), until they are read.
+    QStringList m_rowsToRead;
     std::vector<domain::Track> m_allTracks;
     // The position in m_allTracks by sourceId: made on first use, dropped
     // when m_allTracks is replaced (dropImportPathKeys()).
@@ -907,6 +933,8 @@ private:
     // The last scan read the tracks but not the playlists, and why.
     bool m_playlistsUnreadable = false;
     QString m_playlistReadError;
+
+    AsyncRequest<std::vector<domain::Track>> m_rowsRequest{this, nullptr};
 };
 
 }  // namespace seabass::gui

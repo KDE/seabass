@@ -217,8 +217,14 @@ Page {
     Connections {
         target: root.cuePadController && ("objectName" in root.cuePadController) ? root.cuePadController : null
         ignoreUnknownSignals: true
-        function onPadsSaved() {
-            root.rescan();
+        // The rows of the saved tracks, where they stand: the place in the
+        // library is where the next cue is set.
+        function onPadsSaved(files) {
+            if (files && files.length > 0) {
+                scanController.readRowsAgain(files);
+            } else {
+                root.rescan();
+            }
         }
     }
     Component.onDestruction: {
@@ -353,6 +359,8 @@ Page {
         function onPlaylistNamesChanged() { root.refreshSummary(); }
         function onBusyChanged() { root.refreshSummary(); }
         function onCuesPendingChanged() { root.refreshSummary(); }
+        function onTracksPublished() { root.refreshSummary(); }
+        function onRowsNotRead() { root.rescan(); }
     }
     // Anything staged or taken back (a track added or moved, a delete, a
     // rename) may be about what the page shows.
@@ -7817,9 +7825,10 @@ Page {
             if (!root.trackPanelOpen || trackDetailPanel.trackSourceId.length === 0) {
                 return;
             }
-            const row = scanController.tracks.indexOfSourceId(trackDetailPanel.trackSourceId);
-            if (row >= 0) {
-                trackDetailPanel.trackCues = scanController.tracks.trackAt(row).cues;
+            // From the whole library: a search made since may hide its row.
+            const full = root.libraryRow(trackDetailPanel.trackSourceId);
+            if (full !== null) {
+                trackDetailPanel.trackCues = full.cues;
             }
         }
     }
