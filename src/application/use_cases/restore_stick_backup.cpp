@@ -33,6 +33,7 @@
 #include <vector>
 
 #include "application/path_key.hpp"
+#include "application/use_cases/restore_library_stamps.hpp"
 #include "infrastructure/backup/stick_write_lock.hpp"
 #include "infrastructure/engine/engine_artwork.hpp"
 #include "infrastructure/engine/engine_library_layout.hpp"
@@ -2748,6 +2749,39 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                                                    + ", left by an earlier restore, could not be removed: " + asideFailure);
                     }
                 }
+            }
+        }
+    }
+
+    // #368: the rekordbox record's companion (Seabass/rekordbox-baseline-
+    // more.tsv.gz) speaks of the libraries it was written beside: the
+    // tracks deleted from them, the genres both held. A restore that brings
+    // back the libraries from a backup without one, the overlay too, which
+    // keeps every other file the backup lacks, takes it away: kept, a
+    // restored track would still count as deleted, and its g lines would
+    // still count beside a record the backup holds byte for byte. Only once
+    // everything the backup holds has arrived; otherwise it stays, as the
+    // libraries may not be the backup's yet. A backup that holds a
+    // companion has restored its own copy above.
+    if (summary.writeErrors.empty() && summary.rejected.empty()) {
+        const std::string companionKey =
+            normalizedPathKey(pathToGenericUtf8(infrastructure::paths::stickRekordboxBaselineMore(fs::path())));
+        bool holdsLibraries = false;
+        bool holdsCompanion = false;
+        for (const std::string &path : plan.backupPaths) {
+            holdsLibraries = holdsLibraries || (plan.backupDirectories.count(path) == 0 && isPlayerWrittenPath(path));
+            holdsCompanion = holdsCompanion || normalizedPathKey(path) == companionKey;
+        }
+        const fs::path companion = infrastructure::paths::stickRekordboxBaselineMore(options.targetRoot);
+        std::error_code companionEc;
+        if (holdsLibraries && !holdsCompanion
+            && fs::exists(fs::symlink_status(longPathSafe(companion), companionEc))) {
+            std::string failure;
+            if (!infrastructure::removeEntry(companion, failure)) {
+                summary.warnings.push_back(pathToGenericUtf8(companion)
+                                           + ", which the backup does not hold, could not be removed: " + failure
+                                           + ". Remove it before syncing, or Sync may take restored tracks for "
+                                             "deleted ones");
             }
         }
     }
