@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -24,6 +25,19 @@ class EngineAnalysisRowAccess;
 
 namespace seabass::infrastructure::local
 {
+
+// The cue points a Restore Metadata save leaves on the track, on
+// rekordbox's timeline, where its cues go back with the grid (#453).
+struct CuesAfterRestore
+{
+    // The list rekordbox's libraries get; nullopt: the set's as it is.
+    std::optional<std::vector<domain::CuePoint>> rekordbox;
+    // Each Engine row's, by id; a row not listed: its own as they are.
+    std::map<std::int64_t, std::vector<domain::CuePoint>> engine;
+    // The cue points the backup kept with the grid: the grid's own,
+    // not measured where a row has one at the same place.
+    std::vector<domain::CuePoint> gridsOwn;
+};
 
 // Which of a track's rekordbox and OneLibrary rows have no .EXT on the
 // stick (MetadataRestoreProposal::cueFileGone).
@@ -71,7 +85,11 @@ public:
                            std::filesystem::path stickRoot, MetadataStore::AnalysisFrom from = {});
     ~AnalysisRestorePlanner();
 
-    domain::RestoreAnalysisOffer offerFor(const domain::Track &track, std::int64_t storedRowId);
+    // `cuesAfter`: where the cue points will be when the track's cues are
+    // restored with its grid (RestoreAnalysisOffer::gridOverCuesWithCues);
+    // null: no cue points of it to restore, both findings alike.
+    domain::RestoreAnalysisOffer offerFor(const domain::Track &track, std::int64_t storedRowId,
+                                          const CuesAfterRestore *cuesAfter = nullptr);
 
 private:
     MetadataStore &m_store;

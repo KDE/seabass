@@ -960,6 +960,38 @@ TestCase {
         compare(anyway.checked, true);
         compare(findChild(first, "analysisCheckBox").checked, true, "now it goes back");
     }
+    // S1 of #453: with the row's cue points ticked too, the grid is
+    // measured against the cues the same save restores, which sit on the
+    // backup's grid: the grid's own tick is free then, and held again when
+    // the cue points are unticked.
+    function test_aGridOverTodaysCuesGoesWithTheCuesItCameWith() {
+        const page = makeFilled();
+        verify(metadataRestoreFixture.offerAnalyses(page.controller));
+        verify(metadataRestoreFixture.setGridOverCuesWithCues(page.controller, 0, "OffTheBeat", 2, "GoesIn", 0));
+        waitForRendering(page);
+        const list = findChild(page, "proposalList");
+        const first = list.itemAtIndex(0);
+        const note = findChild(first, "gridOverCuesLabel");
+        const tick = findChild(first, "analysisCheckBox");
+        verify(note.visible, "today's cue points: the row says it");
+        compare(tick.enabled, false, "and the grid's tick waits");
+
+        // The cue points ticked: measured against the restored ones.
+        page.controller.stage(0);
+        waitForRendering(page);
+        compare(note.visible, false, "the restored cue points sit on the backup's grid");
+        compare(findChild(first, "restoreAnywayCheckBox").visible, false, "nothing to answer");
+        compare(tick.enabled, true, "the grid's tick is free");
+        mouseClick(tick);
+        compare(tick.checked, true, "and it goes back with them");
+
+        // Unticked again: today's cue points stay, and so does the grid.
+        page.controller.unstage(0);
+        waitForRendering(page);
+        compare(note.visible, true, "today's cue points again");
+        compare(tick.enabled, false, "the grid's tick waits again");
+        compare(tick.checked, false, "and the grid is not staged by itself");
+    }
     function test_aRowSaysWhatOfTheStickGoes() {
         const page = make();
         tryVerify(() => !page.controller.busy, 5000);

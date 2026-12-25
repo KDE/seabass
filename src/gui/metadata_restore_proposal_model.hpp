@@ -121,6 +121,9 @@ public:
     // The two halves of it, each with a tick of its own: the cues, rating
     // and comment, and the beat grid and waveforms.
     bool isMetadataStaged(int index) const;
+    // The track's cues are staged with its grid: the grid is measured
+    // against the cue points they leave (#453).
+    bool cuesGoWithGrid(int index) const;
     bool isAnalysisStaged(int index) const;
     // --- tracks whose choice no longer stands (#425) -------------------
     // Known by the file on the stick, over every read of it. Not of a row

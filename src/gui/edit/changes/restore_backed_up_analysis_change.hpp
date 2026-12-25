@@ -17,6 +17,7 @@
 #include "domain/cue_origins.hpp"
 #include "gui/edit/pending_change.hpp"
 #include "infrastructure/local/analysis_backup.hpp"
+#include "infrastructure/local/metadata_analysis_restore.hpp"
 
 namespace seabass::gui
 {
@@ -95,22 +96,20 @@ public:
     // The cue points a grid put back is measured against (#453), on
     // rekordbox's timeline: where the same save restores the cues too,
     // where they will be once it is done.
-    struct CuesAfterRestore
-    {
-        // The list rekordbox's libraries get; nullopt: the set's as it is.
-        std::optional<std::vector<domain::CuePoint>> rekordbox;
-        // Each Engine row's, by id; a row not listed: its own as they are.
-        std::map<std::int64_t, std::vector<domain::CuePoint>> engine;
-        // The cue points the backup kept with the grid: the grid's own,
-        // not measured where a row has one at the same place.
-        std::vector<domain::CuePoint> gridsOwn;
-    };
+    using CuesAfterRestore = infrastructure::local::CuesAfterRestore;
     void setCuesAfterRestore(CuesAfterRestore cues) { m_cuesAfter = std::move(cues); }
     // "Restore the grid anyway": also where the backup's grid would move the
     // beat from under a cue point set on today's grid, or that cannot be
     // told. Otherwise the track's whole analysis stays, and the save says
     // why. Only the row's own control sets it.
-    void setGridOverCuesAnswered(bool answered) { m_gridOverCuesAnswered = answered; }
+    // `upTo`: the most cue points the row said would end up off the beat;
+    // more at the save leave the track all the same (any number where it
+    // said they could not be compared).
+    void setGridOverCuesAnswered(bool answered, int upTo)
+    {
+        m_gridOverCuesAnswered = answered;
+        m_gridOverCuesUpTo = upTo;
+    }
     bool gridOverCuesAnswered() const { return m_gridOverCuesAnswered; }
 
     // The track's cue origins from the same backup: files put back may
@@ -148,6 +147,7 @@ private:
     std::optional<domain::BackedUpCueOrigins> m_cueOrigins;
     CuesAfterRestore m_cuesAfter;
     bool m_gridOverCuesAnswered = false;
+    int m_gridOverCuesUpTo = 0;
 };
 
 }  // namespace seabass::gui

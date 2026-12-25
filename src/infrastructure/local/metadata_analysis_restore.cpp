@@ -320,7 +320,8 @@ AnalysisRestorePlanner::AnalysisRestorePlanner(MetadataStore &store, const std::
 
 AnalysisRestorePlanner::~AnalysisRestorePlanner() = default;
 
-Offer AnalysisRestorePlanner::offerFor(const domain::Track &track, std::int64_t storedRowId)
+Offer AnalysisRestorePlanner::offerFor(const domain::Track &track, std::int64_t storedRowId,
+                                       const CuesAfterRestore *cuesAfter)
 {
     Offer offer;
     if (track.filePath.empty() || storedRowId == 0) {
@@ -464,40 +465,61 @@ Offer AnalysisRestorePlanner::offerFor(const domain::Track &track, std::int64_t 
             offer.engineRows = one.engineIds;
         }
     }
-    // Each rekordbox set whose grid goes back, under the cue points set on
-    // the grid the stick has (#453): said before anything is ticked. The
-    // save asks again. Engine's rows are asked at the save alone.
+    // Each rekordbox set whose grid goes back, under the cue points
+    // set on the grid the stick has (#453): said before anything is
+    // ticked, against the cue points as they are and against those the
+    // same save leaves where the cues are restored too. The save asks again.
+    using application::GridOverCues;
+    using OverCues = domain::RestoreAnalysisOffer::OverCues;
+    application::RestoredGridFinding today;
+    application::RestoredGridFinding withCues;
+    const auto add = [](application::RestoredGridFinding &worst, const application::RestoredGridFinding &one) {
+        if (one.over == GridOverCues::CannotTell || (one.over == GridOverCues::OffTheBeat && worst.over == GridOverCues::GoesIn)) {
+            worst.over = one.over;
+        }
+        worst.cuesOffBeat = std::max(worst.cuesOffBeat, one.cuesOffBeat);
+    };
     std::set<std::string> setsAsked;
     for (const Found &one : found) {
-        if (one.standing.kind != Kind::Replaces || one.library == AnalysisLibraryEngine
-            || !setsAsked.insert(application::normalizedPathKey(one.analyzePath)).second) {
+        if (one.standing.kind != Kind::Replaces) {
             continue;
         }
-        using application::GridOverCues;
-        application::RestoredGridFinding finding{GridOverCues::CannotTell, 0};
+        // Engine's rows are asked at the save alone.
+        if (one.library == AnalysisLibraryEngine) {
+            continue;
+        }
+        if (!setsAsked.insert(application::normalizedPathKey(one.analyzePath)).second) {
+            continue;
+        }
+        application::RestoredGridFinding now{GridOverCues::CannotTell, 0};
+        application::RestoredGridFinding after{GridOverCues::CannotTell, 0};
         if (const auto *dat = partNamed(one.record.facts, "DAT")) {
             std::string error;
             const auto putBack = m_store.analysisPart(dat->sha, &error);
             bool opened = false;
-            const auto now = readWholeFile(anlzSetFile(m_stickRoot / "PIONEER", one.analyzePath, "DAT"), nullptr, &opened);
+            const auto there = readWholeFile(anlzSetFile(m_stickRoot / "PIONEER", one.analyzePath, "DAT"), nullptr, &opened);
             // A .DAT that is not there has no grid; one there that does not
             // read whole cannot be told.
-            if (putBack && (now || !opened)) {
-                finding = anlzSetGridOverCues(m_stickRoot / "PIONEER", one.analyzePath, now, *putBack, std::nullopt, {});
+            if (putBack && (there || !opened)) {
+                now = anlzSetGridOverCues(m_stickRoot / "PIONEER", one.analyzePath, there, *putBack, std::nullopt, {});
+                after = cuesAfter && cuesAfter->rekordbox
+                            ? anlzSetGridOverCues(m_stickRoot / "PIONEER", one.analyzePath, there, *putBack,
+                                                  cuesAfter->rekordbox, cuesAfter->gridsOwn)
+                            : now;
             }
         }
-        using OverCues = domain::RestoreAnalysisOffer::OverCues;
-        const OverCues over = finding.over == GridOverCues::OffTheBeat ? OverCues::OffTheBeat
-                              : finding.over == GridOverCues::CannotTell ? OverCues::CannotTell
-                                                                        : OverCues::GoesIn;
-        if (over == OverCues::CannotTell || (over == OverCues::OffTheBeat && offer.gridOverCues == OverCues::GoesIn)) {
-            offer.gridOverCues = over;
-        }
-        offer.cuesOffBeat = std::max(offer.cuesOffBeat, finding.cuesOffBeat);
+        add(today, now);
+        add(withCues, after);
     }
-    if (offer.gridOverCues != domain::RestoreAnalysisOffer::OverCues::OffTheBeat) {
-        offer.cuesOffBeat = 0;
-    }
+    const auto overOf = [](const application::RestoredGridFinding &f) {
+        return f.over == GridOverCues::OffTheBeat ? OverCues::OffTheBeat
+               : f.over == GridOverCues::CannotTell ? OverCues::CannotTell
+                                                    : OverCues::GoesIn;
+    };
+    offer.gridOverCues = overOf(today);
+    offer.cuesOffBeat = today.over == GridOverCues::OffTheBeat ? today.cuesOffBeat : 0;
+    offer.gridOverCuesWithCues = overOf(withCues);
+    offer.cuesOffBeatWithCues = withCues.over == GridOverCues::OffTheBeat ? withCues.cuesOffBeat : 0;
     if (offer.parts.empty() && !offer.leftOut.empty()) {
         offer.kind = Kind::Refused;
         offer.refusal = offer.leftOut.front().second;

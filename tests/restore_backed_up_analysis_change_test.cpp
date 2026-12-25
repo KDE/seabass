@@ -60,6 +60,8 @@
 //     c. As a, the cue points restored in the same save: the backup's cues
 //        are the grid's own, the cue set on today's grid does not stay, so
 //        the grid goes in.
+//     d. As a, "Restore the grid anyway" for the one cue point: goes in.
+//     e. As a, "anyway" for none: one at the save is more, left, said.
 //     The reason in the log is in SEABASS_HAS_RESTORE_OVER_CUES blocks
 //     (restore_over_cues_453.hpp).
 
@@ -874,6 +876,37 @@ int main(int argc, char **argv)
 #endif
             if (applied(saved, change->id()) && !saved.skippedIds.contains(change->id())) {
                 testing::undoSave(saved, s.pioneerPath(), s.enginePath());
+            }
+        }
+
+        // d (M3). As a, answered "Restore the grid anyway" for the one cue
+        // point the page counted: the grid goes in, the cue stays.
+        // e (N4). Answered for none: one off the beat at the save is more
+        // than the answer covered, so the row stays and the save says so.
+        for (const int upTo : {0, 1}) {
+            const std::string where = upTo == 1 ? "12d" : "12e";
+            const auto today = todaysEngineGrid();
+            const double cue = hotCueOf(s);
+            const auto change = engineOnly(false);
+            change->setGridOverCuesAnswered(true, upTo);
+            const auto saved = testing::saveChanges({change}, s.pioneerPath(), s.enginePath());
+            const bool goes = upTo == 1;
+            if (goes) {
+                check(applied(saved, change->id()) && !saved.skippedIds.contains(change->id()),
+                      where + ": anyway, the restore is applied: " + saved.error.toStdString());
+                check(engineColumns(s, EngineRow).beatData == engineOriginal.beatData, where + ": the backup's grid goes in");
+            } else {
+                check(saved.error.isEmpty() && saved.skippedIds.contains(change->id()),
+                      where + ": anyway for fewer, the restore is left alone: " + saved.error.toStdString());
+                check(engineColumns(s, EngineRow).beatData == today.beatData, where + ": Engine's grid stays today's");
+#if SEABASS_HAS_RESTORE_OVER_CUES
+                check(says(saved, "more than the 0 it was to be restored anyway for"), where + ": and the save says why");
+#endif
+            }
+            check(hotCueOf(s) == cue, where + ": the cue point stays where it is");
+            if (applied(saved, change->id()) && !saved.skippedIds.contains(change->id())) {
+                const auto undone = testing::undoSave(saved, s.pioneerPath(), s.enginePath());
+                check(undone.error.isEmpty() && engineColumns(s, EngineRow).beatData == today.beatData, where + ": undone");
             }
         }
 

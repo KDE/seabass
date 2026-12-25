@@ -67,31 +67,33 @@ QString analysisNote(const domain::RestoreAnalysisOffer &offer)
 }
 
 // Why the backed-up grid stays off the track (#453); empty where it goes.
-QString gridOverCuesNote(const domain::RestoreAnalysisOffer &offer)
+QString gridOverCuesNote(const domain::RestoreAnalysisOffer &offer, bool cuesToo)
 {
     using OverCues = domain::RestoreAnalysisOffer::OverCues;
-    if (!offer.offered() || offer.gridOverCues == OverCues::GoesIn) {
+    if (!offer.offered() || offer.overCues(cuesToo) == OverCues::GoesIn) {
         return {};
     }
-    if (offer.gridOverCues == OverCues::CannotTell) {
+    if (offer.overCues(cuesToo) == OverCues::CannotTell) {
         return QStringLiteral("Analysis left as it is: it could not be compared with the cue points on the track.");
     }
     return QStringLiteral("Analysis left as it is: the backup's beat grid would move the beat under %1 set on today's grid.")
-        .arg(offer.cuesOffBeat == 1 ? QStringLiteral("1 cue point") : QStringLiteral("%1 cue points").arg(offer.cuesOffBeat));
+        .arg(offer.offBeat(cuesToo) == 1 ? QStringLiteral("1 cue point")
+                                       : QStringLiteral("%1 cue points").arg(offer.offBeat(cuesToo)));
 }
 
 // The row's own answer to it; empty where there is nothing to answer.
-QString restoreAnywayText(const domain::RestoreAnalysisOffer &offer)
+QString restoreAnywayText(const domain::RestoreAnalysisOffer &offer, bool cuesToo)
 {
     using OverCues = domain::RestoreAnalysisOffer::OverCues;
-    if (!offer.offered() || offer.gridOverCues == OverCues::GoesIn) {
+    if (!offer.offered() || offer.overCues(cuesToo) == OverCues::GoesIn) {
         return {};
     }
-    if (offer.gridOverCues == OverCues::CannotTell) {
+    if (offer.overCues(cuesToo) == OverCues::CannotTell) {
         return QStringLiteral("Restore the grid anyway (cue points may end up off the beat)");
     }
     return QStringLiteral("Restore the grid anyway (%1 end up off the beat)")
-        .arg(offer.cuesOffBeat == 1 ? QStringLiteral("1 cue point") : QStringLiteral("%1 cue points").arg(offer.cuesOffBeat));
+        .arg(offer.offBeat(cuesToo) == 1 ? QStringLiteral("1 cue point")
+                                       : QStringLiteral("%1 cue points").arg(offer.offBeat(cuesToo)));
 }
 
 // What becomes of the cues of a library whose analysis file for them is
@@ -436,11 +438,11 @@ QVariant RestoreProposalListModel::data(const QModelIndex &index, int role) cons
         return proposal.ticksMetadata();
     case TickableRole:
         return proposal.ticksMetadata() ? proposal.metadataCanBeTicked(isAnalysisStaged(source))
-                                        : proposal.analysis.offered() && !proposal.analysis.leftOverCues();
+                                        : proposal.analysis.offered() && !proposal.analysis.leftOverCues(cuesGoWithGrid(source));
     case GridOverCuesNoteRole:
-        return gridOverCuesNote(proposal.analysis);
+        return gridOverCuesNote(proposal.analysis, cuesGoWithGrid(source));
     case RestoreAnywayTextRole:
-        return restoreAnywayText(proposal.analysis);
+        return restoreAnywayText(proposal.analysis, cuesGoWithGrid(source));
     case GridOverCuesAnsweredRole:
         return proposal.analysis.gridOverCuesAnswered;
     case PadsNoteRole:
@@ -606,7 +608,8 @@ void RestoreProposalListModel::setStagedChanges(int index, QStringList changeIds
     const int row = rowOfSourceIndex(index);
     if (row >= 0) {
         emit dataChanged(this->index(row), this->index(row),
-                         {StagedRole, AnalysisStagedRole, TickableRole, ChangedSinceChosenRole, LeftBySelectAllRole});
+                         {StagedRole, AnalysisStagedRole, TickableRole, ChangedSinceChosenRole, LeftBySelectAllRole,
+                          GridOverCuesNoteRole, RestoreAnywayTextRole});
     }
 }
 
@@ -734,6 +737,11 @@ bool RestoreProposalListModel::isMetadataStaged(int index) const
 {
     const QStringList changes = stagedChanges(index);
     return !std::all_of(changes.begin(), changes.end(), isAnalysisChange);
+}
+
+bool RestoreProposalListModel::cuesGoWithGrid(int index) const
+{
+    return m_proposals[static_cast<std::size_t>(index)].cuesOffered && isMetadataStaged(index);
 }
 
 bool RestoreProposalListModel::isAnalysisStaged(int index) const

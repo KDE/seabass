@@ -7,6 +7,7 @@
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
+#include <limits>
 #include <exception>
 #include <filesystem>
 #include <map>
@@ -189,6 +190,48 @@ void addCueOrigins(MetadataRestoreProposal &proposal, MetadataStore &store, cons
     }
 }
 
+// The cue points the same save leaves on the track, where its cues go
+// back with the grid (#453): each library's list as written, and the
+// backup's own, on rekordbox's timeline (the one the scan gives and the
+// grid check measures on: MetadataRestoreProposal::cuesNow() the other
+// way round).
+infrastructure::local::CuesAfterRestore cuesAfterRestore(const MetadataRestoreProposal &proposal)
+{
+    const auto &rows = proposal.stickTrack.catalogRows;
+    // Each Engine row by its own shift (about 25 ms apart with the import
+    // mark and without); the backup's own cue points by the first row's.
+    const auto shiftOf = [&proposal](const domain::CatalogRowRef &row) {
+        return proposal.cuesEngineShiftMs ? *proposal.cuesEngineShiftMs - row.cueTimelineShiftMs : 0.0;
+    };
+    const auto engine = std::find_if(rows.begin(), rows.end(), [](const auto &row) { return row.format == "engine"; });
+    const double firstShiftMs = engine != rows.end() ? shiftOf(*engine) : 0.0;
+    const auto onRekordboxTimeline = [](std::vector<domain::CuePoint> cues, double shiftMs) {
+        for (domain::CuePoint &cue : cues) {
+            cue.positionMs -= shiftMs;
+            cue.loopEndMs -= cue.isLoop ? shiftMs : 0.0;
+        }
+        return cues;
+    };
+    infrastructure::local::CuesAfterRestore after;
+    after.gridsOwn = onRekordboxTimeline(proposal.cues, firstShiftMs);
+    for (const auto &row : rows) {
+        if (!proposal.cuesGoTo(row, true)) {
+            continue;
+        }
+        if (row.format == "engine") {
+            try {
+                after.engine[std::stoll(row.sourceId)] =
+                    onRekordboxTimeline(proposal.cuesFor(row.format, row.sourceId), shiftOf(row));
+            } catch (const std::exception &) {
+                // Not a row id: the change measures the row's own cues.
+            }
+        } else if (!after.rekordbox) {
+            after.rekordbox = onRekordboxTimeline(proposal.cuesFor(row.format, row.sourceId), firstShiftMs);
+        }
+    }
+    return after;
+}
+
 // The stick against the backup's beat grids and waveforms (#149): every
 // matched track, the ones with nothing else to restore too. On a
 // background thread, like the scan.
@@ -236,7 +279,10 @@ MetadataRestoreAnalysisResult runAnalysisTask(QString libraryPath, int stickTrac
             } catch (const std::exception &) {
                 continue;
             }
-            proposal.analysis = planner.offerFor(proposal.stickTrack, rowId);
+            // Measured too against the cue points the same save leaves where
+            // the track's cues go back with its grid (#453).
+            const auto cuesAfter = proposal.cuesOffered ? std::optional(cuesAfterRestore(proposal)) : std::nullopt;
+            proposal.analysis = planner.offerFor(proposal.stickTrack, rowId, cuesAfter ? &*cuesAfter : nullptr);
             if (proposal.analysis.kind != domain::RestoreAnalysisOffer::Kind::Nothing) {
                 sayWhereFrom(proposal, sources);
                 addCueOrigins(proposal, store, from.stick, cueOrigins, ownCueOrigins, namesOnStick, libraryPath,
@@ -1028,8 +1074,11 @@ void MetadataRestoreController::restoreGridAnyway(int row, bool anyway)
     if (index < 0 || writing()) {
         return;
     }
-    const auto &offer = m_model.proposals()[static_cast<std::size_t>(index)].analysis;
-    if (!offer.offered() || offer.gridOverCues == domain::RestoreAnalysisOffer::OverCues::GoesIn) {
+    const auto &proposal = m_model.proposals()[static_cast<std::size_t>(index)];
+    const auto &offer = proposal.analysis;
+    if (!offer.offered()
+        || offer.overCues(m_model.isMetadataStaged(index) && proposal.cuesOffered)
+               == domain::RestoreAnalysisOffer::OverCues::GoesIn) {
         return;
     }
     // Off first: what is staged was made with the answer before.
@@ -1058,46 +1107,6 @@ void MetadataRestoreController::unstageAnalysis(int row)
     }
 }
 
-// The cue points the same save leaves on the track, where its cues go
-// back with the grid (#453): each library's list as written, and the
-// backup's own, on rekordbox's timeline (the one the scan gives and the
-// grid check measures on: MetadataRestoreProposal::cuesNow() the other
-// way round).
-namespace
-{
-RestoreBackedUpAnalysisChange::CuesAfterRestore cuesAfterRestore(const MetadataRestoreProposal &proposal)
-{
-    const auto &rows = proposal.stickTrack.catalogRows;
-    const auto engine = std::find_if(rows.begin(), rows.end(), [](const auto &row) { return row.format == "engine"; });
-    const double shiftMs = proposal.cuesEngineShiftMs && engine != rows.end()
-                               ? *proposal.cuesEngineShiftMs - engine->cueTimelineShiftMs
-                               : 0.0;
-    const auto onRekordboxTimeline = [shiftMs](std::vector<domain::CuePoint> cues) {
-        for (domain::CuePoint &cue : cues) {
-            cue.positionMs -= shiftMs;
-            cue.loopEndMs -= cue.isLoop ? shiftMs : 0.0;
-        }
-        return cues;
-    };
-    RestoreBackedUpAnalysisChange::CuesAfterRestore after;
-    after.gridsOwn = onRekordboxTimeline(proposal.cues);
-    for (const auto &row : rows) {
-        if (!proposal.cuesGoTo(row, true)) {
-            continue;
-        }
-        if (row.format == "engine") {
-            try {
-                after.engine[std::stoll(row.sourceId)] = onRekordboxTimeline(proposal.cuesFor(row.format, row.sourceId));
-            } catch (const std::exception &) {
-                // Not a row id: the change measures the row's own cues.
-            }
-        } else if (!after.rekordbox) {
-            after.rekordbox = onRekordboxTimeline(proposal.cuesFor(row.format, row.sourceId));
-        }
-    }
-    return after;
-}
-}  // namespace
 
 std::vector<std::unique_ptr<PendingChange>> MetadataRestoreController::changesFor(const Wanted &wanted,
                                                                                   int itemCountHint) const
@@ -1114,7 +1123,10 @@ std::vector<std::unique_ptr<PendingChange>> MetadataRestoreController::changesFo
     // A grid that would go over cue points set on today's grid goes only
     // where the person answered "Restore the grid anyway" on its row
     // (#453): nothing else stages it, Select All included.
-    const bool withAnalysis = wanted.analysis && proposal.analysis.offered() && !proposal.analysis.leftOverCues();
+    // Measured against the cue points the save leaves: the backup's where
+    // its cues are wanted too, else the stick's.
+    const bool cuesToo = wanted.metadata && proposal.cuesOffered;
+    const bool withAnalysis = wanted.analysis && proposal.analysis.offered() && !proposal.analysis.leftOverCues(cuesToo);
     const bool metadata = wanted.metadata && proposal.metadataGoes(withAnalysis);
 
     // Before the cues: analysis files that are gone are there again when
@@ -1154,7 +1166,13 @@ std::vector<std::unique_ptr<PendingChange>> MetadataRestoreController::changesFo
             proposal.analysis.engineRows, QString::fromStdString(proposal.stickTrack.title), itemCountHint,
             rekordboxCues);
         change->setBackedUpCueOrigins(proposal.cueOrigins);
-        change->setGridOverCuesAnswered(proposal.analysis.gridOverCuesAnswered);
+        // As far as the row said: more cue points off the beat at the save
+        // leave the track all the same.
+        const auto &offer = proposal.analysis;
+        change->setGridOverCuesAnswered(offer.gridOverCuesAnswered,
+                                        offer.overCues(cuesToo) == domain::RestoreAnalysisOffer::OverCues::OffTheBeat
+                                            ? offer.offBeat(cuesToo)
+                                            : std::numeric_limits<int>::max());
         if (metadata) {
             change->setCuesAfterRestore(cuesAfterRestore(proposal));
         }

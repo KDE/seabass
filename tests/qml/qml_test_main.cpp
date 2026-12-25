@@ -6126,6 +6126,14 @@ public:
     // row with no offer gets one that replaces; a refused one is refused.
     Q_INVOKABLE bool setGridOverCues(QObject *controller, int row, const QString &finding, int count)
     {
+        return setGridOverCuesWithCues(controller, row, finding, count, finding, count);
+    }
+    // The same, with the finding against the cue points the same save
+    // restores apart (S1 of #453): "GoesIn" there means the restored cues
+    // sit on the backup's grid.
+    Q_INVOKABLE bool setGridOverCuesWithCues(QObject *controller, int row, const QString &finding, int count,
+                                             const QString &withCues, int withCuesCount)
+    {
         auto *restore = qobject_cast<seabass::gui::MetadataRestoreController *>(controller);
         if (restore == nullptr) {
             return false;
@@ -6159,6 +6167,10 @@ public:
         }
         offer.gridOverCues = finding == QLatin1String("OffTheBeat") ? OverCues::OffTheBeat : OverCues::CannotTell;
         offer.cuesOffBeat = count;
+        offer.gridOverCuesWithCues = withCues == QLatin1String("OffTheBeat") ? OverCues::OffTheBeat
+                                     : withCues == QLatin1String("CannotTell") ? OverCues::CannotTell
+                                                                               : OverCues::GoesIn;
+        offer.cuesOffBeatWithCues = withCuesCount;
         result.sticks = {{"uuid-rv2", "RV2", "2026-12-07T08:00:00Z"}, {"uuid-old", "RV2", "2026-11-01T08:00:00Z"}};
         restore->applyAnalysisResult(std::move(result));
         return true;

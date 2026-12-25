@@ -348,8 +348,16 @@ ChangeOutcome RestoreBackedUpAnalysisChange::apply(SaveContext &ctx)
     };
     // A grid that would move the beat from under a cue point set on
     // today's grid (#453): the whole analysis stays, and the save says why.
+    // Answered "anyway": as far as the row said.
+    const auto leaves = [&](const application::RestoredGridFinding &finding) {
+        return finding.over != application::GridOverCues::GoesIn
+               && !(m_gridOverCuesAnswered && application::anywayCovers(finding, m_gridOverCuesUpTo));
+    };
     const auto leaveOverCues = [&](const application::RestoredGridFinding &finding) {
-        const std::string why = application::gridOverCuesReason(finding, "the backup's beat grid");
+        const std::string why =
+            m_gridOverCuesAnswered
+                ? application::gridOverCuesReason(finding, "the backup's beat grid", m_gridOverCuesUpTo)
+                : application::gridOverCuesReason(finding, "the backup's beat grid");
         ctx.log().record(std::string(Label) + ": " + name + ": Analysis left as it is, nothing written: " + why);
         noteLeftOverCues(ctx, id(), subject(), why);
         return ChangeOutcome::skip();
@@ -427,7 +435,7 @@ ChangeOutcome RestoreBackedUpAnalysisChange::apply(SaveContext &ctx)
 
         // Each set's grid under the cue points set on its grid now, before
         // anything is written (#453).
-        if (!m_gridOverCuesAnswered) {
+        {
             for (const auto &[setKey, a] : bySet) {
                 const auto putBack = datPutBack.find(setKey);
                 if (putBack == datPutBack.end()) {
@@ -437,7 +445,7 @@ ChangeOutcome RestoreBackedUpAnalysisChange::apply(SaveContext &ctx)
                 const auto finding =
                     local::anlzSetGridOverCues(pathFromUtf8(pioneer), a->analyzePath, now == datNow.end() ? std::nullopt : now->second,
                                     putBack->second, m_cuesAfter.rekordbox, m_cuesAfter.gridsOwn);
-                if (finding.over != application::GridOverCues::GoesIn) {
+                if (leaves(finding)) {
                     return leaveOverCues(finding);
                 }
             }
@@ -571,14 +579,14 @@ ChangeOutcome RestoreBackedUpAnalysisChange::apply(SaveContext &ctx)
                                                             : preview.reason));
                 }
                 // The grid under the row's cue points (#453).
-                if (!m_gridOverCuesAnswered && preview.outcome != Outcome::AlreadyThere) {
+                if (preview.outcome != Outcome::AlreadyThere) {
                     const auto after = m_cuesAfter.engine.find(row);
                     const auto finding = writer.keptGridOverCues(
                         std::to_string(row), *engineAnalysis->analysis.engineColumns,
                         after != m_cuesAfter.engine.end() ? application::CuesToMeasure::these(after->second)
                                                           : application::CuesToMeasure::rowsNow(),
                         m_cuesAfter.gridsOwn);
-                    if (finding.over != application::GridOverCues::GoesIn) {
+                    if (leaves(finding)) {
                         return leaveOverCues(finding);
                     }
                 }

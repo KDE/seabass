@@ -68,16 +68,27 @@ struct RestoreAnalysisOffer
     // (GoesIn), one would end up off it, or that cannot be told. Then the
     // whole analysis stays, unless the person answers "Restore the grid
     // anyway" on the row (never Select All).
+    // Measured against the cue points as the stick has them, and again
+    // against those the same save leaves where the track's cues are
+    // restored with the grid (...WithCues): every question takes the one
+    // for what is staged, `cuesToo`.
     enum class OverCues { GoesIn, OffTheBeat, CannotTell };
     OverCues gridOverCues = OverCues::GoesIn;
     // OffTheBeat: how many cue points would end up off the beat.
     int cuesOffBeat = 0;
+    OverCues gridOverCuesWithCues = OverCues::GoesIn;
+    int cuesOffBeatWithCues = 0;
     bool gridOverCuesAnswered = false;
 
     bool offered() const { return kind == Kind::FillsAGap || kind == Kind::Replaces; }
+    OverCues overCues(bool cuesToo) const { return cuesToo ? gridOverCuesWithCues : gridOverCues; }
+    int offBeat(bool cuesToo) const { return cuesToo ? cuesOffBeatWithCues : cuesOffBeat; }
     // Offered, and a tick of its own leaves it as it is: the person has not
     // answered a grid that would go over cue points.
-    bool leftOverCues() const { return offered() && gridOverCues != OverCues::GoesIn && !gridOverCuesAnswered; }
+    bool leftOverCues(bool cuesToo) const
+    {
+        return offered() && overCues(cuesToo) != OverCues::GoesIn && !gridOverCuesAnswered;
+    }
     // Put back, the set `analyzePath` names has its .EXT.
     bool bringsCueFile(const std::string &analyzePath) const;
 };
