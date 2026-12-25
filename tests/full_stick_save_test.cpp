@@ -40,6 +40,7 @@
 #include "gui/edit/changes/repair_artwork_change.hpp"
 #include "gui/edit/changes/restore_backups_change.hpp"
 #include "gui/edit/changes/restore_metadata_change.hpp"
+#include "gui/edit/changes/sync_plan_change.hpp"
 #include "gui/edit/pending_change.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/edit/save_loop.hpp"
@@ -515,6 +516,51 @@ void importRecordNotLevel()
     check(testing::fileBytes(pathFromUtf8(stick.engineDb)) == was, "not level: Engine's database is not written without room");
 }
 
+// Engine's cues onto the rekordbox track write no row of export.pdb, but the
+// save backs it up on the way: refused before the first write, not there.
+void syncCountsExportPdb()
+{
+    Stick stick("sync-export-pdb");
+    const auto sync = [&stick] {
+        domain::SyncPlan plan;
+        plan.kind = domain::SyncPlan::Kind::BOnly;
+        plan.direction = domain::SyncPlan::Direction::ToA;
+        plan.match.trackA = stick.track;
+        plan.match.trackB.format = "engine";
+        plan.match.trackB.sourceId = stick.engineId;
+        plan.match.trackB.title = "On Engine";
+        plan.cuesToApply = {domain::CuePoint{domain::CuePoint::Kind::Hot, 1, 1000.0, "", "synced"}};
+        return std::make_shared<SyncPlanChange>(stick.pioneerQ(), stick.engineQ(), plan, 1);
+    };
+    std::uint64_t free = 0;
+    const auto before = stick.contents();
+    backup::setFreeBytesMeterForTesting([&free](const fs::path &) { return std::optional<std::uint64_t>(free); });
+    std::uint64_t needed = 0;
+    {
+        application::CancellationToken token;
+        SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, stick.pioneerQ(), stick.engineQ());
+        std::vector<BackupTarget> targets = sync()->filesToBackup(ctx);
+        std::uint64_t backedUpFirst = 0;
+        for (const BackupTarget &target : targets) {
+            std::error_code ec;
+            const std::uintmax_t size = fs::file_size(pathFromUtf8(target.file), ec);
+            backedUpFirst += ec ? 0 : size;
+        }
+        targets.push_back({pathToUtf8(stick.pioneer / "rekordbox" / "export.pdb"), {}});
+        const auto room = ctx.shortOfRoom(targets, {});
+        check(room.has_value(), "sync: a full stick is short of room");
+        needed = room ? room->needed - backedUpFirst : 0;
+    }
+    free = needed - 1;
+    const auto full = save(stick, {sync()});
+    check(refusedForRoom(full), "sync: refused before it writes: " + full.error.toStdString());
+    same(before, stick.contents(), "sync: refused");
+    backup::clearSaveInProgress(stick.backups());
+    free = needed;
+    const auto saved = save(stick, {sync()});
+    check(saved.error.isEmpty(), "sync: saved with one byte more: " + saved.error.toStdString());
+}
+
 // The covers a repair brings into the library are counted, and Engine's
 // database also for the rest of a batch, which declares nothing.
 void covers()
@@ -656,6 +702,7 @@ int main(int argc, char **argv)
         {"a save that fits goes on", fits},
         {"cues of many OneLibrary tracks", manyOneLibraryTracks},
         {"the import record is not level", importRecordNotLevel},
+        {"a sync counts export.pdb", syncCountsExportPdb},
         {"covers and the rest of a batch", covers},
         {"an earlier save's note stays", earlierNote},
         {"room that can't be measured", cannotBeMeasured},
