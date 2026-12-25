@@ -174,8 +174,25 @@ int main(int argc, char **argv)
         for (const std::string &chosen : {twins->composed, third}) {
             const TrackDeletePlan plan = reader.plan(pathToUtf8(stick.root / pathFromUtf8(chosen)));
             require(plan.fileUnsure, chosen + ": beside a file no library names, it is not known which is meant");
-            requireRefusal(plan, QStringLiteral("more than one file of this name"));
+            requireRefusal(plan, plan.twoFiles ? QStringLiteral("two files on the stick") : QStringLiteral("more than one file of this name"));
         }
+        // As exFAT has it: the third spelling opens as one of the two, and
+        // the folder lists only those. No library names a missing file.
+        const fs::path opens = stick.root / pathFromUtf8(third);
+        const bool made = !fs::exists(opens);
+        if (made) {
+            std::ofstream(opens) << "one of the two";
+        }
+        infrastructure::paths::setFolderListingRuleForTesting([hidden = pathToUtf8(opens.filename())](const fs::path &, std::set<std::string> &names) {
+            names.erase(hidden);
+        });
+        const TrackDeletePlan plan = reader.plan(pathToUtf8(stick.root / pathFromUtf8(twins->composed)));
+        infrastructure::paths::setFolderListingRuleForTesting({});
+        if (made) {
+            fs::remove(opens);
+        }
+        require(plan.fileUnsure && plan.twoFiles, "two files that are there: the plan says so");
+        requireRefusal(plan, QStringLiteral("\n1. Rename or remove one of them on your computer.\n2. Check the stick again"));
         std::cout << "case 5 (a third spelling beside a file no library names) OK\n";
     }
 

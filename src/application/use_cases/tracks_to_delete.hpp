@@ -38,9 +38,10 @@ domain::PlaylistTracksDeletion playlistTracksDeletion(const std::vector<domain::
 // The same for one file: which of `spellings`, the paths the libraries have
 // under `path`'s normalizedPathKey, are other files than `path`'s. nullopt
 // where it cannot be told what one of them means, also beside a file of the
-// key that no library names. The stick is asked only
-// when one is spelled another way than `path`.
+// key that no library names; `twoFiles` is then set where every spelling
+// opens a file (TrackInNoPlaylist::twoFiles). The stick is asked only when
+// one is spelled another way than `path`.
 std::optional<std::vector<std::string>> spellingsOfOtherFiles(const std::string &path, const std::vector<std::string> &spellings,
-                                                              const SameFile &same = {});
+                                                              const SameFile &same = {}, bool *twoFiles = nullptr);
 
 }  // namespace seabass::application

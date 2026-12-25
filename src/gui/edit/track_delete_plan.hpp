@@ -32,6 +32,7 @@ struct TrackDeletePlan
     // The stick cannot tell which file a row of the key means: every such
     // row is in `entry`, and nothing goes (trackDeleteRefusal()).
     bool fileUnsure = false;
+    bool twoFiles = false;  // and every spelling opens a file: no missing one to settle
     QStringList unreadable;
 };
 

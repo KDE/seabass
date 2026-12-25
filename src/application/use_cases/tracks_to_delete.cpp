@@ -154,7 +154,7 @@ domain::PlaylistTracksDeletion playlistTracksDeletion(const std::vector<domain::
 }
 
 std::optional<std::vector<std::string>> spellingsOfOtherFiles(const std::string &path, const std::vector<std::string> &spellings,
-                                                              const SameFile &same)
+                                                              const SameFile &same, bool *twoFiles)
 {
     std::vector<std::string> distinct{path};
     for (const std::string &spelling : spellings) {
@@ -169,6 +169,9 @@ std::optional<std::vector<std::string>> spellingsOfOtherFiles(const std::string 
     infrastructure::paths::FolderNames folders;
     const std::vector<SpelledFile> told = tellApartToDelete(distinct, same, folders);
     if (anyUnsure(told)) {
+        if (twoFiles) {
+            *twoFiles = allThere(distinct, folders);
+        }
         return std::nullopt;
     }
     for (std::size_t i = 1; i < distinct.size(); ++i) {

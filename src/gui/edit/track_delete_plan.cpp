@@ -48,7 +48,7 @@ TrackDeletePlan planTrackDelete(const QString &rekordboxPath, const QString &eng
             }
         }
     }
-    const auto others = application::spellingsOfOtherFiles(plan.entry.filePath, spellings);
+    const auto others = application::spellingsOfOtherFiles(plan.entry.filePath, spellings, {}, &plan.twoFiles);
     plan.fileUnsure = !others;
     plan.entry.otherFiles = others.value_or(std::vector<std::string>());
     for (const Library &library : libraries) {
@@ -107,6 +107,14 @@ QString trackDeleteRefusal(const TrackDeletePlan &plan, const QString &title)
     if (plan.streaming) {
         return QStringLiteral("\"%1\" is not deleted: it is a streaming track, with no file on this stick. Take it out of "
                               "its playlists instead.")
+            .arg(title);
+    }
+    if (plan.fileUnsure && plan.twoFiles) {
+        return QStringLiteral("\"%1\" is not deleted: two files on the stick have almost the same name, and Seabass "
+                              "cannot tell which one it means.\n"
+                              "1. Rename or remove one of them on your computer.\n"
+                              "2. Check the stick again, settle what Library Health lists as missing, and Save.\n"
+                              "3. Then delete the track.")
             .arg(title);
     }
     if (plan.fileUnsure) {
