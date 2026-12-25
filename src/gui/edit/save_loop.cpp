@@ -353,10 +353,6 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     // them started (changesACancelLetsLand()).
     QStringList landedKeys;
     std::vector<bool> finishesAUnit;
-    // Said only if the save's own rollback (below) does not put it right:
-    // that one starts from the copies taken before the save, so a stick it
-    // put back has nothing left of the change whose put-back failed.
-    std::optional<QString> changeUndoError;
     for (size_t index = 0; index < changes.size(); ++index) {
         const auto &change = changes[index];
         // Between units only: the rest of a unit a cancel arrived inside
@@ -391,8 +387,11 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             }
             // Whatever the change had already written, in any catalog, goes
             // back: a file removed from Engine but still listed by rekordbox
-            // is the one state a DJ cannot repair from the page.
-            changeUndoError = ctx.rollBackChange();
+            // is the one state a DJ cannot repair from the page. A file it
+            // cannot put back is in the stick's log, and the save's own
+            // rollback, below, starts from the copies taken before the save
+            // and says what is left.
+            ctx.rollBackChange();
             // And the changes before it go back too: the save lands whole
             // or not at all (SaveContext::rollBackSave(), below, once the
             // finish hooks have closed what they hold).
@@ -448,10 +447,6 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         // would have kept was kept, so the save reads as the failure it is
         // and not as a cancel (the pages decide on `cancelled` first).
         result.cancelled = false;
-        if (changeUndoError && rollbackError) {
-            result.error += QStringLiteral(", and putting back what it had already written failed (%1)")
-                                .arg(*changeUndoError);
-        }
         result.appliedIds.clear();
         result.skippedIds.clear();
     }
@@ -539,10 +534,33 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         if (rollbackError) {
             // The one case a failed save leaves something written: the
             // backup records are the way back, so they stay, and the note
-            // on the stick keeps Undo Last Save on offer.
-            result.error += QStringLiteral("; putting the stick back as it was before this save failed (%1), so "
-                                           "Undo Last Save restores this save's backup")
-                                .arg(*rollbackError);
+            // on the stick keeps Undo Last Save on offer. Which libraries
+            // are changed is what a DJ needs to know now (#470); the file
+            // and the reason are in the stick's log.
+            const bool undo = std::any_of(changes.begin(), changes.end(), [](const auto &change) {
+                return change->id() == QLatin1String("undo:last-save");
+            });
+            const QString thisSave = undo ? QStringLiteral("this undo") : QStringLiteral("this save");
+            QString left = ctx.notPutBack();
+            if (left.isEmpty()) {
+                left = QStringLiteral("The libraries");
+            }
+            if (result.error.endsWith(QLatin1Char('.'))) {
+                result.error.chop(1);
+            }
+            result.error += QStringLiteral(". Putting the stick back as it was before %1 failed. %2 may still hold what "
+                                           "%1 wrote; the other library files are as they were before it.")
+                                .arg(thisSave, left.left(1).toUpper() + left.mid(1));
+            if (undo) {
+                result.error += QStringLiteral(" The backup is kept. Make sure that the stick is plugged in and has some "
+                                               "room free, then press Undo Last Save again.");
+            } else if (ctx.hasBackup()) {
+                // Saved again first, the undo would go back only to what
+                // this save left.
+                result.error += QStringLiteral(" The backup is kept. Make sure that the stick is plugged in and has some "
+                                               "room free, then press Discard and Undo Last Save. It discards your changes "
+                                               "and restores this save's backup. Don't save again before that.");
+            }
         } else {
             // Everything went back, so the records this save took are
             // copies of a stick that never changed. Round 5 found one left

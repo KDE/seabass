@@ -550,16 +550,18 @@ int main()
             assert(!result.rolledBack && !result.backups.empty()
                    && "a save that could not go back whole keeps its backup for Undo");
             assert(fs::exists(created, ec) && "the file really was left behind");
-            // Said out loud, in the save's own error and in the stick's
-            // log: a rollback that could not tell is not a rollback that
-            // succeeded, and the backup is what to go back to.
-            assert(result.error.contains("putting back what it had already written failed")
+            // Said out loud, in the save's own error and, with the file and
+            // the reason, in the stick's log: a rollback that could not tell
+            // is not a rollback that succeeded, and the backup is what to go
+            // back to.
+            std::cout << "case 7 says: " << result.error.toStdString() << "\n";
+            assert(result.error.contains("Putting the stick back as it was before this save failed")
                    && "the save says the rollback failed");
-            if (!result.error.contains("could not tell whether")) {
-                std::cerr << "case 7: " << result.error.toStdString() << "\n";
-            }
-            assert(result.error.contains("could not tell whether") && "and says it is because it could not tell");
+            assert(result.error.contains("The backup is kept") && result.error.contains("Undo Last Save")
+                   && "and what to do about it");
             const std::string logText = read(stick / "Seabass" / "seabass.log");
+            assert(logText.find("could not tell whether") != std::string::npos
+                   && "the log says it is because it could not tell");
             assert(logText.find("putting back what the failed change had written FAILED") != std::string::npos
                    && "the stick's log says so too");
             assert(logText.find("put back 2 file(s)") == std::string::npos

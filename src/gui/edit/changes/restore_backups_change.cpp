@@ -4,6 +4,9 @@
 
 #include "gui/edit/changes/restore_backups_change.hpp"
 
+#include <algorithm>
+#include <cstdint>
+#include <optional>
 #include <set>
 
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
@@ -17,6 +20,7 @@
 #include "gui/edit/rekordbox_baseline_ledger.hpp"
 #include "gui/edit/save_context.hpp"
 #include "infrastructure/backup/filesystem_backup_store.hpp"
+#include "infrastructure/backup/stick_space.hpp"
 #include "infrastructure/local/rekordbox_baseline_file.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
@@ -60,6 +64,34 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
                 .arg(missing.size())
                 .arg(m_backups.size())
                 .arg(missing.join(QStringLiteral(", "))));
+    }
+
+    // The room for all of them, before the first is put back: after it, what
+    // it replaced is kept on the stick as well, and an undo that stops at the
+    // second has to be put back itself, on a stick with less room than before
+    // (#470). A record whose figure can't be told is left to restore() below.
+    std::uint64_t needed = 0;
+    std::uint64_t takenByThen = 0;
+    std::optional<std::uint64_t> free;
+    for (auto it = m_backups.rbegin(); it != m_backups.rend(); ++it) {  // as they are restored
+        const std::string dir = it->backupDir.toStdString();
+        infrastructure::backup::FilesystemBackupStore store(dir);
+        std::uint64_t freedAfter = 0;
+        const std::uint64_t forThis = store.restoreSpaceNeeded(it->id.toStdString(), &freedAfter).value_or(0);
+        needed = std::max(needed, takenByThen + forThis);
+        takenByThen += forThis - freedAfter;
+        if (const auto here = infrastructure::backup::freeBytesIfKnown(pathFromUtf8(dir))) {
+            free = std::min(free.value_or(*here), *here);
+        }
+    }
+    if (free && *free < needed) {
+        ctx.log().record("undo: refused before anything was written: it could need " + std::to_string(needed)
+                         + " bytes, the stick has " + std::to_string(*free));
+        return ChangeOutcome::failure(
+            QStringLiteral("There is not enough space on the stick to undo the last save: it needs %1 MB free, and %2 MB "
+                           "is free. Nothing was changed, and the backup is kept. Make room on the stick, then press Undo "
+                           "Last Save again.")
+                .arg(megabytesText(needed, true), megabytesText(*free, false)));
     }
 
     // Everything the restores are about to overwrite, so a failure part-way

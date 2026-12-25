@@ -5,6 +5,8 @@
 #include "gui/edit/save_context.hpp"
 #include "infrastructure/backup/interrupted_save.hpp"
 
+#include <QStringList>
+
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/fs_remove.hpp"
 #include "infrastructure/long_paths.hpp"
@@ -1022,6 +1024,39 @@ std::optional<QString> SaveContext::rollBackChange()
     return firstError;
 }
 
+QString SaveContext::librariesOf(const std::vector<Checkpoint> &checkpoints, const std::set<std::string> &keys)
+{
+    QStringList names;
+    const auto add = [&names](const QString &name) {
+        if (!names.contains(name)) {
+            names << name;
+        }
+    };
+    for (const Checkpoint &checkpoint : checkpoints) {
+        if (!keys.contains(application::normalizedPathKey(checkpoint.original))) {
+            continue;
+        }
+        const std::string file = lowerCase(pathToGenericUtf8(pathFromUtf8(checkpoint.original)));
+        const std::string name = file.substr(file.rfind('/') + 1);
+        if (name == "export.pdb" || name == "exportext.pdb") {
+            add(QStringLiteral("DeviceLibrary"));
+        } else if (name.starts_with("exportlibrary.db")) {
+            add(QStringLiteral("OneLibrary"));
+        } else if (file.find("/database2/") != std::string::npos) {
+            add(QStringLiteral("Engine"));
+        } else if (file.find("/usbanlz/") != std::string::npos) {
+            add(QStringLiteral("the analysis files"));
+        } else {
+            add(QStringLiteral("other files"));
+        }
+    }
+    if (names.size() < 2) {
+        return names.join(QString());
+    }
+    const QString last = names.takeLast();
+    return names.join(QStringLiteral(", ")) + QStringLiteral(" and ") + last;
+}
+
 std::optional<QString> SaveContext::rollBackSave()
 {
     // Every writer closed before anything goes back, for the reason
@@ -1057,6 +1092,7 @@ std::optional<QString> SaveContext::rollBackSave()
     for (const std::string &database : databases) {
         setAsideMixedSidecars(database, notPutBack);
     }
+    m_notPutBack = librariesOf(m_saveCheckpoints, notPutBack);
     if (hasStick()) {
         log().record(firstError ? "save: putting the stick back as it was before this save FAILED: "
                                       + firstError->toStdString()

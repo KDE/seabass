@@ -1195,7 +1195,8 @@ std::uint64_t FilesystemBackupStore::restoreSpaceNeeded(const std::vector<std::p
     return current + largest + growth.bytes() + HeadroomBase + HeadroomPerFile * entries.size();
 }
 
-std::optional<std::uint64_t> FilesystemBackupStore::restoreSpaceNeeded(const std::string &id) const
+std::optional<std::uint64_t> FilesystemBackupStore::restoreSpaceNeeded(const std::string &id,
+                                                                       std::uint64_t *freedAfter) const
 {
     const fs::path dir = m_baseDirectory / pathFromUtf8(id);
     const Manifest manifest = readManifest(dir);
@@ -1203,6 +1204,12 @@ std::optional<std::uint64_t> FilesystemBackupStore::restoreSpaceNeeded(const std
     std::string ignored;
     if (!openArchive(dir, manifest.entries, &ignored, opened)) {
         return std::nullopt;  // a figure without the archive's sizes would read as a real one
+    }
+    if (freedAfter) {
+        *freedAfter = 0;
+        for (const std::size_t index : opened.indexes) {
+            *freedAfter = std::max<std::uint64_t>(*freedAfter, opened.reader->entries()[index].size);
+        }
     }
     return restoreSpaceNeeded(manifest.entries, opened);
 }

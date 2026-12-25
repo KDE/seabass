@@ -295,6 +295,12 @@ public:
     // go back together, as they were. Returns the first file that could not
     // be put back; the save's backup records are then the way back.
     std::optional<QString> rollBackSave();
+    // After a rollBackSave() that failed: what holds files it could not put
+    // back, by the names the libraries have on screen ("DeviceLibrary and
+    // Engine"). Empty when all went back.
+    QString notPutBack() const { return m_notPutBack; }
+    // Whether this save has made a backup to undo it from.
+    bool hasBackup() const { return !m_backups.empty(); }
 
     // A database this save wrote through a connection that keeps a
     // write-ahead log, and how to fold it. Registered by whoever opens the
@@ -431,6 +437,9 @@ private:
         // change that drops this checkpoint must not delete the copy.
         bool keptForSave = false;
     };
+    // Which libraries the files in `keys` (normalizedPathKey) are of, by the
+    // names they have on screen.
+    static QString librariesOf(const std::vector<Checkpoint> &checkpoints, const std::set<std::string> &keys);
     // Puts every checkpoint in `checkpoints` back, newest first: copies
     // over, files that did not exist removed. Fills `notPutBack` with the
     // ones that did not go back and counts in `putBack` the ones that did;
@@ -445,6 +454,7 @@ private:
     // A scratch copy (a redirectWrites() target) or one of its sidecars.
     bool isScratchCopy(const std::string &file) const;
     bool m_saveFailed = false;
+    QString m_notPutBack;
     // The .seabass-stale files setAsideMixedSidecars() made in this save,
     // removed again once rollBackSave() has put everything back.
     std::vector<std::string> m_setAsideThisSave;

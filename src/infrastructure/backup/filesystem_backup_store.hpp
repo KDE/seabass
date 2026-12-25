@@ -123,8 +123,9 @@ public:
     // deflated, so at most the files' own size), the largest file written
     // whole beside its old copy before the rename, the clusters that files
     // that come back bigger, or are gone, take (ClusterGrowth), and a margin
-    // for the record's own files.
-    std::optional<std::uint64_t> restoreSpaceNeeded(const std::string &id) const;
+    // for the record's own files. `freedAfter`, when given, receives the part
+    // that is free again once it is done: the largest file's temporary one.
+    std::optional<std::uint64_t> restoreSpaceNeeded(const std::string &id, std::uint64_t *freedAfter = nullptr) const;
     // Whether restore(id) has what it needs: the record's directory, a
     // manifest this build wrote with at least one entry, and its archive.
     // For an undo that restores several records and must not start on the
