@@ -1044,6 +1044,40 @@ bool isPioneerTracksChildPath(SaveContext &ctx, const QString &pioneerRoot, cons
 
 namespace
 {
+// #443: a library has several playlists or folders at `path`, so Browse
+// changes none of them: which program does, and in what words. Nothing
+// where each library has one at most. Which of them is meant shows once
+// their names differ, whichever is renamed.
+struct SeveralAt
+{
+    QString libraries;
+    QString rename;
+};
+std::optional<SeveralAt> severalAt(const PairedPlaylists &stick, const std::string &path)
+{
+    const auto several = [&](const std::vector<PlaylistPathsRead::Node> &nodes) {
+        return std::count_if(nodes.begin(), nodes.end(), [&](const auto &node) { return node.path == path; }) > 1;
+    };
+    const QString rekordbox = productName(domain::product_names::kRekordbox);
+    const QString engine = productName(domain::product_names::kEngineDj);
+    const auto renameIn = [&](const QString &program) {
+        return QStringLiteral("rename one of the playlists \"%1\" in %2 to a name nothing else has")
+            .arg(QString::fromStdString(path), program);
+    };
+    QStringList pioneer;
+    if (several(stick.rekordbox)) {
+        pioneer << rekordbox;
+    }
+    if (several(stick.oneLibrary)) {
+        pioneer << QStringLiteral("OneLibrary");
+    }
+    if (!pioneer.isEmpty()) {
+        return SeveralAt{pioneer.join(QStringLiteral(" and ")),
+                         renameIn(rekordbox) + QStringLiteral(" and export to the stick again")};
+    }
+    return several(stick.engine) ? std::optional(SeveralAt{engine, renameIn(engine)}) : std::nullopt;
+}
+
 // Why Seabass cannot tell (#411), and what the user can do about it.
 // `outcome` says what it does not do. What to do depends on what each
 // library has: with `stick` the text names it, one step at a time, and in
@@ -1103,11 +1137,19 @@ QString unsureTracksChildConflictText(const QString &libraries, const domain::Un
     if (!stick) {
         return what + QStringLiteral("Check the library in Library Health: it says what you can do.");
     }
+    if (const auto several = severalAt(*stick, child.childPath)) {
+        return what
+               + QStringLiteral("There is more than one \"%1\" in %2, and Browse cannot tell which one you mean. First %3. "
+                                "Then check the library again: it says what is left to do.")
+                     .arg(QString::fromStdString(child.childPath), several->libraries, several->rename);
+    }
     const QString own = QStringLiteral("If it is a playlist of your own, move it out of the folder in Browse.");
     // The child's own name, which says it is that playlist.
     const std::string givenPath = child.folderPath + "/" + given.toStdString();
+    const auto severalGiven = severalAt(*stick, givenPath);
     const QString toGiven =
-        stick->allowsRename(child.childPath, givenPath)
+        severalGiven ? QStringLiteral("first %1").arg(severalGiven->rename)
+        : stick->allowsRename(child.childPath, givenPath)
             ? QStringLiteral("rename \"%1\" to \"%2\" in Browse").arg(name, given)
             : QStringLiteral("first rename the other playlist \"%1\" in Browse to a name nothing else has")
                   .arg(QString::fromStdString(givenPath));
