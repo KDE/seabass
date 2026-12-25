@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -37,6 +38,10 @@ public:
 
     infrastructure::engine::ArtworkSourceProbe probe();
     infrastructure::engine::ArtworkSourceReader reader();
+
+    // How large the image is that probe() found for this track, for the room
+    // a repair needs; a large cover's size when it was not asked.
+    std::uint64_t bytesFound(std::int64_t trackId) const;
 
     // The stick backups that could not be searched, as a sentence for the
     // page; empty when all of those asked could be.

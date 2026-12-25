@@ -449,7 +449,8 @@ public:
     //   OneLibrary at least 4.2 MiB, however small it is: its -wal takes the
     //   pages of every commit until SQLite folds it;
     // - the clusters the files grow by for good (ClusterGrowth), by what a
-    //   save can add to each kind of file (sizeAfterSave()). They are still
+    //   save can add to each kind of file (sizeAfterSave()) and what a change
+    //   says it adds beyond that (BackupTarget::adds). They are still
     //   taken when the putting back begins. A -wal or -journal that is there
     //   counts whole: the save removes it, and it goes back too.
     //   FilesystemBackupStore::restoreSpaceNeeded() counts clusters the same

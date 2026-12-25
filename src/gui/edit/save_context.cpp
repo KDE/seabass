@@ -927,6 +927,7 @@ std::uint64_t SaveContext::roomToPutBack(const std::vector<BackupTarget> &target
         std::string file;
         std::uint64_t changes = 0;
         bool created = false;
+        std::uint64_t adds = 0;
     };
     std::map<std::string, Written> files;
     for (const BackupTarget &target : targets) {
@@ -935,6 +936,7 @@ std::uint64_t SaveContext::roomToPutBack(const std::vector<BackupTarget> &target
             written.file = target.file;
             ++written.changes;
             written.created = written.created || target.removeOnRestoreIfAbsent;
+            written.adds += target.adds;
         }
     }
     std::uint64_t largest = 0;
@@ -970,7 +972,8 @@ std::uint64_t SaveContext::roomToPutBack(const std::vector<BackupTarget> &target
                 growth.add(0, bytes);
             }
         }
-        growth.add(size, sizeAfterSave(written.file, ec ? std::nullopt : std::optional<std::uint64_t>(size), written.changes));
+        growth.add(size, sizeAfterSave(written.file, ec ? std::nullopt : std::optional<std::uint64_t>(size), written.changes)
+                             + written.adds);
     }
     return largestDatabase == 0 ? 0 : std::max(largestDatabase, log) + largest + growth.bytes() + Base;
 }

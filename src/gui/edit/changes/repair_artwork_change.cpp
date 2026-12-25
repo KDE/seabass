@@ -9,11 +9,14 @@
 #include "gui/edit/save_context.hpp"
 #include "gui/artwork_rescue_sources.hpp"
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
 
+#include <filesystem>
 #include <map>
 #include <stdexcept>
 #include <memory>
 #include <string>
+#include <system_error>
 #include <vector>
 
 namespace seabass::gui
@@ -191,6 +194,27 @@ std::vector<BackupTarget> RepairArtworkChange::filesToBackup(SaveContext &) cons
         return {};
     }
     return {{databaseOf(m_enginePath), Label}};
+}
+
+void RepairArtworkChange::imagesForEngineDatabase(std::map<std::string, std::uint64_t> &images) const
+{
+    // As repairArtwork() decides it: into the track's own row where that keeps
+    // an image, or into a row two tracks may share where the library does.
+    const bool ownRow = m_entry.storage == infrastructure::engine::ArtworkStorage::InDatabaseUnreadable;
+    if (!ownRow && !m_entry.libraryCoversInDatabase.value_or(true)) {
+        return;
+    }
+    if (m_entry.imageOnStick.empty()) {
+        if (m_entry.otherSource && m_rescue) {
+            images[id().toStdString()] = m_rescue->bytesFound(m_entry.trackId);
+        }
+        return;
+    }
+    std::error_code ec;
+    const std::uintmax_t size = std::filesystem::file_size(pathFromUtf8(m_entry.imageOnStick), ec);
+    if (!ec) {
+        images[ownRow ? id().toStdString() : m_entry.imageOnStick] = size;
+    }
 }
 
 namespace

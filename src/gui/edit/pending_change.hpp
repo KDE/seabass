@@ -7,6 +7,8 @@
 #include <QString>
 #include <QStringList>
 
+#include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -31,6 +33,9 @@ struct BackupTarget
     // is skipped, and Undo leaves whatever the save created. Opt-in: a
     // file some other program might create later is not Undo's to delete.
     bool removeOnRestoreIfAbsent = false;
+    // What the change adds to `file` beyond what any change may
+    // (SaveContext::roomToPutBack()), as images kept in a database.
+    std::uint64_t adds = 0;
 };
 
 // What a change wrote onto the rekordbox side of a stick: a track's
@@ -265,6 +270,11 @@ public:
         (void)ctx;
         return {};
     }
+
+    // The images it writes into Engine's database itself, in bytes, each
+    // under a name of its own: several changes may bring the same one, and it
+    // is stored once. For the room the save asks for before it starts.
+    virtual void imagesForEngineDatabase(std::map<std::string, std::uint64_t> &images) const { (void)images; }
 
     // Files it replaces without declaring them above: Undo Last Save's.
     // The save waits for another program to close them before it starts.

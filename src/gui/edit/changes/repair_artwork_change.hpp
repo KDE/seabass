@@ -56,6 +56,7 @@ public:
     QStringList formatsTouched() const override;
     QStringList targetPaths() const override { return {m_enginePath}; }
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
+    void imagesForEngineDatabase(std::map<std::string, std::uint64_t> &images) const override;
     ChangeOutcome apply(SaveContext &ctx) override;
 
     // The id this change will have, so the page can unstage it without

@@ -25,7 +25,10 @@
 #include "infrastructure/engine/engine_import_state.hpp"
 
 #include <algorithm>
+#include <cstdint>
 #include <exception>
+#include <map>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -333,7 +336,17 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             return change->formatsTouched().contains(QLatin1String("engine"))
                 && !dynamic_cast<const RestoreBackupsChange *>(change.get());
         })) {
-        mayWrite.push_back({engineDatabase, std::string()});
+        // The covers a repair keeps in it are larger than all its rows. Each
+        // brings its row and the links of its pages along.
+        std::map<std::string, std::uint64_t> images;
+        for (const auto &change : changes) {
+            change->imagesForEngineDatabase(images);
+        }
+        std::uint64_t added = 0;
+        for (const auto &[name, bytes] : images) {
+            added += bytes + bytes / 256 + 4096;
+        }
+        mayWrite.push_back({engineDatabase, std::string(), false, added});
     }
     const auto engineCounted = [&] {
         const std::string key = application::normalizedPathKey(engineDatabase);

@@ -12,6 +12,7 @@
 #endif
 
 #include <algorithm>
+#include <map>
 #include <system_error>
 
 namespace seabass::gui
@@ -49,6 +50,7 @@ struct ArtworkRescueSources::Impl
 {
     explicit Impl(std::vector<fs::path> archives) : backups(std::move(archives)) {}
     infrastructure::stick_backup::BackupArtworkLookup backups;
+    std::map<std::int64_t, std::uint64_t> found;  // by track, in bytes
 };
 
 ArtworkRescueSources::ArtworkRescueSources(const std::string &backupDirectory, const std::string &stickRoot)
@@ -118,7 +120,19 @@ std::string ArtworkRescueSources::backupProblem() const
 
 infrastructure::engine::ArtworkSourceProbe ArtworkRescueSources::probe()
 {
-    return [this](const infrastructure::engine::ArtworkEntry &entry) { return !bytesFor(entry).empty(); };
+    return [this](const infrastructure::engine::ArtworkEntry &entry) {
+        const std::size_t bytes = bytesFor(entry).size();
+        if (bytes > 0) {
+            m_impl->found[entry.trackId] = bytes;
+        }
+        return bytes > 0;
+    };
+}
+
+std::uint64_t ArtworkRescueSources::bytesFound(std::int64_t trackId) const
+{
+    const auto found = m_impl->found.find(trackId);
+    return found == m_impl->found.end() ? 1024 * 1024 : found->second;
 }
 
 infrastructure::engine::ArtworkSourceReader ArtworkRescueSources::reader()
