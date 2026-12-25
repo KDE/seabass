@@ -3153,7 +3153,7 @@ bool PlaylistEditController::renamePlaylist(const QString &rekordboxPath,
         return false;
     }
     QString why;
-    const QString name = playlistName(newName, why);
+    const QString name = QString::fromStdString(typedPlaylistName(toStdTitles(titles), playlistName(newName, why).toStdString()));
     if (name.isEmpty()) {
         setErrorMessage(why);
         return false;
@@ -3443,7 +3443,7 @@ bool PlaylistEditController::renameFolder(const QString &rekordboxPath, const QS
 {
     setErrorMessage({});
     QString why;
-    const QString name = playlistName(newName, why);
+    const QString name = QString::fromStdString(typedPlaylistName({}, playlistName(newName, why).toStdString()));
     if (name.isEmpty()) {
         setErrorMessage(why);
         return false;

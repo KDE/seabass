@@ -263,13 +263,34 @@ struct PairedPlaylists
     static PairedPlaylists read(const QString &pioneerRoot, const QString &enginePath);
     // Whether `from` and `to` are one playlist that has two names now: a
     // folder and the Engine playlist it is paired with, or the tracks
-    // playlist in that folder in the one Pioneer library and in the other.
-    // Never where a library has both.
+    // playlist in that folder in the one Pioneer library and in the other;
+    // or one name whose accents are stored in two ways (#443). Never where a
+    // library has both.
     bool joins(const std::string &from, const std::string &to) const;
     // Whether Browse renames `from` to `to`: nothing has that name, or it
     // joins two.
     bool allowsRename(const std::string &from, const std::string &to) const;
 };
+// #443. A new name as Browse takes it for the playlist or folder these
+// titles name: its accents composed, as typing gives them, so that a name
+// confirmed as it is ends stored that way. In a folder whose own name is
+// stored otherwise, "<folder> tracks" is what Seabass calls the playlist it
+// makes there (#361), to the byte.
+std::string typedPlaylistName(const std::vector<std::string> &titles, const std::string &name);
+// Whether `path` has any letter an accent could be in.
+bool holdsAccents(const std::string &path);
+// #443: playlists or folders whose names look the same and are not, an
+// accent being stored in two ways: a conflict, in place of the findings for
+// the paths of `differing` it `covers`. Compared, each would be missing
+// where the other is. `path` is the name as it is typed.
+struct AccentConflict
+{
+    std::string path;
+    std::set<std::string> covers;
+    QString text;
+};
+std::vector<AccentConflict> accentConflicts(const std::vector<std::string> &differing, const PairedPlaylists &stick);
+
 // Whether the Pioneer library `format` with these `nodes` has the playlist
 // `path`: a playlist, or a folder paired with a tracks playlist that is in
 // it. Another folder of that name is none: following the playlist there

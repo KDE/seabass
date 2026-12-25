@@ -1044,6 +1044,13 @@ bool isPioneerTracksChildPath(SaveContext &ctx, const QString &pioneerRoot, cons
 
 namespace
 {
+// #443: two names that look the same: an accent is one letter with its
+// letter in the one, and a mark after it in the other.
+bool sameButForAccents(const std::string &a, const std::string &b)
+{
+    return a != b && application::composedPathSpelling(a) == application::composedPathSpelling(b);
+}
+
 // #443: a library has several playlists or folders at `path`, so Browse
 // changes none of them: which program does, and in what words. Nothing
 // where each library has one at most. Which of them is meant shows once
@@ -1159,6 +1166,22 @@ QString unsureTracksChildConflictText(const QString &libraries, const domain::Un
         const QString at = QString::fromStdString(there);
         if (child.otherAtFolder) {
             return QStringLiteral("first rename the other \"%1\" in %2 to a name nothing else has").arg(folder, engine);
+        }
+        // Typed, both are the composed one: only the other can be renamed,
+        // and the text says which that is, since they look the same.
+        const std::string holder = child.folderPath.substr(0, child.folderPath.size() - child.folderName.size());
+        const std::string composed = holder + application::composedPathSpelling(child.folderName);
+        if (there.starts_with(holder) && sameButForAccents(child.folderPath.substr(holder.size()), there.substr(holder.size()))) {
+            if (child.folderPath != composed && stick->allowsRename(child.folderPath, composed)) {
+                return QStringLiteral("first open Rename for the folder \"%1\" in Browse and confirm the name as it is, because "
+                                      "its accents are stored in another way than those of \"%2\" in %3")
+                    .arg(folder, at, engine);
+            }
+            if (there != composed && stick->allowsRename(there, composed)) {
+                return QStringLiteral("first open Rename for \"%2\" of %3 in Browse and confirm the name as it is, because its "
+                                      "accents are stored in another way than those of the folder \"%1\"")
+                    .arg(folder, at, engine);
+            }
         }
         return stick->joins(child.folderPath, there) && stick->joins(there, child.folderPath)
                    ? QStringLiteral("first give the folder \"%1\" and \"%2\" in %3 the same name in Browse").arg(folder, at, engine)
@@ -1739,6 +1762,27 @@ bool joinsChild(const PairedPlaylists &stick, const std::string &from, const std
     }
     return hasFrom && hasTo;
 }
+
+// Whether they are one name but for how an accent is stored (#443), each in
+// another library.
+bool joinsAccents(const PairedPlaylists &stick, const std::string &from, const std::string &to)
+{
+    if (!sameButForAccents(from, to)) {
+        return false;
+    }
+    bool hasFrom = false;
+    bool hasTo = false;
+    for (const auto *nodes : {&stick.engine, &stick.rekordbox, &stick.oneLibrary}) {
+        const std::size_t there = nodesAt(*nodes, from).size();
+        const std::size_t named = nodesAt(*nodes, to).size();
+        if (there + named > 1) {
+            return false;
+        }
+        hasFrom = hasFrom || there == 1;
+        hasTo = hasTo || named == 1;
+    }
+    return hasFrom && hasTo;
+}
 }  // namespace
 
 bool pioneerHasPlaylist(const std::vector<PlaylistPathsRead::Node> &nodes, const domain::PlaylistTracksChildren &pairs,
@@ -1797,12 +1841,129 @@ bool PairedPlaylists::joins(const std::string &from, const std::string &to) cons
             }
         }
     }
-    return unreadable.isEmpty() && parents.size() == 1 && (joinsFolder(*this, from, to) || joinsChild(*this, from, to));
+    return unreadable.isEmpty() && parents.size() == 1
+           && (joinsFolder(*this, from, to) || joinsChild(*this, from, to) || joinsAccents(*this, from, to));
 }
 
 bool PairedPlaylists::allowsRename(const std::string &from, const std::string &to) const
 {
     return (nodesAt(engine, to).empty() && nodesAt(rekordbox, to).empty() && nodesAt(oneLibrary, to).empty()) || joins(from, to);
+}
+
+std::string typedPlaylistName(const std::vector<std::string> &titles, const std::string &name)
+{
+    const std::string composed = application::composedPathSpelling(name);
+    if (titles.size() > 1) {
+        const std::string given = domain::playlistTracksChildName(titles[titles.size() - 2]);
+        if (application::composedPathSpelling(given) == composed) {
+            return given;
+        }
+    }
+    return composed;
+}
+
+bool holdsAccents(const std::string &path)
+{
+    return std::any_of(path.begin(), path.end(), [](char c) { return static_cast<unsigned char>(c) >= 0x80; });
+}
+
+std::vector<AccentConflict> accentConflicts(const std::vector<std::string> &differing, const PairedPlaylists &stick)
+{
+    std::vector<AccentConflict> conflicts;
+    if (!stick.unreadable.isEmpty()) {
+        return conflicts;
+    }
+    struct Named
+    {
+        QString library;
+        const PlaylistPathsRead::Node *node;
+    };
+    std::vector<Named> all;
+    std::map<std::string, std::vector<const PlaylistPathsRead::Node *>> bySpelling;
+    for (const auto &[library, nodes] : {std::pair{productName(domain::product_names::kRekordbox), &stick.rekordbox},
+                                         std::pair{QStringLiteral("OneLibrary"), &stick.oneLibrary},
+                                         std::pair{productName(domain::product_names::kEngineDj), &stick.engine}}) {
+        for (const auto &node : *nodes) {
+            if (holdsAccents(node.path)) {
+                all.push_back({library, &node});
+                bySpelling[application::composedPathSpelling(node.path)].push_back(&node);
+            }
+        }
+    }
+    // Per folder and name as it is typed: the first title from the top that
+    // is not stored the same, so that a folder is asked about once, and not
+    // each playlist in it.
+    std::map<std::pair<std::vector<std::string>, std::string>, std::set<std::string>> covers;
+    for (const auto &path : differing) {
+        const auto alike = holdsAccents(path) ? bySpelling.find(application::composedPathSpelling(path)) : bySpelling.end();
+        if (alike == bySpelling.end()) {
+            continue;
+        }
+        for (const auto *node : alike->second) {
+            for (const auto *other : alike->second) {
+                if (node->path != path || other->path == path || other->titles.size() != node->titles.size()) {
+                    continue;
+                }
+                const auto [mine, theirs] = std::mismatch(node->titles.begin(), node->titles.end(), other->titles.begin());
+                if (sameButForAccents(*mine, *theirs)) {
+                    covers[{std::vector<std::string>(node->titles.begin(), mine), application::composedPathSpelling(*mine)}].insert(path);
+                }
+            }
+        }
+    }
+    for (const auto &[place, paths] : covers) {
+        const auto &[folders, name] = place;
+        // The libraries, by how each stores it.
+        std::map<std::string, QStringList> storedIn;
+        QStringList twice;
+        std::map<QString, std::string> first;
+        for (const auto &[library, node] : all) {
+            if (node->titles.size() != folders.size() + 1 || !std::equal(folders.begin(), folders.end(), node->titles.begin())
+                || application::composedPathSpelling(node->titles.back()) != name) {
+                continue;
+            }
+            const auto [had, isFirst] = first.try_emplace(library, node->path);
+            if (!isFirst && had->second != node->path && !twice.contains(library)) {
+                twice << library;
+            }
+            QStringList &libraries = storedIn[node->path];
+            if (!libraries.contains(library)) {
+                libraries << library;
+            }
+        }
+        std::vector<std::string> titles = folders;
+        titles.push_back(name);
+        AccentConflict conflict{joinedTitles(titles), paths, {}};
+        const QString shown = QString::fromStdString(conflict.path);
+        // One Browse cannot rename: its program can.
+        std::optional<SeveralAt> several;
+        std::string other;
+        for (const auto &[path, unused] : storedIn) {
+            several = several ? several : severalAt(stick, path);
+            other = other.empty() && path != conflict.path ? path : other;
+        }
+        QString next;
+        if (several) {
+            next = QStringLiteral("There is more than one in %1, so first %2.").arg(several->libraries, several->rename);
+        } else if (!twice.isEmpty()) {
+            next = QStringLiteral("%1 %2 it twice, and only you can say which of the two is another library's: give one of "
+                                  "them another name in Browse.")
+                       .arg(twice.join(QStringLiteral(" and ")), twice.size() > 1 ? QStringLiteral("have") : QStringLiteral("has"));
+        } else if (stick.allowsRename(other, conflict.path)) {
+            next = QStringLiteral("If they are one and the same, open Rename for the one in %1 in Browse and confirm the name as "
+                                  "it is: Seabass then stores it the one way. If they are not, give one of them another name "
+                                  "in Browse.")
+                       .arg(storedIn[other].join(QStringLiteral(" and ")));
+        } else {
+            next = QStringLiteral("Give one of them another name in Browse.");
+        }
+        conflict.text = QStringLiteral("\"%1\" is on the stick under two names that look the same: an accent in them is stored in "
+                                       "two ways. Seabass cannot tell whether they are one and the same, so it changes neither. "
+                                       "%2 Then check the library again: it says what is left to do.")
+                            .arg(shown, next);
+        conflicts.push_back(std::move(conflict));
+    }
+    return conflicts;
 }
 
 std::string smartlistsRefusal(int count)
@@ -1835,7 +1996,8 @@ RenameReach renameReach(const QString &pioneerRoot, const QString &enginePath, c
         return paths.nodes;
     };
     const std::string engine = enginePath.toStdString();
-    if (engine.empty() && !folder) {
+    const bool accents = sameButForAccents(from, to);
+    if (engine.empty() && !folder && !accents) {
         return reach;
     }
     // In any playlist spelled `from`, unless the titles say which; on the
@@ -1880,7 +2042,7 @@ RenameReach renameReach(const QString &pioneerRoot, const QString &enginePath, c
     };
     // The folder's, or its tracks playlist's own name.
     const bool mayJoin = std::any_of(engineNodes.begin(), engineNodes.end(), namesPaired)
-                         || (!pairs.empty() && to.ends_with(domain::playlistTracksChildName({})));
+                         || (!pairs.empty() && to.ends_with(domain::playlistTracksChildName({}))) || accents;
     if (reach.inside.isEmpty() && !folder && !mayJoin) {
         return reach;
     }

@@ -862,7 +862,9 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                 std::map<std::string, PlaylistPathsRead> trees;
                 // What the conflicts say to do, and what waits for them, goes
                 // by what every library has.
-                const PairedPlaylists stick = unsure.empty() ? PairedPlaylists{} : PairedPlaylists::read(rekordboxPath, enginePath);
+                const bool accents = std::any_of(differences.begin(), differences.end(), [](const auto &d) { return holdsAccents(d.name); });
+                const PairedPlaylists stick =
+                    unsure.empty() && !accents ? PairedPlaylists{} : PairedPlaylists::read(rekordboxPath, enginePath);
                 for (const TracksChildConflict &conflict : tracksChildConflicts(unsure, stick)) {
                     for (const auto &path : conflict.holds) {
                         heldBy[path] = QStringLiteral("Seabass cannot make the libraries match here yet: the conflict for "
@@ -891,6 +893,22 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                     PlaylistFinding finding;
                     finding.difference.name = name;
                     finding.moved = std::move(playlist);
+                    result.playlistFindings.push_back(std::move(finding));
+                }
+                // #443: names that look the same and are stored in two
+                // ways. One row, in place of two that look the same and would
+                // each make the other a second time.
+                std::vector<std::string> open;
+                for (const auto &d : differences) {
+                    if (!heldBy.contains(d.name)) {
+                        open.push_back(d.name);
+                    }
+                }
+                for (const AccentConflict &conflict : accentConflicts(open, stick)) {
+                    std::erase_if(differences, [&](const auto &d) { return conflict.covers.contains(d.name); });
+                    PlaylistFinding finding;
+                    finding.difference.name = conflict.path;
+                    finding.conflict = conflict.text;
                     result.playlistFindings.push_back(std::move(finding));
                 }
                 // Read once, and only when there is something to align:
