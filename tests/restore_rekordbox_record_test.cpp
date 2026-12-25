@@ -30,11 +30,12 @@
 // 5. A record that cannot be removed is a warning, and the restore goes on.
 // 6. A restore that writes no library file (all are the backup's) leaves
 //    the record.
+// 7. A restore cancelled before it writes leaves it too.
 //
-// In 2, 4 and 5 export.pdb changed since the backup, so the restore
+// In 2, 4, 5 and 7 export.pdb changed since the backup, so the restore
 // writes it.
 //
-// argv[1]: tests/fixtures/anonymized_library. argv[2] (optional): 1 to 6,
+// argv[1]: tests/fixtures/anonymized_library. argv[2] (optional): 1 to 7,
 // one case alone.
 
 #include <QCoreApplication>
@@ -45,6 +46,7 @@
 #include <chrono>
 #include <cassert>
 #include <filesystem>
+#include <functional>
 #include <fstream>
 #include <iostream>
 #include <set>
@@ -244,13 +246,18 @@ void backUp(const fs::path &stickRoot, const fs::path &archive)
     assert(outcome.status == app::BackupOutcomeStatus::Complete);
 }
 
-app::RestoreSummary restore(const fs::path &archive, const fs::path &stickRoot)
+app::RestoreSummary restore(const fs::path &archive, const fs::path &stickRoot,
+                            const std::function<void(app::RestoreOptions &)> &adjust = {})
 {
     app::RestoreOptions options;
     options.archivePath = archive;
     options.targetRoot = stickRoot;  // overlay: exact stays false, the page's default
+    if (adjust) {
+        adjust(options);
+    }
     app::RestoreSummary summary = app::RestoreStickBackup::execute(options);
-    std::cout << "  restore: status " << static_cast<int>(summary.status) << ", " << summary.filesWritten
+    std::cout << "  restore: status " << static_cast<int>(summary.status) << " (" << summary.message << "), "
+              << summary.filesWritten
               << " written, " << summary.writeErrors.size() << " write errors, " << summary.rejected.size()
               << " rejected, " << summary.warnings.size() << " warnings\n";
     for (const std::string &error : summary.writeErrors) {
@@ -585,6 +592,33 @@ void testLibrariesUnchanged(const fs::path &fixture)
     std::cout << "case 6 (libraries as the backup has them leave the record) OK\n";
 }
 
+
+// 7. A restore cancelled before it writes: the stick as it was, the
+//    record included, though the restore would have written export.pdb.
+void testCancelled(const fs::path &fixture)
+{
+    std::cout << "case 7: a restore cancelled before it writes\n";
+    const auto stick = testing::makeEngineChangeStick(fixture, "restore_record_476_cancelled");
+    const fs::path archive = testing::scratchRoot() / "restore_record_476_cancelled_backups" / "STICK.zip";
+    fs::remove_all(archive.parent_path());
+    backUp(stick.root, archive);
+    rekordboxChangedSinceBackup(stick);
+    testing::plantBaseline(stick, someRecord(stick));
+    // Cancelled once the restore has the stick and plans: a token
+    // cancelled from the start stops it before it has the stick.
+    app::CancellationToken cancel;
+    const app::RestoreSummary summary = restore(archive, stick.root, [&cancel](app::RestoreOptions &options) {
+        options.cancel = cancel;
+        options.onProgress = [cancel](const app::RestoreProgress &) mutable { cancel.cancel(); };
+    });
+    const bool kept = fs::exists(testing::baselineFileOf(stick));
+    std::cout << "  record after the restore: " << (kept ? "still there" : "gone") << "\n";
+    assert(kept && "a cancelled restore touches nothing, the record neither");
+    assert(summary.status == app::RestoreSummary::Status::Cancelled);
+    assert(summary.stickUntouched && summary.filesWritten == 0);
+    std::cout << "case 7 (a cancel before the first write leaves the record) OK\n";
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -592,7 +626,7 @@ int main(int argc, char **argv)
     std::cout << std::unitbuf;  // every line out before a failed assert ends the run
     seabass::tests::assumeNothingElseRunning();
     if (argc < 2) {
-        std::cerr << "usage: restore_rekordbox_record_test <tests/fixtures/anonymized_library> [1-6]\n";
+        std::cerr << "usage: restore_rekordbox_record_test <tests/fixtures/anonymized_library> [1-7]\n";
         return 2;
     }
     qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
@@ -623,6 +657,9 @@ int main(int argc, char **argv)
     }
     if (which.empty() || which == "6") {
         testLibrariesUnchanged(fixture);
+    }
+    if (which.empty() || which == "7") {
+        testCancelled(fixture);
     }
     std::cout << "restore_rekordbox_record_test: all cases OK\n";
     return 0;

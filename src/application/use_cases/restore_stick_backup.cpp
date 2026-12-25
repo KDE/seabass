@@ -1852,6 +1852,12 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
             setsHeldOnTarget.insert(file.setMainPath);
         }
     }
+    // Nothing is written before this, the record's removal included: a
+    // restore cancelled by now leaves the stick as it was.
+    if (options.cancel.cancelled()) {
+        summary.status = RestoreSummary::Status::Cancelled;
+        return untouched("cancelled");
+    }
     removeRecordTheBackupLacks(options.targetRoot, plan, setsHeldOnTarget, summary);
 
     for (const PlannedEntry &dir : plan.directories) {
