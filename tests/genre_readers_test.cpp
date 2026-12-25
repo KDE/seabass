@@ -37,7 +37,7 @@ using seabass::infrastructure::rekordbox::PdbRowWriter;
 namespace
 {
 
-const std::string kUtf8Genre = "D\xc3\xbcster T\xc3\xabchno \xe2\x80\x93" "\xe9\x9f\xb3\xe6\xa5\xbd";
+const std::string kUtf8Genre = "D\xc3\xbcster T\xc3\xab" "chno \xe2\x80\x93" "\xe9\x9f\xb3\xe6\xa5\xbd";
 
 std::map<std::string, std::string> genresByTitle(const std::vector<domain::Track> &tracks)
 {
