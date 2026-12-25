@@ -62,6 +62,7 @@ struct PlaylistTracksRead
 // "onelibrary", "engine". Slow on a stick (each catalog is read whole), so
 // Browse asks it off the GUI thread.
 struct FolderContents;
+struct TrackDeletePlan;  // gui/edit/track_delete_plan.hpp
 struct RenameReach;
 struct PlaylistWhereabouts
 {
@@ -125,6 +126,9 @@ struct PlaylistWhereabouts
     // folder holds (folderContents), `onStick` and `unreadable` copied
     // from it; null from playlistWhereabouts() itself.
     std::shared_ptr<const FolderContents> folder;
+    // Set by the asker that read it (the delete of one track); nothing
+    // else here is then.
+    std::shared_ptr<const TrackDeletePlan> trackDelete;
     // Asked by titles (playlistWhereaboutsByTitles): the libraries where
     // two playlists at the level of those titles (the node's siblings, it
     // among them, whether it is there yet or not) share a title, with the

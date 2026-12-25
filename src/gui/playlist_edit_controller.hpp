@@ -192,7 +192,24 @@ public:
     Q_INVOKABLE bool isTracksDeleteStaged(const QString &playlist) const;
     // The file is one a playlist staged so takes with it, and no add
     // staged in this batch puts it into another playlist.
+    // Or it is staged to go by itself (deleteTrack), whatever adds it.
     Q_INVOKABLE bool isTrackDeleteStaged(const QString &filePath) const;
+    // Deleting one track from every library on the stick, playlists and
+    // all; its file goes onto the list Free Up Space deletes from.
+    // planDeleteTrack reads what that comes to and says it with
+    // deleteTrackPlanned, for the page to ask with; deleteTrack stages it,
+    // `playlistsNamed` being the plan's "named". Written after the
+    // batch's other edits of the track, which can all stay staged: they
+    // land and go with it. Refused, by both: a library that cannot be
+    // read, a stick that gave read errors, a streaming track, one an import
+    // still waits to save, one that goes with its playlist already.
+    Q_INVOKABLE bool planDeleteTrack(const QString &rekordboxPath, const QString &enginePath, const QString &filePath,
+                                     const QString &title);
+    Q_INVOKABLE bool deleteTrack(const QString &rekordboxPath, const QString &enginePath, const QString &filePath,
+                                 const QString &title, const QStringList &playlistsNamed);
+    Q_INVOKABLE void keepTrack(const QString &filePath);
+    // Staged by deleteTrack, not with a playlist's tracks.
+    Q_INVOKABLE bool isTrackChosenForDelete(const QString &filePath) const;
     // `titles`, here and for addToPlaylist and moveInPlaylist: the
     // playlist's, from the top level down, as shown. A library where the
     // path is a playlist of other titles is left alone, which
@@ -478,6 +495,11 @@ signals:
     // (streaming rows: nothing to delete), megabytes (the files going,
     // rounded up; 0 when no size is known).
     void deleteWithTracksPlanned(const QVariantMap &plan);
+    // What planDeleteTrack found: filePath, title, libraries (names of the
+    // ones that list it), playlists (full paths as Browse shows them once
+    // this batch is saved), named (for deleteTrack, not to show),
+    // megabytes (rounded up; 0 when no size is known).
+    void deleteTrackPlanned(const QVariantMap &plan);
     // What planFolderDelete found: path (titles joined by "/"), name,
     // titles, playlists (how many go with it), subfolders and contents
     // (what it holds, folderEntries(): for deleteFolder, not to show).
@@ -567,6 +589,7 @@ private:
     // the tally once the save is done.
     void noteApplied(const QString &changeId);
     QString describeApplied() const;
+    QString describePlaylistsApplied() const;
     // The same for a save that touched one folder or playlist, in a
     // sentence about it: Folder "Sub" deleted from "Track IDs".
     QString describeAppliedOne(const QString &subject) const;
@@ -739,6 +762,9 @@ private:
         std::vector<std::string> folderTitles;  // not empty: read what this folder holds instead
         std::vector<std::string> byTitles;  // not empty: find the node of these titles instead
         std::function<void(const QString &)> refused;  // the lookup ended without `then` (see lookUp)
+        QString trackToDelete;  // not empty: read what deleting this file comes to instead
+        QString mountPoint;  // with it
+        QString stickLabel;
     };
     std::deque<Lookup> m_lookups;
     QFutureWatcher<std::pair<PlaylistWhereabouts, PlaylistWhereabouts>> m_lookupWatcher;
@@ -762,6 +788,8 @@ private:
     // ...and the playlists such an add put in the order of the library it
     // was made in (#410 review): said as that, not as "already in".
     std::set<QString> m_appliedReordered;
+    // The titles of the tracks deleteTrack() took off the stick.
+    QStringList m_appliedTrackDeletes;
     QString describeReordered(const QString &leaving) const;
     void noteWhere(const QString &kind, const QString &subject, const QString &ownName, const QString &parentTitles);
     QString m_lastSavedSummary;
@@ -820,7 +848,17 @@ private:
     // (`holdsOthers`) as something a folder moved there may hold. `what`
     // opens the refusal ("Moving \"X\"").
     QString newNameReadsAs(const QString &path, bool holdsOthers, const QString &what) const;
-    // The files each staged delete of a playlist's tracks takes, by the
+    // Reads what deleting the file comes to, refuses what cannot go, and
+    // hands `then` the rest.
+    bool lookUpTrackDelete(const QString &rekordboxPath, const QString &enginePath, const QString &filePath,
+                           const QString &title, std::function<void(const TrackDeletePlan &)> then);
+    // Why the file cannot be staged to go now, by what else is staged, or "".
+    QString trackDeleteBlocked(const QString &filePath, const QString &title) const;
+    // Why a file staged to go takes no edit in a playlist, or "".
+    QString trackGoingRefusal(const QString &filePath, const QString &title, const QString &playlist) const;
+    // The playlist is staged to be deleted, or a folder it is in.
+    bool playlistGoes(const QString &playlist) const;
+    // The files each staged delete of tracks takes, by the
     // change's id, spelt as paths are compared (normalizedPathKey).
     std::map<QString, std::set<std::string>> m_trackDeletes;
     QStringList m_newPlaylists;

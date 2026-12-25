@@ -18,8 +18,10 @@ namespace seabass::gui
 //
 //   kind: "create", "create-where-missing", "delete", "deleteWithTracks",
 //         "add", "add-where-missing", "remove", "move", "rename",
-//         "move-playlist", "create-folder", "delete-folder" or
-//         "order-playlists"
+//         "move-playlist", "create-folder", "delete-folder",
+//         "order-playlists" or "deleteTrack" (`file`, its `title`, and
+//         as `titles` the playlists the user was told it leaves, joined by
+//         U+001E; no playlist of its own)
 //   playlist: the playlist as the page named it; for a rename, the path
 //             the stick has; for "move-playlist", the moved node's titles
 //             joined by PlaylistFileSeparator, and `title` the target

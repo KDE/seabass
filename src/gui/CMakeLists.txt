@@ -349,6 +349,8 @@ set(SEABASS_GUI_SOURCES
     edit/track_import_prepare.cpp
     edit/playlist_export_prepare.hpp
     edit/playlist_export_prepare.cpp
+    edit/track_delete_plan.hpp
+    edit/track_delete_plan.cpp
     edit/track_reanalysis_prepare.hpp
     edit/track_reanalysis_prepare.cpp
     edit/analysis_restore_prepare.hpp
