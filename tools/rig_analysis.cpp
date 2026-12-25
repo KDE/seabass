@@ -59,7 +59,9 @@
 //     name and colour, the others stay, and Restore original analysis
 //     brings them back. A cue moved, deleted or added in Engine after the
 //     review: no cue of that track moves. Nor where Engine's cues cannot
-//     be read: the save ends, and their blobs stay byte for byte.
+//     be read: the save ends, and their blobs stay byte for byte. Restore
+//     leaves those two grids, named, unless "Restore the beat grid anyway"
+//     is ticked (#453).
 // A10 Metadata Backup after a Sync, then rekordbox loses its cues: Restore
 //     Metadata brings them back with their names and colours. One still
 //     there keeps the name and colour the DJ gave it since, and a pad set
@@ -2368,15 +2370,84 @@ void damagedEngineCues(Check &check, const fs::path &fixture)
     check.none("engine-cues-damaged:no-cue-moves", cues);
     check.none("engine-cues-damaged:the-grids-are-written", grids);
 
+    // Restore original analysis cannot compare the grid going back with cue
+    // points it cannot read (#453): the dialog asks, the save leaves both
+    // tracks as they are and names each, and "Restore the beat grid anyway"
+    // puts the grids back.
+    const StickState beforeRestore = stateOf(stick);
     const int restored = app.restoreOriginal(QStringLiteral("T73 Folder/T73 New"));
-    const bool back = restored == static_cast<int>(damaged.size()) && app.write(false).empty();
+    const auto asked = [&] {
+        QStringList ids;
+        for (const QVariant &row : app.restorer.gridOverCuesReview()) {
+            const QVariantMap track = row.toMap();
+            if (track.value("offBeat").toInt() == 0 && !track.value("anyway").toBool()) {
+                ids << track.value("changeId").toString();
+            }
+        }
+        return ids;
+    };
+    check.is("engine-cues-damaged:restore-asks",
+             restored == static_cast<int>(damaged.size())
+                 && app.restorer.lastRestore().value("gridOverCuesTracks").toInt() == static_cast<int>(damaged.size())
+                 && asked().size() == static_cast<int>(damaged.size()));
+    const std::string said = app.write(false);
+    const QVariantMap summary = app.session->lastSummary();
+    check.is("engine-cues-damaged:restore-saves-none",
+             said == "nothing was written" && summary.value("written").toInt() == 0
+                 && summary.value("skipped").toInt() == static_cast<int>(damaged.size()));
+    const QStringList lines = summary.value("notes").toString().split(QLatin1Char('\n'));
+    Problems unsaid;
+    for (const StickTrack &track : damaged) {
+        const auto rows = testing::sqlRows(mdb, "SELECT title || ', ' || artist FROM Track WHERE id = "
+                                                    + std::to_string(track.engineId) + ";");
+        need(rows.size() == 1 && rows.front().size() == 1, track.name + " has its title");
+        const QString start =
+            QStringLiteral("\"%1\" kept the analysis it has: ").arg(QString::fromStdString(rows.front().front()));
+        const bool named = std::any_of(lines.begin(), lines.end(), [&](const QString &line) {
+            return line.startsWith(start)
+                && line.contains(QStringLiteral("could not be compared with the cue points on the track"))
+                && line.contains(QStringLiteral("tick \"Restore the beat grid anyway\""));
+        });
+        if (!named) {
+            unsaid.push_back(track.name + ": no note \"" + start.toStdString()
+                             + "... could not be compared with the cue points\"");
+        }
+    }
+    check.none("engine-cues-damaged:restore-says-why", unsaid);
+    {
+        const StickState now = stateOf(stick);
+        Problems touched = sameAnalysisFiles(beforeRestore, now);
+        if (now.pdb != beforeRestore.pdb) {
+            touched.push_back("export.pdb differs");
+        }
+        add(touched, sameRows(beforeRestore.oneLibrary, now.oneLibrary));
+        add(touched, sameRows(beforeRestore.engine, now.engine));
+        check.none("engine-cues-damaged:restore-leaves-the-stick", touched);
+    }
+
+    const int restagedAnyway = app.restoreOriginal(QStringLiteral("T73 Folder/T73 New"));
+    const QStringList ids = asked();
+    for (const QString &id : ids) {
+        need(app.restorer.setRestoreGridAnyway(id, true), "the anyway tick is taken");
+    }
+    const int two = static_cast<int>(damaged.size());
+    const bool anyway = restagedAnyway == two && ids.size() == two && app.write(false).empty()
+        && app.session->lastSummary().value("written").toInt() == two;
+    check.is("engine-cues-damaged:restore-anyway-saved", anyway);
     Problems last;
     compareBlobs(last);
     const StickState end = stateOf(stick);
-    for (const StickTrack &track : damaged) {
-        add(last, sameCues(before, end, track));
+    Problems gridsBack;
+    for (std::size_t i = 0; i < damaged.size(); ++i) {
+        add(last, sameCues(before, end, damaged[i]));
+        if (rig::beatsOf(anlzOf(before, damaged[i], "DAT")) != rig::beatsOf(anlzOf(end, damaged[i], "DAT"))) {
+            gridsBack.push_back(damaged[i].name + ": rekordbox's grid is not the original");
+        }
+        if (blobs(damaged[i], "hex(beatData)") != gridBefore[i]) {
+            gridsBack.push_back(damaged[i].name + ": Engine's grid is not the original");
+        }
     }
-    check.is("engine-cues-damaged:restore-saved", back);
+    check.none("engine-cues-damaged:restore-anyway-puts-the-grids-back", gridsBack);
     check.none("engine-cues-damaged:restore-leaves-them", last);
 
     app.analyseAgain(QStringLiteral("T73 Folder/T73 New"));
@@ -2845,8 +2916,11 @@ int run(const std::string &id, const fs::path &fixture)
                  "deleted-in-engine-since-the-review:nothing-moves", "added-in-engine-since-the-review:nothing-moves",
                  "restore-staged", "restore-saved", "restore-brings-every-cue-back", "engine-cues-damaged:saved",
                  "engine-cues-damaged:the-save-says-so", "engine-cues-damaged:no-cue-moves",
-                 "engine-cues-damaged:the-grids-are-written", "engine-cues-damaged:restore-saved",
-                 "engine-cues-damaged:restore-leaves-them", "engine-cues-damaged:analysing-again-leaves-them-out"};
+                 "engine-cues-damaged:the-grids-are-written", "engine-cues-damaged:restore-asks",
+                 "engine-cues-damaged:restore-saves-none", "engine-cues-damaged:restore-says-why",
+                 "engine-cues-damaged:restore-leaves-the-stick", "engine-cues-damaged:restore-anyway-saved",
+                 "engine-cues-damaged:restore-anyway-puts-the-grids-back", "engine-cues-damaged:restore-leaves-them",
+                 "engine-cues-damaged:analysing-again-leaves-them-out"};
         body = [&](Check &check) {
             cueOneLibraryLacks(check, fixture);
             damagedEngineCues(check, fixture);
