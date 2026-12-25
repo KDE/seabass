@@ -276,6 +276,52 @@ struct CrateStick
         infrastructure::onelibrary::OneLibraryCueWriter w(pathToUtf8(pioneer));
         w.createPlaylist(parent, name, folder);
     }
+    // Another playlist `name` in the folder Crate of both Pioneer libraries,
+    // beside the one there: Seabass's writers make none, other programs do.
+    void makeTwinInCrate(const std::string &name) const
+    {
+        makeBoth("Crate", name + "x", false);
+        if (withPdb) {
+            infrastructure::rekordbox::PdbRowWriter rows(pathToUtf8(pdbFile()));
+            const auto tree = rows.playlistTree();
+            assert(rows.overwritePlaylistName(idIn(tree, idIn(tree, 0, "Crate"), name + "x"), name));
+            assert(rows.commit());
+        }
+        namespace ol = infrastructure::onelibrary;
+        const std::string db = ol::OneLibraryCueWriter::dbPathFor(pathToUtf8(pioneer));
+        ol::SqlCipherLibrary lib;
+        ol::SqlCipherDb conn(lib, db, /*readOnly=*/false);
+        conn.exec(ol::oneLibraryKeyPragma(db));
+        conn.exec("UPDATE playlist SET name = '" + name + "' WHERE name = '" + name + "x'");
+    }
+    // The `which`-th playlist `name` in the folder Crate renamed, as in
+    // rekordbox with an export of both libraries after it. The error.
+    QString renameTwinInCrate(const std::string &name, std::size_t which, const std::string &to) const
+    {
+        const auto idOf = [&](const auto &tree) {
+            std::vector<std::int64_t> ids;
+            const std::int64_t crate = idIn(tree, 0, "Crate");
+            for (const auto &n : tree) {
+                if (static_cast<std::int64_t>(n.parentId) == crate && n.name == name) {
+                    ids.push_back(static_cast<std::int64_t>(n.id));
+                }
+            }
+            std::sort(ids.begin(), ids.end());
+            return which < ids.size() ? ids[which] : 0;
+        };
+        try {
+            if (withPdb) {
+                infrastructure::rekordbox::PdbRowWriter rows(pathToUtf8(pdbFile()));
+                if (!rows.renamePlaylist(static_cast<std::uint32_t>(idOf(rows.playlistTree())), to) || !rows.commit()) {
+                    return QStringLiteral("not renamed in rekordbox");
+                }
+            }
+            infrastructure::onelibrary::OneLibraryCueWriter w(pathToUtf8(pioneer));
+            return w.renamePlaylistById(idOf(w.playlistTree()), to) ? QString() : QStringLiteral("not renamed in OneLibrary");
+        } catch (const std::exception &e) {
+            return QString::fromUtf8(e.what());
+        }
+    }
     template<typename Tree>
     static std::uint32_t idIn(const Tree &tree, std::int64_t parent, const std::string &name)
     {
@@ -2405,6 +2451,15 @@ std::vector<AdvisedAct> actsNamedIn(const CrateStick &stick, const QString &text
              [&](const auto &e, const auto &) { inEngineDj(e, false, parentOf(e) + "Nothing Else"); });
         each(one, R"x(rename the other playlist "([^"]+)" in Browse to a name nothing else has)x",
              [&](const auto &p, const auto &) { inBrowse(p, parentOf(p) + "Nothing Else", false); });
+        // Either of them: the person sees both, and Seabass which is which
+        // once their names differ (#443).
+        each(one, R"x(rename one of the playlists "([^"]+)" in (rekordbox) to a name nothing else has)x", [&](const auto &p, const auto &) {
+            const std::string leaf = leafOf(p);
+            for (const std::size_t which : {std::size_t{0}, std::size_t{1}}) {
+                acts.push_back({"rekordbox: " + p + " (" + std::to_string(which + 1) + ") to another name", parentOf(p) == "Crate/",
+                                [=](const CrateStick &s) { return s.renameTwinInCrate(leaf, which, "Told Apart"); }});
+            }
+        });
         each(one, R"x(rename "([^"]+)" to "([^"]+)" in Browse)x",
              [&](const auto &from, const auto &to) { inBrowse(folder + "/" + from, folder + "/" + to, false); });
     }
@@ -2484,6 +2539,12 @@ int adviceIsAccepted(const fs::path &pdbFixtures, const fs::path &olFixture, std
                            [](CrateStick &s) { s.makeBoth("Crate", "Crate tracks", false); }, {}});
         }
     }
+    // #443: two of one name, which Browse cannot tell apart: the child and
+    // another, or two with the name the child was given.
+    all.push_back({"two playlists Crate/Mine", {"same", "renamed", "one more", "same", "", ""},
+                   [](CrateStick &s) { s.makeTwinInCrate("Mine"); }, {}});
+    all.push_back({"two playlists Crate/Crate tracks", {"same", "renamed", "one more", "same", "", ""},
+                   [](CrateStick &s) { s.makeBoth("Crate", "Crate tracks", false); s.makeTwinInCrate("Crate tracks"); }, {}});
     CrateStick base(pdbFixtures, olFixture, "advice_base", CrateStick::Pioneer::Folder);
     base.makeBoth("Crate", "Inner", false);
     base.makeBoth("", "A", true);
