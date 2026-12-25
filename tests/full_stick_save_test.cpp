@@ -51,6 +51,7 @@
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/engine_playlist_changes.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
+#include "gui/edit/changes/repair_artwork_change.hpp"
 #include "gui/edit/changes/track_field_edit_change.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
@@ -1258,6 +1259,59 @@ void smallOneLibrary()
     same(before, stick.contents(), name + ": put back");
 }
 
+// Covers go into Engine's database itself in a library that keeps them there,
+// where a few make it many times as large: counted before the first is written.
+void coversInDatabase()
+{
+    const std::string name = "covers-in-database";
+    constexpr int Covers = 12;
+    Stick stick(name);
+    const std::string database = pathToUtf8(stick.engine / "Database2" / "m.db");
+    const std::string jpeg("\xFF\xD8\xFF", 3);
+    fs::create_directories(stick.pioneer / "Artwork");
+    std::vector<infrastructure::engine::ArtworkEntry> entries;
+    for (int i = 0; i < Covers; ++i) {
+        infrastructure::engine::ArtworkEntry entry;
+        entry.trackId = testing::sqlScalar(database, "SELECT id FROM Track ORDER BY id LIMIT 1 OFFSET " + std::to_string(i) + ";");
+        entry.title = "T" + std::to_string(i);
+        entry.storage = infrastructure::engine::ArtworkStorage::ImportedPath;
+        const fs::path image = stick.pioneer / "Artwork" / ("cover" + std::to_string(i) + ".jpg");
+        std::ofstream(image, std::ios::binary)
+            << jpeg << testing::incompressible(256 * Kib - jpeg.size(), static_cast<std::uint64_t>(i) + 1);
+        entry.imageOnStick = pathToUtf8(image);
+        entry.libraryCoversInDatabase = true;
+        entries.push_back(entry);
+    }
+    const auto repairs = [&] {
+        std::vector<std::unique_ptr<PendingChange>> changes;
+        for (const auto &entry : entries) {
+            changes.push_back(std::make_unique<RepairArtworkChange>(stick.engineQ(), entry, Covers, changes.empty()));
+        }
+        return changes;
+    };
+    const auto before = stick.contents();
+    const std::uint64_t withoutCovers = SaveContext::roomToSave({{database, {}}});
+    Editing editing(stick, name);
+    check(editing.session->stageAll(repairs()), name + ": staged");
+    stick.leave(withoutCovers + Covers * 256 * Kib - 64 * Kib);
+    std::string error = editing.save();
+    std::cout << "  " << name << " says: " << error << "\n";
+    check(has(error, "not enough room on the stick") && has(error, "Nothing was changed"), name + ": refused before it writes: " + error);
+    same(before, stick.contents(), name + ": refused");
+    if (error.empty()) {
+        return;
+    }
+    stick.makeRoom();
+    stick.leave(withoutCovers + Covers * 256 * Kib + 384 * Kib);
+    error = editing.save();
+    check(error.empty() && editing.session->pendingCount() == 0, name + ": saved with room for them: " + error);
+    check(fs::file_size(pathFromUtf8(database)) > Covers * 256 * Kib, name + ": the covers are in the database");
+    stick.makeRoom();
+    const std::string undone = editing.undo();
+    check(undone.empty(), name + ": undone: " + undone);
+    same(before, stick.contents(), name + ": undone");
+}
+
 // The rig's save (tst_LiveFullStick.qml): one memory cue on a rekordbox track.
 std::unique_ptr<PendingChange> memoryCue(const Stick &stick)
 {
@@ -1400,6 +1454,7 @@ int main(int argc, char **argv)
               }},
              {"onelibrary-tracks", manyOneLibraryTracks},
              {"small-onelibrary", smallOneLibrary},
+             {"covers-in-database", coversInDatabase},
              {"leftover-wal", leftoverWal},
              {"asked-ahead", askedAhead},
              {"not-level", notLevel},
