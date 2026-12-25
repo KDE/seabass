@@ -108,6 +108,9 @@ struct SaveLoopResult
     // The save did not finish and may have left something on the stick,
     // whose note offers the way back (SaveContext::noteStands()).
     bool unfinished = false;
+    // SaveContext::removedWithoutUndoCopy(): no earlier save is offered for
+    // undo after this one, however it ended.
+    bool removedWithoutUndoCopy = false;
     // SaveContext::replacedUnreadableNote(), for the click's next save.
     bool replacedUnreadableNote = false;
     std::vector<UndoableBackup> backups;
@@ -135,6 +138,16 @@ struct SaveLoopResult
 // under GitLab CI, where a save on Tumbleweed sometimes never reports
 // back (#144) and the log is the only way to see where it stopped.
 Q_DECLARE_LOGGING_CATEGORY(lcSave)
+
+// Whether a save of these changes leaves its undo copy out, as things are
+// now: one that may (PendingChange::savesWithoutUndoCopy()), on a stick with
+// no room for it (#471). False where the stick cannot be measured; the copy is
+// tried then. What the page says before Save and what the save does both go
+// by this. `targets`: all the copy would hold.
+bool leavesOutUndoCopy(const std::vector<std::shared_ptr<PendingChange>> &changes,
+                       const std::vector<BackupTarget> &targets, const SaveContext &ctx);
+// The same before the save, which has not collected them yet.
+bool wouldLeaveOutUndoCopy(const std::vector<std::shared_ptr<PendingChange>> &changes, SaveContext &ctx);
 
 SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &changes, SaveContext &ctx);
 

@@ -341,6 +341,9 @@ ChangeOutcome DeletePendingFilesChange::apply(SaveContext &ctx)
     if (ctx.stickWentAway()) {
         return leaveForPull();
     }
+    if (toDelete > 0) {
+        ctx.aboutToRemoveForGood();
+    }
     ctx.status(QStringLiteral("Deleting files"));
     // The one place in the app that permanently destroys real audio file
     // content (infrastructure/cleanup/pending_deletion_applier.cpp), asked
@@ -561,6 +564,7 @@ ChangeOutcome PruneStaleBackupsChange::apply(SaveContext &ctx)
             continue;
         }
         ctx.status(QStringLiteral("Deleting backup %1 of %2").arg(i + 1).arg(total));
+        ctx.aboutToRemoveForGood();
         if (store.remove(id)) {
             ++removed;
             freed += stale->second;
@@ -717,6 +721,7 @@ ChangeOutcome RemoveKeptAnalysisChange::apply(SaveContext &ctx)
         // The entry first, then its record: an entry is never left with a
         // record that no longer describes it.
         std::string failure;
+        ctx.aboutToRemoveForGood();
         touched.insert(entry.info.file);
         // Asked first: removeEntry() answers done for a name that is not
         // there, which under a stick that went is every name (#232). The

@@ -110,7 +110,12 @@ Page {
         saveConfirmText: root.cannotBeUndone.join(" ")
         saveConfirmDetail: {
             const parts = [];
-            parts.push("Undo Last Save cannot bring these back.");
+            // Never both: with no room for the undo copy there is no undo at
+            // all after this save, not even of the lists (#471).
+            parts.push(editHost.session && editHost.session.undoCopyLeftOut === true
+                ? "Undo Last Save cannot bring these back, and this time it is not offered afterwards: "
+                  + "the stick has no room for the copy it needs."
+                : "Undo Last Save cannot bring these back.");
             if ((root.cleanupController.pendingDeletionsIncludedCount ?? 0) > 0) {
                 parts.push("Each file is checked against every library on the stick right before it goes. One "
                            + "that a track uses again is left alone, and the summary names it.");

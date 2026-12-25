@@ -675,6 +675,12 @@ Item {
         acceptObjectName: "confirmSaveButton"
         rejectText: "Keep editing"
         rejectObjectName: "keepEditingBeforeSaveButton"
+        // Every way it opens: saveConfirmDetail may say what this finds.
+        onAboutToShow: {
+            if (host.session && typeof host.session.lookAtRoomForUndoCopy === "function") {
+                host.session.lookAtRoomForUndoCopy();
+            }
+        }
         onAccepted: {
             if (!host.session || host.writing) {
                 return;

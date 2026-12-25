@@ -155,7 +155,21 @@ LibraryEditSession::LibraryEditSession(EditSessionRegistry *registry, QString li
         m_stickSpaceMeasured = true;
         emit stickSpaceChanged();
     });
+    connect(&m_undoCopyWatcher, &QFutureWatcherBase::finished, this, [this] {
+        // One that threw knows nothing, and says nothing.
+        m_undoCopyLeftOut = gui::takeResult(m_undoCopyWatcher);
+        emit undoCopyLeftOutChanged();
+    });
     adoptInterruptedSave();
+}
+
+void LibraryEditSession::lookAtRoomForUndoCopy()
+{
+    m_undoCopyWatcher.setFuture(runRead([changes = m_changes, rekordboxPath = m_rekordboxPath, enginePath = m_enginePath] {
+        SaveContext ctx(application::CancellationToken(), application::NullProgressReporter::instance(), nullptr,
+                        rekordboxPath, enginePath);
+        return wouldLeaveOutUndoCopy(changes, ctx);
+    }));
 }
 
 // The stick's backups folder, from the catalog paths once known, else from
@@ -1711,6 +1725,7 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                 result.carryOnStamps = ctx->carryOnStamps();
             }
             result.replacedUnreadableNote = ctx->replacedUnreadableNote();
+            result.removedWithoutUndoCopy = ctx->removedWithoutUndoCopy();
             save_activity::stage(QStringLiteral("worker: loop returned"));
             // Here, not in onSaveFinished(): the prefetches this save kept
             // out run again as soon as `reads` lets go, and must find the
@@ -1882,6 +1897,24 @@ void LibraryEditSession::onSaveFinished()
         const std::string backupDir = stickBackupDir();
         if (!backupDir.empty()) {
             infrastructure::backup::clearSaveInProgress(backupDir);
+        }
+    }
+    if (result.removedWithoutUndoCopy) {
+        // There is no way back from this save, and an earlier one's is not
+        // offered in its place, here or by its note on the stick
+        // (SaveContext::aboutToRemoveForGood()). A backup it still made at
+        // its end, once there was room (keepImportLevel()), is of the import
+        // record alone, and no undo of what was removed.
+        m_lastBackups.clear();
+        m_undoFingerprints.clear();
+        m_interruptedSave = false;
+        m_cutOffWrites = {};
+        m_undoWasCutOff = false;
+        m_cutOff.reset();
+        m_carryOnKept.clear();
+        if (finished) {
+            result.backups.clear();
+            result.recordFiles.clear();
         }
     }
     // Asked once, before the backups move into m_lastBackups below: asked

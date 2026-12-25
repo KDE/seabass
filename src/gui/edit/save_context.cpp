@@ -389,6 +389,27 @@ void SaveContext::noteAsBeforeSave()
     m_noteBefore.reset();
 }
 
+void SaveContext::aboutToRemoveForGood()
+{
+    if (!m_withoutUndoCopy || m_removedWithoutUndoCopy) {
+        return;
+    }
+    const std::string backupDir = infrastructure::backup::backupDirForStickRoot(stickRoot());
+    if (!infrastructure::backup::interruptedSaveRecords(backupDir).empty()) {
+        infrastructure::backup::clearSaveInProgress(backupDir);
+        // On the stick before the first removal is.
+        infrastructure::fsyncDirectoryContaining(pathToUtf8(infrastructure::backup::interruptedSaveNote(backupDir)));
+        const auto left = infrastructure::backup::readInterruptedSaveNote(backupDir);
+        if (left.unreadable || !left.ids.empty()) {
+            throw std::runtime_error("Nothing was deleted: the note of an earlier save that did not finish could not be "
+                                     "taken off the stick. Check the stick, then save again.");
+        }
+        log().record("save: an earlier save that did not finish is no longer offered for undo; its backup stays in "
+                     "Manage Backups");
+    }
+    m_removedWithoutUndoCopy = true;
+}
+
 application::BackupStore &SaveContext::backupStore()
 {
     return archiveStore();

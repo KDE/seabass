@@ -147,6 +147,17 @@ public:
     // The save wrote nothing, or went back whole: the note is again what
     // it was before, an earlier interrupted save's or none.
     void noteAsBeforeSave();
+    // The save goes on without an undo copy, to make room (#471).
+    void goOnWithoutUndoCopy() { m_withoutUndoCopy = true; }
+    // Called by such a save before it removes something for good; does
+    // nothing in one that has its copy, whose note names it already. An
+    // earlier save that never finished is not offered from here on: its undo
+    // would bring back libraries that may name what is gone, and read as this
+    // save's. Throws when its note cannot be taken off the stick, with nothing
+    // removed yet. A note that cannot be read stays: nothing is offered by it.
+    void aboutToRemoveForGood();
+    // It has, or was about to: what an earlier save's undo goes by is over.
+    bool removedWithoutUndoCopy() const { return m_removedWithoutUndoCopy; }
     // The note names this save: it may have left something on the stick.
     bool noteStands() const { return m_noteStands; }
     // The note this save found could not be read, and this save's has
@@ -478,9 +489,9 @@ public:
     };
     std::optional<ShortOfRoom> shortOfRoomToPutBack(const std::vector<BackupTarget> &targets,
                                                     bool withUndoCopy = false) const;
-    // The same for a save whose undo copy did not fit, one that writes no
-    // database too (#471). Not set either when the stick seems to have the
-    // room: one that was found full can go on refusing.
+    // The same for the undo copy of a save that writes no database too
+    // (#471). Not set either when the stick seems to have the room: one that
+    // was found full can go on refusing.
     std::optional<ShortOfRoom> shortOfRoomForUndoCopy(const std::vector<BackupTarget> &targets) const;
     // What that was asked for, before the first change is applied. A file
     // backed up later that is not among them was missing in some change's
@@ -1276,6 +1287,8 @@ private:
     // The note's records when this save first wrote it.
     std::optional<std::vector<std::string>> m_noteBefore;
     bool m_noteStands = false;
+    bool m_withoutUndoCopy = false;
+    bool m_removedWithoutUndoCopy = false;
     bool m_replacedUnreadableNote = false;
     // The .seabass-stale files setAsideMixedSidecars() made in this save,
     // removed again once rollBackSave() has put everything back.

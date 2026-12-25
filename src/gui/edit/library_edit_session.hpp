@@ -121,6 +121,10 @@ class LibraryEditSession : public QObject
     Q_PROPERTY(double stickBytesFree READ stickBytesFree NOTIFY stickSpaceChanged)
     Q_PROPERTY(double stickBytesCapacity READ stickBytesCapacity NOTIFY stickSpaceChanged)
     Q_PROPERTY(double backupBytesWorstCase READ backupBytesWorstCase NOTIFY stickSpaceChanged)
+    // What is staged would be saved without an undo copy, as the last
+    // lookAtRoomForUndoCopy() found it: the page says so before Save (#471).
+    // False while nothing is known.
+    Q_PROPERTY(bool undoCopyLeftOut READ undoCopyLeftOut NOTIFY undoCopyLeftOutChanged)
 
 public:
     LibraryEditSession(EditSessionRegistry *registry, QString libraryId, QString stickLabel, QString mountPoint,
@@ -244,6 +248,10 @@ public:
     void setStickLabel(const QString &label);
     bool backupMayNotFit() const { return m_stickSpace.backupMayNotFit(); }
     bool stickSpaceMeasured() const { return m_stickSpaceMeasured; }
+    bool undoCopyLeftOut() const { return m_undoCopyLeftOut; }
+    // Looks, on a worker, by the reckoning the save goes by
+    // (wouldLeaveOutUndoCopy()); undoCopyLeftOutChanged() after every look.
+    Q_INVOKABLE void lookAtRoomForUndoCopy();
     // Test seam: what measures a stick's space when a session opens, in
     // place of infrastructure::backup::measureStickSpace; empty restores
     // it. The QML suite's scratch sticks live on the developer's own disk,
@@ -392,6 +400,7 @@ public:
 
 signals:
     void stickSpaceChanged();
+    void undoCopyLeftOutChanged();
     void stickLabelChanged();
     void stateChanged();
     void pendingChanged();
@@ -485,6 +494,8 @@ private:
     // running; the task itself touches nothing but a path, so a watcher
     // going away with it is safe.
     QFutureWatcher<infrastructure::backup::StickSpace> m_stickSpaceWatcher;
+    bool m_undoCopyLeftOut = false;
+    QFutureWatcher<bool> m_undoCopyWatcher;
     std::vector<std::shared_ptr<PendingChange>> m_changes;
     // The ids stageAgain() staged last. One no longer in m_changes may
     // stay here: only those staged count.

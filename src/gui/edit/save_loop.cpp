@@ -11,6 +11,7 @@
 
 #include "infrastructure/backup/stick_space.hpp"
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "application/path_key.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
@@ -176,7 +177,39 @@ QString settleImportLevel(SaveContext &ctx)
         .arg(QString::fromStdString(error));
 }
 
+bool allSaveWithoutUndoCopy(const std::vector<std::shared_ptr<PendingChange>> &changes)
+{
+    return !changes.empty() && std::all_of(changes.begin(), changes.end(), [](const auto &change) {
+        return change->savesWithoutUndoCopy();
+    });
+}
+
 }  // namespace
+
+bool leavesOutUndoCopy(const std::vector<std::shared_ptr<PendingChange>> &changes,
+                       const std::vector<BackupTarget> &targets, const SaveContext &ctx)
+{
+    return allSaveWithoutUndoCopy(changes) && ctx.shortOfRoomForUndoCopy(targets);
+}
+
+bool wouldLeaveOutUndoCopy(const std::vector<std::shared_ptr<PendingChange>> &changes, SaveContext &ctx)
+{
+    if (!allSaveWithoutUndoCopy(changes)) {
+        return false;
+    }
+    std::vector<BackupTarget> targets;
+    for (const auto &change : changes) {
+        for (const BackupTarget &target : change->filesToBackup(ctx)) {
+            targets.push_back(target);
+        }
+    }
+    // As the save adds it: see readBaselineAtSaveStart().
+    if (!ctx.rekordboxPath().isEmpty() && !targets.empty()) {
+        targets.push_back({pathToUtf8(infrastructure::paths::stickRekordboxBaseline(pathFromUtf8(ctx.stickRoot()))),
+                           targets.front().label});
+    }
+    return leavesOutUndoCopy(changes, targets, ctx);
+}
 
 // Linked through a change still to come too, because a playlist's
 // membership change that holds a track already added to Engine holds the
@@ -419,12 +452,25 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                     || format == QLatin1String("onelibrary");
             });
         });
+        const auto goOnWithoutUndoCopy = [&ctx] {
+            ctx.goOnWithoutUndoCopy();
+            ctx.log().record("save: goes on without an undo copy, to make room");
+            ctx.onAfterCommit([&ctx](const SaveContext::AfterCommit &after) {
+                if (after.appliedIds.size() > after.skippedIds.size()) {
+                    ctx.addSummaryNote(QStringLiteral("The stick had no room for a copy of Seabass's own lists, so this "
+                                                      "was done without one. Undo Last Save could not have brought back "
+                                                      "what was removed in any case."));
+                }
+            });
+        };
         try {
             // Alongside only with room for the copy and for putting the save
             // back, both certain now: with less, the copy is made first and
             // the room looked at after it.
-            if (playlistEditsAlone && !ctx.shortOfRoomToPutBack(mayWrite, /*withUndoCopy=*/true)
-                && ctx.startUndoCopyInBackground(upfront)) {
+            if (leavesOutUndoCopy(changes, mayWrite, ctx)) {
+                goOnWithoutUndoCopy();  // not tried: the page has said so
+            } else if (playlistEditsAlone && !ctx.shortOfRoomToPutBack(mayWrite, /*withUndoCopy=*/true)
+                       && ctx.startUndoCopyInBackground(upfront)) {
                 itemsFrom = 0;
                 qCInfo(lcSave) << "loop: undo copy runs alongside the changes";
                 save_activity::stage(QStringLiteral("loop: undo copy runs alongside the changes"));
@@ -446,9 +492,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             ctx.log().record("save: " + why);
             result.noRoom = isStickFull(e);
             // Free Up Space goes on (#471): it is how a full stick gets room.
-            if (!result.noRoom || !std::all_of(changes.begin(), changes.end(), [](const auto &change) {
-                    return change->savesWithoutUndoCopy();
-                })) {
+            if (!result.noRoom || !allSaveWithoutUndoCopy(changes)) {
                 const auto room = result.noRoom ? ctx.shortOfRoomForUndoCopy(mayWrite) : std::nullopt;
                 result.error = !result.noRoom ? QString::fromUtf8(why)
                     : QString::fromStdString(room ? stickFullMessage(room->needed, room->free) : stickFullMessage(true));
@@ -456,14 +500,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                 return result;
             }
             result.noRoom = false;
-            ctx.log().record("save: goes on without an undo copy, to make room");
-            ctx.onAfterCommit([&ctx](const SaveContext::AfterCommit &after) {
-                if (after.appliedIds.size() > after.skippedIds.size()) {
-                    ctx.addSummaryNote(QStringLiteral("The stick had no room for a copy of Seabass's own lists, so this "
-                                                      "was done without one. Undo Last Save could not have brought back "
-                                                      "what was removed in any case."));
-                }
-            });
+            goOnWithoutUndoCopy();
         }
     }
 
