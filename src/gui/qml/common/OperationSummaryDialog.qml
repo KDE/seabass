@@ -140,9 +140,10 @@ SeabassDialog {
             visible: text.length > 0
             color: dialog.error.length > 0 ? Theme.danger : Theme.textMuted
             text: [dialog.skippedSentence,
-                   // Its own words say what stopped an undo, and what to do;
-                   // nothing is staged after one.
-                   dialog.rolledBack && dialog.undo ? dialog.error
+                   // Nothing is staged after an undo.
+                   dialog.rolledBack && dialog.undo ? "The undo stopped. "
+                       + dialog.error.charAt(0).toUpperCase() + dialog.error.slice(1)
+                       + (/[.!?]$/.test(dialog.error) ? "" : ".")
                    : dialog.rolledBack ? "The save stopped because: " + dialog.error
                        + (/[.!?]$/.test(dialog.error) ? "" : ".")
                        + " Your changes are still staged, so you can save again once that is fixed."

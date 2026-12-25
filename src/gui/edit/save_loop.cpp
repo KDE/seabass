@@ -382,10 +382,15 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             ctx.beginChange(declaredByChange[index]);
             outcome = change->apply(ctx);
         } catch (const std::system_error &e) {
+            const bool full = e.code() == std::errc::no_space_on_device;
             outcome = ChangeOutcome::failure(
-                e.code() == std::errc::no_space_on_device
-                    ? QStringLiteral("there is not enough room left on the stick, so make room on it first")
-                    : QString::fromStdString(e.what()));
+                full ? QStringLiteral("there is not enough room left on the stick, so make room on it first")
+                     : QString::fromStdString(e.what()));
+            if (full && !ctx.stickRoot().empty()) {
+                // Its own words too: it may be the computer's temporary
+                // folder that is full.
+                ctx.log().record(std::string("save: ") + e.what());
+            }
         } catch (const std::exception &e) {
             outcome = ChangeOutcome::failure(QString::fromStdString(e.what()));
         }
@@ -441,7 +446,11 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                             "engine", ctx.enginePath().toStdString()))](const BackupTarget &target) {
                            return application::normalizedPathKey(target.file) == key;
                        });
-    QString importWarning = ctx.saveFailed() ? QString() : keepImportLevel(ctx, importLevelWanted, engineCounted);
+    // Cancelled before its first change: nothing is written on its behalf
+    // either.
+    const bool nothingRun = result.cancelled && result.appliedIds.isEmpty() && !ctx.saveFailed();
+    const bool levelImport = importLevelWanted && !nothingRun;
+    QString importWarning = ctx.saveFailed() ? QString() : keepImportLevel(ctx, levelImport, engineCounted);
 
     // ok means "the whole batch went through". A cancel hands the hooks
     // false, so a scratch copy commits what completed; a failed save
@@ -473,7 +482,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         // the same removals twice.
         result.warning = *finish.warning;
     }
-    if (importLevelWanted && importWarning.isEmpty() && !ctx.saveFailed()) {
+    if (levelImport && importWarning.isEmpty() && !ctx.saveFailed()) {
         importWarning = settleImportLevel(ctx);
     }
 
@@ -499,7 +508,6 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         for (const QString &warning : ctx.runAfterCommitHooks(after)) {
             afterCommitWarnings << warning;
         }
-        const bool nothingRun = result.cancelled && result.appliedIds.isEmpty();
         if (!ctx.rekordboxBaselineRecordedBySave() && !nothingRun) {
             const QString ledger = recordOriginLedger(ctx, baselineAtStart, after, baselineLabel);
             if (!ledger.isEmpty()) {
@@ -567,7 +575,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                                 .arg(thisSave, left.left(1).toUpper() + left.mid(1));
             if (undo) {
                 result.error += QStringLiteral(" The backup is kept. Make sure that the stick is plugged in and has some "
-                                               "room free, then press Undo Last Save again.");
+                                               "room free, then press Undo Last Save again before you close Seabass.");
             } else if (ctx.hasBackup()) {
                 // Saved again first, the undo would go back only to what
                 // this save left.
@@ -582,6 +590,10 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             // the space the save had just been refused for.
             ctx.discardBackupsTakenThisSave();
         }
+    } else if (nothingRun) {
+        // Its undo copy is of no use to anybody, and its note would offer
+        // an undo of a save that changed nothing.
+        ctx.discardBackupsTakenThisSave();
     }
     // Only after the whole batch went through, and only if the stick is
     // actually tight. On a failure or a cancel the backups are the thing
