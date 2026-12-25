@@ -897,7 +897,7 @@ fill_and_run() {  # <leave KB> <full test name> <records may appear: 0|1> <keep 
         # silent give-up here, because a check that quietly stops
         # searching is a check that passes without having run.
         local step_kb=32 tries=0 max_tries=24 gave_up=0
-        while grep -q "could not back up before saving" "$out"/live-*FullStick*.txt 2>/dev/null; do
+        while grep -qE "$F4_BACKUP_REFUSED" "$out"/live-*FullStick*.txt 2>/dev/null; do
             tries=$((tries + 1))
             if [ "$tries" -gt "$max_tries" ]; then
                 echo "gave up after $max_tries steps of ${step_kb} KB: the save was still refused for its backup"
@@ -926,7 +926,7 @@ fill_and_run() {  # <leave KB> <full test name> <records may appear: 0|1> <keep 
             rc=1
         elif [ "$gave_up" -eq 0 ] && [ "$tries" -gt 0 ]; then
             echo "found it after $tries step(s): $(free_kb_of "$F4_STICK") KB free is enough for the backup and not"
-            echo "  for the writes after it, so the save is refused where discardBackupsTakenThisSave() runs."
+            echo "  for putting the save back, so it is refused where discardBackupsTakenThisSave() runs."
         fi
     fi
     # WHICH refusal this was, because only one of the two can see the bug
@@ -937,9 +937,10 @@ fill_and_run() {  # <leave KB> <full test name> <records may appear: 0|1> <keep 
     #      discardBackupsTakenThisSave(); the store clears up its own
     #      half-written record, so nothing is left and the count below
     #      passes -- having tested nothing about the discard.
-    #  (b) the backup fitted and the change then failed to write. This is
-    #      the only path that calls discardBackupsTakenThisSave(), and the
-    #      only one in which a leftover record means what the check says.
+    #  (b) the backup fitted, and what is left then does not do to put the
+    #      save back (#470), or the change failed to write. Only these call
+    #      discardBackupsTakenThisSave(), and only here does a leftover
+    #      record mean what the check says.
     #
     # Which one a machine lands on is decided by free space, not by
     # platform: the fill is the same on all three, but how much of it a
@@ -947,11 +948,15 @@ fill_and_run() {  # <leave KB> <full test name> <records may appear: 0|1> <keep 
     # (a) for round after round and reported a green F4 the whole time,
     # which reads as "the discard path works" and meant no such thing.
     local refusal; refusal=$(cat "$out"/live-*FullStick*.txt 2>/dev/null)
-    if printf '%s' "$refusal" | grep -q "could not back up before saving"; then
+    if printf '%s' "$refusal" | grep -qE "$F4_BACKUP_REFUSED"; then
         echo "NOTE: the save was refused because the BACKUP did not fit, so it returned before"
         echo "      discardBackupsTakenThisSave() could run. The record count below is still"
         echo "      worth having, but this pass says nothing about the discard path -- leave a"
         echo "      little more room (fill_and_run's margin) for a round that exercises it."
+    elif printf '%s' "$refusal" | grep -q "Not saved: there is not enough room on the stick"; then
+        echo "NOTE: the backup fitted, and the room left was too little to put the save back, so it"
+        echo "      was refused before its first write and the discard path DID run: the record"
+        echo "      count below is a real test of it."
     elif printf '%s' "$refusal" | grep -qE "failed to durably write|[Nn]o space left"; then
         echo "NOTE: the backup fitted and the change then failed, so the discard path DID run:"
         echo "      the record count below is a real test of it."
@@ -1021,6 +1026,10 @@ fill_and_run() {  # <leave KB> <full test name> <records may appear: 0|1> <keep 
     return $rc
 }
 
+# How a save says that its backup did not fit: as a full stick, or, for
+# another failure of the backup, in the older words.
+F4_BACKUP_REFUSED="Not saved: the stick is full\\. Nothing was changed|could not back up before saving"
+
 # F4: fill to under a quarter megabyte and the save has to refuse -- the
 # backup it writes first is about 460 KB (measured; the margin is below
 # that on purpose, see fill_and_run).
@@ -1030,15 +1039,14 @@ full_stick() {
     fill_and_run 256 LiveFullStick::test_saveOnAFullStickFailsCleanly 0 "$keep"
 }
 
-# Issue #27: the same stick filled to leave room for the save and not
-# for the undo. The save needs about 1.3 MB: its backup record (460 KB),
-# the checkpoint copies of the two files it writes (520 KB) and one
-# temporary (330 KB); 1.2 MB fitted it once and refused it a cluster
-# later, so 1.6 MB. The undo then finds about 1.1 MB and needs about
-# 1.25 MB (the copy of what it overwrites, one temporary, the margin),
-# so it is refused for space up front, saying so -- a refusal that
-# blamed the backup is what #27 was. Records may appear: the save's own,
-# and the undo's pre-restore copy if it ever gets that far.
+# Issue #27: the same stick filled to leave room for the save and little
+# more. Besides its backup record (460 KB) a save now needs what putting it
+# back could take: twice the largest database (330 KB), 64 KB for each file
+# and 1 MB (#470), so about 2.5 MB, and 3 MB here. The undo then finds some
+# 2.5 MB and needs about 1.25 MB, so it normally fits: a save that leaves
+# its undo no room is what #470 refuses. The test takes either, a whole undo
+# or one refused for space that says so (one that blamed the backup is what
+# #27 was). Records may appear: the save's own, and the undo's copy.
 # F4, the margin in between, and the only one of the three that can see
 # a backup record left behind.
 #
@@ -1050,30 +1058,20 @@ full_stick() {
 #           can run at all; the store clears up its own half-written
 #           record, nothing is left, and the check passes having tested
 #           nothing about the discard.
-#   1600 KB everything fits. The save succeeds; this is the undo's pass.
+#   3 MB    everything fits. The save succeeds; this is the undo's pass.
 #
-# Between them is a window where the backup fits (about 460 KB on these
-# sticks) and the writes that follow it do not -- the only refusal that
-# reaches the discard path, and so the only one that can catch the
-# record this check is named after. Both machines that ran F4 landed on
-# 256 KB for round after round and reported green: macOS for weeks, and
-# Linux on the very round that was meant to prove the fix for
+# Between them the backup fits (about 460 KB on these sticks) and what is
+# left does not do to put the save back, so it is refused before its first
+# write (#470) -- the refusal that reaches the discard path, and so the one
+# that can catch the record this check is named after. Machines that ran F4
+# landed on 256 KB for round after round and reported green: macOS for
+# weeks, and Linux on the very round that was meant to prove the fix for
 # seabass#F4. Neither was wrong about what it measured; the check simply
 # could not fail.
 #
-# No fixed number, because there is no number that is right on two
-# sticks. Round 8 spent four fills learning that: 768 KB and then 512 KB
-# both let the whole save through, on Linux and on Windows alike, while
-# 256 KB is below the backup on both. The window is real but narrow, and
-# it moves with the catalog and the cluster size.
-#
-# Why it is narrow is the part worth knowing. Writing a cue OVERWRITES
-# files that are already on the stick, so the save needs almost no new
-# space of its own -- only what writeFileDurablyAtomic's temporary copy
-# of the largest single file costs. The backup archive is the big
-# allocation, and once it fits, the writes after it usually fit too. So
-# the gap between "the backup does not fit" and "everything fits" can be
-# tens of kilobytes.
+# No fixed number: where the window starts moves with the catalog and the
+# cluster size. Before #470 it was tens of kilobytes wide, and round 8 spent
+# four fills missing it; now it is over a megabyte.
 #
 # So the check searches instead of guessing: fill to 256 KB, and while
 # the save is refused for its BACKUP, hand back one cluster at a time and
@@ -1093,7 +1091,7 @@ full_stick_undo() {
     # already on the stick. C6 removes it.
     local keep=0
     f4_real_stick && rig_wants C6-target-too-small && keep=1
-    fill_and_run 1600 LiveFullStick::test_undoOnANearlyFullStick 1 "$keep"
+    fill_and_run 3072 LiveFullStick::test_undoOnANearlyFullStick 1 "$keep"
 }
 
 cli_sync_dry_run() {

@@ -174,12 +174,12 @@ TestCase {
         return all;
     }
 
-    // Issue #27: a save that fitted, and an undo that may not. The rig's
-    // second fill leaves room for the save (about 1.2 MB) and not
-    // necessarily for its undo, which keeps a copy of what it overwrites
-    // and then writes the files back beside the old ones. Either the undo
-    // goes through whole, or it is refused for space up front -- saying
-    // so, never "could not read the backup", and leaving the catalogs
+    // Issue #27: a save that fitted, and an undo with little room. The rig's
+    // second fill leaves what the save asks for (about 2.5 MB, #470), which
+    // normally does for its undo as well: that keeps a copy of what it
+    // overwrites and then writes the files back beside the old ones. Either
+    // the undo goes through whole, or it is refused for space up front --
+    // saying so, never "could not read the backup", and leaving the catalogs
     // readable and the save as it was.
     function test_undoOnANearlyFullStick() {
         if (typeof liveRigFullStick === "undefined" || !liveRigFullStick) {
