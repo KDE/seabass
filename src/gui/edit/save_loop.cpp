@@ -314,6 +314,39 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         return itemsFrom + itemsDone * (total - itemsFrom) / steps;
     };
     ctx.progress().start("Saving changes", total);
+
+    // What the save has to be able to put back. Every Engine write is in one
+    // database, which not every change that writes it declares: only the first
+    // of a batch does, and a cancelled save can leave the rest staged. An undo
+    // is not among these: it asks for its own room.
+    std::vector<BackupTarget> mayWrite = upfront;
+    if (!ctx.enginePath().isEmpty() && std::any_of(changes.begin(), changes.end(), [](const auto &change) {
+            return change->formatsTouched().contains(QLatin1String("engine"))
+                && !dynamic_cast<const RestoreBackupsChange *>(change.get());
+        })) {
+        mayWrite.push_back({FormatWriteSession::databaseFileFor("engine", ctx.enginePath().toStdString()), std::string()});
+    }
+    // Room for the backup, but not to put the libraries back should a later
+    // write fail (#470). Files still to be copied are counted too. The backup
+    // goes, so what it took is free again and part of what is needed.
+    const auto refusedForRoom = [&] {
+        const auto room = ctx.shortOfRoomToPutBack(mayWrite, /*withUndoCopy=*/true);
+        if (!room) {
+            return false;
+        }
+        ctx.log().record("save: refused before anything was written: putting it back could need "
+                         + std::to_string(room->needed) + " bytes, the stick has " + std::to_string(room->free));
+        ctx.discardBackupsTakenThisSave();
+        ctx.noteAsBeforeSave();
+        const std::uint64_t free = std::max(
+            infrastructure::backup::availableBytes(pathFromUtf8(ctx.stickRoot())).value_or(room->free), room->free);
+        result.error = QString::fromStdString(shortOfRoomMessage(room->needed + (free - room->free), free));
+        ctx.progress().finish();
+        return true;
+    };
+    if (upfront.empty() && refusedForRoom()) {
+        return result;
+    }
     if (!upfront.empty()) {
         // Not "Backing up": on Restore Metadata that read as the page doing
         // the opposite of what was asked. It is the copy Undo Last Save
@@ -341,7 +374,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             // Alongside only with room for the copy and for putting the save
             // back, both certain now: with less, the copy is made first and
             // the room looked at after it.
-            if (playlistEditsAlone && !ctx.shortOfRoomToPutBack(upfront, /*withUndoCopy=*/true)
+            if (playlistEditsAlone && !ctx.shortOfRoomToPutBack(mayWrite, /*withUndoCopy=*/true)
                 && ctx.startUndoCopyInBackground(upfront)) {
                 itemsFrom = 0;
                 qCInfo(lcSave) << "loop: undo copy runs alongside the changes";
@@ -350,21 +383,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                 ctx.backupAllNow(upfront, /*tickProgress=*/true, backupUnits);
                 qCInfo(lcSave) << "loop: undo copy done";
                 save_activity::stage(QStringLiteral("loop: undo copy done"));
-                if (const auto room = ctx.shortOfRoomToPutBack(upfront)) {
-                    // Room for the backup, but not to put the libraries back
-                    // should a later write fail (#470). The backup goes, so
-                    // what it took is free again and part of what is needed.
-                    ctx.log().record("save: refused before anything was written: putting it back could need "
-                                     + std::to_string(room->needed) + " bytes, the stick has "
-                                     + std::to_string(room->free));
-                    const auto freeOnStick = [&] {
-                        return infrastructure::backup::availableBytes(pathFromUtf8(ctx.stickRoot())).value_or(room->free);
-                    };
-                    ctx.discardBackupsTakenThisSave();
-                    ctx.noteAsBeforeSave();
-                    const std::uint64_t free = std::max(freeOnStick(), room->free);
-                    result.error = QString::fromStdString(shortOfRoomMessage(room->needed + (free - room->free), free));
-                    ctx.progress().finish();
+                if (refusedForRoom()) {
                     return result;
                 }
             }

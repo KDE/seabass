@@ -42,6 +42,7 @@
 #include "application/use_cases/scan_library.hpp"
 #include "domain/track.hpp"
 #include "gui/edit/changes/align_cues_change.hpp"
+#include "gui/edit/changes/engine_playlist_changes.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "gui/edit/changes/track_field_edit_change.hpp"
 #include "gui/edit/edit_session_registry.hpp"
@@ -357,6 +358,15 @@ private:
     std::string m_file;
 };
 
+// The rest of a cancelled batch: the change that declared the Engine database
+// for all of them is on the stick already, and this one declares nothing.
+class RestOfABatch : public CreateEnginePlaylistChange
+{
+public:
+    using CreateEnginePlaylistChange::CreateEnginePlaylistChange;
+    std::vector<BackupTarget> filesToBackup(SaveContext &) const override { return {}; }
+};
+
 // The stick's edit session, as a page has it.
 struct Editing
 {
@@ -609,6 +619,15 @@ int main(int argc, char **argv)
              // a save may add: refused, to be sure.
              {"room-for-one-copy",
               [&] { refused("one-copy", rating, false, backupBytesOf(rating, false) + 400 * Kib, shortOfRoom); }},
+             {"tight-rest-of-a-batch",
+              [&] {
+                  // Its backup is made as it is applied, so this room is for
+                  // that as well.
+                  const Make rest = [](const Stick &stick) -> std::unique_ptr<PendingChange> {
+                      return std::make_unique<RestOfABatch>(stick.engineQ(), Playlist, 1, std::vector<std::string>{Playlist});
+                  };
+                  refused("rest", rest, false, backupBytesOf(rest, false) + ForAJournalOnly, shortOfRoom);
+              }},
              {"fits", fits},
              {"undo-fits", undoFits},
              {"filled-rating-undo", [] { filledMeanwhile("filled-rating-undo", rating, false, false); }},
