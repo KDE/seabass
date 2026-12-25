@@ -1734,6 +1734,42 @@ int main()
                        && again.playlistsToDelete.empty() && again.membership.empty());
             }
         }
+        // Engine's own Set in the old X, recorded as the new X's (as Seabass
+        // did before), and one of the old X's that rekordbox has in the new.
+        for (const bool back : {false, true}) {
+            World w = world("X/In", 11, "X/Set", 31);
+            w.rekordboxPlaylists = {{"X", true, 10, 0, "X"}, {"X/In", false, 11, 10, "In"}, {"X/Set", false, 31, 10, "Set"}};
+            w.enginePlaylists = {{"X", true, 1}, {"X/In", false, 1}, {"X/Set", false, 1}};
+            auto base = baselineOf(w);
+            if (!back) {
+                auto x = base.playlists.front();
+                x.id = 30;
+                base.playlists.push_back(x);
+                for (auto &one : base.playlists) {
+                    if (one.id == 31) {
+                        one.parentId = 30;
+                    }
+                }
+            }
+            w.rekordboxPlaylists = {{"New", true, 10, 0, "New"}, {"New/In", false, 11, 10, "In"},
+                                    {"X", true, 30, 0, "X", 1}, {"X/Set", false, 31, 30, "Set"}};
+            w.rekordbox[0].playlists = {{"New/In", 0, 11}};
+            const auto p = plan(w, base);
+            say(p);
+            assert(p.conflicts.empty() && p.engineOwnKept.size() == (back ? 0u : 1u) && p.playlistsToDelete.empty());
+            assert(p.playlistsToRename.size() == (back ? 2u : 1u) && p.playlistsToCreate.size() == (back ? 1u : 2u));
+            assert(p.membership.size() == (back ? 0u : 1u));
+            if (back) {
+                const auto &out = p.playlistsToRename.back();
+                assert(out.fromPath == "New/Set" && out.toPath == "X/Set" && needs(out.header, "playlist:30"));
+                assert(p.playlistsToRename.front().turn < out.turn);
+            }
+            apply(w, p);
+            const auto again = plan(w, baselineOf(w));
+            say(again);
+            assert(again.conflicts.empty() && again.playlistsToCreate.empty() && again.playlistsToRename.empty()
+                   && again.membership.empty());
+        }
         // The same for a playlist, and for three in a row: P to Q, Q to R.
         for (const bool chain : {false, true}) {
             World w = world("P", 10, chain ? "Q" : "", 20);
@@ -1898,7 +1934,7 @@ int main()
             const auto p = plan(w, base);
             say(p);
             assert(p.conflicts.size() == 1 && p.conflicts[0].header.key == "playlist:30");
-            assert(p.conflicts[0].header.reasonText.find("delete that one or give it another name") != std::string::npos);
+            assert(p.conflicts[0].header.reasonText.find("give that one another name there first") != std::string::npos);
             for (const auto &m : p.membership) {
                 assert(m.playlistPath != "P");
             }

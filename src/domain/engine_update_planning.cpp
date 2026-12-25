@@ -376,6 +376,7 @@ private:
     std::map<std::uint32_t, PlaylistStatus> status;
     // This plan's renames so far, in order.
     std::vector<RenameStep> renamesInOrder;
+    int renameTurns = 0;  // PlaylistRename::turn, conflicts' included
     std::set<std::string> claimedEnginePaths;
     // rekordbox playlist ids the record knows as another item that this
     // one certainly is not (reusedForAnother): the record's item of the
@@ -1654,6 +1655,7 @@ private:
             auto &choice = conflict.engineChoice;
             PlaylistRename rename;
             rename.pdbId = r.id;
+            rename.turn = ++renameTurns;
             rename.fromPath = from;
             rename.engineId = engineIdAt(b.path);
             rename.toPath = r.path;
@@ -2248,9 +2250,8 @@ private:
                             + quoted(moved.path) + ", so Seabass does not write this one into it. "
                             + (countAt(moved.path) > 0
                                    ? engineName + " has a " + quoted(moved.path) + " as well: "
-                                       + (base->findPlaylistByPath(moved.path) ? "give that one another name there first"
-                                                                 : "delete that one or give it another name there first")
-                                       + ", then give each the name it has in rekordbox, and sync again"
+                                       + "give that one another name there first, then give each the name it has "
+                                         "in rekordbox, and sync again"
                                    : "Settle the row about " + quoted(moved.path) + " first, then sync again"),
                         state, parentDeps);
                     // A refusal: no buttons, the reason says what to do.
@@ -2261,12 +2262,21 @@ private:
                     continue;
                 }
             }
+            bool comesBack = false;
             // What only Engine has inside a folder that moves away goes
             // along with it: not this one either.
             if (const auto *folder = r.parentId != 0 ? now.findPlaylist(r.parentId) : nullptr;
                 folder && status[folder->id].created && countAt(folder->path) == 1 && countAt(r.path) == 1
                 && engineTitlesAt(r.path).size() != 1) {
                 movesAway = true;
+                if (b && b->path == r.path) {
+                    if (b->parentId == r.parentId) {
+                        idsReused.insert(r.id);  // recorded as the one in there, as above
+                        b = nullptr;
+                    } else {
+                        comesBack = true;  // it was in the old one: out of there again
+                    }
+                }
             }
             if (countAt(r.path) == 1 && !movesAway) {
                 // Engine's node at the path is an empty folder Seabass
@@ -2387,6 +2397,7 @@ private:
                 conflict.rekordboxChoice.emplace_back(std::move(folder));
                 PlaylistRename move;
                 move.pdbId = r.id;
+                move.turn = ++renameTurns;
                 move.fromPath = from;
                 move.engineId = engineIdAt(b->path);
                 move.toPath = r.path;
@@ -2430,13 +2441,14 @@ private:
                 status[r.id] = st;
                 continue;
             }
-            if (b && b->path != r.path && countOf(*b) == 1) {
+            if (b && (b->path != r.path || comesBack) && countOf(*b) == 1) {
                 claimedEnginePaths.insert(b->path);
                 st.planMembers = true;
                 st.engineNow = b->path;
                 if (ownChange) {
                     PlaylistRename rename;
                     rename.pdbId = r.id;
+                    rename.turn = ++renameTurns;
                     rename.fromPath = pathAfterRenames(*b);
                     rename.engineId = engineIdAt(b->path);
                     rename.toPath = r.path;
@@ -2554,6 +2566,7 @@ private:
                     }
                     PlaylistRename rename;
                     rename.pdbId = r.id;
+                    rename.turn = ++renameTurns;
                     rename.fromPath = *guess;  // no record, so no rename of this plan before it
                     rename.engineId = engineIdAt(*guess);
                     rename.toPath = r.path;

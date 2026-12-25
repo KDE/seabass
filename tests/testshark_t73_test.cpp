@@ -6735,6 +6735,108 @@ void testArchivedAndStartedAnew()
     std::cout << "archivedanew OK\n";
 }
 
+// #455: with a record that asks about every rename, the renames go in the
+// plan's order however the DJ answers. A playlist moved into a new folder
+// of a renamed one's name, P to Q with Q to R, and a folder and a playlist
+// in it both renamed, each answered last one first.
+void testRenamesAnsweredBackwards()
+{
+    using namespace seabass::gui;
+    const QStringList rekordbox{QStringLiteral("rekordbox")};
+    const QStringList both{QStringLiteral("rekordbox"), QStringLiteral("engine")};
+    for (const std::string which : {"folder", "chain", "nested"}) {
+        SyncAnalysisPolicy::reset();
+        const auto stick = makeStick("t73_backwards_" + which, "m-after-R3d.db", "rekordbox-baseline-export128.tsv.gz");
+        const QString pioneer = stick.pioneerPath();
+        const QString engine = stick.enginePath();
+        using Path = std::vector<std::string>;
+        const auto save = [&](std::unique_ptr<PendingChange> change) {
+            Changes changes;
+            changes.push_back(std::move(change));
+            saveOwn(stick, std::move(changes));
+        };
+        const auto joined = [](const Path &titles) {
+            std::string path;
+            for (const auto &title : titles) {
+                path += (path.empty() ? "" : "/") + title;
+            }
+            return path;
+        };
+        const auto rename = [&](const Path &at, const std::string &to) {
+            save(std::make_unique<RenamePlaylistChange>(pioneer, engine, joined(at), to, rekordbox, at));
+        };
+        const std::string list = engineFacts(stick.engine).at("list T73 Order");
+        assert(!list.empty());
+        // In both first, so that the record has them; then it is an older
+        // Seabass's, which asks.
+        if (which == "chain") {
+            save(std::make_unique<CreatePlaylistChange>(pioneer, engine, "Q", both));
+        } else {
+            save(std::make_unique<CreateFolderChange>(pioneer, engine, "X", both));
+            auto in = std::make_unique<CreatePlaylistChange>(pioneer, engine, "X/In", both);
+            in->makeFoldersFrom({"X", "In"});
+            save(std::move(in));
+        }
+        {
+            std::string error;
+            auto record = seabass::infrastructure::local::readRekordboxBaseline(stick.root, &error);
+            assert(record && !record->authorUnknown);
+            record->authorUnknown = true;
+            const bool written = seabass::infrastructure::local::writeRekordboxBaseline(
+                stick.root, *record, [](const std::string &) {}, &error);
+            assert(written);
+            (void)written;
+        }
+        if (which == "chain") {
+            rename({"Q"}, "R");
+            rename({"T73 Order"}, "Q");
+        } else {
+            save(std::make_unique<RenameFolderChange>(pioneer, engine, Path{"X"}, "New", rekordbox));
+            if (which == "nested") {
+                rename({"New", "In"}, "Inner");
+            } else {
+                save(std::make_unique<CreateFolderChange>(pioneer, engine, "X", rekordbox));
+                save(std::make_unique<MovePlaylistChange>(pioneer, engine, Path{"T73 Order"}, Path{"X"}, "", rekordbox));
+            }
+        }
+        RekordboxExportSyncController page;
+        analyze(page, stick);
+        sayBadgeAndPage(which, stick, page);
+        std::vector<std::string> keys;
+        for (const Row &row : page.rows()->rows()) {
+            if (row.section == Section::Conflicts) {
+                std::cout << "  asked: " << row.header.key << " " << row.header.reasonText << "\n";
+                keys.push_back(row.header.key);
+            }
+        }
+        assert(keys.size() == 2);
+        for (auto key = keys.rbegin(); key != keys.rend(); ++key) {
+            answer(page, *key, true);
+        }
+        for (const auto &key : tickedKeys(page)) {
+            std::cout << "  ticked: " << key << "\n";
+        }
+        page.stageSelected();
+        waitForSave(sessionOf(stick), page, false);
+        const auto facts = engineFacts(stick.engine);
+        for (const auto &[what, value] : facts) {
+            std::cout << "  " << what << " = " << value << "\n";
+        }
+        if (which == "chain") {
+            assert(facts.at("list Q") == list && facts.at("list R").empty() && !facts.count("list T73 Order"));
+        } else if (which == "nested") {
+            assert(facts.at("children of New/") == "Inner" && !facts.count("children of X/"));
+        } else {
+            assert(facts.at("children of New/") == "In" && facts.at("children of X/") == "T73 Order");
+            assert(facts.at("list X/T73 Order") == list);
+        }
+        analyze(page, stick);
+        sayBadgeAndPage("read again", stick, page);
+        assert(page.proposalEmpty() && page.rows()->rowCount() == 0);
+    }
+    std::cout << "answeredbackwards OK\n";
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -6819,6 +6921,8 @@ int main(int argc, char **argv)
         testNewFolderAtTheOldName();
     } else if (which == "archivedanew") {
         testArchivedAndStartedAnew();
+    } else if (which == "answeredbackwards") {
+        testRenamesAnsweredBackwards();
     } else if (which == "ownsaves") {
         testOwnSaves();
     } else {

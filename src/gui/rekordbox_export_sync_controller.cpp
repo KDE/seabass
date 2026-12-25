@@ -2107,8 +2107,13 @@ void RekordboxExportSyncController::stageSelected()
     // order (each one's from-path assumes the renames before it). A
     // rename in turn needs the folders above its new path: they are made
     // before it, whatever their depth, with what they wait for (#455).
-    // That ends: a row depends only on rows the plan has before it.
-    std::size_t renamesStaged = 0;
+    // That ends: each is staged once.
+    // The renames themselves go in the plan's order, not in the one their
+    // conflicts were answered in.
+    std::stable_sort(renames.begin(), renames.end(), [&](std::size_t a, std::size_t b) {
+        return std::get<PlaylistRename>(*rows[a].edit).turn < std::get<PlaylistRename>(*rows[b].edit).turn;
+    });
+    std::set<std::size_t> renamesStaged;
     // Every rename staged, in its order: what a later delete's path has
     // been through when it applies (#112).
     std::vector<domain::RenameStep> stagedRenames;
@@ -2121,8 +2126,10 @@ void RekordboxExportSyncController::stageSelected()
                            }});
     };
     std::function<void(std::size_t)> stageCreate;
-    const auto stageNextRename = [&] {
-        const std::size_t i = renames[renamesStaged];
+    const auto stageRenameOnce = [&](std::size_t i) {
+        if (!renamesStaged.insert(i).second) {
+            return;
+        }
         for (const auto &key : rows[i].header.dependsOn) {
             for (std::size_t c : creates) {
                 if (rows[c].header.key == key) {
@@ -2131,18 +2138,17 @@ void RekordboxExportSyncController::stageSelected()
             }
         }
         stageRename(i);
-        ++renamesStaged;
     };
     const auto stageRenamesNeededBy = [&](std::size_t create) {
         const auto &deps = rows[create].header.dependsOn;
-        std::size_t upTo = renamesStaged;
-        for (std::size_t r = renamesStaged; r < renames.size(); ++r) {
+        std::size_t upTo = 0;
+        for (std::size_t r = 0; r < renames.size(); ++r) {
             if (std::find(deps.begin(), deps.end(), rows[renames[r]].header.key) != deps.end()) {
                 upTo = r + 1;
             }
         }
-        while (renamesStaged < upTo) {
-            stageNextRename();
+        for (std::size_t r = 0; r < upTo; ++r) {
+            stageRenameOnce(renames[r]);
         }
     };
     for (std::size_t i : creates) {
@@ -2188,8 +2194,8 @@ void RekordboxExportSyncController::stageSelected()
                                return std::make_unique<AddEngineTrackChange>(enginePath, e.rekordbox, probe, hint);
                            }});
     }
-    while (renamesStaged < renames.size()) {
-        stageNextRename();
+    for (std::size_t i : renames) {
+        stageRenameOnce(i);
     }
     {
         // One change per playlist with every ticked edit for it: removes

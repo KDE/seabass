@@ -243,6 +243,10 @@ struct PlaylistRename
     // As PlaylistDelete::engineId: the writer renames that one and no
     // other at `fromPath` (#324). 0: not known.
     std::int64_t engineId = 0;
+    // Its place among this plan's renames, those a conflict's answer makes
+    // too: `fromPath` holds in this order only, never in the order the
+    // conflicts are listed or answered (#455).
+    int turn = 0;
 };
 
 struct PlaylistDelete
