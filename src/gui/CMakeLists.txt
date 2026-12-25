@@ -243,6 +243,7 @@ set(SEABASS_GUI_QML_FILES
     qml/WaveformMinimap.qml
     qml/CuePad.qml
     qml/CuePadBar.qml
+    qml/CuePadPanel.qml
     qml/TrackTimeLabel.qml
     qml/SettingsPage.qml
     qml/AppSettingsPage.qml
