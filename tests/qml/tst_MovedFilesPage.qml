@@ -278,6 +278,21 @@ TestCase {
         compare(findChild(t.page, "title_/S/Contents/Old/Delta.mp3").text, "Old/Delta.mp3", "no title: the path");
     }
 
+    // A library that lists two files of almost one name, both gone (#475):
+    // one file is no answer for the two, and the row says why.
+    function test_twoFilesOfAlmostOneNameOfferNothing() {
+        const t = makePage({movedFiles: [
+            {expectedPath: "/S/Contents/Old/Echo.mp3", title: "Echo", artist: "", libraries: "rekordbox",
+             candidates: [{filePath: "/S/Contents/New/Echo.mp3", confidence: "high", reason: "the same name and the same size"}],
+             severalFiles: true, oneClick: false, oneToConfirm: false, relinkRefusal: "", staged: ""}]});
+        compare(findChild(t.page, "move_/S/Contents/Old/Echo.mp3").visible, false);
+        const state = findChild(t.page, "state_/S/Contents/Old/Echo.mp3").text;
+        compare(state.indexOf("A library has two files here whose names differ only in how an accent is stored"), 0, state);
+        verify(state.indexOf("/S/Contents/New/Echo.mp3") > 0, state);
+        verify(state.indexOf("check the library again") > 0, state);
+        verify(noDashes(state), "no dashes on screen");
+    }
+
     // Move All Back takes the sure matches only, and becomes Unstage All
     // once nothing sure is left to stage.
     function test_moveAllBackTakesTheSureMatchesOnly() {

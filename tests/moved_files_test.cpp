@@ -166,6 +166,36 @@ int main()
         std::cout << "case 6 (rows with no file are skipped; order kept; high first) OK\n";
     }
 
+    // 7. Two files whose names differ only in how an accent is stored share
+    //    one path key (#475). A library that lists both, with both gone:
+    //    one finding, and one file on the stick is no answer for the two.
+    //    Two libraries that spell one file differently, or one library in
+    //    other capitals, are still one track.
+    {
+        const std::string composed = "/S/Contents/Old/Caf\xC3\xA9.mp3";
+        const std::string decomposed = "/S/Contents/Old/Cafe\xCC\x81.mp3";
+        const auto stray = file("/S/Contents/New/Caf\xC3\xA9.mp3", 1000);
+        auto findings = findMovedFiles({row("rekordbox", "7", composed, 1000), row("rekordbox", "8", decomposed, 1000)},
+                                       {stray}, key);
+        assert(findings.size() == 1 && findings[0].rows.size() == 2 && findings[0].candidates.size() == 1);
+        assert(findings[0].only() == nullptr && !findings[0].oneClick() && !findings[0].oneToConfirm()
+               && "both rows would be linked to one file");
+
+        findings = findMovedFiles({row("rekordbox", "7", composed, 1000), row("engine", "8", decomposed, 1000)}, {stray}, key);
+        assert(findings.size() == 1 && findings[0].oneClick() && "one file, spelled in two ways");
+        findings = findMovedFiles({row("onelibrary", "7", composed, 1000),
+                                   row("onelibrary", "8", "/S/Contents/OLD/caf\xC3\xA9.mp3", 1000)}, {stray}, key);
+        assert(findings.size() == 1 && findings[0].oneClick() && "capitals are not another file");
+
+        // The two as the files found by their tags: both are said.
+        findings = findMovedFiles({row("rekordbox", "7", "/S/Contents/Old/01.mp3", 1000, "Track", "Someone", 200.0)},
+                                  {file("/S/Contents/New/Caf\xC3\xA9.mp3", 1000, "Track", "Someone", 200.0),
+                                   file("/S/Contents/New/Cafe\xCC\x81.mp3", 1000, "Track", "Someone", 200.0)},
+                                  key);
+        assert(findings.size() == 1 && findings[0].candidates.size() == 2 && findings[0].only() == nullptr);
+        std::cout << "case 7 (two files of one path key are never repaired as one) OK\n";
+    }
+
     std::cout << "moved_files_test: all cases OK\n";
     return 0;
 }
