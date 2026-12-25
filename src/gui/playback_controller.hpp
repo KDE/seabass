@@ -116,6 +116,10 @@ class PlaybackController : public QObject
     // loud the music is, not when the beat is.
     Q_PROPERTY(QList<qreal> beatTimesMs READ beatTimesMs NOTIFY loadedAnalysisChanged)
     Q_PROPERTY(QList<int> beatNumbers READ beatNumbers NOTIFY loadedAnalysisChanged)
+    // Whether the side shown has a grid nearestBeat() can snap to: one that
+    // beatTicksAt() draws, which beatTimesMs need not be. It is the grid of
+    // the library `currentFormat` names.
+    Q_PROPERTY(bool hasDrawnBeats READ hasDrawnBeats NOTIFY loadedAnalysisChanged)
     // True while the loaded track's analysis (waveform, beats, the grid
     // beatTicksAt() draws) waits for a write to end: load() while its
     // library is being written (libraryBusy, writePlaces) plays the audio
@@ -245,6 +249,7 @@ public:
     QVariantList cues() const { return m_cues; }
     QList<qreal> beatTimesMs() const { return m_beatTimesMs; }
     QList<int> beatNumbers() const { return m_beatNumbers; }
+    bool hasDrawnBeats() const { return m_drawnBeatsRateRecorded && m_drawnBeats.size() > 1; }
     int trackSerial() const { return m_trackSerial; }
     int durationSerial() const { return m_durationSerial; }
     qint64 duration() const;
@@ -435,6 +440,11 @@ public:
     // Not positionOnCueTimeline(), whose view has a rekordbox track's cues
     // unmoved: the player moves those too.
     Q_INVOKABLE QVariant cuePositionAt(double playerMs) const;
+    // The beat nearest `playerMs` in the grid beatTicksAt() draws, on the
+    // timeline the player plays on: any beat of the bar, drawn at this zoom
+    // or not. Undefined without such a grid (hasDrawnBeats), and before its
+    // first beat within the track or after its last.
+    Q_INVOKABLE QVariant nearestBeat(double playerMs) const;
 
     // The list the player walks: next(), previous(), and on to the next
     // track by itself when one ends. It is a track list model -- any

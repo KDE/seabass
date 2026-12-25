@@ -1579,6 +1579,30 @@ QVariant PlaybackController::cuePositionAt(double playerMs) const
     return std::max(0.0, std::round(playerMs - shiftMs));
 }
 
+QVariant PlaybackController::nearestBeat(double playerMs) const
+{
+    if (!hasDrawnBeats()) {
+        return {};
+    }
+    // A beat outside the track is not drawn either (layoutBeatTicks()).
+    const double endMs = m_durationSerial == m_trackSerial && duration() > 0 ? static_cast<double>(duration())
+                                                                              : std::numeric_limits<double>::infinity();
+    bool before = false;
+    bool after = false;
+    double nearest = std::numeric_limits<double>::infinity();
+    for (const domain::Beat &beat : m_drawnBeats) {
+        if (!(beat.timeMs >= 0.0 && beat.timeMs <= endMs)) {
+            continue;
+        }
+        before = before || beat.timeMs <= playerMs;
+        after = after || beat.timeMs >= playerMs;
+        if (std::abs(beat.timeMs - playerMs) < std::abs(nearest - playerMs)) {
+            nearest = beat.timeMs;
+        }
+    }
+    return before && after ? QVariant(nearest) : QVariant();
+}
+
 void PlaybackController::releaseDetailWaveform()
 {
     m_detailWanted = false;
