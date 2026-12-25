@@ -9449,6 +9449,36 @@ if(TARGET seabass_audio_qt AND SEABASS_TESTS)
                 ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen"
                 TIMEOUT 1200 LABELS "integration")
         endforeach()
+
+        # The hot cue pads of a track (#102): what is read, staged, refused
+        # and said, through the edit session and with the player.
+        set(SEABASS_CUE_PAD_CONTROLLER_TEST_SOURCES ${SEABASS_CUES_AFTER_WRITE_TEST_SOURCES})
+        list(REMOVE_ITEM SEABASS_CUE_PAD_CONTROLLER_TEST_SOURCES tests/playback_cues_after_write_test.cpp)
+        add_executable(cue_pad_controller_test
+            tests/cue_pad_controller_test.cpp
+            src/gui/cue_pad_controller.hpp
+            src/gui/cue_pad_controller.cpp
+            src/gui/add_cue_controller.hpp
+            src/gui/add_cue_controller.cpp
+            ${SEABASS_CUE_PAD_CONTROLLER_TEST_SOURCES}
+        )
+        target_include_directories(cue_pad_controller_test PRIVATE src tests)
+        target_compile_options(cue_pad_controller_test PRIVATE ${SEABASS_TESTING_LIBRARY_OPTIONS})
+        target_link_libraries(cue_pad_controller_test PRIVATE
+            seabass_gui_edit_session_testing seabass_edit seabass_taglib seabass_audio_qt DjInterop
+            SQLite::SQLite3 Qt6::Core Qt6::Gui Qt6::Multimedia Qt6::Qml Qt6::Concurrent Qt6::Test)
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            target_link_libraries(cue_pad_controller_test PRIVATE Qt6::DBus)
+        endif()
+        foreach(_cue_pad_case staged-then-saved merged left-alone failed-save between-edits refusals damaged
+                late mp3-setting add-cue player stick-gone)
+            add_test(NAME cue_pad_controller_${_cue_pad_case}_test
+                COMMAND cue_pad_controller_test
+                ${CMAKE_SOURCE_DIR}/tests/fixtures/cue-offsets ${_cue_pad_case})
+            set_tests_properties(cue_pad_controller_${_cue_pad_case}_test PROPERTIES
+                ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen"
+                TIMEOUT 1200 LABELS "integration")
+        endforeach()
     endif()
 endif()
 
