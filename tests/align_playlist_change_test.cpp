@@ -278,7 +278,7 @@ struct CrateStick
     }
     // Another playlist `name` in the folder Crate of both Pioneer libraries,
     // beside the one there: Seabass's writers make none, other programs do.
-    void makeTwinInCrate(const std::string &name) const
+    void makeTwinInCrate(const std::string &name)
     {
         makeBoth("Crate", name + "x", false);
         if (withPdb) {
