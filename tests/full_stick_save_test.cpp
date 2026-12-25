@@ -20,6 +20,10 @@
 // cases on a small file system of their own, FULL_STICK_ROOT, with nothing
 // made up. Large clusters are made up in manyFiles(), and real where
 // FULL_STICK_ROOT is an exFAT or FAT file system that has them.
+//
+// With real clusters of 128 KB the four filled-* cases can't be set up: the
+// save either changes nothing or completes, never half. They fail and say so
+// in those words; that is this fixture's size, not a fault of the save.
 
 #include <QCoreApplication>
 #include <QSignalSpy>
@@ -78,6 +82,7 @@
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
+#include "storageprobe/disk_space.hpp"
 
 #include "fixture_copy.hpp"
 #include "hang_limit.hpp"
@@ -129,6 +134,13 @@ bool isUnder(const fs::path &path, const fs::path &folder)
 std::uint64_t wholeClusters(std::uint64_t bytes)
 {
     return (bytes + cluster - 1) / cluster * cluster;
+}
+
+// Room left beside what is counted: folders, the lock and a journal take at
+// least a cluster each, so where clusters are large bytes alone fall short.
+std::uint64_t beside(std::uint64_t bytes, std::uint64_t clusters = 10)
+{
+    return std::max(bytes, clusters * cluster);
 }
 
 // What the made-up stick takes, in whole clusters.
@@ -203,7 +215,7 @@ struct Stick
     {
         if (realFileSystem) {
             std::error_code ec;
-            const fs::space_info space = fs::space(root, ec);
+            const fs::space_info space = storageprobe::diskSpace(root, ec);
             return ec ? 0 : space.available;
         }
         const std::uint64_t used = usedBytes(root);
@@ -558,6 +570,12 @@ void filledMeanwhile(const std::string &name, const Make &make, bool playlist, b
             changed += after.count(file) && after.at(file) == bytes ? "" : " " + file;
         }
         std::cout << "  " << name << " left changed:" << changed << "\n";
+        if (cluster > 32 * Kib && (error.empty() || changed.empty())) {
+            check(false, name + ": can't be set up with clusters of " + std::to_string(cluster / Kib)
+                      + " KB: the save either changes nothing or completes");
+            EditSessionRegistry::setStickIdentityProbeForTesting({});
+            return;
+        }
         check(!editing.session->lastSummary().value(QStringLiteral("noRoom")).toBool(),
               name + ": not said as a save that wrote nothing");
         check(has(error, "has some room free"), name + ": says that putting it back takes room");
@@ -593,7 +611,7 @@ void filledMeanwhile(const std::string &name, const Make &make, bool playlist, b
 // writes beside them, it goes through, and its undo as well.
 void enoughRoom(const std::string &name, const Make &make)
 {
-    const std::uint64_t room = backupBytesOf(make, false) + neededFor(make) + 256 * Kib;
+    const std::uint64_t room = backupBytesOf(make, false) + neededFor(make) + beside(256 * Kib);
     Stick stick(name);
     const auto before = stick.contents();
     Editing editing(stick, name);
@@ -690,7 +708,7 @@ void fits()
     const std::string file = pathToUtf8(stick.pioneer / "MYSETTING.DAT");
     Editing editing(stick, "no-database");
     check(editing.session->stage(std::make_unique<WriteSettings>(file)), "no database: staged");
-    stick.leave(ForAJournalOnly);
+    stick.leave(beside(ForAJournalOnly));
     const std::string error = editing.save();
     check(error.empty() && testing::fileBytes(pathFromUtf8(file)) == "changed\n", "no database: saved: " + error);
 }
@@ -818,7 +836,7 @@ void undoFits()
     check(editing.session->stage(rating(stick)), "undo fits: staged");
     const std::string saved = editing.save();
     check(saved.empty(), "undo fits: saved: " + saved);
-    constexpr std::uint64_t Room = 1900 * Kib;
+    const std::uint64_t Room = beside(1900 * Kib, 16);
     const fs::path rekordbox = stick.pioneer / "rekordbox";
     check(SaveContext::roomToPutBack({{pathToUtf8(rekordbox / "export.pdb"), {}},
                                       {pathToUtf8(rekordbox / "exportLibrary.db"), {}},
@@ -1014,7 +1032,7 @@ void newFiles()
     std::uint64_t left = 0;
     Editing editing(stick, "new-files");
     check(editing.session->stage(std::make_unique<NewFiles>(stick, left)), "new files: staged");
-    stick.leave(2 * database + 2 * Mib);
+    stick.leave(2 * database + 2 * Mib + 4 * cluster);
     const std::string error = editing.save();
     std::cout << "  new-files says: " << error << "\n";
     check(!error.empty() && left > database, "new files: stopped with room left for the database: " + std::to_string(left));
@@ -1043,7 +1061,7 @@ void lateFile()
 
     seen.clear();
     check(editing.session->stage(std::make_unique<LateFile>(database, late, seen)), "late file: staged again");
-    stick.leave(SaveContext::roomToPutBack({{database, {}}}) + record + 64 * Kib);
+    stick.leave(SaveContext::roomToPutBack({{database, {}}}) + record + beside(64 * Kib));
     error = editing.save();
     std::cout << "  late-file says: " << error << "\n";
     check(!error.empty() && seen == std::vector<std::string>{late}, "late file: stopped, and told: " + error);
@@ -1409,7 +1427,7 @@ void smallestRoom(const std::string &name, const Make &make, bool rigs)
     std::cout << "  " << name << ": SMALLEST ROOM " << fitsAt / Kib << " KB (its backup takes " << record / Kib
               << " KB, to put it back it has to have " << asked / Kib << " KB)\n";
     // Some room for the log, the lock, and a file the edit does not declare.
-    check(fitsAt >= asked && fitsAt <= asked + record + 256 * Kib,
+    check(fitsAt >= asked && fitsAt <= asked + record + beside(256 * Kib),
           name + ": what it takes is the backup and what putting it back could need");
 }
 
@@ -1434,7 +1452,7 @@ int main(int argc, char **argv)
     if (realFileSystem) {
         // Filled to the last byte: never a disk anything else uses.
         std::error_code ec;
-        const fs::space_info space = fs::space(sticks, ec);
+        const fs::space_info space = storageprobe::diskSpace(sticks, ec);
         if (ec || space.capacity > 256 * Mib) {
             std::cerr << "FULL_STICK_ROOT is not a small file system of its own\n";
             return 2;
@@ -1460,7 +1478,7 @@ int main(int argc, char **argv)
     const std::vector<const char *> shortOfRoom{"Not saved", "not enough room on the stick", "MB free", "MB is free",
                                                 "Nothing was changed"};
     const auto tight = [&](const std::string &name, const Make &make, bool playlist) {
-        refused(name, make, playlist, backupBytesOf(make, playlist) + ForAJournalOnly, shortOfRoom);
+        refused(name, make, playlist, backupBytesOf(make, playlist) + beside(ForAJournalOnly), shortOfRoom);
     };
     const char *only = std::getenv("FULL_STICK_CASE");
     int ran = 0;
@@ -1491,7 +1509,7 @@ int main(int argc, char **argv)
                   const Make rest = [](const Stick &stick) -> std::unique_ptr<PendingChange> {
                       return std::make_unique<RestOfABatch>(stick.engineQ(), Playlist, 1, std::vector<std::string>{Playlist});
                   };
-                  refused("rest", rest, false, backupBytesOf(rest, false) + ForAJournalOnly, shortOfRoom);
+                  refused("rest", rest, false, backupBytesOf(rest, false) + beside(ForAJournalOnly), shortOfRoom);
               }},
              {"onelibrary-tracks", manyOneLibraryTracks},
              {"small-onelibrary", smallOneLibrary},
