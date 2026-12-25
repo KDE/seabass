@@ -108,8 +108,14 @@ std::optional<UnfinishedRestoreStore::State> UnfinishedRestoreStore::readState()
                           && doc.object().value(QStringLiteral("restores")).isArray();
     if (!readable) {
         // Never overwritten in silence: it may name a half-restored stick.
-        const QString aside = m_path + QStringLiteral(".unreadable-")
-                              + QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyyMMddTHHmmsszzz"));
+        // Two set aside within one millisecond would share a name, and
+        // rename() never replaces: the next free name, so none is lost.
+        const QString stamped = m_path + QStringLiteral(".unreadable-")
+                                + QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyyMMddTHHmmsszzz"));
+        QString aside = stamped;
+        for (int n = 1; QFileInfo::exists(aside); ++n) {
+            aside = stamped + QLatin1Char('-') + QString::number(n);
+        }
         if (!QFile::rename(m_path, aside)) {
             m_setAside.clear();
             qCWarning(lcUnfinishedRestores).noquote()
