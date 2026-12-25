@@ -916,6 +916,16 @@ std::uint64_t SaveContext::roomToPutBack(const std::vector<BackupTarget> &target
         if (written.file.ends_with(".db") || written.file.ends_with(".pdb")) {
             largestDatabase = std::max(largestDatabase, size);
         }
+        // A -wal or -journal that is there: the first write folds it in and
+        // removes it, and it goes back whole.
+        for (const std::string &sidecar : walSidecarsOf(written.file)) {
+            std::error_code sidecarEc;
+            const std::uintmax_t bytes = fs::file_size(infrastructure::longPathSafe(pathFromUtf8(sidecar)), sidecarEc);
+            if (!sidecarEc) {
+                largest = std::max(largest, static_cast<std::uint64_t>(bytes));
+                growth.add(0, bytes);
+            }
+        }
         growth.add(size, sizeAfterSave(written.file, ec ? std::nullopt : std::optional<std::uint64_t>(size), written.changes));
     }
     return largestDatabase == 0 ? 0 : largestDatabase + largest + growth.bytes() + Base;

@@ -806,6 +806,20 @@ void undoFits()
     same(before, stick.contents(), "undo fits: undone");
 }
 
+// A -wal another program left beside a database goes back whole too.
+void leftoverWal()
+{
+    Stick stick("leftover-wal");
+    const std::string database = pathToUtf8(stick.pioneer / "rekordbox" / "exportLibrary.db");
+    const std::uint64_t size = fs::file_size(pathFromUtf8(database));
+    const std::uint64_t without = SaveContext::roomToPutBack({{database, {}}});
+    std::ofstream(pathFromUtf8(database + "-wal"), std::ios::binary) << std::string(3 * Mib, 'w');
+    const std::uint64_t with = SaveContext::roomToPutBack({{database, {}}});
+    // Its place, and its copy while it goes back, larger than the database's.
+    check(with == without + 3 * Mib + (3 * Mib - size),
+          "leftover -wal: counted: " + std::to_string(without) + " and " + std::to_string(with));
+}
+
 // Writes many analysis files and one database, each as much larger as the look
 // at the room counts on, and then fails when told to.
 class GrowMany : public PendingChange
@@ -1053,6 +1067,7 @@ int main(int argc, char **argv)
                   refused("rest", rest, false, backupBytesOf(rest, false) + ForAJournalOnly, shortOfRoom);
               }},
              {"onelibrary-tracks", manyOneLibraryTracks},
+             {"leftover-wal", leftoverWal},
              {"many-files", [] { manyFiles("many-files", Block); }},
              {"many-files-large-clusters",
               [] {

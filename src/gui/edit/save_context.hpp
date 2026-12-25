@@ -448,7 +448,8 @@ public:
     //   which asks for the same two (hasRoomForWholeFileReplace());
     // - the clusters the files grow by for good (ClusterGrowth), by what a
     //   save can add to each kind of file (sizeAfterSave()). They are still
-    //   taken when the putting back begins.
+    //   taken when the putting back begins. A -wal or -journal that is there
+    //   counts whole: the save removes it, and it goes back too.
     //   FilesystemBackupStore::restoreSpaceNeeded() counts clusters the same
     //   way, from the sizes in the backup;
     // - 1 MiB for the log, the note of the save, its folders and an
