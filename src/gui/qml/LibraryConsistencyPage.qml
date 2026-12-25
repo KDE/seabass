@@ -509,6 +509,8 @@ HealthCheckPage {
                         }
                     }
                     Label {
+                        id: issueTitle
+                        objectName: "issueTitle"
                         // One issue can fold in several broken copies
                         // of the very same song (see
                         // domain::LibraryConsistencyChecker::check()'s
@@ -593,20 +595,19 @@ HealthCheckPage {
                 Label {
                     objectName: "heldBackReason"
                     visible: issueDelegate.kind === "held"
+                    Layout.leftMargin: issueTitle.x
                     text: issueDelegate.heldBack
                     wrapMode: Text.Wrap
                     color: Theme.conflictText
                     font.pointSize: Theme.fontSmall
                     Layout.fillWidth: true
                 }
+                ChangedSinceChosenNote {
+                    visible: issueDelegate.changedSinceChosen
+                    Layout.leftMargin: issueTitle.x
+                    Layout.fillWidth: true
+                }
             }
-            }
-
-            ChangedSinceChosenNote {
-                visible: issueDelegate.changedSinceChosen
-                width: parent.width
-                leftPadding: Theme.rowSpacing
-                bottomPadding: Theme.tightSpacing
             }
 
             // Same detail idiom Sync Cue Points uses for its own

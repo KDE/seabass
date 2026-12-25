@@ -350,6 +350,12 @@ TestCase {
         }
         tryVerify(() => notes(page, []).length === 2, 5000, "both rows have the line");
         compare(notes(page, []).filter((note) => note.visible).length, 1, "and one shows it");
+        waitForRendering(page);
+        const note = notes(page, []).find((candidate) => candidate.visible);
+        const title = findChild(note.parent, "issueTitle");
+        verify(title !== null, "the marked row has its title");
+        tryVerify(() => note.mapToItem(page, note.leftPadding, 0).x === title.mapToItem(page, 0, 0).x, 5000,
+                  "the line starts under the title");
 
         const repairAll = findButton(page, "Stage All Safe Repairs");
         compare(repairAll.enabled, true);

@@ -481,6 +481,27 @@ TestCase {
         verify(extra >= 0 && extra <= 5, "the row is one control tall, not " + extra + " px more than a button");
     }
 
+    // The counts give way down to their first clause, and that one stays
+    // whole: the "…" stands for what follows it, not for its last letters.
+    function test_countsKeepTheirFirstClause() {
+        let shortened = 0;
+        for (let pageWidth = 880; pageWidth <= 1100; pageWidth += 20) {
+            const page = foldedPage(pageWidth);
+            const counts = findByObjectName(page, "countsLabel");
+            if (counts.truncated) {
+                ++shortened;
+                const metrics = createTemporaryQmlObject("import QtQuick; TextMetrics {}", testCase);
+                metrics.font = counts.font;
+                metrics.text = counts.text.split(",")[0] + "…";
+                verify(counts.width >= metrics.advanceWidth, pageWidth + " wide: \"" + metrics.text + "\" needs "
+                       + metrics.advanceWidth + ", has " + counts.width);
+            }
+            page.destroy();
+            wait(0);
+        }
+        verify(shortened > 0, "at some of these widths the counts give way");
+    }
+
     // Too narrow for one row: it wraps, and nothing is cut off.
     function test_foldedControlsWrapWhenNarrow() {
         const page = foldedPage(520);

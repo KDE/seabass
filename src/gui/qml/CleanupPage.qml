@@ -448,22 +448,26 @@ Page {
                     readonly property real searchFull: Theme.snap(Math.max(110, Math.min(280, root.width * 0.3)))
                     readonly property real pickerFloor: 160
                     readonly property real searchFloor: 110
-                    readonly property real countsFloor: Math.min(countsLabel.implicitWidth, countsFirstClause.width)
+                    readonly property real countsFloor: Math.min(countsLabel.implicitWidth, Math.ceil(countsFirstClause.advanceWidth))
                     readonly property bool oneRow: room >= pickerFloor + searchFloor + countsFloor
                     // What the picker and the search have between them once
                     // the counts have given way as far as they go.
                     readonly property real controls: Math.min(pickerFull + searchFull, room - countsFloor)
                     readonly property real shrink: (pickerFull + searchFull - controls)
                         / Math.max(1, pickerFull - pickerFloor + searchFull - searchFloor)
-                    readonly property real picker: oneRow ? Theme.snap(pickerFull - (pickerFull - pickerFloor) * shrink) : pickerFull
-                    readonly property real search: oneRow ? Theme.snap(searchFull - (searchFull - searchFloor) * shrink) : searchFull
+                    // Down, not to the nearest: both rounded up would take the
+                    // counts below their floor.
+                    readonly property real picker: oneRow ? Math.floor((pickerFull - (pickerFull - pickerFloor) * shrink) * Theme.devicePixelRatio) / Theme.devicePixelRatio : pickerFull
+                    readonly property real search: oneRow ? Math.floor((searchFull - (searchFull - searchFloor) * shrink) * Theme.devicePixelRatio) / Theme.devicePixelRatio : searchFull
                     readonly property real counts: oneRow ? Math.min(countsLabel.implicitWidth, room - picker - search)
                                                           : Math.min(countsLabel.implicitWidth, available)
                 }
                 TextMetrics {
                     id: countsFirstClause
                     font: countsLabel.font
-                    text: root.plural(plansListView.count, "duplicate group", "duplicate groups")
+                    // With the "…" that stands for the rest, or it would
+                    // take the clause's own last letters.
+                    text: root.plural(plansListView.count, "duplicate group", "duplicate groups") + "…"
                 }
 
                 PlaylistPickerCombo {
