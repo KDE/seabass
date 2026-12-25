@@ -85,6 +85,8 @@ const std::map<std::string, Entry> &knownWriters()
         {"gui/game_store.cpp", {Kind::NeverAnalysis, "the in-app game's savegame, highscores and settings in the app data folder"}},
         {"gui/backup_changelog_text.cpp", {Kind::NeverAnalysis, "a backup's history as text, where the user saves it"}},
         {"gui/cover_cache.cpp", {Kind::NeverAnalysis, "a QBuffer in memory"}},
+        {"gui/cue_pad_controller.cpp", {Kind::NeverAnalysis, "writes nothing: its rename() stages a hot cue's name"}},
+        {"gui/cue_pad_controller.hpp", {Kind::NeverAnalysis, "writes nothing: its rename() stages a hot cue's name"}},
         {"gui/edit/changes/import_track_change.cpp",
          {Kind::DurableByLine,
           "writes an imported track's analysis files through writeFileDurablyAtomic()",

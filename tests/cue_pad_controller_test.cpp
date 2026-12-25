@@ -622,7 +622,8 @@ void testRefusals()
           "another track is loaded: " + page.pads.message().toStdString());
     check(page.pads.rename(3, QStringLiteral("Kick")), "a name needs no place");
     page.session->discard();
-    std::ofstream(pathFromUtf8(row.file.toStdString()), std::ios::binary | std::ios::trunc) << std::string(20000, 'x');
+    const fs::path audio = pathFromUtf8(row.file.toStdString());
+    std::ofstream(audio, std::ios::binary | std::ios::trunc) << std::string(20000, 'x');
     page.play(Lavc);
     check(!page.pads.setAt(5, PressedMs) && page.session->pendingCount() == 0, "an MP3 whose start is not known: refused");
     checkIs(page.pads.message(),
