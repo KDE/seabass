@@ -9470,7 +9470,7 @@ if(TARGET seabass_audio_qt AND SEABASS_TESTS)
         if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
             target_link_libraries(cue_pad_controller_test PRIVATE Qt6::DBus)
         endif()
-        foreach(_cue_pad_case staged-then-saved merged left-alone failed-save between-edits refusals damaged
+        foreach(_cue_pad_case staged-then-saved merged apart left-alone failed-save between-edits refusals damaged
                 late mp3-setting add-cue player stick-gone details)
             add_test(NAME cue_pad_controller_${_cue_pad_case}_test
                 COMMAND cue_pad_controller_test

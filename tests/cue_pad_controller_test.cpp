@@ -14,6 +14,7 @@
 //   failed-save  a save that fails keeps the edits and what is shown of them
 //   between-edits  the pad changed on the stick between two edits of it
 //   refusals   each reason, said before anything is staged
+//   apart      what a pad says where the libraries have another name or colour
 //   damaged    a cue list or a library that does not read shows no free pad
 //   late       an answer for the track shown before is dropped
 //   mp3-setting  MP3 cue timing switched between the edit and the save
@@ -427,6 +428,36 @@ void testMerged()
     page.show(Lavc);
     page.ready();
     checkIs(page.pad(6).value("color").toString(), own, "pad 6 in DeviceLibrary keeps the colour chosen");
+}
+
+// Set in Every Library writes one name and colour over all: the lines of a pad
+// say where a library has another.
+void testLibrariesApart()
+{
+    const Stick stick = copyStick("pads_apart");
+    const std::string longName(70, 'x');
+    writeCues(stick, Lavc,
+              {hot(1, 1000, "Drop", "#E62828"), hot(3, 2000, "Bass"), hot(4, 3000, "Same"), hot(5, 4000), hot(6, 5000),
+               hot(7, 6000, "Same", "#305AFF")},
+              std::vector<CuePoint>{hot(1, 1000, "Drop", "#28E214"), hot(3, 2000, "Basslinie"), hot(4, 3000, "Same"),
+                                    hot(5, 4000, "", "#E62828"), hot(6, 5000, longName.c_str()), hot(7, 6000, "Same", "#305AFF")});
+    Page page(stick, Lavc);
+    const auto lines = [&](int pad) { return page.pad(pad).value("libraries").toStringList().join(QLatin1Char('|')); };
+    const QString colour = QStringLiteral("|The colour is not the same in every library.");
+    checkIs(lines(1), QStringLiteral("DeviceLibrary: 0:01.000, \"Drop\"|OneLibrary: 0:01.000, \"Drop\"|Engine DJ: 0:01.000, \"Drop\"") + colour,
+            "another colour");
+    checkIs(lines(3), QStringLiteral("DeviceLibrary: 0:02.000, \"Bass\"|OneLibrary: 0:02.000, \"Bass\"|Engine DJ: 0:02.000, \"Basslinie\""),
+            "another name, and Engine's own colour for a cue without one");
+    checkIs(lines(4), QStringLiteral("DeviceLibrary: 0:03.000|OneLibrary: 0:03.000|Engine DJ: 0:03.000"), "the same: nothing more to say");
+    checkIs(lines(5), QStringLiteral("DeviceLibrary: 0:04.000|OneLibrary: 0:04.000|Engine DJ: 0:04.000") + colour,
+            "another colour, and no name anywhere");
+    checkIs(lines(6), QStringLiteral("DeviceLibrary: 0:05.000, no name|OneLibrary: 0:05.000, no name|Engine DJ: 0:05.000, \"%1%2\"")
+                          .arg(QString(39, QLatin1Char('x')), QChar(0x2026)),
+            "a name in one library only, a long one cut");
+    checkIs(lines(7), QStringLiteral("DeviceLibrary: 0:06.000|OneLibrary: 0:06.000|Engine DJ: 0:06.000"), "one colour chosen in all");
+    for (const int pad : {1, 3, 5, 6}) {
+        check(!page.pad(pad).value("differs").toBool(), "one place: Set in Every Library is not offered for a name or colour");
+    }
 }
 
 void testLeftAlone()
@@ -894,7 +925,7 @@ int main(int argc, char **argv)
 {
     seabass::tests::assumeNothingElseRunning();
     const std::vector<std::pair<std::string, void (*)()>> cases{
-        {"staged-then-saved", testStagedThenSaved}, {"merged", testMerged}, {"left-alone", testLeftAlone},
+        {"staged-then-saved", testStagedThenSaved}, {"merged", testMerged}, {"apart", testLibrariesApart}, {"left-alone", testLeftAlone},
         {"failed-save", testFailedSave}, {"between-edits", testBetweenEdits}, {"refusals", testRefusals},
         {"damaged", testDamaged}, {"late", testLate}, {"mp3-setting", testMp3Setting}, {"add-cue", testAddCue},
         {"player", testPlayer}, {"stick-gone", testStickGone},

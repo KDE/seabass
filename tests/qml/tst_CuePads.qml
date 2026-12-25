@@ -844,7 +844,14 @@ TestCase {
                    name + " at " + at.x + "," + at.y + ", " + over.width + " x " + over.height);
         };
         // The last pad is the one nearest to the window's edge.
-        for (const [number, what] of [[2, "menu-refused"], [3, "menu"], [4, "menu-unsaved"], [8, ""]]) {
+        for (const [number, what] of [[2, "menu-refused"], [3, "menu"], [4, "menu-unsaved"], [1, "menu-apart"], [8, ""]]) {
+            if (number === 1) {
+                // As CuePadController says it, the names as long as they get.
+                const long = "An unusually long name for a hot cue, y\u2026";
+                pads.pads = pads.pads.map((pad) => pad.pad === 1 ? Object.assign({}, pad, {differs: true, libraries: [
+                    "DeviceLibrary: 1:04.050, \"" + long + "\"", "OneLibrary: 1:04.050, \"Drop\"",
+                    "Engine DJ: 1:05.050, \"" + long + "\"", "The colour is not the same in every library."]}) : pad);
+            }
             if (number === 8) {
                 pads.pads = pads.pads.map((pad) => pad.pad === 8 ? Object.assign({}, pad, {state: "taken", name: "Last"}) : pad);
             }
@@ -852,6 +859,7 @@ TestCase {
             inside(menu, "the menu of pad " + number);
             for (const note of ["cuePadLibraries", "cuePadRefusal"]) {
                 const item = entry(menu, note);
+                verify(note !== "cuePadLibraries" || number !== 1 || item.text.split("\n").length === 4, "a line for each library");
                 verify(!item.visible || item.contentItem.contentHeight <= item.contentItem.height + 0.5, note + " is whole");
             }
             if (what.length > 0) {

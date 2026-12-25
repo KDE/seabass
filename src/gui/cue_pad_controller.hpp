@@ -76,7 +76,9 @@ class CuePadController : public QObject
     //   change         that edit in words
     //   libraries      a line for each library on the stick: "DeviceLibrary:
     //                  1:02.500", "Engine DJ: no cue", "Not in OneLibrary".
-    //                  What the stick has, not what is staged.
+    //                  What the stick has, not what is staged. Where the
+    //                  names or colours are not the same, each with the cue's
+    //                  name, and a last line for colours
     //   differs        they do not all have it, or not at one place:
     //                  setInEveryLibrary() is worth offering
     //   canEdit        and, where it is false, `refusal`: why

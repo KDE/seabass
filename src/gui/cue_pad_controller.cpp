@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string_view>
 #include <utility>
 
 #include "application/path_key.hpp"
@@ -18,6 +19,7 @@
 #include "gui/playback_controller.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/stick_path.hpp"
+#include "infrastructure/engine/engine_cue_label.hpp"
 #include "infrastructure/local/browsed_backup_root.hpp"
 #include "infrastructure/media/filesystem_health.hpp"
 
@@ -105,6 +107,40 @@ std::array<LibraryPad, 3> librariesOf(const TrackRows &rows, const PadHeld &held
     return {LibraryPad{"rekordbox", &rows.rekordbox, &cueIn(held.rekordbox)},
             LibraryPad{"onelibrary", &rows.oneLibrary, &cueIn(held.oneLibrary)},
             LibraryPad{"engine", &rows.engine, &held.engine}};
+}
+
+// Whether two libraries' cues on the pad have one name, as Engine can keep it.
+bool sameName(int pad, const CuePoint &a, const CuePoint &b)
+{
+    const auto kept = [&](const CuePoint &cue) { return infrastructure::engine::engineCueLabel(cuePadName(pad, cue.comment)); };
+    return kept(a) == kept(b);
+}
+
+// And one colour. Engine always has one: its own for the pad is none.
+bool sameColour(int pad, const LibraryPad &a, const LibraryPad &b)
+{
+    const auto colourOf = [](const LibraryPad &library) { return QString::fromStdString((*library.cue)->color).toUpper(); };
+    const auto isNone = [&](const LibraryPad &library) {
+        return !domain::hasColour((*library.cue)->color)
+            || (library.format == std::string_view("engine")
+                && colourOf(library) == QString::fromStdString(enginePadColour(pad)).toUpper());
+    };
+    return colourOf(a) == colourOf(b) || (isNone(a) && isNone(b));
+}
+
+// A name for a line of the menu, cut where it is long.
+QString nameText(int pad, const CuePoint &cue)
+{
+    constexpr qsizetype Longest = 40;
+    QString name = QString::fromStdString(cuePadName(pad, cue.comment));
+    if (name.isEmpty()) {
+        return QStringLiteral("no name");
+    }
+    if (name.size() > Longest) {
+        name.truncate(name.at(Longest - 2).isHighSurrogate() ? Longest - 2 : Longest - 1);
+        name += QChar(0x2026);
+    }
+    return QStringLiteral("\"%1\"").arg(name);
 }
 
 }  // namespace
@@ -638,7 +674,24 @@ QVariantMap CuePadController::padMap(int pad) const
         const PadHeld &held = (*m_held)[static_cast<std::size_t>(pad - 1)];
         std::optional<double> first;
         bool lacking = false;
-        for (const LibraryPad &library : librariesOf(m_rows, held)) {
+        // Set in Every Library writes the name and colour too: what the
+        // libraries have apart is said, though it offers nothing.
+        bool namesDiffer = false;
+        bool coloursDiffer = false;
+        bool named = false;
+        const std::array<LibraryPad, 3> all = librariesOf(m_rows, held);
+        for (std::size_t i = 0; i < all.size(); ++i) {
+            const std::optional<CuePoint> &cue = *all[i].cue;
+            named = named || (cue && !cuePadName(pad, cue->comment).empty());
+            for (std::size_t j = i + 1; cue && j < all.size(); ++j) {
+                if (*all[j].cue) {
+                    namesDiffer = namesDiffer || !sameName(pad, *cue, **all[j].cue);
+                    coloursDiffer = coloursDiffer || !sameColour(pad, all[i], all[j]);
+                }
+            }
+        }
+        const bool sayNames = named && (namesDiffer || coloursDiffer);
+        for (const LibraryPad &library : all) {
             const QString name = formatLabel(library.format);
             const std::optional<CuePoint> &cue = *library.cue;
             if (library.rows->state == CatalogRows::State::NotListed) {
@@ -650,11 +703,17 @@ QVariantMap CuePadController::padMap(int pad) const
             libraries << (!cue          ? QStringLiteral("%1: no cue").arg(name)
                               : cue->isLoop ? QStringLiteral("%1: loop at %2").arg(name, placeText(cue->positionMs))
                                             : QStringLiteral("%1: %2").arg(name, placeText(cue->positionMs)));
+            if (cue && sayNames) {
+                libraries.last() += QStringLiteral(", ") + nameText(pad, *cue);
+            }
             lacking = lacking || !cue;
             if (cue) {
                 differs = differs || std::abs(first.value_or(cue->positionMs) - cue->positionMs) > OnePlaceWithinMs;
                 first = first.value_or(cue->positionMs);
             }
+        }
+        if (coloursDiffer) {
+            libraries << QStringLiteral("The colour is not the same in every library.");
         }
         differs = first && (differs || lacking) && is.state != QLatin1String("loop")
             && (!change || change->staged().edit.kind == PadEdit::Kind::Label || change->staged().edit.kind == PadEdit::Kind::Move);
