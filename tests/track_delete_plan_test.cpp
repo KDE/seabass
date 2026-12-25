@@ -6,6 +6,8 @@
 // (planTrackDelete), on a copy of a real stick
 // (tests/fixtures/anonymized_library), and each reason it refuses for.
 
+#include "twin_files_fixture.hpp"
+
 #include <QString>
 
 #include <algorithm>
@@ -21,6 +23,7 @@
 #include "gui/edit/track_delete_plan.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/stick_catalogs.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "engine_change_fixture.hpp"
 #include "scratch_path.hpp"
@@ -124,6 +127,44 @@ int main(int argc, char **argv)
     }
     std::cout << "case 3 (a streaming track) OK\n";
 
+    // Two files whose names differ only in how the accent is written: the
+    // plan has the chosen one's rows and playlists, and a library that
+    // lists the other alone has none. Where the stick does not say whether
+    // they are two, neither goes.
+    if (const auto twins = testing::makeTwinFiles(stick.root, "chosen")) {
+        const std::string composed = pathToUtf8(stick.root / pathFromUtf8(twins->composed));
+        const std::string decomposed = pathToUtf8(stick.root / pathFromUtf8(twins->decomposed));
+        testing::plantRekordboxRow(stick, twins->decomposed, "Decomposed", "Twin Kept");
+        testing::plantOneLibraryRow(stick, twins->decomposed, "Decomposed");
+        testing::plantRekordboxRow(stick, twins->composed, "Composed", "Twin Chosen");
+        testing::plantEngineRowFor(stick, twins->composed, "Composed", "Twin Chosen");
+        const auto requireOnly = [&](const std::string &chosen, const std::string &title, const std::string &listed,
+                                     const QStringList &having) {
+            const TrackDeletePlan plan = reader.plan(chosen);
+            require(trackDeleteRefusal(plan, QString::fromStdString(title)).isEmpty(), title + " can go");
+            require(plan.having == having, title + " is in " + plan.having.join(QLatin1Char(' ')).toStdString());
+            require(plan.playlists == std::set<std::string>{listed}, title + ": only its own playlist is named");
+            require(plan.entry.title == title && plan.entry.rows.size() == 3, title + ": a row or a stand-in of each library");
+            for (const domain::Track &row : plan.entry.rows) {
+                require(row.filePath == chosen, title + ": no row of the other file: " + row.filePath);
+            }
+        };
+        requireOnly(composed, "Composed", "Twin Chosen", {QStringLiteral("rekordbox"), QStringLiteral("engine")});
+        requireOnly(decomposed, "Decomposed", "Twin Kept", {QStringLiteral("rekordbox"), QStringLiteral("onelibrary")});
+
+        const fs::path folder = pathFromUtf8(composed).parent_path().filename();
+        infrastructure::paths::setFolderListingRuleForTesting([folder](const fs::path &listed, std::set<std::string> &names) {
+            if (listed.filename() == folder) {
+                names.clear();
+            }
+        });
+        for (const std::string &chosen : {composed, decomposed}) {
+            requireRefusal(reader.plan(chosen), QStringLiteral("more than one file of this name"));
+        }
+        infrastructure::paths::setFolderListingRuleForTesting({});
+        std::cout << "case 4 (two files under one path key) OK\n";
+    }
+
     // A library that cannot be read: named, and nothing goes.
     {
         std::ofstream(pathFromUtf8(stick.db), std::ios::binary | std::ios::trunc) << "this is no database at all";
@@ -132,7 +173,7 @@ int main(int argc, char **argv)
                 "Engine is unreadable: " + plan.unreadable.join(QLatin1Char(' ')).toStdString());
         requireRefusal(plan, QStringLiteral("Engine DJ on this stick could not be read"));
     }
-    std::cout << "case 4 (a library that cannot be read) OK\n";
+    std::cout << "case 5 (a library that cannot be read) OK\n";
 
     std::cout << "track_delete_plan_test: all cases passed\n";
     return 0;

@@ -641,6 +641,8 @@ TestCase {
         }
         const other = stickFixture.plantEnginePlaylistWithItsOwnTrack(stick, ["Twin Kept"], "Cafe\u0301.mp3");
         verify(other.length > 0 && other !== composed);
+        const third = stickFixture.plantEnginePlaylistWithItsOwnTrack(stick, ["Twin Third"], "third.mp3");
+        verify(third.length > 0);
         const pioneer = stick + "/PIONEER";
         const engine = stick + "/Engine Library";
         const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
@@ -653,10 +655,53 @@ TestCase {
         compare(plan.staying, 0);
         verify(edited(browse, browse.deletePlaylistWithTracks(pioneer, engine, "Twin Doomed", plan.going)), browse.errorMessage);
         compare(session.pendingCount, 2, "the playlist, and its track");
+        verify(browse.isTrackDeleteStaged(composed), "its track is struck out");
+        verify(!browse.isTrackDeleteStaged(other), "the other is not");
+        verify(edited(browse, browse.addToPlaylist(pioneer, engine, "Twin Third", other, "Other")), browse.errorMessage);
+        compare(session.pendingCount, 3);
+        verify(browse.isTrackDeleteStaged(composed), "an add of the other does not keep it");
         const summary = saveAndWait(session);
         compare(summary.error, "", JSON.stringify(summary));
         verify(stickFixture.playlistsIn(stick, "engine").indexOf("Twin Doomed") < 0);
         compare(JSON.stringify(plantedFilesOf(stick, "engine", "Twin Kept")), JSON.stringify([other]), "the other stays");
+        compare(JSON.stringify(plantedFilesOf(stick, "engine", "Twin Third")), JSON.stringify([third, other]), "and is added");
+        browse.discardLeftOverEdits(pioneer, engine);
+    }
+
+    // "Delete from Stick..." on one of two such files: the other is neither
+    // struck out nor held back, can be staged beside it, and stays staged
+    // when the first is kept.
+    function test_aTrackDeletedBesideAnotherOfAlmostItsName() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0);
+        const composed = stickFixture.plantEnginePlaylistWithItsOwnTrack(stick, ["Twin One"], "Caf\u00e9.mp3");
+        verify(composed.length > 0);
+        if (stickFixture.fileExists(composed.replace("Caf\u00e9", "Cafe\u0301"))) {
+            return; // one name on this disk (macOS): there are no two files
+        }
+        const other = stickFixture.plantEnginePlaylistWithItsOwnTrack(stick, ["Twin Two"], "Cafe\u0301.mp3");
+        verify(other.length > 0 && other !== composed);
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        const browse = createTemporaryObject(askingEditComponent, testCase);
+        browse.discardLeftOverEdits(pioneer, engine);
+        verify(edited(browse, browse.deleteTrack(pioneer, engine, composed, "One", ["Twin One"])), browse.errorMessage);
+        compare(session.pendingCount, 1);
+        verify(browse.isTrackChosenForDelete(composed) && browse.isTrackDeleteStaged(composed));
+        verify(!browse.isTrackChosenForDelete(other) && !browse.isTrackDeleteStaged(other), "the other is not struck out");
+
+        verify(edited(browse, browse.deleteTrack(pioneer, engine, other, "Two", ["Twin Two"])), browse.errorMessage);
+        compare(session.pendingCount, 2, "beside the first, not in its place");
+        verify(browse.isTrackChosenForDelete(composed) && browse.isTrackChosenForDelete(other));
+        browse.keepTrack(composed);
+        compare(session.pendingCount, 1);
+        verify(!browse.isTrackChosenForDelete(composed) && !browse.isTrackDeleteStaged(composed), "kept");
+        verify(browse.isTrackChosenForDelete(other), "the other still goes");
+        const summary = saveAndWait(session);
+        compare(summary.error, "", JSON.stringify(summary));
+        compare(JSON.stringify(plantedFilesOf(stick, "engine", "Twin One")), JSON.stringify([composed]), "the kept one stays");
+        compare(plantedFilesOf(stick, "engine", "Twin Two").length, 0, "the other is gone");
         browse.discardLeftOverEdits(pioneer, engine);
     }
 

@@ -1032,6 +1032,64 @@ int main(int argc, char **argv)
     }
     std::cout << "case 12 (in a folder's playlist, and twice in one) OK\n";
 
+    // 13. Two files whose names differ only in how the accent is written,
+    //     each in every library and in a playlist of its own. In doubt at
+    //     Save, because the other file is gone by then: left alone, and
+    //     named. Both there: the chosen one's rows go, and no row or
+    //     playlist entry of the other. Both chosen: two changes, and both go.
+    {
+        Stick stick = freshStick(fixture, "twins");
+        if (const auto twins = testing::makeTwinFiles(stick.at.root, "both")) {
+            const auto plant = [&](const std::string &relative, const std::string &title, const std::string &playlist) {
+                testing::plantRekordboxRow(stick.at, relative, title, playlist);
+                testing::plantOneLibraryRow(stick.at, relative, title);
+                testing::plantEngineRowFor(stick.at, relative, title, playlist);
+            };
+            plant(twins->composed, "Composed", "Twin One");
+            plant(twins->decomposed, "Decomposed", "Twin Two");
+            const std::string composed = pathToUtf8(stick.at.root / pathFromUtf8(twins->composed));
+            const std::string decomposed = pathToUtf8(stick.at.root / pathFromUtf8(twins->decomposed));
+            const auto listed = [&](const std::string &path) {
+                const infrastructure::cleanup::PendingDeletionManifest manifest(
+                    pathToUtf8(infrastructure::paths::stickPendingDeletions(stick.at.root)));
+                const auto entries = manifest.list();
+                return std::count_if(entries.begin(), entries.end(), [&](const auto &entry) { return entry.filePath == path; });
+            };
+            const auto rows = testing::rowsOnStick(stick.at);
+            const fs::path aside = stick.at.root / "aside.mp3";
+            const std::int64_t others = testing::rootPlaylistTracks(stick.at.db, "Twin Two").front();
+
+            // Both read before either file is moved.
+            const TrackDeletePlan one = choose(stick, composed);
+            const TrackDeletePlan two = choose(stick, decomposed);
+            fs::rename(pathFromUtf8(decomposed), aside);
+            const SaveLoopResult doubt = save(stick, {deleteOne(stick, one)});
+            require(doubt.error.isEmpty() && doubt.skippedIds.size() == 1, "in doubt: a skip: " + doubt.error.toStdString());
+            require(doubt.notes.join(QLatin1Char(' ')).contains(QStringLiteral("\"Composed\" was not deleted")), "in doubt: said");
+            require(testing::rowsOnStick(stick.at) == rows && listed(composed) == 0, "in doubt: nothing is gone");
+            fs::rename(aside, pathFromUtf8(decomposed));
+
+            const SaveLoopResult result = save(stick, {deleteOne(stick, one)});
+            requireLanded(result, "one of two");
+            const auto left = testing::rowsOnStick(stick.at);
+            require(left == testing::withoutTitle(rows, "Composed") && left.size() + 3 == rows.size(),
+                    "one of two: its three rows go, and no other");
+            requireSame(testing::rootPlaylistTracks(stick.at.db, "Twin Two"), {others}, "one of two: the other's playlist");
+            requireSame(testing::rootPlaylistTracks(stick.at.db, "Twin One"), {}, "one of two: its own playlist");
+            require(listed(composed) == 1 && listed(decomposed) == 0, "one of two: its file alone waits for Free Up Space");
+            const SaveLoopResult undone = testing::undoSave(result, stick.at.pioneerPath(), stick.at.enginePath());
+            require(undone.error.isEmpty() && testing::rowsOnStick(stick.at) == rows, "one of two, undone: " + undone.error.toStdString());
+
+            const std::vector<std::shared_ptr<PendingChange>> changes{deleteOne(stick, one), deleteOne(stick, two)};
+            require(changes[0]->id() != changes[1]->id(), "two files are two changes");
+            requireLanded(save(stick, changes), "both");
+            require(testing::rowsOnStick(stick.at) == testing::withoutTitle(testing::withoutTitle(rows, "Composed"), "Decomposed"),
+                    "both: the rows of each go");
+            require(listed(composed) == 1 && listed(decomposed) == 1, "both: both files wait for Free Up Space");
+            std::cout << "case 13 (two files under one path key) OK\n";
+        }
+    }
+
     std::cout << "delete_track_from_stick_test: all cases passed\n";
     return 0;
 }
