@@ -97,6 +97,7 @@ RestoredGridFinding restoredGridFinding(EngineRowGridAndCues &row, const std::st
     RowAsRestored asRestored(row, sourceCues, cuesNow);
     RestoredGridFinding finding;
     finding.over = gridOverRowsCues(asRestored, engineTrackId, {}, restoredBeats);
+    finding.restoredHasNoGrid = restoredBeats.size() < 2;
     if (finding.over == GridOverCues::OffTheBeat) {
         const EngineGridAndCues &read = *asRestored.read();
         finding.cuesOffBeat = cuesOffBeat(withoutMainCueAt(read.cues.value_or(std::vector<domain::CuePoint>{}),
@@ -127,6 +128,7 @@ RestoredGridFinding restoredGridFinding(const std::vector<domain::CuePoint> &cue
     try {
         const std::vector<domain::CuePoint> cues = notTheGridsOwn(cuesNow, sourceCues);
         finding.over = gridOverCues(cues, todaysBeats, restoredBeats);
+        finding.restoredHasNoGrid = restoredBeats.size() < 2;
         if (finding.over == GridOverCues::OffTheBeat) {
             finding.cuesOffBeat = std::max(cuesOffBeat(cues, todaysBeats, restoredBeats), 1);
         }
@@ -142,6 +144,11 @@ std::string gridOverCuesReason(const RestoredGridFinding &finding, const std::st
     case GridOverCues::GoesIn:
         return {};
     case GridOverCues::OffTheBeat:
+        if (finding.restoredHasNoGrid) {
+            return "what goes back has no beat grid, so "
+                + (finding.cuesOffBeat == 1 ? std::string("1 cue point") : std::to_string(finding.cuesOffBeat) + " cue points")
+                + " set on today's grid would be left off the beat";
+        }
         return whose + " would move the beat under "
             + (finding.cuesOffBeat == 1 ? std::string("1 cue point") : std::to_string(finding.cuesOffBeat) + " cue points")
             + " set on today's grid";
@@ -149,6 +156,20 @@ std::string gridOverCuesReason(const RestoredGridFinding &finding, const std::st
         return "it could not be compared with the cue points on the track";
     }
     return {};
+}
+
+bool anywayCovers(const RestoredGridFinding &finding, int upTo)
+{
+    return finding.over != GridOverCues::OffTheBeat || finding.cuesOffBeat <= upTo;
+}
+
+std::string gridOverCuesReason(const RestoredGridFinding &finding, const std::string &whose, int upTo)
+{
+    std::string reason = gridOverCuesReason(finding, whose);
+    if (!anywayCovers(finding, upTo)) {
+        reason += ", more than the " + std::to_string(upTo) + " it was to be restored anyway for";
+    }
+    return reason;
 }
 
 }  // namespace seabass::application

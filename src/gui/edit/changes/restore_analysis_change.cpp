@@ -6,6 +6,7 @@
 
 #include <cmath>
 #include <filesystem>
+#include <limits>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -31,6 +32,7 @@
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/fs_remove.hpp"
 #include "infrastructure/local/kept_engine_analysis_file.hpp"
+#include "infrastructure/local/metadata_analysis_restore.hpp"
 #include "infrastructure/local/cue_origins_file.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
@@ -134,7 +136,15 @@ struct RestoreNotes
     // The tracks left because the player's grid going back would move the
     // beat from under a cue point set on today's grid, or that could not be
     // told (#453): the track's name and why.
-    std::map<QString, std::pair<QString, QString>> overCues;
+    struct OverCues
+    {
+        QString title;
+        QString why;
+        // The dialog showed the track's cue switch: the way to restore it
+        // anyway is that switch off, else the track's own tick.
+        bool cueSwitch = false;
+    };
+    std::map<QString, OverCues> overCues;
     // The tracks refused because a row of another audio file names one of
     // their analysis files: the summary's whole note, naming both tracks.
     std::map<QString, QString> shared;
@@ -213,9 +223,14 @@ RestoreNotes &saveNotesOf(SaveContext &ctx)
             // the same.
             for (const auto &[id, left] : notes->overCues) {
                 if (after.skippedIds.contains(id)) {
-                    ctx.addSummaryNote(QStringLiteral("\"%1\" kept the analysis it has: %2. To restore it anyway, "
-                                                      "restore it again with its cue point switch off.")
-                                           .arg(left.first, left.second));
+                    ctx.addSummaryNote(
+                        (left.cueSwitch ? QStringLiteral("\"%1\" kept the analysis it has: %2. To restore it anyway, "
+                                                         "restore it again with its cue point switch off: the cue "
+                                                         "points then stay where they are now.")
+                                        : QStringLiteral("\"%1\" kept the analysis it has: %2. To restore it anyway, "
+                                                         "restore it again and tick \"Restore the beat grid anyway\" "
+                                                         "for it."))
+                            .arg(left.title, left.why));
                 }
             }
             // One note per reason, with the number of tracks, and what to
@@ -873,15 +888,29 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
         // grid going back are the ones it leaves (#453).
         const int cueSwitch = m_cueSwitch.load();
         const bool switchOn = isOn(cueSwitch);
+        // The cue switch the dialog showed, off: the person's choice to keep
+        // the cue points where they are, the grid going back unmeasured.
+        // Off by the rule alone (no cue point moved, nothing to show) is no
+        // one's choice: measured as every other track is.
+        const bool keptWhereTheyAre = cueSwitchShown() && !switchOn;
+        // "Restore the beat grid anyway", as far as the dialog said.
+        const bool anyway = m_gridAnyway.load() && m_cueReview.overCues.over != application::GridOverCues::GoesIn;
+        const int anywayUpTo = m_cueReview.overCues.over == application::GridOverCues::OffTheBeat
+                                   ? m_cueReview.overCues.cuesOffBeat
+                                   : std::numeric_limits<int>::max();
+        application::EngineAnalysisRestoreOptions engineOptions;
+        engineOptions.overCues = anyway;
+        engineOptions.overCuesUpTo = anywayUpTo;
+        application::EngineAnalysisRestoreOptions enginePreview = engineOptions;
+        enginePreview.previewOnly = true;
         // Engine's cue points where they will be once this save is done:
         // those Analyse again moved back where it found them, the rest
-        // where they are. The cue switch off is the person's choice: the
-        // grid goes back and the cue points stay, unmeasured.
+        // where they are.
         const auto engineCuesAfter = [&](const EngineCues &row) {
-            if (!switchOn) {
+            if (keptWhereTheyAre) {
                 return application::CuesToMeasure::notChecked("the person chose to keep the cue points where they are");
             }
-            if (kept) {
+            if (kept && switchOn) {
                 if (auto moved = cuesMovedBack(kept->cueMoves, "engine", row.cues)) {
                     return application::CuesToMeasure::these(std::move(*moved));
                 }
@@ -918,8 +947,8 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
                 if (!engineHere) {
                     continue;
                 }
-                const auto preview = writer.restoreEngineAnalysis(std::to_string(row), key, {false, true},
-                                                                  engineCuesAfter(engineRows.back()));
+                const auto preview =
+                    writer.restoreEngineAnalysis(std::to_string(row), key, enginePreview, engineCuesAfter(engineRows.back()));
                 if (preview.outcome == Outcome::Restored || preview.outcome == Outcome::AlreadyEngines
                     || (preview.outcome == Outcome::CuesNotCompared && cuesDamagedAndToMoveBack(writer, row))) {
                     // A row whose cue blob is damaged, with cue points to
@@ -932,10 +961,11 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
                                      + ": the original analysis not restored, nothing written: Engine's row "
                                      + std::to_string(row) + ": " + preview.reason);
                     saveNotesOf(ctx).overCues[id()] = {
-                        subject(), preview.outcome == Outcome::CuesOffBeat
-                                       ? QString::fromStdString(preview.reason)
-                                       : QStringLiteral("the player's grid could not be compared with the cue points "
-                                                        "on the track")};
+                        subject(),
+                        preview.outcome == Outcome::CuesOffBeat
+                            ? QString::fromStdString(preview.reason)
+                            : QStringLiteral("the player's grid could not be compared with the cue points on the track"),
+                        cueSwitchShown()};
                     return ChangeOutcome::skip();
                 } else if (preview.outcome == Outcome::ChangedSince) {
                     return refuse("Engine's row " + std::to_string(row) + ": " + preview.reason);
@@ -1136,6 +1166,72 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
                                 : rekordboxCues == CueFate::Gone                                ? "rekordbox's libraries"
                                                                                                 : "Engine")
                              + " is where it put them any more");
+        }
+
+        // rekordbox's grid going back, set by set, under the cue points it
+        // leaves (#453): those the cue switch moves back where it found
+        // them, the rest where they are on the stick. Asked before the
+        // first write, the tempo and key put back in memory included: one
+        // set that objects leaves the whole track as it is.
+        if (kept && !keptWhereTheyAre) {
+            application::RestoredGridFinding worst;
+            for (const auto &set : kept->files) {
+                const std::string datKey = application::normalizedPathKey(set.datPath);
+                const auto sameSet = [&](const RowCues &row) {
+                    return application::normalizedPathKey(row.analysisFile) == datKey;
+                };
+                std::optional<std::vector<domain::CuePoint>> after;
+                for (const auto &[rowId, moved] : deviceLibraryCues) {
+                    for (const RowCues &row : deviceLibraryRows) {
+                        if (!after && row.sourceId == rowId && sameSet(row)) {
+                            after = moved;
+                        }
+                    }
+                }
+                if (!after && oneLibraryCues && std::any_of(oneLibraryRows.begin(), oneLibraryRows.end(), sameSet)) {
+                    after = *oneLibraryCues;
+                }
+                // A OneLibrary row with analysis files of its own: its cue
+                // points move back with DeviceLibrary's (its lines), so
+                // its set is measured with them moved back too.
+                for (const RowCues &row : oneLibraryRows) {
+                    if (!after && switchOn && sameSet(row)) {
+                        after = cuesMovedBack(kept->cueMoves, "rekordbox", row.cues);
+                    }
+                }
+                const std::vector<std::string> paths = anlzFilesOf(set.datPath);
+                const auto dat = std::find_if(filesBack.begin(), filesBack.end(), [&](const FileBack &back) {
+                    return !paths.empty() && back.path == paths.front();
+                });
+                application::RestoredGridFinding finding{application::GridOverCues::CannotTell, 0};
+                if (set.dat && dat != filesBack.end() && dat->current) {
+                    finding = infrastructure::local::anlzSetGridOverCues(pathFromUtf8(pioneer), set.datPath,
+                                                                        dat->current->toBytes(), *set.dat, after, {});
+                }
+                if (finding.over == application::GridOverCues::CannotTell
+                    || (finding.over == application::GridOverCues::OffTheBeat
+                        && worst.over == application::GridOverCues::GoesIn)) {
+                    worst.over = finding.over;
+                }
+                worst.cuesOffBeat = std::max(worst.cuesOffBeat, finding.cuesOffBeat);
+            }
+            if (worst.over != application::GridOverCues::OffTheBeat) {
+                worst.cuesOffBeat = 0;
+            }
+            if (worst.over != application::GridOverCues::GoesIn
+                && !(anyway && application::anywayCovers(worst, anywayUpTo))) {
+                const std::string why = anyway ? application::gridOverCuesReason(worst, "rekordbox's grid", anywayUpTo)
+                                               : application::gridOverCuesReason(worst, "rekordbox's grid");
+                ctx.log().record(std::string(Label) + ": " + name
+                                 + ": the original analysis not restored, nothing written: " + why);
+                saveNotesOf(ctx).overCues[id()] = {
+                    subject(),
+                    worst.over == application::GridOverCues::OffTheBeat
+                        ? QString::fromStdString(why)
+                        : QStringLiteral("rekordbox's grid could not be compared with the cue points on the track"),
+                    cueSwitchShown()};
+                return ChangeOutcome::skip();
+            }
         }
 
         // The rows' tempo and key, planned and asked before the first
@@ -1350,7 +1446,7 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
                 const auto before = std::find_if(engineRows.begin(), engineRows.end(),
                                                  [&](const EngineCues &r) { return r.id == row; });
                 const auto result = writer.restoreEngineAnalysis(
-                    std::to_string(row), key, {},
+                    std::to_string(row), key, engineOptions,
                     before != engineRows.end() ? engineCuesAfter(*before) : application::CuesToMeasure::rowsNow());
                 if (result.outcome != Outcome::Restored && result.outcome != Outcome::AlreadyEngines) {
                     return ChangeOutcome::failure(QStringLiteral("Engine's row %1 for %2 could not be given its "

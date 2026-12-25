@@ -44,6 +44,10 @@ SeabassDialog {
     readonly property int unknownOriginTracks: outcome.unknownOriginTracks ?? 0
     readonly property int cuesCannotMoveTracks: outcome.cuesCannotMoveTracks ?? 0
     readonly property var tracks: refused ? [] : controller.cueReview ?? []
+    readonly property int gridOverCuesTracks: outcome.gridOverCuesTracks ?? 0
+    // Tracks whose original grid would move the beat from under cue points
+    // set since (#453), each with its own "Restore the beat grid anyway".
+    readonly property var overCuesTracks: refused ? [] : controller.gridOverCuesReview ?? []
 
     Connections {
         target: dialog.controller
@@ -122,6 +126,15 @@ SeabassDialog {
                 : qsTr("On %n tracks the cue points Analyse again moved cannot go back with the grid, for the "
                        + "reason given below. Saved, the grid goes back and those cue points stay where they "
                        + "are, so they no longer sit on it.", "", cuesCannotMoveTracks))
+            : "")
+        + (gridOverCuesTracks > 0
+            ? "\n\n" + (gridOverCuesTracks === 1
+                ? qsTr("On 1 track the original grid would move the beat from under cue points set on today's "
+                       + "grid. It keeps the analysis it has unless you tick it below; ticked, its cue points stay "
+                       + "where they are now.")
+                : qsTr("On %n tracks the original grid would move the beat from under cue points set on today's "
+                       + "grid. They keep the analysis they have unless you tick them below; ticked, their cue "
+                       + "points stay where they are now.", "", gridOverCuesTracks))
             : "")
         + (blockedCueTracks > 0
             ? "\n\n" + (blockedCueTracks === 1
@@ -253,7 +266,56 @@ SeabassDialog {
                 wrapMode: Text.WordWrap
                 color: Theme.textMuted
                 font.pointSize: Theme.fontSmall
-                text: qsTr("Cue points stay where they are and may end up off the beat.")
+                text: qsTr("With the switch off, the cue points stay where they are now and may end up off "
+                           + "the beat.")
+            }
+        }
+    }
+
+    // One tick per track the original grid would leave cue points off the
+    // beat on (#453), off until the person ticks it.
+    ColumnLayout {
+        objectName: "restoreGridOverCuesTracks"
+        visible: dialog.overCuesTracks.length > 0
+        Layout.fillWidth: true
+        spacing: Theme.rowSpacing
+        Repeater {
+            model: dialog.overCuesTracks.length
+            delegate: ColumnLayout {
+                id: overTrack
+                required property int index
+                readonly property var modelData: dialog.overCuesTracks[index]
+                    ?? ({changeId: "", subject: "", offBeat: 0, anyway: false})
+                Layout.fillWidth: true
+                spacing: 0
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: Theme.rowSpacing
+                    Label {
+                        Layout.fillWidth: true
+                        elide: Text.ElideRight
+                        text: overTrack.modelData.subject
+                    }
+                    SeabassCheckBox {
+                        objectName: "restoreGridAnywayBox"
+                        text: qsTr("Restore the beat grid anyway")
+                        checked: overTrack.modelData.anyway
+                        onToggled: dialog.controller.setRestoreGridAnyway(overTrack.modelData.changeId, checked)
+                    }
+                }
+                Label {
+                    objectName: "restoreGridOverCuesNote"
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    color: Theme.textMuted
+                    font.pointSize: Theme.fontSmall
+                    text: overTrack.modelData.offBeat === 0
+                        ? qsTr("Its original grid could not be compared with the cue points on the track.")
+                        : overTrack.modelData.offBeat === 1
+                            ? qsTr("Its original grid would move the beat under 1 cue point set on today's grid.")
+                            : qsTr("Its original grid would move the beat under %1 cue points set on today's grid.")
+                                  .arg(overTrack.modelData.offBeat)
+                }
             }
         }
     }

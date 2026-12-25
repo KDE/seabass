@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <string>
 #include <vector>
@@ -205,6 +206,11 @@ struct EngineAnalysisRestoreOptions
     // that cannot be told (CuesOffBeat, CuesNotCompared). Not force, and
     // neither implies the other.
     bool overCues = false;
+    // With overCues: the most cue points the person was told would end up
+    // off the beat. More of them at the restore leave the row as without
+    // overCues: an answer given for 2 does not cover 5. Any number where
+    // the person was told it could not be compared.
+    int overCuesUpTo = std::numeric_limits<int>::max();
 };
 
 // The cue points a restore of the player's grid is measured against

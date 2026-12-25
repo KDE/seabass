@@ -2623,13 +2623,17 @@ EngineAnalysisRestoreResult LibdjinteropEngineCueWriter::restoreEngineAnalysis(c
     }
     // The grid put back under today's cue points (#453): only where none
     // set on today's grid ends up off its beat, unless asked anyway.
-    if (!options.overCues && cues.kind != application::CuesToMeasure::Kind::NotChecked
-        && kept.original.beatData != now.columns.beatData) {
+    if (cues.kind != application::CuesToMeasure::Kind::NotChecked && kept.original.beatData != now.columns.beatData) {
         const application::RestoredGridFinding finding = keptGridOverCues(trackSourceId, kept.original, cues);
-        if (finding.over != application::GridOverCues::GoesIn) {
+        // Asked anyway: CannotTell, and as many off the beat as the person
+        // was told of; more than that leave the row all the same.
+        const bool answered = options.overCues && application::anywayCovers(finding, options.overCuesUpTo);
+        if (finding.over != application::GridOverCues::GoesIn && !answered) {
             result.outcome = finding.over == application::GridOverCues::OffTheBeat ? Outcome::CuesOffBeat
                                                                                    : Outcome::CuesNotCompared;
-            result.reason = application::gridOverCuesReason(finding, "the player's grid");
+            result.reason = options.overCues
+                                ? application::gridOverCuesReason(finding, "the player's grid", options.overCuesUpTo)
+                                : application::gridOverCuesReason(finding, "the player's grid");
             result.cuesOffBeat = finding.cuesOffBeat;
             return result;
         }

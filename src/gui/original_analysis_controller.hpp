@@ -73,6 +73,12 @@ class OriginalAnalysisController : public QObject
     // cannotMove}]; `cannotMove` says why the cue points cannot go back
     // (empty when they can), and such a track's switch stays off.
     Q_PROPERTY(QVariantList cueReview READ cueReview NOTIFY cueReviewChanged)
+    // The tracks of the last restore whose original grid would move the
+    // beat from under cue points set on today's grid, or cannot be told
+    // (#453), and have no cue switch: changeId, subject, offBeat (0 where
+    // it cannot be told), anyway. They keep the analysis they have unless
+    // their "Restore the beat grid anyway" is ticked.
+    Q_PROPERTY(QVariantList gridOverCuesReview READ gridOverCuesReview NOTIFY cueReviewChanged)
     Q_PROPERTY(int stagedCount READ stagedCount NOTIFY stagedChanged)
 
 public:
@@ -85,6 +91,7 @@ public:
     int keptCount() const { return m_keptCount; }
     QVariantMap lastRestore() const { return m_lastRestore; }
     QVariantList cueReview() const;
+    QVariantList gridOverCuesReview() const;
     int stagedCount() const { return static_cast<int>(m_staged.size()); }
 
     // `titles`, here and below: the playlist's from the top level down,
@@ -128,6 +135,7 @@ public:
     // while a save writes.
     Q_INVOKABLE bool setMoveCuesBack(const QString &changeId, bool move);
     Q_INVOKABLE bool setMoveCuesBackForAll(bool move);
+    Q_INVOKABLE bool setRestoreGridAnyway(const QString &changeId, bool anyway);
     // Takes back what the last restore staged; an earlier restore's stay.
     Q_INVOKABLE void dropStaged();
 

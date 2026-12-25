@@ -523,8 +523,12 @@ void OriginalAnalysisController::onPrepared()
     int blockedTracks = 0;
     int unknownOrigin = 0;
     int cannotMove = 0;
+    int overCues = 0;
     for (const auto &change : changes) {
         unknownOrigin += change->cueReview().originUnknown ? 1 : 0;
+        overCues += !change->cueSwitchShown() && change->cueReview().overCues.over != application::GridOverCues::GoesIn
+                        ? 1
+                        : 0;
         if (!change->cueReview().cuesCannotMove.empty()) {
             ++cannotMove;
             continue;
@@ -555,6 +559,7 @@ void OriginalAnalysisController::onPrepared()
         {QStringLiteral("blockedCueTracks"), blockedTracks},
         {QStringLiteral("unknownOriginTracks"), unknownOrigin},
         {QStringLiteral("cuesCannotMoveTracks"), cannotMove},
+        {QStringLiteral("gridOverCuesTracks"), overCues},
     };
     emit cueReviewChanged();
     emit restoreReady();
@@ -585,6 +590,37 @@ QVariantList OriginalAnalysisController::cueReview() const
                             {QStringLiteral("cannotMove"), QString::fromStdString(change->cueReview().cuesCannotMove)}};
     }
     return rows;
+}
+
+QVariantList OriginalAnalysisController::gridOverCuesReview() const
+{
+    QVariantList rows;
+    for (const auto &change : m_staged) {
+        const auto &over = change->cueReview().overCues;
+        if (!isOfLastRestore(*change) || change->cueSwitchShown() || over.over == application::GridOverCues::GoesIn) {
+            continue;
+        }
+        rows << QVariantMap{{QStringLiteral("changeId"), change->id()},
+                            {QStringLiteral("subject"), change->subject()},
+                            {QStringLiteral("offBeat"),
+                             over.over == application::GridOverCues::OffTheBeat ? over.cuesOffBeat : 0},
+                            {QStringLiteral("anyway"), change->restoreGridAnyway()}};
+    }
+    return rows;
+}
+
+bool OriginalAnalysisController::setRestoreGridAnyway(const QString &changeId, bool anyway)
+{
+    if (m_session && m_session->writing()) {
+        return false;
+    }
+    for (const auto &change : m_staged) {
+        if (change->id() == changeId && isOfLastRestore(*change) && !change->cueSwitchShown()) {
+            change->setRestoreGridAnyway(anyway);
+        }
+    }
+    emit cueReviewChanged();
+    return true;
 }
 
 bool OriginalAnalysisController::setMoveCuesBack(const QString &changeId, bool move)

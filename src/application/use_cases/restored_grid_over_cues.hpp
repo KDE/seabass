@@ -31,6 +31,9 @@ struct RestoredGridFinding
     GridOverCues over = GridOverCues::GoesIn;
     // OffTheBeat: how many cue points would end up off the beat.
     int cuesOffBeat = 0;
+    // What goes back has no beat grid at all: every cue point on today's
+    // beat loses it, and the words say so.
+    bool restoredHasNoGrid = false;
 };
 
 // gridOverRowsCues() with the restored grid's beats (on rekordbox's
@@ -66,5 +69,14 @@ RestoredGridFinding restoredGridFinding(const std::vector<domain::CuePoint> &cue
 // compared with the cue points on the track". `whose` names the grid
 // ("the player's grid", "the backup's beat grid"). Empty for GoesIn.
 std::string gridOverCuesReason(const RestoredGridFinding &finding, const std::string &whose);
+
+// Whether "Restore the grid anyway", given where the person was told of at
+// most `upTo` cue points off the beat (any number: told it could not be
+// compared), covers `finding` (#453): GoesIn and CannotTell, and as many
+// off the beat as told of. More at the restore are not covered.
+bool anywayCovers(const RestoredGridFinding &finding, int upTo);
+// gridOverCuesReason(), with how many the person was told of where the
+// restore found more (`upTo`).
+std::string gridOverCuesReason(const RestoredGridFinding &finding, const std::string &whose, int upTo);
 
 }  // namespace seabass::application

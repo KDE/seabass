@@ -2471,6 +2471,131 @@ int main(int argc, char **argv)
         std::cout << "case 229 (the warm saveFinished starts gives way to the Undo right after it) OK\n";
     }
 
+    // 18 (M1 of #453). t four: Analyse again moved none of its cue points,
+    // so its restore has no cue switch, and "off" is the rule's default,
+    // not the person's answer. A hot cue set in Engine on today's beat
+    // since: the original grid would move the beat from under it. The
+    // dialog lists the track with its own "Restore the beat grid anyway",
+    // off; the save leaves both grids and says so; ticked, both go back and
+    // the cue point stays where it is.
+    const QString fourId =
+        RestoreAnalysisChange::idFor("/Contents/UnknownArtist/original_analysis_track_restore_computer/t four.wav");
+    {
+        const std::string fourEngineId = engineRow("t four.wav").sourceId;
+        infrastructure::engine::LibdjinteropEngineCueWriter reader(stick.engineUtf8());
+        const std::vector<double> played = reader.playedBeatsMs(fourEngineId);
+        require(played.size() > 20, "18: t four has Engine's grid of today");
+        const double todaysBeat = std::round(played[10] + reader.cueTimelineShiftMs(fourEngineId));
+        require(session->stage(std::make_unique<AddCueChange>(QStringLiteral("engine"), engine,
+                                                              QString::fromStdString(fourEngineId), todaysBeat,
+                                                              QStringLiteral("hot"), 2, QStringLiteral("#00FF00"),
+                                                              QStringLiteral("today"), false, 0.0, QStringLiteral("t four"))),
+                "18: the Engine cue is staged");
+        require(saveNow().value("error").toString().isEmpty(), "18: the cue is saved");
+        invalidate();
+        const auto fourEngineCue = [&] {
+            for (const auto &cue : engineRow("t four.wav").cues) {
+                if (cue.kind == domain::CuePoint::Kind::Hot && cue.hotCueNumber == 2) {
+                    return cue.positionMs;
+                }
+            }
+            return -1.0;
+        };
+        const double cueBefore = fourEngineCue();
+        require(std::abs(cueBefore - todaysBeat) < 1.5, "18: the cue sits on today's beat");
+        const std::string fourDat = datGrid("t four.wav");
+        const std::string fourEngine = engineGrid("t four.wav");
+        require(fourEngine != originalEngineGrid["t four.wav"], "18: Analyse again's grid in Engine");
+
+        const QVariantMap prepared = restoreTrack("t four.wav");
+        require(restorer.cueReview().isEmpty(), "18: no cue point of t four to move back, no switch");
+        const QVariantList listed = restorer.gridOverCuesReview();
+        require(listed.size() == 1 && listed[0].toMap().value("changeId").toString() == fourId
+                    && listed[0].toMap().value("offBeat").toInt() == 1
+                    && !listed[0].toMap().value("anyway").toBool(),
+                "18: the dialog lists t four, 1 cue point, unticked");
+        require(prepared.value("gridOverCuesTracks").toInt() == 1, "18: and counts it");
+        const QVariantMap left = saveNow();
+        const QString notes = left.value("notes").toString();
+        require(left.value("error").toString().isEmpty(), "18: the save lands");
+        invalidate();
+        require(engineGrid("t four.wav") == fourEngine && datGrid("t four.wav") == fourDat,
+                "18 (M1): both grids left as they are");
+        require(fs::exists(keptFile("t four.wav")) && fs::exists(keptEngineFile("t four.wav")),
+                "18: its originals stay kept");
+        require(notes.contains(QLatin1String("\"t four\"")) && notes.contains(QLatin1String("Restore the beat grid anyway")),
+                "18: the summary names it and the tick: " + notes.toStdString());
+
+        restoreTrack("t four.wav");
+        require(restorer.setRestoreGridAnyway(fourId, true), "18: anyway ticked");
+        require(restorer.gridOverCuesReview().value(0).toMap().value("anyway").toBool(), "18: and shown ticked");
+        require(saveNow().value("error").toString().isEmpty(), "18: anyway: saved");
+        invalidate();
+        require(engineGrid("t four.wav") == originalEngineGrid["t four.wav"] && datGrid("t four.wav") == originalGrid["t four.wav"],
+                "18: anyway: both grids back");
+        require(std::abs(fourEngineCue() - cueBefore) < 1.0, "18: anyway: the cue point stays where it was");
+        undoNow();
+        invalidate();
+        std::cout << "case 18 (no cue switch: today's cue points measured, the track listed with its own tick) OK\n";
+    }
+
+    // 19 (M2 of #453). t four again, its Engine original no longer named by
+    // its record: the restore puts rekordbox's back alone, with no Engine
+    // row to ask. A hot cue in rekordbox on today's beat: the kept .DAT
+    // would move the beat from under it, and the track stays as it is.
+    {
+        const fs::path recordFile = local::keptRekordboxRecordFile(stick.root, keyOf("t four.wav"));
+        const std::string recordBefore = bytesOf(recordFile);
+        {
+            local::StickKeptRekordboxAnalysisStore store(stick.root);
+            auto record = store.findRecord(keyOf("t four.wav"));
+            require(record.status == local::KeptRekordboxRecordLookup::Status::Found && !record.record.engineKept.empty(),
+                    "19: t four's record names Engine's original");
+            record.record.engineKept.clear();
+            store.keepRecord(record.record);
+        }
+        const auto beats =
+            infrastructure::rekordbox::readTrackAnalysis(pathToUtf8(stick.pioneer), pdbRow("t four.wav").sourceId).beats;
+        require(beats.size() > 20, "19: t four has today's grid in rekordbox");
+        const double todaysBeat = std::round(beats[12].timeMs);
+        require(session->stage(std::make_unique<AddCueChange>(QStringLiteral("rekordbox"), pioneer,
+                                                              QString::fromStdString(pdbRow("t four.wav").sourceId),
+                                                              todaysBeat, QStringLiteral("hot"), 3, QStringLiteral("#00FF00"),
+                                                              QStringLiteral("today"), false, 0.0, QStringLiteral("t four"))),
+                "19: the rekordbox cue is staged");
+        require(saveNow().value("error").toString().isEmpty(), "19: the cue is saved");
+        invalidate();
+        const std::string fourDat = datGrid("t four.wav");
+        const std::string fourEngine = engineGrid("t four.wav");
+        require(fourDat != originalGrid["t four.wav"], "19: Analyse again's grid in rekordbox");
+
+        restoreTrack("t four.wav");
+        const QVariantList listed = restorer.gridOverCuesReview();
+        require(listed.size() == 1 && listed[0].toMap().value("offBeat").toInt() == 1,
+                "19: the dialog lists t four, 1 cue point");
+        const QVariantMap left = saveNow();
+        const QString notes = left.value("notes").toString();
+        require(left.value("error").toString().isEmpty(), "19: the save lands");
+        invalidate();
+        require(datGrid("t four.wav") == fourDat && engineGrid("t four.wav") == fourEngine,
+                "19 (M2): the .DAT goes back measured, and stays as it is");
+        require(fs::exists(keptFile("t four.wav")), "19: its original stays kept");
+        require(notes.contains(QLatin1String("\"t four\"")) && notes.contains(QLatin1String("Restore the beat grid anyway")),
+                "19: the summary names it: " + notes.toStdString());
+
+        restoreTrack("t four.wav");
+        require(restorer.setRestoreGridAnyway(fourId, true), "19: anyway ticked");
+        require(saveNow().value("error").toString().isEmpty(), "19: anyway: saved");
+        invalidate();
+        require(datGrid("t four.wav") == originalGrid["t four.wav"] && engineGrid("t four.wav") == fourEngine,
+                "19: anyway: rekordbox's grid back, Engine's as it was");
+        undoNow();
+        invalidate();
+        writeBytes(recordFile, recordBefore);
+        invalidate();
+        std::cout << "case 19 (no Engine row to ask: the kept .DAT measured all the same) OK\n";
+    }
+
     // 17. The stick goes, told by the registry's MediaController: the
     //     controller forgets its names and records and stops its warms.
     //     Last: the stick is then gone for the controller.

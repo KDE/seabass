@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "application/use_cases/carry_cues_to_new_grid.hpp"
+#include "application/use_cases/restored_grid_over_cues.hpp"
 #include "gui/edit/pending_change.hpp"
 #include "infrastructure/local/kept_rekordbox_analysis_file.hpp"
 
@@ -205,6 +206,12 @@ public:
         // cannot go back, as the review can tell (rekordboxCuesCannotGoBack());
         // empty when they can. The switch then stays off.
         std::string cuesCannotMove;
+        // A track the dialog shows no cue switch for (cueSwitchShown()):
+        // the original grid against the cue points as they are on the
+        // stick, measured while preparing (#453). Not GoesIn: the dialog
+        // lists the track with its own tick, "Restore the beat grid
+        // anyway", off until the person ticks it.
+        application::RestoredGridFinding overCues;
     };
     void setCueReview(CueReview review) { m_cueReview = std::move(review); }
     const CueReview &cueReview() const { return m_cueReview; }
@@ -222,6 +229,18 @@ public:
         return now == OnByPerson || now == OffByPerson;
     }
     int movesOnTheirOwnUnderMs() const { return std::max(m_cueSwitch.load(), 0); }
+    // The dialog shows the track's cue switch, one the person can set:
+    // cue points Analyse again moved, and they can go back. Its switch off
+    // is the person's choice to keep them where they are, the grid going
+    // back under them unmeasured. Every other track is measured (#453).
+    bool cueSwitchShown() const { return !m_cueReview.plan.moves.empty() && m_cueReview.cuesCannotMove.empty(); }
+    // "Restore the beat grid anyway" (#453), for a track the dialog listed
+    // with it (CueReview::overCues): the grid goes back where it would
+    // leave cue points off the beat, or that cannot be told, as far as the
+    // dialog said; more cue points off the beat at the save than it said
+    // leave the track all the same.
+    void setRestoreGridAnyway(bool anyway) { m_gridAnyway.store(anyway); }
+    bool restoreGridAnyway() const { return m_gridAnyway.load(); }
 
     const std::string &audioFile() const { return m_audioFile; }
     const std::string &stickPath() const { return m_stickPath; }
@@ -249,6 +268,7 @@ private:
     static constexpr int OffByPerson = -2;
     static bool isOn(int cueSwitch) { return cueSwitch > 0 || cueSwitch == OnByPerson; }
     std::atomic<int> m_cueSwitch{OffByRule};
+    std::atomic<bool> m_gridAnyway{false};
     std::optional<RekordboxWrite> m_written;
 };
 

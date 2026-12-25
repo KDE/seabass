@@ -79,6 +79,13 @@ TestCase {
                 return true;
             }
             function dropStaged() { fake.calls.push("drop"); }
+            property var gridOverCuesReview: []
+            function setRestoreGridAnyway(changeId, anyway) {
+                fake.calls.push("anyway:" + changeId + ":" + anyway);
+                fake.gridOverCuesReview = fake.gridOverCuesReview.map(
+                    track => track.changeId === changeId ? Object.assign({}, track, {anyway: anyway}) : track);
+                return true;
+            }
         }
     }
 
@@ -452,7 +459,7 @@ TestCase {
         // #453: its switch off, the page says what that means.
         const stays = findChild(free, "restoreCuesStayNote");
         verify(stays.visible, "the switch off is explained beside it");
-        compare(stays.text, "Cue points stay where they are and may end up off the beat.");
+        compare(stays.text, "With the switch off, the cue points stay where they are now and may end up off the beat.");
         compare(findChild(stuck, "restoreCuesStayNote").visible, false, "not where the reason says more");
         const stuckSwitch = findChild(stuck, "restoreCueSwitch");
         compare(stuckSwitch.enabled, false, "the switch of a track whose cue points cannot go back is disabled");
@@ -463,6 +470,62 @@ TestCase {
                              + "cue points.");
         mouseClick(stuckSwitch);
         verify(!calledWith(fake, "move:restore:two:true"), "a disabled switch asks nothing: " + fake.calls.join(","));
+    }
+
+    // #453: tracks without a cue switch whose original grid would move the
+    // beat from under cue points set since are listed, each with its own
+    // "Restore the beat grid anyway", off; the line above says what the
+    // save does with them.
+    function test_dialogGridOverCuesHasItsOwnTick() {
+        const fake = createTemporaryObject(fakeControllerComponent, testCase);
+        const host = createTemporaryObject(dialogComponent, testCase, {controller: fake});
+        const dialog = host.dialog;
+        fake.lastRestore = {playlist: "Warm Up", staged: 2, tracks: 2, leftAlone: [],
+                            cueTracks: 0, cuesToMove: 0, autoCueTracks: 0, askedCueTracks: 0,
+                            cueFollowThresholdMs: 20, blockedCueTracks: 0, unknownOriginTracks: 0,
+                            gridOverCuesTracks: 2};
+        fake.gridOverCuesReview = [{changeId: "restore:one", subject: "One, Artist", offBeat: 2, anyway: false},
+                                   {changeId: "restore:two", subject: "Two, Artist", offBeat: 0, anyway: false}];
+        fake.restoreReady();
+        tryCompare(dialog, "opened", true);
+        verify(dialog.detailText.indexOf("On 2 tracks the original grid would move the beat from under cue points "
+                                         + "set on today's grid. They keep the analysis they have unless you tick "
+                                         + "them below; ticked, their cue points stay where they are now.") >= 0,
+               dialog.detailText);
+        verify(dialog.detailText.indexOf("—") < 0 && dialog.detailText.indexOf("--") < 0, "no dashes");
+        const list = findChild(dialog, "restoreGridOverCuesTracks");
+        verify(list.visible, "the tracks are listed");
+        const boxes = findChildren(list, "restoreGridAnywayBox");
+        compare(boxes.length, 2, "a tick per track");
+        compare(boxes[0].text, "Restore the beat grid anyway");
+        compare(boxes[0].checked, false, "off by default");
+        compare(boxes[1].checked, false);
+        const notes = findChildren(list, "restoreGridOverCuesNote");
+        compare(notes[0].text, "Its original grid would move the beat under 2 cue points set on today's grid.");
+        compare(notes[1].text, "Its original grid could not be compared with the cue points on the track.");
+        tryVerify(() => boxes[0].width > 0 && boxes[0].height > 0, 2000, "the tick is shown");
+        waitForRendering(list);
+        mouseClick(boxes[0]);
+        verify(calledWith(fake, "anyway:restore:one:true"), "calls: " + fake.calls.join(","));
+        tryCompare(findChildren(list, "restoreGridAnywayBox")[0], "checked", true);
+    }
+
+    function findChildren(parent, name) {
+        const found = [];
+        const walk = item => {
+            if (!item) {
+                return;
+            }
+            if (item.objectName === name) {
+                found.push(item);
+            }
+            const kids = item.children ?? [];
+            for (let i = 0; i < kids.length; i++) {
+                walk(kids[i]);
+            }
+        };
+        walk(parent);
+        return found;
     }
 
     // The rows keep some room between their boxes, and a list longer than

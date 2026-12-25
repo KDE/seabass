@@ -8,6 +8,7 @@
 #include <atomic>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 
@@ -20,13 +21,18 @@
 #include "gui/edit/changes/kept_analysis_save.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/stick_catalogs.hpp"
+#include "infrastructure/database_read_copy.hpp"
+#include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
+#include "infrastructure/local/analysis_backup.hpp"
 #include "infrastructure/local/analysis_ledger_file.hpp"
 #include "infrastructure/local/kept_engine_analysis_file.hpp"
 #include "infrastructure/local/kept_rekordbox_analysis_file.hpp"
+#include "infrastructure/local/metadata_analysis_restore.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/anlz_analysis_merge.hpp"
 #include "infrastructure/rekordbox/anlz_file.hpp"
+#include "infrastructure/whole_file.hpp"
 
 namespace seabass::gui
 {
@@ -283,6 +289,96 @@ std::string otherAnalysisFileOf(const PlaylistFile &file, const infrastructure::
     return {};
 }
 
+// The worse of two findings (#453): CannotTell over OffTheBeat over
+// GoesIn, the larger count.
+void addFinding(application::RestoredGridFinding &worst, const application::RestoredGridFinding &one)
+{
+    using application::GridOverCues;
+    if (one.over == GridOverCues::CannotTell || (one.over == GridOverCues::OffTheBeat && worst.over == GridOverCues::GoesIn)) {
+        worst.over = one.over;
+    }
+    worst.cuesOffBeat = worst.over == GridOverCues::OffTheBeat ? std::max(worst.cuesOffBeat, one.cuesOffBeat) : 0;
+}
+
+// The original grids going back under the cue points as the stick has them
+// (#453), as RestoreAnalysisChange measures them at the save for a track
+// whose cue switch the dialog does not show: rekordbox's sets from their
+// files, Engine's rows through the writer's own preview on a read copy of
+// its library, opened once and only where a track needs it. Reads only.
+class GridOverCuesMeter
+{
+public:
+    explicit GridOverCuesMeter(const StickPlaylist &stick)
+        : m_stick(stick)
+    {
+    }
+
+    application::RestoredGridFinding measure(const PlaylistFile &file, const std::string &key,
+                                             const infrastructure::local::KeptRekordboxAnalysis &kept, bool engineKept)
+    {
+        application::RestoredGridFinding worst;
+        const fs::path pioneer = pathFromQString(m_stick.pioneerRoot);
+        for (const auto &set : kept.files) {
+            application::RestoredGridFinding finding{application::GridOverCues::CannotTell, 0};
+            try {
+                bool opened = false;
+                const auto now =
+                    infrastructure::readWholeFile(infrastructure::local::anlzSetFile(pioneer, set.datPath, "DAT"), nullptr,
+                                                  &opened);
+                if (set.dat && (now || !opened)) {
+                    finding = infrastructure::local::anlzSetGridOverCues(pioneer, set.datPath, now, *set.dat,
+                                                                        std::nullopt, {});
+                }
+            } catch (const std::exception &) {
+                // A path that names no .DAT: cannot be told.
+            }
+            addFinding(worst, finding);
+        }
+        if (engineKept && !file.engineIds.empty()) {
+            try {
+                auto &writer = engineWriter();
+                application::EngineAnalysisRestoreOptions preview;
+                preview.previewOnly = true;
+                using Outcome = application::EngineAnalysisRestoreResult::Outcome;
+                for (const std::string &id : file.engineIds) {
+                    const auto result =
+                        writer.restoreEngineAnalysis(id, key, preview, application::CuesToMeasure::rowsNow());
+                    if (result.outcome == Outcome::CuesOffBeat) {
+                        addFinding(worst, {application::GridOverCues::OffTheBeat, std::max(result.cuesOffBeat, 1)});
+                    } else if (result.outcome == Outcome::CuesNotCompared) {
+                        addFinding(worst, {application::GridOverCues::CannotTell, 0});
+                    }
+                }
+            } catch (const application::OperationCancelled &) {
+                throw;
+            } catch (const std::exception &) {
+                addFinding(worst, {application::GridOverCues::CannotTell, 0});
+            }
+        }
+        return worst;
+    }
+
+private:
+    infrastructure::engine::LibdjinteropEngineCueWriter &engineWriter()
+    {
+        if (!m_writer) {
+            const std::string engine = m_stick.enginePath.toStdString();
+            m_read.emplace(infrastructure::StickDatabaseRead::engine(engine));
+            m_writer = std::make_unique<infrastructure::engine::LibdjinteropEngineCueWriter>(m_read->rootUtf8());
+            m_writer->setAudioRoot(engine);
+            m_writer->setOverviewFileRoot(engine);
+            m_kept = std::make_unique<infrastructure::local::StickKeptEngineAnalysisStore>(m_stick.root);
+            m_writer->setKeptAnalysisStore(m_kept.get());
+        }
+        return *m_writer;
+    }
+
+    const StickPlaylist &m_stick;
+    std::optional<infrastructure::StickDatabaseRead> m_read;
+    std::unique_ptr<infrastructure::local::StickKeptEngineAnalysisStore> m_kept;
+    std::unique_ptr<infrastructure::engine::LibdjinteropEngineCueWriter> m_writer;
+};
+
 }  // namespace
 
 bool SeabassGridsOnStick::knows(const fs::path &root, const std::string &grid)
@@ -326,6 +422,7 @@ PreparedAnalysisRestore prepareAnalysisRestore(const AnalysisRestoreRequest &req
     // apart (#152), read once for the whole request.
     infrastructure::paths::FolderNames folders;
     std::vector<std::shared_ptr<RestoreAnalysisChange>> changes;
+    GridOverCuesMeter meter(stick);
     for (const PlaylistFile &file : stick.files) {
         cancel.throwIfCancelled();
         const std::string key = keyOf(file.filePath, stick.root);
@@ -426,6 +523,11 @@ PreparedAnalysisRestore prepareAnalysisRestore(const AnalysisRestoreRequest &req
             }
             const bool onTheirOwn = review.cuesCannotMove.empty()
                                     && application::cuesFollowOnTheirOwn(review.plan, request.cueFollowThresholdMs);
+            // No cue switch to show: measured now, so the dialog can list
+            // the track with its own "Restore the beat grid anyway".
+            if (review.plan.moves.empty() || !review.cuesCannotMove.empty()) {
+                review.overCues = meter.measure(file, key, found.entry, engineKept);
+            }
             change->setCueReview(std::move(review));
             change->setMoveCuesByThreshold(onTheirOwn, request.cueFollowThresholdMs);
         }
