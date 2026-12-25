@@ -107,7 +107,7 @@ public:
     using SpaceQuery = std::function<std::optional<std::uint64_t>(const std::filesystem::path &path)>;
 
     struct Options {
-        // Unset: std::filesystem::space.
+        // Unset: storageprobe::diskSpace.
         SpaceQuery availableSpace;
         // Kept free on the stick beyond the files: what the save needs
         // for the libraries and its backup.

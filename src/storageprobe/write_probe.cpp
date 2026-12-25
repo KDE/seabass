@@ -5,6 +5,7 @@
 #include "write_probe.hpp"
 #include "run_progress.hpp"
 #include "utf8_path.hpp"
+#include "disk_space.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -168,7 +169,7 @@ WriteMeasurement WriteProbe::run(const std::string &rootPath, const CancelCheck 
         throw std::runtime_error("no such drive or folder: " + rootPath);
     }
     ec.clear();
-    auto space = fs::space(root, ec);
+    auto space = storageprobe::diskSpace(root, ec);
     if (ec) {
         throw std::runtime_error("cannot read free space on " + rootPath + ": " + ec.message());
     }

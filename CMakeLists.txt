@@ -2860,6 +2860,13 @@ add_executable(no_narrow_path_conversions_test tests/no_narrow_path_conversions_
 target_compile_definitions(no_narrow_path_conversions_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 add_test(NAME no_narrow_path_conversions_test COMMAND no_narrow_path_conversions_test)
 
+# #470: what Apple's std::filesystem::space answers for a full disk, and no
+# source under src/ asking it.
+add_executable(disk_space_test tests/disk_space_test.cpp)
+target_include_directories(disk_space_test PRIVATE src tests)
+target_compile_definitions(disk_space_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+add_test(NAME disk_space_test COMMAND disk_space_test)
+
 add_executable(no_stick_create_directories_test tests/no_stick_create_directories_test.cpp)
 target_compile_definitions(no_stick_create_directories_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 target_include_directories(no_stick_create_directories_test PRIVATE src)
@@ -9716,7 +9723,7 @@ endforeach()
 # check it: a change to any file they scan can fail them, which no build
 # dependency shows. Label lint; tools/affected-tests.sh always runs them.
 foreach(_lint_test
-        analysis_file_writers_test
+        analysis_file_writers_test disk_space_test
         kaitai_spec_matches_parser_test no_claude_trailers_test
         no_em_dashes_test no_file_clock_conversions_test
         no_product_name_spelling_test

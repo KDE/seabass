@@ -9,6 +9,7 @@
 
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/system/available_memory.hpp"
+#include "storageprobe/disk_space.hpp"
 
 #if defined(__linux__)
 #include <linux/magic.h>
@@ -109,7 +110,7 @@ std::optional<std::uint64_t> filesystemBytesOf(const fs::space_info &info)
 
 std::optional<SpaceFigures> measureSpaceFigures(const fs::path &folder, std::error_code &ec)
 {
-    const fs::space_info info = fs::space(folder, ec);
+    const fs::space_info info = storageprobe::diskSpace(folder, ec);
     if (ec) {
         return std::nullopt;
     }
@@ -192,7 +193,7 @@ StickSpace measureStickFreeSpace(const fs::path &stickRoot)
         return measured;
     }
 
-    const auto space = fs::space(stickRoot, ec);
+    const auto space = storageprobe::diskSpace(stickRoot, ec);
     if (ec) {
         return measured;  // an unreadable stick warns about nothing
     }

@@ -28,6 +28,7 @@
 #include "infrastructure/logging/file_operation_log.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "storageprobe/disk_space.hpp"
 
 namespace seabass::gui
 {
@@ -462,7 +463,7 @@ RecordingsListResult listRecordingsOnStick(const QString &stickRoot, bool experi
         }
         // As CleanupController's stickSpace(): 0/0 when it cannot tell.
         std::error_code ec;
-        const fs::space_info space = fs::space(stick, ec);
+        const fs::space_info space = storageprobe::diskSpace(stick, ec);
         if (!ec && space.capacity != 0 && space.capacity != static_cast<std::uintmax_t>(-1)) {
             result.stickTotalBytes = static_cast<qlonglong>(space.capacity);
             result.stickFreeBytes = static_cast<qlonglong>(space.available);

@@ -18,6 +18,7 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/posix_archive_file.hpp"
 #include "infrastructure/track_import/verified_file_copy.hpp"
+#include "storageprobe/disk_space.hpp"
 
 namespace seabass::infrastructure::track_import
 {
@@ -106,7 +107,7 @@ struct CopyAhead::State {
             return options.availableSpace(stickRoot);
         }
         std::error_code ec;
-        const fs::space_info space = fs::space(longPathSafe(stickRoot), ec);
+        const fs::space_info space = storageprobe::diskSpace(longPathSafe(stickRoot), ec);
         if (ec) {
             return std::nullopt;
         }

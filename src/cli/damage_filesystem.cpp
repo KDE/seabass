@@ -7,6 +7,7 @@
 #include "cli/console.hpp"
 #include "infrastructure/media/media_factory.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "storageprobe/disk_space.hpp"
 
 #include <array>
 #include <cstdint>
@@ -201,7 +202,7 @@ int runDamageFilesystemCommand(const std::string &deviceArg, bool confirmedOnCom
     if (stick->mounted && !stick->mountPoint.empty()) {
         std::error_code ec;
         const fs::path mountPoint = seabass::pathFromUtf8(stick->mountPoint);
-        const auto space = fs::space(mountPoint, ec);
+        const auto space = storageprobe::diskSpace(mountPoint, ec);
         if (!ec) {
             capacity = space.capacity;
             free = space.available;

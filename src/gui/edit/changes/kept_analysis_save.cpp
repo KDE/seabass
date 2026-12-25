@@ -23,6 +23,7 @@
 #include "infrastructure/local/kept_rekordbox_analysis_file.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "storageprobe/disk_space.hpp"
 
 namespace seabass::gui
 {
@@ -247,7 +248,7 @@ std::optional<std::uint64_t> stickBytesAvailable(const std::string &stickRoot)
         return bytesAvailableHook()(stickRoot);
     }
     std::error_code ec;
-    const std::filesystem::space_info info = std::filesystem::space(pathFromUtf8(stickRoot), ec);
+    const std::filesystem::space_info info = storageprobe::diskSpace(pathFromUtf8(stickRoot), ec);
     return ec ? std::nullopt : std::optional<std::uint64_t>(info.available);
 }
 

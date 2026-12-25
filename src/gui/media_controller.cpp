@@ -53,6 +53,7 @@
 #include "gui/stick_events.hpp"
 #include "application/prefetch_registry.hpp"
 #include "gui/qt_path.hpp"
+#include "storageprobe/disk_space.hpp"
 
 namespace seabass::gui
 {
@@ -327,7 +328,7 @@ std::pair<qulonglong, qulonglong> spaceFor(const application::DetectedStick &sti
         return {0, 0};
     }
     std::error_code ec;
-    const auto info = std::filesystem::space(pathFromUtf8(stick.mountPoint), ec);
+    const auto info = storageprobe::diskSpace(pathFromUtf8(stick.mountPoint), ec);
     if (ec || info.capacity == 0 || info.capacity == static_cast<std::uintmax_t>(-1)
         || info.available == static_cast<std::uintmax_t>(-1)) {
         return {0, 0};

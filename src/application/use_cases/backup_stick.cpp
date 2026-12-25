@@ -38,6 +38,7 @@
 #include "infrastructure/stick_backup/stick_tree_walker.hpp"
 #include "infrastructure/stick_backup/zip64_reader.hpp"
 #include "infrastructure/stick_backup/zip_format.hpp"
+#include "storageprobe/disk_space.hpp"
 
 namespace seabass::application
 {
@@ -737,7 +738,7 @@ std::uint64_t freeBytesAt(const fs::path &archivePath)
         }
         folder = up;
     }
-    fs::space_info info = fs::space(folder, ec);
+    fs::space_info info = storageprobe::diskSpace(folder, ec);
     return ec ? 0 : info.available;
 }
 

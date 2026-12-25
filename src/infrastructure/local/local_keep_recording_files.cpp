@@ -25,6 +25,7 @@
 #include "infrastructure/fs_remove.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "storageprobe/disk_space.hpp"
 
 namespace seabass::infrastructure
 {
@@ -211,7 +212,7 @@ std::optional<bool> LocalKeepRecordingFiles::exists(const std::string &path)
 std::optional<std::uint64_t> LocalKeepRecordingFiles::freeBytes(const std::string &folder)
 {
     std::error_code ec;
-    const fs::space_info space = fs::space(local(folder), ec);
+    const fs::space_info space = storageprobe::diskSpace(local(folder), ec);
     if (ec || space.capacity == 0 || space.available == static_cast<std::uintmax_t>(-1)) {
         return std::nullopt;
     }
