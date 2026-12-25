@@ -39,6 +39,8 @@
 #include "gui/edit/pending_change.hpp"
 #include "gui/media_controller.hpp"
 #include "gui/qt_path.hpp"
+#include "infrastructure/backup/interrupted_save.hpp"
+#include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/backup/stick_space.hpp"
 #include "infrastructure/local/browsed_backup_root.hpp"
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
@@ -574,6 +576,60 @@ int main(int argc, char **argv)
         assert(!session->dirty() && !session->canUndo());
     }
     std::cout << "case 13 (an undo that did not go through can be pressed again) OK\n";
+
+    // Case 14: a save cancelled before its first change leaves the stick as
+    // it was: no undo copy, no note of a save that did not finish, and the
+    // note of one that really didn't still there, with its undo (#470).
+    for (const bool earlier : {false, true}) {
+        std::cerr << "  a save cancelled in its undo copy, " << (earlier ? "after one that did not finish" : "alone") << "\n";
+        const fs::path stick = scratch / (earlier ? "stick-cancel-earlier" : "stick-cancel");
+        const fs::path pdb = stick / "PIONEER" / "rekordbox" / "export.pdb";
+        const QString pioneer = seabass::gui::pathToQString(stick / "PIONEER");
+        fs::create_directories(pdb.parent_path());
+        std::ofstream(pdb, std::ios::binary) << "before";
+        const std::string backups = seabass::infrastructure::backup::backupDirForStickRoot(seabass::pathToUtf8(stick));
+        const auto records = [&backups] {
+            std::vector<std::string> ids;
+            std::error_code ec;
+            for (const auto &entry : fs::directory_iterator(seabass::pathFromUtf8(backups), ec)) {
+                if (entry.is_directory()) {
+                    ids.push_back(seabass::pathToUtf8(entry.path().filename()));
+                }
+            }
+            return ids;
+        };
+        const auto change = [&pdb] { return std::make_unique<WriteFilesChange>(std::vector<fs::path>{pdb}); };
+        if (earlier) {
+            EditSessionRegistry registry(lockStoreIn(locks));
+            LibraryEditSession *session = registry.openSession(QStringLiteral("lib-n"), QStringLiteral("N"), pioneer);
+            assert(session->stage(change()));
+            assert(summaryOf(session, [&] { session->save(); }).value("error").toString().isEmpty());
+            assert(records().size() == 1);
+            assert(seabass::infrastructure::backup::noteSaveInProgress(backups, records()));
+        }
+        const std::vector<std::string> before = records();
+        {
+            EditSessionRegistry registry(lockStoreIn(locks));
+            LibraryEditSession *session = registry.openSession(QStringLiteral("lib-n"), QStringLiteral("N"), pioneer);
+            assert(session->interruptedSave() == earlier);
+            assert(session->stage(change()));
+            QObject::connect(session, &LibraryEditSession::stateChanged, session, [session] { session->cancelWrite(); });
+            const QVariantMap summary = summaryOf(session, [&] { session->save(); });
+            assert(summary.value("cancelled").toBool() && summary.value("error").toString().isEmpty());
+            assert(session->dirty() && session->canUndo() == earlier && session->interruptedSave() == earlier);
+        }
+        assert(contentOf(pdb) == (earlier ? "after" : "before"));
+        assert(seabass::infrastructure::backup::interruptedSaveRecords(backups) == before);
+        assert(records() == before);
+        EditSessionRegistry next(lockStoreIn(locks));
+        LibraryEditSession *again = next.openSession(QStringLiteral("lib-n"), QStringLiteral("N"), pioneer);
+        assert(again->canUndo() == earlier && again->interruptedSave() == earlier);
+        if (earlier) {
+            assert(summaryOf(again, [&] { again->undoLastSave(); }).value("error").toString().isEmpty());
+            assert(contentOf(pdb) == "before");
+        }
+    }
+    std::cout << "case 14 (a save cancelled before its first change leaves no note, and an earlier one's) OK\n";
 
     std::cout << "edit_session_registry_test: all cases passed\n";
     return 0;

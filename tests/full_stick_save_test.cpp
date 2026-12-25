@@ -662,6 +662,25 @@ void cannotBeMeasured()
     same(before, stick.contents(), "can't be measured: undone");
 }
 
+// Cancelled before its first change, a save leaves the stick as it was, a
+// record of the last import that is not level included.
+void cancelledBeforeTheFirst()
+{
+    Stick stick("cancelled");
+    stick.setImportCounter(7);
+    const auto before = stick.contents();
+    application::CancellationToken token;
+    token.cancel();
+    SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, stick.pioneerQ(), stick.engineQ());
+    ctx.setMeasuredSpaceForTesting({});
+    const SaveLoopResult result = runSaveLoop(rating(stick), ctx);
+    check(result.cancelled && result.error.isEmpty() && result.appliedIds.isEmpty() && result.backups.empty(),
+          "cancelled: nothing of it ran: " + result.error.toStdString());
+    same(before, stick.contents(), "cancelled");
+    check(stick.records() == 0, "cancelled: no backup of it is left");
+    check(!fs::exists(backup::interruptedSaveNote(stick.backups())), "cancelled: no note of an unfinished save");
+}
+
 // All records of a save are looked at before the first is put back: after it,
 // what it replaced takes room as well.
 void undoOfTwoRecords()
@@ -751,6 +770,7 @@ int main(int argc, char **argv)
         {"covers and the rest of a batch", covers},
         {"an earlier save's note stays", earlierNote},
         {"room that can't be measured", cannotBeMeasured},
+        {"cancelled before its first change", cancelledBeforeTheFirst},
         {"an undo of two records", undoOfTwoRecords},
         {"a library that can't be put back", notPutBack},
     };

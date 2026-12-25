@@ -233,10 +233,10 @@ TestCase {
         dialog.close();
 
         dialog.show({written: 0, total: 1, unit: "backups", verb: "restored", cancelled: false, rolledBack: true,
-                     undo: true, error: "Make room on the stick, then press Undo Last Save again."});
+                     undo: true, error: "disk gone"});
         tryCompare(dialog, "opened", true);
         compare(findByObjectName(dialog, "countLabel").text, "Nothing was undone. The stick is as it was before.");
-        compare(findByObjectName(dialog, "detailLabel").text, "Make room on the stick, then press Undo Last Save again.");
+        compare(findByObjectName(dialog, "detailLabel").text, "The undo stopped. Disk gone.");
         compare(dialog.title, "Nothing was changed");
         dialog.close();
     }
