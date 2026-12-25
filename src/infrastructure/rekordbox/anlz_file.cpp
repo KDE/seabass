@@ -14,6 +14,7 @@
 
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/rekordbox/big_endian.hpp"
+#include "infrastructure/work_counters.hpp"
 
 namespace seabass::infrastructure::rekordbox
 {
@@ -70,6 +71,7 @@ AnlzFile AnlzFile::readRaw(const std::string &path)
         throw std::runtime_error("could not open " + path);
     }
     std::string data((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    WorkCounters::instance().noteAnalysisFileRead();
     AnlzFile result = fromBytes(data, path);
 
     result.m_sourcePath = path;

@@ -41,6 +41,7 @@ struct WorkCountersSnapshot
     std::uint64_t sqliteSyncs = 0;
     std::uint64_t filesystemFlushes = 0;
     std::uint64_t fileFlushes = 0;
+    std::uint64_t analysisFileReads = 0;
 
     std::string describe() const;
 };
@@ -103,6 +104,10 @@ public:
     // file where the filesystem could not be flushed as a whole.
     void noteFileFlush() { m_fileFlushes.fetch_add(1, std::memory_order_relaxed); }
 
+    // An analysis file read whole by rekordbox::AnlzFile::readRaw(), ~170 KB
+    // for an .EXT.
+    void noteAnalysisFileRead() { m_analysisFileReads.fetch_add(1, std::memory_order_relaxed); }
+
     WorkCountersSnapshot snapshot() const;
     void reset();
 
@@ -120,6 +125,7 @@ private:
     std::atomic<std::uint64_t> m_sqliteSyncs{0};
     std::atomic<std::uint64_t> m_filesystemFlushes{0};
     std::atomic<std::uint64_t> m_fileFlushes{0};
+    std::atomic<std::uint64_t> m_analysisFileReads{0};
 };
 
 }  // namespace seabass::infrastructure
