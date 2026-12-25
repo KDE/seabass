@@ -830,6 +830,51 @@ std::uint64_t SaveContext::countBackupUnits(const std::vector<BackupTarget> &tar
     return planBackup(targets).units();
 }
 
+std::uint64_t SaveContext::roomToPutBack(const std::vector<BackupTarget> &targets)
+{
+    constexpr std::uint64_t PerFile = 64 * 1024;
+    constexpr std::uint64_t Base = 1024 * 1024;
+    std::uint64_t largest = 0;
+    std::set<std::string> files;
+    for (const BackupTarget &target : targets) {
+        if (target.file.empty() || !files.insert(application::normalizedPathKey(target.file)).second
+            || (!target.file.ends_with(".db") && !target.file.ends_with(".pdb"))) {
+            continue;
+        }
+        std::error_code ec;
+        const std::uintmax_t size = fs::file_size(infrastructure::longPathSafe(pathFromUtf8(target.file)), ec);
+        if (!ec) {
+            largest = std::max<std::uint64_t>(largest, size);
+        }
+    }
+    return largest == 0 ? 0 : 2 * largest + PerFile * files.size() + Base;
+}
+
+std::optional<SaveContext::ShortOfRoom> SaveContext::shortOfRoomToPutBack(const std::vector<BackupTarget> &targets,
+                                                                         bool withUndoCopy) const
+{
+    ShortOfRoom room;
+    room.needed = roomToPutBack(targets);
+    if (room.needed == 0) {
+        return std::nullopt;
+    }
+    if (withUndoCopy) {
+        for (const auto &[label, files] : planBackup(targets).byLabel) {
+            for (const std::string &file : files) {
+                std::error_code ec;
+                const std::uintmax_t size = fs::file_size(infrastructure::longPathSafe(pathFromUtf8(file)), ec);
+                room.needed += ec ? 0 : static_cast<std::uint64_t>(size);
+            }
+        }
+    }
+    const auto free = infrastructure::backup::availableBytes(pathFromUtf8(stickRoot()));
+    if (!free || *free >= room.needed) {
+        return std::nullopt;
+    }
+    room.free = *free;
+    return room;
+}
+
 void SaveContext::backupAllNow(const std::vector<BackupTarget> &targets, bool tickProgress,
                                std::optional<std::uint64_t> progressCap)
 {
@@ -3182,6 +3227,18 @@ std::optional<QString> SaveContext::rollBackSave()
         firstError = QStringLiteral("the stick was taken out");
     }
 
+    m_notPutBack.clear();
+    if (firstError && mayWrite && !stickWent()) {
+        std::set<std::string> stayed;
+        for (const Checkpoint &checkpoint : m_saveCheckpoints) {
+            if (notPutBack.contains(application::normalizedPathKey(checkpoint.original))) {
+                stayed.insert(databaseOf(checkpoint.original));
+            }
+        }
+        if (!stayed.empty()) {
+            m_notPutBack = namedOnStick({stayed.begin(), stayed.end()}, stickRoot());
+        }
+    }
     m_onlyLeftToOthers = firstError ? QString() : leftToOthers();
     firstError = withLeftToOthers(firstError);
 

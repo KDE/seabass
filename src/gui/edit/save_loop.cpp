@@ -9,7 +9,9 @@
 #include <QElapsedTimer>
 #include <QSet>
 
+#include "infrastructure/backup/stick_space.hpp"
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
 #include "application/path_key.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/restore_backups_change.hpp"
@@ -336,7 +338,11 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             });
         });
         try {
-            if (playlistEditsAlone && ctx.startUndoCopyInBackground(upfront)) {
+            // Alongside only with room for the copy and for putting the save
+            // back, both certain now: with less, the copy is made first and
+            // the room looked at after it.
+            if (playlistEditsAlone && !ctx.shortOfRoomToPutBack(upfront, /*withUndoCopy=*/true)
+                && ctx.startUndoCopyInBackground(upfront)) {
                 itemsFrom = 0;
                 qCInfo(lcSave) << "loop: undo copy runs alongside the changes";
                 save_activity::stage(QStringLiteral("loop: undo copy runs alongside the changes"));
@@ -344,6 +350,23 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                 ctx.backupAllNow(upfront, /*tickProgress=*/true, backupUnits);
                 qCInfo(lcSave) << "loop: undo copy done";
                 save_activity::stage(QStringLiteral("loop: undo copy done"));
+                if (const auto room = ctx.shortOfRoomToPutBack(upfront)) {
+                    // Room for the backup, but not to put the libraries back
+                    // should a later write fail (#470). The backup goes, so
+                    // what it took is free again and part of what is needed.
+                    ctx.log().record("save: refused before anything was written: putting it back could need "
+                                     + std::to_string(room->needed) + " bytes, the stick has "
+                                     + std::to_string(room->free));
+                    const auto freeOnStick = [&] {
+                        return infrastructure::backup::availableBytes(pathFromUtf8(ctx.stickRoot())).value_or(room->free);
+                    };
+                    ctx.discardBackupsTakenThisSave();
+                    ctx.noteAsBeforeSave();
+                    const std::uint64_t free = std::max(freeOnStick(), room->free);
+                    result.error = QString::fromStdString(shortOfRoomMessage(room->needed + (free - room->free), free));
+                    ctx.progress().finish();
+                    return result;
+                }
             }
         } catch (const std::exception &e) {
             // Nothing has been written yet, so refusing here costs the
@@ -894,6 +917,13 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             } else {
                 result.error += QStringLiteral("; putting the stick back as it was before %2 failed (%1)")
                                     .arg(*rollbackError, undo ? QStringLiteral("this undo") : QStringLiteral("this save"));
+                if (const QString stayed = ctx.notPutBack(); !stayed.isEmpty()) {
+                    // Which is in which state (#470).
+                    result.error += QStringLiteral(". %1 may still hold what %2 wrote; the other library files are as they "
+                                                   "were before it. The backup is kept")
+                                        .arg(stayed.left(1).toUpper() + stayed.mid(1),
+                                             undo ? QStringLiteral("this undo") : QStringLiteral("this save"));
+                }
                 if (!undo) {
                     result.error += QStringLiteral(". To put it back, make sure that the stick is plugged in, then press "
                                                    "Discard and Undo Last Save. It discards your changes and restores "

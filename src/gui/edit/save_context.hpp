@@ -434,6 +434,39 @@ public:
     // applies, so the progress total announced from this is what it ticks
     // to.
     std::uint64_t countBackupUnits(const std::vector<BackupTarget> &targets) const;
+    // What the stick has to have free before a save writes the files of
+    // `targets`, so that they can all be put back (#470).
+    //
+    // A database can be written in place, which needs room only for its
+    // journal, but it is put back whole: a copy beside it, then a rename.
+    // Without this a full stick took the first writes, refused a later one
+    // and then had no room to take the first back. In that figure:
+    // - the largest database once, for that copy: they go back one at a time;
+    // - the same once more for what the save adds before that: a -wal or
+    //   -journal, new pages, a file the change writes beside the old one. A
+    //   save large enough to fill more goes through a scratch copy, which
+    //   asks for the same two (hasRoomForWholeFileReplace());
+    // - 64 KiB a file, for the clusters of FAT and exFAT it may grow by
+    //   (FilesystemBackupStore::restoreSpaceNeeded() counts the same);
+    // - 1 MiB for the log, the note of the save, its folders and an
+    //   addition to its backup: small files, of up to 128 KiB a cluster.
+    // Not in it: the backup, which is on the stick by then, room the save
+    // itself makes, and new audio files, which an import counts itself.
+    //
+    // 0 without a database among them: any other file is replaced as it is
+    // put back, so one that could be written can go back, and a save that
+    // only deletes files is how a full stick gets room.
+    static std::uint64_t roomToPutBack(const std::vector<BackupTarget> &targets);
+    // Set when the stick has less than that free now. `withUndoCopy`: the
+    // undo copy is still to come, counted at the files' own size.
+    // A stick that cannot be measured is not short: a write that fails says so.
+    struct ShortOfRoom
+    {
+        std::uint64_t needed = 0;
+        std::uint64_t free = 0;
+    };
+    std::optional<ShortOfRoom> shortOfRoomToPutBack(const std::vector<BackupTarget> &targets,
+                                                    bool withUndoCopy = false) const;
     // Throws away the records this save took, for the one case where
     // they are certainly not wanted: the save failed and rollBackSave()
     // put everything back, so they are backups of a stick that never
@@ -632,6 +665,9 @@ public:
     // After a rollBackSave() that returned something: the files it left to
     // another program, when they are all that did not go back.
     QString onlyLeftToOthers() const { return m_onlyLeftToOthers; }
+    // And the files it could not put back on a stick that is there, by what
+    // they are: they may still hold what the save wrote. Empty for none.
+    QString notPutBack() const { return m_notPutBack; }
 
     // Sees what other programs change during the waits of this save; the
     // save loop has one from start to end.
@@ -1187,6 +1223,7 @@ private:
     // `error`, with the files left to another program, if any.
     std::optional<QString> withLeftToOthers(const std::optional<QString> &error) const;
     QString m_onlyLeftToOthers;
+    QString m_notPutBack;
     // The files given their content back since the last change ended, by
     // its rollback or by the save's after it: normalizedPathKey.
     std::set<std::string> m_restored;
