@@ -7198,6 +7198,7 @@ endif()
     add_executable(delete_track_from_stick_test
         src/gui/cleanup_controller.cpp
         src/gui/edit/changes/free_up_space_changes.cpp
+        src/gui/edit/track_delete_plan.cpp
         src/gui/stick_catalogs.cpp
         tests/delete_track_from_stick_test.cpp
     )
