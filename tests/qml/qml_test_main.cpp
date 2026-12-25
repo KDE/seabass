@@ -789,7 +789,11 @@ public:
         backup::spaceMeterForTesting() = [](const std::filesystem::path &path,
                                             std::error_code &ec) -> std::optional<backup::SpaceFigures> {
             const std::int64_t bytes = s_bytesFree;
-            if (bytes == MeasureTheDisk) {
+            // The computer's own disk, where a save puts its rollback copies,
+            // is not full with the stick.
+            const bool stick = seabass::application::pathIsAtOrUnder(
+                seabass::pathToUtf8(path), seabass::pathToUtf8(seabass::testing::scratchRoot()));
+            if (bytes == MeasureTheDisk || !stick) {
                 return backup::measureSpaceFigures(path, ec);
             }
             if (bytes == CannotBeMeasured) {
@@ -802,8 +806,8 @@ public:
         };
     }
 
-    // What a write finds free from now on, on every disk: for a save on a full
-    // stick. Bytes, or one of the two below. A look at the room only: a write
+    // What a write finds free from now on, on the stick copies: for a save on
+    // a full stick. Bytes, or one of the two below. A look at the room only: a write
     // itself does not fail.
     Q_INVOKABLE void setBytesFree(double bytes) { s_bytesFree = static_cast<std::int64_t>(bytes); }
     Q_INVOKABLE void setBytesFreeCannotBeMeasured() { s_bytesFree = CannotBeMeasured; }
