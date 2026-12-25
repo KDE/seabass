@@ -306,7 +306,7 @@ AnalysisRestorePlanner::AnalysisRestorePlanner(MetadataStore &store, const std::
 {
     for (const domain::Track &track : stickTracks) {
         if (!track.filePath.empty()) {
-            m_present.insert(MetadataStore::stickFileOf(track.filePath, m_stickRoot));
+            m_present[MetadataStore::stickFileOf(track.filePath, m_stickRoot)].push_back(track.filePath);
         }
     }
     std::error_code ec;
@@ -332,6 +332,16 @@ AnalysisRestorePlanner::AnalysisRestorePlanner(MetadataStore &store, const std::
 }
 
 AnalysisRestorePlanner::~AnalysisRestorePlanner() = default;
+
+bool AnalysisRestorePlanner::sharesItsHistory(const std::string &file, const std::string &stickFile,
+                                              std::uint64_t audioBytes) const
+{
+    const auto files = m_present.find(stickFile);
+    return files != m_present.end() && std::any_of(files->second.begin(), files->second.end(), [&](const std::string &other) {
+               std::error_code ec;
+               return other != file && fs::file_size(pathFromUtf8(other), ec) == audioBytes && !ec;
+           });
+}
 
 engine::LibdjinteropEngineCueWriter *AnalysisRestorePlanner::engineMeter()
 {
@@ -441,6 +451,9 @@ Offer AnalysisRestorePlanner::offerFor(const domain::Track &track, std::int64_t 
             one.standing = refused(one.record.facts.audioBytes == 0
                                        ? "the backup does not know the size of the audio file it was made for"
                                        : "its audio file has another size than when it was backed up");
+        } else if (offers && sharesItsHistory(track.filePath, stickFile, audioBytes)) {
+            one.standing = refused("the stick has two files of this name and size, and the backup cannot tell whose "
+                                   "beat grid this is");
         } else if (offers && !m_store.partsOnDisk(one.record.facts)) {
             one.standing = refused(BackupDamaged);
         }

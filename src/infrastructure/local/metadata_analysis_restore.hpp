@@ -112,7 +112,13 @@ private:
     MetadataStore &m_store;
     std::filesystem::path m_stickRoot;
     MetadataStore::AnalysisFrom m_from;
-    std::set<std::string> m_present;
+    // Whether another of the stick's files shares `file`'s history (their
+    // names differ only in how an accent is stored, #475) and its size, so
+    // that nothing tells whose a record is.
+    bool sharesItsHistory(const std::string &file, const std::string &stickFile, std::uint64_t audioBytes) const;
+
+    // The stick's files by MetadataStore::stickFileOf.
+    std::map<std::string, std::vector<std::string>> m_present;
     // Declared before what reads through it.
     std::unique_ptr<StickDatabaseRead> m_engineRead;
     std::unique_ptr<engine::EngineAnalysisRowAccess> m_engineRows;
