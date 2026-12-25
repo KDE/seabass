@@ -103,6 +103,11 @@ bool removeFromEnginePlaylistById(const std::string &engineLibraryPath, std::int
 // directly and read-only: one query, for a caller matching paths by its
 // own rule (letter case folded the way FAT and exFAT do). Rows with no
 // path are left out. Throws when the database cannot be read.
+//
+// `databaseRoot` is opened as it is, read-only: a save's write root, or a
+// copy a read holds (StickDatabaseRead::root()). A stick's own library
+// for a read alone only where readWritesBeside() says no: opened
+// read-only, a WAL m.db gets a -wal and a -shm beside it that stay (#467).
 std::vector<std::pair<std::int64_t, std::string>> engineTrackPaths(const std::string &databaseRoot);
 
 // As engineTrackPaths(), with each row's comment (empty when it has none,
