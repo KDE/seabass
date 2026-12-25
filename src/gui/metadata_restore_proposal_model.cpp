@@ -444,7 +444,7 @@ QVariant RestoreProposalListModel::data(const QModelIndex &index, int role) cons
     case RestoreAnywayTextRole:
         return restoreAnywayText(proposal.analysis, cuesGoWithGrid(source));
     case GridOverCuesAnsweredRole:
-        return proposal.analysis.gridOverCuesAnswered;
+        return proposal.analysis.answerHolds(cuesGoWithGrid(source));
     case PadsNoteRole:
         return padsNote(proposal);
     case PadsFromRole: {
@@ -609,7 +609,7 @@ void RestoreProposalListModel::setStagedChanges(int index, QStringList changeIds
     if (row >= 0) {
         emit dataChanged(this->index(row), this->index(row),
                          {StagedRole, AnalysisStagedRole, TickableRole, ChangedSinceChosenRole, LeftBySelectAllRole,
-                          GridOverCuesNoteRole, RestoreAnywayTextRole});
+                          GridOverCuesNoteRole, RestoreAnywayTextRole, GridOverCuesAnsweredRole});
     }
 }
 
@@ -823,7 +823,8 @@ void RestoreProposalListModel::setPadAnswer(int index, MetadataRestoreProposal::
 
 void RestoreProposalListModel::setGridOverCuesAnswered(int index, bool answered)
 {
-    m_proposals[static_cast<std::size_t>(index)].analysis.gridOverCuesAnswered = answered;
+    // To the question the row asks now: with the cues where they are staged.
+    m_proposals[static_cast<std::size_t>(index)].analysis.answerGridOverCues(answered, cuesGoWithGrid(index));
     const int row = rowOfSourceIndex(index);
     if (row >= 0) {
         emit dataChanged(this->index(row), this->index(row));

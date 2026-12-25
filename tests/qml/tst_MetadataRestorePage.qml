@@ -992,6 +992,65 @@ TestCase {
         compare(tick.enabled, false, "the grid's tick waits again");
         compare(tick.checked, false, "and the grid is not staged by itself");
     }
+    // "Restore the grid anyway" answers the question the row asked then
+    // (MUST 1 of #453, round 3): ticking or unticking the cue points asks
+    // another, which it does not cover, and the save is never told more.
+    function test_anywayAnswersOnlyTheQuestionItWasAsked() {
+        const page = makeFilled();
+        verify(metadataRestoreFixture.offerAnalyses(page.controller));
+        const list = findChild(page, "proposalList");
+        const anywayBox = () => findChild(list.itemAtIndex(0), "restoreAnywayCheckBox");
+
+        // Answered for 2 off the beat; with the cue points ticked the grid
+        // goes in under the restored ones: the answer is gone, and the save
+        // measures the grid for itself (a cue point set since on today's
+        // beat leaves it).
+        verify(metadataRestoreFixture.setGridOverCuesWithCues(page.controller, 0, "OffTheBeat", 2, "GoesIn", 0));
+        page.controller.restoreGridAnyway(0, true);
+        let told = metadataRestoreFixture.stagedAnyway(page.controller, 0);
+        verify(told.staged && told.answered, "answered: the grid is staged anyway");
+        compare(told.upTo, 2, "for the 2 cue points the row counted");
+        page.controller.stage(0);
+        told = metadataRestoreFixture.stagedAnyway(page.controller, 0);
+        verify(told.staged, "with the cue points the grid goes in, staged");
+        compare(told.answered, false, "and the save is not told of an answer to another question");
+        waitForRendering(page);
+        compare(anywayBox().visible, false, "nothing to answer now");
+        // Unticked again: today's cue points ask again, unanswered.
+        page.controller.unstage(0);
+        waitForRendering(page);
+        compare(metadataRestoreFixture.stagedAnyway(page.controller, 0).staged, false,
+                "today's cue points again: the grid waits for an answer");
+        compare(anywayBox().checked, false, "and the box is not ticked by itself");
+
+        // Answered for 1; with the cue points 5 would be off: not covered.
+        verify(metadataRestoreFixture.setGridOverCuesWithCues(page.controller, 0, "OffTheBeat", 1, "OffTheBeat", 5));
+        page.controller.restoreGridAnyway(0, true);
+        compare(metadataRestoreFixture.stagedAnyway(page.controller, 0).upTo, 1, "answered for 1");
+        page.controller.stage(0);
+        compare(metadataRestoreFixture.stagedAnyway(page.controller, 0).staged, false,
+                "5 off the beat are more than the answer covered: the grid is unstaged");
+        waitForRendering(page);
+        verify(anywayBox().visible && !anywayBox().checked, "and asks again");
+        page.controller.unstage(0);
+
+        // Answered for 1; with the cue points it cannot be told: not covered.
+        verify(metadataRestoreFixture.setGridOverCuesWithCues(page.controller, 0, "OffTheBeat", 1, "CannotTell", 0));
+        page.controller.restoreGridAnyway(0, true);
+        verify(metadataRestoreFixture.stagedAnyway(page.controller, 0).staged, "answered");
+        page.controller.stage(0);
+        compare(metadataRestoreFixture.stagedAnyway(page.controller, 0).staged, false,
+                "cannot be told is another question: the grid is unstaged");
+        page.controller.unstage(0);
+
+        // Answered for 3; with the cue points 2: covered, told as answered.
+        verify(metadataRestoreFixture.setGridOverCuesWithCues(page.controller, 0, "OffTheBeat", 3, "OffTheBeat", 2));
+        page.controller.restoreGridAnyway(0, true);
+        page.controller.stage(0);
+        told = metadataRestoreFixture.stagedAnyway(page.controller, 0);
+        verify(told.staged && told.answered, "fewer than answered for: the answer stands");
+        compare(told.upTo, 3, "as far as the answer went");
+    }
     function test_aRowSaysWhatOfTheStickGoes() {
         const page = make();
         tryVerify(() => !page.controller.busy, 5000);

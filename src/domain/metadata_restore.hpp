@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <optional>
 #include <set>
@@ -78,16 +79,67 @@ struct RestoreAnalysisOffer
     int cuesOffBeat = 0;
     OverCues gridOverCuesWithCues = OverCues::GoesIn;
     int cuesOffBeatWithCues = 0;
+    // "Restore the grid anyway", and the question it answered: the finding
+    // and the count the row said then. It stands only for that question
+    // (answerHolds()): another finding asks again.
     bool gridOverCuesAnswered = false;
+    OverCues answeredOverCues = OverCues::GoesIn;
+    int answeredOffBeat = 0;
 
     bool offered() const { return kind == Kind::FillsAGap || kind == Kind::Replaces; }
     OverCues overCues(bool cuesToo) const { return cuesToo ? gridOverCuesWithCues : gridOverCues; }
     int offBeat(bool cuesToo) const { return cuesToo ? cuesOffBeatWithCues : cuesOffBeat; }
+    // The answer, to the question the row asks now, `cuesToo` as staged.
+    void answerGridOverCues(bool anyway, bool cuesToo)
+    {
+        gridOverCuesAnswered = anyway;
+        answeredOverCues = anyway ? overCues(cuesToo) : OverCues::GoesIn;
+        answeredOffBeat = anyway && answeredOverCues == OverCues::OffTheBeat ? offBeat(cuesToo) : 0;
+    }
+    // Whether the answer covers the question the row asks now: a grid that
+    // goes in asks nothing, cannot be told is covered only by an answer to
+    // cannot be told, and N cue points off the beat by an answer to as many
+    // or more of them off it.
+    bool answerHolds(bool cuesToo) const
+    {
+        if (!gridOverCuesAnswered) {
+            return false;
+        }
+        switch (overCues(cuesToo)) {
+        case OverCues::GoesIn:
+            return false;
+        case OverCues::CannotTell:
+            return answeredOverCues == OverCues::CannotTell;
+        case OverCues::OffTheBeat:
+            return answeredOverCues == OverCues::OffTheBeat && offBeat(cuesToo) <= answeredOffBeat;
+        }
+        return false;
+    }
+    // As far as the answer went, for the save's own measure
+    // (EngineAnalysisRestoreOptions::overCuesUpTo): an answer to cannot be
+    // told knows no count.
+    int answeredUpTo() const
+    {
+        return answeredOverCues == OverCues::OffTheBeat ? answeredOffBeat : std::numeric_limits<int>::max();
+    }
+    // What a save is told of the answer (RestoreBackedUpAnalysisChange::
+    // setGridOverCuesAnswered()): nothing where it does not cover the
+    // question the row asks now, else as far as it went.
+    struct AnywayForSave
+    {
+        bool answered = false;
+        int upTo = 0;
+    };
+    AnywayForSave anywayForSave(bool cuesToo) const
+    {
+        const bool holds = answerHolds(cuesToo);
+        return {holds, holds ? answeredUpTo() : 0};
+    }
     // Offered, and a tick of its own leaves it as it is: the person has not
-    // answered a grid that would go over cue points.
+    // answered the grid over cue points the row asks about now.
     bool leftOverCues(bool cuesToo) const
     {
-        return offered() && overCues(cuesToo) != OverCues::GoesIn && !gridOverCuesAnswered;
+        return offered() && overCues(cuesToo) != OverCues::GoesIn && !answerHolds(cuesToo);
     }
     // Put back, the set `analyzePath` names has its .EXT.
     bool bringsCueFile(const std::string &analyzePath) const;

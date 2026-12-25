@@ -1091,6 +1091,19 @@ void MetadataRestoreController::restoreGridAnyway(int row, bool anyway)
     emit analysisChanged();
 }
 
+std::shared_ptr<PendingChange> MetadataRestoreController::stagedChangeForTesting(const QString &id) const
+{
+    if (!m_session) {
+        return nullptr;
+    }
+    for (const auto &change : m_session->pendingChanges()) {
+        if (change->id() == id) {
+            return change;
+        }
+    }
+    return nullptr;
+}
+
 void MetadataRestoreController::stageAnalysis(int row)
 {
     const int index = m_model.sourceIndexOfRow(row);
@@ -1166,13 +1179,11 @@ std::vector<std::unique_ptr<PendingChange>> MetadataRestoreController::changesFo
             proposal.analysis.engineRows, QString::fromStdString(proposal.stickTrack.title), itemCountHint,
             rekordboxCues);
         change->setBackedUpCueOrigins(proposal.cueOrigins);
-        // As far as the row said: more cue points off the beat at the save
-        // leave the track all the same.
-        const auto &offer = proposal.analysis;
-        change->setGridOverCuesAnswered(offer.gridOverCuesAnswered,
-                                        offer.overCues(cuesToo) == domain::RestoreAnalysisOffer::OverCues::OffTheBeat
-                                            ? offer.offBeat(cuesToo)
-                                            : std::numeric_limits<int>::max());
+        // As far as the person said: an answer to another question than
+        // the row asks now counts for nothing, and more cue points off the
+        // beat at the save than were answered leave the track all the same.
+        const auto anyway = proposal.analysis.anywayForSave(cuesToo);
+        change->setGridOverCuesAnswered(anyway.answered, anyway.upTo);
         if (metadata) {
             change->setCuesAfterRestore(cuesAfterRestore(proposal));
         }
@@ -1243,6 +1254,15 @@ void MetadataRestoreController::stageAs(const std::vector<Wanted> &wanted, int i
     std::vector<std::shared_ptr<PendingChange>> changes;
     std::vector<std::pair<int, QStringList>> stagedByIndex;
     for (const Wanted &one : wanted) {
+        // "Restore the grid anyway" answered the question the row asked
+        // then (#453): with the cues ticked or not now, or the pads
+        // answered, it may ask another, which the answer does not cover.
+        // Then it is gone, and the grid with it unless it goes in.
+        const auto &offer = m_model.proposals()[static_cast<std::size_t>(one.index)].analysis;
+        if (offer.gridOverCuesAnswered
+            && !offer.answerHolds(one.metadata && m_model.proposals()[static_cast<std::size_t>(one.index)].cuesOffered)) {
+            m_model.setGridOverCuesAnswered(one.index, false);
+        }
         if (m_model.isMetadataStaged(one.index) == one.metadata && m_model.isAnalysisStaged(one.index) == one.analysis) {
             continue;
         }

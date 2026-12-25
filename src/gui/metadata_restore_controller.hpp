@@ -253,6 +253,8 @@ public:
     void applyScanResult(MetadataRestoreTaskResult result);
     // And what choosing beat grids and waveforms found.
     void applyAnalysisResult(MetadataRestoreAnalysisResult result);
+    // A change this page staged, by its id; null where it is not staged.
+    std::shared_ptr<PendingChange> stagedChangeForTesting(const QString &id) const;
 
 signals:
     void busyChanged();

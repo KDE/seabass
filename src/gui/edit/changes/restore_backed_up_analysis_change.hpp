@@ -111,6 +111,7 @@ public:
         m_gridOverCuesUpTo = upTo;
     }
     bool gridOverCuesAnswered() const { return m_gridOverCuesAnswered; }
+    int gridOverCuesUpTo() const { return m_gridOverCuesUpTo; }
 
     // The track's cue origins from the same backup: files put back may
     // bring cues Seabass had moved, and the record of where they were

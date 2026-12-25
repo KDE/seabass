@@ -62,6 +62,9 @@
 //        the grid goes in.
 //     d. As a, "Restore the grid anyway" for the one cue point: goes in.
 //     e. As a, "anyway" for none: one at the save is more, left, said.
+//     f. As a, "anyway" answered for today's cue points, then the cues
+//        ticked so the page finds the grid goes in: the save is told of no
+//        answer, and a cue point on today's beat leaves the grid.
 //     The reason in the log is in SEABASS_HAS_RESTORE_OVER_CUES blocks
 //     (restore_over_cues_453.hpp).
 
@@ -86,6 +89,7 @@
 #include <vector>
 
 #include "application/use_cases/scan_library.hpp"
+#include "domain/metadata_restore.hpp"
 #include "engine_change_fixture.hpp"
 #include "fixture_copy.hpp"
 #include "gui/edit/changes/analysis_ledger_record.hpp"
@@ -907,6 +911,38 @@ int main(int argc, char **argv)
             if (applied(saved, change->id()) && !saved.skippedIds.contains(change->id())) {
                 const auto undone = testing::undoSave(saved, s.pioneerPath(), s.enginePath());
                 check(undone.error.isEmpty() && engineColumns(s, EngineRow).beatData == today.beatData, where + ": undone");
+            }
+        }
+
+        // f (MUST 1 of round 3). Answered "anyway" for 2 cue points on
+        // today's grid, then the cue points ticked: under the restored ones
+        // the page finds the grid goes in, a question the answer was not
+        // to. The save is told of no answer, so a cue point on today's beat
+        // the restored list does not cover (measured as the row has it)
+        // leaves the grid where it is.
+        {
+            using OverCues = domain::RestoreAnalysisOffer::OverCues;
+            domain::RestoreAnalysisOffer offer;
+            offer.kind = domain::RestoreAnalysisOffer::Kind::Replaces;
+            offer.gridOverCues = OverCues::OffTheBeat;
+            offer.cuesOffBeat = 2;
+            offer.gridOverCuesWithCues = OverCues::GoesIn;
+            offer.answerGridOverCues(true, false);
+            const auto asked = offer.anywayForSave(false);
+            check(asked.answered && asked.upTo == 2, "12f: answered for the 2 the row counted");
+            const auto anyway = offer.anywayForSave(true);
+            check(!anyway.answered, "12f: with the cue points ticked the answer is to another question");
+            const auto today = todaysEngineGrid();
+            const double cue = hotCueOf(s);
+            const auto change = engineOnly(false);
+            change->setGridOverCuesAnswered(anyway.answered, anyway.upTo);
+            const auto saved = testing::saveChanges({change}, s.pioneerPath(), s.enginePath());
+            check(saved.error.isEmpty() && saved.skippedIds.contains(change->id()),
+                  "12f: the restore is left alone: " + saved.error.toStdString());
+            check(engineColumns(s, EngineRow).beatData == today.beatData, "12f: the grid stays today's");
+            check(hotCueOf(s) == cue, "12f: the cue point stays where it is");
+            if (applied(saved, change->id()) && !saved.skippedIds.contains(change->id())) {
+                testing::undoSave(saved, s.pioneerPath(), s.enginePath());
             }
         }
 

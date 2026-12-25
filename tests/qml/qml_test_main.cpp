@@ -85,6 +85,7 @@
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/save_activity.hpp"
 #include "gui/edit/library_edit_session.hpp"
+#include "gui/edit/changes/restore_backed_up_analysis_change.hpp"
 #include "gui/edit/pending_change.hpp"
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
@@ -6175,6 +6176,34 @@ public:
         result.sticks = {{"uuid-rv2", "RV2", "2026-12-07T08:00:00Z"}, {"uuid-old", "RV2", "2026-11-01T08:00:00Z"}};
         restore->applyAnalysisResult(std::move(result));
         return true;
+    }
+    // What the save is told of "Restore the grid anyway" for list row
+    // `row` (#453): {staged, answered, upTo}; staged false where the row's
+    // grid is not staged.
+    Q_INVOKABLE QVariantMap stagedAnyway(QObject *controller, int row)
+    {
+        auto *restore = qobject_cast<seabass::gui::MetadataRestoreController *>(controller);
+        QVariantMap out{{QStringLiteral("staged"), false}};
+        if (restore == nullptr) {
+            return out;
+        }
+        const int index = restore->proposals()->sourceIndexOfRow(row);
+        if (index < 0) {
+            return out;
+        }
+        for (const QString &id : restore->proposals()->stagedChanges(index)) {
+            if (!seabass::gui::RestoreProposalListModel::isAnalysisChange(id)) {
+                continue;
+            }
+            const auto change = std::dynamic_pointer_cast<seabass::gui::RestoreBackedUpAnalysisChange>(
+                restore->stagedChangeForTesting(id));
+            if (change) {
+                out[QStringLiteral("staged")] = true;
+                out[QStringLiteral("answered")] = change->gridOverCuesAnswered();
+                out[QStringLiteral("upTo")] = change->gridOverCuesUpTo();
+            }
+        }
+        return out;
     }
 
     // The second track: only rekordbox lists it, and its .EXT is gone.
