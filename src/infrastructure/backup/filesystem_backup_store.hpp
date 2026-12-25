@@ -171,6 +171,12 @@ public:
                                           std::vector<std::string> *released = nullptr);
     void setDescription(const std::string &id, const std::string &description) override;
     bool restore(const std::string &id) override;
+    // restore() for a save that failed, over what it wrote itself: only the
+    // files that are not as the backup has them, one at a time, without the
+    // copy restore() keeps of what it replaces. So it needs no more room than
+    // roomToPutBack() (save_room.hpp) asked for before the save, and does not
+    // ask again. A false leaves the backup for a restore() later.
+    bool putBackChanged(const std::string &id);
     // Whether restore() of all of `ids`, in this order, has what it needs,
     // asked before the first (#428): every manifest and archive reads, every
     // checksum is right, every moved file can go back, and there is room for
@@ -418,8 +424,12 @@ private:
     struct PreparedRestore;
     bool prepareRestore(const std::string &id, PreparedRestore &record, const AfterRestores *after);
     void forgetLastRestore();
-    // restore() without its catch-all; see restore().
-    bool restoreUnguarded(const std::string &id);
+    // restore() and putBackChanged() (`onlyChanged`) without the catch-all of
+    // both; see restore().
+    bool restoreUnguarded(const std::string &id, bool onlyChanged);
+    bool restoreCaught(const std::string &id, bool onlyChanged);
+    // Leaves only the entries whose files differ from the archive now.
+    void keepOnlyChanged(PreparedRestore &record) const;
 
     // Per backup directory: the names already taken in it, and the bytes
     // it holds. Both exist to keep a save linear in the number of files

@@ -1877,13 +1877,23 @@ void FilesystemBackupStore::forgetLastRestore()
 
 bool FilesystemBackupStore::restore(const std::string &id)
 {
+    return restoreCaught(id, false);
+}
+
+bool FilesystemBackupStore::putBackChanged(const std::string &id)
+{
+    return restoreCaught(id, true);
+}
+
+bool FilesystemBackupStore::restoreCaught(const std::string &id, bool onlyChanged)
+{
     forgetLastRestore();
     // An answer, never an exception: the callers decide on the bool and
     // say lastRestoreError(). restoreUnguarded() catches what it can put
     // right itself (a move note that cannot be written, below); this is
     // for whatever else throws.
     try {
-        return restoreUnguarded(id);
+        return restoreUnguarded(id, onlyChanged);
     } catch (const std::exception &e) {
         m_lastRestoreError = std::string("the restore stopped: ") + e.what();
         return false;
@@ -2135,11 +2145,70 @@ bool FilesystemBackupStore::prepareRestore(const std::string &id, PreparedRestor
     return true;
 }
 
-bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
+void FilesystemBackupStore::keepOnlyChanged(PreparedRestore &record) const
+{
+    auto &entries = record.manifest.entries;
+    auto &indexes = record.opened.indexes;
+    // A database and its -wal and -journal are one: what is put back of them
+    // is all of one moment.
+    const auto databaseOf = [](std::string path) {
+        for (const std::string_view sidecar : {std::string_view("-wal"), std::string_view("-journal")}) {
+            if (path.ends_with(sidecar)) {
+                path.resize(path.size() - sidecar.size());
+                break;
+            }
+        }
+        return path;
+    };
+    std::set<std::string> recorded;
+    for (const auto &[name, path] : entries) {
+        recorded.insert(pathToUtf8(resolveRecordedPath(path)));
+    }
+    std::set<std::string> changed;
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        const std::string file = pathToUtf8(resolveRecordedPath(entries[i].second));
+        const std::string whole = databaseOf(file);
+        if (changed.contains(whole)) {
+            continue;
+        }
+        std::error_code ec;
+        const std::uintmax_t size = fs::file_size(longPathSafe(pathFromUtf8(file)), ec);
+        bool same = !ec && size == record.opened.reader->entries()[indexes[i]].size;
+        if (same) {
+            const std::optional<std::string> now = readWholeFile(pathFromUtf8(file));
+            same = now && *now == record.opened.reader->readEntryToString(indexes[i]);
+        }
+        if (same && file.ends_with(".db")) {
+            for (const char *sidecar : {"-wal", "-journal"}) {
+                std::error_code sideEc;
+                const bool there = existsAsWindowsSaysIt(longPathSafe(pathFromUtf8(file + sidecar)), sideEc) || sideEc;
+                same = same && (!there || recorded.contains(file + sidecar));
+            }
+        }
+        if (!same) {
+            changed.insert(whole);
+        }
+    }
+    std::vector<std::pair<std::string, std::string>> entriesLeft;
+    std::vector<std::size_t> indexesLeft;
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        if (changed.contains(databaseOf(pathToUtf8(resolveRecordedPath(entries[i].second))))) {
+            entriesLeft.push_back(entries[i]);
+            indexesLeft.push_back(indexes[i]);
+        }
+    }
+    entries = std::move(entriesLeft);
+    indexes = std::move(indexesLeft);
+}
+
+bool FilesystemBackupStore::restoreUnguarded(const std::string &id, bool onlyChanged)
 {
     PreparedRestore record;
     if (!prepareRestore(id, record, nullptr)) {
         return false;
+    }
+    if (onlyChanged) {
+        keepOnlyChanged(record);
     }
     const fs::path &dir = record.dir;
     const Manifest &manifest = record.manifest;
@@ -2155,7 +2224,8 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
     // nearly full stick that copy used to be the thing that made the
     // restore impossible, and the failure then read as a damaged backup
     // (issue #27).
-    if (!roomFor(restoreSpaceNeeded(manifest.entries, opened), manifest.entries.size(), currentPaths)) {
+    if (!onlyChanged
+        && !roomFor(restoreSpaceNeeded(manifest.entries, opened), manifest.entries.size(), currentPaths)) {
         return false;
     }
     // Only now inflate every entry to check it: a record refused for space
@@ -2164,7 +2234,7 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
         m_lastRestoreBackupUnreadable = true;
         return false;
     }
-    if (!currentPaths.empty() || !moves.empty()) {
+    if (!onlyChanged && (!currentPaths.empty() || !moves.empty())) {
         // The user asked for this restore, so the copy of what it is
         // about to overwrite is theirs and Seabass never releases it. A
         // move it undoes is noted there the other way round, so the

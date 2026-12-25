@@ -11,6 +11,8 @@
 #include <chrono>
 #include <cstdint>
 #include <map>
+#include <optional>
+#include <set>
 #include <string>
 #include <vector>
 #include <filesystem>
@@ -1950,6 +1952,54 @@ int main()
         fs::remove_all(backupsDir);
         fs::remove(file);
         std::cout << "case 30 (prune keeps the backups of a save that did not finish) OK\n";
+    }
+
+    // Case 31: a failed save's own put back (#472): the files that changed,
+    // without asking for room or keeping a copy of what it replaces.
+    {
+        const fs::path root = seabass::testing::scratchRoot() / "seabass_put_back_changed";
+        fs::remove_all(root);
+        const fs::path backups = root / "Seabass" / "backups";
+        const fs::path same = root / "same.txt";
+        const fs::path written = root / "written.txt";
+        const fs::path gone = root / "gone.txt";
+        const fs::path made = root / "made.txt";
+        const fs::path db = root / "m.db";
+        const fs::path wal = root / "m.db-wal";
+        writeFile(same, "same");
+        writeFile(written, "before");
+        writeFile(gone, "gone");
+        writeFile(db, "database");
+        writeFile(wal, "");
+        FilesystemBackupStore store(pathToUtf8(backups), pathToUtf8(root));
+        const std::string id = store.backup({pathToUtf8(same), pathToUtf8(written), pathToUtf8(gone), pathToUtf8(db),
+                                             pathToUtf8(wal)}, "sync", {pathToUtf8(made)}).id;
+        writeFile(written, "after!");  // as long as before
+        writeFile(made, "made");
+        fs::remove(gone);
+        fs::remove(wal);
+        std::set<std::string> touched;
+        seabass::infrastructure::setDurableStepFailureForTests(
+            [&](const std::string &path, seabass::infrastructure::DurableStep) {
+                touched.insert(path);
+                return 0;
+            });
+        FilesystemBackupStore::setRoomForTesting(0);
+        const bool back = store.putBackChanged(id);
+        FilesystemBackupStore::setRoomForTesting(std::nullopt);
+        seabass::infrastructure::setDurableStepFailureForTests({});
+        if (!back) {
+            std::cerr << store.lastRestoreError() << "\n";
+        }
+        assert(back);
+        assert(readFile(same) == "same" && readFile(written) == "before" && readFile(gone) == "gone" && !fs::exists(made));
+        assert(readFile(db) == "database" && fs::exists(wal) && "a database whose -wal went goes back with it");
+        assert(!touched.empty() && std::none_of(touched.begin(), touched.end(), [](const std::string &path) {
+            return path.find("same.txt") != std::string::npos;
+        }));
+        assert(store.list().size() == 1 && !store.lastPreRestoreId());
+        fs::remove_all(root);
+        std::cout << "case 31 (what a failed save changed goes back, without more room) OK\n";
     }
 
     std::cout << "all cases passed\n";
