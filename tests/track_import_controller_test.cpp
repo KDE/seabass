@@ -71,6 +71,7 @@
 #include "gui/edit/changes/add_cue_change.hpp"
 #include "gui/damaged_audio_view.hpp"
 #include "gui/edit/changes/analysis_ledger_record.hpp"
+#include "gui/edit/changes/delete_tracks_change.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "gui/async_request.hpp"
@@ -629,6 +630,29 @@ int main(int argc, char **argv)
         session->discard();
         assert(session->pendingCount() == 0);
         std::cout << "case 6 (an offer while other edits wait: refused) OK\n";
+
+        // 6b. The same for tracks the stick has, one of which is staged to
+        //     be deleted from it (Browse's "Delete from Stick..."): the
+        //     import would put it into a playlist, and the delete is
+        //     written after that and takes it out again.
+        {
+            const auto rows = infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)).readTracks();
+            const auto going = std::find_if(rows.begin(), rows.end(), [](const domain::Track &t) {
+                return pathToUtf8(pathFromUtf8(t.filePath).filename()) == "a one.wav";
+            });
+            assert(going != rows.end() && "precondition: imported above");
+            DeleteTracksChange::Entry entry;
+            entry.filePath = going->filePath;
+            entry.title = going->title;
+            entry.rows = {*going};
+            assert(session->stage(DeleteTracksChange::forTrack(pioneer, engine, std::move(entry), {})));
+            assert(!controller.importFiles(pioneer, engine, dropped, QStringLiteral("Dropped"), false));
+            assert(controller.errorMessage().contains(QLatin1String("Save or discard")));
+            assert(session->pendingCount() == 1 && controller.stagedCount() == 0);
+            session->discard();
+            assert(session->pendingCount() == 0);
+        }
+        std::cout << "case 6b (an offer of a track that waits to be deleted: refused) OK\n";
 
         // 7.
         assert(!offer(one, QStringLiteral("Never Made"), false));
