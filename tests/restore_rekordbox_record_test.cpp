@@ -743,7 +743,7 @@ void testRecordUnreadable(const fs::path &fixture)
     fs::create_directory_symlink(folder.filename(), folder);
     const app::RestoreSummary summary = restore(archive, stick.root);
     const bool warned = std::any_of(summary.warnings.begin(), summary.warnings.end(), [](const std::string &w) {
-        return w.find("Seabass/rekordbox-baseline.tsv.gz, the record of the last Sync after Rekordbox Export, does not "
+        return w.find("Seabass/rekordbox-baseline.tsv.gz, the record of the last Sync after rekordbox Export, does not "
                       "describe the libraries this backup brings back and could not be looked at: ")
             == 0;
     });

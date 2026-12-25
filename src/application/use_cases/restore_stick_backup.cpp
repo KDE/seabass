@@ -1599,7 +1599,7 @@ void removeRecordTheBackupLacks(const fs::path &targetRoot, const RestorePlan &p
         return;
     }
     const std::string name = pathToGenericUtf8(record.lexically_relative(targetRoot));
-    const std::string what = ", the record of the last Sync after Rekordbox Export, does not describe the libraries "
+    const std::string what = ", the record of the last Sync after rekordbox Export, does not describe the libraries "
                              "this backup brings back and could not be ";
     const std::string advice = ". Sync may take the restored rekordbox values for changes made in rekordbox; remove "
                                "the file before you sync.";
