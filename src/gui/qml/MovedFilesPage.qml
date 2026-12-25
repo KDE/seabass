@@ -189,6 +189,12 @@ HealthCheckPage {
                             if (c.length === 0) {
                                 return "No file on the stick matches this track.";
                             }
+                            if (findingRow.modelData.severalFiles ?? false) {
+                                return "A library has two files here whose names differ only in how an accent is stored, "
+                                    + "and Seabass cannot tell which of them was found, so nothing is offered: "
+                                    + c.map(x => x.filePath + " (" + x.reason + ")").join("; ")
+                                    + ". Copy them back to their folder, then check the library again.";
+                            }
                             if (c.length === 1) {
                                 return (c[0].confidence === "high" ? "Found: " : "Probably: ") + c[0].filePath
                                     + " (" + c[0].reason + ")";

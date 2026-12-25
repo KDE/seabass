@@ -8,6 +8,7 @@
 #include <cmath>
 #include <map>
 #include <optional>
+#include <set>
 
 #include "domain/matching_policy.hpp"
 #include "domain/track_matching.hpp"
@@ -73,7 +74,19 @@ bool rank(const MovedFileCandidate &a, const MovedFileCandidate &b)
 
 const MovedFileCandidate *MovedFileFinding::only() const
 {
-    return candidates.size() == 1 ? &candidates.front() : nullptr;
+    return candidates.size() == 1 && !severalFiles() ? &candidates.front() : nullptr;
+}
+
+bool MovedFileFinding::severalFiles() const
+{
+    for (size_t i = 0; i < rows.size(); ++i) {
+        for (size_t j = i + 1; j < rows.size(); ++j) {
+            if (rows[i].format == rows[j].format && accentsWrittenOtherwise(rows[i].filePath, rows[j].filePath)) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 bool MovedFileFinding::oneClick() const
@@ -153,11 +166,12 @@ std::vector<MovedFileFinding> findMovedFiles(const std::vector<Track> &missingRo
 
     // Which findings each file is a candidate for, to tell one that two
     // tracks claim.
-    std::map<std::string, std::vector<size_t>> claimsByFileKey;
+    std::map<std::string, std::vector<size_t>> claimsByFile;
     for (size_t i = 0; i < findings.size(); ++i) {
         MovedFileFinding &finding = findings[i];
         const RowFacts facts = factsOf(finding);
-        std::map<std::string, MovedFileCandidate> byFileKey;
+        std::map<std::string, MovedFileCandidate> byFile;
+        std::set<std::string> namedKeys;
 
         if (!facts.name.empty()) {
             const auto named = filesByName.find(facts.name);
@@ -177,7 +191,8 @@ std::vector<MovedFileFinding> findMovedFiles(const std::vector<Track> &missingRo
                         candidate.reason = "the same name; the library does not record the file's size, so the "
                                            "size cannot be compared";
                     }
-                    byFileKey[pathKey(file->filePath)] = std::move(candidate);
+                    namedKeys.insert(pathKey(file->filePath));
+                    byFile[file->filePath] = std::move(candidate);
                 }
             }
         }
@@ -191,8 +206,7 @@ std::vector<MovedFileFinding> findMovedFiles(const std::vector<Track> &missingRo
             const auto tagged = filesByTagKey.find(*facts.tagKey);
             if (tagged != filesByTagKey.end()) {
                 for (const Track *file : tagged->second) {
-                    const std::string fileKey = pathKey(file->filePath);
-                    if (byFileKey.contains(fileKey) || file->durationSeconds <= 0.0
+                    if (namedKeys.contains(pathKey(file->filePath)) || file->durationSeconds <= 0.0
                         || std::fabs(file->durationSeconds - facts.durationSeconds) > durationToleranceSeconds) {
                         continue;
                     }
@@ -200,13 +214,13 @@ std::vector<MovedFileFinding> findMovedFiles(const std::vector<Track> &missingRo
                     candidate.file = *file;
                     candidate.confidence = MovedFileCandidate::Confidence::NeedsConfirming;
                     candidate.reason = "another name, but the same title, artist and length";
-                    byFileKey[fileKey] = std::move(candidate);
+                    byFile[file->filePath] = std::move(candidate);
                 }
             }
         }
 
-        for (auto &[fileKey, candidate] : byFileKey) {
-            claimsByFileKey[fileKey].push_back(i);
+        for (auto &[path, candidate] : byFile) {
+            claimsByFile[path].push_back(i);
             finding.candidates.push_back(std::move(candidate));
         }
     }
@@ -215,7 +229,7 @@ std::vector<MovedFileFinding> findMovedFiles(const std::vector<Track> &missingRo
     // is not for this code to pick.
     for (auto &finding : findings) {
         for (auto &candidate : finding.candidates) {
-            const auto &claims = claimsByFileKey[pathKey(candidate.file.filePath)];
+            const auto &claims = claimsByFile[candidate.file.filePath];
             if (claims.size() < 2) {
                 continue;
             }

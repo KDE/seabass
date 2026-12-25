@@ -178,11 +178,13 @@ int main()
         auto findings = findMovedFiles({row("rekordbox", "7", composed, 1000), row("rekordbox", "8", decomposed, 1000)},
                                        {stray}, key);
         assert(findings.size() == 1 && findings[0].rows.size() == 2 && findings[0].candidates.size() == 1);
+        assert(findings[0].severalFiles());
         assert(findings[0].only() == nullptr && !findings[0].oneClick() && !findings[0].oneToConfirm()
                && "both rows would be linked to one file");
 
         findings = findMovedFiles({row("rekordbox", "7", composed, 1000), row("engine", "8", decomposed, 1000)}, {stray}, key);
         assert(findings.size() == 1 && findings[0].oneClick() && "one file, spelled in two ways");
+        assert(!findings[0].severalFiles());
         findings = findMovedFiles({row("onelibrary", "7", composed, 1000),
                                    row("onelibrary", "8", "/S/Contents/OLD/caf\xC3\xA9.mp3", 1000)}, {stray}, key);
         assert(findings.size() == 1 && findings[0].oneClick() && "capitals are not another file");

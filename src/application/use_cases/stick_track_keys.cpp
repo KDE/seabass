@@ -14,6 +14,7 @@
 
 #include "application/path_key.hpp"
 #include "application/use_cases/collapse_catalog_rows.hpp"
+#include "domain/track_matching.hpp"
 #include "infrastructure/paths/presence.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -38,18 +39,6 @@ bool opens(const std::string &file)
     } catch (const std::exception &) {
         return false;
     }
-}
-
-// Whether two spellings of one key differ in how an accent is written:
-// folding a letter's case keeps the number of characters, composing an
-// accent does not.
-bool accentsWrittenOtherwise(const std::string &a, const std::string &b)
-{
-    const auto characters = [](const std::string &text) {
-        return std::count_if(text.begin(), text.end(),
-                             [](char c) { return (static_cast<unsigned char>(c) & 0xC0) != 0x80; });
-    };
-    return characters(a) != characters(b);
 }
 
 }  // namespace
@@ -162,7 +151,7 @@ StickTrackKeys::StickTrackKeys(const std::string &stickRoot, const std::vector<s
             // there writes its accent otherwise, that may have been another.
             const std::string &there = openedBy.begin()->second;
             const bool maybeAnother =
-                notTold || (accentsWrittenOtherwise(file, there) && !opens(file) && opens(there));
+                notTold || (domain::accentsWrittenOtherwise(file, there) && !opens(file) && opens(there));
             if (!maybeAnother) {
                 recordedAlike.push_back(path);
             } else if (!spellings.libraryRecorded) {

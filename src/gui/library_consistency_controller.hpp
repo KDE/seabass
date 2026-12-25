@@ -606,7 +606,8 @@ private:
     // finding with one candidate can be repaired by moving the file back
     // (moveFileBack, the default, no catalog written) or, when
     // relinkRefusal is empty, by pointing the catalogs at the file
-    // (relinkMovedFile). Several candidates, or none, is report only.
+    // (relinkMovedFile). Several candidates, or none, is report only, and
+    // so is `severalFiles` (domain::MovedFileFinding::severalFiles()).
     Q_PROPERTY(bool movedFilesChecked READ movedFilesChecked NOTIFY movedFilesChanged)
     Q_PROPERTY(QString movedFilesError READ movedFilesError NOTIFY movedFilesChanged)
     Q_PROPERTY(int movedFileCount READ movedFileCount NOTIFY movedFilesChanged)

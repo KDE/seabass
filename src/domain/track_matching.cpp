@@ -58,6 +58,15 @@ std::string normalizeFilename(const std::string &filename)
     return result;
 }
 
+bool accentsWrittenOtherwise(const std::string &a, const std::string &b)
+{
+    const auto characters = [](const std::string &text) {
+        return std::count_if(text.begin(), text.end(),
+                             [](char c) { return (static_cast<unsigned char>(c) & 0xC0) != 0x80; });
+    };
+    return characters(a) != characters(b);
+}
+
 std::optional<std::string> titleArtistKey(const Track &track)
 {
     // \x1f (unit separator), not "|": a "|" is typeable, so title "A|B"

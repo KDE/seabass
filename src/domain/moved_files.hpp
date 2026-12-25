@@ -49,7 +49,12 @@ struct MovedFileFinding
     // The one candidate when there is exactly one, else nullptr: the only
     // shape a repair is offered for. Several candidates is a guess, and
     // guessing which file is which is the one thing this never does.
+    // nullptr too with severalFiles().
     const MovedFileCandidate *only() const;
+    // One library has rows for two files here, whose names differ only in
+    // how an accent is stored (#475): one file cannot be both. Rows that
+    // differ in capitals, or between libraries, are one file spelled twice.
+    bool severalFiles() const;
     // Exactly one candidate, at high confidence: the one-click case.
     bool oneClick() const;
     // Exactly one candidate that a person has to confirm.
@@ -65,7 +70,8 @@ struct MovedFileFinding
 // together, each tagged with its format; `filesOnDisk` are the stray
 // files as Tracks (format "disk"); `pathKey` is application::
 // normalizedPathKey, which groups the rows of one file across catalogs
-// that spell its path differently.
+// that spell its path differently. Two files can share it; see
+// MovedFileFinding::severalFiles(). A stray file is known by its own path.
 //
 // Tiers, as the Stray File Statistics page tiers its own answer
 // (docs/deduplication-roadmap.md): never averaged into one number.

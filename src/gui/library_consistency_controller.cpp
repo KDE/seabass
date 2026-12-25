@@ -4320,6 +4320,7 @@ QVariantList LibraryConsistencyController::movedFiles() const
         m["artist"] = QString::fromStdString(finding.artist());
         m["libraries"] = libraries.join(QStringLiteral(", "));
         m["candidates"] = candidates;
+        m["severalFiles"] = finding.severalFiles();
         m["oneClick"] = finding.oneClick();
         m["oneToConfirm"] = finding.oneToConfirm();
         m["relinkRefusal"] = QString::fromStdString(entry.relinkRefusal);
@@ -4344,6 +4345,13 @@ const MovedFileEntry *LibraryConsistencyController::movedFileEntry(const QString
 bool LibraryConsistencyController::stageMovedFile(const MovedFileEntry &entry, bool relink)
 {
     const auto *one = entry.finding.only();
+    if (one == nullptr && entry.finding.severalFiles()) {
+        setErrorMessage(QStringLiteral("Nothing is offered for \"%1\": a library has two files here whose names differ only "
+                                       "in how an accent is stored, and one file cannot be both. Copy them back to "
+                                       "their folder, then check the library again.")
+                            .arg(QString::fromStdString(entry.finding.title())));
+        return false;
+    }
     if (one == nullptr) {
         setErrorMessage(QStringLiteral("\"%1\" has %2 on the stick, so nothing is offered for it.")
                             .arg(QString::fromStdString(entry.finding.title()),
