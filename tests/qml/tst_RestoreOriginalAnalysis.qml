@@ -492,7 +492,7 @@ TestCase {
                                          + "set on today's grid. They keep the analysis they have unless you tick "
                                          + "them below; ticked, their cue points stay where they are now.") >= 0,
                dialog.detailText);
-        verify(dialog.detailText.indexOf("—") < 0 && dialog.detailText.indexOf("--") < 0, "no dashes");
+        verify(dialog.detailText.indexOf("\u2014") < 0 && dialog.detailText.indexOf("--") < 0, "no dashes");
         const list = findChild(dialog, "restoreGridOverCuesTracks");
         verify(list.visible, "the tracks are listed");
         const boxes = findChildren(list, "restoreGridAnywayBox");

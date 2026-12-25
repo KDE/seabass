@@ -1244,10 +1244,11 @@ Page {
                         text: "Restore the grid anyway"
                         enabled: root.controller.stagedCount === 0
                         Layout.alignment: Qt.AlignVCenter
-                        ToolTip.visible: hovered
+                        ToolTip.visible: restoreAnywayHover.hovered
                         ToolTip.delay: 400
                         ToolTip.text: trackRow.model.note
                         onClicked: root.controller.stageRestoreAnyway(trackRow.rekordboxId)
+                        HoverHandler { id: restoreAnywayHover }
                     },
                     // rekordbox's waveform and beat grid, what copying
                     // would put on the player: as wide on every row
