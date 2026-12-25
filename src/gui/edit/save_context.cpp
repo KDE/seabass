@@ -1003,6 +1003,9 @@ void SaveContext::countedForRoom(const std::vector<BackupTarget> &targets)
     for (const BackupTarget &target : targets) {
         m_counted->insert(application::normalizedPathKey(target.file));
         largest = std::max(largest, bytesOf({target.file}));
+        for (const std::string &sidecar : walSidecarsOf(target.file)) {
+            largest = std::max(largest, bytesOf({sidecar}));
+        }
     }
     if (roomToPutBack(targets) != 0) {
         m_roomKept = largest + LateBackupReserve;
@@ -1030,6 +1033,7 @@ void SaveContext::lookAtLateBackup(const std::string &file)
                                 "no room to back up " + pathToUtf8(pathFromUtf8(file).filename())
                                     + " and still put everything back");
     }
+    m_roomKept = std::max(m_roomKept, size + LateBackupReserve);  // it goes back like the others
 }
 
 void SaveContext::lookAtNewFile(const std::string &file)
