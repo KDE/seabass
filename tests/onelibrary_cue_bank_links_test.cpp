@@ -667,11 +667,14 @@ int saveCase(const std::string &fixture)
 
     const QString pioneerQ = pathToQString(pioneerDir);
     application::CancellationToken token;
-    SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, pioneerQ, QString());
+    // Ended before the stick is deleted: it keeps Seabass/seabass.log open,
+    // and Windows deletes no open file.
+    auto ctx = std::make_unique<SaveContext>(token, application::NullProgressReporter::instance(), nullptr, pioneerQ,
+                                             QString());
     auto change = std::make_shared<AlignCuesChange>(pioneerQ, row392, aligned, 0.0, 1);
-    const SaveLoopResult result = runSaveLoop({change}, ctx);
+    const SaveLoopResult result = runSaveLoop({change}, *ctx);
     check(result.error.isEmpty() && result.appliedIds.size() == 1, "the alignment saves: " + result.error.toStdString());
-    check(!ctx.backupIdOf(ol::OneLibraryCueWriter::dbPathFor(pioneer)).empty(), "exportLibrary.db is backed up first");
+    check(!ctx->backupIdOf(ol::OneLibraryCueWriter::dbPathFor(pioneer)).empty(), "exportLibrary.db is backed up first");
 
     std::set<int64_t> after;
     const ol::OneLibraryCueTables tablesAfter(pioneer);
@@ -721,6 +724,7 @@ int saveCase(const std::string &fixture)
     check(rowsBefore() == tableBeforeSave, "after Undo, 392's cue rows are as before the save, place columns included");
     check(bankLinks(pioneer) == linksBeforeSave, "after Undo, pad B is back in its bank");
 
+    ctx.reset();
     fs::remove_all(stick);
     std::cout << "save case done\n";
     return 0;
