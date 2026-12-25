@@ -2469,6 +2469,60 @@ void restoreReadCases(const Stick &s, const TwoRows &pick)
     fs::last_write_time(dat, time);
 }
 
+// Two files whose names differ only in how an accent is stored share one
+// history in the backup (#475). Of the same size, the backup cannot tell
+// whose analysis it has: nothing is offered to either.
+void restoreTwinFileCases(const Stick &s, const TwoRows &pick)
+{
+    const fs::path folder = s.root / "Contents" / "Twins";
+    const fs::path composed = folder / pathFromUtf8("Song\xC3\xA9.mp3");
+    const fs::path decomposed = folder / pathFromUtf8("Songe\xCC\x81.mp3");
+    fs::create_directories(folder);
+    replaceFile(composed, "the same song");
+    if (fs::exists(decomposed)) {
+        std::cout << "restore twins: SKIPPED on a disk that takes both forms of an accent for one name" << std::endl;
+        return;
+    }
+    replaceFile(decomposed, "the same song");
+    domain::Track track = pick.track;
+    track.filePath = pathToUtf8(composed);
+    track.catalogRows = {{local::AnalysisLibraryRekordbox, track.sourceId, {}, pick.track.analysisFile, 120.0}};
+    domain::Track twin = track;
+    twin.filePath = pathToUtf8(decomposed);
+    application::NullProgressReporter progress;
+    application::CancellationToken cancel;
+    const StoredRow row = storeTrack(s, track, "restore-twins");
+    local::MetadataStore store(row.databasePath);
+    local::AnalysisBackupOptions options;
+    options.detailedWaveforms = false;  // the record leaves the .EXT to the stick
+    const auto summary = local::backUpAnalyses(store, {track}, {row.id}, s.root, options, progress, cancel);
+    if (!require(summary.analysesAdded == 1, "restore twins: the analysis is kept")) {
+        return;
+    }
+    const auto offerAmong = [&](const std::vector<domain::Track> &onStick, const domain::Track &wanted) {
+        return local::AnalysisRestorePlanner(store, onStick, s.root).offerFor(wanted, row.id);
+    };
+    using Kind = domain::RestoreAnalysisOffer::Kind;
+    const fs::path dat = anlzFile(s, pick.track.analysisFile, "DAT");
+    const std::string datBytes = readFile(dat);
+    const auto time = fs::last_write_time(dat);
+    fs::remove(dat);
+
+    check(offerAmong({track}, track).kind == Kind::FillsAGap, "restore twins: a file alone gets its analysis back");
+    for (const domain::Track &wanted : {track, twin}) {
+        const auto now = offerAmong({track, twin}, wanted);
+        check(now.kind == Kind::Refused && now.refusal.find("two files of this name and size") != std::string::npos,
+              "restore twins: beside another of the same size it is left alone, got \"" + now.refusal + "\"");
+    }
+    replaceFile(decomposed, "another song, and longer");
+    check(offerAmong({track, twin}, track).kind == Kind::FillsAGap,
+          "restore twins: beside one of another size the backup is its own");
+    check(offerAmong({track, twin}, twin).kind == Kind::Refused, "restore twins: and not the other's");
+
+    replaceFile(dat, datBytes);
+    fs::last_write_time(dat, time);
+}
+
 // backUpAnalyses(): a track whose OneLibrary row names other analysis
 // files than its export.pdb row gets a record of each; a second run skips
 // them; a changed file is read again; the detailed waveforms switched off.
@@ -2844,6 +2898,7 @@ void anlzLibraryCases(const fs::path &fixture, const std::string &library)
         engine1xCases(s, track);
         storeCases(s, track, *kept);
         restoreReadCases(s, *pick);
+        restoreTwinFileCases(s, *pick);
 #if SEABASS_HAS_RESTORE_OVER_CUES
         if (detailedRequired) {
             restoreOverCuesOfferCases(s, *pick);
