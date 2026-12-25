@@ -212,10 +212,11 @@ void collectPlaylistMemberships(const djinterop::playlist &pl,
 // statement and its own try/catch: a field that cannot be read is left
 // unset and named in a warning, and the rest of the track reads as usual.
 // A getter that would decode one of the `damaged` blobs is not called at
-// all (the caller has named them). `cuesUnread` is set when the cues or
+// all (the caller has named them). `genreUnread` is set when the genre
+// field cannot be read (Track::genreUnread). `cuesUnread` is set when the cues or
 // loops are among what was not read.
 djinterop::track_snapshot snapshotFromGetters(application::ProgressReporter &progress, const djinterop::track &tr,
-                                              bool &cuesUnread, EngineBlobs damaged = 0)
+                                              bool &cuesUnread, bool &genreUnread, EngineBlobs damaged = 0)
 {
     djinterop::track_snapshot snap;
     const int64_t id = tr.id();
@@ -233,7 +234,7 @@ djinterop::track_snapshot snapshotFromGetters(application::ProgressReporter &pro
     field("title", [&] { snap.title = tr.title(); });
     field("artist", [&] { snap.artist = tr.artist(); });
     field("album", [&] { snap.album = tr.album(); });
-    field("genre", [&] { snap.genre = tr.genre(); });
+    genreUnread = !field("genre", [&] { snap.genre = tr.genre(); });
     field("relative_path", [&] { snap.relative_path = tr.relative_path(); });
     field("bpm", [&] { snap.bpm = tr.bpm(); });
     field("bitrate", [&] { snap.bitrate = tr.bitrate(); });
@@ -1270,6 +1271,7 @@ std::optional<domain::Track> LibdjinteropEngineReader::readTrack(const std::stri
     }
     djinterop::track_snapshot snap;
     bool cuesUnread = false;
+    bool genreUnread = false;
     // As readTracks(): snapshot() never returns from some damaged blobs, so
     // a row with one is read without them. Checked in the database read
     // here; one still locked fails the read.
@@ -1284,7 +1286,7 @@ std::optional<domain::Track> LibdjinteropEngineReader::readTrack(const std::stri
                          + guardError + ")");
     }
     if (damaged.value_or(0) != 0) {
-        snap = snapshotFromGetters(*m_progress, *row, cuesUnread, *damaged);
+        snap = snapshotFromGetters(*m_progress, *row, cuesUnread, genreUnread, *damaged);
         m_progress->warn(damagedBlobWarning(id, snap.title, *damaged));
     } else {
         try {
@@ -1292,12 +1294,13 @@ std::optional<domain::Track> LibdjinteropEngineReader::readTrack(const std::stri
         } catch (const std::exception &e) {
             failOnLock(e);
             m_progress->warn("track id=" + trackSourceId + ": read field by field (" + e.what() + ")");
-            snap = snapshotFromGetters(*m_progress, *row, cuesUnread);
+            snap = snapshotFromGetters(*m_progress, *row, cuesUnread, genreUnread);
         }
     }
     domain::Track track;
     track.sourceId = trackSourceId;
     track.cuesDamaged = cuesUnread;
+    track.genreUnread = genreUnread;
     track.format = "engine";
     track.title = snap.title.value_or("");
     track.bpm = snap.bpm.value_or(0.0);
@@ -1438,13 +1441,14 @@ std::vector<domain::Track> LibdjinteropEngineReader::readTracksOnce()
         // the row once and hands every field back.
         djinterop::track_snapshot snap;
         bool cuesUnread = false;
+        bool genreUnread = false;
         bool byGetters = false;
         const auto damaged = damagedRows.find(id);
         if (damaged != damagedRows.end()) {
             // snapshot() decodes every blob, and on some damaged ones never
             // returns. The row is read field by field without them: what is
             // not in a damaged blob (title, path, key, ...) reads as ever.
-            snap = snapshotFromGetters(*m_progress, tr, cuesUnread, damaged->second);
+            snap = snapshotFromGetters(*m_progress, tr, cuesUnread, genreUnread, damaged->second);
             byGetters = true;
             m_progress->warn(damagedBlobWarning(id, snap.title, damaged->second));
         } else {
@@ -1459,7 +1463,7 @@ std::vector<domain::Track> LibdjinteropEngineReader::readTracksOnce()
                 // instead, the way this reader always did, each on its own
                 // so one bad field costs only itself.
                 m_progress->warn("track id=" + std::to_string(id) + ": read field by field (" + e.what() + ")");
-                snap = snapshotFromGetters(*m_progress, tr, cuesUnread);
+                snap = snapshotFromGetters(*m_progress, tr, cuesUnread, genreUnread);
                 byGetters = true;
             }
         }
@@ -1467,9 +1471,14 @@ std::vector<domain::Track> LibdjinteropEngineReader::readTracksOnce()
             snap.relative_path.reset();
             byGetters = true;
         }
+        if (genreUnreadableForTesting && genreUnreadableForTesting("engine", std::to_string(id))) {
+            snap.genre.reset();
+            genreUnread = true;
+        }
         domain::Track track;
         track.sourceId = std::to_string(id);
         track.cuesDamaged = cuesUnread;
+        track.genreUnread = genreUnread;
         track.format = "engine";
         track.title = snap.title.value_or("");
         track.artist = snap.artist.value_or("");

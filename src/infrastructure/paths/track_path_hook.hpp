@@ -13,5 +13,8 @@ namespace seabass::infrastructure
 // Test only: a row this answers true for is read as if its stored path could
 // not be, which a real database does only when it is damaged.
 inline std::function<bool(std::string_view format, std::string_view sourceId)> pathUnreadableForTesting;
+// For tests (#368): the genre of the row with this id reads as unreadable,
+// as when its field cannot be read. Engine only.
+inline std::function<bool(std::string_view format, std::string_view sourceId)> genreUnreadableForTesting;
 
 }  // namespace seabass::infrastructure

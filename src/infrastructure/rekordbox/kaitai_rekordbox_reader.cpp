@@ -810,6 +810,8 @@ std::vector<domain::Track> KaitaiRekordboxReader::readCatalog(application::Progr
                     auto genreIt = genreNameById.find(rowTrack->genre_id());
                     if (genreIt != genreNameById.end()) {
                         track.genre = genreIt->second;
+                    } else if (rowTrack->genre_id() != 0) {
+                        track.genreUnread = true;  // names a genre row that is not there
                     }
                     auto artistIt = artistNameById.find(rowTrack->artist_id());
                     if (artistIt != artistNameById.end()) {

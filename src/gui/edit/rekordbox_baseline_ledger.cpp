@@ -592,10 +592,11 @@ QString recordSave(SaveContext &ctx, const BaselineAtSaveStart &start, const Sav
 QString recordGenresAlone(SaveContext &ctx, const SaveContext::AfterCommit &after, const std::string &label,
                           bool &inStep)
 {
-    if (ctx.saveFailed() || !after.genres.changed) {
-        return {};
+    const std::string stickRoot = ctx.stickRoot();
+    if (ctx.saveFailed() || !after.genres.changed || stickRoot.empty()) {
+        return {};  // without a stick root there is no record to write beside
     }
-    const fs::path root = pathFromUtf8(ctx.stickRoot());
+    const fs::path root = pathFromUtf8(stickRoot);
     std::error_code ec;
     if (!fs::exists(infrastructure::paths::stickRekordboxBaseline(root), ec) && !ec) {
         return {};

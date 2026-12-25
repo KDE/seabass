@@ -4,7 +4,9 @@
 
 #pragma once
 
+#include <cstdint>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -45,6 +47,14 @@ struct GenreLibraries
 GenreLibraries readGenreLibraries(const std::string &stickRoot, const std::string &rekordboxPath,
                                   const std::string &enginePath);
 
+// How many times readGenreLibraries has run in this process: for tests
+// that a save which needs no genres opens no library for them.
+std::uint64_t genreLibraryReadsForTesting();
+
+// The pathKey of each file in `written`, as the record keys it; a file
+// whose key cannot be made is left out. Never throws.
+std::set<std::string> writtenGenreKeys(const std::string &stickRoot, const std::vector<std::string> &written);
+
 // What the record writers are told, from `libraries` and the files whose
 // genre this save wrote (PendingChange::genresWritten of every change
 // that landed):
@@ -65,7 +75,9 @@ GenreLibraries readGenreLibraries(const std::string &stickRoot, const std::strin
 // unknownKeys: the pathKey of every written file that could not be read
 //   back: a library not read (then every written file), the file missing
 //   from export.pdb or Engine, held by export.pdb under two spellings
-//   (#473), or sharing one Engine path with another file.
+//   (#473), sharing one Engine path with another file, or with a genre a
+//   library could not read (Track::genreUnread). A file with such a genre
+//   is never agreed either.
 // changed: a genre was written (`written` is not empty).
 infrastructure::local::GenresAfterCommit genresFrom(const GenreLibraries &libraries,
                                                     const std::vector<std::string> &written);

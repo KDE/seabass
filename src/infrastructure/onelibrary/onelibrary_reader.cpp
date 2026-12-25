@@ -329,14 +329,17 @@ std::vector<Track> OneLibraryReader::readCatalog(application::ProgressReporter &
     // the DJ's comment (#105): what the Browse track details show and edit.
     const std::string ratingColumn = hasRating ? "c.rating" : "NULL";
     const std::string commentColumn = hasDjComment ? "c.djComment" : "NULL";
-    // The genre (#368), optional like the album: a NULL genre_id, a missing
-    // genre row and an empty name all read as no genre. Column 16.
+    // The genre (#368), optional like the album: a NULL or 0 genre_id and an
+    // empty name read as no genre; a genre_id with no genre row reads as no
+    // genre too, but unread (Track::genreUnread, column 17).
     const std::string genreColumn = hasGenres ? "g.name" : "NULL";
+    const std::string genreLostColumn =
+        hasGenres ? "(c.genre_id IS NOT NULL AND c.genre_id != 0 AND g.genre_id IS NULL)" : "0";
     const std::string genreJoin = hasGenres ? " LEFT JOIN genre g ON g.genre_id = c.genre_id" : "";
     SqlCipherStatement stmt(db,
                              "SELECT c.content_id, c.title, a.name, c.bpmx100, c.length, c.path, c.fileName, "
                              "c.bitrate, c.fileSize, k.name, c.djPlayCount, i.path, " + albumColumn
-                                 + ", " + analysisColumn + ", " + ratingColumn + ", " + commentColumn + ", " + genreColumn + " FROM content c "
+                                 + ", " + analysisColumn + ", " + ratingColumn + ", " + commentColumn + ", " + genreColumn + ", " + genreLostColumn + " FROM content c "
                              "LEFT JOIN artist a ON a.artist_id = c.artist_id_artist "
                              "LEFT JOIN key k ON k.key_id = c.key_id "
                              "LEFT JOIN image i ON i.image_id = c.image_id" + albumJoin + genreJoin);
@@ -391,6 +394,7 @@ std::vector<Track> OneLibraryReader::readCatalog(application::ProgressReporter &
         }
         track.comment = stmt.columnText(15);
         track.genre = stmt.columnText(16);
+        track.genreUnread = stmt.columnInt64(17) != 0;
         std::string imageRelPath = stmt.columnText(11);
         if (!imageRelPath.empty()) {
             // Same stick-root-relative convention as content.path (e.g.

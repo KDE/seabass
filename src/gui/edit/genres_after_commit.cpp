@@ -5,6 +5,7 @@
 #include "gui/edit/genres_after_commit.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <exception>
 #include <map>
 #include <set>
@@ -30,11 +31,34 @@ void addError(std::string &errors, const std::string &what)
     errors += (errors.empty() ? "" : "; ") + what;
 }
 
+std::atomic<std::uint64_t> g_reads{0};
+
 }  // namespace
+
+std::uint64_t genreLibraryReadsForTesting()
+{
+    return g_reads.load();
+}
+
+std::set<std::string> writtenGenreKeys(const std::string &stickRoot, const std::vector<std::string> &written)
+{
+    std::set<std::string> keys;
+    for (const std::string &file : written) {
+        try {
+            if (const std::string key = baselinePathKey(baselineStickRelativePath(stickRoot, file)); !key.empty()) {
+                keys.insert(key);
+            }
+        } catch (const std::exception &) {
+            // left out: the caller cannot name it either
+        }
+    }
+    return keys;
+}
 
 GenreLibraries readGenreLibraries(const std::string &stickRoot, const std::string &rekordboxPath,
                                   const std::string &enginePath)
 {
+    ++g_reads;
     GenreLibraries out;
     out.stickRoot = stickRoot;
     const std::string pioneer =
@@ -87,12 +111,7 @@ infrastructure::local::GenresAfterCommit genresFrom(const GenreLibraries &librar
         }
         return baselinePathKey(rel);
     };
-    std::set<std::string> writtenKeys;
-    for (const std::string &file : written) {
-        if (const std::string key = keyOf(file); !key.empty()) {
-            writtenKeys.insert(key);
-        }
-    }
+    std::set<std::string> writtenKeys = writtenGenreKeys(libraries.stickRoot, written);
     if (!libraries.whole()) {
         out.unknownKeys = std::move(writtenKeys);
         return out;
@@ -104,6 +123,7 @@ infrastructure::local::GenresAfterCommit genresFrom(const GenreLibraries &librar
         std::vector<const std::string *> rekordbox;  // genres, export.pdb's rows
         std::vector<const std::string *> others;     // OneLibrary's and Engine's rows
         std::size_t engineRows = 0;
+        bool unread = false;  // a row's genre could not be read (Track::genreUnread)
     };
     std::map<std::string, File> files;  // by pathKey
     std::map<const domain::Track *, std::string> rekordboxKey;
@@ -114,12 +134,15 @@ infrastructure::local::GenresAfterCommit genresFrom(const GenreLibraries &librar
             File &file = files[key];
             file.rekordboxSpellings.insert(relative);
             file.rekordbox.push_back(&row.genre);
+            file.unread = file.unread || row.genreUnread;
         }
     }
     if (libraries.oneLibrary) {
         for (const domain::Track &row : *libraries.oneLibrary) {
             if (const std::string key = keyOf(row.filePath); !key.empty()) {
-                files[key].others.push_back(&row.genre);
+                File &file = files[key];
+                file.others.push_back(&row.genre);
+                file.unread = file.unread || row.genreUnread;
             }
         }
     }
@@ -150,11 +173,12 @@ infrastructure::local::GenresAfterCommit genresFrom(const GenreLibraries &librar
             File &file = files[key];
             file.others.push_back(&row.genre);
             ++file.engineRows;
+            file.unread = file.unread || row.genreUnread;
         }
     }
 
     for (const auto &[key, file] : files) {
-        if (file.rekordboxSpellings.size() != 1 || file.engineRows == 0 || undecided.count(key) != 0) {
+        if (file.rekordboxSpellings.size() != 1 || file.engineRows == 0 || file.unread || undecided.count(key) != 0) {
             if (writtenKeys.count(key) != 0) {
                 out.unknownKeys.insert(key);
             }

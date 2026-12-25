@@ -322,6 +322,12 @@ struct Track
     // The row names a file but its path could not be read, so filePath is
     // empty. No file may be deleted as unneeded while such a row exists.
     bool pathUnread = false;
+    // The catalog holds a genre for this row that could not be read (#368):
+    // Engine's genre field failed, or export.pdb's or OneLibrary's row names
+    // a genre row that is not there. `genre` is empty for that reason, not
+    // because the track has none: it never counts as agreeing, and nothing
+    // may be ticked or written on the strength of it.
+    bool genreUnread = false;
     // Set by collapseCatalogRows(): another row spells this path differently,
     // and whether both mean one file could not be told. Neither may be
     // removed as a copy of the other.

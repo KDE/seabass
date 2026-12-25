@@ -769,10 +769,13 @@ public:
         // record when `changed`, then g through rewriteRecordedGenres.
         //
         // Filled by runSaveLoop before the hooks, from every library read
-        // after the commit (genres_after_commit.hpp), and only where a
-        // record writer may want it: the stick has a record or a change of
-        // the save writes one; elsewhere only `changed`. Empty when the save
-        // went back.
+        // after the commit (genres_after_commit.hpp), and only where the
+        // record needs it: the save wrote a genre, is the Sync that writes
+        // the record, or found the record not current or not in step; and
+        // only with a record on the stick or one this save writes.
+        // Elsewhere only `changed`, and the record carries its genres as
+        // they are. When the read throws: nothing agreed, every written
+        // file unknown, and a warning. Empty when the save went back.
         infrastructure::local::GenresAfterCommit genres;
     };
     // A hook run once at the very end of runSaveLoop(), after the finish
