@@ -8,6 +8,7 @@
 #include "gui/edit/changes/restore_backups_change.hpp"
 #include "gui/edit/stick_full.hpp"
 #include <QStandardPaths>
+#include "infrastructure/backup/cluster_growth.hpp"
 #include "infrastructure/backup/interrupted_save.hpp"
 
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
@@ -21,6 +22,7 @@
 #include "infrastructure/settle_for_put_back.hpp"
 #include "infrastructure/stick_catalog_stamps.hpp"
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <system_error>
@@ -830,24 +832,93 @@ std::uint64_t SaveContext::countBackupUnits(const std::vector<BackupTarget> &tar
     return planBackup(targets).units();
 }
 
+namespace
+{
+
+// How large a save may leave `file`, `now` bytes, none when it is not there
+// yet, which `changes` of its changes write. Generous for each, as a save that
+// runs out of room is the thing to prevent, but by what a kind of file can
+// take on:
+// - a database and export.pdb: some pages of 4 KB. A save that adds more has
+//   the second share of the largest database (roomToPutBack());
+// - an .EXT: the cues of a full track, eight hot and ten memory ones, are
+//   56 bytes each in its old lists and 88 in the new ones, which leaves 5 KB
+//   for their names;
+// - a .DAT: the old lists alone. A .2EX holds no cues, only what follows from
+//   the length of the track, as the waveforms of the other two do;
+// - any other file, a record of Seabass's: a track's cue origins are 100
+//   bytes a cue, a ledger's line is 200. Many tracks share one, so for each
+//   change that writes it.
+// A new .EXT or .2EX has waveforms of 450 bytes a second, so it is as large as
+// the other one of the track, or 256 KB, ten minutes, when neither is there; a
+// new .DAT is a third of that.
+std::uint64_t sizeAfterSave(const std::string &file, std::optional<std::uint64_t> now, std::uint64_t changes)
+{
+    constexpr std::uint64_t Kib = 1024;
+    const std::size_t dot = file.rfind('.');
+    std::string extension = dot == std::string::npos ? std::string() : file.substr(dot);
+    std::transform(extension.begin(), extension.end(), extension.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+    const std::uint64_t size = now.value_or(0);
+    if (extension == ".DB" || extension == ".PDB") {
+        return size + 64 * Kib;
+    }
+    const bool waveforms = extension == ".EXT" || extension == ".2EX";
+    if (!now && waveforms) {
+        std::error_code ec;
+        const std::string other = file.substr(0, dot) + (extension == ".EXT" ? ".2EX" : ".EXT");
+        const std::uintmax_t otherSize = fs::file_size(infrastructure::longPathSafe(pathFromUtf8(other)), ec);
+        return ec ? 256 * Kib : static_cast<std::uint64_t>(otherSize) + 8 * Kib;
+    }
+    if (!now && extension == ".DAT") {
+        return 85 * Kib;
+    }
+    if (extension == ".EXT") {
+        return size + 8 * Kib;
+    }
+    if (extension == ".DAT" || extension == ".2EX") {
+        return size + Kib;
+    }
+    return size + 2 * Kib * std::max<std::uint64_t>(changes, 2);
+}
+
+}  // namespace
+
 std::uint64_t SaveContext::roomToPutBack(const std::vector<BackupTarget> &targets)
 {
-    constexpr std::uint64_t PerFile = 64 * 1024;
     constexpr std::uint64_t Base = 1024 * 1024;
-    std::uint64_t largest = 0;
-    std::set<std::string> files;
+    struct Written
+    {
+        std::string file;
+        std::uint64_t changes = 0;
+        bool created = false;
+    };
+    std::map<std::string, Written> files;
     for (const BackupTarget &target : targets) {
-        if (target.file.empty() || !files.insert(application::normalizedPathKey(target.file)).second
-            || (!target.file.ends_with(".db") && !target.file.ends_with(".pdb"))) {
-            continue;
-        }
-        std::error_code ec;
-        const std::uintmax_t size = fs::file_size(infrastructure::longPathSafe(pathFromUtf8(target.file)), ec);
-        if (!ec) {
-            largest = std::max<std::uint64_t>(largest, size);
+        if (!target.file.empty()) {
+            Written &written = files[application::normalizedPathKey(target.file)];
+            written.file = target.file;
+            ++written.changes;
+            written.created = written.created || target.removeOnRestoreIfAbsent;
         }
     }
-    return largest == 0 ? 0 : 2 * largest + PerFile * files.size() + Base;
+    std::uint64_t largest = 0;
+    std::uint64_t largestDatabase = 0;
+    infrastructure::backup::ClusterGrowth growth;
+    for (const auto &[key, written] : files) {
+        std::error_code ec;
+        const std::uintmax_t found = fs::file_size(infrastructure::longPathSafe(pathFromUtf8(written.file)), ec);
+        if (ec && !written.created) {
+            continue;  // not there, and not made either
+        }
+        const std::uint64_t size = ec ? 0 : static_cast<std::uint64_t>(found);
+        largest = std::max(largest, size);
+        if (written.file.ends_with(".db") || written.file.ends_with(".pdb")) {
+            largestDatabase = std::max(largestDatabase, size);
+        }
+        growth.add(size, sizeAfterSave(written.file, ec ? std::nullopt : std::optional<std::uint64_t>(size), written.changes));
+    }
+    return largestDatabase == 0 ? 0 : largestDatabase + largest + growth.bytes() + Base;
 }
 
 std::optional<SaveContext::ShortOfRoom> SaveContext::shortOfRoomToPutBack(const std::vector<BackupTarget> &targets,

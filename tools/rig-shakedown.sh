@@ -1035,7 +1035,8 @@ full_stick() {
 
 # Issue #27: the same stick filled to leave room for the save. Besides its
 # backup a save needs what putting it back could take: twice the largest
-# database, 64 KB for each file and 1 MB (#470). How much that is for this
+# database, the clusters its files can grow by, 0.4 MB at most for this one's
+# three databases, and 1 MB (#470). How much that is for this
 # save on the small virtual stick is measured, not worked out:
 # tests/full_stick_save_docker.sh <build> smallest-room-rig prints it. The
 # margin here is that and about 1 MB for a stick with larger databases.

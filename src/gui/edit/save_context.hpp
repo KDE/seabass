@@ -441,13 +441,16 @@ public:
     // journal, but it is put back whole: a copy beside it, then a rename.
     // Without this a full stick took the first writes, refused a later one
     // and then had no room to take the first back. In that figure:
-    // - the largest database once, for that copy: they go back one at a time;
-    // - the same once more for what the save adds before that: a -wal or
-    //   -journal, new pages, a file the change writes beside the old one. A
-    //   save large enough to fill more goes through a scratch copy, which
-    //   asks for the same two (hasRoomForWholeFileReplace());
-    // - 64 KiB a file, for the clusters of FAT and exFAT it may grow by
-    //   (FilesystemBackupStore::restoreSpaceNeeded() counts the same);
+    // - the largest file once, for that copy: they go back one at a time;
+    // - the largest database once more for what the save adds before that: a
+    //   -wal or -journal, new pages, a file the change writes beside the old
+    //   one. A save large enough to fill more goes through a scratch copy,
+    //   which asks for the same two (hasRoomForWholeFileReplace());
+    // - the clusters the files grow by for good (ClusterGrowth), by what a
+    //   save can add to each kind of file (sizeAfterSave()). They are still
+    //   taken when the putting back begins.
+    //   FilesystemBackupStore::restoreSpaceNeeded() counts clusters the same
+    //   way, from the sizes in the backup;
     // - 1 MiB for the log, the note of the save, its folders and an
     //   addition to its backup: small files, of up to 128 KiB a cluster.
     // Not in it: the backup, which is on the stick by then, room the save

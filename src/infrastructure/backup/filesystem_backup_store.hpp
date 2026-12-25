@@ -305,9 +305,9 @@ public:
     // cannot be opened), as an upper bound of
     // its peak: the copy of what is there now (the pre-restore record,
     // deflated, so at most the files' own size), the largest file written
-    // whole beside its old copy before the rename, the growth of files
-    // that come back bigger, and a margin for the record's own files and
-    // cluster rounding.
+    // whole beside its old copy before the rename, the clusters that files
+    // that come back bigger, or are gone, take (ClusterGrowth), and a margin
+    // for the record's own files.
     std::optional<std::uint64_t> restoreSpaceNeeded(const std::string &id) const;
     // Whether restore(id) has what it needs: the record's directory, a
     // manifest this build wrote with at least one entry, and its archive.

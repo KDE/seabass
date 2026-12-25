@@ -752,9 +752,9 @@ int main()
         FilesystemBackupStore::setRoomForTesting(100 * 1024);
         const SaveLoopResult result = runUndo(saved);
         FilesystemBackupStore::setRoomForTesting(std::nullopt);
-        // 256 KB and 64 KB for the one file, and a few bytes.
+        // 640 KB and 1 KB for the one file, and a few bytes.
         if (result.error
-                != QStringLiteral("Undo Last Save needs about 0.4 MB free on the stick, and 0.0 MB are free. Nothing was "
+                != QStringLiteral("Undo Last Save needs about 0.7 MB free on the stick, and 0.0 MB are free. Nothing was "
                                   "changed. Remove files from the stick that aren't part of your music library, then press "
                                   "Undo Last Save again.")
             || read(saved.anlz) != "anlz-after" || read(saved.pdb) != "pdb-after") {
@@ -815,8 +815,8 @@ int main()
                                       "in Manage Backups. Nothing was changed.");
         } else {
             // One byte less than case 23 has.
-            FilesystemBackupStore::setRoomForTesting(655388);
-            expected = QStringLiteral("Undo Last Save needs about 0.7 MB free on the stick, and 0.6 MB are free. Nothing was "
+            FilesystemBackupStore::setRoomForTesting(1312794);
+            expected = QStringLiteral("Undo Last Save needs about 1.3 MB free on the stick, and 1.2 MB are free. Nothing was "
                                       "changed. Remove files from the stick that aren't part of your music library, then press "
                                       "Undo Last Save again.");
         }
@@ -832,12 +832,12 @@ int main()
     }
     std::cout << "case 22 (with a damaged file, every backup is checked before anything is replaced) OK\n";
 
-    // 23. Just enough room for both together: 8 bytes there, 1 more comes
-    //     back; then 9 there, 10 come back, 1 more; and 320 KB for each.
+    // 23. Just enough room for both together: 8 bytes there; then 9 there,
+    //     10 come back; no cluster more for either; and 641 KB for each.
     {
         const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_just_enough_room");
         const DamagedDbStick stick(scratch.path);
-        FilesystemBackupStore::setRoomForTesting(655389);
+        FilesystemBackupStore::setRoomForTesting(1312795);
         const SaveLoopResult result = runUndo(stick.saved.pioneer, stick.backups);
         FilesystemBackupStore::setRoomForTesting(std::nullopt);
         if (!result.error.isEmpty() || read(stick.db) != "db-before" || read(stick.saved.pdb) != "pdb-before"

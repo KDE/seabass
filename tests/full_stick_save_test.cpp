@@ -18,7 +18,7 @@
 // how a real file system fails SQLite's own writes and the backup archive's,
 // which land here whatever they take. full_stick_save_docker.sh runs the same
 // cases on a small file system of their own, FULL_STICK_ROOT, with nothing
-// made up; only clusters of FAT and exFAT are not in either.
+// made up. Clusters of FAT and exFAT are in the made-up one alone (manyFiles()).
 
 #include <QCoreApplication>
 #include <QSignalSpy>
@@ -103,6 +103,8 @@ fs::path sticks;
 bool realFileSystem = false;
 
 constexpr std::uint64_t Block = 4096;
+// What a file of the made-up stick takes is a multiple of this.
+std::uint64_t cluster = Block;
 constexpr std::uint64_t Kib = 1024;
 constexpr std::uint64_t Mib = 1024 * Kib;
 // Enough for SQLite's journal, for no whole database of the fixture.
@@ -115,7 +117,7 @@ bool isUnder(const fs::path &path, const fs::path &folder)
     return application::pathIsAtOrUnder(pathToUtf8(path), pathToUtf8(folder));
 }
 
-// What the made-up stick takes, in whole blocks.
+// What the made-up stick takes, in whole clusters.
 std::uint64_t usedBytes(const fs::path &root)
 {
     std::uint64_t used = 0;
@@ -123,7 +125,7 @@ std::uint64_t usedBytes(const fs::path &root)
     for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
         std::error_code entryEc;
         const std::uintmax_t size = it->is_regular_file(entryEc) ? it->file_size(entryEc) : 0;
-        used += entryEc ? 0 : (static_cast<std::uint64_t>(size) + Block - 1) / Block * Block;
+        used += entryEc ? 0 : (static_cast<std::uint64_t>(size) + cluster - 1) / cluster * cluster;
     }
     return used;
 }
@@ -602,13 +604,21 @@ void boundary(std::uint64_t missing)
         for (const BackupTarget &target : rating(stick)->filesToBackup(ctx)) {
             files.insert(pathFromUtf8(target.file).lexically_normal());
         }
+        // Each may grow by 64 KB of pages, in clusters of whatever size asks
+        // for the most.
         std::uint64_t largest = 0;
-        for (const fs::path &file : files) {
-            if (file.extension() == ".db" || file.extension() == ".pdb") {
-                largest = std::max<std::uint64_t>(largest, fs::file_size(file));
+        std::uint64_t growth = 0;
+        for (std::uint64_t unit = 512; unit <= 128 * Kib; unit *= 2) {
+            std::uint64_t sum = 0;
+            for (const fs::path &file : files) {
+                check(file.extension() == ".db" || file.extension() == ".pdb", name + ": a rating writes databases alone");
+                const std::uint64_t size = fs::file_size(file);
+                largest = std::max(largest, size);
+                sum += ((size + 64 * Kib + unit - 1) / unit - (size + unit - 1) / unit) * unit;
             }
+            growth = std::max(growth, sum);
         }
-        needed = 2 * largest + 64 * Kib * files.size() + Mib;
+        needed = 2 * largest + growth + Mib;
     }
     // The same answer all through the save, so what the backup takes is no
     // part of it.
@@ -796,6 +806,112 @@ void undoFits()
     same(before, stick.contents(), "undo fits: undone");
 }
 
+// Writes many analysis files and one database, each as much larger as the look
+// at the room counts on, and then fails when told to.
+class GrowMany : public PendingChange
+{
+public:
+    GrowMany(std::vector<std::string> files, std::string database, bool fails)
+        : m_files(std::move(files)), m_database(std::move(database)), m_fails(fails)
+    {
+    }
+    QString id() const override { return QStringLiteral("test:many"); }
+    QString description() const override { return QStringLiteral("write many files"); }
+    QString unit() const override { return QStringLiteral("things"); }
+    QStringList formatsTouched() const override { return {}; }
+    std::vector<BackupTarget> filesToBackup(SaveContext &) const override
+    {
+        std::vector<BackupTarget> targets{{m_database, "full-stick-many"}};
+        for (const std::string &file : m_files) {
+            targets.push_back({file, "full-stick-many"});
+        }
+        return targets;
+    }
+    ChangeOutcome apply(SaveContext &ctx) override
+    {
+        // The database first, by what a save may add to it before the rest.
+        bool written = grow(ctx, m_database, fs::file_size(pathFromUtf8(m_database)) + 60 * Kib);
+        for (const std::string &file : m_files) {
+            written = written && grow(ctx, file, 8 * Kib);
+        }
+        return written && !m_fails ? ChangeOutcome::success()
+                                   : ChangeOutcome::failure(written ? QStringLiteral("failed at the end") : QStringLiteral("no room"));
+    }
+
+private:
+    static bool grow(SaveContext &ctx, const std::string &file, std::uint64_t by)
+    {
+        ctx.backupOnce(file, "full-stick-many");
+        return infrastructure::writeFileDurablyAtomic(file, testing::fileBytes(pathFromUtf8(file)) + std::string(by, 'g'));
+    }
+    std::vector<std::string> m_files;
+    std::string m_database;
+    bool m_fails;
+};
+
+// Many files on a stick with clusters of `size`: what is asked is far from
+// 64 KB for each, and still enough when every one of them grows and then all
+// go back. The same for its undo.
+void manyFiles(const std::string &name, std::uint64_t size)
+{
+    constexpr std::size_t Files = 400;
+    const struct Cluster
+    {
+        explicit Cluster(std::uint64_t bytes) { cluster = bytes; }
+        ~Cluster() { cluster = Block; }
+    } clusters(size);
+    Stick stick(name);
+    const fs::path folder = stick.pioneer / "USBANLZ" / "MANY";
+    fs::create_directories(folder);
+    std::vector<std::string> files;
+    for (std::size_t i = 0; i < Files; ++i) {
+        const fs::path file = folder / ("A" + std::to_string(i) + ".EXT");
+        std::ofstream(file, std::ios::binary) << std::string(Kib + i * 7919 % (130 * Kib), static_cast<char>('a' + i % 26));
+        files.push_back(pathToUtf8(file));
+    }
+    const std::string database = pathToUtf8(stick.pioneer / "rekordbox" / "exportLibrary.db");
+    const auto before = stick.contents();
+    std::uint64_t asked = 0;
+    {
+        application::CancellationToken token;
+        SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, stick.pioneerQ(), stick.engineQ());
+        asked = SaveContext::roomToPutBack(GrowMany(files, database, false).filesToBackup(ctx));
+    }
+    std::cout << "  " << name << ": asks " << asked / Kib << " KB for " << Files << " files\n";
+    check(asked < 8 * Mib, name + ": not 64 KB for each file");
+    const std::uint64_t slack = 4 * cluster;  // the lock and the log
+
+    Editing editing(stick, name);
+    const std::uint64_t backups = stick.backupBytes();
+    check(editing.session->stage(std::make_unique<GrowMany>(files, database, false)), name + ": staged");
+    const std::string saved = editing.save();
+    check(saved.empty() && stick.contents() != before, name + ": saved: " + saved);
+    const std::uint64_t record = stick.backupBytes() - backups;
+
+    std::optional<std::uint64_t> undoAsks;
+    std::error_code ec;
+    for (fs::directory_iterator it(pathFromUtf8(stick.backups()), ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string id = pathToUtf8(it->path().filename());
+        if (has(id, "full-stick-many")) {
+            undoAsks = backup::FilesystemBackupStore(stick.backups(), pathToUtf8(stick.root)).restoreSpaceNeeded(id);
+        }
+    }
+    check(undoAsks.has_value(), name + ": the record says what its undo needs");
+    stick.leave(undoAsks.value_or(0) + slack);
+    const std::string undone = editing.undo();
+    check(undone.empty(), name + ": undone with the room it asks for: " + undone);
+    same(before, stick.contents(), name + ": undone");
+
+    stick.makeRoom();
+    check(editing.session->stage(std::make_unique<GrowMany>(files, database, true)), name + ": staged again");
+    stick.leave(record + asked + slack);
+    const std::string failed = editing.save();
+    std::cout << "  " << name << " says: " << failed << "\n";
+    check(has(failed, "failed at the end"), name + ": there is room to write them all: " + failed);
+    check(!editing.session->interruptedSave(), name + ": and to put them all back");
+    same(before, stick.contents(), name + ": put back");
+}
+
 // The rig's save (tst_LiveFullStick.qml): one memory cue on a rekordbox track.
 std::unique_ptr<PendingChange> memoryCue(const Stick &stick)
 {
@@ -815,7 +931,7 @@ std::unique_ptr<PendingChange> memoryCue(const Stick &stick)
 // one cluster of the rig's sticks. For fill_and_run in tools/rig-shakedown.sh.
 void smallestRoom(const std::string &name, const Make &make, bool rigs)
 {
-    constexpr std::uint64_t Cluster = 32 * Kib;
+    constexpr std::uint64_t Step = 32 * Kib;
     Stick stick(name, rigs);
     const auto before = stick.contents();
     std::uint64_t asked = 0;
@@ -853,7 +969,7 @@ void smallestRoom(const std::string &name, const Make &make, bool rigs)
         check(false, name + ": 8 MB is enough");
         return;
     }
-    while (fitsAt - refusedAt > Cluster) {
+    while (fitsAt - refusedAt > Step) {
         const std::uint64_t middle = (refusedAt + (fitsAt - refusedAt) / 2) / Block * Block;
         (goesThrough(middle) ? fitsAt : refusedAt) = middle;
     }
@@ -919,8 +1035,9 @@ int main(int argc, char **argv)
              {"playlist-not-both",
               [&] {
                   const std::uint64_t record = backupBytesOf(playlistAdd, true);
-                  check(record > 160 * Kib, "the backup is large enough to tell the two apart");
-                  refused("not-both", playlistAdd, true, neededFor(playlistAdd) + 64 * Kib + record / 2, shortOfRoom);
+                  constexpr std::uint64_t OneMore = 128 * Kib;
+                  check(record > OneMore + 32 * Kib, "the backup is large enough to tell the two apart");
+                  refused("not-both", playlistAdd, true, neededFor(playlistAdd) + OneMore + (record - OneMore) / 2, shortOfRoom);
               }},
              {"enough-room-rating", [] { enoughRoom("enough-rating", rating); }},
              {"enough-room-align", [] { enoughRoom("enough-align", align); }},
@@ -936,6 +1053,13 @@ int main(int argc, char **argv)
                   refused("rest", rest, false, backupBytesOf(rest, false) + ForAJournalOnly, shortOfRoom);
               }},
              {"onelibrary-tracks", manyOneLibraryTracks},
+             {"many-files", [] { manyFiles("many-files", Block); }},
+             {"many-files-large-clusters",
+              [] {
+                  if (!realFileSystem) {  // whose blocks are what they are
+                      manyFiles("many-files-large", 128 * Kib);
+                  }
+              }},
              {"second-half", secondHalf},
              {"fits", fits},
              {"undo-fits", undoFits},
