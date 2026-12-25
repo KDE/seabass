@@ -464,7 +464,7 @@ RowLayout {
     // Move Here with the place as the libraries will have it. None while the
     // waveform still moves, nor for an MP3 whose start is not known.
     function moveText(place) {
-        const at = place && !place.moving && typeof root.player.cuePositionAt === "function"
+        const at = place && !place.moving && root.player && typeof root.player.cuePositionAt === "function"
             ? root.player.cuePositionAt(place.ms) : undefined;
         return at === undefined || at === null ? "Move Here" : "Move Here (" + root.exactTime(at) + ")";
     }
