@@ -10,7 +10,7 @@
 // absolute path) and fold letter case and accents when the plan groups rows
 // by file. The plan here is read the way each page reads it: the stick's
 // catalogs through readAllStickCatalogTracks, then Library Health's
-// findTracksInNoPlaylist or Browse's planPlaylistTracksDeletion, with the
+// tracksInNoPlaylist or Browse's planPlaylistTracksDeletion, with the
 // stand-in rows Browse adds (PlaylistEditController's entriesOf). Each
 // delete then goes through the real save loop.
 //
@@ -43,6 +43,7 @@
 #include "application/path_key.hpp"
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/progress_reporter.hpp"
+#include "application/use_cases/tracks_to_delete.hpp"
 #include "domain/playlist_tracks_deletion.hpp"
 #include "domain/tracks_in_no_playlist.hpp"
 #include "gui/edit/changes/delete_tracks_change.hpp"
@@ -229,7 +230,7 @@ std::vector<domain::PlaylistCatalog> readStick(const Stick &stick)
 std::vector<DeleteTracksChange::Entry> healthEntries(const Stick &stick, const std::set<std::string> &keys)
 {
     std::vector<DeleteTracksChange::Entry> entries;
-    for (const auto &t : domain::findTracksInNoPlaylist(readStick(stick), key).tracks) {
+    for (const auto &t : application::tracksInNoPlaylist(readStick(stick)).tracks) {
         if (keys.count(key(t.filePath)) != 0) {
             entries.push_back({t.filePath, t.title, t.artist, t.rows});
         }

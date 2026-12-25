@@ -1,0 +1,115 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// Which files a delete of tracks is about (#473): two spellings of one path
+// are one track, two files under one path key are two, and where the stick
+// cannot say, the track is marked. The answer is the test's own, so that
+// every disk runs all of it.
+
+#include "application/use_cases/tracks_to_delete.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+#include "scratch_path.hpp"
+
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+using namespace seabass;
+
+namespace
+{
+
+void require(bool ok, const std::string &what)
+{
+    if (!ok) {
+        std::cerr << "FAIL: " << what << std::endl;
+        std::exit(1);
+    }
+}
+
+domain::Track row(const std::string &format, const std::string &path, const std::string &title, const std::string &playlist = {})
+{
+    domain::Track track;
+    track.format = format;
+    track.filePath = path;
+    track.title = title;
+    if (!playlist.empty()) {
+        track.playlists.push_back({playlist, 0});
+    }
+    return track;
+}
+
+}  // namespace
+
+int main()
+{
+    namespace fs = std::filesystem;
+    const fs::path folder = testing::scratchRoot() / "tracks_to_delete";
+    fs::remove_all(folder);
+    fs::create_directories(folder);
+    const std::string composed = pathToUtf8(folder / pathFromUtf8("Caf\xC3\xA9.mp3"));
+    const std::string decomposed = pathToUtf8(folder / pathFromUtf8("Cafe\xCC\x81.mp3"));
+    const std::string alone = pathToUtf8(folder / "alone.mp3");
+    for (const std::string &file : {composed, decomposed, alone}) {
+        std::ofstream(pathFromUtf8(file)) << file;
+    }
+    int asked = 0;
+    const auto saying = [&asked](std::optional<bool> answer) {
+        asked = 0;
+        return application::SameFile([&asked, answer](const std::string &, const std::string &) {
+            ++asked;
+            return answer;
+        });
+    };
+    const std::vector<domain::PlaylistCatalog> catalogs = {
+        {"rekordbox", {row("rekordbox", composed, "Composed"), row("rekordbox", alone, "Alone")}},
+        {"engine", {row("engine", decomposed, "Decomposed"), row("engine", alone, "Alone"), row("engine", "", "Streamed", "Peak")}},
+    };
+
+    // Tracks in no playlist.
+    {
+        const auto one = application::tracksInNoPlaylist(catalogs, saying(true));
+        require(one.tracks.size() == 2 && one.tracks[1].rows.size() == 2 && !one.tracks[1].fileUnsure,
+                "two spellings of one file are one track");
+        require(asked == 1, "the stick is asked about the one path spelled twice, not " + std::to_string(asked) + " times");
+        const auto two = application::tracksInNoPlaylist(catalogs, saying(false));
+        require(two.tracks.size() == 3 && two.tracks[1].filePath == composed && two.tracks[2].filePath == decomposed
+                    && two.tracks[1].rows.size() == 1 && two.tracks[2].rows.size() == 1,
+                "two files are two tracks");
+        require(!two.tracks[1].fileUnsure && !two.tracks[2].fileUnsure, "neither of them in doubt");
+        const auto unsure = application::tracksInNoPlaylist(catalogs, saying(std::nullopt));
+        require(unsure.tracks.size() == 2 && unsure.tracks[1].fileUnsure && !unsure.tracks[0].fileUnsure,
+                "no answer marks that track and no other");
+        const std::vector<domain::PlaylistCatalog> plain = {catalogs[0]};
+        application::tracksInNoPlaylist(plain, saying(true));
+        require(asked == 0, "nothing is asked where every path has one spelling");
+    }
+    // A spelling that opens nothing is no second file: a stick may answer
+    // "not there" for another spelling of a file it has.
+    {
+        std::vector<domain::PlaylistCatalog> missing = catalogs;
+        missing[1].tracks[0].filePath = pathToUtf8(folder / pathFromUtf8("CAF\xC3\xA9.mp3"));
+        const auto scan = application::tracksInNoPlaylist(missing, saying(true));
+        require(scan.tracks.size() == 2 && scan.tracks[1].rows.size() == 2 && !scan.tracks[1].fileUnsure,
+                "it goes with the one file that is there");
+    }
+    // A stop is heard while the paths are read.
+    {
+        bool stopped = false;
+        try {
+            application::tracksInNoPlaylist(catalogs, saying(true), [] { throw std::runtime_error("stop"); });
+        } catch (const std::runtime_error &) {
+            stopped = true;
+        }
+        require(stopped, "a stop ends it");
+    }
+
+    std::cout << "tracks_to_delete_test: all cases passed\n";
+    return 0;
+}

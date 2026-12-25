@@ -102,15 +102,6 @@ void fillGapsFrom(domain::Track &into, const domain::Track &from)
     }
 }
 
-// The file a spelling stands for among the spellings of one path key, and
-// whether it could not be told apart from another one.
-struct SpelledFile
-{
-    std::size_t file = 0;
-    bool unsure = false;
-    bool missing = false;  // opens nothing, and goes with a file that opens
-};
-
 SameFile orAskTheStick(const SameFile &same, infrastructure::paths::FolderNames &folders)
 {
     if (same) {
@@ -121,8 +112,16 @@ SameFile orAskTheStick(const SameFile &same, infrastructure::paths::FolderNames 
     };
 }
 
-// The key ignores letter case and the composed form of accents, so a
-// case-sensitive or exFAT stick can hold two files under one key (#432).
+std::size_t alikeAt(const std::vector<std::string> &spellings, const std::string &path)
+{
+    const auto found = std::find_if(spellings.begin(), spellings.end(), [&path](const std::string &spelling) {
+        return infrastructure::paths::spelledAlike(spelling, path);
+    });
+    return static_cast<std::size_t>(found - spellings.begin());
+}
+
+}  // namespace
+
 std::vector<SpelledFile> tellFilesApart(const std::vector<std::string> &spellings, const SameFile &sameFile)
 {
     std::vector<SpelledFile> told(spellings.size());
@@ -191,16 +190,6 @@ std::vector<SpelledFile> tellFilesApart(const std::vector<std::string> &spelling
     }
     return told;
 }
-
-std::size_t alikeAt(const std::vector<std::string> &spellings, const std::string &path)
-{
-    const auto found = std::find_if(spellings.begin(), spellings.end(), [&path](const std::string &spelling) {
-        return infrastructure::paths::spelledAlike(spelling, path);
-    });
-    return static_cast<std::size_t>(found - spellings.begin());
-}
-
-}  // namespace
 
 std::optional<std::size_t> spellingNamed(const std::vector<std::string> &spellings, const std::string &path,
                                          const SameFile &same)

@@ -21,6 +21,22 @@ namespace seabass::application
 // is what an empty one means.
 using SameFile = std::function<std::optional<bool>(const std::string &, const std::string &)>;
 
+// The file a spelling stands for among the spellings of one path key, and
+// whether it could not be told apart from another one.
+struct SpelledFile
+{
+    std::size_t file = 0;
+    bool unsure = false;
+    bool missing = false;  // opens nothing, and goes with a file that opens
+};
+
+// Per spelling, its file: normalizedPathKey ignores letter case and the
+// composed form of accents, so a stick can hold two files under one key
+// (#432). By `sameFile`, not empty here. A spelling that opens nothing is no
+// file of its own: FAT32 may answer "not there" for another spelling of a
+// file it has.
+std::vector<SpelledFile> tellFilesApart(const std::vector<std::string> &spellings, const SameFile &sameFile);
+
 // Turns rows into files: one Track per distinct file path, with every
 // format's row for it recorded in Track::catalogRows.
 //

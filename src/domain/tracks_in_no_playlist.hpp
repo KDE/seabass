@@ -25,6 +25,9 @@ struct TrackInNoPlaylist
     // Every library's row for the file, one per row (a file imported twice
     // into one library has two).
     std::vector<Track> rows;
+    // The stick has two files whose paths the libraries' spellings of this
+    // one could mean, and cannot tell which: not to be deleted (#473).
+    bool fileUnsure = false;
 };
 
 struct NoPlaylistScan

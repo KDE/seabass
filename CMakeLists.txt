@@ -767,6 +767,7 @@ add_library(seabass_core STATIC
     src/infrastructure/scratch_database_vfs.cpp
     src/application/prefetch_registry.cpp
     src/application/use_cases/collapse_catalog_rows.cpp
+    src/application/use_cases/tracks_to_delete.cpp
     src/application/use_cases/export_rekordbox_xml.cpp
     src/application/use_cases/real_file_sizes.cpp
     src/application/use_cases/fill_file_sizes.cpp
@@ -3034,6 +3035,11 @@ add_executable(collapse_catalog_rows_test tests/collapse_catalog_rows_test.cpp)
 target_include_directories(collapse_catalog_rows_test PRIVATE src)
 target_link_libraries(collapse_catalog_rows_test PRIVATE seabass_core)
 add_test(NAME collapse_catalog_rows_test COMMAND collapse_catalog_rows_test)
+
+add_executable(tracks_to_delete_test tests/tracks_to_delete_test.cpp)
+target_include_directories(tracks_to_delete_test PRIVATE src tests)
+target_link_libraries(tracks_to_delete_test PRIVATE seabass_core)
+add_test(NAME tracks_to_delete_test COMMAND tracks_to_delete_test)
 
 add_executable(unreferenced_tracks_test tests/unreferenced_tracks_test.cpp)
 target_include_directories(unreferenced_tracks_test PRIVATE src)

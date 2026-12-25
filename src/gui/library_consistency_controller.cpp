@@ -23,6 +23,7 @@
 #include "application/prefetch_registry.hpp"
 #include "application/track_file_presence.hpp"
 #include "application/use_cases/find_unreferenced_files.hpp"
+#include "application/use_cases/tracks_to_delete.hpp"
 #include "application/use_cases/unreferenced_tracks.hpp"
 #include "domain/clustered_cue.hpp"
 #include "domain/moved_files.hpp"
@@ -1050,7 +1051,7 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                     result.unresolvedPlaylistEntries =
                         infrastructure::engine::unresolvedPlaylistEntries(enginePath.toStdString());
                 }
-                result.noPlaylist = domain::findTracksInNoPlaylist(catalogs, key);
+                result.noPlaylist = application::tracksInNoPlaylist(catalogs, {}, stopBetween);
                 result.playlistsChecked = true;
             } catch (const application::OperationCancelled &) {
                 throw;
@@ -3704,8 +3705,13 @@ void LibraryConsistencyController::deleteTracksInNoPlaylist(const QStringList &f
     std::vector<DeleteTracksChange::Entry> entries;
     std::set<std::string> staged;
     QStringList leftOut;
+    QStringList unsure;  // whose file cannot be told from another one (#473)
     for (const auto &t : m_noPlaylist.tracks) {
         if (wanted.count(t.filePath)) {
+            if (t.fileUnsure) {
+                unsure << QString::fromStdString(t.title.empty() ? t.filePath : t.title);
+                continue;
+            }
             if (changing.count(application::normalizedPathKey(t.filePath)) != 0) {
                 leftOut << QString::fromStdString(t.title.empty() ? t.filePath : t.title);
                 continue;
@@ -3719,7 +3725,7 @@ void LibraryConsistencyController::deleteTracksInNoPlaylist(const QStringList &f
     if (!m_stagedNoPlaylistFiles.empty()) {
         unstageTracksInNoPlaylist();
     }
-    const QString leftOutWords =
+    QString leftOutWords =
         leftOut.isEmpty() ? QString()
         : leftOut.size() == 1
             ? QStringLiteral("\"%1\" is not deleted: a repair staged on this page changes its rows. Save that "
@@ -3728,6 +3734,18 @@ void LibraryConsistencyController::deleteTracksInNoPlaylist(const QStringList &f
             : QStringLiteral("%1 tracks are not deleted: a repair staged on this page changes their rows. Save that "
                              "first, then delete them.")
                   .arg(leftOut.size());
+    if (!unsure.isEmpty()) {
+        leftOutWords += (leftOutWords.isEmpty() ? QString() : QStringLiteral(" "))
+            + (unsure.size() == 1
+                   ? QStringLiteral("\"%1\" is not deleted: the stick may have more than one file of this name, with "
+                                    "other accents or capitals, and Seabass cannot tell which one each library means. "
+                                    "Settle its missing files in Library Health and Save, then delete it.")
+                         .arg(unsure.front())
+                   : QStringLiteral("%1 tracks are not deleted: the stick may have more than one file of their names, "
+                                    "with other accents or capitals, and Seabass cannot tell which one each library "
+                                    "means. Settle their missing files in Library Health and Save, then delete them.")
+                         .arg(unsure.size()));
+    }
     if (entries.empty()) {
         if (!leftOutWords.isEmpty()) {
             setErrorMessage(leftOutWords);
