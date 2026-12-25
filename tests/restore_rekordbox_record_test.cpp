@@ -28,8 +28,13 @@
 // 3. A backup that holds no database (music only) leaves the record.
 // 4. A backup of the rekordbox library alone takes it away all the same.
 // 5. A record that cannot be removed is a warning, and the restore goes on.
+// 6. A restore that writes no library file (all are the backup's) leaves
+//    the record.
 //
-// argv[1]: tests/fixtures/anonymized_library. argv[2] (optional): 1 to 5,
+// In 2, 4 and 5 export.pdb changed since the backup, so the restore
+// writes it.
+//
+// argv[1]: tests/fixtures/anonymized_library. argv[2] (optional): 1 to 6,
 // one case alone.
 
 #include <QCoreApplication>
@@ -449,6 +454,16 @@ void writeFile(const fs::path &file, const std::string &content)
     out << content;
 }
 
+// A save since the backup: export.pdb changed (a rating), a minute later,
+// as a save that is not in the same second as the backup: the restore
+// tells files apart by size and time. The restore writes it back.
+void rekordboxChangedSinceBackup(const testing::EngineChangeStick &stick)
+{
+    setRekordboxRating(stick, testing::rekordboxTracks(stick, 1).front(), 5);
+    const fs::path pdb = stick.pioneer / "rekordbox" / "export.pdb";
+    fs::last_write_time(pdb, fs::last_write_time(pdb) + std::chrono::minutes(1));
+}
+
 // 2.
 void testMusicFails(const fs::path &fixture)
 {
@@ -459,14 +474,7 @@ void testMusicFails(const fs::path &fixture)
     const fs::path music = stick.root / "Contents" / "fails.mp3";
     writeFile(music, std::string(5000, 'm'));
     backUp(stick.root, archive);
-    // A save since the backup: export.pdb changed, and the record.
-    setRekordboxRating(stick, testing::rekordboxTracks(stick, 1).front(), 5);
-    {
-        // A minute later, as a save that is not in the same second as the
-        // backup: the restore tells files apart by size and time.
-        const fs::path pdb = stick.pioneer / "rekordbox" / "export.pdb";
-        fs::last_write_time(pdb, fs::last_write_time(pdb) + std::chrono::minutes(1));
-    }
+    rekordboxChangedSinceBackup(stick);
     testing::plantBaseline(stick, someRecord(stick));
     assert(fs::exists(testing::baselineFileOf(stick)));
     // The music file gone, and a folder at its place: its write fails.
@@ -516,6 +524,7 @@ void testOneLibrary(const fs::path &fixture)
     const fs::path archive = testing::scratchRoot() / "restore_record_476_one_library_backups" / "STICK.zip";
     fs::remove_all(archive.parent_path());
     backUp(rekordboxOnly, archive);
+    rekordboxChangedSinceBackup(stick);
     testing::plantBaseline(stick, someRecord(stick));
     const app::RestoreSummary summary = restore(archive, stick.root);
     assert(summary.status == app::RestoreSummary::Status::Restored);
@@ -535,6 +544,7 @@ void testRecordStays(const fs::path &fixture)
     const fs::path archive = testing::scratchRoot() / "restore_record_476_cannot_remove_backups" / "STICK.zip";
     fs::remove_all(archive.parent_path());
     backUp(stick.root, archive);
+    rekordboxChangedSinceBackup(stick);
     const fs::path record = testing::baselineFileOf(stick);
     writeFile(record / "in the way", "x");
     const app::RestoreSummary summary = restore(archive, stick.root);
@@ -551,6 +561,30 @@ void testRecordStays(const fs::path &fixture)
     std::cout << "case 5 (a record that stays is a warning) OK\n";
 }
 
+
+// 6. Every library file on the stick is the backup's: the restore writes
+//    none of them, so the record still describes the stick and stays.
+//    Without it, Sync would tick what only rekordbox has as added there.
+void testLibrariesUnchanged(const fs::path &fixture)
+{
+    std::cout << "case 6: a restore that writes no library file\n";
+    const auto stick = testing::makeEngineChangeStick(fixture, "restore_record_476_unchanged");
+    const fs::path archive = testing::scratchRoot() / "restore_record_476_unchanged_backups" / "STICK.zip";
+    fs::remove_all(archive.parent_path());
+    const fs::path music = stick.root / "Contents" / "gone.mp3";
+    writeFile(music, std::string(6000, 'g'));
+    backUp(stick.root, archive);
+    testing::plantBaseline(stick, someRecord(stick));
+    fs::remove(music);  // the restore has something to write, but no library file
+    const app::RestoreSummary summary = restore(archive, stick.root);
+    assert(summary.status == app::RestoreSummary::Status::Restored);
+    assert(summary.filesWritten == 1 && fs::exists(music));
+    const bool kept = fs::exists(testing::baselineFileOf(stick));
+    std::cout << "  record after the restore: " << (kept ? "still there" : "gone") << "\n";
+    assert(kept && "no library file was written, so the record stays");
+    std::cout << "case 6 (libraries as the backup has them leave the record) OK\n";
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -558,7 +592,7 @@ int main(int argc, char **argv)
     std::cout << std::unitbuf;  // every line out before a failed assert ends the run
     seabass::tests::assumeNothingElseRunning();
     if (argc < 2) {
-        std::cerr << "usage: restore_rekordbox_record_test <tests/fixtures/anonymized_library> [1-5]\n";
+        std::cerr << "usage: restore_rekordbox_record_test <tests/fixtures/anonymized_library> [1-6]\n";
         return 2;
     }
     qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
@@ -586,6 +620,9 @@ int main(int argc, char **argv)
     }
     if (which.empty() || which == "5") {
         testRecordStays(fixture);
+    }
+    if (which.empty() || which == "6") {
+        testLibrariesUnchanged(fixture);
     }
     std::cout << "restore_rekordbox_record_test: all cases OK\n";
     return 0;

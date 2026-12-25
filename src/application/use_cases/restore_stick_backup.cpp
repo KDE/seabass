@@ -1553,14 +1553,18 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
 namespace {
 // Sync after Rekordbox Export's record of the stick (#476): what the
 // libraries were when a Sync last saved. A backup without one was taken
-// before that Sync, so once it brings back a library database (either
+// before that Sync, so once the restore writes a library database (either
 // one alone too) the record describes libraries the stick no longer
 // has, and Sync would take the restored rekordbox values for changes made
 // in rekordbox and tick them over the player's. It goes before the first
 // file is written: a file that fails, or a run that stops part way,
 // leaves libraries the record does not describe either. Sync then asks
-// as on a stick it never recorded. A failed removal is a warning.
-void removeRecordTheBackupLacks(const fs::path &targetRoot, const RestorePlan &plan, RestoreSummary &summary)
+// as on a stick it never recorded. A restore that writes no library file
+// leaves the record: without one, Sync takes what only rekordbox has for
+// added there (a playlist deleted on the player would come back). A
+// failed removal is a warning.
+void removeRecordTheBackupLacks(const fs::path &targetRoot, const RestorePlan &plan,
+                                const std::set<std::string> &setsHeldOnTarget, RestoreSummary &summary)
 {
     const fs::path record = infrastructure::paths::stickRekordboxBaseline(targetRoot);
     const std::string recordKey = normalizedPathKey(pathToGenericUtf8(record.lexically_relative(targetRoot)));
@@ -1569,16 +1573,18 @@ void removeRecordTheBackupLacks(const fs::path &targetRoot, const RestorePlan &p
         databases.insert(normalizedPathKey(database));
     }
     databases.insert(normalizedPathKey(pathToGenericUtf8(engine::engineMainDatabasePath(targetRoot).lexically_relative(targetRoot))));
-    bool bringsDatabase = false;
+    bool writesLibrary = false;
     for (const PlannedEntry &file : plan.files) {
         const std::string key = normalizedPathKey(pathToGenericUtf8(file.relative));
         if (key == recordKey) {
             return;  // the backup's own record is restored with its libraries
         }
-        bringsDatabase = bringsDatabase || databases.count(key) != 0;
+        const bool written = !file.unchanged && !(file.databaseMember && setsHeldOnTarget.count(file.setMainPath) != 0);
+        const std::string library = file.databaseMember ? normalizedPathKey(file.setMainPath) : key;
+        writesLibrary = writesLibrary || (written && databases.count(library) != 0);
     }
     std::error_code ec;
-    if (!bringsDatabase || !fs::exists(fs::symlink_status(longPathSafe(record), ec))) {
+    if (!writesLibrary || !fs::exists(fs::symlink_status(longPathSafe(record), ec))) {
         return;
     }
     std::string failure;
@@ -1808,7 +1814,6 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                          + std::to_string(plan.bytesToWrite + options.freeSpaceMarginBytes) + " bytes, "
                          + std::to_string(*freeBytes) + " available");
     }
-    removeRecordTheBackupLacks(options.targetRoot, plan, summary);
 
     // The folders of what is restored are made only while the target is there (execute() refused one that
     // was not, above): a target pulled during the restore (a stick, or a folder that went with it) must not be
@@ -1823,18 +1828,6 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         return infrastructure::paths::makeFolderOnStick(longPathSafe(folder),
                                                         options.targetIsStick ? options.targetRoot : fs::path(), madeEc);
     };
-
-    for (const PlannedEntry &dir : plan.directories) {
-        fs::path target = options.targetRoot / dir.relative;
-        if (!fs::is_directory(target, ec)) {
-            if (makeTargetFolder(target, ec) && !ec) {
-                ++summary.directoriesCreated;
-            } else if (ec) {
-                summary.writeErrors.push_back(dir.name + ": " + ec.message());
-                ec.clear();
-            }
-        }
-    }
 
     std::map<std::string, const ManifestRow *> rowsByPath;
     for (const ManifestRow &row : opened.manifest->rows) {
@@ -1857,6 +1850,19 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         const std::uint64_t onTarget = fs::file_size(longPathSafe(options.targetRoot / file.relative), existsEc);
         if (!existsEc && onTarget >= rowIt->second->salvagedFromSize) {
             setsHeldOnTarget.insert(file.setMainPath);
+        }
+    }
+    removeRecordTheBackupLacks(options.targetRoot, plan, setsHeldOnTarget, summary);
+
+    for (const PlannedEntry &dir : plan.directories) {
+        fs::path target = options.targetRoot / dir.relative;
+        if (!fs::is_directory(target, ec)) {
+            if (makeTargetFolder(target, ec) && !ec) {
+                ++summary.directoriesCreated;
+            } else if (ec) {
+                summary.writeErrors.push_back(dir.name + ": " + ec.message());
+                ec.clear();
+            }
         }
     }
 
