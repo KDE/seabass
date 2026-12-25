@@ -1507,7 +1507,11 @@ private:
             titles = en.titles.at(path);
         }
         m_allowed.playlists = {path};
-        const auto rbId = op == 0 ? std::nullopt : rekordboxPlaylistId(titles);
+        auto rbId = op == 0 ? std::nullopt : rekordboxPlaylistId(titles);
+        if (op != 0 && !rbId && m_renamedInRekordbox.contains(titles)) {
+            // rekordbox renamed it and Sync has not carried that over yet.
+            rbId = m_renamedInRekordbox.at(titles);
+        }
         m_note = std::string("player ") + opNames[op] + " '" + path + "'";
 
         LibraryCatalogCache::instance().waitUntilPrefetchIdle();
@@ -1614,6 +1618,7 @@ private:
         }
         m_allowed.playlists = {path, renamed};
         m_rekordboxRename = {path, renamed};
+        m_renamedInRekordbox[titles] = *id;
         for (const auto &catalog : m_stick.catalogs) {
             if (catalog != "engine") {
                 m_allowed.listCatalogs.insert(catalog);
@@ -1918,6 +1923,7 @@ private:
     std::vector<Exemption> m_exemptions;
     std::vector<ListPending> m_listPending;
     std::optional<std::pair<std::string, std::string>> m_rekordboxRename;  // this step's, from and to
+    std::map<std::vector<std::string>, std::uint32_t> m_renamedInRekordbox;  // old titles, rekordbox id
     std::optional<ListExemption> m_listLanded;
     std::vector<ListExemption> m_listExemptions;
     Allowed m_allowed;
