@@ -254,6 +254,11 @@ QString padEditRefusal(const PadEdit &edit, const PadHeld &held, const TrackRows
             .arg(edit.pad);
     }
     if (mp3TimingChangedSince(held, rows)) {
+        if (edit.kind == PadEdit::Kind::Clear || edit.kind == PadEdit::Kind::Label) {
+            return QStringLiteral("the setting \"Correct MP3 cue timing between rekordbox and Engine\" was changed in "
+                                  "Preferences after this change was made, and Seabass now reads Engine's cue points at other "
+                                  "places. Look at the track in Browse Library, then make the change again.");
+        }
         return QStringLiteral("the setting \"Correct MP3 cue timing between rekordbox and Engine\" was changed in "
                               "Preferences after this change was made, and the cue would be at another place in Engine than "
                               "the one chosen. Look at the track in Browse Library, then make the change again.");

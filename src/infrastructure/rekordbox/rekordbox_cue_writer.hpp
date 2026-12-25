@@ -199,14 +199,15 @@ public:
     // a pad to be free. Every other entry and byte of the lists stays,
     // where the two disagree as well: no list is built from the other.
     //
-    // With `moves` each list's entry keeps its bytes but the place, and in
-    // the newer list the name and colour `label` has; otherwise, and in a list without one, the entry is new, with the cue's
-    // name and exact colour. A new one of the older list goes where
-    // rekordbox has it: pads 1 to 3 in the .DAT, 4 to 8 in the .EXT, in the
-    // order the list runs. Only a file whose bytes change is written, with
-    // the read-back and the put-back of writeCuesToAnalysisFile(); false
-    // when neither does. Throws, writing nothing, without both files, on a
-    // damaged list, and on a pad a list has twice (hotCuePadOf()).
+    // With `moves` each list's entry keeps its bytes but the place, and in the
+    // newer list the name and colour `label` has; otherwise, and in a list
+    // without one, the entry is new, with the cue's name and exact colour. A
+    // new one of the older list goes where rekordbox has it: pads 1 to 3 in the
+    // .DAT, 4 to 8 in the .EXT, in the order the list runs. Only a file whose
+    // bytes change is written, with the read-back and the put-back of
+    // writeCuesToAnalysisFile(); false when neither does. Throws, writing
+    // nothing, without both files, on a damaged list, and on a pad a list has
+    // twice (hotCuePadOf()).
     bool writeHotCuePad(const std::string &analyzePath, int pad, const std::optional<domain::CuePoint> &cue, bool moves,
                         const domain::CueLabel &label = {}, const BeforeWrite &beforeWrite = {});
 

@@ -2390,6 +2390,7 @@ void refusedAtStaging()
     // MP3 cue timing switched in Preferences since the pad was read.
     {
         const PadHeld held = stick.held(6);
+        const PadHeld stickAsRead = stick.held(1);
         TrackRows mp3 = rows;
         mp3.engine.spelling = "../Contents/a.mp3";
         TrackRows flac = rows;
@@ -2401,6 +2402,12 @@ void refusedAtStaging()
         domain::MatchingPolicy::setCorrectMp3CueTiming(!held.mp3TimesCorrected);
         check(why(mp3).contains("Correct MP3 cue timing") && why(mp3).contains("make the change again"),
               "an MP3 and the setting changed: " + why(mp3).toStdString());
+        check(why(mp3).contains("than the one chosen"), "a place was chosen");
+        for (const PadEdit &edit : {clear(1), label(1, "Neu")}) {
+            const QString text = padEditRefusal(edit, stickAsRead, mp3);
+            check(text.contains("Correct MP3 cue timing") && text.contains("make the change again") && !text.contains("chosen"),
+                  "no place was chosen: " + text.toStdString());
+        }
         check(why(flac).isEmpty() && why(withoutEngine).isEmpty(), "nothing moves for a FLAC, or without Engine");
         domain::MatchingPolicy::setCorrectMp3CueTiming(held.mp3TimesCorrected);
         check(why(mp3).isEmpty(), "and back again");

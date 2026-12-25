@@ -107,6 +107,9 @@ PadEdit oneEdit(const PadEdit &first, const PadEdit &then)
 {
     using Kind = PadEdit::Kind;
     if (then.kind == Kind::Set || then.kind == Kind::Clear) {
+        // A Set after a Clear is written over the cue still on the stick, so
+        // OneLibrary's row of the pad stays, and its place in a hot cue bank
+        // list with it: saved apart, the Clear would take both away.
         return then;
     }
     if (first.kind == Kind::Clear) {
