@@ -154,6 +154,11 @@ TestCase {
             .map((child) => child.resources[0].autoRepeat);
         compare(repeating(keys), Array(8).fill(false), "a key held down sets one cue");
         compare(repeating(shortcuts), Array(8).fill(true), "and jumps on as before");
+        // With a modifier only the two together, and not the digit alone.
+        keys.modifier = "Ctrl+";
+        keyClick(Qt.Key_4);
+        keyClick(Qt.Key_5, Qt.ControlModifier);
+        compare(pressed, [3, 8, 5]);
     }
     Component {
         id: ownKeysComponent

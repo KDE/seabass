@@ -24,6 +24,8 @@ Item {
     property var press: (number) => root.playbackController.jumpToHotCue(number)
     // Whether a key held down goes on pressing.
     property bool repeats: true
+    // Held with the digit: "Ctrl+".
+    property string modifier: ""
 
     visible: false
 
@@ -35,7 +37,7 @@ Item {
                 readonly property int number: index + 1
                 // The keypad's digits match these too: Qt tries a keypad key
                 // without its keypad modifier when nothing claims it as is.
-                sequence: String(number)
+                sequence: root.modifier + number
                 autoRepeat: root.repeats
                 enabled: root.active && root.playbackController !== null && root.playbackController.hasTrack
                 onActivated: root.press(number)
