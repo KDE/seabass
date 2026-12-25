@@ -8,6 +8,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -85,6 +86,142 @@ std::string readWholeFile(const fs::path &path)
 {
     std::ifstream in(path, std::ios::binary);
     return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+// Runs one statement on the fixture's database.
+void execOn(const fs::path &pioneerRoot, const std::string &sql)
+{
+    const std::string dbPath = OneLibraryCueWriter::dbPathFor(pathToUtf8(pioneerRoot));
+    SqlCipherLibrary lib;
+    SqlCipherDb db(lib, dbPath, /*readOnly=*/false);
+    db.exec(oneLibraryKeyPragma(dbPath));
+    db.exec(sql);
+}
+
+// Every value a query returns, a line a row, through a connection of its own.
+std::string rowsOf(const fs::path &pioneerRoot, const std::string &sql, int columns)
+{
+    const std::string dbPath = OneLibraryCueWriter::dbPathFor(pathToUtf8(pioneerRoot));
+    SqlCipherLibrary lib;
+    SqlCipherDb db(lib, dbPath, /*readOnly=*/true);
+    db.exec(oneLibraryKeyPragma(dbPath));
+    SqlCipherStatement read(db, sql);
+    std::string rows;
+    while (read.step()) {
+        for (int column = 0; column < columns; ++column) {
+            rows += read.columnText(column) + (column + 1 < columns ? "|" : "\n");
+        }
+    }
+    return rows;
+}
+
+// One name in two forms the path key takes for one (#473): the accent in
+// one code point, and in two. ext4, exFAT and FAT32 keep both files side
+// by side; macOS takes them for one.
+const std::string CafeComposed = "Caf\xC3\xA9";
+const std::string CafeDecomposed = "Cafe\xCC\x81";
+
+// The fixture with the columns ratings, comments and playlists need, and
+// without its one row.
+void createTwinFixture(const fs::path &pioneerRoot)
+{
+    createFixture(pioneerRoot);
+    execOn(pioneerRoot, "ALTER TABLE content ADD COLUMN rating integer;");
+    execOn(pioneerRoot, "ALTER TABLE content ADD COLUMN djComment varchar;");
+    execOn(pioneerRoot, "ALTER TABLE playlist ADD COLUMN attribute integer;");
+    execOn(pioneerRoot, "ALTER TABLE playlist ADD COLUMN sequenceNo integer;");
+    execOn(pioneerRoot, "DELETE FROM content;");
+}
+
+bool putFile(const fs::path &file, const std::string &bytes)
+{
+    fs::create_directories(file.parent_path());
+    std::ofstream(file, std::ios::binary) << bytes;
+    return fs::is_regular_file(file);
+}
+
+// Whether `folder`'s disk keeps the two forms of an accent apart.
+bool tellsAccentFormsApart(const fs::path &folder)
+{
+    const fs::path one = folder / pathFromUtf8("probe" + CafeComposed);
+    putFile(one, "x");
+    const bool apart = !fs::exists(folder / pathFromUtf8("probe" + CafeDecomposed));
+    fs::remove(one);
+    return apart;
+}
+
+// Two files under one path key, OneLibrary listing one of them (#473): a
+// write for the other is told there is no row, and the listed one's row,
+// cues and playlists stay as they are. Returns how many checks failed.
+int writesForTheUnlistedTwin()
+{
+    int failures = 0;
+    const auto check = [&](bool ok, const std::string &what) {
+        if (!ok) {
+            std::cerr << "FAIL: unlisted twin: " << what << "\n";
+            ++failures;
+        }
+    };
+    for (const bool composedIsListed : {false, true}) {
+        const fs::path scratch = freshScratch();
+        const fs::path pioneerRoot = scratch / "PIONEER";
+        if (!tellsAccentFormsApart(scratch)) {
+            std::cout << "SKIPPED on a disk that takes both forms of an accent for one name: writes for an unlisted twin\n";
+            return 0;
+        }
+        const std::string listed = composedIsListed ? CafeComposed : CafeDecomposed;
+        const std::string other = composedIsListed ? CafeDecomposed : CafeComposed;
+        createTwinFixture(pioneerRoot);
+        execOn(pioneerRoot, "INSERT INTO content (content_id, title, path, rating, djComment) VALUES "
+                            "(1, 'Listed', '/Contents/" + listed + ".mp3', 2, 'mine'), "
+                            "(2, 'Kept', '/Contents/kept.mp3', 0, '');");
+        execOn(pioneerRoot, "INSERT INTO cue (cue_id, content_id, kind, isActiveLoop, inUsec, outUsec) VALUES "
+                            "(1, 1, 1, 0, 7000000, 0);");
+        execOn(pioneerRoot, "INSERT INTO playlist (playlist_id, name, playlist_id_parent, attribute, sequenceNo) VALUES "
+                            "(5, 'Empty', 0, 0, 0), (6, 'Holding', 0, 0, 1);");
+        execOn(pioneerRoot, "INSERT INTO playlist_content (playlist_id, content_id, sequenceNo) VALUES (6, 1, 1);");
+        const fs::path contents = scratch / "Contents";
+        const std::string listedFile = pathToUtf8(contents / pathFromUtf8(listed + ".mp3"));
+        const std::string otherFile = pathToUtf8(contents / pathFromUtf8(other + ".mp3"));
+        const std::string keptFile = pathToUtf8(contents / "kept.mp3");
+        check(putFile(pathFromUtf8(listedFile), "the listed one") && putFile(pathFromUtf8(otherFile), "the other one")
+                  && putFile(pathFromUtf8(keptFile), "kept"),
+              "the files are made");
+
+        const auto everything = [&] {
+            return rowsOf(pioneerRoot, "SELECT content_id, path, rating, djComment FROM content ORDER BY content_id", 4)
+                + rowsOf(pioneerRoot, "SELECT content_id, kind, inUsec FROM cue ORDER BY cue_id", 3)
+                + rowsOf(pioneerRoot, "SELECT playlist_id, content_id FROM playlist_content ORDER BY playlist_id", 2);
+        };
+        const std::string before = everything();
+        OneLibraryCueWriter writer(pathToUtf8(pioneerRoot));
+        const auto refused = [&](const std::string &what, const auto &write) {
+            bool missing = false;
+            try {
+                write();
+            } catch (const OneLibraryRowMissing &) {
+                missing = true;
+            }
+            check(missing, what + " is told OneLibrary has no row");
+            check(everything() == before, what + " leaves the listed file's row alone: " + everything());
+        };
+        check(!writer.hasTrackAtPath(otherFile), "the other file is not listed");
+        refused("a cue", [&] { writer.writeCuesForPath(otherFile, sampleCues()); });
+        refused("a rating", [&] { writer.writeAnnotationForPath(otherFile, 5, std::nullopt); });
+        refused("a comment", [&] { writer.writeAnnotationForPath(otherFile, std::nullopt, "theirs"); });
+        refused("an add to a playlist", [&] { writer.addToPlaylist("Empty", otherFile); });
+        refused("a removal from a playlist", [&] { writer.removeFromPlaylist("Holding", otherFile); });
+        refused("a removal", [&] { writer.removeTrackByPathReplacingWith(otherFile, keptFile); });
+
+        // The listed file's own writes land.
+        check(writer.hasTrackAtPath(listedFile), "the listed file is listed");
+        writer.writeAnnotationForPath(listedFile, 4, std::nullopt);
+        check(rowsOf(pioneerRoot, "SELECT rating FROM content WHERE content_id = 1", 1) == "4\n", "its rating lands");
+    }
+    if (failures == 0) {
+        std::cout << "case #473 (writes for the unlisted one of two files under one path key) OK\n";
+    }
+    return failures;
 }
 
 }  // namespace
@@ -1656,6 +1793,10 @@ int main()
         if (failures != 0) {
             return 1;
         }
+    }
+
+    if (writesForTheUnlistedTwin() != 0) {
+        return 1;
     }
 
     std::cout << "All onelibrary_cue_writer_test cases passed.\n";
