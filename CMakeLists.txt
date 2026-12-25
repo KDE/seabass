@@ -2847,6 +2847,12 @@ add_executable(no_raw_future_reads_test tests/no_raw_future_reads_test.cpp)
 target_compile_definitions(no_raw_future_reads_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 add_test(NAME no_raw_future_reads_test COMMAND no_raw_future_reads_test)
 
+# Source guard: nothing is named near or far where windows.h, which defines
+# both away, can be in scope. Silent on Linux and macOS, an error on Windows.
+add_executable(no_near_far_names_test tests/no_near_far_names_test.cpp)
+target_compile_definitions(no_near_far_names_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+add_test(NAME no_near_far_names_test COMMAND no_near_far_names_test)
+
 # Source guard: no path crosses between std::string and fs::path through
 # the ANSI code page (src/infrastructure/paths/utf8_path.hpp). Silent on
 # Linux and macOS, a crash or a missing file on Windows.
@@ -9710,7 +9716,7 @@ foreach(_lint_test
         no_em_dashes_test no_file_clock_conversions_test
         no_product_name_spelling_test
         no_float_charconv_test no_large_temp_files_test
-        no_manual_file_urls_test no_narrow_path_conversions_test no_stick_create_directories_test no_unrooted_stick_writers_test
+        no_manual_file_urls_test no_near_far_names_test no_narrow_path_conversions_test no_stick_create_directories_test no_unrooted_stick_writers_test
         no_plain_checkboxes_test no_plain_dialogs_test no_plain_progressbars_test no_qml_multi_arg_test no_control_hovered_tooltip_test
         no_playlist_path_split_test no_qt_audio_decoder_test no_raw_future_reads_test
         no_raw_icon_toolbuttons_test no_silent_toggles_test

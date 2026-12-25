@@ -38,7 +38,7 @@ void check(bool ok, const std::string &what)
     }
 }
 
-void near(double actual, double expected, double tolerance, const std::string &what)
+void isClose(double actual, double expected, double tolerance, const std::string &what)
 {
     if (!(std::abs(actual - expected) <= tolerance)) {
         std::cerr << "FAILED: " << what << ": " << actual << ", expected " << expected << " +- " << tolerance << "\n";
@@ -68,16 +68,16 @@ std::vector<double> trackerBeats(double firstFrame, double bpm, int count)
 void rounding()
 {
     // A whole BPM inside the band wins.
-    near(mixxx::roundBpmWithinRange(123.9, 124.02, 124.1), 124.0, 1e-12, "a whole BPM in the band");
+    isClose(mixxx::roundBpmWithinRange(123.9, 124.02, 124.1), 124.0, 1e-12, "a whole BPM in the band");
     // Under 85 BPM a half BPM is tried before a third.
-    near(mixxx::roundBpmWithinRange(84.4, 84.52, 84.6), 84.5, 1e-12, "a half BPM under 85");
+    isClose(mixxx::roundBpmWithinRange(84.4, 84.52, 84.6), 84.5, 1e-12, "a half BPM under 85");
     // Over 127 BPM a value on two thirds comes before a third: 142.5 is
     // 95 times three halves, while 142.333 would be the third.
-    near(mixxx::roundBpmWithinRange(142.3, 142.4, 142.6), 142.5, 1e-12, "two thirds over 127");
-    near(mixxx::roundBpmWithinRange(127.30, 127.34, 127.38), 382.0 / 3.0, 1e-12, "a third of a BPM");
-    near(mixxx::roundBpmWithinRange(130.55, 130.6, 130.65), 1567.0 / 12.0, 1e-12, "a twelfth of a BPM");
+    isClose(mixxx::roundBpmWithinRange(142.3, 142.4, 142.6), 142.5, 1e-12, "two thirds over 127");
+    isClose(mixxx::roundBpmWithinRange(127.30, 127.34, 127.38), 382.0 / 3.0, 1e-12, "a third of a BPM");
+    isClose(mixxx::roundBpmWithinRange(130.55, 130.6, 130.65), 1567.0 / 12.0, 1e-12, "a twelfth of a BPM");
     // Nothing fits a narrow band around 137.98: the measured tempo stays.
-    near(mixxx::roundBpmWithinRange(137.97, 137.98, 137.99), 137.98, 1e-12, "no snap fits: the centre stays");
+    isClose(mixxx::roundBpmWithinRange(137.97, 137.98, 137.99), 137.98, 1e-12, "no snap fits: the centre stays");
     // The band is open: a snap on its edge does not count.
     check(!mixxx::trySnap(124.0, 124.05, 124.1, 1.0), "a snap on the band's lower edge is refused");
 }
@@ -93,10 +93,10 @@ void constantRegions()
     const std::vector<mixxx::ConstRegion> regions = mixxx::retrieveConstRegions(even, Rate);
     check(regions.size() == 2, "an even list is one region and the end marker, got " + std::to_string(regions.size()));
     if (regions.size() == 2) {
-        near(regions[0].firstBeat, 1000.0, 1e-9, "the region starts at the first beat");
-        near(regions[0].beatLength, 22050.0, 1e-9, "the region's beat length");
-        near(regions[1].beatLength, 0.0, 0.0, "the end marker has no length");
-        near(regions[1].firstBeat, even.back(), 1e-9, "the end marker sits on the last beat");
+        isClose(regions[0].firstBeat, 1000.0, 1e-9, "the region starts at the first beat");
+        isClose(regions[0].beatLength, 22050.0, 1e-9, "the region's beat length");
+        isClose(regions[1].beatLength, 0.0, 0.0, "the end marker has no length");
+        isClose(regions[1].firstBeat, even.back(), 1e-9, "the end marker sits on the last beat");
     }
 
     // One beat 30 ms out is an outlier Mixxx allows; two split the list.
@@ -123,11 +123,11 @@ void constantRegions()
     const std::vector<double> beats = trackerBeats(1000.0, 120.0, 96);
     double bpm = 0.0;
     const std::vector<domain::Beat> grid = baseline::mixxxConstantGrid(beats, static_cast<int>(Rate), 96 * 22050.0 + 5000.0, true, &bpm);
-    near(bpm, 120.0, 0.0, "the grid's tempo");
+    isClose(bpm, 120.0, 0.0, "the grid's tempo");
     check(!grid.empty(), "the grid has beats");
     if (!grid.empty()) {
-        near(grid.front().timeMs, 1000.0 / Rate * 1000.0, Step / 2 / Rate * 1000.0, "the grid's first beat");
-        near(grid[1].timeMs - grid[0].timeMs, 500.0, 1e-9, "the grid's beat length");
+        isClose(grid.front().timeMs, 1000.0 / Rate * 1000.0, Step / 2 / Rate * 1000.0, "the grid's first beat");
+        isClose(grid[1].timeMs - grid[0].timeMs, 500.0, 1e-9, "the grid's beat length");
         check(grid.back().timeMs < (96 * 22050.0 + 5000.0) / Rate * 1000.0, "the grid ends inside the track");
         check(grid.front().beatInBar == 0, "Mixxx finds no downbeat");
     }
@@ -147,14 +147,14 @@ void stepTempo()
     const auto grid = mixxx::makeConstGrid(beats, Rate, true);
     check(grid.has_value(), "a grid for the stepped list");
     if (grid) {
-        near(grid->bpm, 126.0, 0.0, "the longer stretch's tempo");
+        isClose(grid->bpm, 126.0, 0.0, "the longer stretch's tempo");
     }
     // Unrounded: the same stretch's tempo as measured, near 126 but not
     // forced onto it.
     const auto unrounded = mixxx::makeConstGrid(beats, Rate, false);
     check(unrounded.has_value(), "an unrounded grid for the stepped list");
     if (unrounded) {
-        near(unrounded->bpm, 126.0, 0.05, "the unrounded tempo");
+        isClose(unrounded->bpm, 126.0, 0.05, "the unrounded tempo");
     }
 }
 
@@ -224,12 +224,12 @@ void analysers()
         const domain::BeatGridComparison c = domain::compareBeatGrids(analysis.beats, track.beats);
         check(c.tempo == domain::TempoRelation::Same,
               what + ": the same tempo, got " + domain::tempoRelationName(c.tempo));
-        near(c.offset.medianMs, 0.0, StepMs, what + ": median offset within one step");
+        isClose(c.offset.medianMs, 0.0, StepMs, what + ": median offset within one step");
         check(c.hits.within20Ms >= e.minHit20, what + ": beats within 20 ms, got " + std::to_string(c.hits.within20Ms));
         check(c.candidateShape.kind == e.shape,
               what + ": shape " + domain::gridShapeKindName(c.candidateShape.kind));
         if (e.exactBpm > 0.0) {
-            near(c.candidateShape.bpm, e.exactBpm, 1e-6, what + ": the rounded tempo");
+            isClose(c.candidateShape.bpm, e.exactBpm, 1e-6, what + ": the rounded tempo");
         }
         bool noBar = true;
         for (const domain::Beat &beat : analysis.beats) {
