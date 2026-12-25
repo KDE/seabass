@@ -171,6 +171,9 @@ TestCase {
     function open(options) {
         const o = options || {};
         const player = createTemporaryObject(playerComponent, testCase, Object.assign({position: 60120}, o.player || {}));
+        // Keys go to the active window, which test_everythingFits' may have been.
+        testCase.Window.window.requestActivate();
+        tryCompare(testCase.Window.window, "active", true);
         // Off the pads, where the test before may have left it.
         mouseMove(testCase, 1, 1);
         const pads = o.edits === false ? null : createTemporaryObject(padsComponent, testCase, o.pads || {});
@@ -219,9 +222,14 @@ TestCase {
         fail("no entry " + name);
         return null;
     }
+    // An entry chosen. The keys are the pads' again once the menu has faded.
+    function choose(menu, name) {
+        mouseClick(entry(menu, name));
+        tryCompare(menu, "visible", false);
+    }
     // The panel of a pad, open with the keyboard in the name.
     function panelOf(bar, pad) {
-        mouseClick(entry(menuOf(bar, pad), "cuePadLabel"));
+        choose(menuOf(bar, pad), "cuePadLabel");
         const panel = findChild(bar, "cuePadPanel");
         tryCompare(panel, "opened", true);
         tryCompare(part(panel, "cuePadNameField"), "activeFocus", true);
@@ -241,6 +249,7 @@ TestCase {
         // Cleared and not saved: free again.
         press(t, data.tag, 5);
         compare(t.pads.sets, [[6, 60120], [5, 60120]]);
+        compare(findChild(t.bar, "cuePadMenu").visible, false, "nor a menu");
         compare(t.player.jumps, []);
         compare(t.player.seeks, [], "and the player stays where it is");
     }
@@ -423,6 +432,7 @@ TestCase {
         press(t, "click", 6);
         compare(t.pads.sets, []);
         compare(t.status.text, "The hot cues of this track could not be read.");
+        waitForPolish(testCase.Window.window);
         mouseClick(part(t.popup, "cuePadReadAgain"));
         compare(t.pads.reads, 1);
     }
@@ -483,7 +493,7 @@ TestCase {
         keyClick(Qt.Key_6);
         compare(t.pads.sets, [], "a digit is not a pad while the menu is open");
         compare(entry(menu, "cuePadTakeBack").text, "Take Back");
-        mouseClick(entry(menu, "cuePadTakeBack"));
+        choose(menu, "cuePadTakeBack");
         compare(t.pads.taken, [4]);
         tryCompare(menu, "visible", false);
         if (data.tag === "right click" || data.tag === "menu key") {
@@ -534,7 +544,7 @@ TestCase {
         const t = open();
         let menu = menuOf(t.bar, t.pad(1));
         compare(entry(menu, "cuePadMove").text, "Move Here (1:00.170)", "as the libraries will have it");
-        mouseClick(entry(menu, "cuePadMove"));
+        choose(menu, "cuePadMove");
         compare(t.pads.moves, [[1, 60120]]);
         compare(t.player.jumps, []);
         keyClick(Qt.Key_3, Qt.ControlModifier);
@@ -550,12 +560,12 @@ TestCase {
         menu = menuOf(t.bar, t.pad(1));
         t.popup.advanceClock(0.5);
         verify(t.popup.centerMs > before + 400, "it plays on");
-        mouseClick(entry(menu, "cuePadMove"));
+        choose(menu, "cuePadMove");
         verify(t.pads.moves[3][1] < before + 100, "moved to " + t.pads.moves[3][1] + ", asked for at " + before);
     }
     function test_setInEveryLibrary() {
         const t = open();
-        mouseClick(entry(menuOf(t.bar, t.pad(3)), "cuePadEverywhere"));
+        choose(menuOf(t.bar, t.pad(3)), "cuePadEverywhere");
         compare(t.pads.everywhere, [3]);
     }
 
@@ -574,7 +584,7 @@ TestCase {
         compare(ringed(), [3]);
         keyClick(Qt.Key_Backspace);
         compare(t.pads.cleared, [1, 3], "a Mac's Delete key");
-        mouseClick(entry(menuOf(t.bar, t.pad(4)), "cuePadClear"));
+        choose(menuOf(t.bar, t.pad(4)), "cuePadClear");
         compare(t.pads.cleared, [1, 3, 4], "from the menu");
         compare(ringed(), [4]);
         // With the keyboard on a pad there is one ring, not two.
@@ -768,7 +778,9 @@ TestCase {
         const pads = createTemporaryObject(padsComponent, testCase);
         const w = createTemporaryObject(windowComponent, testCase, {width: data.width, height: data.height, player: player,
                                                                       pads: pads});
-        tryCompare(w, "visible", true);
+        // The keyboard is in the panel only of an active window.
+        w.requestActivate();
+        tryCompare(w, "active", true);
         const popup = w.popup;
         if (data.both) {
             popup.sides = originalSides();
