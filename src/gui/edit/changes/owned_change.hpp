@@ -61,6 +61,7 @@ public:
     QStringList formatsTouched() const override;
     QString owner() const override;
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
+    std::vector<ImageAdded> imagesAdded() const override;
     std::vector<RekordboxWrite> rekordboxWrites() const override;
     void beforeSave(SaveContext &ctx) override;
     ChangeOutcome apply(SaveContext &ctx) override;

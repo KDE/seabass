@@ -94,6 +94,11 @@ std::vector<BackupTarget> OwnedChange::filesToBackup(SaveContext &ctx) const
     return m_inner->filesToBackup(ctx);
 }
 
+std::vector<ImageAdded> OwnedChange::imagesAdded() const
+{
+    return m_inner->imagesAdded();
+}
+
 std::vector<RekordboxWrite> OwnedChange::rekordboxWrites() const
 {
     return m_inner->rekordboxWrites();

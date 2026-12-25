@@ -114,6 +114,7 @@ public:
     QString unit() const override { return QStringLiteral("probes"); }
     QStringList formatsTouched() const override { return {}; }
     void beforeSave(SaveContext &) override { ++m_calls; }
+    std::vector<ImageAdded> imagesAdded() const override { return {{"cover", 7}}; }
     ChangeOutcome apply(SaveContext &) override { return ChangeOutcome::success(); }
 
 private:
@@ -227,6 +228,9 @@ int main(int argc, char **argv)
             OwnedChange probe(rekordboxExportSyncOwner(), std::make_unique<BeforeSaveProbe>(calls));
             probe.beforeSave(ctx);
             assert(calls == 1 && "the step before the save reaches the wrapped change");
+            const auto images = probe.imagesAdded();
+            assert(images.size() == 1 && images[0].source == "cover" && images[0].bytes == 7
+                   && "and so does what covers it brings");
         }
         assert(OwnedChange(rekordboxExportSyncOwner(), syncChange(stick)).id()
                == QStringLiteral("rekordbox-export-sync:sync:engine:6"));

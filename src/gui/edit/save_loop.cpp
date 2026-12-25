@@ -13,10 +13,15 @@
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/rekordbox_baseline_ledger.hpp"
 #include "gui/sleep_inhibitor.hpp"
+#include "infrastructure/backup/stick_space.hpp"
 #include "infrastructure/engine/engine_import_state.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
 
 #include <algorithm>
+#include <cstdint>
 #include <exception>
+#include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -63,9 +68,13 @@ bool importLevel(const infrastructure::engine::RekordboxImportState &state)
 // choice from the player's own menu. So every save that has both
 // catalogs leaves them level, and the player stays quiet.
 //
+// `roomCounted`: the save asked for the room to put Engine's database back
+// before it started. If not, this looks for itself, and leaves the record
+// alone where there is not enough (#470).
+//
 // Returns a warning when the step could not be made, never an error: by
 // now every change the user asked for has landed.
-QString keepImportLevel(SaveContext &ctx, bool wanted)
+QString keepImportLevel(SaveContext &ctx, bool wanted, bool roomCounted)
 {
     if (!wanted) {
         return {};
@@ -86,6 +95,9 @@ QString keepImportLevel(SaveContext &ctx, bool wanted)
         "to import the rekordbox library over the Engine one. Library Health can mark it imported (%1)");
     try {
         const std::vector<BackupTarget> targets = keep.filesToBackup(ctx);
+        if (!roomCounted && ctx.shortOfRoom(targets)) {
+            return failed.arg(QStringLiteral("there is not enough room on the stick"));
+        }
         ctx.backupAllNow(targets);
         ctx.beginChange(targets);
         const ChangeOutcome outcome = keep.apply(ctx);
@@ -129,6 +141,40 @@ QString settleImportLevel(SaveContext &ctx)
                           "a Denon player may offer to import the rekordbox library over the Engine one. Library "
                           "Health can mark it imported (%1)")
         .arg(QString::fromStdString(error));
+}
+
+// What the save has to be able to put back: what its changes declare, and
+// Engine's database where one writes it without saying so. Only the first of
+// a batch declares it, and a cancelled save can leave the rest staged. Nor is
+// it always a change: with the import record not level, keepImportLevel()
+// writes it after any save. That one is not counted for a save that writes no
+// library, which is how a full stick gets room. An undo asks for its own room.
+std::vector<BackupTarget> filesTheSaveMayWrite(const std::vector<std::shared_ptr<PendingChange>> &changes,
+                                               const std::vector<BackupTarget> &declared, bool mayWriteExportPdb,
+                                               const SaveContext &ctx)
+{
+    std::vector<BackupTarget> mayWrite = declared;
+    const bool undo = std::any_of(changes.begin(), changes.end(),
+                                  [](const auto &change) { return change->id() == QLatin1String("undo:last-save"); });
+    if (ctx.enginePath().isEmpty() || undo) {
+        return mayWrite;
+    }
+    bool engine = false;
+    bool anyLibrary = false;
+    for (const auto &change : changes) {
+        const QStringList formats = change->formatsTouched();
+        engine = engine || formats.contains(QStringLiteral("engine"));
+        anyLibrary = anyLibrary || !formats.isEmpty();
+    }
+    if (!engine && anyLibrary && !ctx.rekordboxPath().isEmpty()) {
+        const auto record = infrastructure::engine::readRekordboxImportState(ctx.enginePath().toStdString(),
+                                                                             ctx.rekordboxPath().toStdString());
+        engine = record.hasEngineLibrary && record.hasRekordboxLibrary && (mayWriteExportPdb || !importLevel(record));
+    }
+    if (engine) {
+        mayWrite.push_back({FormatWriteSession::databaseFileFor("engine", ctx.enginePath().toStdString()), std::string()});
+    }
+    return mayWrite;
 }
 
 }  // namespace
@@ -229,6 +275,39 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     const size_t backupUnits = ctx.countBackupFiles(upfront);
     const size_t total = backupUnits + changes.size() + 1;
     ctx.progress().start("Saving changes", total);
+
+    // Room for the backup, but not to put the libraries back should a later
+    // write fail (#470): looked at once the backup is made, as it is packed
+    // and its size is known only then, and before anything else is written.
+    // It goes again, so what it took is free once more and part of what is
+    // needed.
+    const std::vector<BackupTarget> mayWrite = filesTheSaveMayWrite(changes, upfront, mayWriteExportPdb, ctx);
+    std::vector<ImageAdded> images;
+    for (const auto &change : changes) {
+        for (ImageAdded &image : change->imagesAdded()) {
+            images.push_back(std::move(image));
+        }
+    }
+    const auto refusedForRoom = [&] {
+        const auto room = ctx.shortOfRoom(mayWrite, images);
+        if (!room) {
+            return false;
+        }
+        ctx.log().record("save: refused before anything was written: it could need " + std::to_string(room->needed)
+                         + " bytes to be put back, the stick has " + std::to_string(room->free));
+        ctx.discardBackupsTakenThisSave();
+        const std::uint64_t free = std::max(
+            infrastructure::backup::freeBytesIfKnown(pathFromUtf8(ctx.stickRoot())).value_or(room->free), room->free);
+        result.error = QStringLiteral("Not saved: there is not enough room on the stick. This save needs %1 MB free, for "
+                                      "its backup and to put everything back should a write fail, and %2 MB is free. "
+                                      "Nothing was changed. Make room on the stick, then save again.")
+                           .arg(megabytesText(room->needed + (free - room->free), true), megabytesText(free, false));
+        ctx.progress().finish();
+        return true;
+    };
+    if (upfront.empty() && refusedForRoom()) {
+        return result;
+    }
     if (!upfront.empty()) {
         // Not "Backing up": on Restore Metadata that read as the page doing
         // the opposite of what was asked. It is the copy Undo Last Save
@@ -238,9 +317,19 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             ctx.backupAllNow(upfront, /*countFiles=*/true);
         } catch (const std::exception &e) {
             // Nothing has been written yet, so refusing here costs the
-            // user nothing and protects everything.
+            // user nothing and protects everything. On a stick this full the
+            // backup is most often what did not fit.
+            if (!ctx.rekordboxPath().isEmpty() || !ctx.enginePath().isEmpty()) {
+                ctx.log().record(std::string("save: could not back up before saving: ") + e.what());
+            }
+            if (refusedForRoom()) {
+                return result;
+            }
             result.error = QStringLiteral("could not back up before saving: %1").arg(QString::fromUtf8(e.what()));
             ctx.progress().finish();
+            return result;
+        }
+        if (refusedForRoom()) {
             return result;
         }
     }
@@ -333,7 +422,13 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     // stays one short of full until the stick is committed.
     ctx.status(QStringLiteral("Committing changes to the stick"));
     ctx.progress().tick(backupUnits + changes.size());
-    QString importWarning = ctx.saveFailed() ? QString() : keepImportLevel(ctx, importLevelWanted);
+    const bool engineCounted = importLevelWanted
+        && std::any_of(mayWrite.begin(), mayWrite.end(),
+                       [key = application::normalizedPathKey(FormatWriteSession::databaseFileFor(
+                            "engine", ctx.enginePath().toStdString()))](const BackupTarget &target) {
+                           return application::normalizedPathKey(target.file) == key;
+                       });
+    QString importWarning = ctx.saveFailed() ? QString() : keepImportLevel(ctx, importLevelWanted, engineCounted);
 
     // ok means "the whole batch went through". A cancel hands the hooks
     // false, so a scratch copy commits what completed; a failed save

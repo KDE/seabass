@@ -63,6 +63,7 @@ public:
     QString verb() const override;
     QStringList formatsTouched() const override;
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
+    std::vector<ImageAdded> imagesAdded() const override;
     ChangeOutcome apply(SaveContext &ctx) override;
 
     // After an apply() that succeeded: the new row's id. -1 before, or

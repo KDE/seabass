@@ -17,8 +17,11 @@
 #include "infrastructure/stick_backup/sqlite_db_set.hpp"
 
 
+#include "infrastructure/backup/cluster_growth.hpp"
 #include "infrastructure/backup/stick_space.hpp"
 
+#include <cctype>
+#include <cstdint>
 #include <map>
 #include <optional>
 #include <set>
@@ -45,6 +48,13 @@ SaveContext::SaveContext(application::CancellationToken cancel, application::Pro
       m_rekordboxPath(std::move(rekordboxPath)),
       m_enginePath(std::move(enginePath))
 {
+}
+
+QString megabytesText(std::uint64_t bytes, bool roundUp)
+{
+    constexpr std::uint64_t Mib = 1024 * 1024;
+    const std::uint64_t tenths = (bytes / Mib) * 10 + ((bytes % Mib) * 10 + (roundUp ? Mib - 1 : 0)) / Mib;
+    return QStringLiteral("%1.%2").arg(tenths / 10).arg(tenths % 10);
 }
 
 // Shared resources die here, after the finish hooks ran (see
@@ -90,11 +100,21 @@ void SaveContext::noteSaveInProgress()
         ids.push_back(backup.id.toStdString());
     }
     const std::string backupDir = infrastructure::backup::backupDirForStickRoot(stickRoot());
+    if (!m_earlierNote) {
+        m_earlierNote = infrastructure::backup::interruptedSaveRecords(backupDir);
+    }
     if (ids.empty()) {
         // Every record this save made is gone again: nothing to undo from,
-        // and no note to say otherwise.
-        infrastructure::backup::clearSaveInProgress(backupDir);
-        return;
+        // and no note to say otherwise. But an earlier save that never
+        // finished still has its backup, so its note goes back.
+        if (m_earlierNote->empty()) {
+            infrastructure::backup::clearSaveInProgress(backupDir);
+            return;
+        }
+        if (infrastructure::backup::interruptedSaveRecords(backupDir) == *m_earlierNote) {
+            return;
+        }
+        ids = *m_earlierNote;
     }
     if (!infrastructure::backup::noteSaveInProgress(backupDir, ids)) {
         // The backup itself is there; only the way back after an
@@ -379,6 +399,117 @@ void SaveContext::backupAllNow(const std::vector<BackupTarget> &targets, bool co
         }
         throw;
     }
+}
+
+namespace
+{
+constexpr std::uint64_t Kib = 1024;
+
+// How long OneLibrary's write-ahead log gets: SQLite folds it from 1000 pages
+// of 4096 bytes on, each with a header of 24, and the commit that gets it
+// there can bring 64 pages more.
+constexpr std::uint64_t OneLibraryLogBytes = (1000 + 64) * (4096 + 24);
+
+std::string lowerCase(std::string text)
+{
+    std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return text;
+}
+
+std::uint64_t bytesOf(const std::string &file)
+{
+    std::error_code ec;
+    const std::uintmax_t bytes = fs::file_size(infrastructure::longPathSafe(pathFromUtf8(file)), ec);
+    return ec ? 0 : static_cast<std::uint64_t>(bytes);
+}
+
+// What a save adds to a file at most: the cues of a full track with their
+// names to an .EXT, their old lists to a .DAT, a few hundred bytes for each
+// change to a record of Seabass's. A database takes new rows into pages it has
+// or adds some; one that grows by more has the second share.
+std::uint64_t addedBySave(const std::string &lowerCaseFile, std::uint64_t changes)
+{
+    if (lowerCaseFile.ends_with(".db") || lowerCaseFile.ends_with(".pdb")) {
+        return 64 * Kib;
+    }
+    if (lowerCaseFile.ends_with(".ext")) {
+        return 8 * Kib;
+    }
+    if (lowerCaseFile.ends_with(".dat")) {
+        return Kib;
+    }
+    return 2 * Kib * std::max<std::uint64_t>(changes, 2);
+}
+}  // namespace
+
+std::optional<SaveContext::ShortOfRoom> SaveContext::shortOfRoom(const std::vector<BackupTarget> &mayWrite,
+                                                                 const std::vector<ImageAdded> &images) const
+{
+    if (!hasStick()) {
+        return std::nullopt;
+    }
+    struct Written
+    {
+        std::string file;
+        std::uint64_t changes = 0;
+        bool created = false;
+    };
+    std::map<std::string, Written> files;
+    for (const BackupTarget &target : mayWrite) {
+        if (!target.file.empty()) {
+            Written &written = files[application::normalizedPathKey(target.file)];
+            written.file = target.file;
+            ++written.changes;
+            written.created = written.created || target.removeOnRestoreIfAbsent;
+        }
+    }
+    std::uint64_t largest = 0;
+    std::uint64_t largestDatabase = 0;
+    std::uint64_t oneLibraryLog = 0;
+    infrastructure::backup::ClusterGrowth growth;
+    for (const auto &[key, written] : files) {
+        const std::uint64_t size = bytesOf(written.file);
+        if (size == 0 && !written.created) {
+            continue;  // not there, and not made either
+        }
+        const std::string name = lowerCase(written.file);
+        largest = std::max(largest, size);
+        if (size > 0 && (name.ends_with(".db") || name.ends_with(".pdb"))) {
+            largestDatabase = std::max(largestDatabase, size);
+            oneLibraryLog = name.ends_with("exportlibrary.db") ? OneLibraryLogBytes : oneLibraryLog;
+        }
+        // A -wal or -journal that is there: the first write folds it in and
+        // removes it, and it goes back whole.
+        for (const std::string &sidecar : walSidecarsOf(written.file)) {
+            const std::uint64_t bytes = bytesOf(sidecar);
+            largest = std::max(largest, bytes);
+            growth.add(0, bytes);
+        }
+        growth.add(size, size + addedBySave(name, written.changes));
+    }
+    if (largestDatabase == 0) {
+        return std::nullopt;
+    }
+    std::set<std::string> counted;
+    for (const ImageAdded &image : images) {
+        if (counted.insert(image.source).second) {
+            // Its row and the links of its pages come with it.
+            growth.add(0, image.bytes + image.bytes / 256 + 4 * Kib);
+        }
+    }
+    std::uint64_t backupsToCome = 0;
+    for (const auto &[label, toCopy] : planBackup(mayWrite).byLabel) {
+        for (const std::string &file : toCopy) {
+            backupsToCome += bytesOf(file);
+        }
+    }
+    const std::optional<std::uint64_t> free = infrastructure::backup::freeBytesIfKnown(pathFromUtf8(stickRoot()));
+    const std::uint64_t needed =
+        largest + std::max(largestDatabase, oneLibraryLog) + growth.bytes() + 1024 * Kib + backupsToCome;
+    if (!free || *free >= needed) {
+        return std::nullopt;
+    }
+    return ShortOfRoom{needed, *free};
 }
 
 void SaveContext::discardBackupsTakenThisSave()

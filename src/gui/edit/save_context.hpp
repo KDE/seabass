@@ -52,6 +52,11 @@ public:
     using std::runtime_error::runtime_error;
 };
 
+// A size in MB with one decimal, as Seabass writes it elsewhere: rounded up
+// for what is needed and down for what is there, so that the two never read
+// alike.
+QString megabytesText(std::uint64_t bytes, bool roundUp);
+
 // Everything one Save shares across the changes it applies. Lives on the
 // worker thread for exactly one save loop; never touched by the GUI.
 //
@@ -178,6 +183,29 @@ public:
     // from what landed) or when the rollback left anything behind (then
     // it is the only way back).
     void discardBackupsTakenThisSave();
+    // Whether the stick has the room to finish a save that may write
+    // `mayWrite` and to put all of it back should a write fail (#470): set,
+    // with both numbers, when it has not. The databases are written in
+    // place, and what goes back is written whole beside what is there, so a
+    // stick that filled up during a save could hold half of it for good.
+    // Needed are:
+    // - the largest file once, for its copy while it is put back;
+    // - the largest database once more, for what the save adds before that:
+    //   a write-ahead log, a scratch copy put in place. For OneLibrary at
+    //   least 4.2 MB, however small it is, as its log gets that long;
+    // - the clusters the files grow by for good (ClusterGrowth), and `images`;
+    // - 1 MB for the log, the note of the save and its folders;
+    // - the backups still to come, at the files' own size.
+    // Not set when the stick can't be measured, where a write that fails says
+    // so, nor when no database is among them: any other file is replaced as
+    // it is put back, and such a save is how a full stick gets room.
+    struct ShortOfRoom
+    {
+        std::uint64_t needed = 0;
+        std::uint64_t free = 0;
+    };
+    std::optional<ShortOfRoom> shortOfRoom(const std::vector<BackupTarget> &mayWrite,
+                                           const std::vector<ImageAdded> &images = {}) const;
     // The id of the backup this save made for `file` (empty if none yet),
     // for records that want to name it (the pending-deletion manifest).
     std::string backupIdOf(const std::string &file) const;
@@ -365,6 +393,9 @@ private:
     std::map<std::string, std::string> m_backedUp;  // normalizedPathKey(file) -> backup id
     std::map<std::string, std::string> m_recordByLabel;  // label -> this save's record for it
     std::vector<UndoableBackup> m_backups;
+    // The records an earlier save that never finished had noted on the stick
+    // when this one first wrote there.
+    std::optional<std::vector<std::string>> m_earlierNote;
     // Declared before m_shared so it is destroyed after it: writers close
     // before the sessions whose scratch copies they may hold open.
     std::map<std::string, std::shared_ptr<void>> m_wholeSaveShared;

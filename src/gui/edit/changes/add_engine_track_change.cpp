@@ -4,7 +4,10 @@
 
 #include "gui/edit/changes/add_engine_track_change.hpp"
 
+#include <cstdint>
+#include <filesystem>
 #include <stdexcept>
+#include <system_error>
 #include <vector>
 
 #include "gui/edit/changes/change_helpers.hpp"
@@ -14,6 +17,7 @@
 #include "infrastructure/engine/engine_artwork.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/engine/engine_track_rows.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
 
 namespace seabass::gui
 {
@@ -94,6 +98,19 @@ std::vector<BackupTarget> AddEngineTrackChange::filesToBackup(SaveContext &) con
         }
     }
     return targets;
+}
+
+std::vector<ImageAdded> AddEngineTrackChange::imagesAdded() const
+{
+    if (m_track.artworkPath.empty()) {
+        return {};
+    }
+    std::error_code ec;
+    const std::uintmax_t bytes = std::filesystem::file_size(pathFromUtf8(m_track.artworkPath), ec);
+    if (ec) {
+        return {};  // no cover to bring then, which apply() says
+    }
+    return {{m_track.artworkPath, static_cast<std::uint64_t>(bytes)}};
 }
 
 ChangeOutcome AddEngineTrackChange::apply(SaveContext &ctx)

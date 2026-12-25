@@ -55,6 +55,7 @@ public:
     QString verb() const override;
     QStringList formatsTouched() const override;
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
+    std::vector<ImageAdded> imagesAdded() const override;
     ChangeOutcome apply(SaveContext &ctx) override;
 
     // The id this change will have, so the page can unstage it without

@@ -7,6 +7,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -31,6 +32,13 @@ struct BackupTarget
     // is skipped, and Undo leaves whatever the save created. Opt-in: a
     // file some other program might create later is not Undo's to delete.
     bool removeOnRestoreIfAbsent = false;
+};
+
+// An image a change brings into Engine's library, by where it comes from.
+struct ImageAdded
+{
+    std::string source;
+    std::uint64_t bytes = 0;
 };
 
 // What a change wrote onto the rekordbox side of a stick: a track's
@@ -168,6 +176,11 @@ public:
         (void)ctx;
         return {};
     }
+
+    // The covers it brings into Engine's library, for the room a save asks
+    // for before it starts: they make m.db larger where the library keeps
+    // them in it. The same source from several changes counts once.
+    virtual std::vector<ImageAdded> imagesAdded() const { return {}; }
 
     // What this change wrote onto the rekordbox side (see RekordboxWrite),
     // asked by the save loop after the commit for every change that

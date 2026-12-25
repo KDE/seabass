@@ -8,8 +8,12 @@
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/artwork_rescue_sources.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
 
+#include <cstdint>
+#include <filesystem>
 #include <string>
+#include <system_error>
 
 namespace seabass::gui
 {
@@ -101,6 +105,23 @@ std::vector<BackupTarget> RepairArtworkChange::filesToBackup(SaveContext &) cons
         return {};
     }
     return {{databaseOf(m_enginePath), Label}};
+}
+
+std::vector<ImageAdded> RepairArtworkChange::imagesAdded() const
+{
+    if (!m_entry.imageOnStick.empty()) {
+        std::error_code ec;
+        const std::uintmax_t bytes = std::filesystem::file_size(pathFromUtf8(m_entry.imageOnStick), ec);
+        if (!ec) {
+            return {{m_entry.imageOnStick, static_cast<std::uint64_t>(bytes)}};
+        }
+    }
+    if (m_entry.imageOnStick.empty() && !m_entry.otherSource) {
+        return {};
+    }
+    // From the track's tags or a stick backup: its size is known once it is
+    // read, so an ordinary large cover's.
+    return {{id().toStdString(), 256 * 1024}};
 }
 
 ChangeOutcome RepairArtworkChange::apply(SaveContext &ctx)
