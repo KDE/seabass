@@ -3514,6 +3514,7 @@ private:
     void planMetadata()
     {
         const std::string engineName = catalogDisplayName("engine");
+        std::vector<MetadataEdit> unrecordedGenres;
         for (const auto &[key, r] : rByKey) {
             const Track *e = engineRow(key);
             if (!e || duplicateKeys.count(key)) {
@@ -3764,7 +3765,146 @@ private:
                                                                 + engineName + " has none"));
                 }
             }
+
+            planGenre(key, *r, *e, unrecordedGenres);
         }
+        askUnrecordedGenres(unrecordedGenres);
+    }
+
+    std::string foldedGenre(const std::string &genre) const { return in.foldGenre ? in.foldGenre(genre) : genre; }
+
+    MetadataEdit genreToEngine(const std::string &key, const Track &r, const Track &e, bool checked,
+                               EngineUpdateReason reason, std::string text) const
+    {
+        MetadataEdit m;
+        m.field = MetadataEdit::Field::Genre;
+        m.direction = MetadataEdit::Direction::ToEngine;
+        m.rekordbox = r;
+        m.engine = e;
+        m.pathKey = key;
+        m.genre = r.genre;
+        m.header = makeHeader(genreItemKey(key), checked, false, reason, std::move(text),
+                              "genre:" + foldedGenre(r.genre));
+        return m;
+    }
+
+    // Genre (#368). Compared folded (case and outer blanks are one genre),
+    // written as rekordbox spells it, onto Engine only. The record's genre
+    // is the companion's, for the track's exact path. A change is one
+    // side's own only where exactly one library differs from the recorded
+    // genre and the record vouches for every save since (authorUnknown
+    // false: no save cut off, no older Seabass's); anything else asks, and
+    // nothing is ticked. A genre nothing recorded joins the one question
+    // of askUnrecordedGenres. A genre a library could not read is never
+    // ticked: rekordbox's gives nothing to write, Engine's asks.
+    void planGenre(const std::string &key, const Track &r, const Track &e, std::vector<MetadataEdit> &unrecorded)
+    {
+        if (r.genreUnread) {
+            return;
+        }
+        const std::string rf = foldedGenre(r.genre);
+        const std::string ef = foldedGenre(e.genre);
+        if (!e.genreUnread && rf == ef) {
+            return;
+        }
+        const std::string engineName = catalogDisplayName("engine");
+        const auto ask = [&](EngineUpdateReason reason, std::string text) {
+            EngineUpdateConflict c;
+            c.header = makeHeader(genreItemKey(key), false, true, reason, std::move(text), "genre:" + rf);
+            c.pathKey = key;
+            c.rekordboxSide = r.genre.empty()
+                ? "Clear the genre in " + engineName + " (rekordbox has none)"
+                : "Set the genre in " + engineName + " to " + shortQuoted(r.genre) + " (rekordbox's)";
+            c.engineSide = e.genreUnread  ? "Leave " + engineName + "'s genre as it is"
+                : e.genre.empty() ? "Leave " + engineName + " without a genre"
+                                  : "Keep " + engineName + "'s genre " + shortQuoted(e.genre);
+            c.rekordboxChoice.emplace_back(genreToEngine(key, r, e, true, reason, c.rekordboxSide));
+            out.conflicts.push_back(std::move(c));
+        };
+        if (e.genreUnread) {
+            ask(EngineUpdateReason::OriginUnknown, engineName + "'s genre of this track could not be read");
+            return;
+        }
+        std::optional<std::string> recorded;
+        if (in.genresRecorded) {
+            const auto at = in.recordedGenres.find({key, relativeOf(r.filePath)});
+            if (at != in.recordedGenres.end()) {
+                recorded = foldedGenre(at->second);
+            }
+        }
+        // Engine without the genre both libraries had: as likely a new Engine
+        // library beside the old record as the DJ clearing it on the player.
+        // Never Engine's own change on that alone: the one question.
+        if (!recorded || (ef.empty() && !recorded->empty() && *recorded == rf)) {
+            if (!recorded && rf.empty()) {
+                EngineOwnItem kept;
+                kept.engine = e;
+                kept.header = makeHeader(genreItemKey(key), false, false, EngineUpdateReason::NoBaselineEngineValue,
+                                         engineName
+                                             + "'s own genre: rekordbox has none, and with no earlier record nothing "
+                                               "is removed",
+                                         "genre:" + rf);
+                out.engineOwnKept.push_back(std::move(kept));
+                return;
+            }
+            unrecorded.push_back(genreToEngine(key, r, e, true, EngineUpdateReason::NoBaselineValuesDiffer,
+                                               "Use rekordbox's genre in " + engineName));
+            return;
+        }
+        const std::string &bf = *recorded;
+        if (authorUnknown()) {
+            ask(EngineUpdateReason::OriginUnknown,
+                "The genres differ, and a save since Seabass last recorded the stick did not finish or was an older "
+                "Seabass's: nothing says which side changed it");
+        } else if (bf == ef && rf.empty()) {
+            ask(EngineUpdateReason::OriginUnknown,
+                "rekordbox no longer has the genre " + engineName + " has, and nothing says it was removed there");
+        } else if (bf == ef) {
+            out.metadataToEngine.push_back(genreToEngine(key, r, e, true, EngineUpdateReason::RekordboxChanged,
+                                                         "rekordbox changed the genre" + since()));
+        } else if (bf == rf) {
+            EngineOwnItem kept;
+            kept.engine = e;
+            kept.header = makeHeader(genreItemKey(key), false, false, EngineUpdateReason::EngineOwn,
+                                     engineName + " changed the genre after Seabass last recorded the stick",
+                                     "genre:" + rf);
+            out.engineOwnKept.push_back(std::move(kept));
+        } else {
+            ask(EngineUpdateReason::BothChanged,
+                "Both sides changed the genre since Seabass last recorded the stick, or the recorded genre is "
+                "neither side's");
+        }
+    }
+
+    // #368: every genre nothing recorded is ONE question, unticked: the first
+    // Sync of a stick may hold hundreds. Its state is every track's two
+    // genres, so a decline holds while they stay as they were.
+    void askUnrecordedGenres(std::vector<MetadataEdit> &unrecorded)
+    {
+        if (unrecorded.empty()) {
+            return;
+        }
+        const std::string engineName = catalogDisplayName("engine");
+        std::string state = "genres:";
+        for (const MetadataEdit &m : unrecorded) {
+            state += m.pathKey + '\x1f' + foldedGenre(m.rekordbox.genre) + '\x1f' + foldedGenre(m.engine.genre)
+                + '\x1e';
+        }
+        const std::size_t n = unrecorded.size();
+        const std::string tracks = n == 1 ? "this track" : "these " + std::to_string(n) + " tracks";
+        EngineUpdateConflict c;
+        c.header = makeHeader(UnrecordedGenresItemKey, false, true, EngineUpdateReason::NoBaselineValuesDiffer,
+                              (n == 1 ? std::string("1 track has") : std::to_string(n) + " tracks have")
+                                  + " another genre in rekordbox than in " + engineName
+                                  + ", and no earlier record says which side changed it",
+                              state);
+        c.rekordboxSide = "Use rekordbox's genre for " + tracks + " in " + engineName;
+        c.engineSide = "Keep " + engineName + "'s genres";
+        for (MetadataEdit &m : unrecorded) {
+            c.rekordboxChoice.emplace_back(std::move(m));
+        }
+        unrecorded.clear();
+        out.conflicts.push_back(std::move(c));
     }
 
     bool declinedAt(const CueItemState &item) const
@@ -4875,6 +5015,11 @@ std::string cueGridMoveItemKey(const std::string &pathKey)
 std::string analysisItemKey(AnalysisEdit::Part part, const std::string &pathKey)
 {
     return std::string(part == AnalysisEdit::Part::Grid ? "analysis:grid:" : "analysis:waveform:") + pathKey;
+}
+
+std::string genreItemKey(const std::string &pathKey)
+{
+    return "genre:" + pathKey;
 }
 
 std::string pathAfterRenames(std::string path, const std::vector<RenameStep> &renames,

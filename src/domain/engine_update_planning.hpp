@@ -309,12 +309,12 @@ struct MembershipEdit
     std::string afterPathKey;
 };
 
-// A rating or a comment, either direction. Toward rekordbox only as a
-// restore (ExportDropped), and only ratings: export.pdb has no room for
-// comments.
+// A rating, a comment or a genre, either direction. Toward rekordbox only
+// as a restore (ExportDropped), and only ratings: export.pdb has no room
+// for comments, and Sync writes genres onto Engine alone (#368, Q5).
 struct MetadataEdit
 {
-    enum class Field { Rating, Comment };
+    enum class Field { Rating, Comment, Genre };
     enum class Direction { ToEngine, ToRekordbox };
 
     EngineUpdateItemHeader header;
@@ -325,6 +325,8 @@ struct MetadataEdit
     std::string pathKey;
     std::optional<int> rating;  // the value to write, nullopt clears it
     std::string comment;
+    // Field::Genre: rekordbox's genre as it spells it, "" clears Engine's.
+    std::string genre;
     // ToRekordbox only: true when this puts back a value the baseline
     // records Seabass wrote (EngineUpdateReason::ExportDropped), false
     // when it is Engine's value written over rekordbox's, which nothing
@@ -399,6 +401,18 @@ struct AnalysisEdit
 };
 
 std::string analysisItemKey(AnalysisEdit::Part part, const std::string &pathKey);
+
+// A track's genre (#368): "genre:<pathKey>". Outside the record's grammar
+// (parseItemKey gives nullopt): the record's companion keeps the genres
+// (rekordbox_baseline_more_file.hpp), and the record keeps only a decline
+// of the item, under this key, with rekordbox's genre folded as its state.
+std::string genreItemKey(const std::string &pathKey);
+// The ONE question about every track whose genres differ and whose genre
+// nothing recorded (the first Sync, a track new to the record, a genre
+// Engine lacks where both had one, as a new Engine library beside an old
+// record does): "genres:unrecorded". Declined, it stays out while the same
+// tracks differ in the same way.
+inline constexpr const char *UnrecordedGenresItemKey = "genres:unrecorded";
 
 // #236: a rekordbox Export replaced Seabass's own analysis of the track
 // (the analysis ledger's grid is no longer in its analysis file), and the
@@ -601,6 +615,16 @@ struct EngineUpdateInput
     // rekordbox no longer lists of them is asked about too. Each with the
     // key that they share.
     std::map<std::string, std::string> recordedApartKeys;
+    // The genres the record's companion counts for this record (#368),
+    // by (pathKey, exact stick-relative path) as it keys them; "" is a
+    // genre recorded as none. A track not here, or everything when
+    // `genresRecorded` is false, is not recorded.
+    bool genresRecorded = false;
+    std::map<std::pair<std::string, std::string>, std::string> recordedGenres;
+    // When two genres are one (application::foldedGenre: case and outer
+    // blanks do not count, #368 Q2): the planner compares the folded
+    // texts. Unset means exact spelling.
+    std::function<std::string(std::string_view)> foldGenre;
 };
 
 // #361: Engine's playlist that holds tracks and playlists at once is a

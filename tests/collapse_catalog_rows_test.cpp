@@ -588,7 +588,17 @@ int main()
         none[1].format = "engine";
         none[1].sourceId = "22";
         assert(collapseCatalogRows(none)[0].genre.empty());
-        std::cout << "genre: first non-empty, each row keeps its own OK\n";
+        // A row whose genre could not be read leaves the file's genre
+        // unread, whichever row comes first and whatever the other gives.
+        Track unread = a;
+        unread.genreUnread = true;
+        for (const bool unreadFirst : {true, false}) {
+            const auto folded = unreadFirst ? collapseCatalogRows({unread, b}) : collapseCatalogRows({b, unread});
+            assert(folded.size() == 1 && folded[0].genreUnread && folded[0].genre == "Techno"
+                   && "a genre another row gives does not make it read");
+        }
+        assert(!collapseCatalogRows({a, b})[0].genreUnread);
+        std::cout << "genre: first non-empty, each row keeps its own, unread kept OK\n";
     }
 
     return 0;

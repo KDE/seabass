@@ -8,6 +8,7 @@
 // baseline, and idempotence (plan, apply in memory, plan again is empty).
 // Every expected value is pinned by hand from the input as written.
 
+#include "application/genre_spelling.hpp"
 #include "domain/engine_update_planning.hpp"
 #include "domain/matching_policy.hpp"
 
@@ -154,6 +155,27 @@ EngineUpdateProposal plan(const World &w, std::optional<RekordboxBaseline> basel
     const std::set<std::string> missing = w.missingFiles;
     in.fileExists = [missing](const std::string &relative) { return !missing.count(relative); };
     assertRenamesCarryIds(in);
+    return EngineUpdatePlanner::plan(in);
+}
+
+// #368: plan() with the genres the companion records and the fold the
+// application hands in.
+EngineUpdateProposal planGenres(const World &w, std::optional<RekordboxBaseline> baseline, bool recorded,
+                                std::map<std::pair<std::string, std::string>, std::string> genres)
+{
+    EngineUpdateInput in;
+    in.rekordbox = w.rekordbox;
+    in.engine = w.engine;
+    in.rekordboxPlaylists = seabass::testing::titled(w.rekordboxPlaylists);
+    in.enginePlaylists = w.enginePlaylists;
+    in.baseline = std::move(baseline);
+    in.currentSequence = 15132;
+    in.enginePdbImportKey = w.importKey;
+    in.stickRelativeOf = stickRelative;
+    in.pathKeyOf = lowerKey;
+    in.genresRecorded = recorded;
+    in.recordedGenres = std::move(genres);
+    in.foldGenre = [](std::string_view g) { return seabass::application::foldedGenre(g); };
     return EngineUpdatePlanner::plan(in);
 }
 
@@ -4340,6 +4362,173 @@ int main()
         assert(back.direction == MetadataEdit::Direction::ToRekordbox && back.rating == 4);
         assert(back.restoresSeabassWrite && "the record says Seabass wrote it");
         std::cout << "a rating Seabass wrote and rekordbox changed asks OK\n";
+    }
+
+
+    // Genre (#368, §2 of the plan): compared folded, written onto Engine
+    // alone, the record's genre the companion's for the exact path.
+    {
+        using GenreKey = std::pair<std::string, std::string>;
+        const auto genreConflict = [](const EngineUpdateProposal &p, const std::string &key) {
+            const auto it = std::find_if(p.conflicts.begin(), p.conflicts.end(),
+                                         [&](const EngineUpdateConflict &c) { return c.header.key == key; });
+            return it == p.conflicts.end() ? nullptr : &*it;
+        };
+        const auto genreRows = [](const std::vector<MetadataEdit> &rows) {
+            return std::count_if(rows.begin(), rows.end(),
+                                 [](const MetadataEdit &m) { return m.field == MetadataEdit::Field::Genre; });
+        };
+        World w;
+        const std::vector<std::string> names = {"A", "B", "C", "D", "E", "F", "G"};
+        for (std::size_t i = 0; i < names.size(); ++i) {
+            w.rekordbox.push_back(rb(std::to_string(i + 1), "Music/" + names[i] + ".mp3"));
+            w.engine.push_back(en("e" + std::to_string(i + 1), "Music/" + names[i] + ".mp3"));
+        }
+        const auto base = baselineOf(w);
+        const auto at = [](const std::string &name) {
+            return GenreKey{"music/" + seabass::application::foldedGenre(name) + ".mp3", "Music/" + name + ".mp3"};
+        };
+        std::map<GenreKey, std::string> recorded = {{at("A"), "House"}, {at("B"), "House"}, {at("C"), "House"},
+                                                    {at("D"), "House"}, {at("E"), "House"}, {at("F"), "House"},
+                                                    {at("G"), "house"}};
+        // A: rekordbox changed it (b == e, r != b): ticked, rekordbox's spelling.
+        w.rekordbox[0].genre = "Techno";
+        w.engine[0].genre = "House";
+        // B: rekordbox has none where both had one: asks.
+        w.engine[1].genre = "House";
+        // C: Engine changed it (b == r, e != b): Engine's own, kept.
+        w.rekordbox[2].genre = "House";
+        w.engine[2].genre = "Disco";
+        // D: both changed: asks.
+        w.rekordbox[3].genre = "Techno";
+        w.engine[3].genre = "Disco";
+        // E: case and outer blanks only: the same genre, nothing.
+        w.rekordbox[4].genre = " HOUSE ";
+        w.engine[4].genre = "house";
+        // F: in step with the record: nothing.
+        w.rekordbox[5].genre = "House";
+        w.engine[5].genre = "House";
+        // G: Engine without the genre both had (a new Engine library beside
+        // the old record, or the player cleared it): the one question.
+        w.rekordbox[6].genre = "House";
+        const auto p = planGenres(w, base, true, recorded);
+        assert(genreRows(p.metadataToEngine) == 1);
+        const auto *a = &p.metadataToEngine[0];
+        for (const auto &m : p.metadataToEngine) {
+            if (m.field == MetadataEdit::Field::Genre) {
+                a = &m;
+            }
+        }
+        assert(a->header.key == genreItemKey("music/a.mp3") && a->header.checkedByDefault
+               && a->header.reason == EngineUpdateReason::RekordboxChanged && a->genre == "Techno"
+               && a->direction == MetadataEdit::Direction::ToEngine);
+        assert(a->header.reasonText == "rekordbox changed the genre" + Since);
+        const auto *b = genreConflict(p, genreItemKey("music/b.mp3"));
+        assert(b && b->header.reason == EngineUpdateReason::OriginUnknown && !b->header.checkedByDefault);
+        assert(b->rekordboxSide == "Clear the genre in Engine DJ (rekordbox has none)");
+        assert(b->engineSide == "Keep Engine DJ's genre \"House\"");
+        assert(std::get<MetadataEdit>(b->rekordboxChoice[0]).genre.empty() && b->engineChoice.empty());
+        assert(p.engineOwnKept.size() == 1 && p.engineOwnKept[0].header.key == genreItemKey("music/c.mp3")
+               && p.engineOwnKept[0].header.reason == EngineUpdateReason::EngineOwn);
+        const auto *d = genreConflict(p, genreItemKey("music/d.mp3"));
+        assert(d && d->header.reason == EngineUpdateReason::BothChanged);
+        assert(!genreConflict(p, genreItemKey("music/e.mp3")) && !genreConflict(p, genreItemKey("music/f.mp3")));
+        const auto *g = genreConflict(p, UnrecordedGenresItemKey);
+        assert(g && g->rekordboxChoice.size() == 1 && !g->header.checkedByDefault
+               && "Engine without the recorded genre is never Engine's own change");
+        assert(std::get<MetadataEdit>(g->rekordboxChoice[0]).pathKey == "music/g.mp3");
+        assert(p.restoresToRekordbox.empty() && p.cuesToRekordbox.empty() && "never toward rekordbox");
+        for (const auto &c : p.conflicts) {
+            assert(c.engineChoice.empty() && "keeping Engine's writes nothing");
+        }
+        assert(p.conflicts.size() == 3);
+
+        // A recorded genre that matches neither library: asks, nothing ticked.
+        auto neither = recorded;
+        neither[at("A")] = "Dub";
+        const auto n = planGenres(w, base, true, neither);
+        assert(genreRows(n.metadataToEngine) == 0);
+        const auto *na = genreConflict(n, genreItemKey("music/a.mp3"));
+        assert(na && na->header.reason == EngineUpdateReason::BothChanged);
+        // C likewise when the recorded genre is neither side's.
+        neither[at("C")] = "Dub";
+        assert(planGenres(w, base, true, neither).engineOwnKept.empty());
+
+        // authorUnknown (a save since the record was cut off, or an older
+        // Seabass's): A and C ask, nothing ticked, nothing kept as Engine's.
+        auto unsure = base;
+        unsure.authorUnknown = true;
+        const auto u = planGenres(w, unsure, true, recorded);
+        assert(genreRows(u.metadataToEngine) == 0);
+        const auto *ua = genreConflict(u, genreItemKey("music/a.mp3"));
+        const auto *uc = genreConflict(u, genreItemKey("music/c.mp3"));
+        assert(ua && ua->header.reason == EngineUpdateReason::OriginUnknown && !ua->header.checkedByDefault);
+        assert(uc && uc->header.reason == EngineUpdateReason::OriginUnknown);
+        assert(std::none_of(u.engineOwnKept.begin(), u.engineOwnKept.end(),
+                            [](const EngineOwnItem &k) { return k.header.key == "genre:music/c.mp3"; }));
+
+        // Nothing recorded (the first Sync): ONE question for every track
+        // whose genres differ, unticked; a genre only Engine has is kept.
+        const auto f = planGenres(w, base, false, recorded);
+        assert(genreRows(f.metadataToEngine) == 0);
+        const auto *all = genreConflict(f, UnrecordedGenresItemKey);
+        assert(all && f.conflicts.size() == 1 && !all->header.checkedByDefault);
+        assert(all->header.reason == EngineUpdateReason::NoBaselineValuesDiffer);
+        assert(all->rekordboxChoice.size() == 4 && "A, C, D and G: both set and different, or rekordbox's alone");
+        assert(all->rekordboxSide == "Use rekordbox's genre for these 4 tracks in Engine DJ");
+        assert(all->engineSide == "Keep Engine DJ's genres" && all->engineChoice.empty());
+        assert(all->header.reasonText
+               == "4 tracks have another genre in rekordbox than in Engine DJ, and no earlier record says which side "
+                  "changed it");
+        for (const auto &choice : all->rekordboxChoice) {
+            const auto &m = std::get<MetadataEdit>(choice);
+            assert(m.field == MetadataEdit::Field::Genre && m.direction == MetadataEdit::Direction::ToEngine);
+        }
+        assert(f.engineOwnKept.size() == 1 && f.engineOwnKept[0].header.key == "genre:music/b.mp3"
+               && f.engineOwnKept[0].header.reason == EngineUpdateReason::NoBaselineEngineValue
+               && "B: only Engine has one, kept");
+        // No record at all, the same.
+        const auto none = planGenres(w, std::nullopt, false, {});
+        assert(genreConflict(none, UnrecordedGenresItemKey)
+               && genreConflict(none, UnrecordedGenresItemKey)->rekordboxChoice.size() == 4);
+
+        // A track recorded under another spelling of its path is not
+        // recorded (genreOf is byte for byte): it joins the one question.
+        auto spelled = recorded;
+        spelled.erase(at("A"));
+        spelled[GenreKey{"music/a.mp3", "music/a.mp3"}] = "House";
+        const auto sp = planGenres(w, base, true, spelled);
+        assert(genreRows(sp.metadataToEngine) == 0);
+        assert(genreConflict(sp, UnrecordedGenresItemKey)->rekordboxChoice.size() == 2 && "A and G");
+
+        // A declined question stays out while the genres stay as they were;
+        // a changed genre brings it back.
+        auto declined = base;
+        declined.declined[UnrecordedGenresItemKey] = genreConflict(f, UnrecordedGenresItemKey)->header.rekordboxState;
+        const auto quiet = planGenres(w, declined, false, recorded);
+        assert(!genreConflict(quiet, UnrecordedGenresItemKey));
+        World moved = w;
+        moved.rekordbox[3].genre = "Electro";
+        assert(genreConflict(planGenres(moved, declined, false, recorded), UnrecordedGenresItemKey));
+        // An unticked rekordbox change, declined at its genre, stays out.
+        auto declinedA = base;
+        declinedA.declined[genreItemKey("music/a.mp3")] = a->header.rekordboxState;
+        assert(genreRows(planGenres(w, declinedA, true, recorded).metadataToEngine) == 0);
+
+        // A genre a library could not read: never ticked. Engine's asks;
+        // rekordbox's gives nothing to write.
+        World unread = w;
+        unread.engine[0].genre.clear();
+        unread.engine[0].genreUnread = true;
+        unread.rekordbox[3].genre.clear();
+        unread.rekordbox[3].genreUnread = true;
+        const auto ur = planGenres(unread, base, true, recorded);
+        assert(genreRows(ur.metadataToEngine) == 0);
+        const auto *uA = genreConflict(ur, genreItemKey("music/a.mp3"));
+        assert(uA && uA->header.reason == EngineUpdateReason::OriginUnknown && !uA->header.checkedByDefault
+               && uA->header.reasonText == "Engine DJ's genre of this track could not be read");
+        assert(!genreConflict(ur, genreItemKey("music/d.mp3")) && "rekordbox's unread: nothing planned");
+        std::cout << "genres: every branch of the rule, the one question, authorUnknown, unread (#368) OK\n";
     }
 
     // Comments with a record (#108). A comment Seabass wrote carries its

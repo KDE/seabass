@@ -276,7 +276,8 @@ int main(int argc, char **argv)
                 tracks, tree, 15132,
                 [&](const std::string &p) { return seabass::application::stickRelativePathOf(p, rootText); },
                 [](const std::string &p) { return seabass::application::normalizedPathKey(p); });
-            // The fixture's three playlist paths rekordbox spells twice are
+            // The fixture's three playlist paths rekordbox spells twice, and
+            // its one question about the genres nothing recorded (#368), are
             // conflicts on the page; recorded as answered, as a save of the
             // page leaves them, so the library is level from here on.
             {
@@ -293,7 +294,7 @@ int main(int argc, char **argv)
                         ++answered;
                     }
                 }
-                assert(answered == 3);
+                assert(answered == 4);
                 (void)answered;
             }
             std::string error;

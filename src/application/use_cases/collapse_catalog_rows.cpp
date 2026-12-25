@@ -54,6 +54,9 @@ void fillGapsFrom(domain::Track &into, const domain::Track &from)
     if (into.genre.empty()) {
         into.genre = from.genre;
     }
+    // One row's genre unread is the file's (#368): a genre another row
+    // gives the folded track does not make it read.
+    into.genreUnread = into.genreUnread || from.genreUnread;
     if (!into.rating.has_value()) {
         into.rating = from.rating;
     }

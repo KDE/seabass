@@ -47,6 +47,10 @@ struct EngineUpdateStickFacts
     // without one: the companion's g lines count only when bound to it
     // (readRekordboxBaselineMore with a hash, #368).
     std::string baselineHash;
+    // The genres the companion counts for that very record (#368;
+    // EngineUpdateInput::genresRecorded and recordedGenres).
+    bool genresRecorded = false;
+    std::map<std::pair<std::string, std::string>, std::string> recordedGenres;
     // export.pdb's sequence now.
     std::uint64_t currentSequence = 0;
     // Track.pdbImportKey by Engine sourceId (engine::readEnginePdbImportKeys).

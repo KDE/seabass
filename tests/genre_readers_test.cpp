@@ -6,7 +6,10 @@
 // genre row gives, a name in UTF-8, and every spelling of "none" (id 0,
 // NULL, an empty name, an empty text) as an empty string. Fixtures only,
 // copied first.
+#include <algorithm>
 #include <cassert>
+#include <cstdint>
+#include <iterator>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -17,6 +20,7 @@
 
 #include <djinterop/djinterop.hpp>
 
+#include "domain/engine_update_planning.hpp"
 #include "domain/track.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
@@ -174,6 +178,91 @@ void engineCase(const fs::path &scratch)
 
 }  // namespace
 
+std::uint32_t u4At(const std::string &bytes, std::size_t at)
+{
+    return static_cast<std::uint32_t>(static_cast<unsigned char>(bytes[at]))
+        | static_cast<std::uint32_t>(static_cast<unsigned char>(bytes[at + 1])) << 8
+        | static_cast<std::uint32_t>(static_cast<unsigned char>(bytes[at + 2])) << 16
+        | static_cast<std::uint32_t>(static_cast<unsigned char>(bytes[at + 3])) << 24;
+}
+
+// A track row whose genre_id names no genre row (#368): read as genreUnread
+// with no genre, and Sync plans nothing on the strength of it. The row is
+// edited by hand: subtype 0x24 at its start, genre_id at 60, id at 72.
+void pdbDanglingCase(const fs::path &fixture, const fs::path &scratch)
+{
+    const fs::path stick = scratch / "pdb-dangling";
+    const fs::path pdb = stick / "PIONEER" / "rekordbox" / "export.pdb";
+    fs::create_directories(pdb.parent_path());
+    fs::copy_file(fixture / "stick" / "PIONEER" / "rekordbox" / "export.pdb", pdb);
+    std::uint32_t id = 0;
+    {
+        PdbRowWriter writer(pathToUtf8(pdb));
+        PdbRowWriter::NewTrack t;
+        t.pathOnStick = "/Contents/A/B/g-dangling.mp3";
+        t.title = "g-dangling";
+        t.genre = "Techno";
+        t.date = "2026-12-25";
+        id = writer.addTrack(t);
+        assert(writer.commit());
+    }
+    std::string bytes;
+    {
+        std::ifstream in(pdb, std::ios::binary);
+        bytes.assign(std::istreambuf_iterator<char>(in), {});
+    }
+    std::size_t row = std::string::npos;
+    for (std::size_t at = 0; at + 76 <= bytes.size(); ++at) {
+        if (bytes[at] == '\x24' && bytes[at + 1] == '\0' && u4At(bytes, at + 72) == id && u4At(bytes, at + 60) != 0) {
+            assert(row == std::string::npos && "one row matches");
+            row = at;
+        }
+    }
+    assert(row != std::string::npos && "the new track's row");
+    for (int i = 0; i < 4; ++i) {
+        bytes[row + 60 + i] = i == 0 ? '\x0f' : i == 1 ? '\x27' : '\0';  // 9999: no such genre row
+    }
+    {
+        std::ofstream out(pdb, std::ios::binary | std::ios::trunc);
+        out << bytes;
+    }
+    infrastructure::rekordbox::KaitaiRekordboxReader reader(pathToUtf8(stick / "PIONEER"));
+    const auto tracks = reader.readAll();
+    const auto it = std::find_if(tracks.begin(), tracks.end(), [](const auto &t) { return t.title == "g-dangling"; });
+    assert(it != tracks.end());
+    assert(it->genre.empty() && it->genreUnread && "a genre_id that names no genre row is unread, not none");
+    for (const auto &t : tracks) {
+        assert((t.title == "g-dangling") == t.genreUnread);
+    }
+
+    // Sync: Engine has a genre, the record had it on both sides. Read as
+    // "rekordbox has none", that asks to clear Engine's; unread, nothing.
+    domain::Track engine = *it;
+    engine.format = "engine";
+    engine.sourceId = "e1";
+    engine.genre = "House";
+    engine.genreUnread = false;
+    domain::EngineUpdateInput in;
+    in.rekordbox = {*it};
+    in.engine = {engine};
+    in.stickRelativeOf = [](const std::string &path) { return path; };
+    in.pathKeyOf = [](const std::string &path) { return path; };
+    in.genresRecorded = true;
+    in.recordedGenres[{it->filePath, it->filePath}] = "House";
+    in.baseline = domain::baselineFrom(in.rekordbox, {}, 1, in.stickRelativeOf, in.pathKeyOf);
+    const auto proposal = domain::EngineUpdatePlanner::plan(in);
+    for (const auto &m : proposal.metadataToEngine) {
+        assert(m.field != domain::MetadataEdit::Field::Genre && "nothing ticked");
+    }
+    for (const auto &c : proposal.conflicts) {
+        assert(c.header.key.rfind("genre", 0) != 0 && "nothing asked on an unread genre");
+    }
+    for (const auto &k : proposal.engineOwnKept) {
+        assert(k.header.key.rfind("genre", 0) != 0);
+    }
+    std::cout << "pdb dangling genre_id: unread, and Sync plans nothing on it OK\n";
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2) {
@@ -184,6 +273,7 @@ int main(int argc, char **argv)
     const fs::path scratch = testing::scratchRoot() / "seabass_genre_readers_test";
     fs::remove_all(scratch);
     pdbCase(fixture, scratch);
+    pdbDanglingCase(fixture, scratch);
     oneLibraryCase(fixture, scratch);
     engineCase(scratch);
     fs::remove_all(scratch);

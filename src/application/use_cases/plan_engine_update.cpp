@@ -11,6 +11,7 @@
 #include <system_error>
 #include <utility>
 
+#include "application/genre_spelling.hpp"
 #include "application/use_cases/sync_libraries.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -119,6 +120,9 @@ domain::EngineUpdateInput buildEngineUpdateInput(std::vector<domain::Track> reko
     in.pathKeyOf = trackKeyFunction(std::move(facts.trackKeys));
     in.fileExists = std::move(facts.fileExists);
     in.stickFiles = &SyncLibraries::stickFiles();
+    in.genresRecorded = facts.genresRecorded;
+    in.recordedGenres = std::move(facts.recordedGenres);
+    in.foldGenre = [](std::string_view genre) { return foldedGenre(genre); };
     return in;
 }
 

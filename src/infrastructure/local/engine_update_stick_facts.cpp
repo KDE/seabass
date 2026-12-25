@@ -10,6 +10,7 @@
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/local/playlist_tracks_children_file.hpp"
 #include "infrastructure/local/rekordbox_baseline_file.hpp"
+#include "infrastructure/local/rekordbox_baseline_more_file.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
@@ -46,6 +47,17 @@ application::EngineUpdateStickFacts readEngineUpdateStickFacts(const std::string
     facts.baseline = readRekordboxBaselineAndHash(pathFromUtf8(facts.stickRoot), &facts.baselineHash, &error);
     if (!error.empty()) {
         throw std::runtime_error(error);
+    }
+    {
+        // The genres bound to that record (#368). A companion that is
+        // missing, damaged or of a newer version records nothing: every
+        // genre is then "not recorded", and Sync asks.
+        const BaselineMoreReading more = readRekordboxBaselineMore(
+            pathFromUtf8(facts.stickRoot),
+            facts.baseline ? std::optional<std::string>(facts.baselineHash) : std::nullopt, std::string());
+        const RecordedGenres genres = recordedGenres(more);
+        facts.genresRecorded = genres.recorded;
+        facts.recordedGenres = genres.byTrack;
     }
     if (facts.baseline && !facts.baseline->authorUnknown) {
         facts.baseline->authorUnknown = savedSinceRecordInStep(pathFromUtf8(facts.stickRoot));
