@@ -1291,16 +1291,26 @@ private:
 class NewFiles : public PendingChange
 {
 public:
-    NewFiles(const Stick &stick, std::uint64_t &left) : m_stick(stick), m_left(left) {}
+    NewFiles(const Stick &stick, std::uint64_t &left) : NewFiles(stick, left, pathToUtf8(stick.engine / "Database2" / "m.db"), {}) {}
+    // Over a database of its own, and with a file it backs up late.
+    NewFiles(const Stick &stick, std::uint64_t &left, std::string database, std::string late)
+        : m_stick(stick), m_left(left), m_database(std::move(database)), m_late(std::move(late))
+    {
+    }
     QString id() const override { return QStringLiteral("test:new"); }
     QString description() const override { return QStringLiteral("make new files"); }
     QString unit() const override { return QStringLiteral("things"); }
     QStringList formatsTouched() const override { return {}; }
-    std::vector<BackupTarget> filesToBackup(SaveContext &) const override { return {{database(), "full-stick-new"}}; }
+    std::vector<BackupTarget> filesToBackup(SaveContext &) const override { return {{m_database, "full-stick-new"}}; }
     ChangeOutcome apply(SaveContext &ctx) override
     {
-        ctx.backupOnce(database(), "full-stick-new");
-        bool written = infrastructure::writeFileDurablyAtomic(database(), testing::fileBytes(pathFromUtf8(database())) + "changed");
+        bool written = true;
+        for (const std::string &file : {m_database, m_late}) {
+            if (written && !file.empty()) {
+                ctx.backupOnce(file, "full-stick-new");
+                written = infrastructure::writeFileDurablyAtomic(file, testing::fileBytes(pathFromUtf8(file)) + "changed");
+            }
+        }
         for (int i = 0; written && i < 100; ++i) {
             m_left = m_stick.freeBytes();
             const std::string file = pathToUtf8(m_stick.pioneer / ("NEW" + std::to_string(i) + ".DAT"));
@@ -1312,9 +1322,9 @@ public:
     }
 
 private:
-    std::string database() const { return pathToUtf8(m_stick.engine / "Database2" / "m.db"); }
     const Stick &m_stick;
     std::uint64_t &m_left;
+    std::string m_database, m_late;
 };
 
 // Files made on the way do not take the room to put the save back either.
@@ -1332,6 +1342,33 @@ void newFiles()
     check(!error.empty() && left > database, "new files: stopped with room left for the database: " + std::to_string(left));
     check(!editing.session->interruptedSave(), "new files: not left half done");
     same(before, stick.contents(), "new files: put back");
+}
+
+// The largest file to put back is not always one the change named: a -wal
+// larger than its database, and a file backed up on the way.
+void roomForTheLargest()
+{
+    constexpr std::uint64_t Large = 2 * Mib;
+    for (const bool lateOne : {false, true}) {
+        const std::string name = lateOne ? "a large late file" : "a large -wal";
+        Stick stick("room-for-the-largest");
+        const std::string database = pathToUtf8(stick.pioneer / "OWN.db");
+        const std::string large = lateOne ? pathToUtf8(stick.pioneer / "LATE.DAT") : database + "-wal";
+        check(infrastructure::writeFileDurablyAtomic(database, testing::incompressible(64 * Kib))
+                  && infrastructure::writeFileDurablyAtomic(large, testing::incompressible(Large)),
+              name + ": made");
+        const auto before = stick.contents();
+        std::uint64_t left = 0;
+        Editing editing(stick, "room-for-the-largest");
+        check(editing.session->stage(std::make_unique<NewFiles>(stick, left, database, lateOne ? large : std::string())),
+              name + ": staged");
+        stick.leave(3 * Large + 512 * Kib);
+        const std::string error = editing.save();
+        std::cout << "  " << name << " says: " << error << "\n";
+        check(!error.empty() && left >= Large, name + ": stopped with room left to put it back: " + std::to_string(left));
+        check(!editing.session->interruptedSave(), name + ": not left half done");
+        same(before, stick.contents(), name + ": put back");
+    }
 }
 
 // Engine's cues onto the rekordbox track, as Sync Cue Points stages it: the
@@ -1879,6 +1916,7 @@ int main(int argc, char **argv)
              {"sync-export-pdb", syncCountsExportPdb},
              {"late-file", lateFile},
              {"new-files", newFiles},
+             {"room-for-the-largest", roomForTheLargest},
              {"many-files", [] { manyFiles("many-files", Block); }},
              {"many-files-large-clusters", [] { manyFiles("many-files-large", 128 * Kib); }},
              {"second-half", secondHalf},
