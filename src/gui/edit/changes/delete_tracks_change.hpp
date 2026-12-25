@@ -55,6 +55,11 @@ public:
         // without a row at Save has nothing to remove; a real row missing
         // by then fails the save.
         std::vector<std::string> standIns;
+        // Paths of other files the stick held under this one's path key
+        // when the plan was read (#473). Where one can no longer be told
+        // from this file at Save (it was removed since), the lookups by
+        // path would take its rows too, so the track is left alone.
+        std::vector<std::string> otherFiles;
     };
 
     DeleteTracksChange(QString pioneerRoot, QString enginePath, std::vector<Entry> entries);

@@ -277,6 +277,17 @@ ChangeOutcome DeleteTracksChange::apply(SaveContext &ctx)
         };
         std::vector<Resolved> doomed;
         for (const auto &e : m_entries) {
+            if (std::any_of(e.otherFiles.begin(), e.otherFiles.end(), [&](const std::string &other) {
+                    return infrastructure::paths::sameFileOnStick(e.filePath, other, folders) != std::optional<bool>(false);
+                })) {
+                ctx.log().record(std::string(Label) + ": \"" + e.filePath
+                                 + "\" can no longer be told from another file of its path key, left alone");
+                ctx.addSummaryNote(QStringLiteral("\"%1\" was not deleted: the stick had another file of almost the same "
+                                                  "name, and Seabass can no longer tell which of the two each library "
+                                                  "means. Check the stick again, then delete the track again.")
+                                       .arg(QString::fromStdString(e.title.empty() ? e.filePath : e.title)));
+                continue;
+            }
             Resolved r;
             r.entry = &e;
             for (const auto &row : e.rows) {

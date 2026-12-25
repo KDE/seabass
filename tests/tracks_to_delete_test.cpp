@@ -82,6 +82,9 @@ int main()
         require(two.tracks.size() == 3 && two.tracks[1].filePath == composed && two.tracks[2].filePath == decomposed
                     && two.tracks[1].rows.size() == 1 && two.tracks[2].rows.size() == 1,
                 "two files are two tracks");
+        require(two.tracks[0].otherFiles.empty() && two.tracks[1].otherFiles == std::vector<std::string>{decomposed}
+                    && two.tracks[2].otherFiles == std::vector<std::string>{composed},
+                "each names the other, for the save to ask again");
         require(!two.tracks[1].fileUnsure && !two.tracks[2].fileUnsure, "neither of them in doubt");
         const auto unsure = application::tracksInNoPlaylist(catalogs, saying(std::nullopt));
         require(unsure.tracks.size() == 2 && unsure.tracks[1].fileUnsure && !unsure.tracks[0].fileUnsure,

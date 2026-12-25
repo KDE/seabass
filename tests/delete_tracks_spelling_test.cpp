@@ -233,7 +233,7 @@ std::vector<DeleteTracksChange::Entry> healthEntries(const Stick &stick, const s
     std::vector<DeleteTracksChange::Entry> entries;
     for (const auto &t : application::tracksInNoPlaylist(readStick(stick)).tracks) {
         if (keys.count(key(t.filePath)) != 0) {
-            entries.push_back({t.filePath, t.title, t.artist, t.rows});
+            entries.push_back({t.filePath, t.title, t.artist, t.rows, {}, t.otherFiles});
         }
     }
     require(entries.size() == keys.size(), "Library Health lists each planted file in no playlist");
@@ -249,7 +249,7 @@ std::vector<DeleteTracksChange::Entry> browseEntries(const Stick &stick, const s
                                             + std::to_string(plan.going.size()));
     std::vector<DeleteTracksChange::Entry> entries;
     for (const auto &track : plan.going) {
-        DeleteTracksChange::Entry entry{track.filePath, track.title, track.artist, track.rows};
+        DeleteTracksChange::Entry entry{track.filePath, track.title, track.artist, track.rows, {}, track.otherFiles};
         for (const char *format : {"rekordbox", "onelibrary", "engine"}) {
             if (std::none_of(entry.rows.begin(), entry.rows.end(), [&](const domain::Track &row) { return row.format == format; })) {
                 domain::Track row;
@@ -549,6 +549,35 @@ int main(int argc, char **argv)
         }
         require(waiting == std::multiset<std::string>{stick.file(twins->composed)}, "its own file waits to be deleted, not the other");
         std::cout << "case 7 (a second file under one path key stays) OK\n";
+    }
+
+    // 8. Two files under one key when the page read the stick, one of them
+    //    removed before Save: its row can no longer be told from the other
+    //    file's, so the track is left alone and named. Back again, it goes.
+    if (const auto twins = testing::makeTwinFiles(stick.at.root, "vanish")) {
+        testing::plantRekordboxRow(stick.at, twins->composed, "Vanish composed");
+        testing::plantRekordboxRow(stick.at, twins->decomposed, "Vanish decomposed");
+        testing::plantEngineRowFor(stick.at, twins->decomposed, "Vanish decomposed");
+        const auto before = testing::rowsOnStick(stick.at);
+        std::vector<DeleteTracksChange::Entry> entries;
+        for (const auto &t : application::tracksInNoPlaylist(readStick(stick)).tracks) {
+            if (t.title == "Vanish composed") {
+                entries.push_back({t.filePath, t.title, t.artist, t.rows, {}, t.otherFiles});
+            }
+        }
+        require(entries.size() == 1 && entries.front().otherFiles.size() == 1, "precondition: a track beside another file");
+        const auto change = [&] { return std::make_shared<DeleteTracksChange>(stick.pioneer(), stick.engine(), entries); };
+        const fs::path other = stick.at.root / pathFromUtf8(twins->decomposed);
+        const fs::path aside = stick.at.root / "aside.mp3";
+        fs::rename(other, aside);
+        const auto left = save(stick, {change()});
+        require(left.error.isEmpty() && left.skippedIds.size() == 1, "the delete is a skip: " + left.error.toStdString());
+        require(left.notes.join(QLatin1Char(' ')).contains(QStringLiteral("\"Vanish composed\" was not deleted")), "and the summary says so");
+        require(testing::rowsOnStick(stick.at) == before, "no row is gone");
+        fs::rename(aside, other);
+        requireLanded(save(stick, {change()}), "the delete with both files there");
+        require(testing::rowsOnStick(stick.at) == testing::withoutTitle(before, "Vanish composed"), "takes the chosen file's row");
+        std::cout << "case 8 (the other file gone before Save) OK\n";
     }
 
     std::cout << "delete_tracks_spelling_test: all cases passed\n";

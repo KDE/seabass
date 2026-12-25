@@ -3716,7 +3716,7 @@ void LibraryConsistencyController::deleteTracksInNoPlaylist(const QStringList &f
                 leftOut << QString::fromStdString(t.title.empty() ? t.filePath : t.title);
                 continue;
             }
-            entries.push_back({t.filePath, t.title, t.artist, t.rows});
+            entries.push_back({t.filePath, t.title, t.artist, t.rows, {}, t.otherFiles});
             staged.insert(t.filePath);
         }
     }

@@ -305,7 +305,7 @@ std::vector<DeleteTracksChange::Entry> entriesOf(const domain::PlaylistTracksDel
 {
     std::vector<DeleteTracksChange::Entry> entries;
     for (const auto &track : plan.going) {
-        DeleteTracksChange::Entry entry{track.filePath, track.title, track.artist, track.rows};
+        DeleteTracksChange::Entry entry{track.filePath, track.title, track.artist, track.rows, {}, track.otherFiles};
         for (const QString &library : onStick) {
             const std::string format = library.toStdString();
             const bool has = std::any_of(entry.rows.begin(), entry.rows.end(),

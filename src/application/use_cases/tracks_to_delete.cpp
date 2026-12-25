@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <iterator>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -44,7 +45,7 @@ public:
         const SameFile sameFile = same ? same : SameFile([&folders](const std::string &a, const std::string &b) {
             return infrastructure::paths::sameFileOnStick(a, b, folders);
         });
-        for (const auto &[key, spellings] : spelled) {
+        for (auto &[key, spellings] : spelled) {
             if (spellings.size() < 2) {
                 continue;
             }
@@ -56,11 +57,16 @@ public:
                 m_unsure.insert(key);
                 continue;
             }
+            bool several = false;
             for (std::size_t i = 0; i < spellings.size(); ++i) {
                 // No path holds a line break.
                 if (told[i].file > 0) {
                     m_keys[spellings[i]] = key + "\n" + std::to_string(told[i].file);
+                    several = true;
                 }
+            }
+            if (several) {
+                m_several[key] = std::move(spellings);
             }
         }
     }
@@ -70,13 +76,24 @@ public:
     void mark(std::vector<domain::TrackInNoPlaylist> &tracks) const
     {
         for (domain::TrackInNoPlaylist &track : tracks) {
-            track.fileUnsure = m_unsure.count(m_keys.at(track.filePath)) > 0;
+            const std::string &own = m_keys.at(track.filePath);
+            track.fileUnsure = m_unsure.count(own) > 0;
+            const auto several = m_several.find(own.substr(0, own.find('\n')));
+            if (several == m_several.end()) {
+                continue;
+            }
+            for (const std::string &spelling : several->second) {
+                if (m_keys.at(spelling) != own) {
+                    track.otherFiles.push_back(spelling);
+                }
+            }
         }
     }
 
 private:
     std::unordered_map<std::string, std::string> m_keys;  // by path
     std::set<std::string> m_unsure;
+    std::map<std::string, std::vector<std::string>> m_several;  // the spellings of a key naming several files
 };
 
 }  // namespace
