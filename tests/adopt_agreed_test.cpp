@@ -98,16 +98,21 @@ std::string text(const RekordboxBaseline &side)
 void check(const char *name, RekordboxBaseline record, const RekordboxBaseline &before, const RekordboxBaseline &after,
            const EngineAfterSave &engine, const RekordboxBaseline &want, const std::vector<std::string> &left = {})
 {
+    const std::string was = text(record);
     const AdoptedChanges result = adoptAgreed(record, before, after, engine);
-    if (text(record) != text(want) || result.left != left) {
+    // A record that changed says so in the count: a save over a record that is
+    // not current writes it only then.
+    const bool counted = text(record) == was || result.taken > 0;
+    if (text(record) != text(want) || result.left != left || !counted) {
         std::cerr << name << "\n  got  " << text(record) << "\n  want " << text(want) << "\n  left";
         for (const auto &key : result.left) {
             std::cerr << " " << key;
         }
-        std::cerr << "\n";
+        std::cerr << "\n  taken " << result.taken << "\n";
     }
     assert(text(record) == text(want));
     assert(result.left == left);
+    assert(counted);
 }
 
 const std::vector<std::string> T = {"a", "b", "c", "d"};
