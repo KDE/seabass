@@ -15,6 +15,8 @@
 // page opens one session and nothing ever asks for the same library
 // twice, closes the last reference, or pulls the stick.
 
+// syncs may do nothing: the wait for a save is long, never too short
+
 #include <QCoreApplication>
 #include <QEvent>
 #include <QPointer>

@@ -95,6 +95,8 @@
 //
 // argv[1]: tests/fixtures/testshark_t73, argv[2]: the case.
 
+// syncs may do nothing: the observer sees every sync asked for, done or not
+
 #include <QRegularExpression>
 #include <QCoreApplication>
 #include <QSignalSpy>

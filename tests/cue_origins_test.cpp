@@ -55,6 +55,8 @@
 //
 // One ctest per case: the case is the first argument.
 
+// syncs may do nothing: the count printed is of writes asked for
+
 #include <QCoreApplication>
 #include <QProcess>
 #include <QProcessEnvironment>

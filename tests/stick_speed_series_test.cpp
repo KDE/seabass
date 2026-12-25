@@ -6,6 +6,8 @@
 // per port and kind, the port's usual speed and the band below half of it,
 // and the date the stick got slower, by the badge's own rule.
 
+// syncs may do nothing: the write speeds are given, none is measured
+
 #include <cstdio>
 #include <cstdlib>
 #include <string>

@@ -6,6 +6,8 @@
 // with, when a port's baseline moves, when "Writes slowly" shows, and the
 // file they are kept in.
 
+// syncs may do nothing: the write speeds are given, none is measured
+
 #include <algorithm>
 #include <atomic>
 #include <cassert>

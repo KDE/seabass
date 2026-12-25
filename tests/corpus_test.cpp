@@ -28,6 +28,8 @@
 // library the same one, which is what catches a reader regression against
 // data nobody has looked at by hand.
 
+// syncs may do nothing: the counts are of durable writes asked for, not of what a sync did
+
 #include <functional>
 #include <set>
 #include <chrono>

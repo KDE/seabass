@@ -24,6 +24,10 @@
 # SEABASS_PRE_PUSH_DISPLAY=1 to run on your own display instead. macOS
 # has no xvfb and needs none.
 #
+# The whole suite syncs for real here: elsewhere fsync() and its like do
+# nothing in most tests (docs/testing.md). SEABASS_TESTS_REAL_SYNCS=0 runs
+# it without, a filtered run is without unless that is 1.
+#
 # Exit status: 0 only when every test passed and none was skipped. A skip
 # is a failure in this project (docs/testing.md): a test that did not run
 # proves nothing, whatever colour it shows.
@@ -43,7 +47,7 @@ while getopts "B:j:R:h" opt; do
         B) build_dir="$OPTARG" ;;
         j) jobs="$OPTARG" ;;
         R) filter="$OPTARG" ;;
-        h) sed -n '6,29p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        h) sed -n '6,33p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) exit 2 ;;
     esac
 done
@@ -88,6 +92,13 @@ fi
 ctest_args=(-j "$jobs" --output-on-failure --no-tests=error)
 [ -n "$filter" ] && ctest_args+=(-R "$filter")
 log="$build_dir/pre-push-ctest.log"
+if [ -z "$filter" ]; then
+    export SEABASS_TESTS_REAL_SYNCS="${SEABASS_TESTS_REAL_SYNCS-1}"
+fi
+case "${SEABASS_TESTS_REAL_SYNCS:-0}" in
+    0) say "SYNCS ARE OFF in the tests, except those labelled real-syncs" ;;
+    *) say "syncs are real in every test (SEABASS_TESTS_REAL_SYNCS)" ;;
+esac
 say "ctest ${ctest_args[*]}${run:+ (under ${run[0]})}"
 status=0
 (cd "$build_dir" && ${run[@]+"${run[@]}"} ctest "${ctest_args[@]}") 2>&1 | tee "$log" || status=$?

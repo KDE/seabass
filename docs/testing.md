@@ -59,6 +59,22 @@ it answers with the whole quick lane (a CMake file, a header most tests
 include, a file no test knows). It is a shortcut for between changes, not a
 replacement for the gate.
 
+### The tests do not wait for the disk
+
+On Linux `fsync()`, `fdatasync()`, `syncfs()` and `sync_file_range()` do
+nothing in the tests: the kernel answers them with success
+(`tests/no_syncs.c`, in the test programs only, never in the app). Waiting
+for the disk was most of the suite's time, and what a sync adds, data that
+survives a power cut, no test can see. Each such test says so on stderr,
+and the configure says it once.
+
+- `SEABASS_TESTS_REAL_SYNCS=1 ctest` gives every test its syncs back, with
+  no new configure. `tools/pre-push-check.sh` does that for the whole suite.
+- A test that checks syncing itself, the order of writes, a slow stick or a
+  writing time is listed in `tests/real_syncs.txt` with its reason, and
+  always syncs. `ctest -L real-syncs` runs those. `real_syncs_listed_test`
+  fails for a test that names a sync and is not in the list.
+
 ### `ctest` does not build, and a green suite does not mean your tree is green
 
 Nothing checks that the binaries `ctest` runs were built from the source

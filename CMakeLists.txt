@@ -2859,6 +2859,12 @@ add_executable(no_near_far_names_test tests/no_near_far_names_test.cpp)
 target_compile_definitions(no_near_far_names_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 add_test(NAME no_near_far_names_test COMMAND no_near_far_names_test)
 
+# tests/real_syncs.txt lists every test that checks a sync (see
+# seabass_test_no_syncs below).
+add_executable(real_syncs_listed_test tests/real_syncs_listed_test.cpp)
+target_compile_definitions(real_syncs_listed_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+add_test(NAME real_syncs_listed_test COMMAND real_syncs_listed_test)
+
 # Source guard: no path crosses between std::string and fs::path through
 # the ANSI code page (src/infrastructure/paths/utf8_path.hpp). Silent on
 # Linux and macOS, a crash or a missing file on Windows.
@@ -9600,6 +9606,32 @@ if(_seabass_test_tmpdir_default)
     set_tests_properties(seabass_test_tmpdir PROPERTIES FIXTURES_SETUP seabass_test_tmpdir)
 endif()
 
+# On Linux the tests do not wait for the disk: fsync() and its like do
+# nothing in them (tests/no_syncs.c says why that is safe, and how). It is
+# in the test programs only, never in the app, and only ctest switches it
+# on, with SEABASS_TESTS_NO_SYNCS=1 in a test's environment. The tests of
+# tests/real_syncs.txt and those labelled timing do not get it, and are
+# labelled real-syncs. SEABASS_TESTS_REAL_SYNCS=1 in ctest's own
+# environment gives every test its syncs back, with no new configure:
+# tools/pre-push-check.sh does that for the whole suite.
+set(_seabass_real_syncs "")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_library(seabass_test_no_syncs OBJECT tests/no_syncs.c)
+    foreach(_mode off real)
+        add_executable(no_syncs_${_mode}_test tests/no_syncs_test.cpp)
+        target_link_libraries(no_syncs_${_mode}_test PRIVATE Threads::Threads)
+        add_test(NAME no_syncs_${_mode}_test COMMAND no_syncs_${_mode}_test ${_mode})
+    endforeach()
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/tests/real_syncs.txt")
+    file(STRINGS tests/real_syncs.txt _seabass_real_sync_lines REGEX "^[a-z]")
+    foreach(_line IN LISTS _seabass_real_sync_lines)
+        string(REGEX MATCH "^[A-Za-z0-9_]+" _line "${_line}")
+        list(APPEND _seabass_real_syncs "${_line}")
+    endforeach()
+    message(STATUS "*** Tests: SYNCS ARE OFF, fsync() and its like do nothing in them, except in those "
+        "of tests/real_syncs.txt. Run ctest with SEABASS_TESTS_REAL_SYNCS=1 for real ones.")
+endif()
+
 # Each test's SEABASS_HOME (below) starts empty on every run. It lives in
 # the build tree, so whatever a run left in it was there for the next:
 # tst_MetadataBackupPage seeds its stored tracks only into an empty store
@@ -9653,6 +9685,22 @@ foreach(_seabass_test IN LISTS _seabass_all_tests)
         list(APPEND _seabass_test_env "TMPDIR=${SEABASS_TEST_TMPDIR}")
         set_property(TEST ${_seabass_test} APPEND PROPERTY FIXTURES_REQUIRED seabass_test_tmpdir)
     endif()
+    if(TARGET seabass_test_no_syncs)
+        set(_seabass_syncs_for_real FALSE)
+        get_test_property(${_seabass_test} LABELS _seabass_test_labels)
+        # A program that runs one ctest per case has more names than one.
+        foreach(_real IN LISTS _seabass_real_syncs)
+            if(_seabass_test MATCHES "^${_real}(_|$)")
+                set(_seabass_syncs_for_real TRUE)
+            endif()
+        endforeach()
+        if(_seabass_syncs_for_real OR "timing" IN_LIST _seabass_test_labels
+           OR _seabass_test STREQUAL "no_syncs_real_test")
+            set_property(TEST ${_seabass_test} APPEND PROPERTY LABELS real-syncs)
+        else()
+            list(APPEND _seabass_test_env "SEABASS_TESTS_NO_SYNCS=1")
+        endif()
+    endif()
     if(_seabass_test_path_prepend AND NOT _seabass_test_env MATCHES "PATH=")
         list(APPEND _seabass_test_env "PATH=${_seabass_test_path_prepend}")
     endif()
@@ -9668,6 +9716,9 @@ foreach(_seabass_target IN LISTS _seabass_all_targets)
             # See tests/msvc_assert_no_dialog.hpp: without this, a tripped
             # assert() blocks forever on a modal dialog instead of failing.
             "$<$<CXX_COMPILER_ID:MSVC>:/FI${CMAKE_SOURCE_DIR}/tests/msvc_assert_no_dialog.hpp>")
+        if(TARGET seabass_test_no_syncs)
+            target_sources(${_seabass_target} PRIVATE $<TARGET_OBJECTS:seabass_test_no_syncs>)
+        endif()
         list(APPEND _seabass_flagged_targets ${_seabass_target})
     endif()
 endforeach()
@@ -9783,6 +9834,7 @@ foreach(_lint_test
         no_plain_checkboxes_test no_plain_dialogs_test no_plain_progressbars_test no_qml_multi_arg_test no_control_hovered_tooltip_test
         no_playlist_path_split_test no_qt_audio_decoder_test no_raw_future_reads_test
         no_raw_icon_toolbuttons_test no_silent_toggles_test
+        real_syncs_listed_test
         nothing_else_running_test onelibrary_writer_readback_handled_test
         sleep_inhibit_wiring_test)
     if(TEST ${_lint_test})

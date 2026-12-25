@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+#
+# SPDX-License-Identifier: CC0-1.0
+
+# The tests that always sync for real (tests/no_syncs.c, docs/testing.md).
+# In every other test fsync(), fdatasync(), syncfs() and sync_file_range()
+# do nothing, unless SEABASS_TESTS_REAL_SYNCS=1 is set.
+#
+# A test belongs here when it checks syncing itself, the order of writes
+# and syncs, what a slow stick is told, or how long writing takes. One line
+# each: the test program, then the reason. ctest labels them real-syncs.
+# real_syncs_listed_test fails for a test that names a sync and is not here.
+
+durable_file_write_test               the durable write itself, its syncs and what it does when one fails
+archive_file_test                     the backup archive's barrier: what is on the stick before the next step
+artwork_repair_flush_count_test       which files and folders a repair syncs, and how often
+restore_flush_count_test              which files and folders a restore syncs, and how often
+rekordbox_cue_writer_read_back_test   order: the read back comes after the write and before the folder's sync
+open_file_replace_test                replacing a file that is open, the sync of it included
+stick_write_errors_test               a stick that refuses a write or a sync
+pulled_save_sweep_test                order of writes: a save cut off after each of them
+pulled_save_sweep_rekordbox_test      order of writes: a save cut off after each of them
+pulled_undo_sweep_test                order of writes: an Undo cut off after each of them
+stick_performance_probe_test          measures how fast a stick writes
+stick_performance_live_test           measures how fast a stick writes
+stick_speed_answer_test               slow stick: what the stick's card says
+slow_write_badge_test                 slow stick: the badge
