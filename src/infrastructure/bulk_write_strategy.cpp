@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "infrastructure/bulk_write_strategy.hpp"
+#include "storageprobe/disk_space.hpp"
 
 namespace seabass::infrastructure
 {
@@ -63,11 +64,11 @@ bool shouldUseWholeFileReplace(const BulkWriteStrategyInputs &inputs)
 bool hasRoomForWholeFileReplace(const std::filesystem::path &targetDir, std::uintmax_t existingFileBytes)
 {
     std::error_code ec;
-    auto targetSpace = std::filesystem::space(targetDir, ec);
+    auto targetSpace = storageprobe::diskSpace(targetDir, ec);
     if (ec) {
         return false;
     }
-    auto tempSpace = std::filesystem::space(std::filesystem::temp_directory_path(), ec);
+    auto tempSpace = storageprobe::diskSpace(std::filesystem::temp_directory_path(), ec);
     if (ec) {
         return false;
     }

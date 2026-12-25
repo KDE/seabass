@@ -37,6 +37,7 @@
 #include "infrastructure/backup/filesystem_backup_store.hpp"
 #include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/logging/file_operation_log.hpp"
+#include "storageprobe/disk_space.hpp"
 
 namespace seabass::gui
 {
@@ -775,7 +776,7 @@ void SaveContext::protectForThisChange(const std::string &file)
             // space left" halfway through a copy. Either way the change
             // fails before it has written anything.
             const std::uintmax_t size = fs::file_size(memberPath);
-            const std::uintmax_t available = fs::space(dir->path).available;
+            const std::uintmax_t available = storageprobe::diskSpace(dir->path).available;
             if (available < size) {
                 throw std::runtime_error("not enough temporary space to protect " + pathToUtf8(memberPath.filename())
                                          + " before writing it: needs " + std::to_string(size / (1024 * 1024))

@@ -67,6 +67,7 @@
 #include "gui/edit/changes/cleanup_group_change.hpp"
 #include "gui/qt_path.hpp"
 #include "application/use_cases/fill_file_sizes.hpp"
+#include "storageprobe/disk_space.hpp"
 
 namespace seabass::gui
 {
@@ -1211,7 +1212,7 @@ std::pair<qlonglong, qlonglong> stickSpace(const QString &libraryPath)
         return {0, 0};
     }
     std::error_code ec;
-    const auto info = fs::space(pathFromQString(libraryPath), ec);
+    const auto info = storageprobe::diskSpace(pathFromQString(libraryPath), ec);
     if (ec || info.capacity == 0 || info.capacity == static_cast<std::uintmax_t>(-1)) {
         return {0, 0};
     }

@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "infrastructure/paths/utf8_path.hpp"
+#include "storageprobe/disk_space.hpp"
 
 namespace seabass::infrastructure::backup
 {
@@ -100,7 +101,7 @@ std::optional<std::uint64_t> freeBytesIfKnown(const fs::path &path)
         return meterForTesting()(path);
     }
     std::error_code ec;
-    const fs::space_info info = fs::space(path, ec);
+    const fs::space_info info = storageprobe::diskSpace(path, ec);
     if (ec || (info.capacity == 0 && info.available == 0)) {
         return std::nullopt;
     }
@@ -120,7 +121,7 @@ StickSpace measureStickSpace(const fs::path &stickRoot)
         return measured;
     }
 
-    const auto space = fs::space(stickRoot, ec);
+    const auto space = storageprobe::diskSpace(stickRoot, ec);
     if (ec) {
         return measured;  // an unreadable stick warns about nothing
     }
