@@ -20,6 +20,9 @@
 //
 // Case spellings are spellings of database rows, never two files on disk
 // that differ only in case: those cannot both exist on Windows or macOS.
+// Case 7 has two files, their names one accent form apart (#473).
+
+#include "twin_files_fixture.hpp"
 
 #include <QString>
 #include <QStringList>
@@ -520,6 +523,35 @@ int main(int argc, char **argv)
         require(onPendingDeletions(stick, file), what + ": the file is queued");
     }
     std::cout << "case 6 (a track deleted and edited in one save) OK\n";
+
+    // 7. Browse, a playlist deleted with its tracks, where the stick has a
+    //    second file under the track's path key, in no playlist and first
+    //    in the libraries: a track of its own, which stays with its file.
+    if (const auto twins = testing::makeTwinFiles(stick.at.root, "listed")) {
+        testing::plantRekordboxRow(stick.at, twins->decomposed, "Listed decomposed");
+        testing::plantOneLibraryRow(stick.at, twins->decomposed, "Listed decomposed");
+        testing::plantEngineRowFor(stick.at, twins->decomposed, "Listed decomposed");
+        testing::plantRekordboxRow(stick.at, twins->composed, "Listed composed", "Twin Doomed");
+        testing::plantEngineRowFor(stick.at, twins->composed, "Listed composed");
+        const auto before = testing::rowsOnStick(stick.at);
+        auto entries = browseEntries(stick, "Twin Doomed", 1);
+        requireLanded(save(stick, {deletePlaylist(stick, "Twin Doomed", RekordboxOnly),
+                                   deletePlaylistWithTracks(stick, "Twin Doomed", std::move(entries))}),
+                      "Browse's delete beside another file of the same key");
+        const auto after = testing::rowsOnStick(stick.at);
+        require(after == testing::withoutTitle(before, "Listed composed") && before.size() == after.size() + 2,
+                "the playlist's track goes, and no row of the other file");
+        const infrastructure::cleanup::PendingDeletionManifest manifest(
+            pathToUtf8(infrastructure::paths::stickPendingDeletions(stick.at.root)));
+        std::multiset<std::string> waiting;
+        for (const auto &entry : manifest.list()) {
+            if (application::samePath(entry.filePath, stick.file(twins->composed))) {
+                waiting.insert(entry.filePath);
+            }
+        }
+        require(waiting == std::multiset<std::string>{stick.file(twins->composed)}, "its own file waits to be deleted, not the other");
+        std::cout << "case 7 (a second file under one path key stays) OK\n";
+    }
 
     std::cout << "delete_tracks_spelling_test: all cases passed\n";
     return 0;

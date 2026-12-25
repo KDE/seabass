@@ -628,6 +628,38 @@ TestCase {
         browse.discardLeftOverEdits(pioneer, engine);
     }
 
+    // Two files whose names differ only in how an accent is stored are two
+    // tracks (#473): deleting the playlist of one takes that one, and the
+    // other stays in its own playlist.
+    function test_aDeleteWithTracksKnowsTwoFilesOfAlmostOneName() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0);
+        const composed = stickFixture.plantEnginePlaylistWithItsOwnTrack(stick, ["Twin Doomed"], "Caf\u00e9.mp3");
+        verify(composed.length > 0);
+        if (stickFixture.fileExists(composed.replace("Caf\u00e9", "Cafe\u0301"))) {
+            return; // one name on this disk (macOS): there are no two files
+        }
+        const other = stickFixture.plantEnginePlaylistWithItsOwnTrack(stick, ["Twin Kept"], "Cafe\u0301.mp3");
+        verify(other.length > 0 && other !== composed);
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        const browse = createTemporaryObject(askingEditComponent, testCase);
+        browse.discardLeftOverEdits(pioneer, engine);
+        const planned = createTemporaryObject(plannedSpyComponent, testCase, {target: browse});
+        verify(edited(browse, browse.planDeleteWithTracks(pioneer, engine, "Twin Doomed")), browse.errorMessage);
+        const plan = planned.signalArguments[0][0];
+        compare(plan.going, 1, "its track goes: " + JSON.stringify(plan));
+        compare(plan.staying, 0);
+        verify(edited(browse, browse.deletePlaylistWithTracks(pioneer, engine, "Twin Doomed", plan.going)), browse.errorMessage);
+        compare(session.pendingCount, 2, "the playlist, and its track");
+        const summary = saveAndWait(session);
+        compare(summary.error, "", JSON.stringify(summary));
+        verify(stickFixture.playlistsIn(stick, "engine").indexOf("Twin Doomed") < 0);
+        compare(JSON.stringify(plantedFilesOf(stick, "engine", "Twin Kept")), JSON.stringify([other]), "the other stays");
+        browse.discardLeftOverEdits(pioneer, engine);
+    }
+
     // The same for a name that is an Engine playlist holding others: it
     // stays in Engine with its own tracks, which do not count as going.
     function test_aDeleteWithTracksLeavesEnginesPlaylistHoldingOthers() {
