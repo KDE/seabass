@@ -7016,7 +7016,11 @@ endif()
 
     # #470: saves on a stick that is nearly full. The full stick is made up
     # here; tests/full_stick_save_docker.sh runs the same on a real one.
-    add_executable(full_stick_save_test tests/full_stick_save_test.cpp)
+    add_executable(full_stick_save_test
+        src/gui/edit/changes/free_up_space_changes.cpp
+        src/gui/stick_catalogs.cpp
+        tests/full_stick_save_test.cpp
+    )
     target_include_directories(full_stick_save_test PRIVATE src tests)
     target_link_libraries(full_stick_save_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core Qt6::Concurrent
         Qt6::Qml Qt6::Test ZLIB::ZLIB DjInterop SQLite::SQLite3)

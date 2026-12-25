@@ -226,6 +226,30 @@ int main()
         assert(linesOf(blocker).size() == 1);  // and it did not scribble on it
     }
 
+#if defined(__linux__)
+    // A stick that was full, and has room again (#471): the line that did
+    // not go in is written then, and so is what happens from then on. A log
+    // whose write failed used to drop every line after it, so Free Up
+    // Space's own deletions were in no log.
+    {
+        const fs::path logFile = root / "full" / "operations.log";
+        fs::create_directories(logFile.parent_path());
+        fs::create_symlink("/dev/full", logFile);
+        FileOperationLog log(seabass::pathToUtf8(logFile));
+        log.record("no room for this");
+        fs::remove(logFile);
+        log.record("deleted a file");
+        log.record("deleted another");
+
+        const auto lines = linesOf(logFile);
+        assert(lines.size() == 4 && "every line, once there is room again");
+        assert(looksLikeARecordOf(lines[0], writerLine()));
+        assert(looksLikeARecordOf(lines[1], "no room for this"));
+        assert(looksLikeARecordOf(lines[2], "deleted a file"));
+        assert(looksLikeARecordOf(lines[3], "deleted another"));
+    }
+#endif
+
     // A message carrying a newline is written as given, so it reads back
     // as two records. Nothing in Seabass passes one today; pinned here
     // so that if something starts to, this says what the log will do

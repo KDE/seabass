@@ -59,6 +59,7 @@
 #include "gui/edit/changes/align_cues_change.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/engine_playlist_changes.hpp"
+#include "gui/edit/changes/free_up_space_changes.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "gui/edit/changes/repair_artwork_change.hpp"
 #include "gui/edit/changes/track_field_edit_change.hpp"
@@ -66,11 +67,13 @@
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/edit/pending_change.hpp"
 #include "gui/edit/save_context.hpp"
+#include "gui/edit/save_loop.hpp"
 #include "gui/qt_path.hpp"
 #include "infrastructure/backup/filesystem_backup_store.hpp"
 #include "infrastructure/backup/interrupted_save.hpp"
 #include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/backup/stick_space.hpp"
+#include "infrastructure/cleanup/pending_deletion_manifest.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/engine/engine_import_state.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
@@ -711,6 +714,112 @@ void fits()
     stick.leave(beside(ForAJournalOnly));
     const std::string error = editing.save();
     check(error.empty() && testing::fileBytes(pathFromUtf8(file)) == "changed\n", "no database: saved: " + error);
+}
+
+std::unique_ptr<PendingChange> settings(const Stick &stick)
+{
+    return std::make_unique<WriteSettings>(pathToUtf8(stick.pioneer / "MYSETTING.DAT"));
+}
+
+// The way out every refused save names has to work on a stick with nothing
+// free (#471): what no library names goes, though not even the copy of the
+// list of files waiting to be deleted fits.
+void freeUpSpaceAtZero()
+{
+    Stick stick("free-up");
+    infrastructure::cleanup::PendingDeletionManifest list(
+        pathToUtf8(infrastructure::paths::stickPendingDeletions(stick.root)), pathToUtf8(stick.root));
+    std::vector<infrastructure::cleanup::PendingDeletion> files;
+    const auto plant = [&](const fs::path &file) {
+        fs::create_directories(file.parent_path());
+        std::ofstream(file, std::ios::binary) << std::string(Mib, 'a');
+        infrastructure::cleanup::PendingDeletion entry;
+        entry.format = "rekordbox";
+        entry.filePath = pathToUtf8(file);
+        entry.title = "Left Behind";
+        entry.fileSizeBytes = Mib;
+        list.append(entry);
+        files.push_back(entry);
+    };
+    const fs::path one = stick.root / "Contents" / "orphan one.mp3";
+    const fs::path two = stick.root / "Contents" / "orphan two.mp3";
+    const fs::path used = pathFromUtf8(stick.file);
+    plant(one);
+    plant(used);
+    plant(two);
+    const auto before = stick.contents();
+    Editing editing(stick, "free-up");
+    check(editing.session->stage(std::make_unique<DeletePendingFilesChange>(stick.pioneerQ(), files)), "free up: staged");
+    stick.leave(0);
+    const std::string error = editing.save();
+    const std::string notes = editing.session->lastSummary().value(QStringLiteral("notes")).toString().toStdString();
+    std::cout << "  free up: error \"" << error << "\", notes \"" << notes << "\"\n";
+    check(error.empty() && editing.session->pendingCount() == 0, "free up: saved with nothing free: " + error);
+    check(!fs::exists(one) && !fs::exists(two), "free up: the files no library names are gone");
+    check(fs::exists(used), "free up: the file a track uses is there");
+    std::vector<infrastructure::cleanup::PendingDeletion> left;
+    check(list.readAll(left) && left.size() == 1 && left.front().filePath == stick.file,
+          "free up: the list names the file that stayed, and no other");
+    same(before, stick.contents(), "free up");
+    check(has(notes, "no room for a copy"), "free up: says that it was done without a copy of the lists");
+    check(stick.records() == 0, "free up: no half made backup is left");
+    check(!editing.session->canUndo() && !editing.session->interruptedSave(), "free up: nothing to undo is offered");
+    check(!fs::exists(backup::interruptedSaveNote(stick.backups())), "free up: no note of an unfinished save");
+}
+
+// The same for the backups of earlier saves.
+void oldBackupsAtZero()
+{
+    Stick stick("old-backups");
+    withPlaylist(stick);
+    std::vector<std::string> ids;
+    for (const auto &entry : fs::directory_iterator(pathFromUtf8(stick.backups()))) {
+        if (entry.is_directory()) {
+            ids.push_back(pathToUtf8(entry.path().filename()));
+        }
+    }
+    check(!ids.empty(), "old backups: there is one");
+    const auto before = stick.contents();
+    Editing editing(stick, "old-backups");
+    check(editing.session->stage(std::make_unique<PruneStaleBackupsChange>(stick.pioneerQ(), ids, stick.backupBytes(),
+                                                                           std::set<std::string>{})),
+          "old backups: staged");
+    stick.leave(0);
+    const std::string error = editing.save();
+    check(error.empty() && editing.session->pendingCount() == 0, "old backups: saved with nothing free: " + error);
+    for (const std::string &id : ids) {
+        check(!fs::exists(pathFromUtf8(stick.backups()) / pathFromUtf8(id)), "old backups: gone: " + id);
+    }
+    same(before, stick.contents(), "old backups");
+}
+
+// Done without the copy only where every change of the save can be: with one
+// among them that writes something Undo has to bring back, nothing is.
+void mixedAtZero()
+{
+    Stick stick("mixed");
+    const fs::path orphan = stick.root / "Contents" / "orphan.mp3";
+    fs::create_directories(orphan.parent_path());
+    std::ofstream(orphan, std::ios::binary) << std::string(Mib, 'a');
+    infrastructure::cleanup::PendingDeletion entry;
+    entry.format = "rekordbox";
+    entry.filePath = pathToUtf8(orphan);
+    infrastructure::cleanup::PendingDeletionManifest(
+        pathToUtf8(infrastructure::paths::stickPendingDeletions(stick.root)), pathToUtf8(stick.root))
+        .append(entry);
+    const auto before = stick.contents();
+    application::CancellationToken token;
+    SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, stick.pioneerQ(), stick.engineQ());
+    std::vector<std::shared_ptr<PendingChange>> changes;
+    changes.push_back(std::make_shared<DeletePendingFilesChange>(
+        stick.pioneerQ(), std::vector<infrastructure::cleanup::PendingDeletion>{entry}));
+    changes.push_back(settings(stick));
+    stick.leave(0);
+    const auto result = runSaveLoop(changes, ctx);
+    check(result.noRoom && has(result.error.toStdString(), "the stick is full"),
+          "mixed: refused: " + result.error.toStdString());
+    check(fs::exists(orphan) && result.appliedIds.isEmpty(), "mixed: nothing is deleted");
+    same(before, stick.contents(), "mixed");
 }
 
 // A click that saves in two halves, the folders last: with the first on the
@@ -1474,7 +1583,8 @@ int main(int argc, char **argv)
     infrastructure::paths::setStickRootRuleForTesting([](const fs::path &root) { return isUnder(root, sticks); });
     QCoreApplication app(argc, argv);
 
-    const std::vector<const char *> full{"Not saved", "the stick is full", "Nothing was changed"};
+    // With the room it needs and the room there is (#471).
+    const std::vector<const char *> full{"Not saved", "the stick is full", "Nothing was changed", "MB free", "MB is free"};
     const std::vector<const char *> shortOfRoom{"Not saved", "not enough room on the stick", "MB free", "MB is free",
                                                 "Nothing was changed"};
     const auto tight = [&](const std::string &name, const Make &make, bool playlist) {
@@ -1486,6 +1596,10 @@ int main(int argc, char **argv)
              {"no-room-for-the-backup", [&] { refused("no-backup", rating, false, backupBytesOf(rating, false) / 2, full); }},
              {"last-byte", [&] { refused("last-byte", rating, false, 0, full); }},
              {"last-byte-playlist", [&] { refused("last-byte-playlist", playlistAdd, true, 0, full); }},
+             {"last-byte-settings", [&] { refused("last-byte-settings", settings, false, 0, full); }},
+             {"free-up-space-zero", freeUpSpaceAtZero},
+             {"old-backups-zero", oldBackupsAtZero},
+             {"mixed-zero", mixedAtZero},
              {"tight-rating", [&] { tight("tight-rating", rating, false); }},
              {"tight-playlist", [&] { tight("tight-playlist", playlistAdd, true); }},
              // Enough to put it back, not with the backup as well: a playlist
