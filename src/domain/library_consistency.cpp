@@ -5,6 +5,7 @@
 #include "domain/library_consistency.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <map>
 #include <set>
@@ -123,46 +124,45 @@ void LibraryConsistencyChecker::chooseCopy(LibraryConsistencyIssue &issue, std::
     }
 }
 
-std::vector<std::size_t>
-LibraryConsistencyChecker::otherLibraryRows(const std::vector<LibraryConsistencyIssue> &issues, std::size_t index,
+std::vector<std::vector<std::size_t>>
+LibraryConsistencyChecker::otherLibraryRows(const std::vector<LibraryConsistencyIssue> &issues,
                                             const std::function<std::string(const std::string &)> &pathKey)
 {
-    const auto files = [&](const LibraryConsistencyIssue &issue) {
-        std::set<std::string> out;
-        for (const auto &row : issue.brokenGroup) {
-            if (!row.filePath.empty()) {
-                out.insert(pathKey ? pathKey(row.filePath) : row.filePath);
-            }
-        }
-        return out;
-    };
-    const auto formatOf = [](const LibraryConsistencyIssue &issue) {
-        return issue.brokenGroup.empty() ? std::string() : issue.brokenGroup.front().format;
-    };
-    const auto pair = [](const std::string &a, const std::string &b) {
-        return (a == "rekordbox" && b == "onelibrary") || (a == "onelibrary" && b == "rekordbox");
-    };
-    // Through each row found: one library may split over two rows what the
-    // other lists as one.
-    std::vector<std::size_t> found{index};
-    std::vector<bool> seen(issues.size(), false);
-    seen.at(index) = true;
-    for (std::size_t at = 0; at < found.size(); ++at) {
-        const LibraryConsistencyIssue &from = issues[found[at]];
-        const std::set<std::string> mine = files(from);
-        for (std::size_t i = 0; i < issues.size(); ++i) {
-            if (seen[i] || !pair(formatOf(from), formatOf(issues[i]))) {
-                continue;
-            }
-            const std::set<std::string> theirs = files(issues[i]);
-            if (std::any_of(theirs.begin(), theirs.end(), [&](const std::string &f) { return mine.count(f) != 0; })) {
-                seen[i] = true;
-                found.push_back(i);
+    // The rows of each missing file: rekordbox's, then OneLibrary's.
+    std::map<std::string, std::array<std::vector<std::size_t>, 2>> listed;
+    for (std::size_t i = 0; i < issues.size(); ++i) {
+        for (const auto &row : issues[i].brokenGroup) {
+            const int library = row.format == "rekordbox" ? 0 : row.format == "onelibrary" ? 1 : -1;
+            if (library >= 0 && !row.filePath.empty()) {
+                listed[pathKey ? pathKey(row.filePath) : row.filePath][static_cast<std::size_t>(library)].push_back(i);
             }
         }
     }
-    found.erase(found.begin());
-    return found;
+    std::vector<std::set<std::size_t>> tied(issues.size());
+    for (const auto &[file, rows] : listed) {
+        for (const std::size_t a : rows[0]) {
+            for (const std::size_t b : rows[1]) {
+                tied[a].insert(b);
+                tied[b].insert(a);
+            }
+        }
+    }
+    // Through each row found: one library may split over two rows what the
+    // other lists as one.
+    std::vector<std::vector<std::size_t>> out(issues.size());
+    for (std::size_t i = 0; i < issues.size(); ++i) {
+        std::set<std::size_t> seen{i};
+        std::vector<std::size_t> found{i};
+        for (std::size_t at = 0; at < found.size(); ++at) {
+            for (const std::size_t other : tied[found[at]]) {
+                if (seen.insert(other).second) {
+                    found.push_back(other);
+                }
+            }
+        }
+        out[i].assign(found.begin() + 1, found.end());
+    }
+    return out;
 }
 
 std::vector<LibraryConsistencyIssue>

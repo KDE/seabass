@@ -6,8 +6,9 @@
 // Repair All takes one only when it alone has the file's name and size,
 // leaves the rest for the person, says how many, and a copy chosen by hand
 // is the one the repair keeps: through a rescan, against the one that was
-// picked for them, and in rekordbox and OneLibrary alike. A chosen file that
-// is gone at Save leaves its repair alone.
+// picked for them, and in rekordbox and OneLibrary alike. Where the two would
+// keep different copies, neither repair goes over the other's. A chosen file
+// that is gone or cannot be read at Save leaves its repair alone.
 
 // The writer before the fixtures: its SQLCipher names clash with <sqlite3.h>.
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
@@ -21,6 +22,7 @@
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "nothing_else_running.hpp"
+#include "unlookable.hpp"
 
 #include <QGuiApplication>
 #include <QSignalSpy>
@@ -34,6 +36,7 @@
 #include <optional>
 #include <set>
 #include <algorithm>
+#include <array>
 #include <string>
 #include <vector>
 
@@ -84,100 +87,146 @@ seabass::gui::LibraryEditSession &sessionFor(const seabass::testing::EngineChang
     return *session;
 }
 
-// rekordbox and OneLibrary list the same missing files: one choice for both,
-// and what OneLibrary would refuse is held for each copy.
-void bothLibraries(const std::filesystem::path &fixture)
+// Which of a missing file's copies (0, 1, 2) each library lists, and the one
+// that has the missing file's own name and size, or -1.
+struct Listed
 {
-    using Kind = LibraryConsistencyIssue::Kind;
-    const auto stick = seabass::testing::makeEngineChangeStick(fixture, "health_choose_copy_both");
-    const std::string pioneer = seabass::pathToUtf8(stick.pioneer);
+    std::set<int> rekordbox;
+    std::set<int> onelibrary;
+    int named = -1;
+};
 
+// A stick whose rekordbox and OneLibrary list the same missing files, with
+// copies of them laid out as `listed` says, its page and its edit session.
+struct Pair
+{
+    seabass::testing::EngineChangeStick stick;
+    std::string pioneer;
     std::vector<seabass::domain::Track> tracks;
+    std::vector<std::int64_t> plusRow;  // OneLibrary's row of each missing file
+    std::vector<std::array<std::string, 3>> copy;
+    LibraryConsistencyController health;
+    LibraryConsistencyIssueListModel *model = nullptr;
+    seabass::gui::LibraryEditSession *session = nullptr;
+
+    Pair(const std::filesystem::path &fixture, const std::string &name, const std::vector<Listed> &listed)
+        : stick(seabass::testing::makeEngineChangeStick(fixture, name))
+        , pioneer(seabass::pathToUtf8(stick.pioneer))
+        , copy(listed.size())
     {
-        const auto all = seabass::infrastructure::rekordbox::KaitaiRekordboxReader(pioneer).readAll();
-        ol::OneLibraryCueWriter plus(pioneer);
-        for (const auto &track : all) {
-            int sameTitle = 0;
-            for (const auto &other : all) {
-                sameTitle += other.title == track.title ? 1 : 0;
-            }
-            if (sameTitle == 1 && !track.title.empty() && track.cues.empty() && track.durationSeconds > 0
-                && !track.filePath.empty() && track.streamingSource.empty() && plus.hasTrackAtPath(track.filePath)) {
-                tracks.push_back(track);
-            }
-            if (tracks.size() == 3) {
-                break;
-            }
-        }
-    }
-    require(tracks.size() == 3, "the fixture has three tracks both libraries list");
-    // Which copies OneLibrary lists too: both, the first only, the second only.
-    const bool inPlus[3][2] = {{true, true}, {true, false}, {false, true}};
-    std::string copy[3][2];
-    {
-        seabass::infrastructure::rekordbox::PdbRowWriter pdb(pioneer + "/rekordbox/export.pdb");
-        std::vector<ol::OneLibraryCueWriter::NewTrack> plusRows;
-        // OneLibrary matches copies against its own title, artist and length.
-        const auto plusTracks = ol::OneLibraryReader(pioneer).readAll();
-        for (int t = 0; t < 3; ++t) {
-            const auto &track = tracks[static_cast<std::size_t>(t)];
-            const auto own = std::find_if(plusTracks.begin(), plusTracks.end(), [&](const auto &row) {
-                return seabass::application::normalizedPathKey(row.filePath)
-                    == seabass::application::normalizedPathKey(track.filePath);
-            });
-            require(own != plusTracks.end(), "OneLibrary's row of the same file is there");
-            for (int c = 0; c < 2; ++c) {
-                // The third track's first copy has the missing file's own
-                // name and size, so it is the one picked without a choice.
-                const bool named = t == 2 && c == 0;
-                const std::string name = named ? track.filename : track.sourceId + "-" + std::to_string(c) + ".wav";
-                copy[t][c] = "/Contents/449-" + std::to_string(c) + "/" + name;
-                const auto file = stick.root / seabass::pathFromUtf8(copy[t][c].substr(1));
-                std::filesystem::create_directories(file.parent_path());
-                seabass::testing::writeSilentWav(file, 44100, 1);
-                seabass::infrastructure::rekordbox::PdbRowWriter::NewTrack row;
-                row.pathOnStick = copy[t][c];
-                row.title = track.title;
-                row.artist = track.artist;
-                row.durationSeconds = static_cast<int>(track.durationSeconds);
-                row.fileSizeBytes = named && track.catalogFileBytes != 0
-                    ? track.catalogFileBytes
-                    : static_cast<std::uint64_t>(std::filesystem::file_size(file));
-                row.date = "2026-12-24";
-                pdb.addTrack(row);
-                if (inPlus[t][c]) {
-                    ol::OneLibraryCueWriter::NewTrack plusRow;
-                    plusRow.filePath = seabass::pathToUtf8(file);
-                    plusRow.title = own->title;
-                    plusRow.artist = own->artist;
-                    plusRow.lengthSeconds = static_cast<int>(own->durationSeconds);
-                    plusRow.date = "2026-12-24";
-                    plusRows.push_back(plusRow);
+        {
+            const auto all = seabass::infrastructure::rekordbox::KaitaiRekordboxReader(pioneer).readAll();
+            ol::OneLibraryCueWriter plus(pioneer);
+            for (const auto &track : all) {
+                int sameTitle = 0;
+                for (const auto &other : all) {
+                    sameTitle += other.title == track.title ? 1 : 0;
+                }
+                if (tracks.size() < listed.size() && sameTitle == 1 && !track.title.empty() && track.cues.empty()
+                    && track.durationSeconds > 0 && !track.filePath.empty() && track.streamingSource.empty()
+                    && track.filename.find('\'') == std::string::npos && plus.hasTrackAtPath(track.filePath)) {
+                    tracks.push_back(track);
                 }
             }
         }
-        require(pdb.commit(), "export.pdb is written: " + pdb.commitRefusal());
-        ol::OneLibraryCueWriter plus(pioneer);
-        for (const auto &row : plusRows) {
-            plus.addTrack(row);
+        require(tracks.size() == listed.size(), "the fixture has enough tracks both libraries list");
+        std::vector<std::string> sizes;  // the named copies' sizes, in OneLibrary
+        {
+            seabass::infrastructure::rekordbox::PdbRowWriter pdb(pioneer + "/rekordbox/export.pdb");
+            std::vector<ol::OneLibraryCueWriter::NewTrack> plusRows;
+            // OneLibrary matches copies against its own title, artist and length.
+            const auto plusTracks = ol::OneLibraryReader(pioneer).readAll();
+            for (std::size_t t = 0; t < listed.size(); ++t) {
+                const auto &track = tracks[t];
+                const auto own = std::find_if(plusTracks.begin(), plusTracks.end(), [&](const auto &row) {
+                    return seabass::application::normalizedPathKey(row.filePath)
+                        == seabass::application::normalizedPathKey(track.filePath);
+                });
+                require(own != plusTracks.end(), "OneLibrary's row of the same file is there");
+                plusRow.push_back(std::stoll(own->sourceId));
+                for (int c = 0; c < 3; ++c) {
+                    const bool inPdb = listed[t].rekordbox.count(c) != 0;
+                    const bool inPlus = listed[t].onelibrary.count(c) != 0;
+                    if (!inPdb && !inPlus) {
+                        continue;
+                    }
+                    const bool named = listed[t].named == c;
+                    const std::string file_name =
+                        named ? track.filename : track.sourceId + "-" + std::to_string(c) + ".wav";
+                    auto &path = copy[t][static_cast<std::size_t>(c)];
+                    path = "/Contents/449-" + std::to_string(c) + "/" + file_name;
+                    const auto file = stick.root / seabass::pathFromUtf8(path.substr(1));
+                    std::filesystem::create_directories(file.parent_path());
+                    seabass::testing::writeSilentWav(file, 44100, 1);
+                    if (inPdb) {
+                        seabass::infrastructure::rekordbox::PdbRowWriter::NewTrack row;
+                        row.pathOnStick = path;
+                        row.title = track.title;
+                        row.artist = track.artist;
+                        row.durationSeconds = static_cast<int>(track.durationSeconds);
+                        row.fileSizeBytes = named && track.catalogFileBytes != 0
+                            ? track.catalogFileBytes
+                            : static_cast<std::uint64_t>(std::filesystem::file_size(file));
+                        row.date = "2026-12-24";
+                        pdb.addTrack(row);
+                    }
+                    if (inPlus) {
+                        ol::OneLibraryCueWriter::NewTrack row;
+                        row.filePath = seabass::pathToUtf8(file);
+                        row.title = own->title;
+                        row.artist = own->artist;
+                        row.lengthSeconds = static_cast<int>(own->durationSeconds);
+                        row.date = "2026-12-24";
+                        plusRows.push_back(row);
+                        if (named) {
+                            sizes.push_back("UPDATE content SET fileSize = (SELECT fileSize FROM content WHERE "
+                                            "content_id = "
+                                            + own->sourceId + ") WHERE path = '" + path + "'");
+                        }
+                    }
+                }
+            }
+            require(pdb.commit(), "export.pdb is written: " + pdb.commitRefusal());
+            ol::OneLibraryCueWriter plus(pioneer);
+            for (const auto &row : plusRows) {
+                plus.addTrack(row);
+            }
         }
+        for (const auto &statement : sizes) {
+            seabass::testing::execOnOneLibrary(seabass::pathToUtf8(stick.root), statement);
+        }
+        // Each missing file has a place in a playlist, to follow where it goes.
+        for (const std::int64_t row : plusRow) {
+            seabass::testing::execOnOneLibrary(
+                seabass::pathToUtf8(stick.root),
+                "INSERT INTO playlist_content (playlist_id, content_id, sequenceNo) SELECT playlist_id, "
+                    + std::to_string(row) + ", " + std::to_string(9100 + row % 500)
+                    + " FROM playlist ORDER BY playlist_id LIMIT 1");
+        }
+        session = &sessionFor(stick);
+        scan();
+        model = qobject_cast<LibraryConsistencyIssueListModel *>(
+            health.property("issues").value<QAbstractItemModel *>());
+        require(model != nullptr, "the issue list");
     }
 
-    auto &session = sessionFor(stick);
-    LibraryConsistencyController health;
-    const auto scan = [&] {
-        health.scan(stick.pioneerPath(), stick.enginePath(), {});
+    void settle()
+    {
         require(QTest::qWaitFor([&] { return !health.busy(); }, 120000), "the scan ends");
         QCoreApplication::processEvents();
+    }
+    void scan()
+    {
+        settle();
+        health.scan(stick.pioneerPath(), stick.enginePath(), {});
+        settle();
         require(health.errorMessage().isEmpty(), "the scan reads: " + health.errorMessage().toStdString());
-    };
-    scan();
-    auto *model =
-        qobject_cast<LibraryConsistencyIssueListModel *>(health.property("issues").value<QAbstractItemModel *>());
-    require(model != nullptr, "the issue list");
-
-    const auto rowOf = [&](const std::string &format, int t) {
-        const std::string key = seabass::application::normalizedPathKey(tracks[static_cast<std::size_t>(t)].filePath);
+    }
+    // -1 where the library no longer lists the file as missing.
+    int findRow(const std::string &format, int t) const
+    {
+        const std::string key =
+            seabass::application::normalizedPathKey(tracks[static_cast<std::size_t>(t)].filePath);
         for (std::size_t i = 0; i < model->issues().size(); ++i) {
             for (const auto &broken : model->issues()[i].brokenGroup) {
                 if (broken.format == format && seabass::application::normalizedPathKey(broken.filePath) == key) {
@@ -185,33 +234,91 @@ void bothLibraries(const std::filesystem::path &fixture)
                 }
             }
         }
-        require(false, "the " + format + " row of track " + std::to_string(t) + " is listed");
         return -1;
-    };
-    const auto issueOf = [&](const std::string &format, int t) {
+    }
+    int rowOf(const std::string &format, int t) const
+    {
+        const int row = findRow(format, t);
+        require(row >= 0, "the " + format + " row of track " + std::to_string(t) + " is listed");
+        return row;
+    }
+    LibraryConsistencyIssue issueOf(const std::string &format, int t) const
+    {
         return model->issues().at(static_cast<std::size_t>(rowOf(format, t)));
-    };
-    const auto ends = [](const std::string &path, const std::string &tail) {
+    }
+    static bool ends(const std::string &path, const std::string &tail)
+    {
         return path.size() >= tail.size() && path.compare(path.size() - tail.size(), tail.size(), tail) == 0;
-    };
-    const auto keeps = [&](const std::string &format, int t, int c) {
+    }
+    bool keeps(const std::string &format, int t, int c) const
+    {
         const auto issue = issueOf(format, t);
-        return issue.survivor && ends(issue.survivor->filePath, copy[t][c]);
-    };
-    const auto choose = [&](const std::string &format, int t, int c) {
+        return issue.survivor
+            && ends(issue.survivor->filePath, copy[static_cast<std::size_t>(t)][static_cast<std::size_t>(c)]);
+    }
+    void choose(const std::string &format, int t, int c)
+    {
         const int row = rowOf(format, t);
         const auto copies = issueOf(format, t).copies;
+        const std::string &tail = copy[static_cast<std::size_t>(t)][static_cast<std::size_t>(c)];
         for (std::size_t i = 0; i < copies.size(); ++i) {
-            if (ends(copies[i].front().filePath, copy[t][c])) {
+            if (ends(copies[i].front().filePath, tail)) {
                 health.chooseCopy(row, static_cast<int>(i));
                 return;
             }
         }
-        require(false, format + " offers " + copy[t][c]);
-    };
-    const auto staged = [&](const std::string &format, int t) {
+        require(false, format + " offers " + tail);
+    }
+    bool staged(const std::string &format, int t) const
+    {
         return model->data(model->index(rowOf(format, t)), LibraryConsistencyIssueListModel::StagedRole).toBool();
-    };
+    }
+    // Whether the copy, and not another, has the missing file's playlist
+    // place in OneLibrary.
+    bool hasPlace(int t, int c) const
+    {
+        const std::string db = ol::OneLibraryCueWriter::dbPathFor(pioneer);
+        ol::SqlCipherLibrary lib;
+        ol::SqlCipherDb conn(lib, db, /*readOnly=*/true);
+        conn.exec(ol::oneLibraryKeyPragma(db));
+        ol::SqlCipherStatement statement(
+            conn,
+            "SELECT count(*) FROM playlist_content p JOIN content c ON c.content_id = p.content_id WHERE c.path = '"
+                + copy[static_cast<std::size_t>(t)][static_cast<std::size_t>(c)] + "'");
+        return statement.step() && statement.columnInt64(0) > 0;
+    }
+    bool rekordboxLists(int t) const
+    {
+        for (const auto &track : seabass::infrastructure::rekordbox::KaitaiRekordboxReader(pioneer).readAll()) {
+            if (track.sourceId == tracks[static_cast<std::size_t>(t)].sourceId) {
+                return true;
+            }
+        }
+        return false;
+    }
+    bool oneLibraryLists(int t) const
+    {
+        ol::OneLibraryCueWriter plus(pioneer);
+        return plus.hasTrackAtPath(tracks[static_cast<std::size_t>(t)].filePath);
+    }
+};
+
+// rekordbox and OneLibrary list the same missing files: one choice for both,
+// and what OneLibrary would refuse is held for each copy.
+void bothLibraries(const std::filesystem::path &fixture)
+{
+    using Kind = LibraryConsistencyIssue::Kind;
+    // Which copies OneLibrary lists too: both, the first only, the second only.
+    // The third track's first copy is the one picked without a choice.
+    Pair p(fixture, "health_choose_copy_both", {{{0, 1}, {0, 1}}, {{0, 1}, {0}}, {{0, 1}, {1}, 0}});
+    auto &health = p.health;
+    const auto &copy = p.copy;
+    const auto scan = [&] { p.scan(); };
+    const auto rowOf = [&](const std::string &format, int t) { return p.rowOf(format, t); };
+    const auto issueOf = [&](const std::string &format, int t) { return p.issueOf(format, t); };
+    const auto keeps = [&](const std::string &format, int t, int c) { return p.keeps(format, t, c); };
+    const auto choose = [&](const std::string &format, int t, int c) { p.choose(format, t, c); };
+    const auto staged = [&](const std::string &format, int t) { return p.staged(format, t); };
 
     // One choice, shown in both libraries, whichever row it is made on.
     check(issueOf("rekordbox", 0).kind == Kind::ChooseCopy && issueOf("onelibrary", 0).kind == Kind::ChooseCopy,
@@ -261,18 +368,130 @@ void bothLibraries(const std::filesystem::path &fixture)
     health.repairAll();
     check(staged("rekordbox", 2), "and is repaired: " + health.errorMessage().toStdString());
 
-    save(session);
-    std::set<std::string> left;
-    for (const auto &track : seabass::infrastructure::rekordbox::KaitaiRekordboxReader(pioneer).readAll()) {
-        left.insert(track.sourceId);
-    }
-    ol::OneLibraryCueWriter plus(pioneer);
+    save(*p.session);
     for (int t = 0; t < 3; ++t) {
-        const auto &track = tracks[static_cast<std::size_t>(t)];
-        check(left.count(track.sourceId) == 0, "rekordbox lost the missing row of track " + std::to_string(t));
-        check(!plus.hasTrackAtPath(track.filePath), "and OneLibrary too");
+        check(!p.rekordboxLists(t), "rekordbox lost the missing row of track " + std::to_string(t));
+        check(!p.oneLibraryLists(t), "and OneLibrary too");
     }
-    check(plus.hasTrackAtPath(seabass::pathToUtf8(stick.root) + copy[0][1]), "the chosen copy is in OneLibrary");
+    ol::OneLibraryCueWriter plus(p.pioneer);
+    check(plus.hasTrackAtPath(seabass::pathToUtf8(p.stick.root) + copy[0][1]), "the chosen copy is in OneLibrary");
+}
+
+// The two libraries would not keep one file: neither is repaired over the
+// other's choice.
+void keptCopiesDiffer(const std::filesystem::path &fixture)
+{
+    using Kind = LibraryConsistencyIssue::Kind;
+    // 0 and 1: rekordbox has one copy, OneLibrary two. 2: each has one the
+    // other lacks. 3: OneLibrary picks by name and size a copy rekordbox
+    // does not list. 4: both have the one copy.
+    Pair p(fixture, "health_choose_copy_apart",
+           {{{0}, {0, 1}}, {{0}, {0, 1}}, {{0, 1}, {1, 2}}, {{0}, {0, 1}, 1}, {{0}, {0}}});
+    auto &health = p.health;
+    const auto says = [&](const QString &what) { return health.errorMessage().contains(what); };
+    const QString refused = QStringLiteral("staged to keep another copy");
+    require(p.issueOf("rekordbox", 0).kind == Kind::Repairable && p.issueOf("onelibrary", 0).kind == Kind::ChooseCopy,
+            "rekordbox has one copy, OneLibrary asks");
+    require(p.keeps("rekordbox", 3, 0) && p.keeps("onelibrary", 3, 1), "each library picks its own copy");
+
+    health.repairAll();
+    check(p.staged("rekordbox", 4) && p.staged("onelibrary", 4), "one copy for both is staged");
+    check(!p.staged("rekordbox", 0) && !p.staged("rekordbox", 1),
+          "rekordbox's copy does not answer for OneLibrary, which asks");
+    check(!p.staged("rekordbox", 3) && !p.staged("onelibrary", 3), "two picked copies are left to the person");
+    check(health.statusMessage().contains(QStringLiteral("4 rows wait because rekordbox and OneLibrary")),
+          "and it says so: " + health.statusMessage().toStdString());
+
+    // Chosen in OneLibrary, where rekordbox does not offer it.
+    p.choose("onelibrary", 0, 1);
+    p.choose("onelibrary", 1, 1);
+    health.repairAll();
+    check(!p.staged("rekordbox", 0) && !p.staged("onelibrary", 0) && !p.staged("rekordbox", 1)
+              && !p.staged("onelibrary", 1),
+          "Repair All leaves a choice rekordbox does not share");
+
+    // By hand, in both orders.
+    health.repairOne(p.rowOf("rekordbox", 0));
+    require(p.staged("rekordbox", 0), "rekordbox's repair is staged: " + health.errorMessage().toStdString());
+    health.repairOne(p.rowOf("onelibrary", 0));
+    check(!p.staged("onelibrary", 0) && says(refused),
+          "OneLibrary's is refused after rekordbox's: " + health.errorMessage().toStdString());
+    health.unstageIssue(p.rowOf("rekordbox", 0));
+    health.repairOne(p.rowOf("onelibrary", 0));
+    require(p.staged("onelibrary", 0), "OneLibrary's repair is staged: " + health.errorMessage().toStdString());
+    health.repairOne(p.rowOf("rekordbox", 0));
+    check(!p.staged("rekordbox", 0) && says(refused),
+          "rekordbox's is refused after OneLibrary's: " + health.errorMessage().toStdString());
+    p.scan();
+    health.repairOne(p.rowOf("rekordbox", 0));
+    check(!p.staged("rekordbox", 0) && says(refused),
+          "and after a rescan: " + health.errorMessage().toStdString());
+
+    // A staged copy, and another chosen that its row does not offer.
+    p.choose("rekordbox", 2, 1);
+    health.repairOne(p.rowOf("rekordbox", 2));
+    require(p.staged("rekordbox", 2), "the shared copy's repair is staged: " + health.errorMessage().toStdString());
+    p.choose("onelibrary", 2, 2);
+    require(p.keeps("onelibrary", 2, 2), "OneLibrary takes its own: " + health.errorMessage().toStdString());
+    health.repairOne(p.rowOf("onelibrary", 2));
+    check(!p.staged("onelibrary", 2) && says(refused),
+          "a second kept copy is refused: " + health.errorMessage().toStdString());
+
+    save(*p.session);
+    p.settle();
+    check(p.rekordboxLists(1) && p.oneLibraryLists(1) && !p.hasPlace(1, 0) && !p.hasPlace(1, 1),
+          "a choice only one library offers is not overridden at Save");
+    check(!p.oneLibraryLists(0) && p.rekordboxLists(0) && p.hasPlace(0, 1) && !p.hasPlace(0, 0),
+          "OneLibrary's place goes to the copy chosen there");
+    check(!p.rekordboxLists(2) && !p.oneLibraryLists(2) && p.hasPlace(2, 1) && !p.hasPlace(2, 2),
+          "the staged copy keeps the place in both");
+    check(p.rekordboxLists(3) && p.oneLibraryLists(3), "the two picked copies wait");
+
+    // The next step the page names: the same copy in both.
+    p.scan();
+    p.choose("onelibrary", 3, 0);
+    p.choose("onelibrary", 1, 0);
+    health.repairAll();
+    check(p.staged("rekordbox", 3) && p.staged("onelibrary", 3) && p.staged("rekordbox", 1)
+              && p.staged("onelibrary", 1),
+          "the same copy chosen, Repair All stages both: " + health.errorMessage().toStdString());
+    save(*p.session);
+    p.settle();
+    check(!p.rekordboxLists(3) && !p.oneLibraryLists(3) && p.hasPlace(3, 0), "and Save repairs both");
+}
+
+// A chosen copy that cannot be read at Save leaves both repairs alone, and
+// can be chosen again once it reads.
+void chosenAgainAfterSave(const std::filesystem::path &fixture)
+{
+    Pair p(fixture, "health_choose_copy_again", {{{0, 1}, {0, 1}}});
+    auto &health = p.health;
+    p.choose("onelibrary", 0, 1);
+    health.repairAll();
+    require(p.staged("rekordbox", 0) && p.staged("onelibrary", 0),
+            "both are staged: " + health.errorMessage().toStdString());
+    const auto file = p.stick.root / seabass::pathFromUtf8(p.copy[0][1].substr(1));
+    if (!seabass::testing::makeUnlookable(file)) {
+        return;
+    }
+    const QVariantMap summary = save(*p.session);
+    const std::string notes = summary.value(QStringLiteral("notes")).toString().toStdString();
+    check(notes.find("could not be read from the stick") != std::string::npos, "the save says why: " + notes);
+    check(p.rekordboxLists(0) && p.oneLibraryLists(0) && !p.hasPlace(0, 0), "and nothing of the repair is written");
+
+    std::filesystem::remove(file);
+    seabass::testing::writeSilentWav(file, 44100, 1);
+    p.scan();
+    check(!p.staged("rekordbox", 0) && !p.staged("onelibrary", 0), "nothing stays staged");
+    p.choose("rekordbox", 0, 1);
+    check(p.keeps("rekordbox", 0, 1) && p.keeps("onelibrary", 0, 1), "one choice is both libraries' again");
+    health.repairAll();
+    require(p.staged("rekordbox", 0) && p.staged("onelibrary", 0),
+            "both are staged again: " + health.errorMessage().toStdString());
+    save(*p.session);
+    p.settle();
+    check(!p.rekordboxLists(0) && !p.oneLibraryLists(0) && p.hasPlace(0, 1) && !p.hasPlace(0, 0),
+          "the chosen copy takes the place");
 }
 
 }  // namespace
@@ -454,6 +673,8 @@ int main(int argc, char **argv)
           "so does the copy chosen against the picked one");
 
     bothLibraries(seabass::pathFromUtf8(argv[1]));
+    keptCopiesDiffer(seabass::pathFromUtf8(argv[1]));
+    chosenAgainAfterSave(seabass::pathFromUtf8(argv[1]));
 
     if (failed != 0) {
         return EXIT_FAILURE;

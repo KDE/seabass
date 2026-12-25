@@ -90,11 +90,11 @@ public:
     // do: Repairable or Conflict, or Held where copiesHeldBack says so.
     static void chooseCopy(LibraryConsistencyIssue &issue, std::size_t copy);
 
-    // The other rows of `issues` that are about a file issues[index] is about
+    // For each of `issues`, the other rows that are about a file it is about
     // too: rekordbox and OneLibrary list one missing file once each, and a
-    // repair of either takes the row out of both (#449).
-    static std::vector<std::size_t>
-    otherLibraryRows(const std::vector<LibraryConsistencyIssue> &issues, std::size_t index,
+    // repair of either takes the row out of both (#449). One pass over all.
+    static std::vector<std::vector<std::size_t>>
+    otherLibraryRows(const std::vector<LibraryConsistencyIssue> &issues,
                      const std::function<std::string(const std::string &)> &pathKey = {});
 };
 

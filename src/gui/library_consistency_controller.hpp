@@ -1000,11 +1000,13 @@ private:
     std::set<std::string> filesWithClusteredCues() const;
     int indexOfIssueKey(const QString &issueKey) const;
     int chooseAsStaged(const QString &issueKey);
-    // The other library's rows of the missing file of row `index`, each with
-    // the index of the copy that is `file` (application::normalizedPathKey)
-    // among its own.
-    std::vector<std::pair<int, int>> sameChoiceElsewhere(int index, const std::string &file) const;
-    void chooseInOtherLibrary(int index, const std::string &file);
+    // LibraryConsistencyChecker::otherLibraryRows() of the listed rows.
+    std::vector<std::vector<std::size_t>> otherLibraryRows() const;
+    // Of the rows `others`, those that offer `file`
+    // (application::normalizedPathKey), each with that copy's index.
+    std::vector<std::pair<int, int>> sameChoiceElsewhere(const std::vector<std::size_t> &others,
+                                                         const std::string &file) const;
+    void chooseInOtherLibrary(const std::vector<std::size_t> &others, const std::string &file);
     int indexOfJunkKey(const QString &junkKey) const;
     void setScanningFormat(const QString &format);
     void setScanPhase(const QString &phase);
@@ -1038,6 +1040,11 @@ private:
         QString description;
         // application::normalizedPathKey of every file whose rows it changes.
         std::set<std::string> files;
+        // The library it repairs, the missing files it takes out and the one
+        // it keeps (none for a delete), as keys (#449).
+        std::string library;
+        std::set<std::string> missing;
+        std::string keeps;
     };
     std::map<QString, StagedInfo> m_stagedIssues;  // issue key -> what is staged for it
     std::map<QString, QString> m_stagedJunk;    // junk key -> change id

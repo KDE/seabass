@@ -1956,10 +1956,13 @@ void LibraryConsistencyController::onScanFinished(LibraryConsistencyScanResult &
         }
         // The other library's row of a staged repair's missing file keeps
         // the same copy, as it did before the rescan (#449).
-        for (std::size_t i = 0; i < m_model.issues().size(); ++i) {
-            const auto &issue = m_model.issues()[i];
-            if (issue.survivor && m_stagedIssues.count(issueKeyFor(issue)) != 0) {
-                chooseInOtherLibrary(static_cast<int>(i), application::normalizedPathKey(issue.survivor->filePath));
+        if (!m_stagedIssues.empty()) {
+            const auto others = otherLibraryRows();
+            for (std::size_t i = 0; i < m_model.issues().size(); ++i) {
+                const auto &issue = m_model.issues()[i];
+                if (issue.survivor && m_stagedIssues.count(issueKeyFor(issue)) != 0) {
+                    chooseInOtherLibrary(others[i], application::normalizedPathKey(issue.survivor->filePath));
+                }
             }
         }
         for (const auto &[key, changeId] : m_stagedJunk) {
@@ -2075,14 +2078,18 @@ int LibraryConsistencyController::chooseAsStaged(const QString &issueKey)
     return -1;
 }
 
-std::vector<std::pair<int, int>> LibraryConsistencyController::sameChoiceElsewhere(int index,
-                                                                                   const std::string &file) const
+std::vector<std::vector<std::size_t>> LibraryConsistencyController::otherLibraryRows() const
+{
+    return domain::LibraryConsistencyChecker::otherLibraryRows(
+        m_model.issues(), [](const std::string &path) { return application::normalizedPathKey(path); });
+}
+
+std::vector<std::pair<int, int>>
+LibraryConsistencyController::sameChoiceElsewhere(const std::vector<std::size_t> &others, const std::string &file) const
 {
     const auto &issues = m_model.issues();
     std::vector<std::pair<int, int>> out;
-    for (const std::size_t other : domain::LibraryConsistencyChecker::otherLibraryRows(
-             issues, static_cast<std::size_t>(index),
-             [](const std::string &path) { return application::normalizedPathKey(path); })) {
+    for (const std::size_t other : others) {
         const auto &copies = issues[other].copies;
         for (std::size_t copy = 0; copies.size() > 1 && copy < copies.size(); ++copy) {
             if (application::normalizedPathKey(copies[copy].front().filePath) == file) {
@@ -2094,9 +2101,9 @@ std::vector<std::pair<int, int>> LibraryConsistencyController::sameChoiceElsewhe
     return out;
 }
 
-void LibraryConsistencyController::chooseInOtherLibrary(int index, const std::string &file)
+void LibraryConsistencyController::chooseInOtherLibrary(const std::vector<std::size_t> &others, const std::string &file)
 {
-    for (const auto &[other, copy] : sameChoiceElsewhere(index, file)) {
+    for (const auto &[other, copy] : sameChoiceElsewhere(others, file)) {
         if (m_stagedIssues.count(issueKeyFor(m_model.issues()[static_cast<std::size_t>(other)])) == 0) {
             m_model.chooseCopy(other, copy);
         }
@@ -2401,6 +2408,34 @@ bool LibraryConsistencyController::stageIssue(int index)
                             .arg(QString::fromStdString(survivor.title.empty() ? survivor.filePath : survivor.title)));
         return false;
     }
+    const std::string library = issue.brokenGroup.empty() ? std::string() : issue.brokenGroup.front().format;
+    std::set<std::string> missing;
+    for (const auto &row : issue.brokenGroup) {
+        if (!row.filePath.empty()) {
+            missing.insert(application::normalizedPathKey(row.filePath));
+        }
+    }
+    const std::string keeps =
+        issue.survivor ? application::normalizedPathKey(issue.survivor->filePath) : std::string();
+    // rekordbox's repair takes OneLibrary's entry to the copy it keeps too, so
+    // the two keep one file where both list the missing one (#449). Asked of
+    // what is staged: its row need not be listed.
+    for (const auto &[stagedKey, info] : m_stagedIssues) {
+        const bool otherOfThePair = (library == "rekordbox" && info.library == "onelibrary")
+            || (library == "onelibrary" && info.library == "rekordbox");
+        if (!otherOfThePair || keeps.empty() || info.keeps.empty() || info.keeps == keeps) {
+            continue;
+        }
+        if (std::any_of(missing.begin(), missing.end(),
+                        [&](const std::string &file) { return info.missing.count(file) != 0; })) {
+            const auto &row = issue.brokenGroup.front();
+            setErrorMessage(QStringLiteral("\"%1\" is not staged: %2 lists the same missing file, and its repair is "
+                                           "staged to keep another copy. Unstage that repair first.")
+                                .arg(QString::fromStdString(row.title.empty() ? row.filePath : row.title),
+                                     formatLabel(info.library)));
+            return false;
+        }
+    }
     if (!ensureSessionForStaging()) {
         return false;
     }
@@ -2419,7 +2454,7 @@ bool LibraryConsistencyController::stageIssue(int index)
     if (issue.survivor) {
         files.insert(application::normalizedPathKey(issue.survivor->filePath));
     }
-    m_stagedIssues[key] = {changeId, description, std::move(files)};
+    m_stagedIssues[key] = {changeId, description, std::move(files), library, std::move(missing), keeps};
     m_model.forgetChangedSinceChosen(index);
     m_model.setStaged(index, true, description);
     emit issuesChanged();
@@ -2461,6 +2496,8 @@ void LibraryConsistencyController::repairAll()
     int refused = 0;
     QString firstRefusal;
     const size_t count = m_model.issues().size();
+    const auto others = otherLibraryRows();
+    int apart = 0;
     for (size_t i = 0; i < count; ++i) {
         const auto &issue = m_model.issues()[i];
         if (issue.kind != LibraryConsistencyIssue::Kind::Repairable || m_stagedIssues.count(issueKeyFor(issue))) {
@@ -2469,6 +2506,17 @@ void LibraryConsistencyController::repairAll()
         // Changed on the stick since it was chosen: on its own, once it
         // has been looked at (#425).
         if (m_model.changedSinceChosen(static_cast<int>(i))) {
+            continue;
+        }
+        // Nor one whose other library keeps another copy of the missing file,
+        // or has yet to be told which: staging it would decide that (#449).
+        const std::string keeps = application::normalizedPathKey(issue.survivor->filePath);
+        if (std::any_of(others[i].begin(), others[i].end(), [&](std::size_t other) {
+                const auto &row = m_model.issues()[other];
+                return row.kind == LibraryConsistencyIssue::Kind::ChooseCopy
+                    || (row.survivor && application::normalizedPathKey(row.survivor->filePath) != keeps);
+            })) {
+            apart++;
             continue;
         }
         if (stageIssue(static_cast<int>(i))) {
@@ -2484,6 +2532,16 @@ void LibraryConsistencyController::repairAll()
     }
     if (refused > 1 && !firstRefusal.isEmpty()) {
         setErrorMessage(QStringLiteral("%1 repairs were not staged. The first of them: %2").arg(refused).arg(firstRefusal));
+    }
+    const QString apartText = apart == 0 ? QString()
+        : apart == 1
+        ? QStringLiteral("1 row waits because rekordbox and OneLibrary do not yet keep the same copy of the missing "
+                         "file. Choose the same copy in both, or repair just that row.")
+        : QStringLiteral("%1 rows wait because rekordbox and OneLibrary do not yet keep the same copy of the missing "
+                         "file. Choose the same copy in both, or repair just one of each pair.")
+              .arg(apart);
+    if (staged == 0 && apart > 0) {
+        setStatusMessage(apartText);
     }
     if (staged > 0) {
         // Not staged and not refused: each says why on its row (#444).
@@ -2501,6 +2559,7 @@ void LibraryConsistencyController::repairAll()
                                             "file. Open each one and choose the copy to keep.")
                                  .arg(choose)
                                  .arg(choose == 1 ? QStringLiteral("row") : QStringLiteral("rows")))
+            + (apart == 0 ? QString() : QStringLiteral(" ") + apartText)
             + (left == 0   ? QString()
                : left == 1 ? QStringLiteral(" 1 changed on the stick since you chose it. Look at it, then stage it on its own.")
                            : QStringLiteral(" %1 changed on the stick since you chose them. Look at them, then stage each "
@@ -2527,7 +2586,8 @@ void LibraryConsistencyController::chooseCopy(int index, int copy)
     // rekordbox and OneLibrary list one missing file once each, and both must
     // keep the same copy (#449).
     const std::string file = application::normalizedPathKey(copies[static_cast<size_t>(copy)].front().filePath);
-    for (const auto &[other, otherCopy] : sameChoiceElsewhere(index, file)) {
+    const auto others = otherLibraryRows()[static_cast<size_t>(index)];
+    for (const auto &[other, otherCopy] : sameChoiceElsewhere(others, file)) {
         const auto &row = issues[static_cast<size_t>(other)];
         if (m_stagedIssues.count(issueKeyFor(row)) != 0 && row.survivor
             && application::normalizedPathKey(row.survivor->filePath) != file) {
@@ -2538,7 +2598,7 @@ void LibraryConsistencyController::chooseCopy(int index, int copy)
         }
     }
     m_model.chooseCopy(index, copy);
-    chooseInOtherLibrary(index, file);
+    chooseInOtherLibrary(others, file);
     emit issuesChanged();
 }
 
