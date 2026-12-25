@@ -786,9 +786,16 @@ TestCase {
             popup.sides = originalSides();
             popup.wantBoth = true;
         }
+        if (data.points > 0) {
+            // The desktop's font is the application's too.
+            w.font.pointSize = data.points;
+        }
         popup.openLoaded();
         tryCompare(popup, "opened", true);
         waitForPolish(w);
+        if (data.points > 0) {
+            compare(part(popup, "cuePadStatus").font.pointSize, data.points);
+        }
         compare(popup.showingBoth, data.both === true);
         const area = part(popup, "zoomArea");
         const names = ["zoomTitle", "waveformMinimap", "zoomArea", "cuePadBar", "zoomFoot"];
