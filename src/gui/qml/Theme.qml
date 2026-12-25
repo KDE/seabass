@@ -114,6 +114,11 @@ QtObject {
     // it gets one mark, ice on the dark ground and slate on the light.
     readonly property color memoryCue: isLightBackground ? "#3b4a5a" : "#e4eef7"
     readonly property color memoryCueInk: isLightBackground ? "#ffffff" : "#000000"
+    // A hot cue's flag, dot and pad: its own colour, or yellow where its
+    // library has none for it.
+    function cueColor(cue) {
+        return cue && cue.color && cue.color.length > 0 && cue.color.charAt(0) === "#" ? cue.color : "#ffcc00";
+    }
     // The beat grid on a waveform (#40, drawn as a ruler since #104): a
     // lane above the waveform with a short tick at every mark and a tall,
     // numbered one at every stronger mark, and lines behind the bars, a

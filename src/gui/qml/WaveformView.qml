@@ -836,7 +836,7 @@ Canvas {
                     // its own: see Theme.memoryCue.
                     const isMemory = cue.kind !== "hot";
                     const color = isMemory ? String(Theme.memoryCue)
-                        : (cue.color && cue.color.length > 0 && cue.color.charAt(0) === "#") ? cue.color : "#ffcc00";
+                        : Theme.cueColor(cue);
                     const isLoop = cue.isLoop === true && cue.loopEndMs > cue.positionMs;
                     const xEnd = isLoop ? root.xAt(cue.loopEndMs) : x;
 

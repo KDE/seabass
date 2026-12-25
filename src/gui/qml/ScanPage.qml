@@ -7161,9 +7161,7 @@ Page {
                                                         modelData.positionMs / (trackDelegate.durationSeconds * 1000) * cueStrip.width)
                                             width: Theme.scaled(3)
                                             height: cueStrip.height
-                                            color: memory ? Theme.memoryCue
-                                                : (modelData.color && modelData.color.length > 0 && modelData.color.charAt(0) === "#")
-                                                    ? modelData.color : "#ffcc00"
+                                            color: memory ? Theme.memoryCue : Theme.cueColor(modelData)
                                         }
                                     }
                                 }

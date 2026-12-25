@@ -442,8 +442,7 @@ Item {
             Rectangle {
                 anchors.fill: parent
                 radius: width / 2
-                color: (cueMark.modelData.color && cueMark.modelData.color.charAt(0) === "#")
-                    ? cueMark.modelData.color : "#ffcc00"
+                color: Theme.cueColor(cueMark.modelData)
                 border.color: Theme.background
                 border.width: 1
             }

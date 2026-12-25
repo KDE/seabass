@@ -60,9 +60,6 @@ Item {
         const n = cue.hotCueNumber;
         return n >= 1 && n <= 26 ? String.fromCharCode(64 + n) : String(n);
     }
-    function cueColor(cue) {
-        return cue.color && cue.color.length > 0 && cue.color.charAt(0) === "#" ? cue.color : "#ffcc00";
-    }
     function msAt(x) {
         // Not quite the end: a drag to the edge must not end the track.
         return root.pxPerMs > 0 ? Math.round(Math.max(0, Math.min(root.durationMs - 1, x / root.pxPerMs))) : 0;
@@ -153,7 +150,7 @@ Item {
                 width: Theme.scaled(2)
                 Rectangle {
                     anchors.fill: parent
-                    color: root.cueColor(mark.modelData)
+                    color: Theme.cueColor(mark.modelData)
                 }
                 Rectangle {
                     id: flag
@@ -162,7 +159,7 @@ Item {
                     x: mark.x + flag.width + Theme.scaled(2) > strip.width ? -flag.width : mark.width
                     width: Theme.scaled(12)
                     height: Theme.scaled(12)
-                    color: root.cueColor(mark.modelData)
+                    color: Theme.cueColor(mark.modelData)
                     Text {
                         anchors.centerIn: parent
                         text: mark.letter

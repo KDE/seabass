@@ -6,6 +6,7 @@ import QtQuick
 import QtQuick.Controls
 import QtTest
 import SeabassGui
+import "PixelScale.js" as PixelScale
 
 // Save on quit (Main.qml's quit question): the window closes by itself
 // only when every save it started saved. A save that fails, is refused or
@@ -247,6 +248,21 @@ QuitTestCase {
         dialog.close();
     }
 
+    // How much of the top of a waveform, where the flags are, has a colour.
+    // All of the popup's window is grabbed: a part of it comes out elsewhere.
+    function flagPixels(popup, name, colour) {
+        const waveform = findChild(popup.contentItem, name);
+        const at = waveform.mapToItem(popup.parent, 0, 0);
+        const image = grabImage(popup.parent);
+        let count = 0;
+        for (let y = 0; y < Math.min(waveform.height, 40); ++y) {
+            for (let x = 0; x < waveform.width; ++x) {
+                count += Qt.colorEqual(PixelScale.pixel(image, popup.parent, at.x + x, at.y + y), colour) ? 1 : 0;
+            }
+        }
+        return count;
+    }
+
     // A hot cue set in the zoomed waveform (#102), all the way: Browse Library
     // open on a stick, a free pad pressed in the player bar's popup, the row
     // and the details say it is not saved, the window asks before it closes,
@@ -280,7 +296,7 @@ QuitTestCase {
         bar.controller.load(page.format, page.currentPath(), track.sourceId, track.filePath, track.title, track.artist, "",
                             track.cues, "", false);
         const popup = findChild(bar, "waveformZoomPopup");
-        popup.settings.snapCuesToBeat = false;
+        popup.settings.snapCuesToBeat = true;
         popup.openLoaded();
         tryCompare(popup, "opened", true, 5000);
         tryVerify(() => popup.lengthKnown, 30000, "the audio is loaded");
@@ -291,18 +307,28 @@ QuitTestCase {
         const number = pads.pads.findIndex((pad) => pad.state === "free") + 1;
         verify(number > 0, "a free pad");
         popup.detach();
-        popup.manualMs = 3000;
+        // Beside a beat with no cue near it.
+        popup.manualMs = 9030;
         waitForPolish(w);
         mouseClick(findChild(popup.contentItem, "cuePad" + number));
         compare(pads.unsavedCount, 1, pads.message);
         compare(findChild(popup.contentItem, "cuePad" + number).unsaved, true);
         compare(findChild(popup.contentItem, "cuePadStatus").text, pads.unsavedText);
+        // Each pad has the colour of its flag, whether its cue has one or not.
+        const colours = [];
+        for (let n = 1; n <= number; ++n) {
+            colours.push(pads.pads[n - 1].color);
+            for (const place of ["zoomArea", "waveformMinimap"]) {
+                tryVerify(() => flagPixels(popup, place, findChild(popup.contentItem, "cuePad" + n).cueColor) >= 20,
+                          5000, "the flag of pad " + n + " in " + place);
+            }
+        }
+        verify(colours[0].length > 0 && colours[number - 1].length === 0, "one with a colour, one without: " + colours);
         if (screenshotDir && screenshotDir.length > 0) {
             grabImage(popup.parent).save(screenshotDir + "/cue-pads-real-stick.png");
         }
         popup.close();
         tryCompare(popup, "visible", false);
-        popup.settings.snapCuesToBeat = true;
         verify(sessionOf(root).dirty, "staged on the page's session");
 
         // Its row is made only in sight.
@@ -357,8 +383,8 @@ QuitTestCase {
         const on = stickFixture.cuesOnStick(root, page.format, track.sourceId).filter((cue) => cue.hot && cue.number === number);
         compare(on.length, 1, "on the stick");
         if (page.format !== "engine") {
-            // 2257 samples of lead-in later than the player has it.
-            fuzzyCompare(on[0].positionMs, 3051, 1.5);
+            // The beat, 2257 samples of lead-in later than the player has it.
+            fuzzyCompare(on[0].positionMs, 9050, 1.5);
         }
     }
 }

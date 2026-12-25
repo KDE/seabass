@@ -129,7 +129,8 @@ RowLayout {
         return out;
     }
     function shownPad(held, cue, state) {
-        const pad = {state: "free", name: "", color: (held && held.defaultColor) || "#ffcc00", positionMs: -1,
+        // The colour of the cue's flag in the waveform: `color` as Theme has it.
+        const pad = {state: "free", name: "", color: Theme.cueColor(null), positionMs: -1,
                      chosenColor: "", known: false, canEdit: false, differs: false, unsaved: !!held && held.unsaved === true,
                      change: (held && held.change) || "", libraries: [], refusal: "",
                      leftAlone: (held && held.leftAlone) || "", inPlayer: cue !== undefined,
@@ -139,7 +140,7 @@ RowLayout {
             pad.known = true;
             pad.state = held.state;
             pad.name = held.name || "";
-            pad.color = held.color || pad.color;
+            pad.color = Theme.cueColor(held);
             pad.positionMs = held.positionMs;
             pad.canEdit = held.canEdit === true;
             pad.differs = held.differs === true;
@@ -156,7 +157,7 @@ RowLayout {
         } else if (cue) {
             pad.state = cue.isLoop === true ? "loop" : "taken";
             pad.name = cue.comment || "";
-            pad.color = cue.color || pad.color;
+            pad.color = Theme.cueColor(cue);
             pad.positionMs = cue.positionMs;
         }
         return pad;

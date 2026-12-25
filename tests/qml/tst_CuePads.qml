@@ -734,9 +734,9 @@ TestCase {
         compare(t.pad(6).Accessible.name, "Hot cue 6, free");
         const ground = (n) => findChild(t.pad(n), "cuePadGround");
         verify(Qt.colorEqual(ground(1).color, "#3050ff"), "in the library's colour");
-        verify(Qt.colorEqual(ground(4).color, testCase.defaultColours[3]), "else in the pad's own");
+        verify(Qt.colorEqual(ground(4).color, "#ffcc00"), "yellow without one, as its flag");
         compare(ground(3).color.a, 0, "only elsewhere: an outline");
-        verify(Qt.colorEqual(ground(3).border.color, testCase.defaultColours[2]));
+        verify(Qt.colorEqual(ground(3).border.color, "#ffcc00"));
         compare([1, 2, 3, 4, 5, 6].filter((n) => findChild(t.pad(n), "cuePadUnsavedDot").visible), [4, 5]);
         compare([1, 2, 3].filter((n) => findChild(t.pad(n), "cuePadLoopMark").visible), [2]);
         compare(t.pad(1).toolTipText, "Hot cue 1: Drop");
@@ -748,13 +748,13 @@ TestCase {
         }
     }
 
-    // WCAG's 4.5 for text, on each colour a pad can have by itself.
+    // WCAG's 4.5 for text, on each colour the panel offers.
     function test_theTextIsReadableOnEveryColour() {
         const luminance = (c) => {
             const l = (v) => v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
             return 0.2126 * l(c.r) + 0.7152 * l(c.g) + 0.0722 * l(c.b);
         };
-        const pads = testCase.padMaps().map((pad) => Object.assign(pad, {state: "taken", name: "Name", color: ""}));
+        const pads = testCase.padMaps().map((pad) => Object.assign(pad, {state: "taken", name: "Name", color: pad.defaultColor}));
         const t = open({pads: {pads: pads}});
         for (let n = 1; n <= 8; ++n) {
             const a = luminance(t.pad(n).cueColor);
