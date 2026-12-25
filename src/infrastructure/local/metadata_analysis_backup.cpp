@@ -233,6 +233,67 @@ private:
     std::map<fs::path, std::map<std::string, std::string>> m_files;
 };
 
+// Engine's m.db as a read of the stick has it (#467), one read and one
+// connection held for as long as the stick's m.db is unchanged: opening
+// one per row (the hold, a copy's check, the connection, its schema
+// queries) made a run of 3,457 tracks take 82 % longer.
+//
+// Each now() looks at the stick's files first (StickDatabaseStamp: sizes,
+// times and the headers, with SQLite's file change counter and the -wal's
+// salts, read as plain files): a save since the read was taken gets a
+// fresh one, so the check after a row sees the stick as it is now, never
+// only the copy read. The stamp is taken before the read, so a save while
+// it was taken makes the next look take it again.
+//
+// A save that waits for the read (its hold's stop token, #453) gets the
+// stick between two rows: letASaveGo() lets go of the read, and the next
+// now() takes a fresh one once the save is through.
+class HeldEngineRows
+{
+public:
+    HeldEngineRows(fs::path engineDir, fs::path database)
+        : m_engineDir(std::move(engineDir))
+        , m_database(std::move(database))
+    {
+    }
+
+    // The rows of the stick's m.db as it is now. Throws when they cannot
+    // be opened.
+    engine::EngineAnalysisRowAccess &now()
+    {
+        letASaveGo();
+        const StickDatabaseStamp stamp = StickDatabaseStamp::of(m_database);
+        if (m_rows && !(stamp == m_stamp)) {
+            release();
+        }
+        if (!m_rows) {
+            m_stop = application::CancellationToken();
+            m_rows = std::make_unique<engine::EngineAnalysisRowAccess>(StickDatabaseRead::engine(
+                pathToUtf8(m_engineDir), StickDatabaseRead::IfNoCopy::Make, ReadFor::Reading, m_stop));
+            m_stamp = stamp;
+        }
+        return *m_rows;
+    }
+
+    // Lets go of the stick when a save waits for this read.
+    void letASaveGo()
+    {
+        if (m_rows && m_stop.cancelled()) {
+            release();
+        }
+    }
+
+    // Closes the connection and drops the read, and with it the hold.
+    void release() { m_rows.reset(); }
+
+private:
+    fs::path m_engineDir;
+    fs::path m_database;
+    StickDatabaseStamp m_stamp;
+    application::CancellationToken m_stop;
+    std::unique_ptr<engine::EngineAnalysisRowAccess> m_rows;
+};
+
 }  // namespace
 
 AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<domain::Track> &tracks,
@@ -290,13 +351,10 @@ AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<dom
     std::error_code ec;
     const bool engineRows = fs::exists(engine::engineMainDatabasePath(stickRoot), ec);
     // Engine's m.db as a read of the stick has it (#467): a copy where a
-    // read of the stick's own would write beside it. Taken again for each
-    // row and for the check after its read: one copy serves while the
-    // stick is unchanged, and a save written since gets a new one, which
-    // the check then sees.
-    const auto engineRowsNow = [&engineDir]() {
-        return std::make_unique<engine::EngineAnalysisRowAccess>(StickDatabaseRead::engine(pathToUtf8(engineDir)));
-    };
+    // read of the stick's own would write beside it, held while the stick
+    // is unchanged and taken again once a save has written it, which the
+    // check after a row then sees.
+    HeldEngineRows engineRead(engineDir, engine::engineMainDatabasePath(stickRoot));
     // Engine 1.x keeps its analysis in a shape nothing here reads: none of
     // it is kept, and the run says so once.
     summary.engine1xNotKept = engine::hasOnlyEngine1x(stickRoot);
@@ -330,6 +388,9 @@ AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<dom
     }
 
     for (std::size_t i = 0; i < tracks.size(); ++i) {
+        // Between two tracks, whatever their rows: a save waiting for the
+        // read goes first.
+        engineRead.letASaveGo();
         if (cancel.cancelled()) {
             summary.cancelled = true;
             break;
@@ -528,9 +589,9 @@ AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<dom
                 } catch (const std::exception &) {
                     continue;
                 }
-                std::unique_ptr<engine::EngineAnalysisRowAccess> rows;
+                engine::EngineAnalysisRowAccess *rows = nullptr;
                 try {
-                    rows = engineRowsNow();
+                    rows = &engineRead.now();
                 } catch (const application::OperationCancelled &) {
                     throw;
                 } catch (const std::exception &e) {
@@ -556,7 +617,7 @@ AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<dom
                 }
                 damagedRecord();
                 analysis = readEngineAnalysisForBackup(*rows, engineDir, id, audioBytes, &error);
-                rows.reset();
+                rows = nullptr;  // now() below may take the read again
                 if (options.afterSetRead) {
                     options.afterSetRead(row.sourceId);
                 }
@@ -567,7 +628,7 @@ AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<dom
                     std::string again;
                     bool changed = true;
                     try {
-                        changed = engineAnalysisStamp(*engineRowsNow(), engineDir, id, &again) != stamp;
+                        changed = engineAnalysisStamp(engineRead.now(), engineDir, id, &again) != stamp;
                     } catch (const application::OperationCancelled &) {
                         throw;
                     } catch (const std::exception &) {
@@ -605,6 +666,8 @@ AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<dom
             summary.analysesAt.push_back(i);
         }
     }
+    // Nothing more is read off the stick.
+    engineRead.release();
     summary.cueOriginsKept = static_cast<int>(originsToKeep.size());
     if (!run) {
         return summary;

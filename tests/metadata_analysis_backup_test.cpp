@@ -84,6 +84,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
@@ -95,9 +96,11 @@
 #include <djinterop/engine/v3/beat_data_blob.hpp>
 
 #include "application/ports/progress_reporter.hpp"
+#include "application/prefetch_registry.hpp"
 #include "application/use_cases/scan_library.hpp"
 #include "domain/track.hpp"
 #include "domain/track_analysis.hpp"
+#include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/engine/engine_track_rows.hpp"
 #include "infrastructure/engine/libdjinterop_beat_grid_reader.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
@@ -3167,6 +3170,138 @@ void engineCases(const fs::path &fixture)
             check(beside().empty(), "engine wal run: nothing beside m.db after the next run:" + beside());
             check(sqlExec(mdb, "PRAGMA journal_mode=DELETE;") && beside().empty(),
                   "engine wal run: the m.db back out of WAL mode");
+        }
+        // #467: the run holds one read while the stick's m.db is unchanged,
+        // and tells a save by its stamp. On FAT a file's time moves in steps
+        // of two seconds, so a save of the same size within one step changes
+        // neither size nor time: SQLite's file change counter (rollback
+        // mode) and the -wal's salts (WAL mode) still tell.
+        {
+            const fs::path mdb = pathFromUtf8(engineDatabase(s));
+            fs::path wal = mdb;
+            wal += "-wal";
+            const std::string row = " WHERE id = " + std::to_string(id);
+            // Rollback mode: the stamp itself.
+            {
+                const auto size = fs::file_size(mdb);
+                const auto time = fs::last_write_time(mdb);
+                const infrastructure::StickDatabaseStamp before = infrastructure::StickDatabaseStamp::of(mdb);
+                check(sqlExec(mdb, "UPDATE Track SET bpm = 138" + row), "engine stamp: a save in rollback mode");
+                fs::last_write_time(mdb, time);
+                check(fs::file_size(mdb) == size && fs::last_write_time(mdb) == time && !fs::exists(wal),
+                      "engine stamp: m.db at its size and time after the save");
+                check(!(infrastructure::StickDatabaseStamp::of(mdb) == before),
+                      "engine stamp: a save of equal size with the time set back is seen");
+            }
+            // WAL mode, through a run: a save restarts the -wal under new
+            // salts and writes it again to the same size, during the read,
+            // and both files get their times back. The run's read held
+            // from before it is not what the check after the row reads.
+            sqlite3 *writer = nullptr;
+            const bool opened = sqlite3_open_v2(pathToUtf8(mdb).c_str(), &writer, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK;
+            const auto exec = [&writer](const std::string &sql) {
+                return sqlite3_exec(writer, sql.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK;
+            };
+            check(opened && exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;")
+                      && exec("UPDATE Track SET bpm = 139" + row) && fs::file_size(wal) > 0,
+                  "engine fat wal run: a save in WAL mode, kept in the -wal");
+            bool sameSizeAndTime = false;
+            local::AnalysisBackupOptions fatRacing = options;
+            fatRacing.afterSetRead = [&](const std::string &) {
+                const auto dbSize = fs::file_size(mdb);
+                const auto dbTime = fs::last_write_time(mdb);
+                const auto walSize = fs::file_size(wal);
+                const auto walTime = fs::last_write_time(wal);
+                std::string walHead(32, '\0');
+                std::ifstream(wal, std::ios::binary).read(walHead.data(), 32);
+                const bool saved = exec("PRAGMA wal_checkpoint(RESTART);") && exec("UPDATE Track SET bpm = 140" + row);
+                fs::last_write_time(mdb, dbTime);
+                fs::last_write_time(wal, walTime);
+                std::string walHeadNow(32, '\0');
+                std::ifstream(wal, std::ios::binary).read(walHeadNow.data(), 32);
+                sameSizeAndTime = saved && fs::file_size(mdb) == dbSize && fs::last_write_time(mdb) == dbTime
+                                  && fs::file_size(wal) == walSize && fs::last_write_time(wal) == walTime
+                                  && walHead.substr(16, 8) != walHeadNow.substr(16, 8);
+            };
+            summary = local::backUpAnalyses(store, {engineTrack}, {runRow.id}, s.root, fatRacing, progress, cancel);
+            check(sameSizeAndTime, "engine fat wal run: the save left m.db and its -wal at their sizes and times, "
+                                   "under new salts");
+            check(summary.changedWhileRead == 1 && summary.analysesAdded == 0,
+                  "engine fat wal run: a save of equal size with the times set back is seen (" + std::to_string(summary.changedWhileRead)
+                      + " changed, " + std::to_string(summary.analysesAdded) + " added)");
+            sqlite3_close(writer);
+            summary = local::backUpAnalyses(store, {engineTrack}, {runRow.id}, s.root, options, progress, cancel);
+            check(summary.changedWhileRead == 0 && summary.analysesAdded == 1, "engine fat wal run: and is kept on the next run");
+            check(sqlExec(mdb, "PRAGMA journal_mode=DELETE;") && !fs::exists(wal),
+                  "engine fat wal run: the m.db back out of WAL mode");
+        }
+        // #467 with #453: a save that waits for the run's read gets the
+        // stick between two rows, not at the end of the run. The read is of
+        // the stick's own m.db here (rollback mode, nothing beside it), so
+        // its hold is kept while it is open. The hold is the app's
+        // (PrefetchRegistry::beginRead()), as main.cpp sets it, with reads
+        // holding up writes as on Windows.
+        {
+            using application::PrefetchRegistry;
+            const bool holdUpBefore = PrefetchRegistry::readsHoldUpWrites();
+            PrefetchRegistry::setReadsHoldUpWritesForTesting(true);
+            std::mutex tokenMutex;
+            std::optional<application::CancellationToken> lastStop;
+            infrastructure::stickReadHold() = [&](const std::string &database, const application::CancellationToken &stop) {
+                {
+                    const std::lock_guard<std::mutex> lock(tokenMutex);
+                    lastStop = stop;
+                }
+                return std::make_shared<PrefetchRegistry::Ticket>(
+                    PrefetchRegistry::instance().beginRead(database, stop, application::CancellationToken(), true));
+            };
+            check(sqlExec(engineDatabase(s), "UPDATE Track SET bpm = 141 WHERE id = " + std::to_string(id)),
+                  "engine save waits: a column changed");
+            std::atomic<bool> saved{false};
+            std::atomic<bool> saveWaited{false};
+            std::thread save;
+            int reads = 0;
+            bool savedBeforeSecondRow = false;
+            local::AnalysisBackupOptions waiting = options;
+            waiting.afterSetRead = [&](const std::string &) {
+                ++reads;
+                if (reads == 1) {
+                    save = std::thread([&] {
+                        const auto scope = PrefetchRegistry::instance().beginWrite(pathToUtf8(s.root));
+                        sqlExec(engineDatabase(s), "UPDATE Track SET bpm = 142 WHERE id = " + std::to_string(id));
+                        saved = true;
+                    });
+                    // Until the save waits for the run's read: its stop
+                    // token set.
+                    for (int tries = 0; tries < 1000 && !saveWaited; ++tries) {
+                        {
+                            const std::lock_guard<std::mutex> lock(tokenMutex);
+                            saveWaited = lastStop && lastStop->cancelled();
+                        }
+                        if (!saveWaited) {
+                            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                        }
+                    }
+                } else if (reads == 2) {
+                    savedBeforeSecondRow = saved;
+                }
+            };
+            // The same track twice: two rows, one after the other.
+            summary = local::backUpAnalyses(store, {engineTrack, engineTrack}, {runRow.id, runRow.id}, s.root, waiting,
+                                            progress, cancel);
+            if (save.joinable()) {
+                save.join();
+            }
+            infrastructure::stickReadHold() = nullptr;
+            PrefetchRegistry::setReadsHoldUpWritesForTesting(holdUpBefore);
+            check(saveWaited, "engine save waits: the save waited for the run's read");
+            check(reads == 2 && savedBeforeSecondRow,
+                  "engine save waits: the save got through before the next row was read (" + std::to_string(reads)
+                      + " rows read, saved before the second: " + (savedBeforeSecondRow ? "yes" : "no") + ")");
+            check(summary.changedWhileRead == 1 && summary.analysesAdded == 1,
+                  "engine save waits: the row saved during its read is not kept, the next read is ("
+                      + std::to_string(summary.changedWhileRead) + " changed, " + std::to_string(summary.analysesAdded)
+                      + " added)");
         }
         std::string grid;
         {
