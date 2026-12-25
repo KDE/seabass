@@ -5366,7 +5366,8 @@ public:
         const bool before = PrefetchRegistry::readsHoldUpWrites();
         PrefetchRegistry::setReadsHoldUpWritesForTesting(true);
         // As main.cpp sets it.
-        seabass::infrastructure::stickReadHold() = [&waiting](const std::string &database) {
+        seabass::infrastructure::stickReadHold() = [&waiting](const std::string &database,
+                                                              const seabass::application::CancellationToken &stop) {
             struct Counted
             {
                 std::atomic<int> &count;
@@ -5374,7 +5375,7 @@ public:
                 ~Counted() { --count; }
             } counted(waiting);
             return std::make_shared<PrefetchRegistry::Ticket>(PrefetchRegistry::instance().beginRead(
-                database, CancellationToken(), CancellationToken(), QThread::currentThread() != qApp->thread()));
+                database, stop, CancellationToken(), QThread::currentThread() != qApp->thread()));
         };
         std::thread save([&] {
             const auto scope = PrefetchRegistry::instance().beginWrite(stickRoot.toStdString());

@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "application/ports/cancellation_token.hpp"
 #include "application/use_cases/restored_grid_over_cues.hpp"
 #include "domain/metadata_restore.hpp"
 #include "domain/track.hpp"
@@ -87,8 +88,13 @@ class AnalysisRestorePlanner
 public:
     // `stickTracks`: every track of the stick, folded into files: which of
     // a song's copies are still there decides whose record may stand in.
+    // `stop`: the comparison's own token. Where Engine's library is read
+    // in place (no copy), the read is held for as long as the planner
+    // lives, and a save that waits for it sets the token: the comparison
+    // stops and lets the stick go rather than hold the save up.
     AnalysisRestorePlanner(MetadataStore &store, const std::vector<domain::Track> &stickTracks,
-                           std::filesystem::path stickRoot, MetadataStore::AnalysisFrom from = {});
+                           std::filesystem::path stickRoot, MetadataStore::AnalysisFrom from = {},
+                           application::CancellationToken stop = {});
     ~AnalysisRestorePlanner();
 
     // `cuesAfter`: where the cue points will be when the track's cues are

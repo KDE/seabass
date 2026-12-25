@@ -165,11 +165,12 @@ int main(int argc, char **argv)
     };
 #endif
     // A save waits for the reads of a stick's databases, and they for it.
-    seabass::infrastructure::stickReadHold() = [](const std::string &database) {
+    seabass::infrastructure::stickReadHold() = [](const std::string &database,
+                                                  const seabass::application::CancellationToken &stop) {
         using seabass::application::CancellationToken;
         using seabass::application::PrefetchRegistry;
         return std::make_shared<PrefetchRegistry::Ticket>(PrefetchRegistry::instance().beginRead(
-            database, CancellationToken(), CancellationToken(), seabass::infrastructure::mayWaitOnThisThread()));
+            database, stop, CancellationToken(), seabass::infrastructure::mayWaitOnThisThread()));
     };
     // And one that finds its database changing beside a save tries again.
     seabass::infrastructure::pauseForOwnWrite() = [](const std::string &database, std::chrono::milliseconds pause) {

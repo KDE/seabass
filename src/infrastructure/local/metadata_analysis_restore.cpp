@@ -300,7 +300,8 @@ std::set<std::string> rowsWithoutCueFile(const domain::Track &track, const fs::p
 }
 
 AnalysisRestorePlanner::AnalysisRestorePlanner(MetadataStore &store, const std::vector<domain::Track> &stickTracks,
-                                               fs::path stickRoot, MetadataStore::AnalysisFrom from)
+                                               fs::path stickRoot, MetadataStore::AnalysisFrom from,
+                                               application::CancellationToken stop)
     : m_store(store), m_stickRoot(std::move(stickRoot)), m_from(std::move(from))
 {
     for (const domain::Track &track : stickTracks) {
@@ -316,7 +317,8 @@ AnalysisRestorePlanner::AnalysisRestorePlanner(MetadataStore &store, const std::
         // points (#453): both from the same state of it.
         try {
             m_engineRead = std::make_unique<StickDatabaseRead>(
-                StickDatabaseRead::engine(pathToUtf8(engine::engineLibraryPath(m_stickRoot))));
+                StickDatabaseRead::engine(pathToUtf8(engine::engineLibraryPath(m_stickRoot)),
+                                          StickDatabaseRead::IfNoCopy::Make, ReadFor::Reading, stop));
             m_engineRows = std::make_unique<engine::EngineAnalysisRowAccess>(*m_engineRead);
         } catch (const application::OperationCancelled &) {
             throw;

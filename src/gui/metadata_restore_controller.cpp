@@ -256,7 +256,7 @@ MetadataRestoreAnalysisResult runAnalysisTask(QString libraryPath, int stickTrac
         auto matched = domain::planMetadataRestore(stickTracks, store.readAll(),
                                                    catalogsLastModified(libraryPath.toStdString()), true);
         infrastructure::local::AnalysisRestorePlanner planner(store, stickTracks,
-                                                              pathFromQString(libraryPath).parent_path(), from);
+                                                              pathFromQString(libraryPath).parent_path(), from, cancel);
         result.sticks = store.analysisSticks();
         const auto cueOrigins = store.cueOrigins(from.only ? *from.only : from.stick, !from.only);
         const auto ownCueOrigins = from.only && *from.only != from.stick ? MetadataStore::CueOriginsBlocks{}

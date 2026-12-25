@@ -684,10 +684,13 @@ enum class ReadFor {
 // Called before a read opens a database on the stick, with its path: what
 // it returns is kept until the read is over. The app has a save and its
 // reads wait for each other with it (PrefetchRegistry::beginRead(), #271).
-// Set before any thread reads.
-inline std::function<std::shared_ptr<void>(const std::string &database)> &stickReadHold()
+// Set before any thread reads. `stop`: set when a save starts to wait for
+// the read, for one that can stop and be asked again (beginRead()'s); an
+// empty token where the read finishes first.
+using StickReadHold = std::function<std::shared_ptr<void>(const std::string &database, const application::CancellationToken &stop)>;
+inline StickReadHold &stickReadHold()
 {
-    static std::function<std::shared_ptr<void>(const std::string &)> hold;
+    static StickReadHold hold;
     return hold;
 }
 
@@ -714,10 +717,11 @@ inline void refuseReadDuringRestore(const std::filesystem::path &path)
 // What every read of a stick database takes first: refused on a stick a
 // restore is replacing (refuseReadDuringRestore), else stickReadHold()'s
 // hold, kept until the read is over (empty when none is set).
-inline std::shared_ptr<void> holdStickRead(const std::string &database)
+inline std::shared_ptr<void> holdStickRead(const std::string &database,
+                                           const application::CancellationToken &stop = application::CancellationToken())
 {
     refuseReadDuringRestore(pathFromUtf8(database));
-    return stickReadHold() ? stickReadHold()(database) : nullptr;
+    return stickReadHold() ? stickReadHold()(database, stop) : nullptr;
 }
 
 // A database on the stick as one read opens it (#110): reading a stick
@@ -748,9 +752,12 @@ public:
         GoWithout,
     };
 
+    // `stop`: holdStickRead()'s, for a read held open long that can stop
+    // when a save waits for it.
     StickDatabaseRead(const std::filesystem::path &catalogRoot, const std::filesystem::path &relative,
                       Copy when = Copy::WhenItWouldWrite, IfNoCopy ifNone = IfNoCopy::Make,
-                      ReadFor purpose = ReadFor::Reading)
+                      ReadFor purpose = ReadFor::Reading,
+                      const application::CancellationToken &stop = application::CancellationToken())
         : m_root(catalogRoot)
         , m_file(catalogRoot / relative)
         , m_stickFile(m_file)
@@ -761,7 +768,7 @@ public:
         if (purpose == ReadFor::Writing) {
             return;
         }
-        m_hold = holdStickRead(pathToUtf8(m_file));
+        m_hold = holdStickRead(pathToUtf8(m_file), stop);
         // Copied even when it is not there, so the copy throws: a caller
         // that opens the database read-write would make an empty one on
         // the stick in its place.
@@ -794,10 +801,11 @@ public:
 
     // Engine's m.db below its Engine Library folder.
     static StickDatabaseRead engine(const std::string &engineLibraryPath, IfNoCopy ifNone = IfNoCopy::Make,
-                                    ReadFor purpose = ReadFor::Reading)
+                                    ReadFor purpose = ReadFor::Reading,
+                                    const application::CancellationToken &stop = application::CancellationToken())
     {
         return StickDatabaseRead(pathFromUtf8(engineLibraryPath), std::filesystem::path("Database2") / "m.db",
-                                 Copy::WhenItWouldWrite, ifNone, purpose);
+                                 Copy::WhenItWouldWrite, ifNone, purpose, stop);
     }
 
     // A database file named by itself, its folder standing for the catalog.
