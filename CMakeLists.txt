@@ -9840,6 +9840,11 @@ foreach(_lint_test
     if(TEST ${_lint_test})
         set_property(TEST ${_lint_test} APPEND PROPERTY LABELS lint)
     endif()
+    # std::regex over every source line takes ten times as long unoptimized:
+    # minutes in a Debug build. Asserts stay on, as nothing defines NDEBUG.
+    if(TARGET ${_lint_test} AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(${_lint_test} PRIVATE $<$<CONFIG:Debug>:-O2>)
+    endif()
 endforeach()
 
 endif()  # SEABASS_TESTS
