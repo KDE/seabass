@@ -598,6 +598,12 @@ Page {
                 required property bool leftBySelectAll
                 required property string padsFrom
                 required property string padsAnswer
+                required property string gridOverCuesNote
+                required property string restoreAnywayText
+                required property bool gridOverCuesAnswered
+                // The backed-up grid would go over cue points set on
+                // today's grid (#453): only "Restore the grid anyway" takes it.
+                readonly property bool leftOverCues: gridOverCuesNote.length > 0 && !gridOverCuesAnswered
 
                 readonly property bool analysisOffered: analysisOffer === "gap" || analysisOffer === "replaces"
                 readonly property string analysisLabel: analysisOffer === "replaces" ? "Replace beat grid" : "Beat grid"
@@ -680,6 +686,18 @@ Page {
 
                 onSelectionToggled: stage => stage ? controller.stage(proposalRow.index)
                                                    : controller.unstage(proposalRow.index)
+
+                detailItems: [
+                    Label {
+                        objectName: "gridOverCuesLabel"
+                        width: parent ? parent.width : implicitWidth
+                        visible: proposalRow.leftOverCues
+                        text: proposalRow.gridOverCuesNote
+                        color: Theme.warnIcon
+                        font.pointSize: Theme.fontSmall
+                        wrapMode: Text.Wrap
+                    }
+                ]
                 onExpandToggled: root.expandedKey =
                     proposalRow.expanded ? "" : proposalRow.storedId + "\n" + proposalRow.relativePath
 
@@ -711,7 +729,7 @@ Page {
                     },
                     StatusBadge {
                         objectName: "noCueFileBadge"
-                        visible: !proposalRow.tickable && proposalRow.padsNote.length === 0
+                        visible: !proposalRow.tickable && proposalRow.padsNote.length === 0 && !proposalRow.leftOverCues
                         label: "No analysis file"
                         badgeColor: Theme.warnIcon
                         tooltipText: proposalRow.restoreSummary
@@ -734,7 +752,7 @@ Page {
                         objectName: "analysisCheckBox"
                         visible: proposalRow.analysisOffered && proposalRow.offersMetadata
                         text: proposalRow.analysisLabel
-                        enabled: !editHost.writing
+                        enabled: !editHost.writing && !proposalRow.leftOverCues
                         checked: proposalRow.analysisStaged
                         onToggled: {
                             if (checked) {
@@ -747,6 +765,17 @@ Page {
                         ToolTip.visible: hovered
                         ToolTip.delay: 400
                         ToolTip.text: proposalRow.analysisNote
+                    },
+                    SeabassCheckBox {
+                        objectName: "restoreAnywayCheckBox"
+                        visible: proposalRow.restoreAnywayText.length > 0
+                        text: proposalRow.restoreAnywayText
+                        enabled: !editHost.writing
+                        checked: proposalRow.gridOverCuesAnswered && proposalRow.analysisStaged
+                        onToggled: {
+                            controller.restoreGridAnyway(proposalRow.index, checked);
+                            checked = Qt.binding(() => proposalRow.gridOverCuesAnswered && proposalRow.analysisStaged);
+                        }
                     }
                 ]
             }

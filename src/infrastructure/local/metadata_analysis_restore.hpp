@@ -7,10 +7,12 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
 
+#include "application/use_cases/restored_grid_over_cues.hpp"
 #include "domain/metadata_restore.hpp"
 #include "domain/track.hpp"
 #include "infrastructure/local/metadata_store.hpp"
@@ -26,6 +28,20 @@ namespace seabass::infrastructure::local
 // Which of a track's rekordbox and OneLibrary rows have no .EXT on the
 // stick (MetadataRestoreProposal::cueFileGone).
 std::set<std::string> rowsWithoutCueFile(const domain::Track &track, const std::filesystem::path &stickRoot);
+
+// What putting a backed-up .DAT (`putBack`, its bytes) on the set
+// `analyzePath` names would do to the cue points set on the grid of the
+// .DAT there now (`now`; nullopt or empty: none) (#453):
+// restoredGridFinding() over the set's cue points as the stick has them,
+// or `cuesAfter` where the same save restores them (rekordbox's timeline),
+// those at the stored place of one of `gridsOwn` left out. GoesIn where
+// the stick's .DAT has no grid; CannotTell where a grid or the cue points
+// cannot be read. Reads only, never throws.
+application::RestoredGridFinding anlzSetGridOverCues(const std::filesystem::path &pioneerRoot,
+                                                     const std::string &analyzePath,
+                                                     const std::optional<std::string> &now, const std::string &putBack,
+                                                     const std::optional<std::vector<domain::CuePoint>> &cuesAfter,
+                                                     const std::vector<domain::CuePoint> &gridsOwn);
 
 // What Restore Metadata offers of a track's backed-up beat grid and
 // waveforms (#149), for the tracks of one stick. Reads only.

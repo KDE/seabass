@@ -66,6 +66,34 @@ QString analysisNote(const domain::RestoreAnalysisOffer &offer)
     return {};
 }
 
+// Why the backed-up grid stays off the track (#453); empty where it goes.
+QString gridOverCuesNote(const domain::RestoreAnalysisOffer &offer)
+{
+    using OverCues = domain::RestoreAnalysisOffer::OverCues;
+    if (!offer.offered() || offer.gridOverCues == OverCues::GoesIn) {
+        return {};
+    }
+    if (offer.gridOverCues == OverCues::CannotTell) {
+        return QStringLiteral("Analysis left as it is: it could not be compared with the cue points on the track.");
+    }
+    return QStringLiteral("Analysis left as it is: the backup's beat grid would move the beat under %1 set on today's grid.")
+        .arg(offer.cuesOffBeat == 1 ? QStringLiteral("1 cue point") : QStringLiteral("%1 cue points").arg(offer.cuesOffBeat));
+}
+
+// The row's own answer to it; empty where there is nothing to answer.
+QString restoreAnywayText(const domain::RestoreAnalysisOffer &offer)
+{
+    using OverCues = domain::RestoreAnalysisOffer::OverCues;
+    if (!offer.offered() || offer.gridOverCues == OverCues::GoesIn) {
+        return {};
+    }
+    if (offer.gridOverCues == OverCues::CannotTell) {
+        return QStringLiteral("Restore the grid anyway (cue points may end up off the beat)");
+    }
+    return QStringLiteral("Restore the grid anyway (%1 end up off the beat)")
+        .arg(offer.cuesOffBeat == 1 ? QStringLiteral("1 cue point") : QStringLiteral("%1 cue points").arg(offer.cuesOffBeat));
+}
+
 // What becomes of the cues of a library whose analysis file for them is
 // not on the stick; empty where every one has it.
 QString cueFileNote(const MetadataRestoreProposal &proposal, bool analysesCompared)
@@ -321,6 +349,9 @@ QHash<int, QByteArray> RestoreProposalListModel::roleNames() const
         {ReplacesTextRole, "replacesText"},
         {ReplacesNoteRole, "replacesNote"},
         {LeftBySelectAllRole, "leftBySelectAll"},
+        {GridOverCuesNoteRole, "gridOverCuesNote"},
+        {RestoreAnywayTextRole, "restoreAnywayText"},
+        {GridOverCuesAnsweredRole, "gridOverCuesAnswered"},
     };
 }
 
@@ -405,7 +436,13 @@ QVariant RestoreProposalListModel::data(const QModelIndex &index, int role) cons
         return proposal.ticksMetadata();
     case TickableRole:
         return proposal.ticksMetadata() ? proposal.metadataCanBeTicked(isAnalysisStaged(source))
-                                        : proposal.analysis.offered();
+                                        : proposal.analysis.offered() && !proposal.analysis.leftOverCues();
+    case GridOverCuesNoteRole:
+        return gridOverCuesNote(proposal.analysis);
+    case RestoreAnywayTextRole:
+        return restoreAnywayText(proposal.analysis);
+    case GridOverCuesAnsweredRole:
+        return proposal.analysis.gridOverCuesAnswered;
     case PadsNoteRole:
         return padsNote(proposal);
     case PadsFromRole: {
@@ -770,6 +807,15 @@ void RestoreProposalListModel::setAnalysisOffers(std::vector<MetadataRestoreProp
 void RestoreProposalListModel::setPadAnswer(int index, MetadataRestoreProposal::PadAnswer answer)
 {
     m_proposals[static_cast<std::size_t>(index)].answer = answer;
+    const int row = rowOfSourceIndex(index);
+    if (row >= 0) {
+        emit dataChanged(this->index(row), this->index(row));
+    }
+}
+
+void RestoreProposalListModel::setGridOverCuesAnswered(int index, bool answered)
+{
+    m_proposals[static_cast<std::size_t>(index)].analysis.gridOverCuesAnswered = answered;
     const int row = rowOfSourceIndex(index);
     if (row >= 0) {
         emit dataChanged(this->index(row), this->index(row));

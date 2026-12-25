@@ -123,6 +123,7 @@
 
 #include "fixture_copy.hpp"
 #include "read_stops.hpp"
+#include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 #include "restore_over_cues_453.hpp"
 #include "scratch_path.hpp"
 
@@ -2408,8 +2409,8 @@ void thirdReviewRunCases(const Stick &s, const TwoRows &pick)
 // not read whole (#296): nothing, and it says so. Part of a .DAT would pass
 // for another grid, part of an .EXT says nothing of its own.
 #if SEABASS_HAS_RESTORE_OVER_CUES
-// #453, plan test 5 (tests/pending-453/README.md).
-#include "pending-453/metadata_analysis_restore_offer_cases.inc"
+// #453, plan test 5.
+#include "metadata_analysis_restore_offer_cases.inc"
 #endif
 
 void restoreReadCases(const Stick &s, const TwoRows &pick)

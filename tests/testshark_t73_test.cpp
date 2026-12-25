@@ -2181,7 +2181,8 @@ void testAnalysisConflict()
                 return false;
             };
             assert(hasB01File() && "the completion wrote an overview file the row had not");
-            const auto restored = writer.restoreEngineAnalysis(std::to_string(b01), item.ledgerKey, {});
+            const auto restored = writer.restoreEngineAnalysis(std::to_string(b01), item.ledgerKey, {},
+                                                               seabass::application::CuesToMeasure::rowsNow());
             assert(restored.outcome == seabass::application::EngineAnalysisRestoreResult::Outcome::Restored);
             // Every column, Track.bpm included, as the player left it, and
             // the overview file the row had not taken away again.

@@ -63,8 +63,21 @@ struct RestoreAnalysisOffer
     std::vector<std::int64_t> engineRows;
     // The audio file from the stick's root, "/Contents/...".
     std::string stickPath;
+    // What the grid put back would do to the cue points set on today's
+    // grid (#453), the worst of the parts: they stay on their beat
+    // (GoesIn), one would end up off it, or that cannot be told. Then the
+    // whole analysis stays, unless the person answers "Restore the grid
+    // anyway" on the row (never Select All).
+    enum class OverCues { GoesIn, OffTheBeat, CannotTell };
+    OverCues gridOverCues = OverCues::GoesIn;
+    // OffTheBeat: how many cue points would end up off the beat.
+    int cuesOffBeat = 0;
+    bool gridOverCuesAnswered = false;
 
     bool offered() const { return kind == Kind::FillsAGap || kind == Kind::Replaces; }
+    // Offered, and a tick of its own leaves it as it is: the person has not
+    // answered a grid that would go over cue points.
+    bool leftOverCues() const { return offered() && gridOverCues != OverCues::GoesIn && !gridOverCuesAnswered; }
     // Put back, the set `analyzePath` names has its .EXT.
     bool bringsCueFile(const std::string &analyzePath) const;
 };

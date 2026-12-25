@@ -16,13 +16,13 @@
 // c. The .EXT, where rekordbox's cues go, replaced by a folder: the cues
 //    cannot be read, CannotTell.
 // The offer is never ticked by itself: the page test checks that
-// (tests/pending-453/qml/MetadataRestorePage_453.qml).
-#include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
+// (tst_MetadataRestorePage.qml, test_aGridOverCuesSaysWhyAndIsNeverTickedByItself).
+// (metadata_analysis_backup_test.cpp includes rekordbox_cue_writer.hpp.)
 
 void restoreOverCuesOfferCases(const Stick &s, const TwoRows &pick)
 {
-    using namespace seabass::testing::restore453;
-    using application::GridOverCues;
+    using namespace ::seabass::testing::restore453;
+    using ::seabass::application::GridOverCues;
     using Kind = domain::RestoreAnalysisOffer::Kind;
     domain::Track track = pick.track;
     track.catalogRows = {{local::AnalysisLibraryRekordbox, track.sourceId, {}, pick.track.analysisFile, 120.0}};
@@ -43,6 +43,35 @@ void restoreOverCuesOfferCases(const Stick &s, const TwoRows &pick)
     }
     const std::vector<domain::Beat> backupBeats = anlzStateOnStick(s, analyzePath).beats;
     replaceAnlzAnalysis(s, analyzePath, pick.other.analysisFile);
+    // The fixture's two grids are 4 ms apart: today's moved 100 ms later,
+    // a fifth of a beat at 120 BPM, as another analysis would.
+    {
+        const fs::path dat = anlzFile(s, analyzePath, "DAT");
+        AnlzFile file = AnlzFile::readRaw(pathToUtf8(dat));
+        for (auto &section : file.sections) {
+            if (section.fourcc != 0x5051545Au) {  // "PQTZ"
+                continue;
+            }
+            auto &raw = section.rawBytes;
+            const auto readBE = [&](std::size_t at) {
+                std::uint32_t v = 0;
+                for (std::size_t i = 0; i < 4; ++i) {
+                    v = (v << 8) | static_cast<std::uint8_t>(raw.at(at + i));
+                }
+                return v;
+            };
+            const std::uint32_t header = readBE(4);
+            const std::uint32_t count = readBE(20);
+            for (std::uint32_t beat = 0; beat < count; ++beat) {
+                const std::size_t at = header + beat * 8 + 4;
+                const std::uint32_t ms = readBE(at) + 100;
+                for (std::size_t i = 0; i < 4; ++i) {
+                    raw.at(at + i) = static_cast<char>((ms >> (24 - 8 * i)) & 0xff);
+                }
+            }
+        }
+        file.writeRaw(pathToUtf8(dat));
+    }
     const std::vector<domain::Beat> todaysBeats = anlzStateOnStick(s, analyzePath).beats;
     const auto offer = [&]() { return local::AnalysisRestorePlanner(store, {track}, s.root).offerFor(track, row.id); };
     const auto nearestBackupBeat = [&](double ms) {

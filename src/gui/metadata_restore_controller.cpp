@@ -1022,6 +1022,26 @@ void MetadataRestoreController::answerPads(int row, bool engine)
     emit analysisChanged();
 }
 
+void MetadataRestoreController::restoreGridAnyway(int row, bool anyway)
+{
+    const int index = m_model.sourceIndexOfRow(row);
+    if (index < 0 || writing()) {
+        return;
+    }
+    const auto &offer = m_model.proposals()[static_cast<std::size_t>(index)].analysis;
+    if (!offer.offered() || offer.gridOverCues == domain::RestoreAnalysisOffer::OverCues::GoesIn) {
+        return;
+    }
+    // Off first: what is staged was made with the answer before.
+    stageAs({{index, m_model.isMetadataStaged(index), false}}, 1);
+    m_model.setGridOverCuesAnswered(index, anyway);
+    if (anyway) {
+        stageAs({{index, m_model.isMetadataStaged(index), true}}, 1);
+    }
+    refreshScope();
+    emit analysisChanged();
+}
+
 void MetadataRestoreController::stageAnalysis(int row)
 {
     const int index = m_model.sourceIndexOfRow(row);
@@ -1038,6 +1058,47 @@ void MetadataRestoreController::unstageAnalysis(int row)
     }
 }
 
+// The cue points the same save leaves on the track, where its cues go
+// back with the grid (#453): each library's list as written, and the
+// backup's own, on rekordbox's timeline (the one the scan gives and the
+// grid check measures on: MetadataRestoreProposal::cuesNow() the other
+// way round).
+namespace
+{
+RestoreBackedUpAnalysisChange::CuesAfterRestore cuesAfterRestore(const MetadataRestoreProposal &proposal)
+{
+    const auto &rows = proposal.stickTrack.catalogRows;
+    const auto engine = std::find_if(rows.begin(), rows.end(), [](const auto &row) { return row.format == "engine"; });
+    const double shiftMs = proposal.cuesEngineShiftMs && engine != rows.end()
+                               ? *proposal.cuesEngineShiftMs - engine->cueTimelineShiftMs
+                               : 0.0;
+    const auto onRekordboxTimeline = [shiftMs](std::vector<domain::CuePoint> cues) {
+        for (domain::CuePoint &cue : cues) {
+            cue.positionMs -= shiftMs;
+            cue.loopEndMs -= cue.isLoop ? shiftMs : 0.0;
+        }
+        return cues;
+    };
+    RestoreBackedUpAnalysisChange::CuesAfterRestore after;
+    after.gridsOwn = onRekordboxTimeline(proposal.cues);
+    for (const auto &row : rows) {
+        if (!proposal.cuesGoTo(row, true)) {
+            continue;
+        }
+        if (row.format == "engine") {
+            try {
+                after.engine[std::stoll(row.sourceId)] = onRekordboxTimeline(proposal.cuesFor(row.format, row.sourceId));
+            } catch (const std::exception &) {
+                // Not a row id: the change measures the row's own cues.
+            }
+        } else if (!after.rekordbox) {
+            after.rekordbox = onRekordboxTimeline(proposal.cuesFor(row.format, row.sourceId));
+        }
+    }
+    return after;
+}
+}  // namespace
+
 std::vector<std::unique_ptr<PendingChange>> MetadataRestoreController::changesFor(const Wanted &wanted,
                                                                                   int itemCountHint) const
 {
@@ -1050,7 +1111,10 @@ std::vector<std::unique_ptr<PendingChange>> MetadataRestoreController::changesFo
         return changes;
     }
     const MetadataRestoreProposal &proposal = proposals[static_cast<std::size_t>(wanted.index)];
-    const bool withAnalysis = wanted.analysis && proposal.analysis.offered();
+    // A grid that would go over cue points set on today's grid goes only
+    // where the person answered "Restore the grid anyway" on its row
+    // (#453): nothing else stages it, Select All included.
+    const bool withAnalysis = wanted.analysis && proposal.analysis.offered() && !proposal.analysis.leftOverCues();
     const bool metadata = wanted.metadata && proposal.metadataGoes(withAnalysis);
 
     // Before the cues: analysis files that are gone are there again when
@@ -1090,6 +1154,10 @@ std::vector<std::unique_ptr<PendingChange>> MetadataRestoreController::changesFo
             proposal.analysis.engineRows, QString::fromStdString(proposal.stickTrack.title), itemCountHint,
             rekordboxCues);
         change->setBackedUpCueOrigins(proposal.cueOrigins);
+        change->setGridOverCuesAnswered(proposal.analysis.gridOverCuesAnswered);
+        if (metadata) {
+            change->setCuesAfterRestore(cuesAfterRestore(proposal));
+        }
         changes.push_back(std::move(change));
     }
     if (!metadata) {

@@ -243,6 +243,18 @@ SeabassDialog {
                 color: Theme.textMuted
                 text: qsTr("Its cue points cannot go back: %1.").arg(track.cannotMove)
             }
+            // What the switch off means (#453): the grid goes back all the
+            // same, unchecked against the cue points.
+            Label {
+                objectName: "restoreCuesStayNote"
+                visible: track.cannotMove.length === 0 && !track.modelData.moveCues
+                Layout.fillWidth: true
+                Layout.rightMargin: cueTrackList.scrollBarGutter
+                wrapMode: Text.WordWrap
+                color: Theme.textMuted
+                font.pointSize: Theme.fontSmall
+                text: qsTr("Cue points stay where they are and may end up off the beat.")
+            }
         }
     }
 

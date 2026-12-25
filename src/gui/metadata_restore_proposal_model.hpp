@@ -91,6 +91,11 @@ public:
         ReplacesNoteRole,
         LeftBySelectAllRole,  // Select All leaves the row to be ticked by hand (its values, or the mark)
         TickableRole,
+        // #453: why the analysis is left as it is, empty where it goes; the
+        // row's "Restore the grid anyway" text, and whether it is answered.
+        GridOverCuesNoteRole,
+        RestoreAnywayTextRole,
+        GridOverCuesAnsweredRole,
     };
 
     explicit RestoreProposalListModel(QObject *parent = nullptr);
@@ -110,6 +115,7 @@ public:
     // a stick with its files duplicated.
     void setStagedChanges(int index, QStringList changeIds);
     void setPadAnswer(int index, domain::MetadataRestoreProposal::PadAnswer answer);
+    void setGridOverCuesAnswered(int index, bool answered);
     QStringList stagedChanges(int index) const;
     bool isStaged(int index) const;
     // The two halves of it, each with a tick of its own: the cues, rating

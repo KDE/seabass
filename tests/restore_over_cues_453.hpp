@@ -14,14 +14,12 @@
 // up to 20 ms beside it, and objects when the new grid would leave it more
 // than 5 ms further from a beat than today.
 //
-// SEABASS_HAS_RESTORE_OVER_CUES stays 0 until the product is in. The tests
-// in registered files that need the new API sit in
-// `#if SEABASS_HAS_RESTORE_OVER_CUES` blocks; what they state with today's
-// API runs now. The files in tests/pending-453/ need the new API
-// throughout and are not registered in CMake until then.
+// SEABASS_HAS_RESTORE_OVER_CUES is 1 since the product is in; the checks
+// written before it still sit in `#if SEABASS_HAS_RESTORE_OVER_CUES`
+// blocks.
 
 #ifndef SEABASS_HAS_RESTORE_OVER_CUES
-#define SEABASS_HAS_RESTORE_OVER_CUES 0
+#define SEABASS_HAS_RESTORE_OVER_CUES 1
 #endif
 
 namespace seabass::testing::restore453
@@ -36,11 +34,13 @@ inline constexpr double FurtherOffMs = 5.0;
 #if SEABASS_HAS_RESTORE_OVER_CUES
 
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "application/ports/analysis_writer.hpp"
 #include "application/ports/beat_grid_writer.hpp"
 #include "application/use_cases/carry_cues_to_new_grid.hpp"
+#include "application/use_cases/restored_grid_over_cues.hpp"
 #include "domain/track.hpp"
 
 namespace seabass::testing::restore453
@@ -72,6 +72,10 @@ inline CuesToMeasure these(std::vector<domain::CuePoint> cues)
 {
     return CuesToMeasure::these(std::move(cues));
 }
+inline CuesToMeasure rowsNow()
+{
+    return CuesToMeasure::rowsNow();
+}
 inline CuesToMeasure notChecked(std::string because)
 {
     return CuesToMeasure::notChecked(std::move(because));
@@ -91,7 +95,10 @@ inline int cuesNotComparedOf(const auto &counts)
 // over the track's parts, and how many cue points would end up off the beat.
 inline application::GridOverCues gridOverCuesOf(const auto &offer)
 {
-    return offer.gridOverCues;
+    using OverCues = std::decay_t<decltype(offer.gridOverCues)>;
+    return offer.gridOverCues == OverCues::OffTheBeat   ? application::GridOverCues::OffTheBeat
+           : offer.gridOverCues == OverCues::CannotTell ? application::GridOverCues::CannotTell
+                                                        : application::GridOverCues::GoesIn;
 }
 inline int offerCuesOffBeatOf(const auto &offer)
 {

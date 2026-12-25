@@ -1527,7 +1527,11 @@ ChangeOutcome EngineAnalysisChange::apply(SaveContext &ctx)
     std::string why;
     if (m_kind == Kind::Restore) {
         using Outcome = application::EngineAnalysisRestoreResult::Outcome;
-        const auto result = writer.restoreEngineAnalysis(m_item.engineTrackId, m_item.ledgerKey, {});
+        application::EngineAnalysisRestoreOptions options;
+        options.overCues = m_overCues;
+        // The cue points stay where they are: measured as they are.
+        const auto result = writer.restoreEngineAnalysis(m_item.engineTrackId, m_item.ledgerKey, options,
+                                                         application::CuesToMeasure::rowsNow());
         done = result.outcome == Outcome::Restored || result.outcome == Outcome::AlreadyEngines;
         why = result.reason.empty() ? std::string("nothing kept to put back") : result.reason;
     } else {

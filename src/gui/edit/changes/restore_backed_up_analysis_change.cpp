@@ -12,6 +12,7 @@
 #include <stdexcept>
 
 #include "application/path_key.hpp"
+#include "application/use_cases/restored_grid_over_cues.hpp"
 #include "gui/edit/changes/analysis_ledger_record.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/copy_analysis_change.hpp"
@@ -24,6 +25,7 @@
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/local/cue_origins_record.hpp"
+#include "infrastructure/local/metadata_analysis_restore.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
@@ -102,6 +104,50 @@ void noteNotPutBack(SaveContext &ctx, const QString &id, const QString &track, c
         } else if (count > 1) {
             ctx.addSummaryNote(QStringLiteral("The backed-up beat grids and waveforms of %1 tracks were not put back. "
                                               "\"%2\": %3. The save log names the others.")
+                                   .arg(count)
+                                   .arg(first.first, first.second));
+        }
+    });
+}
+
+// The analyses left whole over cue points (#453), by change id: the track
+// and why.
+struct LeftOverCues
+{
+    std::map<QString, std::pair<QString, QString>> tracks;
+};
+
+// Said once the save has committed, naming the track and why.
+void noteLeftOverCues(SaveContext &ctx, const QString &id, const QString &track, const std::string &why)
+{
+    static const std::string key = "metadata-restore:analysis-left-over-cues";
+    bool created = false;
+    auto &notes = ctx.sharedForWholeSave<LeftOverCues>(key, [&]() {
+        created = true;
+        return std::make_unique<LeftOverCues>();
+    });
+    notes.tracks[id] = {track, QString::fromStdString(why)};
+    if (!created) {
+        return;
+    }
+    ctx.onAfterCommit([&ctx](const SaveContext::AfterCommit &after) {
+        const auto *notes = ctx.sharedForWholeSaveIfPresent<LeftOverCues>(key);
+        if (!notes) {
+            return;
+        }
+        int count = 0;
+        std::pair<QString, QString> first;
+        for (const auto &[id, track] : notes->tracks) {
+            if (after.appliedIds.contains(id) && count++ == 0) {
+                first = track;
+            }
+        }
+        if (count == 1) {
+            ctx.addSummaryNote(QStringLiteral("Analysis left as it is for \"%1\": %2.").arg(first.first, first.second));
+        } else if (count > 1) {
+            ctx.addSummaryNote(QStringLiteral("Analysis left as it is for %1 tracks: their backed-up beat grids would "
+                                              "move the beat under cue points set on today's grids, or could not be "
+                                              "compared with them. \"%2\": %3. The save log names the others.")
                                    .arg(count)
                                    .arg(first.first, first.second));
         }
@@ -300,6 +346,14 @@ ChangeOutcome RestoreBackedUpAnalysisChange::apply(SaveContext &ctx)
         noteNotPutBack(ctx, id(), subject(), why);
         return ChangeOutcome::skip();
     };
+    // A grid that would move the beat from under a cue point set on
+    // today's grid (#453): the whole analysis stays, and the save says why.
+    const auto leaveOverCues = [&](const application::RestoredGridFinding &finding) {
+        const std::string why = application::gridOverCuesReason(finding, "the backup's beat grid");
+        ctx.log().record(std::string(Label) + ": " + name + ": Analysis left as it is, nothing written: " + why);
+        noteLeftOverCues(ctx, id(), subject(), why);
+        return ChangeOutcome::skip();
+    };
     auto &catalogs = LibraryCatalogCache::instance();
     std::vector<Analysis> analyses = m_analyses;
     for (Analysis &a : analyses) {
@@ -368,6 +422,24 @@ ChangeOutcome RestoreBackedUpAnalysisChange::apply(SaveContext &ctx)
                     datPutBack[setKey] = file.bytes;
                 }
                 files.push_back(file);
+            }
+        }
+
+        // Each set's grid under the cue points set on its grid now, before
+        // anything is written (#453).
+        if (!m_gridOverCuesAnswered) {
+            for (const auto &[setKey, a] : bySet) {
+                const auto putBack = datPutBack.find(setKey);
+                if (putBack == datPutBack.end()) {
+                    continue;  // the .DAT stays as it is
+                }
+                const auto now = datNow.find(setKey);
+                const auto finding =
+                    local::anlzSetGridOverCues(pathFromUtf8(pioneer), a->analyzePath, now == datNow.end() ? std::nullopt : now->second,
+                                    putBack->second, m_cuesAfter.rekordbox, m_cuesAfter.gridsOwn);
+                if (finding.over != application::GridOverCues::GoesIn) {
+                    return leaveOverCues(finding);
+                }
             }
         }
 
@@ -497,6 +569,18 @@ ChangeOutcome RestoreBackedUpAnalysisChange::apply(SaveContext &ctx)
                     return refuse("Engine's row " + std::to_string(row) + ": "
                                   + (preview.reason.empty() ? std::string("an Engine library this writer does not know")
                                                             : preview.reason));
+                }
+                // The grid under the row's cue points (#453).
+                if (!m_gridOverCuesAnswered && preview.outcome != Outcome::AlreadyThere) {
+                    const auto after = m_cuesAfter.engine.find(row);
+                    const auto finding = writer.keptGridOverCues(
+                        std::to_string(row), *engineAnalysis->analysis.engineColumns,
+                        after != m_cuesAfter.engine.end() ? application::CuesToMeasure::these(after->second)
+                                                          : application::CuesToMeasure::rowsNow(),
+                        m_cuesAfter.gridsOwn);
+                    if (finding.over != application::GridOverCues::GoesIn) {
+                        return leaveOverCues(finding);
+                    }
                 }
             }
         }

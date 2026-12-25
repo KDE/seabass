@@ -2547,7 +2547,8 @@ bool LibdjinteropEngineCueWriter::holdsPlayersWaveform(std::int64_t id, const st
 
 EngineAnalysisRestoreResult LibdjinteropEngineCueWriter::restoreEngineAnalysis(const std::string &trackSourceId,
                                                                               const std::string &keepKey,
-                                                                              const EngineAnalysisRestoreOptions &options)
+                                                                              const EngineAnalysisRestoreOptions &options,
+                                                                              const application::CuesToMeasure &cues)
 {
     using Outcome = EngineAnalysisRestoreResult::Outcome;
     using Status = application::KeptEngineAnalysisLookup::Status;
@@ -2615,10 +2616,25 @@ EngineAnalysisRestoreResult LibdjinteropEngineCueWriter::restoreEngineAnalysis(c
     const std::string &relative = kept.original.overviewFileRelativePath.empty() ? now.columns.overviewFileRelativePath
                                                                                  : kept.original.overviewFileRelativePath;
     const bool fileChanges = kept.original.overviewFile != now.columns.overviewFile;
-    result.outcome = Outcome::Restored;
+    // Also where the cue points below leave the row: the file a restore
+    // anyway puts back, for the save to back up first.
     if (fileChanges) {
         result.overviewFileRelativePath = relative;
     }
+    // The grid put back under today's cue points (#453): only where none
+    // set on today's grid ends up off its beat, unless asked anyway.
+    if (!options.overCues && cues.kind != application::CuesToMeasure::Kind::NotChecked
+        && kept.original.beatData != now.columns.beatData) {
+        const application::RestoredGridFinding finding = keptGridOverCues(trackSourceId, kept.original, cues);
+        if (finding.over != application::GridOverCues::GoesIn) {
+            result.outcome = finding.over == application::GridOverCues::OffTheBeat ? Outcome::CuesOffBeat
+                                                                                   : Outcome::CuesNotCompared;
+            result.reason = application::gridOverCuesReason(finding, "the player's grid");
+            result.cuesOffBeat = finding.cuesOffBeat;
+            return result;
+        }
+    }
+    result.outcome = Outcome::Restored;
     if (options.previewOnly) {
         return result;
     }
@@ -2644,6 +2660,38 @@ EngineAnalysisRestoreResult LibdjinteropEngineCueWriter::restoreEngineAnalysis(c
     }
     dropKept();
     return result;
+}
+
+application::RestoredGridFinding LibdjinteropEngineCueWriter::keptGridOverCues(const std::string &trackSourceId,
+                                                                               const EngineAnalysisColumns &columns,
+                                                                               const application::CuesToMeasure &cues,
+                                                                               const std::vector<domain::CuePoint> &gridsOwn)
+{
+    try {
+        std::vector<domain::Beat> beats;
+        const EngineSqlValue &stored = columns.beatData;
+        if (!stored.isNull() && !(stored.type == EngineSqlValue::Type::Blob && stored.bytes.empty())) {
+            const BeatGridFromColumns grid = beatGridOfColumns(columns);
+            if (grid.beats.size() < 2 || !grid.rateRecorded) {
+                // Beat data there, and no grid placed at a known rate.
+                application::logGridNotCompared(trackSourceId, "the grid to restore cannot be read");
+                return {application::GridOverCues::CannotTell, 0};
+            }
+            // On rekordbox's timeline, as the row's (gridAndCuesOf()).
+            const double shiftMs = cueTimelineShiftMs(trackSourceId);
+            beats = grid.beats;
+            for (domain::Beat &beat : beats) {
+                beat.timeMs += shiftMs;
+            }
+        }
+        // No grid to restore: every cue point on today's beat loses it.
+        return application::restoredGridFinding(
+            *this, trackSourceId, gridsOwn, beats,
+            cues.kind == application::CuesToMeasure::Kind::These ? std::optional(cues.cues) : std::nullopt);
+    } catch (const std::exception &e) {
+        application::logGridNotCompared(trackSourceId, e.what());
+        return {application::GridOverCues::CannotTell, 0};
+    }
 }
 
 LibdjinteropEngineCueWriter::BackedUpAnalysisPutBack

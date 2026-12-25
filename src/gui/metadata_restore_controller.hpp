@@ -211,6 +211,10 @@ public:
     // Whose place the pads get that rekordbox and Engine have in different
     // ones, and ticks the row; the same answer again takes it back.
     Q_INVOKABLE void answerPads(int row, bool engine);
+    // The row's "Restore the grid anyway" (#453): its backed-up grid goes
+    // back although it would go over cue points set on today's grid, or
+    // that could not be told. Never Select All.
+    Q_INVOKABLE void restoreGridAnyway(int row, bool anyway);
     Q_INVOKABLE void unstage(int row);
     // The beat grid and waveforms of a row that has both halves to offer;
     // on a row with nothing else, its own tick is theirs.

@@ -370,7 +370,8 @@ AnalysisCopyResult copyRekordboxAnalysis(const BeatGridCopyPlan &plan, const Ana
                                          ProgressReporter &progress = NullProgressReporter::instance());
 
 // Restore Engine's Analysis: for each item, the player's analysis kept on
-// the stick put back (AnalysisWriter::restoreEngineAnalysis()), counted by
+// the stick put back (AnalysisWriter::restoreEngineAnalysis(), measured
+// against the row's cue points as they are), counted by
 // outcome; every item in exactly one bucket. An exception counts the item
 // as failed and the run goes on; cancelled between items, the rest are
 // notReached. One progress phase, "Restoring Engine's analysis" ("Checking
@@ -384,11 +385,16 @@ struct EngineAnalysisRestoreCounts
     int keptDamaged = 0;
     int stale = 0;
     int changedSince = 0;
+    // Left alone over cue points set on today's grid (#453): the player's
+    // grid would move the beat from under one, or that cannot be told.
+    int cuesOffBeat = 0;
+    int cuesNotCompared = 0;
     int unsupportedLibrary = 0;
     int failed = 0;
     int notReached = 0;
     bool cancelled = false;
-    // Failures, and refusals with a reason (damaged, stale, changed since).
+    // Failures, and refusals with a reason (damaged, stale, changed since,
+    // over cue points).
     std::vector<BeatGridCopyFailure> failures;
     std::vector<BeatGridCopyFailure> refusals;
     // The ledger lines to drop: the rows whose analysis is the player's
@@ -400,7 +406,7 @@ struct EngineAnalysisRestoreCounts
     int total() const
     {
         return restored + wouldRestore + alreadyEngines + nothingKept + keptDamaged + stale + changedSince
-            + unsupportedLibrary + failed + notReached;
+            + cuesOffBeat + cuesNotCompared + unsupportedLibrary + failed + notReached;
     }
 };
 EngineAnalysisRestoreCounts restoreEngineAnalysis(const BeatGridCopyPlan &plan, AnalysisWriter &writer,

@@ -2803,6 +2803,8 @@ int runEngineAnalysisWayBack(const seabass::application::BeatGridCopyPlan &plan,
             line("kept analysis unreadable:", r.keptDamaged);
             line("kept for another row:", r.stale);
             line("changed on the player since:", r.changedSince);
+            line("left alone, it would move the beat under cue points:", r.cuesOffBeat);
+            line("left alone, cue points could not be compared:", r.cuesNotCompared);
             line("Engine library too old:", r.unsupportedLibrary);
             line("failed:", r.failed);
             line("not reached:", r.notReached);

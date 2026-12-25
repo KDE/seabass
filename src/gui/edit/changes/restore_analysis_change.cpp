@@ -131,6 +131,10 @@ struct RestoreNotes
     // The tracks refused because their cue points in Engine were to move
     // back and are damaged (#276): the track's name.
     std::map<QString, QString> engineCuesDamaged;
+    // The tracks left because the player's grid going back would move the
+    // beat from under a cue point set on today's grid, or that could not be
+    // told (#453): the track's name and why.
+    std::map<QString, std::pair<QString, QString>> overCues;
     // The tracks refused because a row of another audio file names one of
     // their analysis files: the summary's whole note, naming both tracks.
     std::map<QString, QString> shared;
@@ -203,6 +207,15 @@ RestoreNotes &saveNotesOf(SaveContext &ctx)
                                                       "keeps the analysis it has, and its original stays kept. Check its "
                                                       "cue points in Engine DJ, then restore it again.")
                                            .arg(title));
+                }
+            }
+            // One note per track, by name, with the way to restore it all
+            // the same.
+            for (const auto &[id, left] : notes->overCues) {
+                if (after.skippedIds.contains(id)) {
+                    ctx.addSummaryNote(QStringLiteral("\"%1\" kept the analysis it has: %2. To restore it anyway, "
+                                                      "restore it again with its cue point switch off.")
+                                           .arg(left.first, left.second));
                 }
             }
             // One note per reason, with the number of tracks, and what to
@@ -856,6 +869,42 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
                                                           : EngineStays::NotAnalyseAgains;
             }
         }
+        // Read once for the whole save: the cue points measured against the
+        // grid going back are the ones it leaves (#453).
+        const int cueSwitch = m_cueSwitch.load();
+        const bool switchOn = isOn(cueSwitch);
+        // Engine's cue points where they will be once this save is done:
+        // those Analyse again moved back where it found them, the rest
+        // where they are. The cue switch off is the person's choice: the
+        // grid goes back and the cue points stay, unmeasured.
+        const auto engineCuesAfter = [&](const EngineCues &row) {
+            if (!switchOn) {
+                return application::CuesToMeasure::notChecked("the person chose to keep the cue points where they are");
+            }
+            if (kept) {
+                if (auto moved = cuesMovedBack(kept->cueMoves, "engine", row.cues)) {
+                    return application::CuesToMeasure::these(std::move(*moved));
+                }
+            }
+            return application::CuesToMeasure::these(row.cues);
+        };
+        // Whether a row's cue points could not be compared with the grid
+        // going back only because its cue blob is damaged, where the switch
+        // asks them to move back: the #276 check further on refuses that.
+        const auto cuesDamagedAndToMoveBack = [&](auto &writer, std::int64_t row) {
+            const bool engineMoves = kept && std::any_of(kept->cueMoves.begin(), kept->cueMoves.end(),
+                                                         [](const auto &move) { return move.library == "engine"; });
+            if (!switchOn || !engineMoves) {
+                return false;
+            }
+            try {
+                (void)writer.storedCues(std::to_string(row));
+            } catch (const infrastructure::engine::DamagedEngineRowError &) {
+                return true;
+            } catch (const std::exception &) {
+            }
+            return false;
+        };
         if (hasEngine) {
             engineSession = &sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), m_itemCountHint, Label);
             auto &writer = engineAnalysisWriterFor(ctx, *engineSession, stickRoot);
@@ -869,9 +918,25 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
                 if (!engineHere) {
                     continue;
                 }
-                const auto preview = writer.restoreEngineAnalysis(std::to_string(row), key, {false, true});
-                if (preview.outcome == Outcome::Restored || preview.outcome == Outcome::AlreadyEngines) {
+                const auto preview = writer.restoreEngineAnalysis(std::to_string(row), key, {false, true},
+                                                                  engineCuesAfter(engineRows.back()));
+                if (preview.outcome == Outcome::Restored || preview.outcome == Outcome::AlreadyEngines
+                    || (preview.outcome == Outcome::CuesNotCompared && cuesDamagedAndToMoveBack(writer, row))) {
+                    // A row whose cue blob is damaged, with cue points to
+                    // move back: the damage leaves the whole track alone
+                    // below, in its own words (#276), before anything is
+                    // written.
                     engineRestores.push_back(row);
+                } else if (preview.outcome == Outcome::CuesOffBeat || preview.outcome == Outcome::CuesNotCompared) {
+                    ctx.log().record(std::string(Label) + ": " + name
+                                     + ": the original analysis not restored, nothing written: Engine's row "
+                                     + std::to_string(row) + ": " + preview.reason);
+                    saveNotesOf(ctx).overCues[id()] = {
+                        subject(), preview.outcome == Outcome::CuesOffBeat
+                                       ? QString::fromStdString(preview.reason)
+                                       : QStringLiteral("the player's grid could not be compared with the cue points "
+                                                        "on the track")};
+                    return ChangeOutcome::skip();
                 } else if (preview.outcome == Outcome::ChangedSince) {
                     return refuse("Engine's row " + std::to_string(row) + ": " + preview.reason);
                 } else if (preview.outcome == Outcome::KeptDamaged) {
@@ -924,8 +989,6 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
         // never moved, and one set or changed since stays. Each library on
         // its own, and what became of each library's is noted for the
         // summary.
-        const int cueSwitch = m_cueSwitch.load();
-        const bool switchOn = isOn(cueSwitch);
         bool cuesMove = false;
         std::vector<std::pair<std::string, std::vector<domain::CuePoint>>> deviceLibraryCues;
         std::optional<std::vector<domain::CuePoint>> oneLibraryCues;
@@ -1284,7 +1347,11 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
             auto &writer = engineAnalysisWriterFor(ctx, *engineSession, stickRoot);
             for (const std::int64_t row : engineRestores) {
                 using Outcome = application::EngineAnalysisRestoreResult::Outcome;
-                const auto result = writer.restoreEngineAnalysis(std::to_string(row), key, {});
+                const auto before = std::find_if(engineRows.begin(), engineRows.end(),
+                                                 [&](const EngineCues &r) { return r.id == row; });
+                const auto result = writer.restoreEngineAnalysis(
+                    std::to_string(row), key, {},
+                    before != engineRows.end() ? engineCuesAfter(*before) : application::CuesToMeasure::rowsNow());
                 if (result.outcome != Outcome::Restored && result.outcome != Outcome::AlreadyEngines) {
                     return ChangeOutcome::failure(QStringLiteral("Engine's row %1 for %2 could not be given its "
                                                                  "original analysis back: %3")

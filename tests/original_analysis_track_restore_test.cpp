@@ -949,13 +949,15 @@ int main(int argc, char **argv)
         require(stale.available && stale.note == "cannot go back: " + changedOnPlayer, "1b: shown with the note: " + stale.note);
         // The same rule as Restore Engine's Analysis itself, in the same
         // words: its preview leaves the row, saying the same.
-        const auto preview = [&]() {
+        const auto preview = [&](bool overCues = false) {
             infrastructure::engine::LibdjinteropEngineCueWriter writer(stick.engineUtf8());
             local::StickKeptEngineAnalysisStore keptStore(stick.root);
             writer.setKeptAnalysisStore(&keptStore);
             application::EngineAnalysisRestoreOptions options;
             options.previewOnly = true;
-            return writer.restoreEngineAnalysis(oneEngineId, keyOf("t one.wav"), options);
+            options.overCues = overCues;
+            return writer.restoreEngineAnalysis(oneEngineId, keyOf("t one.wav"), options,
+                                                application::CuesToMeasure::rowsNow());
         };
         auto previewed = preview();
         require(previewed.outcome == application::EngineAnalysisRestoreResult::Outcome::ChangedSince
@@ -981,9 +983,15 @@ int main(int argc, char **argv)
         writeBytes(file, before);
         const KeptOriginalView again = engineView();
         require(again.available && again.note.empty(), "1b: shown again as it was, nothing noted: " + again.note);
+        // Nothing changed since: only the cue point set on Analyse again's
+        // grid holds it back (#453), and the answer "anyway" puts it back.
         previewed = preview();
+        require(previewed.outcome == application::EngineAnalysisRestoreResult::Outcome::CuesOffBeat
+                    && previewed.cuesOffBeat == 1,
+                "1b: and the restore's preview names the cue point it would move the beat from: " + previewed.reason);
+        previewed = preview(true);
         require(previewed.outcome == application::EngineAnalysisRestoreResult::Outcome::Restored,
-                "1b: and the restore's preview would put it back: " + previewed.reason);
+                "1b: and, answered anyway, would put it back: " + previewed.reason);
         // Where whether it can go back cannot be read (here: a library
         // uuid that cannot name its overview folder), nothing is claimed.
         {

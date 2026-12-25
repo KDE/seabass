@@ -7,6 +7,7 @@
 #include "infrastructure/local/metadata_analysis_restore.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <exception>
 #include <map>
 #include <optional>
@@ -21,6 +22,9 @@
 #include "infrastructure/local/analysis_backup.hpp"
 #include "infrastructure/local/metadata_store.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/rekordbox/anlz_byte_source.hpp"
+#include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "infrastructure/rekordbox/rekordbox_waveform_reader.hpp"
 #include "infrastructure/whole_file.hpp"
 
 namespace seabass::infrastructure::local
@@ -195,7 +199,86 @@ Standing engineStanding(MetadataStore &store, const MetadataStore::AnalysisRecor
     return standing;
 }
 
+// ".DAT" and ".dat" alike.
+bool sameExtension(const std::string &a, const std::string &b)
+{
+    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
+               return std::toupper(static_cast<unsigned char>(x)) == std::toupper(static_cast<unsigned char>(y));
+           });
+}
+
+// One .DAT's bytes, as a source: what a grid is read from.
+class DatBytes : public rekordbox::AnlzByteSource
+{
+public:
+    explicit DatBytes(const std::string &bytes) : m_bytes(bytes) {}
+    std::optional<std::string> read(const std::string &relativePath, bool *damaged) override
+    {
+        if (damaged != nullptr) {
+            *damaged = false;
+        }
+        const bool dat = relativePath.size() >= 4
+                         && sameExtension(relativePath.substr(relativePath.size() - 4), ".DAT");
+        return dat ? std::optional<std::string>(m_bytes) : std::nullopt;
+    }
+
+private:
+    const std::string &m_bytes;
+};
+
+// The beats of a .DAT's grid, in ms; nullopt where it has a grid that does
+// not read as one (an empty list: no grid).
+std::optional<std::vector<double>> datBeatsMs(const std::string &bytes, const std::string &analyzePath)
+{
+    if (bytes.empty()) {
+        return std::vector<double>{};
+    }
+    DatBytes source(bytes);
+    std::vector<double> ms;
+    for (const domain::Beat &beat : rekordbox::readTrackAnalysis(source, analyzePath).beats) {
+        ms.push_back(beat.timeMs);
+    }
+    if (ms.size() < 2 && anlzGridTempo(bytes)) {
+        return std::nullopt;
+    }
+    return ms;
+}
+
 }  // namespace
+
+application::RestoredGridFinding anlzSetGridOverCues(const fs::path &pioneerRoot, const std::string &analyzePath,
+                                                     const std::optional<std::string> &now, const std::string &putBack,
+                                                     const std::optional<std::vector<domain::CuePoint>> &cuesAfter,
+                                                     const std::vector<domain::CuePoint> &gridsOwn)
+{
+    using application::GridOverCues;
+    try {
+        const auto today = datBeatsMs(now.value_or(std::string()), analyzePath);
+        const auto restored = datBeatsMs(putBack, analyzePath);
+        if (!today || !restored) {
+            return {GridOverCues::CannotTell, 0};
+        }
+        if (today->size() < 2) {
+            return {};  // no grid today: no cue point was set against one
+        }
+        std::vector<domain::CuePoint> cues;
+        if (cuesAfter) {
+            cues = *cuesAfter;
+        } else {
+            rekordbox::FilesystemAnlzSource source(pathToUtf8(pioneerRoot));
+            bool damaged = false;
+            const auto read = rekordbox::readAnalysisFileCues(source, analyzePath, nullptr, &damaged);
+            if (damaged) {
+                return {GridOverCues::CannotTell, 0};
+            }
+            cues = read ? *read : rekordbox::readDatCues(source, analyzePath);
+        }
+        return application::restoredGridFinding(cues, gridsOwn, *today, *restored);
+    } catch (const std::exception &) {
+        return {GridOverCues::CannotTell, 0};
+    }
+}
+
 
 std::set<std::string> rowsWithoutCueFile(const domain::Track &track, const fs::path &stickRoot)
 {
@@ -380,6 +463,40 @@ Offer AnalysisRestorePlanner::offerFor(const domain::Track &track, std::int64_t 
         if (isEngine) {
             offer.engineRows = one.engineIds;
         }
+    }
+    // Each rekordbox set whose grid goes back, under the cue points set on
+    // the grid the stick has (#453): said before anything is ticked. The
+    // save asks again. Engine's rows are asked at the save alone.
+    std::set<std::string> setsAsked;
+    for (const Found &one : found) {
+        if (one.standing.kind != Kind::Replaces || one.library == AnalysisLibraryEngine
+            || !setsAsked.insert(application::normalizedPathKey(one.analyzePath)).second) {
+            continue;
+        }
+        using application::GridOverCues;
+        application::RestoredGridFinding finding{GridOverCues::CannotTell, 0};
+        if (const auto *dat = partNamed(one.record.facts, "DAT")) {
+            std::string error;
+            const auto putBack = m_store.analysisPart(dat->sha, &error);
+            bool opened = false;
+            const auto now = readWholeFile(anlzSetFile(m_stickRoot / "PIONEER", one.analyzePath, "DAT"), nullptr, &opened);
+            // A .DAT that is not there has no grid; one there that does not
+            // read whole cannot be told.
+            if (putBack && (now || !opened)) {
+                finding = anlzSetGridOverCues(m_stickRoot / "PIONEER", one.analyzePath, now, *putBack, std::nullopt, {});
+            }
+        }
+        using OverCues = domain::RestoreAnalysisOffer::OverCues;
+        const OverCues over = finding.over == GridOverCues::OffTheBeat ? OverCues::OffTheBeat
+                              : finding.over == GridOverCues::CannotTell ? OverCues::CannotTell
+                                                                        : OverCues::GoesIn;
+        if (over == OverCues::CannotTell || (over == OverCues::OffTheBeat && offer.gridOverCues == OverCues::GoesIn)) {
+            offer.gridOverCues = over;
+        }
+        offer.cuesOffBeat = std::max(offer.cuesOffBeat, finding.cuesOffBeat);
+    }
+    if (offer.gridOverCues != domain::RestoreAnalysisOffer::OverCues::OffTheBeat) {
+        offer.cuesOffBeat = 0;
     }
     if (offer.parts.empty() && !offer.leftOut.empty()) {
         offer.kind = Kind::Refused;

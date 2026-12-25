@@ -1236,6 +1236,19 @@ Page {
                     }
                 ]
                 actionItems: [
+                    // #453: the kept analysis left for cue points set on
+                    // today's grid; this row's own way to put it back.
+                    Button {
+                        objectName: "restoreAnywayButton"
+                        visible: trackRow.model.restoreAnyway === true
+                        text: "Restore the grid anyway"
+                        enabled: root.controller.stagedCount === 0
+                        Layout.alignment: Qt.AlignVCenter
+                        ToolTip.visible: hovered
+                        ToolTip.delay: 400
+                        ToolTip.text: trackRow.model.note
+                        onClicked: root.controller.stageRestoreAnyway(trackRow.rekordboxId)
+                    },
                     // rekordbox's waveform and beat grid, what copying
                     // would put on the player: as wide on every row
                     // whether it has one or not, so the columns beside

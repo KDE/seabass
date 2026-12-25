@@ -125,6 +125,8 @@ QVariant BeatGridTrackListModel::data(const QModelIndex &index, int role) const
         return stateOf(row).tip;
     case ConflictRole:
         return row.conflict;
+    case RestoreAnywayRole:
+        return row.restoreAnyway;
     default:
         return {};
     }
@@ -155,6 +157,7 @@ QHash<int, QByteArray> BeatGridTrackListModel::roleNames() const
         {StateToneRole, "stateTone"},
         {StateTipRole, "stateTip"},
         {ConflictRole, "conflict"},
+        {RestoreAnywayRole, "restoreAnyway"},
     };
 }
 
@@ -285,6 +288,13 @@ bool BeatGridTrackState::canRestore() const
     using Outcome = application::EngineAnalysisRestoreResult::Outcome;
     return !failed && facts.kept == application::EngineAnalysisFacts::Kept::Kept && restore
         && (restore->outcome == Outcome::Restored || restore->outcome == Outcome::AlreadyEngines);
+}
+
+bool BeatGridTrackState::canRestoreAnyway() const
+{
+    using Outcome = application::EngineAnalysisRestoreResult::Outcome;
+    return !failed && facts.kept == application::EngineAnalysisFacts::Kept::Kept && restore
+        && (restore->outcome == Outcome::CuesOffBeat || restore->outcome == Outcome::CuesNotCompared);
 }
 
 bool BeatGridTrackState::wouldWrite() const
@@ -699,7 +709,8 @@ QString runPreviewBatch(const PreviewInput &in, const std::function<void(Preview
             factsNs += step.nsecsElapsed();
             step.start();
             if (state.facts.kept == application::EngineAnalysisFacts::Kept::Kept) {
-                state.restore = writer.restoreEngineAnalysis(item.engineTrackId, item.ledgerKey, {false, true});
+                state.restore = writer.restoreEngineAnalysis(item.engineTrackId, item.ledgerKey, {false, true},
+                                                             application::CuesToMeasure::rowsNow());
             }
             restoreNs += step.nsecsElapsed();
         } catch (const std::exception &e) {
@@ -1990,7 +2001,16 @@ void BeatGridsController::describe(BeatGridTrackListModel::Row &row) const
     }
     // The way back, said quietly on the row whatever else it says.
     if (s.facts.kept == application::EngineAnalysisFacts::Kept::Kept) {
-        const QString kept = QStringLiteral("Engine's analysis kept");
+        QString kept = QStringLiteral("Engine's analysis kept");
+        // What keeps it from going back (#453), said where it is kept.
+        using Outcome = application::EngineAnalysisRestoreResult::Outcome;
+        if (s.canRestoreAnyway() && s.restore->outcome == Outcome::CuesOffBeat) {
+            kept += QStringLiteral(": putting it back would move the beat under %1 set on today's grid")
+                        .arg(plural(s.restore->cuesOffBeat, QStringLiteral("1 cue point"), QStringLiteral("cue points")));
+        } else if (s.canRestoreAnyway()) {
+            kept += QStringLiteral(": its grid could not be compared with the cue points on the track");
+        }
+        row.restoreAnyway = s.canRestoreAnyway();
         if (row.note.isEmpty()) {
             row.note = kept;
             row.noteTone = QStringLiteral("muted");
@@ -2770,7 +2790,16 @@ void BeatGridsController::stageLetPlayerAnalyse()
     }
 }
 
-void BeatGridsController::stageEngineAnalysisChanges(bool restore)
+void BeatGridsController::stageRestoreAnyway(const QString &rekordboxId)
+{
+    const auto state = m_states.find(rekordboxId.toStdString());
+    if (state == m_states.end() || !state->second.canRestoreAnyway() || !m_stagedIds.isEmpty()) {
+        return;
+    }
+    stageEngineAnalysisChanges(true, rekordboxId);
+}
+
+void BeatGridsController::stageEngineAnalysisChanges(bool restore, const QString &anywayId)
 {
     setErrorMessage({});
     attachSession();
@@ -2782,6 +2811,10 @@ void BeatGridsController::stageEngineAnalysisChanges(bool restore)
     std::vector<std::pair<const application::BeatGridCopyItem *, const BeatGridTrackState *>> chosen;
     QStringList ticked(m_ticked.begin(), m_ticked.end());
     ticked.sort();
+    const bool anyway = !anywayId.isEmpty();
+    if (anyway) {
+        ticked = QStringList{anywayId};
+    }
     for (const QString &id : std::as_const(ticked)) {
         const auto state = m_states.find(id.toStdString());
         const auto at = m_library->trackIndex.find(id.toStdString());
@@ -2789,8 +2822,9 @@ void BeatGridsController::stageEngineAnalysisChanges(bool restore)
             continue;
         }
         const BeatGridTrackState &t = state->second;
-        if (restore ? !t.canRestore()
-                    : (t.failed
+        if (anyway ? !t.canRestoreAnyway()
+            : restore ? !t.canRestore()
+                      : (t.failed
                        || !(t.facts.rowAnalysed || t.facts.kept == application::EngineAnalysisFacts::Kept::Damaged))) {
             continue;
         }
@@ -2807,9 +2841,11 @@ void BeatGridsController::stageEngineAnalysisChanges(bool restore)
     using Kind = EngineAnalysisChange::Kind;
     for (const auto &[item, state] : chosen) {
         const std::string overview = restore && state->restore ? state->restore->overviewFileRelativePath : std::string();
-        changes.push_back(std::make_unique<EngineAnalysisChange>(restore ? Kind::Restore : Kind::LetPlayerAnalyse,
-                                                                 m_library->enginePath, m_library->stickRoot, *item,
-                                                                 overview, count, changes.empty(), tally));
+        auto change = std::make_unique<EngineAnalysisChange>(restore ? Kind::Restore : Kind::LetPlayerAnalyse,
+                                                             m_library->enginePath, m_library->stickRoot, *item,
+                                                             overview, count, changes.empty(), tally);
+        change->setOverCues(anyway);
+        changes.push_back(std::move(change));
         ids << CopyAnalysisChange::idFor(item->engineTrackId);
     }
     if (!m_session->stageAll(std::move(changes))) {

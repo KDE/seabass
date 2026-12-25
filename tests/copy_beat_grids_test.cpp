@@ -25,6 +25,7 @@
 //   preview's counts kept apart from work done; and a writer that loses
 //   an item in either part is caught.
 
+#include <algorithm>
 #include <functional>
 #include <iostream>
 #include <map>
@@ -174,11 +175,15 @@ public:
     std::map<std::string, std::string> restoreReasons;
     std::map<std::string, LetPlayerAnalyseResult::Outcome> markAnswers;
     std::vector<std::pair<std::string, EngineAnalysisRestoreOptions>> restoreCalls;
+    // The cue points each call measured by (#453).
+    std::vector<CuesToMeasure::Kind> restoreCuesKinds;
 
     EngineAnalysisRestoreResult restoreEngineAnalysis(const std::string &id, const std::string &,
-                                                      const EngineAnalysisRestoreOptions &options) override
+                                                      const EngineAnalysisRestoreOptions &options,
+                                                      const CuesToMeasure &cues) override
     {
         restoreCalls.push_back({id, options});
+        restoreCuesKinds.push_back(cues.kind);
         if (const auto t = throwing.find(id); t != throwing.end()) {
             throw std::runtime_error(t->second);
         }
@@ -847,6 +852,9 @@ int main()
         restoreEngineAnalysis(plan, writer, anyway);
         check(writer.restoreCalls.back().second.overCues && !writer.restoreCalls.back().second.force,
               "10b: \"Restore the grid anyway\" reaches the writer, and is not force");
+        check(std::all_of(writer.restoreCuesKinds.begin(), writer.restoreCuesKinds.end(),
+                          [](CuesToMeasure::Kind k) { return k == CuesToMeasure::Kind::RowsNow; }),
+              "10b: measured against the row's cue points as they are");
         std::cout << "case 10b (#453: left alone over cue points, counted) done\n";
     }
 #endif

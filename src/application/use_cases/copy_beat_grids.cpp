@@ -526,7 +526,8 @@ EngineAnalysisRestoreCounts restoreEngineAnalysis(const BeatGridCopyPlan &plan, 
             break;
         }
         try {
-            const EngineAnalysisRestoreResult r = writer.restoreEngineAnalysis(item.engineTrackId, item.ledgerKey, options);
+            const EngineAnalysisRestoreResult r = writer.restoreEngineAnalysis(item.engineTrackId, item.ledgerKey, options,
+                                                                              CuesToMeasure::rowsNow());
             switch (r.outcome) {
             case Outcome::Restored:
                 ++(options.previewOnly ? counts.wouldRestore : counts.restored);
@@ -545,6 +546,12 @@ EngineAnalysisRestoreCounts restoreEngineAnalysis(const BeatGridCopyPlan &plan, 
                 break;
             case Outcome::ChangedSince:
                 ++counts.changedSince;
+                break;
+            case Outcome::CuesOffBeat:
+                ++counts.cuesOffBeat;
+                break;
+            case Outcome::CuesNotCompared:
+                ++counts.cuesNotCompared;
                 break;
             case Outcome::UnsupportedSchema:
                 ++counts.unsupportedLibrary;

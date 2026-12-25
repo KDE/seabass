@@ -534,6 +534,11 @@ public:
     Kind kind() const { return m_kind; }
     const application::BeatGridCopyItem &item() const { return m_item; }
     const std::shared_ptr<AnalysisSaveTally> &tally() const { return m_tally; }
+    // "Restore the grid anyway" (#453): also where the player's grid would
+    // move the beat from under a cue point set on today's grid. Only a
+    // row's own control sets it.
+    void setOverCues(bool overCues) { m_overCues = overCues; }
+    bool overCues() const { return m_overCues; }
 
     QString id() const override;
     QString description() const override;
@@ -555,6 +560,7 @@ private:
     int m_itemCountHint = 1;
     bool m_declaresFiles = true;
     std::shared_ptr<AnalysisSaveTally> m_tally;
+    bool m_overCues = false;
 };
 
 }  // namespace seabass::gui

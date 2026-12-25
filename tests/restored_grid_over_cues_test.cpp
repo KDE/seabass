@@ -16,12 +16,13 @@
 //    beat off today's): GoesIn.
 // 5. A cue the source has at the same place (restored with the grid):
 //    excused, GoesIn.
-// 6. Another tempo: CannotTell. Cues that cannot be read: CannotTell. The
-//    row cannot be read (throws): CannotTell.
+// 6. Another tempo: OffTheBeat, as the shared rule says it (#430 measures
+//    each cue point for itself; it no longer calls another tempo "cannot
+//    tell"). Cues that cannot be read: CannotTell. The row cannot be read
+//    (throws): CannotTell.
 // 7. No grid on the row: GoesIn. Only the untouched main cue: GoesIn.
-//
-// Pending (tests/pending-453/README.md): needs #430's EngineRowGridAndCues
-// and gridOverRowsCues(), and #453's restoredGridOverCues().
+// 8. The count of cue points off the beat (cuesOffBeat(), shared with
+//    #454), and the reason a row and a log give.
 
 #include <cmath>
 #include <iostream>
@@ -32,6 +33,7 @@
 
 #include "application/ports/beat_grid_writer.hpp"
 #include "application/use_cases/carry_cues_to_new_grid.hpp"
+#include "application/use_cases/restored_grid_over_cues.hpp"
 #include "restore_over_cues_453.hpp"
 
 using namespace seabass;
@@ -148,7 +150,7 @@ int main()
     // 5.
     expect(ask(beat, 77.0, {hotAt(beat)}), GridOverCues::GoesIn, "5: a cue restored with the grid is the grid's own");
     // 6.
-    expect(ask(beat, 37.0, {}, 60000.0 / 127.0), GridOverCues::CannotTell, "6: another tempo");
+    expect(ask(beat, 37.0, {}, 60000.0 / 127.0), GridOverCues::OffTheBeat, "6: another tempo");
     {
         FakeRow row;
         row.answer.hasGrid = true;
@@ -176,6 +178,40 @@ int main()
         row.answer.untouchedMainCueMs = beat;
         expect(testing::restore453::restoredGridOverCues(row, "1", {}, asBeats(beatsFrom(77.0))), GridOverCues::GoesIn,
                "7: only the untouched main cue");
+    }
+
+    // 8.
+    {
+        const std::vector<double> today = beatsFrom(37.0);
+        const std::vector<double> later = beatsFrom(77.0);
+        const std::vector<domain::CuePoint> cues = {hotAt(beat, 1), hotAt(beat + BeatMs, 2), hotAt(beat + 250.0, 3)};
+        check(application::cuesOffBeat(cues, today, later) == 2, "8: two of three on today's beat, both off it");
+        check(application::cuesOffBeat(cues, today, today) == 0, "8: the same grid moves none");
+        check(application::cuesOffBeat(cues, {}, later) == 0, "8: no grid today, nothing to count");
+        const auto two = application::restoredGridFinding(cues, {}, today, later);
+        check(two.over == GridOverCues::OffTheBeat && two.cuesOffBeat == 2, "8: the finding counts them");
+        check(application::restoredGridFinding(cues, {cues[0], cues[1]}, today, later).over == GridOverCues::GoesIn,
+              "8: the grid's own cue points are not measured");
+        check(application::restoredGridFinding(cues, {}, {}, later).over == GridOverCues::GoesIn,
+              "8: no grid today: goes in");
+        check(application::gridOverCuesReason(two, "the backup's beat grid")
+                  == "the backup's beat grid would move the beat under 2 cue points set on today's grid",
+              "8: the reason, counted");
+        check(application::gridOverCuesReason({GridOverCues::OffTheBeat, 1}, "the player's grid")
+                  == "the player's grid would move the beat under 1 cue point set on today's grid",
+              "8: one cue point");
+        check(application::gridOverCuesReason({GridOverCues::CannotTell, 0}, "x") == std::string("it ") + NotCompared,
+              "8: cannot tell");
+        check(application::gridOverCuesReason({GridOverCues::GoesIn, 0}, "x").empty(), "8: nothing to say");
+        FakeRow row;
+        row.answer.hasGrid = true;
+        row.answer.beatsMs = today;
+        row.answer.cues = cues;
+        const auto ofRow = application::restoredGridFinding(row, "1", {}, asBeats(later));
+        check(ofRow.over == GridOverCues::OffTheBeat && ofRow.cuesOffBeat == 2, "8: a row's finding counts them");
+        const auto after = application::restoredGridFinding(row, "1", {}, asBeats(later),
+                                                            std::vector<domain::CuePoint>{hotAt(beat + 40.0)});
+        check(after.over == GridOverCues::GoesIn, "8: measured where the cue points will be, not where they are");
     }
 
     if (failures) {

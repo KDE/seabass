@@ -200,6 +200,42 @@ struct EngineAnalysisRestoreOptions
     // all the same).
     bool force = false;
     bool previewOnly = false;
+    // "Restore the grid anyway" (#453): also where the player's grid would
+    // move the beat from under a cue point set on today's grid, or where
+    // that cannot be told (CuesOffBeat, CuesNotCompared). Not force, and
+    // neither implies the other.
+    bool overCues = false;
+};
+
+// The cue points a restore of the player's grid is measured against
+// (#453): those set on today's grid stay on their beat, or the grid stays.
+// Every caller says which, with no default, so none forgets it silently.
+struct CuesToMeasure
+{
+    enum class Kind {
+        // The row's cue points as they are now: they stay where they are.
+        RowsNow,
+        // `cues`, on rekordbox's timeline: where the row's cue points will
+        // be once the caller's save is done (Restore original analysis
+        // moves some back after the grid).
+        These,
+        // Not measured, `because` says why (the person chose to keep the
+        // cue points where they are).
+        NotChecked,
+    };
+    Kind kind = Kind::RowsNow;
+    std::vector<domain::CuePoint> cues;
+    std::string because;
+
+    static CuesToMeasure rowsNow() { return {Kind::RowsNow, {}, {}}; }
+    static CuesToMeasure these(std::vector<domain::CuePoint> cues) { return {Kind::These, std::move(cues), {}}; }
+    static CuesToMeasure notChecked(std::string because) { return {Kind::NotChecked, {}, std::move(because)}; }
+
+private:
+    CuesToMeasure(Kind k, std::vector<domain::CuePoint> c, std::string b)
+        : kind(k), cues(std::move(c)), because(std::move(b))
+    {
+    }
 };
 
 struct EngineAnalysisRestoreResult
@@ -222,11 +258,20 @@ struct EngineAnalysisRestoreResult
         // the player's new analysis never.
         ChangedSince,
         UnsupportedSchema,
+        // The player's grid would move the beat from under a cue point set
+        // on today's grid (#453): left alone, unless overCues.
+        CuesOffBeat,
+        // Whether it would cannot be told (cue points or a grid that cannot
+        // be read, sample rates that differ): left alone, unless overCues.
+        CuesNotCompared,
     };
     Outcome outcome = Outcome::NothingKept;
     std::string reason;
+    // CuesOffBeat: how many cue points would end up off the beat.
+    int cuesOffBeat = 0;
     // The overview file put back or taken away, from the Engine Library
-    // folder; empty when it was left as it is.
+    // folder; empty when it was left as it is. CuesOffBeat and
+    // CuesNotCompared: the one a restore anyway would put back.
     std::string overviewFileRelativePath;
 };
 
@@ -273,9 +318,12 @@ public:
     // The player's own analysis kept for `keepKey`, back into the row byte
     // for byte (columns and overview file, or no file where there was
     // none), then the kept entry dropped. The ledger line is the caller's.
+    // Where the grid changes, only if no cue point of `cues` set on today's
+    // grid would end up off its beat (#453), or with options.overCues.
     virtual EngineAnalysisRestoreResult restoreEngineAnalysis(const std::string &engineTrackId,
                                                               const std::string &keepKey,
-                                                              const EngineAnalysisRestoreOptions &options) = 0;
+                                                              const EngineAnalysisRestoreOptions &options,
+                                                              const CuesToMeasure &cues) = 0;
 
     // The row marked for the player's analysis (markForDeviceAnalysis),
     // keeping what is kept of it. A damaged kept entry, which can never be

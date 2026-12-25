@@ -449,6 +449,11 @@ TestCase {
         const stuck = list.itemAtIndex(1);
         compare(findChild(free, "restoreCueSwitch").enabled, true, "a track whose cue points can go back");
         compare(findChild(free, "restoreCueCannotMove").visible, false, "no reason under it");
+        // #453: its switch off, the page says what that means.
+        const stays = findChild(free, "restoreCuesStayNote");
+        verify(stays.visible, "the switch off is explained beside it");
+        compare(stays.text, "Cue points stay where they are and may end up off the beat.");
+        compare(findChild(stuck, "restoreCuesStayNote").visible, false, "not where the reason says more");
         const stuckSwitch = findChild(stuck, "restoreCueSwitch");
         compare(stuckSwitch.enabled, false, "the switch of a track whose cue points cannot go back is disabled");
         compare(stuckSwitch.checked, false, "and off");

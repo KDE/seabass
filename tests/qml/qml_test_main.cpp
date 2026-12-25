@@ -2294,6 +2294,26 @@ public:
             stickRoot.toStdString() + "/Engine Library/Database2/m.db", rows, &error);
     }
 
+    // The grid Engine's row `trackId` plays, its beats in ms on rekordbox's
+    // timeline (#453); empty on failure, which the test then fails on.
+    Q_INVOKABLE QVariantList engineBeatsMs(const QString &stickRoot, int trackId) const
+    {
+        QVariantList beats;
+        try {
+            seabass::infrastructure::engine::LibdjinteropEngineCueWriter writer(stickRoot.toStdString()
+                                                                                + "/Engine Library");
+            const std::string id = std::to_string(trackId);
+            const double shiftMs = writer.cueTimelineShiftMs(id);
+            for (const double beat : writer.playedBeatsMs(id)) {
+                beats << beat + shiftMs;
+            }
+        } catch (const std::exception &e) {
+            qWarning("engineBeatsMs: %s", e.what());
+            beats.clear();
+        }
+        return beats;
+    }
+
     // How many analyses of the player are kept on a stick copy
     // (Seabass/engine-analysis/*.tsv).
     Q_INVOKABLE int keptEngineAnalyses(const QString &stickRoot) const
@@ -6096,6 +6116,49 @@ public:
         alone.stickTrack.filePath = "/nonexistent/TESTSTICK/Contents/Only A Grid.mp3";
         alone.analysis.kind = Kind::Replaces;
         alone.analysis.seabassGrid = true;
+        result.sticks = {{"uuid-rv2", "RV2", "2026-12-07T08:00:00Z"}, {"uuid-old", "RV2", "2026-11-01T08:00:00Z"}};
+        restore->applyAnalysisResult(std::move(result));
+        return true;
+    }
+
+    // The planner's finding for the offer of list row `row` (#453):
+    // "OffTheBeat" with `count` cue points off the beat, or "CannotTell". A
+    // row with no offer gets one that replaces; a refused one is refused.
+    Q_INVOKABLE bool setGridOverCues(QObject *controller, int row, const QString &finding, int count)
+    {
+        auto *restore = qobject_cast<seabass::gui::MetadataRestoreController *>(controller);
+        if (restore == nullptr) {
+            return false;
+        }
+        const int index = restore->proposals()->sourceIndexOfRow(row);
+        if (index < 0) {
+            return false;
+        }
+        using OverCues = seabass::domain::RestoreAnalysisOffer::OverCues;
+        seabass::gui::MetadataRestoreAnalysisResult result;
+        result.proposals = restore->proposals()->proposals();
+        auto &offer = result.proposals[static_cast<std::size_t>(index)].analysis;
+        if (offer.kind == seabass::domain::RestoreAnalysisOffer::Kind::Refused
+            || (finding != QLatin1String("OffTheBeat") && finding != QLatin1String("CannotTell"))) {
+            return false;
+        }
+        // A row offerAnalyses() gave nothing gets a grid that replaces.
+        if (!offer.offered()) {
+            offer.kind = seabass::domain::RestoreAnalysisOffer::Kind::Replaces;
+        }
+        // What staging it needs (the change is made, never applied): where
+        // the file is on the stick, and one library's record to put back.
+        const auto &file = result.proposals[static_cast<std::size_t>(index)].stickTrack.filePath;
+        const auto contents = file.find("/Contents/");
+        if (contents == std::string::npos) {
+            return false;
+        }
+        offer.stickPath = file.substr(contents);
+        if (offer.parts.empty()) {
+            offer.parts.push_back({"rekordbox", 1, "fixture", "/PIONEER/USBANLZ/P000/00000001/ANLZ0000.DAT", true});
+        }
+        offer.gridOverCues = finding == QLatin1String("OffTheBeat") ? OverCues::OffTheBeat : OverCues::CannotTell;
+        offer.cuesOffBeat = count;
         result.sticks = {{"uuid-rv2", "RV2", "2026-12-07T08:00:00Z"}, {"uuid-old", "RV2", "2026-11-01T08:00:00Z"}};
         restore->applyAnalysisResult(std::move(result));
         return true;

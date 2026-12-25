@@ -77,6 +77,7 @@ public:
         StateToneRole,
         StateTipRole,
         ConflictRole,
+        RestoreAnywayRole,
     };
 
     struct Row
@@ -106,6 +107,7 @@ public:
         QString waveformTip;
         QString note;
         QString noteTone;
+        bool restoreAnyway = false;
     };
 
     // A row's one label: its text, tone and tip. The two parts' states
@@ -230,6 +232,9 @@ struct BeatGridTrackState
 
     bool wouldWrite() const;
     bool canRestore() const;
+    // Kept, and the restore leaves it only for the cue points set on
+    // today's grid (#453): the row's "Restore the grid anyway" can take it.
+    bool canRestoreAnyway() const;
 };
 
 // The Beat Grids & Waveforms page (Sync): rekordbox's beat grids and
@@ -554,6 +559,11 @@ public:
     // Refused unless canRestore / canLetPlayerAnalyse.
     Q_INVOKABLE void stageRestore();
     Q_INVOKABLE void stageLetPlayerAnalyse();
+    // The row's "Restore the grid anyway" (#453): its kept analysis goes
+    // back although the player's grid would move the beat under cue points
+    // set on today's grid. That row alone, staged on its own; never by the
+    // page's Restore.
+    Q_INVOKABLE void stageRestoreAnyway(const QString &rekordboxId);
     Q_INVOKABLE void unstage();
 
 signals:
@@ -711,7 +721,7 @@ private:
     static bool inConflict(const BeatGridLibrary::Track &track, const QString &playlist);
     void describe(BeatGridTrackListModel::Row &row) const;
     bool canStageAnything() const;
-    void stageEngineAnalysisChanges(bool restore);
+    void stageEngineAnalysisChanges(bool restore, const QString &anywayId = {});
 
     QString m_rekordboxPath;
     QString m_enginePath;

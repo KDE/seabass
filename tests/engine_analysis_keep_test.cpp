@@ -99,6 +99,17 @@ using infrastructure::local::StickKeptEngineAnalysisStore;
 namespace
 {
 
+// #453: whether a writer takes a restore without the cue points to measure.
+template<class W>
+concept RestoresWithoutCuesToMeasure = requires(W &w) {
+    w.restoreEngineAnalysis(std::string(), std::string(), application::EngineAnalysisRestoreOptions{});
+};
+template<class W>
+concept RestoresWithCuesToMeasure = requires(W &w) {
+    w.restoreEngineAnalysis(std::string(), std::string(), application::EngineAnalysisRestoreOptions{},
+                            application::CuesToMeasure::rowsNow());
+};
+
 fs::path g_fixtures;
 int failures = 0;
 const std::string kUuid = "f5d66faf-8dac-4d2d-bd45-b9bf7ff7f926";
@@ -282,12 +293,12 @@ int main(int argc, char **argv)
         const auto again = writer.importAnalysis("13", second, ours);
         check(again.grid.outcome == Outcome::Written && !again.keptEngineAnalysis, "a second copy keeps nothing new");
         check(store.find("k13").entry.original == before, "first kept wins");
-        const auto restored = writer.restoreEngineAnalysis("13", "k13", {});
+        const auto restored = writer.restoreEngineAnalysis("13", "k13", {}, application::CuesToMeasure::rowsNow());
         check(restored.outcome == Restore::Restored, "restored");
         check(snapshot(stick, 13) == before, std::string("the row is as it was, byte for byte")
                                                  + (hadFile ? ", its overview file too" : ", with no overview file"));
         check(store.find("k13").status == Status::None, "the entry is dropped");
-        check(writer.restoreEngineAnalysis("13", "k13", {}).outcome == Restore::NothingKept, "nothing left to restore");
+        check(writer.restoreEngineAnalysis("13", "k13", {}, application::CuesToMeasure::rowsNow()).outcome == Restore::NothingKept, "nothing left to restore");
     }
 
     // 2. Changed since Seabass wrote it: refused, unless forced.
@@ -298,13 +309,13 @@ int main(int argc, char **argv)
         const EngineAnalysisColumns before = snapshot(stick, 13);
         writer.importAnalysis("13", first, keyed("k13"));
         exec(stick.mdb, "UPDATE Track SET isBeatGridLocked = 1 WHERE id = 13");
-        const auto preview = writer.restoreEngineAnalysis("13", "k13", {false, true});
+        const auto preview = writer.restoreEngineAnalysis("13", "k13", {false, true}, application::CuesToMeasure::rowsNow());
         check(preview.outcome == Restore::ChangedSince && preview.reason.find("changed on the player") != std::string::npos,
               "a grid locked on the player since: " + preview.reason);
         const auto locked = snapshot(stick, 13);
-        check(writer.restoreEngineAnalysis("13", "k13", {}).outcome == Restore::ChangedSince && snapshot(stick, 13) == locked,
+        check(writer.restoreEngineAnalysis("13", "k13", {}, application::CuesToMeasure::rowsNow()).outcome == Restore::ChangedSince && snapshot(stick, 13) == locked,
               "refused, nothing written");
-        check(writer.restoreEngineAnalysis("13", "k13", {true, false}).outcome == Restore::Restored, "forced");
+        check(writer.restoreEngineAnalysis("13", "k13", {true, false}, application::CuesToMeasure::rowsNow()).outcome == Restore::Restored, "forced");
         check(snapshot(stick, 13) == before, "and then the row is as it was");
 
         // The player's new analysis since: refused, and forced too, since
@@ -313,10 +324,10 @@ int main(int argc, char **argv)
         exec(stick.mdb, "UPDATE PerformanceData SET trackData = (SELECT trackData FROM PerformanceData WHERE trackId = 5)"
                         " WHERE trackId = 13");
         const auto newer = snapshot(stick, 13);
-        const auto reanalysed = writer.restoreEngineAnalysis("13", "k13", {});
+        const auto reanalysed = writer.restoreEngineAnalysis("13", "k13", {}, application::CuesToMeasure::rowsNow());
         check(reanalysed.outcome == Restore::ChangedSince && reanalysed.reason.find("analysed it again") != std::string::npos,
               "the player's new analysis since: " + reanalysed.reason);
-        const auto forced = writer.restoreEngineAnalysis("13", "k13", {true, false});
+        const auto forced = writer.restoreEngineAnalysis("13", "k13", {true, false}, application::CuesToMeasure::rowsNow());
         check(forced.outcome == Restore::ChangedSince && forced.reason.find("analysed it again") != std::string::npos,
               "forced over the player's new analysis: refused all the same");
         check(snapshot(stick, 13) == newer && store.find("k13").status == Status::Found,
@@ -404,7 +415,7 @@ int main(int argc, char **argv)
                   "a damaged entry: writeBeatGrid() refuses the same way");
             check(snapshot(stick, 13) == before, "a damaged entry: the row is untouched");
         }
-        check(writer.restoreEngineAnalysis("13", "k13", {}).outcome == Restore::KeptDamaged, "restore says damaged");
+        check(writer.restoreEngineAnalysis("13", "k13", {}, application::CuesToMeasure::rowsNow()).outcome == Restore::KeptDamaged, "restore says damaged");
         check(writer.engineAnalysisFacts("13", "k13").kept == EngineAnalysisFacts::Kept::Damaged, "facts say damaged");
     }
 
@@ -427,7 +438,7 @@ int main(int argc, char **argv)
         check(!facts.rowAnalysed && facts.kept == EngineAnalysisFacts::Kept::Kept, "not analysed, the analysis kept");
         check(writer.letPlayerAnalyseAgain("13", "k13", false).outcome == LetPlayerAnalyseResult::Outcome::NotAnalysed,
               "marking it again does nothing");
-        check(writer.restoreEngineAnalysis("13", "k13", {}).outcome == Restore::Restored, "restored from waiting");
+        check(writer.restoreEngineAnalysis("13", "k13", {}, application::CuesToMeasure::rowsNow()).outcome == Restore::Restored, "restored from waiting");
         // Seabass's overview file goes; the player had none.
         check(snapshot(stick, 13) == before, "and the row is as it was");
     }
@@ -472,7 +483,7 @@ int main(int argc, char **argv)
         auto entry = store.find("k13").entry;
         entry.trackId = 99;
         store.keep(entry);
-        check(writer.restoreEngineAnalysis("13", "k13", {}).outcome == Restore::Stale, "an entry of another row is stale");
+        check(writer.restoreEngineAnalysis("13", "k13", {}, application::CuesToMeasure::rowsNow()).outcome == Restore::Stale, "an entry of another row is stale");
         check(writer.engineAnalysisFacts("13", "k13").kept == EngineAnalysisFacts::Kept::Stale, "facts say stale");
 
         const EngineAnalysisColumns before = snapshot(stick, 14);
@@ -565,7 +576,7 @@ int main(int argc, char **argv)
             auto writer = writerFor(stick, store);
             writer.setOverviewFileSink(failingSink);
             writer.setOverviewFileRemover([](const std::string &) { throw std::runtime_error("the stick is gone"); });
-            check(throws([&] { writer.restoreEngineAnalysis("13", "k13", {}); }), "c. the file fails the restore" + tag);
+            check(throws([&] { writer.restoreEngineAnalysis("13", "k13", {}, application::CuesToMeasure::rowsNow()); }), "c. the file fails the restore" + tag);
         }
         const auto halfBack = snapshot(stick, 13);
         check(halfBack.trackData == before.trackData && halfBack.beatData == before.beatData
@@ -583,13 +594,13 @@ int main(int argc, char **argv)
             auto writer = writerFor(stick, store);
             writer.setOverviewFileSink(failingSink);
             writer.setOverviewFileRemover([](const std::string &) { throw std::runtime_error("the stick is gone"); });
-            check(throws([&] { writer.restoreEngineAnalysis("13", "k13", {}); }), "c. a second restore cut short" + tag);
+            check(throws([&] { writer.restoreEngineAnalysis("13", "k13", {}, application::CuesToMeasure::rowsNow()); }), "c. a second restore cut short" + tag);
         }
         {
             auto writer = writerFor(stick, store);
-            const auto preview = writer.restoreEngineAnalysis("13", "k13", {false, true});
+            const auto preview = writer.restoreEngineAnalysis("13", "k13", {false, true}, application::CuesToMeasure::rowsNow());
             check(preview.outcome == Restore::Restored, "c. the rerun of the restore is not refused: " + preview.reason + tag);
-            check(writer.restoreEngineAnalysis("13", "k13", {}).outcome == Restore::Restored, "c. restored" + tag);
+            check(writer.restoreEngineAnalysis("13", "k13", {}, application::CuesToMeasure::rowsNow()).outcome == Restore::Restored, "c. restored" + tag);
         }
         check(snapshot(stick, 13) == before, "c. the player's analysis is back, byte for byte" + tag);
         check(store.find("k13").status == Status::None, "c. and the entry is used up" + tag);
@@ -680,7 +691,7 @@ int main(int argc, char **argv)
         check(copied.waveform == Waveform::Written && copied.keptEngineAnalysis,
               "10. the player's waveform is kept before it is replaced");
         check(store.find("k13").entry.original == before, "10. kept as the row was");
-        check(writer.restoreEngineAnalysis("13", "k13", {}).outcome == Restore::Restored
+        check(writer.restoreEngineAnalysis("13", "k13", {}, application::CuesToMeasure::rowsNow()).outcome == Restore::Restored
                   && snapshot(stick, 13) == before,
               "10. and put back");
     }
@@ -902,7 +913,7 @@ int main(int argc, char **argv)
         check(r.completedRow && r.waveform == Waveform::Written, "12d. the row completed with rekordbox's analysis");
         check(r.keptEngineAnalysis, "12d. the player's row kept first");
         check(snapshot(stick, 15).overviewWaveFormData != before.overviewWaveFormData, "12d. the overview replaced");
-        const auto restored = writer.restoreEngineAnalysis("15", "k15", {});
+        const auto restored = writer.restoreEngineAnalysis("15", "k15", {}, application::CuesToMeasure::rowsNow());
         check(restored.outcome == application::EngineAnalysisRestoreResult::Outcome::Restored,
               "12d. Restore Engine's Analysis puts it back: outcome " + std::to_string(int(restored.outcome)));
         const EngineAnalysisColumns after = snapshot(stick, 15);
@@ -945,7 +956,7 @@ int main(int argc, char **argv)
         complete.fileSampleCount = 48000ull * 240;
         const auto r = writer.importAnalysis("15", analysisOf(240.0, 121.0, 9), complete);
         check(r.completedRow && r.keptEngineAnalysis, "12e. completed, the player's row kept first");
-        const auto restored = writer.restoreEngineAnalysis("15", "k15", {});
+        const auto restored = writer.restoreEngineAnalysis("15", "k15", {}, application::CuesToMeasure::rowsNow());
         check(restored.outcome == application::EngineAnalysisRestoreResult::Outcome::Restored,
               "12e. restored: outcome " + std::to_string(int(restored.outcome)));
         check(snapshot(stick, 15) == afterFill, "12e. the row as the player left it, its waveform byte for byte");
@@ -1424,7 +1435,7 @@ int main(int argc, char **argv)
         const bool other = since.sql.find("bpmAnalyzed") != std::string::npos;
         exec(stick.mdb, "UPDATE Track SET " + (other ? since.sql.substr(2) : "bpmAnalyzed = " + std::string(tempo) + since.sql)
                             + " WHERE id = 13");
-        const auto restored = writer.restoreEngineAnalysis("13", "k13", {});
+        const auto restored = writer.restoreEngineAnalysis("13", "k13", {}, application::CuesToMeasure::rowsNow());
         check(restored.outcome == (since.playersOwn ? Restore::Restored : Restore::ChangedSince),
               "14. restore, " + since.name + ": " + restored.reason);
         check((snapshot(stick, 13) == before) == since.playersOwn, "14. the row after it, " + since.name);
@@ -1483,7 +1494,7 @@ int main(int argc, char **argv)
         std::string said;
         try {
             if (atRestore) {
-                writer.restoreEngineAnalysis("13", "k13", {});
+                writer.restoreEngineAnalysis("13", "k13", {}, application::CuesToMeasure::rowsNow());
             } else {
                 writer.importAnalysis("13", first, keyed("k13"));
             }
@@ -1631,8 +1642,8 @@ int main(int argc, char **argv)
             writer.writeHotCues("13", {cue});
             const EngineAnalysisColumns today = snapshot(stick, 13);
             const std::string cuesToday = cueColumns(stick.mdb, 13);
-            const auto preview = writer.restoreEngineAnalysis("13", "k13", {false, true});
-            const auto restored = writer.restoreEngineAnalysis("13", "k13", {});
+            const auto preview = writer.restoreEngineAnalysis("13", "k13", {false, true}, application::CuesToMeasure::rowsNow());
+            const auto restored = writer.restoreEngineAnalysis("13", "k13", {}, application::CuesToMeasure::rowsNow());
             check(preview.outcome == restored.outcome, tag + "the preview says what the restore does");
             if (row.objects) {
                 check(restored.outcome != Restore::Restored, tag + "not restored: it would move the beat from under the cue");
@@ -1645,7 +1656,7 @@ int main(int argc, char **argv)
                       tag + "CuesOffBeat, naming one cue point: " + restored.reason);
                 EngineAnalysisRestoreOptions anyway;
                 setOverCues(anyway, true);
-                check(writer.restoreEngineAnalysis("13", "k13", anyway).outcome == Restore::Restored
+                check(writer.restoreEngineAnalysis("13", "k13", anyway, application::CuesToMeasure::rowsNow()).outcome == Restore::Restored
                           && snapshot(stick, 13).beatData == player.beatData,
                       tag + "restored with \"Restore the grid anyway\"");
 #endif
@@ -1660,13 +1671,9 @@ int main(int argc, char **argv)
         }
 #if SEABASS_HAS_RESTORE_OVER_CUES
         // The cues to measure have no default: every caller says them.
-        {
-            const Stick stick = freshStick("over-cues-no-default");
-            StickKeptEngineAnalysisStore store(stick.root);
-            auto writer = writerFor(stick, store);
-            static_assert(!requires { writer.restoreEngineAnalysis("13", "k13", EngineAnalysisRestoreOptions{}); },
-                          "restoreEngineAnalysis() takes the cues to measure with no default");
-        }
+        static_assert(!RestoresWithoutCuesToMeasure<LibdjinteropEngineCueWriter>,
+                      "restoreEngineAnalysis() takes the cues to measure with no default");
+        static_assert(RestoresWithCuesToMeasure<LibdjinteropEngineCueWriter>, "and takes them");
 #endif
         std::cout << "case 16 (#453: the player's grid back only where no cue point set on today's grid moves off its beat) done\n";
     }

@@ -14,6 +14,7 @@
 #include <djinterop/database.hpp>
 
 #include "application/ports/analysis_writer.hpp"
+#include "application/use_cases/restored_grid_over_cues.hpp"
 #include "application/ports/beat_grid_writer.hpp"
 #include "application/ports/cue_writer.hpp"
 #include "domain/beat_grid.hpp"
@@ -272,8 +273,12 @@ public:
     // analysis had one, else removed through the remover when there is
     // one now. Refuses without a kept-analysis store (NothingKept). The
     // hook (setBeforeBeatGridWrite) is called before the first byte.
+    // Where the kept grid is another than the row's, `cues` are measured
+    // against both first (restoredGridFinding(), #453): CuesOffBeat or
+    // CuesNotCompared, nothing written, unless options.overCues.
     EngineAnalysisRestoreResult restoreEngineAnalysis(const std::string &trackSourceId, const std::string &keepKey,
-                                                      const EngineAnalysisRestoreOptions &options = {}) override;
+                                                      const EngineAnalysisRestoreOptions &options,
+                                                      const application::CuesToMeasure &cues) override;
     LetPlayerAnalyseResult letPlayerAnalyseAgain(const std::string &trackSourceId, const std::string &keepKey,
                                                  bool previewOnly = false) override;
 
@@ -309,6 +314,19 @@ public:
         bool bpmLeft = false;
         bool keyLeft = false;
     };
+    // What putting `columns`' grid on the row would do to `cues` (#453):
+    // the row's grid and cue points against `columns`' grid, both on
+    // rekordbox's timeline. GoesIn where `columns` hold no grid and the
+    // row's cue points are on none; CannotTell where beat data is there
+    // and cannot be placed at a known rate, or anything cannot be read.
+    // NotChecked is the caller's to skip. A cue point at the stored place
+    // of one of `gridsOwn` came with that grid and is not measured. Never
+    // throws.
+    application::RestoredGridFinding keptGridOverCues(const std::string &trackSourceId,
+                                                      const application::EngineAnalysisColumns &columns,
+                                                      const application::CuesToMeasure &cues,
+                                                      const std::vector<domain::CuePoint> &gridsOwn = {});
+
     BackedUpAnalysisPutBack putBackAnalysis(const std::string &trackSourceId,
                                             const application::EngineAnalysisColumns &columns,
                                             bool previewOnly = false);

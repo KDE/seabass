@@ -55,7 +55,8 @@
 //     a. Engine: today's grid a quarter beat after the backup's, a hot cue
 //        on today's beat: left as it is.
 //     b. rekordbox: today's .DAT grid 20 ms after the backup's (Analyse
-//        again's), a hot cue on today's beat: left as it is.
+//        again's), a hot cue on today's beat (read from the stick's .DAT):
+//        left as it is.
 //     c. As a, the cue points restored in the same save: the backup's cues
 //        are the grid's own, the cue set on today's grid does not stay, so
 //        the grid goes in.
@@ -102,6 +103,7 @@
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
+#include "infrastructure/rekordbox/rekordbox_waveform_reader.hpp"
 #include "restore_over_cues_453.hpp"
 #include "scratch_path.hpp"
 
@@ -835,10 +837,17 @@ int main(int argc, char **argv)
             return today;
         };
         const auto engineOnly = [&](bool cuesAlsoRestored) {
-            return std::make_shared<RestoreBackedUpAnalysisChange>(
+            auto change = std::make_shared<RestoreBackedUpAnalysisChange>(
                 s.audio, Audio, stickRoot, s.pioneerPath(), s.enginePath(),
                 std::vector<RestoreBackedUpAnalysisChange::Analysis>{{*eng, {}}}, std::vector<std::int64_t>{EngineRow},
                 QStringLiteral("Click"), 1, cuesAlsoRestored);
+            if (cuesAlsoRestored) {
+                // The page says where the row's cue points will be once the
+                // save is done: the backup's list, which has no cue point
+                // here; the one set on today's grid does not stay.
+                change->setCuesAfterRestore({std::nullopt, {{EngineRow, {}}}, {}});
+            }
+            return change;
         };
 #if SEABASS_HAS_RESTORE_OVER_CUES
         const auto says = [](const gui::SaveLoopResult &r, const char *what) {
@@ -893,7 +902,12 @@ int main(int argc, char **argv)
             domain::CuePoint cue;
             cue.kind = domain::CuePoint::Kind::Hot;
             cue.hotCueNumber = 1;
-            cue.positionMs = 1020.0 + 10 * 500.0;  // the click's beats from 1.000 s, 20 ms later
+            // On a beat of today's grid, as the stick's .DAT has it (the
+            // other click's beats, 20 ms later), 10 beats in.
+            infrastructure::rekordbox::FilesystemAnlzSource stickFiles(pathToUtf8(s.pioneer));
+            const auto todaysBeats = infrastructure::rekordbox::readTrackAnalysis(stickFiles, rbPath).beats;
+            check(todaysBeats.size() > 10, "12b: today's grid reads");
+            cue.positionMs = todaysBeats.size() > 10 ? todaysBeats[10].timeMs : 0.0;
             cue.color = "#FF0000";
             infrastructure::rekordbox::RekordboxCueWriter(pathToUtf8(s.pioneer)).writeHotCues(rbTrack->sourceId, {cue});
             const Snapshot before = snapshot(s, rbPath, olPath);

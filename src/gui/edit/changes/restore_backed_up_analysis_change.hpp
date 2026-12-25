@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -46,6 +47,11 @@ namespace seabass::gui
 //   where the grid put back is the one it records as Seabass's, and the
 //   beat grid ledger (Copy Beat Grids) loses its line for the track where
 //   Engine's grid is not the one it records any more.
+//
+// Left whole, nothing written, where a grid put back would move the beat
+// from under a cue point set on today's grid, or that cannot be told
+// (#453, restoredGridFinding()), unless setGridOverCuesAnswered(); the
+// summary names the track and why.
 //
 // Refused whole, nothing written, a plain reason in the log, where:
 // - the audio file's size is not the one the analysis was kept for, or
@@ -86,6 +92,27 @@ public:
 
     static QString idFor(const std::string &stickPath);
 
+    // The cue points a grid put back is measured against (#453), on
+    // rekordbox's timeline: where the same save restores the cues too,
+    // where they will be once it is done.
+    struct CuesAfterRestore
+    {
+        // The list rekordbox's libraries get; nullopt: the set's as it is.
+        std::optional<std::vector<domain::CuePoint>> rekordbox;
+        // Each Engine row's, by id; a row not listed: its own as they are.
+        std::map<std::int64_t, std::vector<domain::CuePoint>> engine;
+        // The cue points the backup kept with the grid: the grid's own,
+        // not measured where a row has one at the same place.
+        std::vector<domain::CuePoint> gridsOwn;
+    };
+    void setCuesAfterRestore(CuesAfterRestore cues) { m_cuesAfter = std::move(cues); }
+    // "Restore the grid anyway": also where the backup's grid would move the
+    // beat from under a cue point set on today's grid, or that cannot be
+    // told. Otherwise the track's whole analysis stays, and the save says
+    // why. Only the row's own control sets it.
+    void setGridOverCuesAnswered(bool answered) { m_gridOverCuesAnswered = answered; }
+    bool gridOverCuesAnswered() const { return m_gridOverCuesAnswered; }
+
     // The track's cue origins from the same backup: files put back may
     // bring cues Seabass had moved, and the record of where they were
     // first goes on the stick before them (#241), where it has none.
@@ -119,6 +146,8 @@ private:
     int m_itemCountHint = 1;
     bool m_cuesAlsoRestored = false;
     std::optional<domain::BackedUpCueOrigins> m_cueOrigins;
+    CuesAfterRestore m_cuesAfter;
+    bool m_gridOverCuesAnswered = false;
 };
 
 }  // namespace seabass::gui

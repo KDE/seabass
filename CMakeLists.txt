@@ -781,6 +781,7 @@ add_library(seabass_core STATIC
     src/application/use_cases/copy_beat_grids.cpp
     src/application/use_cases/carry_cues_to_new_grid.cpp
     src/application/use_cases/grid_under_taken_cues.cpp
+    src/application/use_cases/restored_grid_over_cues.cpp
     src/application/sync_analysis_policy.cpp
     src/application/use_cases/summarize_engine_update.cpp
     src/infrastructure/local/engine_update_stick_facts.cpp
@@ -859,6 +860,7 @@ add_library(seabass_core_testing STATIC
     src/application/use_cases/copy_beat_grids.cpp
     src/application/use_cases/carry_cues_to_new_grid.cpp
     src/application/use_cases/grid_under_taken_cues.cpp
+    src/application/use_cases/restored_grid_over_cues.cpp
     src/application/sync_analysis_policy.cpp
     src/application/use_cases/summarize_engine_update.cpp
     src/domain/engine_overview.cpp
@@ -3307,6 +3309,11 @@ add_executable(grid_under_taken_cues_test tests/grid_under_taken_cues_test.cpp)
 target_include_directories(grid_under_taken_cues_test PRIVATE src tests)
 target_link_libraries(grid_under_taken_cues_test PRIVATE seabass_core)
 add_test(NAME grid_under_taken_cues_test COMMAND grid_under_taken_cues_test)
+
+add_executable(restored_grid_over_cues_test tests/restored_grid_over_cues_test.cpp)
+target_include_directories(restored_grid_over_cues_test PRIVATE src tests)
+target_link_libraries(restored_grid_over_cues_test PRIVATE seabass_core)
+add_test(NAME restored_grid_over_cues_test COMMAND restored_grid_over_cues_test)
 
 # How many tracks are analysed at once (cores by strength), and the gate
 # that asks the free memory before each track starts.
