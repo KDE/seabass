@@ -48,6 +48,7 @@
 #include "domain/track.hpp"
 #include "gui/edit/changes/add_cue_change.hpp"
 #include "gui/edit/changes/align_cues_change.hpp"
+#include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/engine_playlist_changes.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "gui/edit/changes/track_field_edit_change.hpp"
@@ -70,6 +71,7 @@
 #include "infrastructure/rekordbox/anlz_file.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
+#include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 
 #include "fixture_copy.hpp"
 #include "hang_limit.hpp"
@@ -1132,6 +1134,125 @@ void manyFiles(const std::string &name, std::uint64_t size)
     same(before, stick.contents(), name + ": put back");
 }
 
+// Thirty edits of one track in OneLibrary, each a transaction of its own in
+// the stick's own database: its cues, then ratings.
+class EditOneLibrary : public PendingChange
+{
+public:
+    static constexpr int Edits = 30;
+
+    // `leaves`: with exactly that free from here on. `fails`: once it is done.
+    EditOneLibrary(Stick &stick, domain::Track track, int number, std::optional<std::uint64_t> leaves, bool fails)
+        : m_stick(stick), m_track(std::move(track)), m_number(number), m_leaves(leaves), m_fails(fails)
+    {
+    }
+    QString id() const override { return QStringLiteral("test:onelibrary%1").arg(m_number); }
+    QString owner() const override { return QStringLiteral("test"); }
+    QString description() const override { return QStringLiteral("edit a track in OneLibrary"); }
+    QString unit() const override { return QStringLiteral("things"); }
+    QStringList formatsTouched() const override { return {QStringLiteral("onelibrary")}; }
+    std::vector<BackupTarget> filesToBackup(SaveContext &) const override
+    {
+        const std::string pioneer = pathToUtf8(m_stick.pioneer);
+        std::vector<BackupTarget> targets{{pathToUtf8(m_stick.pioneer / "rekordbox" / "exportLibrary.db"), "full-stick-edits"}};
+        for (const std::string &file : infrastructure::rekordbox::rekordboxCueFilesFor(pioneer, m_track.analysisFile)) {
+            targets.push_back({file, "full-stick-edits"});
+        }
+        return targets;
+    }
+    ChangeOutcome apply(SaveContext &ctx) override
+    {
+        if (m_leaves) {
+            m_stick.leave(*m_leaves);
+        }
+        auto &writer = sharedOneLibraryWriter(ctx, pathToUtf8(m_stick.pioneer));
+        std::vector<domain::CuePoint> cues = m_track.cues;
+        for (domain::CuePoint &cue : cues) {
+            cue.positionMs += 5.0 + m_number;
+            cue.loopEndMs += cue.isLoop ? 5.0 + m_number : 0.0;
+        }
+        writer.writeCuesForPath(m_track.filePath, cues);
+        for (int i = 1; i < Edits; ++i) {
+            writer.writeAnnotationForPath(m_track.filePath, 1 + (m_number + i) % 5, std::nullopt);
+        }
+        return m_fails ? ChangeOutcome::failure(QStringLiteral("failed at the end")) : ChangeOutcome::success();
+    }
+
+private:
+    Stick &m_stick;
+    domain::Track m_track;
+    int m_number;
+    std::optional<std::uint64_t> m_leaves;
+    bool m_fails;
+};
+
+// Hundreds of edits of a small OneLibrary alone. SQLite keeps their pages in
+// its write-ahead log, which grows to many times the database: with exactly
+// the room asked for free they all fit, and go back when the last one fails.
+void smallOneLibrary()
+{
+    const std::string name = "small-onelibrary";
+    constexpr std::size_t Tracks = 4;
+    constexpr int Changes = 30;
+    Stick stick(name);
+    const std::string pioneer = pathToUtf8(stick.pioneer);
+    std::vector<domain::Track> tracks;
+    std::set<std::string> files;
+    for (const domain::Track &track : infrastructure::onelibrary::OneLibraryReader(pioneer).readAll()) {
+        const std::string ext =
+            track.analysisFile.empty() ? std::string() : infrastructure::rekordbox::extAnlzPath(pioneer, track.analysisFile);
+        if (tracks.size() < Tracks && !track.cues.empty() && !ext.empty() && fs::exists(pathFromUtf8(ext))
+            && files.insert(application::normalizedPathKey(ext)).second) {
+            tracks.push_back(track);
+        }
+    }
+    check(tracks.size() == Tracks, name + ": the fixture has enough tracks with cues in OneLibrary");
+    if (tracks.size() != Tracks) {
+        return;
+    }
+    check(fs::file_size(stick.pioneer / "rekordbox" / "exportLibrary.db") < 512 * Kib, name + ": the database is small");
+    const auto before = stick.contents();
+    const auto edits = [&](std::optional<std::uint64_t> leaves, bool fails) {
+        std::vector<std::unique_ptr<PendingChange>> changes;
+        for (int i = 0; i < Changes; ++i) {
+            changes.push_back(std::make_unique<EditOneLibrary>(stick, tracks[static_cast<std::size_t>(i) % Tracks], i,
+                                                               i == 0 ? leaves : std::nullopt, fails && i + 1 == Changes));
+        }
+        return changes;
+    };
+    std::uint64_t asked = 0;
+    {
+        application::CancellationToken token;
+        SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, stick.pioneerQ(), stick.engineQ());
+        std::vector<BackupTarget> targets;
+        for (const auto &change : edits(std::nullopt, false)) {
+            const auto declared = change->filesToBackup(ctx);
+            targets.insert(targets.end(), declared.begin(), declared.end());
+        }
+        asked = SaveContext::roomToPutBack(targets);
+    }
+    std::cout << "  " << name << ": asks " << asked / Kib << " KB for " << Changes * EditOneLibrary::Edits << " edits\n";
+
+    Editing editing(stick, name);
+    check(editing.session->stageAll(edits(asked, false)), name + ": staged");
+    const std::string saved = editing.save();
+    check(saved.empty() && stick.contents() != before, name + ": there is room to write them all: " + saved);
+    check(!editing.session->interruptedSave(), name + ": not left half done");
+    stick.makeRoom();
+    if (saved.empty()) {
+        const std::string undone = editing.undo();
+        check(undone.empty(), name + ": undone: " + undone);
+    }
+    same(before, stick.contents(), name + ": as it was");
+
+    check(editing.session->stageAll(edits(asked, true)), name + ": staged again");
+    const std::string failed = editing.save();
+    std::cout << "  " << name << " says: " << failed << "\n";
+    check(has(failed, "failed at the end"), name + ": there is room up to the last one: " + failed);
+    check(!editing.session->interruptedSave(), name + ": and to put them all back");
+    same(before, stick.contents(), name + ": put back");
+}
+
 // The rig's save (tst_LiveFullStick.qml): one memory cue on a rekordbox track.
 std::unique_ptr<PendingChange> memoryCue(const Stick &stick)
 {
@@ -1273,6 +1394,7 @@ int main(int argc, char **argv)
                   refused("rest", rest, false, backupBytesOf(rest, false) + ForAJournalOnly, shortOfRoom);
               }},
              {"onelibrary-tracks", manyOneLibraryTracks},
+             {"small-onelibrary", smallOneLibrary},
              {"leftover-wal", leftoverWal},
              {"asked-ahead", askedAhead},
              {"not-level", notLevel},
