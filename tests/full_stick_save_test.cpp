@@ -25,6 +25,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <cstdint>
@@ -36,6 +37,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -533,6 +535,7 @@ void filledMeanwhile(const std::string &name, const Make &make, bool playlist, b
         check(!editing.session->lastSummary().value(QStringLiteral("noRoom")).toBool(),
               name + ": not said as a save that wrote nothing");
         check(has(error, "has some room free"), name + ": says that putting it back takes room");
+        check(has(error, "Don't save again before that"), name + ": says not to save on top of it");
         check(!changed.empty(), name + ": the save is left half done, or the case shows nothing");
         check(has(error, "may still hold what this save wrote"), name + ": says which library is not as before");
         check(has(error, "Engine") == has(changed, "m.db"), name + ": Engine is named when it is one");
@@ -558,6 +561,73 @@ void filledMeanwhile(const std::string &name, const Make &make, bool playlist, b
         same(before, stick.contents(), name + ": put back");
     }
     EditSessionRegistry::setStickIdentityProbeForTesting({});
+}
+
+// With room for the backup, for putting it back, and a little for what the save
+// writes beside them, it goes through, and its undo as well.
+void enoughRoom(const std::string &name, const Make &make)
+{
+    const std::uint64_t room = backupBytesOf(make, false) + neededFor(make) + 256 * Kib;
+    Stick stick(name);
+    const auto before = stick.contents();
+    Editing editing(stick, name);
+    check(editing.session->stage(make(stick)), name + ": staged");
+    stick.leave(room);
+    const std::string error = editing.save();
+    check(error.empty() && editing.session->pendingCount() == 0, name + ": saved: " + error);
+    check(stick.contents() != before, name + ": and the edit is on the stick");
+    const std::string undone = editing.undo();
+    check(undone.empty(), name + ": undone on the same stick: " + undone);
+    same(before, stick.contents(), name + ": undone");
+}
+
+// Exactly what putting it back could need is enough, one byte less is not.
+// Worked out here from the files, so that asking for less shows.
+void boundary(std::uint64_t missing)
+{
+    const std::string name = missing == 0 ? "just-enough" : "one-byte-short";
+    Stick stick(name);
+    const auto before = stick.contents();
+    std::uint64_t needed = 0;
+    {
+        application::CancellationToken token;
+        SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, stick.pioneerQ(), stick.engineQ());
+        std::set<fs::path> files{stick.engine / "Database2" / "m.db"};
+        for (const BackupTarget &target : rating(stick)->filesToBackup(ctx)) {
+            files.insert(pathFromUtf8(target.file).lexically_normal());
+        }
+        std::uint64_t largest = 0;
+        for (const fs::path &file : files) {
+            if (file.extension() == ".db" || file.extension() == ".pdb") {
+                largest = std::max<std::uint64_t>(largest, fs::file_size(file));
+            }
+        }
+        needed = 2 * largest + 64 * Kib * files.size() + Mib;
+    }
+    // The same answer all through the save, so what the backup takes is no
+    // part of it.
+    const auto says = [](std::uint64_t bytes) {
+        backup::spaceMeterForTesting() = [bytes](const fs::path &, std::error_code &) {
+            backup::SpaceFigures figures;
+            figures.filesystemBytes = bytes;
+            return std::optional<backup::SpaceFigures>(figures);
+        };
+    };
+    Editing editing(stick, name);
+    check(editing.session->stage(rating(stick)), name + ": staged");
+    says(needed - missing);
+    const std::string error = editing.save();
+    if (missing != 0) {
+        check(has(error, "not enough room on the stick"), name + ": refused: " + error);
+        same(before, stick.contents(), name + ": refused");
+        check(editing.session->pendingCount() == 1, name + ": the edit stays staged");
+        return;
+    }
+    check(error.empty() && stick.contents() != before, name + ": saved: " + error);
+    says(std::uint64_t{1} << 40);
+    const std::string undone = editing.undo();
+    check(undone.empty(), name + ": undone: " + undone);
+    same(before, stick.contents(), name + ": undone");
 }
 
 // A save that fits is not refused: the reserve the stick should keep is no
@@ -763,11 +833,10 @@ int main(int argc, char **argv)
                   check(record > 160 * Kib, "the backup is large enough to tell the two apart");
                   refused("not-both", playlistAdd, true, neededFor(playlistAdd) + 64 * Kib + record / 2, shortOfRoom);
               }},
-             {"tight-align", [&] { tight("tight-align", align, false); }},
-             // Room for a copy of the largest database, not for what else
-             // a save may add: refused, to be sure.
-             {"room-for-one-copy",
-              [&] { refused("one-copy", rating, false, backupBytesOf(rating, false) + 400 * Kib, shortOfRoom); }},
+             {"enough-room-rating", [] { enoughRoom("enough-rating", rating); }},
+             {"enough-room-align", [] { enoughRoom("enough-align", align); }},
+             {"just-enough", [] { boundary(0); }},
+             {"one-byte-short", [] { boundary(1); }},
              {"tight-rest-of-a-batch",
               [&] {
                   // Its backup is made as it is applied, so this room is for
