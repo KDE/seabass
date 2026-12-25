@@ -398,6 +398,38 @@ void testValues()
 
 }  // namespace
 
+// The player reordered the list in Engine; Seabass then moves a track in
+// both. The record takes Seabass's move alone: rekordbox has nothing left
+// to sync, and the player's order stays Engine's own for the next sync.
+void testOwnMoveOverEngineOrder()
+{
+    const auto record = side(T, {{1, 0, "L", {"a", "b", "c", "d"}}});
+    // The player made it c a b d; Seabass moves d to after a.
+    check("a move over the player's order", record, record, side(T, {{1, 0, "L", {"a", "d", "b", "c"}}}),
+          engineAs(side(T, {{1, 0, "L", {"c", "a", "d", "b"}}})), side(T, {{1, 0, "L", {"a", "d", "b", "c"}}}));
+    // To the top: before the one after it in both.
+    check("a move to the top over the player's order", record, record, side(T, {{1, 0, "L", {"d", "a", "b", "c"}}}),
+          engineAs(side(T, {{1, 0, "L", {"c", "d", "a", "b"}}})), side(T, {{1, 0, "L", {"d", "a", "b", "c"}}}));
+    // Engine does not have the move where rekordbox has it: nothing moves on.
+    check("a move Engine lacks", record, record, side(T, {{1, 0, "L", {"a", "d", "b", "c"}}}),
+          engineAs(side(T, {{1, 0, "L", {"c", "a", "b", "d"}}})), record, {"order:1"});
+    // rekordbox reordered first; Seabass then moves d in both. The record
+    // takes the move into its own order, and rekordbox's still waits.
+    check("a move over rekordbox's waiting order", record, side(T, {{1, 0, "L", {"b", "a", "c", "d"}}}),
+          side(T, {{1, 0, "L", {"b", "d", "a", "c"}}}), engineAs(side(T, {{1, 0, "L", {"a", "b", "d", "c"}}})),
+          side(T, {{1, 0, "L", {"a", "b", "d", "c"}}}), {"order:1"});
+    // Two neighbours swapped: a to after b.
+    check("a swap over the player's order", record, record, side(T, {{1, 0, "L", {"b", "a", "c", "d"}}}),
+          engineAs(side(T, {{1, 0, "L", {"c", "b", "a", "d"}}})), side(T, {{1, 0, "L", {"b", "a", "c", "d"}}}));
+    // Two moves in one save: d to the top, b to after c.
+    check("two moves over the player's order", record, record, side(T, {{1, 0, "L", {"d", "a", "c", "b"}}}),
+          engineAs(side(T, {{1, 0, "L", {"c", "b", "d", "a"}}})), side(T, {{1, 0, "L", {"d", "a", "c", "b"}}}));
+    // Two saves in a row: the second one starts where the first one left the record.
+    const auto first = side(T, {{1, 0, "L", {"a", "d", "b", "c"}}});
+    check("a second move over the player's order", first, first, side(T, {{1, 0, "L", {"b", "a", "d", "c"}}}),
+          engineAs(side(T, {{1, 0, "L", {"c", "b", "a", "d"}}})), side(T, {{1, 0, "L", {"b", "a", "d", "c"}}}));
+}
+
 int main()
 {
     // #455: X renamed New in rekordbox alone, a new one at its old name.
@@ -425,6 +457,7 @@ int main()
     testInTwoSaves();
     testNotClear();
     testValues();
+    testOwnMoveOverEngineOrder();
     std::cout << "adopt_agreed OK\n";
     return 0;
 }

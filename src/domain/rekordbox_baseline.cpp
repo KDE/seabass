@@ -823,6 +823,62 @@ std::vector<std::string> onlyThose(const std::vector<std::string> &keys, const s
     return out;
 }
 
+// Which of `was` (the same keys as `now`, each once) a save moved to give
+// `now`: those outside the heaviest order the two have in common. A key in
+// `heavy` weighs more than all others together, so where a move can be told
+// two ways (a swap) the one that moves the others is taken.
+std::set<std::string> movedBetween(const std::vector<std::string> &was, const std::vector<std::string> &now,
+                                   const std::set<std::string> &heavy)
+{
+    std::unordered_map<std::string, std::size_t> wasAt;
+    for (std::size_t i = 0; i < was.size(); ++i) {
+        wasAt[was[i]] = i;
+    }
+    const std::size_t n = now.size();
+    const std::size_t heavyWeight = n + 1;
+    // The heaviest increasing run of was-places along now, by a Fenwick tree of
+    // (weight, end) over the was-places.
+    std::vector<std::pair<std::size_t, std::size_t>> tree(n + 1, {0, n});
+    std::vector<std::size_t> previous(n, n);
+    std::pair<std::size_t, std::size_t> best{0, n};
+    for (std::size_t i = 0; i < n; ++i) {
+        const std::size_t place = wasAt.at(now[i]);
+        std::pair<std::size_t, std::size_t> before{0, n};
+        for (std::size_t at = place; at > 0; at -= at & (~at + 1)) {
+            before = std::max(before, tree[at]);
+        }
+        previous[i] = before.second;
+        const std::pair<std::size_t, std::size_t> here{before.first + (heavy.contains(now[i]) ? heavyWeight : 1), i};
+        best = std::max(best, here);
+        for (std::size_t at = place + 1; at <= n; at += at & (~at + 1)) {
+            tree[at] = std::max(tree[at], here);
+        }
+    }
+    std::set<std::string> moved(now.begin(), now.end());
+    for (std::size_t i = best.second; i < n; i = previous[i]) {
+        moved.erase(now[i]);
+    }
+    return moved;
+}
+
+// Whether `key` has in `theirs` the neighbour it has in `ours`: the one before
+// it, or with none before it the one after it.
+bool sameNeighbour(const std::string &key, const std::vector<std::string> &ours, const std::vector<std::string> &theirs)
+{
+    const auto mine = std::find(ours.begin(), ours.end(), key);
+    const auto other = std::find(theirs.begin(), theirs.end(), key);
+    if (mine == ours.end() || other == theirs.end()) {
+        return false;
+    }
+    if (mine != ours.begin()) {
+        return other != theirs.begin() && *std::prev(mine) == *std::prev(other);
+    }
+    if (std::next(mine) == ours.end()) {
+        return true;  // alone, so nowhere to be wrong
+    }
+    return std::next(other) != theirs.end() && *std::next(mine) == *std::next(other);
+}
+
 class Agreement
 {
 public:
@@ -898,6 +954,59 @@ private:
         } else {
             m_result.left.push_back(key);
         }
+    }
+
+    // The save's own moves in rekordbox, when Engine has each of them where
+    // rekordbox has it (by the same neighbour) though its order is another:
+    // the player reordered it. The record takes only those moves, each to
+    // after the nearest one before it in rekordbox that it has, or else
+    // before the nearest one after it, so that what Engine changed stays
+    // Engine's change and what rekordbox changed before stays rekordbox's.
+    // Only over tracks that rekordbox before and after, the record and Engine
+    // each have once.
+    bool takeOwnMoves(BaselinePlaylist &mine, const BaselinePlaylist &was, const std::vector<std::string> &now,
+                      const std::vector<std::string> &theirs, const std::set<std::string> &shared) const
+    {
+        std::set<std::string> keys;
+        for (const auto &key : shared) {
+            if (std::count(was.members.begin(), was.members.end(), key) == 1) {
+                keys.insert(key);
+            }
+        }
+        const std::vector<std::string> before = onlyThose(was.members, keys);
+        const std::vector<std::string> after = onlyThose(now, keys);
+        const std::vector<std::string> engine = onlyThose(theirs, keys);
+        std::set<std::string> elsewhere;
+        for (const auto &key : after) {
+            if (!sameNeighbour(key, after, engine)) {
+                elsewhere.insert(key);
+            }
+        }
+        const std::set<std::string> moved = movedBetween(before, after, elsewhere);
+        if (moved.empty() || std::any_of(moved.begin(), moved.end(), [&](const std::string &key) { return elsewhere.contains(key); })) {
+            return false;
+        }
+        std::erase_if(mine.members, [&](const std::string &key) { return moved.contains(key); });
+        for (std::size_t i = 0; i < after.size(); ++i) {
+            if (!moved.contains(after[i])) {
+                continue;
+            }
+            std::optional<std::ptrdiff_t> at;
+            for (std::size_t j = i; j-- > 0 && !at;) {
+                const auto found = std::find(mine.members.begin(), mine.members.end(), after[j]);
+                if (found != mine.members.end()) {
+                    at = found - mine.members.begin() + 1;
+                }
+            }
+            for (std::size_t j = i + 1; j < after.size() && !at; ++j) {
+                const auto found = std::find(mine.members.begin(), mine.members.end(), after[j]);
+                if (found != mine.members.end()) {
+                    at = found - mine.members.begin();
+                }
+            }
+            mine.members.insert(mine.members.begin() + at.value_or(0), after[i]);
+        }
+        return true;
     }
 
     BaselinePlaylist *recorded(std::uint32_t id)
@@ -1236,8 +1345,16 @@ private:
                         key = wanted[at++];
                     }
                 }
+                note(true, orderItemKey(playlist.id));
+            } else if (clear && was && (!open || own) && takeOwnMoves(*mine, *was, now, theirs, shared)) {
+                // Engine's own order stays its own: nothing for rekordbox to
+                // say on it, and only something left if rekordbox's still is.
+                if (onlyThose(mine->members, kept) != onlyThose(playlist.members, kept)) {
+                    note(false, orderItemKey(playlist.id));
+                }
+            } else {
+                note(false, orderItemKey(playlist.id));
             }
-            note(take, orderItemKey(playlist.id));
         }
 
         // Each new one after the nearest one before it that the record has.

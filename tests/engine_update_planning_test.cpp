@@ -4117,6 +4117,79 @@ int main()
         std::cout << "both sides changed the order: rekordbox's, one item OK\n";
     }
 
+    // Seabass's moves over the player's own order (#468): two saves move a
+    // track each in both libraries, and the record takes only the moves.
+    // Sync then keeps Engine's order as its own, and a later rekordbox
+    // reorder is BothChanged, as it is without the saves.
+    {
+        World w;
+        w.rekordbox = {rb("1", "Music/A.mp3", {{"P", 0}}), rb("2", "Music/B.mp3", {{"P", 1}}),
+                       rb("3", "Music/C.mp3", {{"P", 2}}), rb("4", "Music/D.mp3", {{"P", 3}})};
+        w.engine = {en("e1", "Music/A.mp3", {{"P", 0}}), en("e2", "Music/B.mp3", {{"P", 1}}),
+                    en("e3", "Music/C.mp3", {{"P", 2}}), en("e4", "Music/D.mp3", {{"P", 3}})};
+        w.rekordboxPlaylists = {{"P", false, 1}};
+        w.enginePlaylists = {{"P", false, 1}};
+        auto record = baselineOf(w);
+        // Tracks by index into the list, 0 = A ... 3 = D, in their new order.
+        const auto rekordboxAs = [&](const std::vector<int> &order) {
+            for (int at = 0; at < int(order.size()); ++at) {
+                w.rekordbox[order[at]].playlists = {{"P", at}};
+            }
+        };
+        const auto engineAs = [&](const std::vector<int> &order) {
+            for (int at = 0; at < int(order.size()); ++at) {
+                w.engine[order[at]].playlists = {{"P", at}};
+            }
+        };
+        const auto engineAfter = [&]() {
+            EngineAfterSave out;
+            for (const auto &track : record.tracks) {
+                out.tracks[track.pathKey] = {track.rating, track.comment, 1};
+            }
+            out.playlists["P"] = {false, 1, engineOrder(w, "P"), {}, false};
+            return out;
+        };
+        const auto keys = [](const std::vector<std::string> &names) {
+            std::vector<std::string> out;
+            for (const auto &name : names) {
+                out.push_back("music/" + name + ".mp3");
+            }
+            return out;
+        };
+        engineAs({2, 0, 1, 3});  // the player: C A B D
+
+        // Save 1: D to after A in both.
+        auto before = baselineOf(w);
+        rekordboxAs({0, 3, 1, 2});
+        engineAs({2, 0, 3, 1});
+        adoptAgreed(record, before, baselineOf(w), engineAfter());
+        assert(record.findPlaylist(1)->members == keys({"a", "d", "b", "c"}));
+        // Save 2: A to after B in both.
+        before = baselineOf(w);
+        rekordboxAs({1, 0, 3, 2});
+        engineAs({2, 1, 0, 3});
+        adoptAgreed(record, before, baselineOf(w), engineAfter());
+        assert(record.findPlaylist(1)->members == keys({"b", "a", "d", "c"}));
+
+        // Sync: Engine's order is its own, kept.
+        const auto sync = plan(w, record);
+        assert(sync.conflicts.empty() && sync.membership.empty() && sync.engineOwnKept.size() == 1);
+        assert(sync.engineOwnKept[0].header.key == "order:1");
+        const auto synced = nextBaseline(&record, w.rekordbox, w.rekordboxPlaylists, 14205, {"order:1"}, {}, {},
+                                         stickRelative, lowerKey);
+        assert(engineOrder(w, "P") == keys({"c", "b", "a", "d"}));
+
+        // rekordbox reorders: both changed it, rekordbox's order, checked.
+        rekordboxAs({0, 1, 3, 2});  // A B D C
+        const auto p = plan(w, synced);
+        assert(p.conflicts.empty() && p.engineOwnKept.empty() && !p.membership.empty());
+        for (const auto &m : p.membership) {
+            assert(m.header.key == "order:1" && m.header.checkedByDefault && !m.header.conflict);
+            assert(m.header.reason == EngineUpdateReason::BothChanged);
+        }
+        std::cout << "two saves over the player's order, a sync, then a rekordbox reorder: both changed OK\n";
+    }
+
     // A new track's membership depends on the track's add, a new
     // playlist's on its create.
     {
