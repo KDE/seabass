@@ -756,6 +756,12 @@ void manyOneLibraryTracks()
     stick.makeRoom();
     const std::string again = editing.save();
     check(again.empty() && editing.session->pendingCount() == 0, name + ": saved once there is room: " + again);
+    // In the save's own record, whole before the first write: not in a second
+    // one made track by track.
+    std::error_code ec;
+    for (fs::directory_iterator it(pathFromUtf8(stick.backups()), ec), end; !ec && it != end; it.increment(ec)) {
+        check(!has(pathToUtf8(it->path().filename()), "onelibrary-cues"), name + ": one record holds them all");
+    }
     std::size_t changed = 0;
     const auto after = stick.contents();
     for (const auto &[file, bytes] : before) {

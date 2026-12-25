@@ -1146,6 +1146,12 @@ struct OneLibraryFileReferences
 };
 OneLibraryFileReferences oneLibraryFileReferences(const std::string &pioneerRoot);
 
+// The analysis file each row of exportLibrary.db names, by its content id,
+// as the database spells them: one query, read from a copy as
+// oneLibraryFileReferences() reads. Rows that name none are left out, all of
+// them for a database without the column. Throws when it cannot be read.
+std::map<std::int64_t, std::string> oneLibraryAnalysisPaths(const std::string &pioneerRoot);
+
 // setNamesNewCues() on while it lives: a save shares its writer. Nothing for
 // a null one.
 class NamesForNewCues

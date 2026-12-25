@@ -3141,6 +3141,33 @@ OneLibraryFileReferences oneLibraryFileReferences(const std::string &pioneerRoot
     return references;
 }
 
+std::map<std::int64_t, std::string> oneLibraryAnalysisPaths(const std::string &pioneerRoot)
+{
+    const StickDatabaseRead read = oneLibraryDatabaseRead(pioneerRoot);
+    SqlCipherLibrary lib;
+    SqlCipherDb opened(lib, read.pathUtf8(), /*readOnly=*/true);
+    opened.exec(oneLibraryKeyPragma(read.pathUtf8()));
+    std::map<std::int64_t, std::string> paths;
+    bool hasColumn = false;
+    {
+        SqlCipherStatement columns(opened, "PRAGMA table_info(content)");
+        while (columns.step()) {
+            hasColumn = hasColumn || columns.columnText(1) == "analysisDataFilePath";
+        }
+    }
+    if (!hasColumn) {
+        return paths;
+    }
+    SqlCipherStatement scan(opened, "SELECT content_id, analysisDataFilePath FROM content WHERE analysisDataFilePath IS NOT NULL");
+    while (scan.step()) {
+        std::string path = scan.columnText(1);
+        if (!path.empty()) {
+            paths.emplace(scan.columnInt64(0), std::move(path));
+        }
+    }
+    return paths;
+}
+
 std::vector<std::pair<int64_t, int64_t>> OneLibraryCueWriter::playlistContent(const std::string &playlistPath)
 {
     SqlCipherDb &db = verifyConnection();

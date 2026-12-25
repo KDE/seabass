@@ -30,6 +30,7 @@
 #include "infrastructure/engine/engine_blob_check.hpp"
 #include "infrastructure/engine/engine_cue_timeline.hpp"
 #include "infrastructure/local/cached_sample_rates.hpp"
+#include "infrastructure/paths/presence.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
@@ -105,6 +106,12 @@ std::vector<std::string> filesWrittenFor(WriteScope scope, const domain::TrackId
         files.push_back(pathToUtf8(pathFromUtf8(rootPath) / "Database2" / "m.db"));
     } else {
         files.push_back(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(rootPath));
+        // The cues go into the row's analysis files first (#59).
+        if (scope.cueData) {
+            for (std::string &file : oneLibraryCueFiles(ctx, rootPath, sourceId)) {
+                files.push_back(std::move(file));
+            }
+        }
     }
     return files;
 }
@@ -655,6 +662,49 @@ const infrastructure::rekordbox::AnlzPathIndex *sharedAnlzPathIndex(SaveContext 
 
 namespace
 {
+// Null when it could not be read, which is not tried again for every row.
+struct SharedOneLibraryAnalysis
+{
+    std::optional<std::map<std::int64_t, std::string>> paths;
+};
+}  // namespace
+
+std::vector<std::string> oneLibraryCueFiles(SaveContext &ctx, const std::string &pioneerRoot, const std::string &sourceId)
+{
+    std::int64_t row = 0;
+    try {
+        row = std::stoll(sourceId);
+    } catch (const std::exception &) {
+        return {};  // no row: the writer refuses such an id itself
+    }
+    const auto &shared = ctx.sharedForWholeSave<SharedOneLibraryAnalysis>(
+        "onelibrary-analysis:" + application::normalizedPathKey(pioneerRoot), [&]() {
+            auto holder = std::make_unique<SharedOneLibraryAnalysis>();
+            try {
+                holder->paths = infrastructure::onelibrary::oneLibraryAnalysisPaths(pioneerRoot);
+            } catch (const std::exception &e) {
+                ctx.log().record(std::string("could not read which analysis files OneLibrary names: ") + e.what());
+            }
+            return holder;
+        });
+    if (!shared.paths) {
+        return {};
+    }
+    const auto named = shared.paths->find(row);
+    if (named == shared.paths->end()) {
+        return {};
+    }
+    // As the writer decides it: without the .EXT it writes neither file, and
+    // one that cannot be looked at is named, so that its backup says so.
+    const auto ext = infrastructure::lookAt(pathFromUtf8(infrastructure::rekordbox::extAnlzPath(pioneerRoot, named->second)));
+    if (!ext.isFile() && !ext.cannotTell()) {
+        return {};
+    }
+    return infrastructure::rekordbox::rekordboxCueFilesFor(pioneerRoot, named->second);
+}
+
+namespace
+{
 std::string oneLibraryWriterKey(const std::string &pioneerRoot)
 {
     return "onelibrary-writer:" + application::normalizedPathKey(pioneerRoot);
@@ -755,10 +805,11 @@ infrastructure::onelibrary::OneLibraryCueWriter &sharedOneLibraryWriter(
         }
         // Its cue writes land in the stick's analysis files as well as in
         // exportLibrary.db (#59), and those files are not the database a
-        // caller backs up before it writes. Each is backed up here, once
-        // per save, just before the writer first touches it, so Undo and
-        // a rolled-back change put it back with the rest. A file a
-        // DeviceLibrary write already covered is not copied twice.
+        // caller backs up before it writes. A change declares the ones its
+        // row names (filesWrittenFor()), so they are in the backup by now;
+        // any other is backed up here, once per save, just before the
+        // writer first touches it, so Undo and a rolled-back change put it
+        // back with the rest. None is copied twice.
         writer.setBeforeCueFileWrite([&ctx](const std::string &file) { ctx.backupOnce(file, "onelibrary-cues"); });
         // A write whose read-back could not be made is "written, could not
         // be checked" (#161): the writer records it and returns normally,

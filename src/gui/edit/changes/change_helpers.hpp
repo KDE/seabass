@@ -320,7 +320,8 @@ struct WriteScope
 
 // Every file a write of `kind` to `track` under `root` would overwrite.
 //
-// Path resolution ONLY: no writers, no databases opened, no scratch copy.
+// Path resolution ONLY: no writers, no scratch copy, and no database opened
+// but a copy of exportLibrary.db, once a save (oneLibraryCueFiles()).
 // That is the whole reason it exists apart from each change's own
 // makeContext(), which resolves the same paths but also constructs
 // everything -- calling that from filesToBackup() would open every
@@ -336,6 +337,15 @@ struct WriteScope
 // up one file while the save overwrote another.
 std::vector<std::string> filesWrittenFor(WriteScope scope, const domain::TrackId &track, const QString &root,
                                          SaveContext &ctx);
+
+// The analysis files a cue write to OneLibrary's row `sourceId` can touch:
+// the ones the row names, where they are on the stick. None for a row that
+// names none, or whose file is not there: only its cue table is written then.
+// Which file a row names is in the database alone. One query answers for all
+// of its rows, for the whole save, asked before anything is written; a
+// database that cannot be read answers nothing, and is said in the log.
+std::vector<std::string> oneLibraryCueFiles(SaveContext &ctx, const std::string &pioneerRoot,
+                                            const std::string &sourceId);
 
 // The save's one analysis-path index for this catalog, built by whichever
 // change asks first and shared by the rest.
