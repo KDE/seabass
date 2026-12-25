@@ -1911,11 +1911,17 @@ bool PlaybackController::readLoadedRowAgain()
         return false;
     }
     const int serial = m_trackSerial;
-    const auto taken = [this, serial](std::optional<LoadedRow> &&row) {
+    const auto taken = [this, serial, file = m_currentFilePath](std::optional<LoadedRow> &&row) {
         if (serial != m_trackSerial) {
+            // Another side of the track since then: this answer is the last
+            // side's, and no other comes.
+            if (m_hasTrack && application::samePath(file.toStdString(), m_currentFilePath.toStdString())) {
+                emit rowReadAgain(false);
+            }
             return;
         }
-        if (row) {
+        const bool read = row.has_value();
+        if (read) {
             takeLoadedRow(std::move(*row));
         } else if (m_detailStale && m_currentFormat == QLatin1String("rekordbox")) {
             // In doubt about the row, so about the file its detail is in.
@@ -1924,6 +1930,9 @@ bool PlaybackController::readLoadedRowAgain()
         }
         if (m_detailWanted) {
             requestDetailWaveform();
+        }
+        if (!read) {
+            emit rowReadAgain(false);
         }
     };
     // Restarted: what a read under way saw may be from before this write.
@@ -1986,6 +1995,7 @@ void PlaybackController::takeLoadedRow(LoadedRow &&row)
     if (row.cues) {
         takeStickCues(shiftedCues(*row.cues, m_cueShiftMs));
     }
+    emit rowReadAgain(row.cues.has_value());
     tellOfCues();
 }
 

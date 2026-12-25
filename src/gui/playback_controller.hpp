@@ -524,6 +524,12 @@ signals:
     // With every trackChanged, and when a write changed either.
     void tempoAndKeyChanged();
     void cuesChanged();
+    // The loaded track was read again after a write or an undo on its
+    // library, changed or not: `cuesRead` false where its cues could not be
+    // told, and `stickCues` are those from before. Comes ahead of the
+    // cuesChanged for the new cues, so that pads replaced with
+    // setStagedPads() here go in the same change: a saved pad does not flicker.
+    void rowReadAgain(bool cuesRead);
     void durationChanged();
     void positionChanged();
     void playingChanged();
