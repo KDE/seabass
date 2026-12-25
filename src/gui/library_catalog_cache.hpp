@@ -286,6 +286,15 @@ public:
     // reads anything.
     std::optional<size_t> heldInScope(const std::string &format, const std::string &path,
                                       const domain::TrackScope &scope);
+    // The cues of a few of a catalog's rows, read from the stick now by the
+    // readers a whole read uses, for a page that lists the library and knows
+    // which tracks a save wrote. `rows` are as a read up to Cues or further
+    // gave them, and hold after it what such a read would give them now, but
+    // for an Engine row's metadataModifiedAt (0, unknown). Nothing the cache
+    // holds is used or changed. Throws when any of them cannot be read for
+    // certain, a damaged cue list among them, and `rows` is then of no use.
+    static void readCuesAgain(const std::string &format, const std::string &path, std::vector<domain::Track> &rows,
+                              application::CancellationToken cancel);
     // Test seam: the count countTracks() makes when it has none
     // remembered, in place of the real reader's.
     using CountFn = std::function<std::optional<size_t>(const std::string &format, const std::string &path)>;

@@ -216,6 +216,49 @@ std::string volumeIdentityOf(const std::string &engineLibraryPath)
     return identity.rfind('-', 0) == 0 ? std::string() : identity;
 }
 
+// What a read of Engine's cues asks about the audio files: a row the player
+// has not analysed yet has no sample rate, and a cued MP3 has a lead-in (#50).
+// Both from the stick's metadata cache when it knows the file as it is now,
+// probed otherwise. Outlives the reader's use of it.
+class EngineCueSources
+{
+public:
+    explicit EngineCueSources(const std::string &libraryPath)
+        : m_rates(infrastructure::paths::stickRootForCatalogPath(libraryPath), m_probe)
+    {
+    }
+    EngineCueSources(const EngineCueSources &) = delete;
+    EngineCueSources &operator=(const EngineCueSources &) = delete;
+
+    void feed(infrastructure::engine::LibdjinteropEngineReader &engine)
+    {
+        engine.setSampleRateSource([this](const std::string &file) -> std::optional<double> {
+            if (const auto rate = m_rates.rateOf(file)) {
+                return rate;
+            }
+            // A browsed backup's audio is no file on disk, so the probe
+            // above has nothing to read: the rate comes from the file's
+            // first bytes out of the backup's archive instead (#258),
+            // the same way its lead-in does (leadInOfTrack).
+            if (const auto rate = infrastructure::audio::sampleRateOfTrack(file)) {
+                return static_cast<double>(*rate);
+            }
+            return std::nullopt;
+        });
+        engine.setLeadInSource([this](const std::string &file) { return m_rates.leadInOf(file); });
+    }
+    // Writes what was probed to the stick's metadata cache.
+    void save() { m_rates.save(); }
+
+private:
+#ifdef SEABASS_HAVE_TAGLIB
+    infrastructure::audio::TagLibMetadataProbe m_probe;
+#else
+    application::NullTrackMetadataProbe m_probe;
+#endif
+    infrastructure::local::CachedSampleRates m_rates;
+};
+
 void realStage(LibraryCatalogCache::Detail stage, const std::string &format, const std::string &path,
                std::vector<domain::Track> &tracks, LibraryCatalogCache::StageNotes &notes,
                application::ProgressReporter &progress, application::CancellationToken cancel)
@@ -285,38 +328,19 @@ void realStage(LibraryCatalogCache::Detail stage, const std::string &format, con
         // stick's metadata cache when it knows the file, probed once
         // otherwise and cached for the next pass. The Full stage needs no
         // source of its own: it always follows this one on the same rows.
-#ifdef SEABASS_HAVE_TAGLIB
-        infrastructure::audio::TagLibMetadataProbe probe;
-#else
-        application::NullTrackMetadataProbe probe;
-#endif
-        infrastructure::local::CachedSampleRates rates(infrastructure::paths::stickRootForCatalogPath(path), probe);
-        engine->setSampleRateSource([&rates](const std::string &file) -> std::optional<double> {
-            if (const auto rate = rates.rateOf(file)) {
-                return rate;
-            }
-            // A browsed backup's audio is no file on disk, so the probe
-            // above has nothing to read: the rate comes from the file's
-            // first bytes out of the backup's archive instead (#258),
-            // the same way its lead-in does (leadInOfTrack).
-            if (const auto rate = infrastructure::audio::sampleRateOfTrack(file)) {
-                return static_cast<double>(*rate);
-            }
-            return std::nullopt;
-        });
-        // And every cued MP3's lead-in (#50), from the same cache checked
-        // against the file, probed and cached when it is not there: what
-        // the Tracks stage took unchecked is corrected here.
-        engine->setLeadInSource([&rates](const std::string &file) { return rates.leadInOf(file); });
+        // And every cued MP3's lead-in (#50), checked against the file:
+        // what the Tracks stage took unchecked is corrected here.
+        EngineCueSources sources(path);
+        sources.feed(*engine);
         try {
             engine->fillCues(tracks);
         } catch (...) {
             // What was probed before a cancel is still true.
-            rates.save();
+            sources.save();
             throw;
         }
         // A read-only or full stick costs a probe next time, never the pass.
-        rates.save();
+        sources.save();
         return;
     }
     case LibraryCatalogCache::Detail::Full:
@@ -426,6 +450,71 @@ std::atomic<LibraryCatalogCache *> s_instanceForTesting{nullptr};
 int LibraryCatalogCache::readSettingsOf(const std::string &format)
 {
     return readSettingsOf(format, domain::MatchingPolicy::correctMp3CueTiming());
+}
+
+void LibraryCatalogCache::readCuesAgain(const std::string &format, const std::string &path,
+                                        std::vector<domain::Track> &rows, application::CancellationToken cancel)
+{
+    // As every pass: where an open file cannot be replaced, a save waits.
+    const auto hold = application::PrefetchRegistry::instance().beginRead(path, application::CancellationToken(), cancel,
+                                                                          infrastructure::mayWaitOnThisThread());
+    const auto refuse = [](const domain::Track &row, const char *why) {
+        throw std::runtime_error("the cues of track " + row.sourceId + " were not read again: " + why);
+    };
+    auto reader = makeReader(format, path);
+    reader->setCancellationToken(cancel);
+    if (auto *engine = dynamic_cast<infrastructure::engine::LibdjinteropEngineReader *>(reader.get())) {
+        engine->setCorrectMp3CueTiming(domain::MatchingPolicy::correctMp3CueTiming());
+        EngineCueSources sources(path);
+        sources.feed(*engine);
+        for (domain::Track &row : rows) {
+            cancel.throwIfCancelled();
+            std::optional<domain::Track> now = engine->readTrack(row.sourceId);
+            if (!now || !application::samePath(now->filePath, row.filePath)) {
+                refuse(row, "its row is gone or another track's");
+            }
+            if (now->cuesDamaged) {
+                refuse(row, "they are damaged");
+            }
+            row.cues = std::move(now->cues);
+            row.cuesDamaged = false;
+            row.cueRateUnverified = now->cueRateUnverified;
+            row.engineCuesOnRekordboxTimeline = now->engineCuesOnRekordboxTimeline;
+            row.engineCueWriteShiftMs = now->engineCueWriteShiftMs;
+            row.cueTimelineShiftMs = now->cueTimelineShiftMs;
+            // The row's new edit time is not read here: unknown, not the old one.
+            row.metadataModifiedAt = 0;
+        }
+        return;
+    }
+    // The pass only sets what it finds, on rows that have no cues yet.
+    std::vector<bool> hadNoFile;
+    for (domain::Track &row : rows) {
+        hadNoFile.push_back(row.cueFileMissing);
+        row.cues.clear();
+        row.cueLists = domain::Track::CueListsCheck::NotChecked;
+        row.cuesDamaged = false;
+        row.cueFileMissing = false;
+        row.datCues.reset();
+        row.datCuesFile.clear();
+        row.metadataModifiedAt = 0;
+    }
+    reader->fillCues(rows);
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        const domain::Track &row = rows[i];
+        if (row.cuesDamaged) {
+            refuse(row, "they are damaged");
+        }
+        // Never analysed is a track without cues. A file that was there a
+        // moment ago is a stick going.
+        if (row.cueFileMissing && !hadNoFile[i]) {
+            refuse(row, "its analysis file is gone");
+        }
+        if (!row.analysisFile.empty() && !row.cueFileMissing
+            && row.cueLists == domain::Track::CueListsCheck::NotChecked) {
+            refuse(row, "its row is gone");
+        }
+    }
 }
 
 int LibraryCatalogCache::readSettingsOf(const std::string &format, bool correctMp3CueTiming)
