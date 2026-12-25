@@ -205,10 +205,7 @@ struct OtherSpelling
 OtherSpelling otherSpellingOf(const std::set<std::string> &spellings, const std::string &contentPath,
                               const AskedStick *stick)
 {
-    const auto onStick = [&](std::string path) {
-        std::replace(path.begin(), path.end(), '\\', '/');  // a separator to the key too
-        return rekordbox::trackFilePathOnStick(stick->root, std::move(path));
-    };
+    const auto onStick = [&](const std::string &path) { return rekordbox::trackFilePathOnStick(stick->root, path); };
     OtherSpelling found;
     bool told = true;
     for (const std::string &stored : spellings) {

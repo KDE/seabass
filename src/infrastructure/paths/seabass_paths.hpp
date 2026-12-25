@@ -185,7 +185,8 @@ private:
 // listing's own wall-clock time, so a file made since in the other
 // spelling (an import's copy, a file moved back), in the same timestamp
 // tick as the listing as well, is seen; where the time stands still from
-// before the listing, the kept listing answers. Never throws.
+// before the listing, the kept listing answers. A backslash is a separator
+// in both paths, on every system. Never throws.
 std::optional<bool> sameFileOnStick(const std::string &a, const std::string &b, FolderNames &folders);
 
 // Whether a catalog row naming `rowFile` is a row of the file `file`, for
@@ -197,7 +198,8 @@ std::optional<bool> sameFileOnStick(const std::string &a, const std::string &b, 
 // make it either; and a file that is missing keeps its row). False where a
 // folder on the way lists both spellings, two places. nullopt with two or
 // more files under the key, or where a path or a folder cannot be looked
-// at. Paths spelled alike are answered without a look. Never throws.
+// at. A backslash is a separator in both. Paths spelled alike are answered
+// without a look. Never throws.
 std::optional<bool> isRowOfFile(const std::string &rowFile, const std::string &file, FolderNames &folders);
 
 // For tests: `rule` may change every listing FolderNames reads, as a

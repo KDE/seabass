@@ -15,6 +15,7 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/long_paths.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <system_error>
@@ -219,6 +220,18 @@ std::function<void(const fs::path &, std::set<std::string> &)> &folderListingTes
     return rule;
 }
 
+// A path a library stores, to ask the stick about: a backslash separates
+// folders in it, as it does to application::normalizedPathKey, also where
+// the system takes it for a letter of a name.
+fs::path storedPath(const std::string &path)
+{
+    std::string separated = path;
+    if (fs::path::preferred_separator == '/') {
+        std::replace(separated.begin(), separated.end(), '\\', '/');
+    }
+    return pathFromUtf8(separated);
+}
+
 // What `folder` lists, whole, or nullopt on any failure.
 std::optional<std::set<std::string>> listedNames(const fs::path &folder)
 {
@@ -301,8 +314,8 @@ const std::optional<std::set<std::string>> &FolderNames::of(const fs::path &fold
 std::optional<bool> sameFileOnStick(const std::string &a, const std::string &b, FolderNames &folders)
 {
     try {
-        const fs::path first = pathFromUtf8(a).lexically_normal();
-        const fs::path second = pathFromUtf8(b).lexically_normal();
+        const fs::path first = storedPath(a).lexically_normal();
+        const fs::path second = storedPath(b).lexically_normal();
         std::error_code ec;
         if (!fs::exists(longPathSafe(first), ec) || ec || !fs::exists(longPathSafe(second), ec) || ec) {
             return std::nullopt;
@@ -394,8 +407,8 @@ std::optional<bool> isRowOfFile(const std::string &rowFile, const std::string &f
         return true;
     }
     try {
-        const fs::path first = fs::absolute(pathFromUtf8(rowFile)).lexically_normal();
-        const fs::path second = fs::absolute(pathFromUtf8(file)).lexically_normal();
+        const fs::path first = fs::absolute(storedPath(rowFile)).lexically_normal();
+        const fs::path second = fs::absolute(storedPath(file)).lexically_normal();
         if (const auto told = sameFileOnStick(pathToUtf8(first), pathToUtf8(second), folders)) {
             return told;
         }
