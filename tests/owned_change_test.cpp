@@ -114,6 +114,8 @@ public:
     QString description() const override { return QStringLiteral("probe"); }
     QString unit() const override { return QStringLiteral("probes"); }
     QStringList formatsTouched() const override { return {}; }
+    void imagesForEngineDatabase(std::map<std::string, std::uint64_t> &images) const override { images["cover"] = 7; }
+    bool savesWithoutUndoCopy() const override { return true; }
     void beforeSave(SaveContext &) override { ++m_calls; }
     QString refusalBeforeSave(SaveContext &) override { return QStringLiteral("refused"); }
     SourceStick sourceStick() const override { return {QStringLiteral("/a"), QStringLiteral("id")}; }
@@ -208,6 +210,7 @@ int main(int argc, char **argv)
             assert(owned.formatsTouched() == bare->formatsTouched());
             assert(sameWrites(owned.rekordboxWrites(), bare->rekordboxWrites()));
             assert(owned.sharesHeldWrites() == bare->sharesHeldWrites());
+            assert(owned.opensExportPdb() == bare->opensExportPdb() && bare->opensExportPdb() == (which == 2));
             const auto ownedTargets = owned.filesToBackup(ctx);
             const auto bareTargets = bare->filesToBackup(ctx);
             assert(ownedTargets.size() == bareTargets.size() && !ownedTargets.empty());
@@ -231,6 +234,9 @@ int main(int argc, char **argv)
             int calls = 0;
             OwnedChange probe(rekordboxExportSyncOwner(), std::make_unique<BeforeSaveProbe>(calls));
             probe.beforeSave(ctx);
+            std::map<std::string, std::uint64_t> images;
+            probe.imagesForEngineDatabase(images);
+            assert(images.size() == 1 && images["cover"] == 7 && probe.savesWithoutUndoCopy());
             assert(calls == 1 && "the step before the save reaches the wrapped change");
             assert(probe.refusalBeforeSave(ctx) == QStringLiteral("refused") && probe.sourceStick().strongId == QStringLiteral("id")
                    && "its refusal and the stick it copies from are the wrapped change's");

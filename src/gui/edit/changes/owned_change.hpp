@@ -7,7 +7,10 @@
 #include <QString>
 #include <QStringList>
 
+#include <cstdint>
+#include <map>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "gui/edit/pending_change.hpp"
@@ -63,6 +66,12 @@ public:
     QStringList targetPaths() const override { return m_inner->targetPaths(); }
     QString owner() const override;
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
+    void imagesForEngineDatabase(std::map<std::string, std::uint64_t> &images) const override
+    {
+        m_inner->imagesForEngineDatabase(images);
+    }
+    bool opensExportPdb() const override { return m_inner->opensExportPdb(); }
+    bool savesWithoutUndoCopy() const override { return m_inner->savesWithoutUndoCopy(); }
     std::vector<std::string> otherFilesReplaced() const override { return m_inner->otherFilesReplaced(); }
     std::vector<RekordboxWrite> rekordboxWrites() const override;
     void beforeSave(SaveContext &ctx) override;

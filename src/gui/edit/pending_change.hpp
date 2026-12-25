@@ -276,6 +276,11 @@ public:
     // is stored once. For the room the save asks for before it starts.
     virtual void imagesForEngineDatabase(std::map<std::string, std::uint64_t> &images) const { (void)images; }
 
+    // Whether it backs up export.pdb on the way without filesToBackup()
+    // naming it: a write session of the format does, one for cues alone too.
+    // For the room the save asks for before it starts.
+    virtual bool opensExportPdb() const { return false; }
+
     // Whether a save of only such changes may go on when the stick is too
     // full for its undo copy (#471). For Free Up Space, which makes the room:
     // what it removes is in no undo copy, and what it leaves on the stick,

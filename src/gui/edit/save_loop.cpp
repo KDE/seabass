@@ -381,6 +381,12 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         }
         mayWrite.push_back({engineDatabase, std::string(), false, added});
     }
+    // Its own backup is made on the way: named above it would come first, and
+    // bring Engine's database into the undo copy.
+    if (!ctx.rekordboxPath().isEmpty()
+        && std::any_of(changes.begin(), changes.end(), [](const auto &change) { return change->opensExportPdb(); })) {
+        mayWrite.push_back({FormatWriteSession::databaseFileFor("rekordbox", ctx.rekordboxPath().toStdString()), std::string()});
+    }
     const auto engineCounted = [&] {
         const std::string key = application::normalizedPathKey(engineDatabase);
         return std::any_of(mayWrite.begin(), mayWrite.end(), [&key](const BackupTarget &target) {
