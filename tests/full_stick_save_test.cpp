@@ -6,7 +6,10 @@
 // unless all of it can be put back, and what a stick filled up in the middle
 // of a save leaves half done is made whole again once there is room.
 //
-//   full_stick_save_test <tests/fixtures/one_stick_two_catalogs>
+//   full_stick_save_test <tests/fixtures/one_stick_two_catalogs> [<tests/fixtures/anonymized_library>]
+//
+// With the second fixture, the one the rig's small stick is made from, it
+// also measures how little room the rig's save goes through with.
 //
 // FULL_STICK_CASE=<name> runs that case alone.
 //
@@ -41,6 +44,7 @@
 #include "application/path_key.hpp"
 #include "application/use_cases/scan_library.hpp"
 #include "domain/track.hpp"
+#include "gui/edit/changes/add_cue_change.hpp"
 #include "gui/edit/changes/align_cues_change.hpp"
 #include "gui/edit/changes/engine_playlist_changes.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
@@ -88,6 +92,7 @@ void check(bool ok, const std::string &what)
 }
 
 fs::path fixture;
+fs::path rigFixture;  // empty when not given
 // Where the sticks are: a file system of their own, or a scratch folder.
 fs::path sticks;
 bool realFileSystem = false;
@@ -125,22 +130,27 @@ struct Stick
     // Made up; atomic, as a save's own thread asks.
     std::atomic<std::uint64_t> capacity{std::uint64_t{1} << 40};
 
-    explicit Stick(const std::string &name) : root(sticks / name), pioneer(root / "PIONEER"), engine(root / "Engine Library")
+    // `rigs`: the rig's libraries instead, as they are.
+    explicit Stick(const std::string &name, bool rigs = false)
+        : root(sticks / name), pioneer(root / "PIONEER"), engine(root / "Engine Library")
     {
+        const fs::path &from = rigs ? rigFixture : fixture;
         std::error_code ec;
         fs::remove_all(root, ec);
-        testing::copyPioneerFixture(fixture / "rekordbox", pioneer, ec);
+        testing::copyPioneerFixture(from / "rekordbox", pioneer, ec);
         check(!ec, name + ": the rekordbox side copies: " + ec.message());
-        fs::copy(fixture / "engine", engine, fs::copy_options::recursive, ec);
+        fs::copy(from / "engine", engine, fs::copy_options::recursive, ec);
         check(!ec, name + ": the Engine side copies: " + ec.message());
-        file = fileInAllThree();
-        // Undo leaves the import counter where a save put it: level before.
-        testing::EngineChangeStick level;
-        level.root = root;
-        level.pioneer = pioneer;
-        level.engine = engine;
-        level.db = pathToUtf8(engine / "Database2" / "m.db");
-        testing::levelImportCounter(level);
+        if (!rigs) {
+            file = fileInAllThree();
+            // Undo leaves the import counter where a save put it: level before.
+            testing::EngineChangeStick level;
+            level.root = root;
+            level.pioneer = pioneer;
+            level.engine = engine;
+            level.db = pathToUtf8(engine / "Database2" / "m.db");
+            testing::levelImportCounter(level);
+        }
         if (!realFileSystem) {
             backup::spaceMeterForTesting() = [this](const fs::path &path, std::error_code &) {
                 backup::SpaceFigures figures;
@@ -610,16 +620,87 @@ void undoFits()
     same(before, stick.contents(), "undo fits: undone");
 }
 
+// The rig's save (tst_LiveFullStick.qml): one memory cue on a rekordbox track.
+std::unique_ptr<PendingChange> memoryCue(const Stick &stick)
+{
+    infrastructure::rekordbox::KaitaiRekordboxReader rekordbox(pathToUtf8(stick.pioneer));
+    for (const auto &track : application::ScanLibrary(rekordbox).execute()) {
+        if (!track.filePath.empty()) {
+            return std::make_unique<AddCueChange>(QStringLiteral("rekordbox"), stick.pioneerQ(),
+                                                  QString::fromStdString(track.sourceId), 30000.0, QStringLiteral("memory"), 0,
+                                                  QString(), QStringLiteral("rig F4"), false, 0.0, QStringLiteral("T"));
+        }
+    }
+    check(false, "the rig's libraries have a track");
+    return nullptr;
+}
+
+// The smallest free room that save goes through with, tried out, to within
+// one cluster of the rig's sticks. For fill_and_run in tools/rig-shakedown.sh.
+void smallestRoom(const std::string &name, const Make &make, bool rigs)
+{
+    constexpr std::uint64_t Cluster = 32 * Kib;
+    Stick stick(name, rigs);
+    const auto before = stick.contents();
+    std::uint64_t asked = 0;
+    {
+        application::CancellationToken token;
+        SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, stick.pioneerQ(), stick.engineQ());
+        asked = SaveContext::roomToPutBack(make(stick)->filesToBackup(ctx));
+    }
+    Editing editing(stick, name);
+    std::uint64_t record = 0;
+    // Tries it with that room, and leaves the stick as it was.
+    const auto goesThrough = [&](std::uint64_t room) {
+        check(editing.session->stage(make(stick)), name + ": staged");
+        const std::uint64_t backups = stick.backupBytes();
+        stick.leave(room);
+        const std::string error = editing.save();
+        if (error.empty() && record == 0) {
+            // The first only: a later one lets the backups before it go.
+            record = stick.backupBytes() - backups;
+        }
+        stick.makeRoom();
+        if (error.empty()) {
+            const std::string undone = editing.undo();
+            check(undone.empty(), name + ": undone: " + undone);
+        } else {
+            check(has(error, "Not saved"), name + ": refused, not failed half way: " + error);
+            editing.session->discard();
+        }
+        same(before, stick.contents(), name + ": as it was after " + std::to_string(room / Kib) + " KB");
+        return error.empty();
+    };
+    std::uint64_t refusedAt = 0;
+    std::uint64_t fitsAt = 8 * Mib;
+    if (!goesThrough(fitsAt)) {
+        check(false, name + ": 8 MB is enough");
+        return;
+    }
+    while (fitsAt - refusedAt > Cluster) {
+        const std::uint64_t middle = (refusedAt + (fitsAt - refusedAt) / 2) / Block * Block;
+        (goesThrough(middle) ? fitsAt : refusedAt) = middle;
+    }
+    std::cout << "  " << name << ": SMALLEST ROOM " << fitsAt / Kib << " KB (its backup takes " << record / Kib
+              << " KB, to put it back it has to have " << asked / Kib << " KB)\n";
+    // Some room for the log, the lock, and a file the edit does not declare.
+    check(fitsAt >= asked && fitsAt <= asked + record + 256 * Kib,
+          name + ": what it takes is the backup and what putting it back could need");
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
 {
     tests::assumeNothingElseRunning();
     if (argc < 2) {
-        std::cerr << "usage: full_stick_save_test <tests/fixtures/one_stick_two_catalogs>\n";
+        std::cerr << "usage: full_stick_save_test <tests/fixtures/one_stick_two_catalogs> [<tests/fixtures/anonymized_library>]\n";
         return 2;
     }
     fixture = pathFromUtf8(argv[1]);
+    if (argc > 2) {
+        rigFixture = pathFromUtf8(argv[2]);
+    }
     qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
     const char *own = std::getenv("FULL_STICK_ROOT");
     realFileSystem = own != nullptr;
@@ -650,7 +731,7 @@ int main(int argc, char **argv)
     };
     const char *only = std::getenv("FULL_STICK_CASE");
     int ran = 0;
-    for (const auto &[name, run] : std::vector<std::pair<std::string, std::function<void()>>>{
+    std::vector<std::pair<std::string, std::function<void()>>> cases{
              {"no-room-for-the-backup", [&] { refused("no-backup", rating, false, backupBytesOf(rating, false) / 2, full); }},
              {"last-byte", [&] { refused("last-byte", rating, false, 0, full); }},
              {"last-byte-playlist", [&] { refused("last-byte-playlist", playlistAdd, true, 0, full); }},
@@ -685,7 +766,12 @@ int main(int argc, char **argv)
              {"filled-rating-undo", [] { filledMeanwhile("filled-rating-undo", rating, false, false); }},
              {"filled-rating-carry-on", [] { filledMeanwhile("filled-rating-carry-on", rating, false, true); }},
              {"filled-playlist-undo", [] { filledMeanwhile("filled-playlist-undo", playlistAdd, true, false); }},
-             {"filled-playlist-carry-on", [] { filledMeanwhile("filled-playlist-carry-on", playlistAdd, true, true); }}}) {
+             {"filled-playlist-carry-on", [] { filledMeanwhile("filled-playlist-carry-on", playlistAdd, true, true); }},
+             {"smallest-room", [] { smallestRoom("smallest-room", memoryCue, false); }}};
+    if (!rigFixture.empty()) {
+        cases.emplace_back("smallest-room-rig", [] { smallestRoom("smallest-room-rig", memoryCue, true); });
+    }
+    for (const auto &[name, run] : cases) {
         if (only && name != only) {
             continue;
         }

@@ -5,10 +5,14 @@
 # SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 # full_stick_save_test (#470) on a small file system of its own, filled for
-# real: a tmpfs of 48 MB inside a container that is gone when it ends. By
+# real: a tmpfs of 96 MB inside a container that is gone when it ends. By
 # hand, for ctest runs the same cases with a made-up full stick. Linux only.
 #
 #   tests/full_stick_save_docker.sh <build folder> [case]
+#
+# The case smallest-room-rig, here only, prints how little room the rig's
+# save goes through with ("SMALLEST ROOM"), for tools/rig-shakedown.sh. Its
+# clusters are 4 KB; exFAT's 32 KB can add one for each file written.
 #
 # IMAGE names the image, which has to be here already: nothing is pulled.
 # It lends only its root folder: this computer's /usr is mounted over it,
@@ -60,8 +64,9 @@ only=()
 
 exec docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
     --user "$(id -u):$(id -g)" \
-    --tmpfs /stick:size=48m,mode=1777 --tmpfs /scratch:size=256m,mode=1777 \
+    --tmpfs /stick:size=96m,mode=1777 --tmpfs /scratch:size=256m,mode=1777 \
     "${mounts[@]}" "${only[@]}" \
     -e FULL_STICK_ROOT=/stick -e TMPDIR=/scratch -e HOME=/scratch/home \
     -e SEABASS_HOME=/scratch/test-home -e SEABASS_IGNORE_REMOVABLE_MEDIA=1 -e QT_QPA_PLATFORM=offscreen \
-    "$image" "$test" "$source_dir/tests/fixtures/one_stick_two_catalogs"
+    "$image" "$test" "$source_dir/tests/fixtures/one_stick_two_catalogs" \
+    "$source_dir/tests/fixtures/anonymized_library"
