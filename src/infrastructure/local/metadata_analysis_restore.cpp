@@ -16,7 +16,9 @@
 #include <system_error>
 #include <utility>
 
+#include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/engine/engine_library_layout.hpp"
+#include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/engine/engine_track_rows.hpp"
 #include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/local/analysis_backup.hpp"
@@ -309,16 +311,44 @@ AnalysisRestorePlanner::AnalysisRestorePlanner(MetadataStore &store, const std::
     std::error_code ec;
     const fs::path database = engine::engineMainDatabasePath(m_stickRoot);
     if (fs::exists(database, ec)) {
+        // One read copy of Engine's library (#467), for the rows compared
+        // with the backup and for the grids measured under their cue
+        // points (#453): both from the same state of it.
         try {
-            m_engineRows = std::make_unique<engine::EngineAnalysisRowAccess>(pathToUtf8(database));
+            m_engineRead = std::make_unique<StickDatabaseRead>(
+                StickDatabaseRead::engine(pathToUtf8(engine::engineLibraryPath(m_stickRoot))));
+            m_engineRows = std::make_unique<engine::EngineAnalysisRowAccess>(*m_engineRead);
+        } catch (const application::OperationCancelled &) {
+            throw;
         } catch (const std::exception &) {
             // Engine's library cannot be read: the catalog read says so on
             // the page, and the other libraries are compared all the same.
+            m_engineRows.reset();
+            m_engineRead.reset();
         }
     }
 }
 
 AnalysisRestorePlanner::~AnalysisRestorePlanner() = default;
+
+engine::LibdjinteropEngineCueWriter *AnalysisRestorePlanner::engineMeter()
+{
+    if (!m_engineMeterTried && m_engineRead) {
+        m_engineMeterTried = true;
+        try {
+            const std::string engineDir = pathToUtf8(engine::engineLibraryPath(m_stickRoot));
+            m_engineMeter = std::make_unique<engine::LibdjinteropEngineCueWriter>(m_engineRead->rootUtf8());
+            m_engineMeter->setAudioRoot(engineDir);
+            m_engineMeter->setOverviewFileRoot(engineDir);
+        } catch (const application::OperationCancelled &) {
+            throw;
+        } catch (const std::exception &) {
+            // Cannot be told: such a track's grid is not offered unasked.
+            m_engineMeter.reset();
+        }
+    }
+    return m_engineMeter.get();
+}
 
 Offer AnalysisRestorePlanner::offerFor(const domain::Track &track, std::int64_t storedRowId,
                                        const CuesAfterRestore *cuesAfter)
@@ -465,7 +495,7 @@ Offer AnalysisRestorePlanner::offerFor(const domain::Track &track, std::int64_t 
             offer.engineRows = one.engineIds;
         }
     }
-    // Each rekordbox set whose grid goes back, under the cue points
+    // Each set and Engine row whose grid goes back, under the cue points
     // set on the grid the stick has (#453): said before anything is
     // ticked, against the cue points as they are and against those the
     // same save leaves where the cues are restored too. The save asks again.
@@ -484,8 +514,30 @@ Offer AnalysisRestorePlanner::offerFor(const domain::Track &track, std::int64_t 
         if (one.standing.kind != Kind::Replaces) {
             continue;
         }
-        // Engine's rows are asked at the save alone.
         if (one.library == AnalysisLibraryEngine) {
+            application::RestoredGridFinding cannotTell{GridOverCues::CannotTell, 0};
+            const auto lookup = m_store.analysisRecord(one.record.id, one.record.contentSha);
+            auto *meter = engineMeter();
+            if (lookup.status != MetadataStore::AnalysisLookup::Status::Found || !lookup.analysis.engineColumns || !meter) {
+                add(today, cannotTell);
+                add(withCues, cannotTell);
+                continue;
+            }
+            for (const std::int64_t id : one.engineIds) {
+                const std::string row = std::to_string(id);
+                add(today, meter->keptGridOverCues(row, *lookup.analysis.engineColumns,
+                                                   application::CuesToMeasure::rowsNow(), {}));
+                const std::vector<domain::CuePoint> *rowAfter = nullptr;
+                if (cuesAfter) {
+                    if (const auto it = cuesAfter->engine.find(id); it != cuesAfter->engine.end()) {
+                        rowAfter = &it->second;
+                    }
+                }
+                add(withCues, meter->keptGridOverCues(row, *lookup.analysis.engineColumns,
+                                                      rowAfter ? application::CuesToMeasure::these(*rowAfter)
+                                                               : application::CuesToMeasure::rowsNow(),
+                                                      cuesAfter ? cuesAfter->gridsOwn : std::vector<domain::CuePoint>{}));
+            }
             continue;
         }
         if (!setsAsked.insert(application::normalizedPathKey(one.analyzePath)).second) {

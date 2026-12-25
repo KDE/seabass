@@ -3262,6 +3262,94 @@ void engineCases(const fs::path &fixture)
         check(offer().kind != Kind::Nothing, "players tempo: a grid changed beside the player's tempo is still offered");
         check(local::writeBackEngineAnalysis(s.engine, id, *kept, &error), "players tempo: the row as kept again " + error);
     }
+
+    // 12 (M3 of #453). Only Engine's row differs from the backup: today's
+    // grid a quarter beat later and a hot cue on one of its beats. The
+    // planner measures Engine's row too (on a copy of the library), so
+    // the offer says the grid would go over the cue and the page can offer
+    // "Restore the grid anyway"; with the cue points restored in the same
+    // save (none on the backup's list), it goes in.
+    {
+        check(local::writeBackEngineAnalysis(s.engine, id, *kept, &error), "engine over cues: the row as kept " + error);
+        // Nothing goes back without the audio: the anonymised library has
+        // none, so a stand-in of some size, taken away at the end.
+        const fs::path audio = pathFromUtf8(track->filePath);
+        const bool standIn = audioBytesOf(*track) == 0;
+        const std::string under = pathToUtf8(s.root);
+        if (!require(pathToUtf8(audio).rfind(under, 0) == 0, "engine over cues: the audio is on the stick copy: "
+                                                                  + pathToUtf8(audio))) {
+            return;
+        }
+        if (standIn) {
+            fs::create_directories(audio.parent_path());
+            replaceFile(audio, std::string(4096, '\0'));
+        }
+        domain::Track engineTrack = *track;
+        engineTrack.catalogRows = {{local::AnalysisLibraryEngine, std::to_string(id), {}, {}, 0.0}};
+        const StoredRow overRow = storeTrack(s, engineTrack, "engine-over-cues");
+        local::MetadataStore store(overRow.databasePath);
+        application::NullProgressReporter progress;
+        application::CancellationToken cancel;
+        const auto summary =
+            local::backUpAnalyses(store, {engineTrack}, {overRow.id}, s.root, local::AnalysisBackupOptions{}, progress, cancel);
+        check(summary.analysesAdded == 1, "engine over cues: the analysis backed up");
+        const auto rowNow = infrastructure::engine::readEngineAnalysisRow(engineDatabase(s), id, &error);
+        if (!require(rowNow.has_value(), "engine over cues: the row is read " + error)) {
+            return;
+        }
+        using Blob = djinterop::engine::v3::beat_data_blob;
+        const auto *start = reinterpret_cast<const std::byte *>(rowNow->columns.beatData.bytes.data());
+        Blob blob = Blob::from_blob(std::vector<std::byte>(start, start + rowNow->columns.beatData.bytes.size()));
+        const auto &grid = blob.adjusted_beat_grid;
+        const double perBeat = (grid[1].sample_offset - grid[0].sample_offset)
+                               / static_cast<double>(grid[1].beat_number - grid[0].beat_number);
+        for (auto &marker : blob.adjusted_beat_grid) {
+            marker.sample_offset += perBeat / 4.0;
+        }
+        for (auto &marker : blob.default_beat_grid) {
+            marker.sample_offset += perBeat / 4.0;
+        }
+        const auto bytes = blob.to_blob();
+        application::EngineAnalysisColumns today = rowNow->columns;
+        today.beatData =
+            application::EngineSqlValue::ofBlob(std::string(reinterpret_cast<const char *>(bytes.data()), bytes.size()));
+        check(infrastructure::engine::writeEngineAnalysisColumns(engineDatabase(s), id, today, &error),
+              "engine over cues: today's grid a quarter beat later " + error);
+        {
+            infrastructure::engine::LibdjinteropEngineCueWriter writer(pathToUtf8(s.engine));
+            const std::string rowId = std::to_string(id);
+            const auto played = writer.playedBeatsMs(rowId);
+            if (!require(played.size() > 6, "engine over cues: today's grid reads")) {
+                return;
+            }
+            domain::CuePoint cue;
+            cue.kind = domain::CuePoint::Kind::Hot;
+            cue.hotCueNumber = 1;
+            cue.positionMs = played[5] + writer.cueTimelineShiftMs(rowId);
+            cue.color = "#FF0000";
+            writer.writeHotCues(rowId, {cue});
+        }
+        using Kind = domain::RestoreAnalysisOffer::Kind;
+        using GridOverCues = domain::RestoreAnalysisOffer::OverCues;
+        const std::string mdbBefore = readFile(s.engine / "Database2" / "m.db");
+        const auto offer = local::AnalysisRestorePlanner(store, {engineTrack}, s.root).offerFor(engineTrack, overRow.id);
+        check(offer.kind == Kind::Replaces && offer.gridOverCues == GridOverCues::OffTheBeat && offer.cuesOffBeat == 1,
+              "engine over cues (M3): only Engine differs, and the offer says 1 cue point ends up off the beat (kind "
+                  + std::to_string(static_cast<int>(offer.kind)) + ", over "
+                  + std::to_string(static_cast<int>(offer.gridOverCues)) + ", " + std::to_string(offer.cuesOffBeat) + ", \"" + offer.refusal + "\")");
+        check(offer.leftOverCues(false), "engine over cues: the offer is left unless answered");
+        check(readFile(s.engine / "Database2" / "m.db") == mdbBefore, "engine over cues: the planner wrote nothing to m.db");
+        local::CuesAfterRestore after;
+        after.engine[id] = {};
+        const auto withCues =
+            local::AnalysisRestorePlanner(store, {engineTrack}, s.root).offerFor(engineTrack, overRow.id, &after);
+        check(withCues.gridOverCuesWithCues == GridOverCues::GoesIn && withCues.gridOverCues == GridOverCues::OffTheBeat,
+              "engine over cues (S1): with the backup's cue points restored too, the grid goes in");
+        check(local::writeBackEngineAnalysis(s.engine, id, *kept, &error), "engine over cues: the row as kept again " + error);
+        if (standIn) {
+            fs::remove(audio);
+        }
+    }
 }
 
 }  // namespace

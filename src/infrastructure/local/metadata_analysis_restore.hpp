@@ -18,9 +18,15 @@
 #include "domain/track.hpp"
 #include "infrastructure/local/metadata_store.hpp"
 
+namespace seabass::infrastructure
+{
+class StickDatabaseRead;
+}
+
 namespace seabass::infrastructure::engine
 {
 class EngineAnalysisRowAccess;
+class LibdjinteropEngineCueWriter;
 }
 
 namespace seabass::infrastructure::local
@@ -92,11 +98,20 @@ public:
                                           const CuesAfterRestore *cuesAfter = nullptr);
 
 private:
+    // Engine's writer on m_engineRead, the read copy of its library,
+    // for measuring a backed-up grid under a row's cue points (#453);
+    // opened at the first track that needs it, null where it cannot be.
+    engine::LibdjinteropEngineCueWriter *engineMeter();
+
     MetadataStore &m_store;
     std::filesystem::path m_stickRoot;
     MetadataStore::AnalysisFrom m_from;
     std::set<std::string> m_present;
+    // Declared before what reads through it.
+    std::unique_ptr<StickDatabaseRead> m_engineRead;
     std::unique_ptr<engine::EngineAnalysisRowAccess> m_engineRows;
+    std::unique_ptr<engine::LibdjinteropEngineCueWriter> m_engineMeter;
+    bool m_engineMeterTried = false;
 };
 
 }  // namespace seabass::infrastructure::local
