@@ -19,6 +19,7 @@
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 #include "gui/edit/changes/add_cue_change.hpp"
+#include "gui/edit/changes/cue_pad_change.hpp"
 
 namespace seabass::gui
 {
@@ -113,6 +114,19 @@ void AddCueController::addCue(const QString &format, const QString &path, const 
     if (m_session->writing()) {
         setErrorMessage(m_session->writeRefusalText());
         return;
+    }
+    // Two edits of one pad that know nothing of each other (#102): the one
+    // saved second would take the other's cue.
+    if (kind == "hot") {
+        for (const auto &pending : m_session->pendingChanges()) {
+            const auto pad = std::dynamic_pointer_cast<const CuePadChange>(pending);
+            if (pad && pad->writesPadOf(format, path, sourceId, hotCueNumber)) {
+                setErrorMessage(QStringLiteral("Hot cue %1 has a change that is not saved yet, so no cue was added to it. Save "
+                                               "that change or take it back, then add the cue.")
+                                    .arg(hotCueNumber));
+                return;
+            }
+        }
     }
 
     auto change = std::make_unique<AddCueChange>(format, path, sourceId, positionMs, kind, hotCueNumber, color, comment,

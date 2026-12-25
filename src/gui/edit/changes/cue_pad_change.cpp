@@ -478,6 +478,15 @@ QStringList CuePadChange::formatsTouched() const
     return formats;
 }
 
+bool CuePadChange::writesPadOf(const QString &format, const QString &libraryPath, const QString &sourceId, int pad) const
+{
+    const bool engine = format == QLatin1String("engine");
+    const CatalogRows &rows = engine ? m_rows.engine : format == QLatin1String("onelibrary") ? m_rows.oneLibrary : m_rows.rekordbox;
+    return pad == m_edit.pad
+        && application::samePath(libraryPath.toStdString(), (engine ? m_enginePath : m_pioneerRoot).toStdString())
+        && std::any_of(rows.ids.begin(), rows.ids.end(), [&](std::int64_t id) { return QString::number(id) == sourceId; });
+}
+
 domain::Track CuePadChange::rowOf(const std::string &format, const CatalogRows &rows) const
 {
     domain::Track row;
@@ -794,6 +803,7 @@ void CuePadChange::write(SaveContext &ctx, Plan &plan, QString &at)
 ChangeOutcome CuePadChange::apply(SaveContext &ctx)
 {
     m_rekordboxCues.reset();
+    m_whyLeftAlone.clear();
     const QString title = subject();
     // The raw text goes to the log, for whoever is asked about it.
     const auto logged = [&](const std::exception &e) {
@@ -824,6 +834,7 @@ ChangeOutcome CuePadChange::apply(SaveContext &ctx)
         }
     }
     if (!why.isEmpty()) {
+        m_whyLeftAlone = why;
         ctx.addSummaryNote(QStringLiteral("\"%1\" was left alone in every library: %2").arg(title, why));
         ctx.log().record(std::string(Label) + ": left \"" + title.toStdString() + "\" alone: " + why.toStdString());
         return ChangeOutcome::leaveAlone();

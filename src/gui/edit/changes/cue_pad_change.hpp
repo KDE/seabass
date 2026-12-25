@@ -94,6 +94,16 @@ public:
     std::vector<RekordboxWrite> rekordboxWrites() const override;
     ChangeOutcome apply(SaveContext &ctx) override;
 
+    // For a page to show, and to merge the next edit of the pad with.
+    StagedPad staged() const { return {m_edit, m_rows, m_held}; }
+    const std::string &filePath() const { return m_filePath; }
+    // Whether it writes the pad of this row of a library: the ids are those
+    // an Add Cue names its track by.
+    bool writesPadOf(const QString &format, const QString &libraryPath, const QString &sourceId, int pad) const;
+    // Why the last save left it alone, as its note says after "... was left
+    // alone in every library: ". Empty when it did not. Once the save is over.
+    QString whyLeftAlone() const { return m_whyLeftAlone; }
+
 private:
     struct Library;
     struct Plan;
@@ -115,6 +125,7 @@ private:
     PadHeld m_held;
     // What the last apply() left in rekordbox's cue list.
     std::optional<std::vector<domain::CuePoint>> m_rekordboxCues;
+    QString m_whyLeftAlone;
 };
 
 // Whether an Add Cue for pad `pad` of the track is among the changes staged
