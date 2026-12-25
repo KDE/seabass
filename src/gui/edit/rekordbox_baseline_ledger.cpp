@@ -71,6 +71,15 @@ BaselineAtSaveStart readBaselineAtSaveStart(const SaveContext &ctx)
     if (ctx.rekordboxPath().isEmpty()) {
         return start;  // a save that cannot write the rekordbox side keeps out of it
     }
+    // The record's companion (#368) goes wherever the record goes: into the
+    // save's backups when it is there, so Undo puts the two back together.
+    {
+        const fs::path more = infrastructure::paths::stickRekordboxBaselineMore(pathFromUtf8(stickRoot));
+        std::error_code moreEc;
+        if (infrastructure::existsAsWindowsSaysIt(more, moreEc) && !moreEc) {
+            start.moreFile = pathToUtf8(more);
+        }
+    }
     const fs::path file = infrastructure::paths::stickRekordboxBaseline(pathFromUtf8(stickRoot));
     std::error_code ec;
     const bool there = infrastructure::existsAsWindowsSaysIt(file, ec);

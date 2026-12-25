@@ -77,7 +77,11 @@ std::vector<BackupTarget> RecordRekordboxBaselineChange::filesToBackup(SaveConte
     target.file = pathToUtf8(infrastructure::paths::stickRekordboxBaseline(pathFromUtf8(m_stickRoot)));
     target.label = rekordboxExportSyncOwner().toStdString();
     target.removeOnRestoreIfAbsent = true;
-    return {target};
+    // The record's companion (#368) with it: Undo puts back both or
+    // neither, and takes away one the save was the first to write.
+    BackupTarget more = target;
+    more.file = pathToUtf8(infrastructure::paths::stickRekordboxBaselineMore(pathFromUtf8(m_stickRoot)));
+    return {target, more};
 }
 
 void RecordRekordboxBaselineChange::beforeSave(SaveContext &ctx)

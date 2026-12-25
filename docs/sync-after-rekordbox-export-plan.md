@@ -137,6 +137,16 @@ than on the computer because:
 A mirror under `localMetadataDir()` can follow if wanted; v1 does not
 need it.
 
+Beside it, `<stick>/Seabass/rekordbox-baseline-more.tsv.gz`
+(`paths::stickRekordboxBaselineMore`, #368): the record's companion for
+facts format version 1 has no room for (the genre first), so the record
+stays version 1, which Seabass 1.0 reads. Its header carries the record's
+`#sha256` value; its bound lines count only beside that very record, so a
+record 1.0 rewrote or put back leaves them "not recorded". Everything that
+treats the record specially treats the companion the same: it is backed
+up and undone with it. Grammar and rules in
+`src/infrastructure/local/rekordbox_baseline_more_file.hpp`.
+
 Format: TSV, deflated with the existing zlib compressor, escaping and
 the closing `#sha256` line as in `BackupManifest`
 (`src/application/backup_manifest.hpp`):

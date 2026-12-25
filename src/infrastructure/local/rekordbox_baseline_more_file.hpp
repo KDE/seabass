@@ -1,0 +1,205 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+#pragma once
+
+#include <cstddef>
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// The companion of the rekordbox record (#368):
+// <stick>/Seabass/rekordbox-baseline-more.tsv.gz
+// (paths::stickRekordboxBaselineMore), beside the record
+// (rekordbox_baseline_file.hpp). Facts the record's format version 1 has
+// no room for live here, so the record itself stays version 1, which every
+// Seabass 1.0 reads (1.0 refuses any other version, and a stick taken back
+// to 1.0 would lose its record). 1.0 never opens this file: it reads the
+// record as before, and when it writes the record, the companion's bound
+// lines stop counting (below), which reads as "not recorded", never as a
+// value.
+//
+// Format version 1: gzip around tab-separated text, the record's helpers
+// and escapes (tab, newline and backslash as \t \n \\ in every field after
+// the binding):
+//
+//   seabass-rekordbox-baseline-more<TAB>1<TAB>recordHash<TAB>writer
+//   kind<TAB>binding<TAB>pathKey<TAB>field...
+//   #sha256<TAB>hex-of-everything-above
+//
+// recordHash is the value of the record's own #sha256 line when this file
+// was written, empty when the stick had no record. A line's binding is
+// b (bound: it describes the stick as that record describes it, and counts
+// only while the record on the stick is that one) or f (free: it counts
+// whatever the record is). Fields after the ones a kind knows are ignored;
+// a line of a kind this Seabass does not know is skipped by the reader and
+// kept, byte for byte, when the file is written again.
+//
+// Kinds:
+//   g b pathKey genre   -- the track's genre as both libraries had it
+//                          (#368). An empty genre is "no genre"; a track
+//                          without a g line is "not recorded".
+//   d f pathKey date artist title length
+//                       -- reserved for the deleted-tracks record of
+//                          another branch; its meaning is not read here,
+//                          its lines are kept like an unknown kind's.
+//
+// THE INVARIANT a writer of g keeps (and the planner relies on): the g
+// lines are written only after both libraries hold those genres (after the
+// save's commit, after the record), so a bound g line never claims a state
+// the libraries were not in. A save that changes only genres leaves the
+// record and its hash alone; cut off between the libraries and this file,
+// it leaves the previous g lines, which still count as bound and still
+// say what the libraries held before that save. Undo Last Save puts this
+// file back with the record (both are backup targets of a save). 1.0's
+// Undo puts back the record alone: a record from another save does not
+// fit the hash, so g is not recorded; one that fits is the record the g
+// lines were written with, and 1.0 never writes a genre, so the libraries
+// it puts back hold what they held then.
+namespace seabass::infrastructure::local
+{
+
+inline constexpr int RekordboxBaselineMoreFormatVersion = 1;
+
+// The kinds this Seabass writes or reserves.
+inline constexpr std::string_view GenreKind = "g";
+inline constexpr std::string_view DeletedKind = "d";
+
+// One line of the companion. `raw` is the line as it was in the file
+// (without its newline), empty for a line not read from one; a line kept
+// from the file is written back as `raw`, byte for byte.
+struct BaselineMoreLine
+{
+    std::string kind;
+    bool bound = false;
+    std::string pathKey;
+    std::vector<std::string> fields;  // after pathKey, unescaped
+    std::string raw;
+
+    bool operator==(const BaselineMoreLine &other) const
+    {
+        return kind == other.kind && bound == other.bound && pathKey == other.pathKey && fields == other.fields;
+    }
+};
+
+// What the companion says once it has been weighed against the record on
+// the stick.
+struct BaselineMoreReading
+{
+    enum class File
+    {
+        Missing,  // no companion: nothing is recorded
+        Damaged,  // there and refused (`error`): nothing is recorded
+        Read,
+    };
+    File companion = File::Missing;
+    // The record beside it: Missing, Damaged (refused by
+    // readRekordboxBaselineHash) or Read with its hash in recordHash.
+    File record = File::Missing;
+    std::string recordHash;
+    // The companion's own header value (when Read).
+    std::string boundToHash;
+    std::string writer;
+    // Why the companion or the record was refused; the companion's
+    // reason first.
+    std::string error;
+    // Every line of the companion in file order, every kind, counted or
+    // not: what a writer keeps.
+    std::vector<BaselineMoreLine> lines;
+
+    // The companion was read, the record was read, and the companion was
+    // written with that very record: its b lines count.
+    bool boundLinesCount() const
+    {
+        return companion == File::Read && record == File::Read && !boundToHash.empty() && boundToHash == recordHash;
+    }
+    // Whether `line` counts: an f line whenever the companion was read, a b
+    // line when boundLinesCount().
+    bool counts(const BaselineMoreLine &line) const
+    {
+        return companion == File::Read && (!line.bound || boundLinesCount());
+    }
+    // Whether the known `kind` is recorded at all (its binding is the
+    // kind's: g bound, d free). An unknown kind is never recorded.
+    bool kindRecorded(std::string_view kind) const;
+    // The lines of `kind` that count.
+    std::vector<BaselineMoreLine> countedLines(std::string_view kind) const;
+};
+
+// Reads the companion and the record's hash. Never throws for what is on
+// the stick: a missing, unreadable or refused file is said in the result
+// (refused: bad gzip, magic, version, #sha256 line, escape, a line with no
+// kind, binding or pathKey, or a binding other than b and f).
+BaselineMoreReading readRekordboxBaselineMore(const std::filesystem::path &stickRoot);
+
+// The genres recorded, as the planner asks: per track, nullopt for "not
+// recorded" and "" for "recorded, no genre".
+struct RecordedGenres
+{
+    // g is recorded: the companion and the record read and fit.
+    bool recorded = false;
+    std::map<std::string, std::string> byPathKey;
+
+    std::optional<std::string> genreOf(const std::string &pathKey) const
+    {
+        if (!recorded) {
+            return std::nullopt;
+        }
+        const auto at = byPathKey.find(pathKey);
+        return at == byPathKey.end() ? std::nullopt : std::optional<std::string>(at->second);
+    }
+};
+// A g line with no genre field, with an empty pathKey, with the binding f,
+// or whose pathKey has a second g line, records nothing for its track.
+RecordedGenres recordedGenres(const BaselineMoreReading &reading);
+
+// What a write did beside writing.
+struct BaselineMoreWriteNote
+{
+    // The companion there was refused (Damaged, never another version):
+    // it records nothing, and the new file replaces it.
+    bool replacedDamaged = false;
+    std::string damage;
+    // b lines of other kinds dropped because the record is a new one.
+    std::size_t staleBoundDropped = 0;
+};
+
+// Replaces every line of `kind` with `lines` and writes the companion bound
+// to the record on the stick now. Call it after the record is written in
+// the same save. Read first: every line of another kind is kept as it was
+// in the file, except that when the record's hash is not the one the file
+// was written with, every b line of every kind (unknown ones too) goes
+// first; f lines always stay. The new lines come after the kept ones.
+//
+// `beforeWrite` is called with the file's path (UTF-8) before anything on
+// the stick changes (SaveContext::backupOnceRemovable), then the file is
+// replaced with writeFileDurablyAtomic.
+//
+// False with `error` set and nothing written when: a line is not of
+// `kind`, `kind` is empty or holds anything but lowercase ASCII letters, a
+// line is bound while the stick has no record (there is nothing to bind
+// to), a g line has an empty pathKey, the binding f or other than one
+// field, two g lines share a pathKey; the record or the companion cannot
+// be read from the stick (an unreadable record, a companion of another
+// version, which a newer Seabass wrote); the stick root is not a directory;
+// the write fails. A companion that is damaged in any other way is
+// replaced (`note`). `beforeWrite` and `error` are required; `note` may be
+// null.
+bool writeRekordboxBaselineMoreKind(const std::filesystem::path &stickRoot, std::string_view kind,
+                                    const std::vector<BaselineMoreLine> &lines,
+                                    const std::function<void(const std::string &)> &beforeWrite, std::string *error,
+                                    BaselineMoreWriteNote *note = nullptr);
+
+// writeRekordboxBaselineMoreKind for g: one bound line per track, "" for a
+// track recorded with no genre.
+bool writeRekordboxBaselineGenres(const std::filesystem::path &stickRoot,
+                                  const std::map<std::string, std::string> &genreByPathKey,
+                                  const std::function<void(const std::string &)> &beforeWrite, std::string *error,
+                                  BaselineMoreWriteNote *note = nullptr);
+
+}  // namespace seabass::infrastructure::local

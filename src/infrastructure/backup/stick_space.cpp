@@ -49,6 +49,10 @@ bool isAnalysisFile(const fs::path &path)
 
 // The catalogs a save can rewrite whole. Small next to the analysis
 // files, but a save that only touches settings backs up exactly these.
+// With Seabass's rekordbox record and its companion (#368): every save
+// that writes a catalog backs them up too (save_loop.cpp), so they are
+// part of the same backup. paths::stickRekordboxBaseline and
+// stickRekordboxBaselineMore, spelled out like the rest.
 std::uint64_t catalogBytes(const fs::path &stickRoot)
 {
     static const char *const catalogs[] = {
@@ -56,6 +60,8 @@ std::uint64_t catalogBytes(const fs::path &stickRoot)
         "PIONEER/rekordbox/exportExt.pdb",
         "PIONEER/rekordbox/exportLibrary.db",
         "Engine Library/Database2/m.db",
+        "Seabass/rekordbox-baseline.tsv.gz",
+        "Seabass/rekordbox-baseline-more.tsv.gz",
     };
     std::uint64_t total = 0;
     std::error_code ec;

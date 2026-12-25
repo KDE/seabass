@@ -1,0 +1,579 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// The rekordbox record's companion (#368,
+// src/infrastructure/local/rekordbox_baseline_more_file.hpp): facts the
+// record's version 1 has no room for, bound to the record by its #sha256
+// line. A bound line that counts against a record it was not written with
+// would be a genre "recorded" from a state the libraries are not in, and
+// the planner would tick a change on it. So every way the binding can come
+// apart is a case here, with Seabass 1.0's reader and writer of the record
+// (format version 1, the grammar of the record file today: the code since
+// 1.0.6 moved gzip into gzip_text and added the RecordsOwnSaves suffix of
+// the writer field, which 1.0 reads as part of the writer).
+//
+//  1. Round trip: genres with escapes, "no genre" apart from "not recorded".
+//  2. Writing g leaves a d line and unknown kinds byte for byte; writing d
+//     leaves g the same.
+//  3. A new record: stale b lines of every kind go, f lines stay.
+//  4. No record: g not recorded, d counts; a bound line is refused.
+//  5. A damaged companion records nothing; the writer replaces it, but not
+//     one of another version.
+//  6. A damaged record: b lines do not count, f lines do; the writer
+//     refuses.
+//  7. 1.0 compatibility: 1.0's reader reads the record with the companion
+//     beside it, unchanged by it; 1.0's writer rewrites the record and g is
+//     no longer recorded while d counts.
+//  8. A crash between the writes of a save: genre-only (the old g still
+//     counts, and is what the libraries held before that save), and a save
+//     that wrote a new record (g not recorded).
+//  9. 1.0's Undo puts back the record alone: from another save's record g
+//     is not recorded; to the record g was written with, g is that save's.
+// 10. The reader's per-track rules: duplicate, missing field, binding f,
+//     extra fields.
+// 11. The writer refuses lines it cannot write, writing nothing.
+
+#include "infrastructure/local/rekordbox_baseline_more_file.hpp"
+
+#include <algorithm>
+#include <cassert>
+#include <map>
+#include <optional>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include <zlib.h>
+
+#include "infrastructure/hashing/sha256.hpp"
+#include "infrastructure/local/rekordbox_baseline_file.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+#include "scratch_path.hpp"
+
+namespace fs = std::filesystem;
+using seabass::pathFromUtf8;
+using seabass::domain::BaselineTrack;
+using seabass::domain::RekordboxBaseline;
+using namespace seabass::infrastructure::local;
+namespace paths = seabass::infrastructure::paths;
+namespace hashing = seabass::infrastructure::hashing;
+using File = BaselineMoreReading::File;
+
+namespace
+{
+
+const auto NoHook = [](const std::string &) {};
+
+fs::path freshStick(const std::string &name)
+{
+    const fs::path root = seabass::testing::scratchRoot() / "rekordbox_baseline_more_file_test" / pathFromUtf8(name);
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    fs::create_directories(root);
+    return root;
+}
+
+std::string readBytes(const fs::path &file)
+{
+    std::ifstream in(file, std::ios::binary);
+    assert(in);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+void writeBytes(const fs::path &file, const std::string &bytes)
+{
+    fs::create_directories(file.parent_path());
+    std::ofstream out(file, std::ios::binary | std::ios::trunc);
+    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    assert(out);
+}
+
+std::string gzip(const std::string &text)
+{
+    z_stream s{};
+    assert(deflateInit2(&s, Z_DEFAULT_COMPRESSION, Z_DEFLATED, 15 + 16, 8, Z_DEFAULT_STRATEGY) == Z_OK);
+    std::string out(deflateBound(&s, static_cast<uLong>(text.size())) + 32, '\0');
+    s.next_in = reinterpret_cast<Bytef *>(const_cast<char *>(text.data()));
+    s.avail_in = static_cast<uInt>(text.size());
+    s.next_out = reinterpret_cast<Bytef *>(out.data());
+    s.avail_out = static_cast<uInt>(out.size());
+    assert(deflate(&s, Z_FINISH) == Z_STREAM_END);
+    out.resize(s.total_out);
+    deflateEnd(&s);
+    return out;
+}
+
+std::string gunzip(const std::string &bytes)
+{
+    z_stream s{};
+    assert(inflateInit2(&s, 15 + 16) == Z_OK);
+    std::string out;
+    char buffer[65536];
+    s.next_in = reinterpret_cast<Bytef *>(const_cast<char *>(bytes.data()));
+    s.avail_in = static_cast<uInt>(bytes.size());
+    int result = Z_OK;
+    while (result != Z_STREAM_END) {
+        s.next_out = reinterpret_cast<Bytef *>(buffer);
+        s.avail_out = sizeof buffer;
+        result = inflate(&s, Z_NO_FLUSH);
+        assert(result == Z_OK || result == Z_STREAM_END);
+        out.append(buffer, sizeof buffer - s.avail_out);
+    }
+    inflateEnd(&s);
+    return out;
+}
+
+std::string sealed(const std::string &body)
+{
+    return body + "#sha256\t" + hashing::toHex(hashing::Sha256::of(body)) + "\n";
+}
+
+fs::path companionOf(const fs::path &stick)
+{
+    return paths::stickRekordboxBaselineMore(stick);
+}
+
+fs::path recordOf(const fs::path &stick)
+{
+    return paths::stickRekordboxBaseline(stick);
+}
+
+std::string companionText(const fs::path &stick)
+{
+    return gunzip(readBytes(companionOf(stick)));
+}
+
+void plantCompanion(const fs::path &stick, const std::string &hash, const std::string &lines)
+{
+    writeBytes(companionOf(stick), gzip(sealed("seabass-rekordbox-baseline-more\t1\t" + hash + "\tSeabass\n" + lines)));
+}
+
+bool contains(const std::string &haystack, const std::string &needle)
+{
+    return haystack.find(needle) != std::string::npos;
+}
+
+// A record as this Seabass writes it, or (`asOneZero`) as 1.0 does: 1.0's
+// serialize wrote the writer field as it is, which is today's with
+// authorUnknown set; everything else of the grammar is the same.
+RekordboxBaseline record(std::uint64_t sequence, bool asOneZero = false)
+{
+    RekordboxBaseline b;
+    b.pdbSequence = sequence;
+    b.engineUuid = "uuid";
+    b.recordedAtUnix = 1700000000 + static_cast<std::int64_t>(sequence);
+    b.writer = asOneZero ? "Seabass 1.0.6" : "Seabass test";
+    b.authorUnknown = asOneZero;
+    BaselineTrack t;
+    t.pathKey = "contents/one.mp3";
+    t.stickRelativePath = "Contents/One.mp3";
+    t.bpm = 120.0;
+    t.durationMs = 1000 * static_cast<int>(sequence % 1000);
+    b.tracks = {t};
+    return b;
+}
+
+std::string writeRecord(const fs::path &stick, const RekordboxBaseline &b)
+{
+    std::string error;
+    assert(writeRekordboxBaseline(stick, b, NoHook, &error) && error.empty());
+    const auto hash = readRekordboxBaselineHash(stick, &error);
+    assert(hash && error.empty() && hash->size() == 64);
+    return *hash;
+}
+
+bool writeGenres(const fs::path &stick, const std::map<std::string, std::string> &genres,
+                 BaselineMoreWriteNote *note = nullptr, std::string *errorOut = nullptr)
+{
+    std::string error;
+    const bool ok = writeRekordboxBaselineGenres(stick, genres, NoHook, &error, note);
+    assert(ok == error.empty());
+    if (errorOut != nullptr) {
+        *errorOut = error;
+    }
+    return ok;
+}
+
+// The genre of `key` as the planner would read it now.
+std::optional<std::string> genreNow(const fs::path &stick, const std::string &key)
+{
+    return recordedGenres(readRekordboxBaselineMore(stick)).genreOf(key);
+}
+
+const std::string DLine = "d\tf\tcontents/gone.mp3\t2026-12-24\tSome Artist\tSome Title\t312000";
+const std::string ZFree = "z\tf\tcontents/z.mp3\tfuture\tfield\\ttab\tmore";
+const std::string ZBound = "z\tb\tcontents/z.mp3\tbound future";
+
+}  // namespace
+
+int main()
+{
+    const std::string K1 = "contents/one.mp3";
+    const std::string K2 = "contents/two.mp3";
+    const std::string K3 = "contents/drei ☃\tx\\y.mp3";
+    const std::string K4 = "contents/never.mp3";
+
+    // 1. Round trip.
+    {
+        const fs::path stick = freshStick("round_trip");
+        const std::string hash = writeRecord(stick, record(10));
+        int hooked = 0;
+        std::string hookedPath;
+        std::string error;
+        BaselineMoreWriteNote note;
+        assert(writeRekordboxBaselineGenres(
+            stick, {{K1, "House"}, {K2, ""}, {K3, "Drum\t& Bass\n\\ ☃"}},
+            [&](const std::string &path) {
+                ++hooked;
+                hookedPath = path;
+                assert(!fs::exists(companionOf(stick)) && "the hook runs before the file is written");
+            },
+            &error, &note));
+        assert(error.empty() && hooked == 1 && pathFromUtf8(hookedPath) == companionOf(stick));
+        assert(!note.replacedDamaged && note.staleBoundDropped == 0);
+        const std::string text = companionText(stick);
+        assert(text.rfind("seabass-rekordbox-baseline-more\t1\t" + hash + "\tSeabass\n", 0) == 0
+               && "the header carries the record's #sha256 value");
+
+        const BaselineMoreReading reading = readRekordboxBaselineMore(stick);
+        assert(reading.companion == File::Read && reading.record == File::Read && reading.error.empty());
+        assert(reading.boundToHash == hash && reading.recordHash == hash && reading.boundLinesCount());
+        assert(reading.kindRecorded(GenreKind) && reading.kindRecorded(DeletedKind) && !reading.kindRecorded("z"));
+        assert(reading.lines.size() == 3 && reading.countedLines(GenreKind).size() == 3);
+        const RecordedGenres genres = recordedGenres(reading);
+        assert(genres.recorded);
+        assert(genres.genreOf(K1) == std::optional<std::string>("House"));
+        assert(genres.genreOf(K2) == std::optional<std::string>("") && "recorded, no genre");
+        assert(genres.genreOf(K3) == std::optional<std::string>("Drum\t& Bass\n\\ ☃"));
+        assert(!genres.genreOf(K4) && "a track without a g line is not recorded");
+        std::cout << "case 1 (round trip; no genre apart from not recorded) OK\n";
+    }
+
+    // 2. Other kinds are kept byte for byte.
+    {
+        const fs::path stick = freshStick("keep_other_kinds");
+        const std::string hash = writeRecord(stick, record(11));
+        plantCompanion(stick, hash, "g\tb\t" + K1 + "\tOld\n" + DLine + "\n" + ZFree + "\n" + ZBound + "\n");
+        assert(genreNow(stick, K1) == std::optional<std::string>("Old"));
+        assert(writeGenres(stick, {{K1, "New"}}));
+        std::string text = companionText(stick);
+        assert(contains(text, "\n" + DLine + "\n") && contains(text, "\n" + ZFree + "\n")
+               && contains(text, "\n" + ZBound + "\n") && "other kinds kept, the unknown bound one too");
+        assert(!contains(text, "\tOld\n") && contains(text, "g\tb\t" + K1 + "\tNew\n"));
+        assert(genreNow(stick, K1) == std::optional<std::string>("New"));
+        BaselineMoreReading reading = readRekordboxBaselineMore(stick);
+        assert(reading.countedLines(DeletedKind).size() == 1);
+        assert((reading.countedLines(DeletedKind)[0].fields
+                == std::vector<std::string>{"2026-12-24", "Some Artist", "Some Title", "312000"}));
+        assert(reading.countedLines("z").size() == 2);
+
+        // Another session's d lines written: g stays as it was, byte for byte.
+        const std::string gLine = "g\tb\t" + K1 + "\tNew\n";
+        std::string error;
+        assert(writeRekordboxBaselineMoreKind(
+            stick, DeletedKind, {{"d", false, "contents/other.mp3", {"2026-12-25", "A", "T", "1"}, {}}}, NoHook, &error));
+        text = companionText(stick);
+        assert(contains(text, "\n" + gLine) && !contains(text, DLine) && contains(text, "\n" + ZFree + "\n"));
+        assert(genreNow(stick, K1) == std::optional<std::string>("New"));
+        std::cout << "case 2 (writing one kind keeps the others byte for byte) OK\n";
+    }
+
+    // 3. A new record: stale b lines go first, of every kind; f lines stay.
+    {
+        const fs::path stick = freshStick("stale_bound");
+        const std::string first = writeRecord(stick, record(12));
+        plantCompanion(stick, first, "g\tb\t" + K1 + "\tOld\n" + DLine + "\n" + ZFree + "\n" + ZBound + "\n");
+        const std::string second = writeRecord(stick, record(13));
+        assert(first != second);
+        assert(!genreNow(stick, K1) && "a new record: the old g no longer counts");
+        assert(readRekordboxBaselineMore(stick).countedLines(DeletedKind).size() == 1 && "d counts all the same");
+
+        BaselineMoreWriteNote note;
+        assert(writeGenres(stick, {{K2, "Techno"}}, &note));
+        assert(note.staleBoundDropped == 1 && "the unknown bound z line went");
+        const std::string text = companionText(stick);
+        assert(contains(text, "\t" + second + "\t") && !contains(text, first));
+        assert(!contains(text, ZBound) && contains(text, "\n" + DLine + "\n") && contains(text, "\n" + ZFree + "\n"));
+        assert(!genreNow(stick, K1) && genreNow(stick, K2) == std::optional<std::string>("Techno"));
+
+        // Another kind written over a new record drops stale g lines too.
+        writeRecord(stick, record(14));
+        std::string error;
+        assert(writeRekordboxBaselineMoreKind(stick, DeletedKind, {}, NoHook, &error, &note));
+        assert(note.staleBoundDropped == 1 && !contains(companionText(stick), "Techno"));
+        std::cout << "case 3 (a new record: stale bound lines of every kind go, free ones stay) OK\n";
+    }
+
+    // 4. No record.
+    {
+        const fs::path stick = freshStick("no_record");
+        plantCompanion(stick, "", "g\tb\t" + K1 + "\tHouse\n" + DLine + "\n");
+        BaselineMoreReading reading = readRekordboxBaselineMore(stick);
+        assert(reading.companion == File::Read && reading.record == File::Missing && reading.error.empty());
+        assert(!reading.kindRecorded(GenreKind) && reading.kindRecorded(DeletedKind));
+        assert(!recordedGenres(reading).recorded && !genreNow(stick, K1));
+        assert(reading.countedLines(DeletedKind).size() == 1);
+
+        // A record that came and went: the companion bound to it, the record gone.
+        const fs::path gone = freshStick("record_gone");
+        const std::string hash = writeRecord(gone, record(15));
+        plantCompanion(gone, hash, "g\tb\t" + K1 + "\tHouse\n" + DLine + "\n");
+        fs::remove(recordOf(gone));
+        reading = readRekordboxBaselineMore(gone);
+        assert(reading.record == File::Missing && !reading.kindRecorded(GenreKind) && !genreNow(gone, K1));
+        assert(reading.countedLines(DeletedKind).size() == 1);
+
+        const std::string before = readBytes(companionOf(stick));
+        std::string error;
+        assert(!writeGenres(stick, {{K1, "House"}}, nullptr, &error) && contains(error, "no record"));
+        assert(readBytes(companionOf(stick)) == before && "refused: nothing written");
+        BaselineMoreWriteNote note;
+        assert(writeRekordboxBaselineMoreKind(stick, DeletedKind,
+                                              {{"d", false, "contents/x.mp3", {"2026-12-25", "A", "T", "1"}, {}}},
+                                              NoHook, &error, &note));
+        assert(note.staleBoundDropped == 1 && "a bound line with no record never counts and goes");
+        assert(contains(companionText(stick), "seabass-rekordbox-baseline-more\t1\t\tSeabass\n"));
+        std::cout << "case 4 (no record: g not recorded, d counts, bound lines refused) OK\n";
+    }
+
+    // 5. A damaged companion records nothing.
+    {
+        const fs::path stick = freshStick("damaged");
+        const std::string hash = writeRecord(stick, record(16));
+        const std::string header = "seabass-rekordbox-baseline-more\t1\t" + hash + "\tSeabass\n";
+        const std::string good = header + "g\tb\t" + K1 + "\tHouse\n" + DLine + "\n";
+        struct Damage
+        {
+            const char *name;
+            std::string bytes;
+            bool otherVersion;
+        };
+        std::string flipped = gzip(sealed(good));
+        std::string badTrailer = sealed(good);
+        badTrailer[header.size() + 7] = 'X';  // the body changed under its #sha256 line
+        const std::vector<Damage> damages = {
+            {"bad magic", gzip(sealed("seabass-rekordbox-baseline\t1\t" + hash + "\tSeabass\ng\tb\t" + K1 + "\tHouse\n")), false},
+            {"version 2", gzip(sealed("seabass-rekordbox-baseline-more\t2\t" + hash + "\tSeabass\n" + DLine + "\n")), true},
+            {"bad trailer", gzip(badTrailer), false},
+            {"no trailer", gzip(good), false},
+            {"bad escape", gzip(sealed(header + "g\tb\t" + K1 + "\tHou\\qse\n" + DLine + "\n")), false},
+            {"bad escape in an unknown kind", gzip(sealed(header + "z\tf\tk\t\\q\n" + DLine + "\n")), false},
+            {"binding x", gzip(sealed(header + "g\tx\t" + K1 + "\tHouse\n" + DLine + "\n")), false},
+            {"no pathKey", gzip(sealed(header + "d\tf\n")), false},
+            {"bad header hash", gzip(sealed("seabass-rekordbox-baseline-more\t1\tnothex\tSeabass\n" + DLine + "\n")), false},
+            {"short header", gzip(sealed("seabass-rekordbox-baseline-more\t1\t" + hash + "\n" + DLine + "\n")), false},
+            {"truncated gzip", flipped.substr(0, flipped.size() / 2), false},
+            {"not gzip", sealed(good), false},
+            {"empty", std::string(), false},
+        };
+        for (const Damage &damage : damages) {
+            writeBytes(companionOf(stick), damage.bytes);
+            const BaselineMoreReading reading = readRekordboxBaselineMore(stick);
+            if (reading.companion != File::Damaged || reading.error.empty()) {
+                std::cerr << "not refused: " << damage.name << "\n";
+                return 1;
+            }
+            assert(reading.record == File::Read && reading.lines.empty());
+            assert(!reading.kindRecorded(GenreKind) && !reading.kindRecorded(DeletedKind));
+            assert(!recordedGenres(reading).recorded && reading.countedLines(DeletedKind).empty());
+
+            BaselineMoreWriteNote note;
+            std::string error;
+            const bool written = writeGenres(stick, {{K2, "Techno"}}, &note, &error);
+            if (damage.otherVersion) {
+                assert(!written && contains(error, "another version"));
+                assert(readBytes(companionOf(stick)) == damage.bytes && "a newer Seabass's file is left alone");
+            } else {
+                assert(written && note.replacedDamaged && !note.damage.empty());
+                assert(genreNow(stick, K2) == std::optional<std::string>("Techno") && !genreNow(stick, K1));
+                assert(!contains(companionText(stick), "Some Artist") && "nothing of a damaged file is carried over");
+            }
+        }
+        std::cout << "case 5 (a damaged companion records nothing: " << damages.size() << " kinds of damage) OK\n";
+    }
+
+    // 6. A damaged record.
+    {
+        const fs::path stick = freshStick("damaged_record");
+        const std::string hash = writeRecord(stick, record(17));
+        plantCompanion(stick, hash, "g\tb\t" + K1 + "\tHouse\n" + DLine + "\n");
+        std::string recordText = gunzip(readBytes(recordOf(stick)));
+        recordText[recordText.find("contents/one.mp3")] = 'C';  // under its own #sha256 line
+        writeBytes(recordOf(stick), gzip(recordText));
+        const BaselineMoreReading reading = readRekordboxBaselineMore(stick);
+        assert(reading.companion == File::Read && reading.record == File::Damaged && !reading.error.empty());
+        assert(!reading.kindRecorded(GenreKind) && !genreNow(stick, K1));
+        assert(reading.countedLines(DeletedKind).size() == 1);
+        const std::string before = readBytes(companionOf(stick));
+        std::string error;
+        assert(!writeGenres(stick, {{K1, "House"}}, nullptr, &error) && contains(error, "cannot be read"));
+        assert(readBytes(companionOf(stick)) == before);
+        std::cout << "case 6 (a damaged record: bound lines do not count, free ones do; no write) OK\n";
+    }
+
+    // 7. Seabass 1.0.
+    {
+        const fs::path stick = freshStick("one_zero");
+        const RekordboxBaseline ours = record(18);
+        const std::string hash = writeRecord(stick, ours);
+        const std::string recordBytes = readBytes(recordOf(stick));
+        std::string error;
+        const auto withoutCompanion = readRekordboxBaseline(stick, &error);
+        assert(withoutCompanion && error.empty());
+        plantCompanion(stick, hash, DLine + "\n");
+        assert(writeGenres(stick, {{K1, "House"}}));
+        assert(readBytes(recordOf(stick)) == recordBytes && "the companion's writer never touches the record");
+        // 1.0 reads only the record's path, with the same grammar: what it
+        // reads is what it read without the companion.
+        const auto withCompanion = readRekordboxBaseline(stick, &error);
+        assert(withCompanion && error.empty());
+        assert(withCompanion->pdbSequence == withoutCompanion->pdbSequence
+               && withCompanion->tracks.size() == withoutCompanion->tracks.size()
+               && withCompanion->writer == withoutCompanion->writer);
+        // The record's own header has 6 fields and version 1, as 1.0 asks.
+        const std::string recordText = gunzip(recordBytes);
+        assert(recordText.rfind("seabass-rekordbox-baseline\t1\t18\tuuid\t", 0) == 0);
+        assert(std::count(recordText.begin(), recordText.begin() + static_cast<long>(recordText.find('\n')), '\t') == 5);
+
+        // 1.0 saves: it rewrites the record (1.0's writer field), never the
+        // companion.
+        const std::string companionBytes = readBytes(companionOf(stick));
+        const std::string oneZero = writeRecord(stick, record(19, true));
+        assert(oneZero != hash);
+        assert(!contains(gunzip(readBytes(recordOf(stick))), ", records its own saves"));
+        assert(readBytes(companionOf(stick)) == companionBytes);
+        const BaselineMoreReading reading = readRekordboxBaselineMore(stick);
+        assert(reading.companion == File::Read && reading.record == File::Read && !reading.boundLinesCount());
+        assert(!reading.kindRecorded(GenreKind) && !genreNow(stick, K1) && "after 1.0's save g is not recorded");
+        assert(reading.kindRecorded(DeletedKind) && reading.countedLines(DeletedKind).size() == 1 && "d counts");
+        std::cout << "case 7 (1.0 reads the record beside the companion; after 1.0's save g is not recorded, d counts) OK\n";
+    }
+
+    // 8. A crash between the writes of a save.
+    {
+        // Save 1 left both libraries with House on K1 and recorded it.
+        const fs::path stick = freshStick("crash_between");
+        const std::string hash = writeRecord(stick, record(20));
+        assert(writeGenres(stick, {{K1, "House"}}));
+        std::string librariesBeforeSave2 = "House";
+        // Save 2 changes only the genre: the libraries get Techno, the
+        // record and its hash stay, and the companion's write is cut off
+        // (the hook throws where the stick would go away).
+        std::string error;
+        bool threw = false;
+        try {
+            writeRekordboxBaselineGenres(
+                stick, {{K1, "Techno"}}, [](const std::string &) { throw std::runtime_error("stick pulled"); }, &error);
+        } catch (const std::runtime_error &) {
+            threw = true;
+        }
+        assert(threw);
+        std::string now;
+        assert(readRekordboxBaselineHash(stick, &now) == hash && "a genre-only save leaves the record alone");
+        assert(genreNow(stick, K1) == std::optional<std::string>(librariesBeforeSave2)
+               && "the old genre still counts, and it is what the libraries held before the save");
+
+        // Save 3 writes a new record and is cut off before the companion.
+        writeRecord(stick, record(21));
+        assert(!genreNow(stick, K1) && "a new record without its companion: g not recorded");
+        std::cout << "case 8 (a crash between the writes: the old genre is the libraries' before that save) OK\n";
+    }
+
+    // 9. 1.0's Undo puts back the record alone.
+    {
+        // (a) From another save's record: our save 2 wrote record R2 and g
+        //     with it; 1.0's Undo of it puts back R1 alone.
+        const fs::path a = freshStick("undo_hash_differs");
+        const std::string h1 = writeRecord(a, record(30));
+        const std::string r1 = readBytes(recordOf(a));
+        plantCompanion(a, h1, DLine + "\n");
+        writeRecord(a, record(31));
+        assert(writeGenres(a, {{K1, "Techno"}}));
+        assert(genreNow(a, K1) == std::optional<std::string>("Techno"));
+        writeBytes(recordOf(a), r1);
+        const BaselineMoreReading undone = readRekordboxBaselineMore(a);
+        assert(!undone.kindRecorded(GenreKind) && !genreNow(a, K1) && "the hash differs: g not recorded");
+        assert(undone.countedLines(DeletedKind).size() == 1);
+
+        // (b) To the record g was written with: our save 1 wrote R1 and g;
+        //     1.0's save 2 wrote R2 (never a genre); 1.0's Undo puts back R1,
+        //     and the libraries as save 1 left them.
+        const fs::path b = freshStick("undo_hash_fits");
+        writeRecord(b, record(32));
+        const std::string r1b = readBytes(recordOf(b));
+        assert(writeGenres(b, {{K1, "House"}, {K2, ""}}));
+        writeRecord(b, record(33, true));
+        assert(!genreNow(b, K1) && "after 1.0's save: not recorded");
+        writeBytes(recordOf(b), r1b);
+        assert(genreNow(b, K1) == std::optional<std::string>("House") && genreNow(b, K2) == std::optional<std::string>("")
+               && "back at save 1's record: save 1's genres, which 1.0's Undo put back in the libraries");
+        std::cout << "case 9 (1.0's Undo: another record, g not recorded; save 1's record, save 1's genres) OK\n";
+    }
+
+    // 10. The reader's rules per track.
+    {
+        const fs::path stick = freshStick("per_track");
+        const std::string hash = writeRecord(stick, record(40));
+        plantCompanion(stick, hash,
+                       "g\tb\t" + K1 + "\tA\n"
+                       "g\tb\t" + K1 + "\tB\n"
+                       "g\tb\t" + K1 + "\tA\n"
+                       "g\tb\t" + K2 + "\n"
+                       "g\tf\tcontents/three.mp3\tFree\n"
+                       "g\tb\t" + K4 + "\tHouse\tlater field\n"
+                       "g\tb\t\tNoKey\n");
+        const RecordedGenres genres = recordedGenres(readRekordboxBaselineMore(stick));
+        assert(genres.recorded);
+        assert(!genres.genreOf(K1) && "two values for one track: neither believed");
+        assert(!genres.genreOf(K2) && "no genre field: not recorded (an empty field is)");
+        assert(!genres.genreOf("contents/three.mp3") && "a free g line records nothing");
+        assert(genres.genreOf(K4) == std::optional<std::string>("House") && "fields after the genre are ignored");
+        assert(!genres.genreOf("") && genres.byPathKey.size() == 1);
+        std::cout << "case 10 (per track: duplicates, missing field, binding f, extra fields) OK\n";
+    }
+
+    // 11. Lines the writer cannot write: nothing written, the hook not called.
+    {
+        const fs::path stick = freshStick("refusals");
+        writeRecord(stick, record(50));
+        int hooked = 0;
+        const auto hook = [&](const std::string &) { ++hooked; };
+        std::string error;
+        const std::vector<std::pair<std::string, std::vector<BaselineMoreLine>>> refused = {
+            {"g", {{"d", false, K1, {"x"}, {}}}},
+            {"g", {{"g", false, K1, {"House"}, {}}}},
+            {"g", {{"g", true, K1, {}, {}}}},
+            {"g", {{"g", true, K1, {"A", "B"}, {}}}},
+            {"g", {{"g", true, "", {"A"}, {}}}},
+            {"g", {{"g", true, K1, {"A"}, {}}, {"g", true, K1, {"B"}, {}}}},
+            {"G", {}},
+            {"", {}},
+            {"g\tb", {}},
+        };
+        for (const auto &[kind, lines] : refused) {
+            assert(!writeRekordboxBaselineMoreKind(stick, kind, lines, hook, &error) && !error.empty());
+        }
+        assert(hooked == 0 && !fs::exists(companionOf(stick)));
+        bool threw = false;
+        try {
+            writeRekordboxBaselineMoreKind(stick, GenreKind, {}, NoHook, nullptr);
+        } catch (const std::invalid_argument &) {
+            threw = true;
+        }
+        assert(threw);
+        // And no stick root is ever made.
+        assert(!writeRekordboxBaselineMoreKind(stick / "gone", DeletedKind, {}, hook, &error));
+        assert(hooked == 0 && !fs::exists(stick / "gone"));
+        std::cout << "case 11 (the writer refuses what it cannot write, writing nothing) OK\n";
+    }
+
+    fs::remove_all(seabass::testing::scratchRoot() / "rekordbox_baseline_more_file_test");
+    std::cout << "all cases passed\n";
+    return 0;
+}

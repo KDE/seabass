@@ -56,7 +56,11 @@ namespace seabass::gui
 //
 // The baseline file is declared as a backup target, as absent when the
 // stick has none yet (BackupTarget::removeOnRestoreIfAbsent), so Undo Last
-// Save puts the previous one back, or takes away the first.
+// Save puts the previous one back, or takes away the first. Its companion
+// (paths::stickRekordboxBaselineMore, #368) is declared the same way. This
+// change does not write the companion: a record with a new #sha256 line
+// leaves the companion's bound lines not counting, which is what dropping
+// them would say.
 //
 // Counted as no unit: the summary sums every change's units under the
 // first change's noun ("12 of 12 tracks added"), and a record of the save

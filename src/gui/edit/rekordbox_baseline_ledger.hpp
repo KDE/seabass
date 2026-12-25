@@ -53,6 +53,9 @@ struct BaselineAtSaveStart
     // A save with a rekordbox path and a baseline on the stick.
     bool exists = false;
     std::string file;  // UTF-8
+    // The record's companion (rekordbox_baseline_more_file.hpp), UTF-8,
+    // when it is there; whether or not the record is. Backed up with it.
+    std::string moreFile;
     std::optional<std::uint64_t> baselineSequence;
     std::optional<std::uint64_t> pdbSequence;
     std::string error;  // the header could not be read

@@ -33,6 +33,8 @@
 #include <cassert>
 #include <filesystem>
 #include <iostream>
+#include <map>
+#include <optional>
 #include <memory>
 #include <set>
 #include <string>
@@ -40,6 +42,9 @@
 
 #include "gui/edit/changes/owned_change.hpp"
 #include "gui/edit/changes/record_rekordbox_baseline_change.hpp"
+#include "gui/edit/changes/restore_backups_change.hpp"
+#include "infrastructure/local/rekordbox_baseline_more_file.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
 #include "onelibrary_rows_fixture.hpp"
 #include "rekordbox_baseline_fixture.hpp"
 
@@ -112,6 +117,63 @@ public:
 private:
     QStringList m_keys;
 };
+
+// What the genre planner's save will do after the record (#368): write
+// the record's companion once the commit is done, after the record, backed
+// up first. Registered in beforeSave like the record, after it.
+class GenresAfterRecord : public PendingChange
+{
+public:
+    GenresAfterRecord(std::string stickRoot, std::map<std::string, std::string> genres)
+        : m_stickRoot(std::move(stickRoot)), m_genres(std::move(genres))
+    {
+    }
+    QString id() const override { return QStringLiteral("test:genres"); }
+    QString description() const override { return QStringLiteral("records genres"); }
+    QString unit() const override { return QStringLiteral("records"); }
+    QStringList formatsTouched() const override { return {}; }
+    void beforeSave(SaveContext &ctx) override
+    {
+        ctx.onAfterCommit([this, &ctx](const SaveContext::AfterCommit &) {
+            std::string error;
+            const bool written = infrastructure::local::writeRekordboxBaselineGenres(
+                pathFromUtf8(m_stickRoot), m_genres,
+                [&](const std::string &path) { ctx.backupOnceRemovable(path, rekordboxExportSyncOwner().toStdString()); },
+                &error);
+            if (!written) {
+                std::cerr << "genres: " << error << "\n";
+            }
+            assert(written);
+        });
+    }
+    ChangeOutcome apply(SaveContext &) override { return ChangeOutcome::success(); }
+
+private:
+    std::string m_stickRoot;
+    std::map<std::string, std::string> m_genres;
+};
+
+std::optional<std::string> genreOn(const testing::EngineChangeStick &stick, const std::string &key)
+{
+    return infrastructure::local::recordedGenres(
+               infrastructure::local::readRekordboxBaselineMore(pathFromUtf8(testing::stickRootOf(stick))))
+        .genreOf(key);
+}
+
+fs::path companionFileOf(const testing::EngineChangeStick &stick)
+{
+    return infrastructure::paths::stickRekordboxBaselineMore(pathFromUtf8(testing::stickRootOf(stick)));
+}
+
+bool backedUp(const SaveLoopResult &saved, const fs::path &file)
+{
+    for (const std::string &named : recordFilesOf(saved.backups)) {
+        if (pathFromUtf8(named) == file) {
+            return true;
+        }
+    }
+    return false;
+}
 
 int main(int argc, char **argv)
 {
@@ -553,6 +615,101 @@ int main(int argc, char **argv)
         const auto *kept = recorded->findTrack(k2);
         assert(kept && kept->rating == 1 && "not landed: the earlier record's value, found under its new key");
         std::cout << "case 9 (keys of the stick's own, over a record under the plain ones) OK\n";
+    }
+
+    // 10. The record's companion (#368) goes with the record: a save that
+    //    writes the companion after the record leaves both bound to the new
+    //    record, other kinds kept; Undo puts both back byte for byte, and
+    //    the genre recorded is the one before the save again.
+    {
+        const auto stick = testing::makeEngineChangeStick(fixture, "record_companion_undo");
+        testing::levelImportCounter(stick);
+        const auto tracks = testing::rekordboxTracks(stick, 1);
+        const std::string k1 = testing::keyOf(stick, tracks[0]);
+        const fs::path root = pathFromUtf8(testing::stickRootOf(stick));
+        domain::RekordboxBaseline previous;
+        previous.pdbSequence = 100;
+        previous.tracks = {testing::baselineRow(stick, tracks[0], 1, ValueOrigin::Rekordbox, 4000.0)};
+        testing::plantBaseline(stick, previous);
+        std::string error;
+        assert(infrastructure::local::writeRekordboxBaselineGenres(root, {{k1, "House"}}, [](const std::string &) {},
+                                                                   &error));
+        assert(infrastructure::local::writeRekordboxBaselineMoreKind(
+            root, infrastructure::local::DeletedKind,
+            {{"d", false, "contents/gone.mp3", {"2026-12-24", "Artist", "Title", "1000"}, {}}},
+            [](const std::string &) {}, &error));
+        const std::string plantedRecord = testing::fileBytes(testing::baselineFileOf(stick));
+        const std::string plantedCompanion = testing::fileBytes(companionFileOf(stick));
+        assert(genreOn(stick, k1) == std::optional<std::string>("House"));
+
+        domain::RekordboxBaseline next;
+        next.tracks = {testing::baselineRow(stick, tracks[0], 5, ValueOrigin::Unknown, 4000.0)};
+        const SaveLoopResult saved = testing::saveChanges(
+            {owned(testing::syncOntoEngine(stick)), record(stick, next, {}),
+             std::make_shared<GenresAfterRecord>(testing::stickRootOf(stick), std::map<std::string, std::string>{{k1, "Techno"}})},
+            stick.pioneerPath(), stick.enginePath());
+        reportError(saved, "save");
+        assert(saved.error.isEmpty() && saved.warning.isEmpty());
+        assert(testing::fileBytes(testing::baselineFileOf(stick)) != plantedRecord);
+        assert(genreOn(stick, k1) == std::optional<std::string>("Techno") && "bound to the record the save wrote");
+        const auto after = infrastructure::local::readRekordboxBaselineMore(root);
+        assert(after.countedLines(infrastructure::local::DeletedKind).size() == 1 && "the d line kept");
+        assert(backedUp(saved, companionFileOf(stick)) && backedUp(saved, testing::baselineFileOf(stick)));
+
+        const SaveLoopResult undone = testing::undoSave(saved, stick.pioneerPath(), stick.enginePath());
+        reportError(undone, "undo");
+        assert(undone.error.isEmpty());
+        assert(testing::fileBytes(testing::baselineFileOf(stick)) == plantedRecord);
+        assert(testing::fileBytes(companionFileOf(stick)) == plantedCompanion && "Undo puts the companion back too");
+        assert(genreOn(stick, k1) == std::optional<std::string>("House"));
+        std::cout << "case 10 (the companion written after the record; Undo puts both back) OK\n";
+    }
+
+    // 11. A companion the save was the first to write: Undo takes it away
+    //     with the record.
+    {
+        const auto stick = testing::makeEngineChangeStick(fixture, "record_companion_first");
+        testing::levelImportCounter(stick);
+        const auto tracks = testing::rekordboxTracks(stick, 1);
+        const std::string k1 = testing::keyOf(stick, tracks[0]);
+        domain::RekordboxBaseline next;
+        next.tracks = {testing::baselineRow(stick, tracks[0], 2, ValueOrigin::Rekordbox, 4000.0)};
+        const SaveLoopResult saved = testing::saveChanges(
+            {owned(testing::syncOntoEngine(stick)), record(stick, next, {}),
+             std::make_shared<GenresAfterRecord>(testing::stickRootOf(stick), std::map<std::string, std::string>{{k1, ""}})},
+            stick.pioneerPath(), stick.enginePath());
+        reportError(saved, "save");
+        assert(saved.error.isEmpty() && saved.warning.isEmpty());
+        assert(genreOn(stick, k1) == std::optional<std::string>("") && "recorded: no genre");
+        const SaveLoopResult undone = testing::undoSave(saved, stick.pioneerPath(), stick.enginePath());
+        reportError(undone, "undo");
+        assert(undone.error.isEmpty());
+        assert(!fs::exists(testing::baselineFileOf(stick)) && !fs::exists(companionFileOf(stick))
+               && "Undo takes away both files the save created");
+        std::cout << "case 11 (a first companion: Undo takes it away with the record) OK\n";
+    }
+
+    // 12. A save that does not write the companion still backs it up with
+    //     the catalogs and the record (save_loop.cpp), so Undo can never put
+    //     back the record without it.
+    {
+        const auto stick = testing::makeEngineChangeStick(fixture, "record_companion_saved_along");
+        testing::levelImportCounter(stick);
+        const auto tracks = testing::rekordboxTracks(stick, 1);
+        const std::string k1 = testing::keyOf(stick, tracks[0]);
+        domain::RekordboxBaseline previous;
+        previous.pdbSequence = 100;
+        previous.tracks = {testing::baselineRow(stick, tracks[0], 1, ValueOrigin::Rekordbox, 4000.0)};
+        testing::plantBaseline(stick, previous);
+        std::string error;
+        assert(infrastructure::local::writeRekordboxBaselineGenres(pathFromUtf8(testing::stickRootOf(stick)),
+                                                                   {{k1, "House"}}, [](const std::string &) {}, &error));
+        const SaveLoopResult saved =
+            testing::saveChanges({testing::syncOntoEngine(stick)}, stick.pioneerPath(), stick.enginePath());
+        reportError(saved, "save");
+        assert(saved.error.isEmpty());
+        assert(backedUp(saved, companionFileOf(stick)) && "the companion is in the save's backup");
+        std::cout << "case 12 (a save that leaves the companion alone backs it up all the same) OK\n";
     }
 
     std::cout << "record_rekordbox_baseline_change_test: all passed\n";

@@ -116,6 +116,15 @@ int main()
         assert(measured.worstCaseBackupBytes == 3000 + 5000 + 7000 + 1000);
         std::cout << "case 4 (analysis files of both kinds and catalogs counted, audio not) OK\n";
 
+        // Seabass's rekordbox record and its companion (#368) go into every
+        // catalog save's backup with the catalogs (save_loop.cpp), so they
+        // count too; another file in Seabass/ does not.
+        writeFile(root / "Seabass" / "rekordbox-baseline.tsv.gz", 200);
+        writeFile(root / "Seabass" / "rekordbox-baseline-more.tsv.gz", 30);
+        writeFile(root / "Seabass" / "beat-grids.tsv", 99999);
+        assert(measureStickSpace(root).worstCaseBackupBytes == 3000 + 5000 + 7000 + 1000 + 200 + 30);
+        std::cout << "case 4c (the rekordbox record and its companion counted with the catalogs) OK\n";
+
         // Free space alone: the same capacity and free figures, no walk, so
         // no backup size. What a save's tidy-up decides by.
         StickSpace freeOnly = measureStickFreeSpace(root);

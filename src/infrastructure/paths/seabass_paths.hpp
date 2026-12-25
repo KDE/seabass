@@ -252,6 +252,11 @@ fs::path stickMetadataCache(const fs::path &stickRoot);
 // directory: it cannot be rebuilt from the stick, and it is a backup
 // target of the save, so Undo rolls it back with the catalogs.
 fs::path stickRekordboxBaseline(const fs::path &stickRoot);
+// <stick>/Seabass/rekordbox-baseline-more.tsv.gz -- the record's companion
+// (#368): facts the record's format version 1 has no room for, beside it
+// and bound to it by its #sha256 line (rekordbox_baseline_more_file.hpp).
+// Everything that treats the record specially treats this file the same.
+fs::path stickRekordboxBaselineMore(const fs::path &stickRoot);
 // <stick>/Seabass/beat-grids.tsv -- per track, the beat grid Copy Beat
 // Grids last wrote to Engine, so a later copy can tell its own grid from
 // one the DJ set on the player. Not in the caches directory either: it

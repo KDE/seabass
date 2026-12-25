@@ -1,0 +1,442 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+#include "infrastructure/local/rekordbox_baseline_more_file.hpp"
+
+#include <charconv>
+#include <fstream>
+#include <set>
+#include <stdexcept>
+#include <system_error>
+
+#include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/hashing/sha256.hpp"
+#include "infrastructure/local/gzip_text.hpp"
+#include "infrastructure/local/rekordbox_baseline_file.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/stick_backup/backup_manifest.hpp"
+
+namespace seabass::infrastructure::local
+{
+
+namespace
+{
+
+namespace fs = std::filesystem;
+using stick_backup::escapeManifestField;
+using stick_backup::unescapeManifestField;
+
+constexpr std::string_view Magic = "seabass-rekordbox-baseline-more";
+constexpr std::string_view TrailerPrefix = "#sha256\t";
+// Who wrote it, for a person reading it with zcat. Not read back for
+// anything.
+constexpr std::string_view Writer = "Seabass";
+// The record's limit: the companion holds less than the record does.
+constexpr std::size_t MaxInflatedBytes = 128u * 1024u * 1024u;
+
+std::vector<std::string_view> splitTabs(std::string_view line)
+{
+    std::vector<std::string_view> fields;
+    std::size_t start = 0;
+    while (true) {
+        const std::size_t tab = line.find('\t', start);
+        if (tab == std::string_view::npos) {
+            fields.push_back(line.substr(start));
+            return fields;
+        }
+        fields.push_back(line.substr(start, tab - start));
+        start = tab + 1;
+    }
+}
+
+bool isKindName(std::string_view kind)
+{
+    if (kind.empty()) {
+        return false;
+    }
+    for (const char c : kind) {
+        if (c < 'a' || c > 'z') {
+            return false;
+        }
+    }
+    return true;
+}
+
+// The companion's text, parsed. `otherVersion`: refused for its version
+// alone, a newer Seabass's file.
+struct Parsed
+{
+    std::string boundToHash;
+    std::string writer;
+    std::vector<BaselineMoreLine> lines;
+};
+
+std::optional<Parsed> parseText(std::string_view text, std::string *problem, bool *otherVersion)
+{
+    *otherVersion = false;
+    if (text.empty() || text.back() != '\n') {
+        *problem = "it does not end with a newline (truncated)";
+        return std::nullopt;
+    }
+    std::size_t trailerStart = text.size() >= 2 ? text.rfind('\n', text.size() - 2) : std::string_view::npos;
+    trailerStart = trailerStart == std::string_view::npos ? 0 : trailerStart + 1;
+    const std::string_view trailer = text.substr(trailerStart, text.size() - 1 - trailerStart);
+    if (trailer.substr(0, TrailerPrefix.size()) != TrailerPrefix) {
+        *problem = "it has no #sha256 line (truncated)";
+        return std::nullopt;
+    }
+    const std::optional<hashing::Sha256Digest> claimed = hashing::digestFromHex(trailer.substr(TrailerPrefix.size()));
+    if (!claimed) {
+        *problem = "its #sha256 line is malformed";
+        return std::nullopt;
+    }
+    const std::string_view body = text.substr(0, trailerStart);
+    if (hashing::Sha256::of(body) != *claimed) {
+        *problem = "its contents do not match its #sha256 line";
+        return std::nullopt;
+    }
+    if (body.empty()) {
+        *problem = "it has no header";
+        return std::nullopt;
+    }
+
+    Parsed parsed;
+    std::size_t lineStart = 0;
+    std::size_t lineNumber = 0;
+    while (lineStart < body.size()) {
+        const std::size_t lineEnd = body.find('\n', lineStart);
+        const std::string_view line = body.substr(lineStart, lineEnd - lineStart);
+        lineStart = lineEnd + 1;
+        ++lineNumber;
+        const std::vector<std::string_view> f = splitTabs(line);
+        const auto fail = [&](const std::string &what) {
+            *problem = "line " + std::to_string(lineNumber) + ": " + what;
+            return std::nullopt;
+        };
+        if (lineNumber == 1) {
+            if (f[0] != Magic) {
+                return fail("it is not the companion of a Seabass rekordbox record");
+            }
+            int version = 0;
+            const auto result = f.size() < 2 ? std::from_chars_result{nullptr, std::errc::invalid_argument}
+                                             : std::from_chars(f[1].data(), f[1].data() + f[1].size(), version);
+            if (f.size() < 2 || result.ec != std::errc() || result.ptr != f[1].data() + f[1].size()
+                || version != RekordboxBaselineMoreFormatVersion) {
+                *otherVersion = f.size() >= 2;
+                return fail("it is format version " + (f.size() < 2 ? std::string("(none)") : std::string(f[1]))
+                            + ", this Seabass reads version " + std::to_string(RekordboxBaselineMoreFormatVersion)
+                            + " only");
+            }
+            if (f.size() < 4) {
+                return fail("its header has " + std::to_string(f.size()) + " fields, not 4");
+            }
+            if (!f[2].empty()) {
+                const auto digest = hashing::digestFromHex(f[2]);
+                if (!digest) {
+                    return fail("its header's record hash is malformed");
+                }
+                parsed.boundToHash = hashing::toHex(*digest);
+            }
+            std::optional<std::string> writer = unescapeManifestField(f[3]);
+            if (!writer) {
+                return fail("its header's writer is badly escaped");
+            }
+            parsed.writer = std::move(*writer);
+            continue;
+        }
+        if (f.size() < 3 || f[0].empty()) {
+            return fail("a line without kind, binding and pathKey");
+        }
+        if (f[1] != "b" && f[1] != "f") {
+            return fail("a binding other than b and f");
+        }
+        BaselineMoreLine out;
+        out.kind = std::string(f[0]);
+        out.bound = f[1] == "b";
+        std::optional<std::string> pathKey = unescapeManifestField(f[2]);
+        if (!pathKey) {
+            return fail("a badly escaped pathKey");
+        }
+        out.pathKey = std::move(*pathKey);
+        for (std::size_t i = 3; i < f.size(); ++i) {
+            std::optional<std::string> field = unescapeManifestField(f[i]);
+            if (!field) {
+                return fail("a badly escaped field");
+            }
+            out.fields.push_back(std::move(*field));
+        }
+        out.raw = std::string(line);
+        parsed.lines.push_back(std::move(out));
+    }
+    return parsed;
+}
+
+// The companion as it is on the stick: nullopt with `error` empty when there
+// is none, with `error` set when it is refused.
+std::optional<Parsed> readCompanion(const fs::path &stickRoot, std::string *error, bool *otherVersion)
+{
+    *otherVersion = false;
+    error->clear();
+    const fs::path file = paths::stickRekordboxBaselineMore(stickRoot);
+    std::error_code ec;
+    const fs::file_status status = fs::status(file, ec);
+    if (status.type() == fs::file_type::not_found) {
+        return std::nullopt;
+    }
+    if (ec) {
+        *error = pathToUtf8(file) + ": cannot look at it (" + ec.message() + ")";
+        return std::nullopt;
+    }
+    if (status.type() != fs::file_type::regular) {
+        *error = pathToUtf8(file) + ": it is not a regular file";
+        return std::nullopt;
+    }
+    std::ifstream in(file, std::ios::binary);
+    if (!in) {
+        *error = pathToUtf8(file) + ": cannot open it";
+        return std::nullopt;
+    }
+    std::string text;
+    std::string problem;
+    if (!gunzip(in, false, MaxInflatedBytes, &text, &problem)) {
+        *error = pathToUtf8(file) + ": " + problem;
+        return std::nullopt;
+    }
+    std::optional<Parsed> parsed = parseText(text, &problem, otherVersion);
+    if (!parsed) {
+        *error = pathToUtf8(file) + ": " + problem;
+    }
+    return parsed;
+}
+
+std::string serializeLine(const BaselineMoreLine &line)
+{
+    std::string out = line.kind + '\t' + (line.bound ? "b" : "f") + '\t' + escapeManifestField(line.pathKey);
+    for (const std::string &field : line.fields) {
+        out += '\t' + escapeManifestField(field);
+    }
+    return out;
+}
+
+}  // namespace
+
+bool BaselineMoreReading::kindRecorded(std::string_view kind) const
+{
+    if (kind == GenreKind) {
+        return boundLinesCount();
+    }
+    if (kind == DeletedKind) {
+        return companion == File::Read;
+    }
+    return false;
+}
+
+std::vector<BaselineMoreLine> BaselineMoreReading::countedLines(std::string_view kind) const
+{
+    std::vector<BaselineMoreLine> out;
+    for (const BaselineMoreLine &line : lines) {
+        if (line.kind == kind && counts(line)) {
+            out.push_back(line);
+        }
+    }
+    return out;
+}
+
+BaselineMoreReading readRekordboxBaselineMore(const std::filesystem::path &stickRoot)
+{
+    BaselineMoreReading reading;
+    std::string companionError;
+    bool otherVersion = false;
+    std::optional<Parsed> parsed;
+    try {
+        parsed = readCompanion(stickRoot, &companionError, &otherVersion);
+    } catch (const std::exception &e) {
+        companionError = pathToUtf8(paths::stickRekordboxBaselineMore(stickRoot)) + ": " + e.what();
+    }
+    if (parsed) {
+        reading.companion = BaselineMoreReading::File::Read;
+        reading.boundToHash = std::move(parsed->boundToHash);
+        reading.writer = std::move(parsed->writer);
+        reading.lines = std::move(parsed->lines);
+    } else if (!companionError.empty()) {
+        reading.companion = BaselineMoreReading::File::Damaged;
+        reading.error = companionError;
+    }
+
+    std::string recordError;
+    std::optional<std::string> hash;
+    try {
+        hash = readRekordboxBaselineHash(stickRoot, &recordError);
+    } catch (const std::exception &e) {
+        recordError = pathToUtf8(paths::stickRekordboxBaseline(stickRoot)) + ": " + e.what();
+    }
+    if (hash) {
+        reading.record = BaselineMoreReading::File::Read;
+        reading.recordHash = std::move(*hash);
+    } else if (!recordError.empty()) {
+        reading.record = BaselineMoreReading::File::Damaged;
+        reading.error += (reading.error.empty() ? "" : "; ") + recordError;
+    }
+    return reading;
+}
+
+RecordedGenres recordedGenres(const BaselineMoreReading &reading)
+{
+    RecordedGenres out;
+    if (!reading.kindRecorded(GenreKind)) {
+        return out;
+    }
+    out.recorded = true;
+    std::set<std::string> twice;
+    for (const BaselineMoreLine &line : reading.lines) {
+        if (line.kind != GenreKind || !line.bound || line.pathKey.empty() || line.fields.empty()) {
+            continue;
+        }
+        if (twice.count(line.pathKey) != 0) {
+            continue;
+        }
+        if (!out.byPathKey.emplace(line.pathKey, line.fields[0]).second) {
+            // Two values for one track: neither is believed.
+            out.byPathKey.erase(line.pathKey);
+            twice.insert(line.pathKey);
+        }
+    }
+    return out;
+}
+
+bool writeRekordboxBaselineMoreKind(const std::filesystem::path &stickRoot, std::string_view kind,
+                                    const std::vector<BaselineMoreLine> &lines,
+                                    const std::function<void(const std::string &)> &beforeWrite, std::string *error,
+                                    BaselineMoreWriteNote *note)
+{
+    if (error == nullptr) {
+        throw std::invalid_argument("writeRekordboxBaselineMoreKind: the error out-parameter is required");
+    }
+    if (!beforeWrite) {
+        throw std::invalid_argument("writeRekordboxBaselineMoreKind: the beforeWrite hook is required");
+    }
+    error->clear();
+    BaselineMoreWriteNote ignored;
+    BaselineMoreWriteNote &said = note != nullptr ? *note : ignored;
+    said = {};
+    const fs::path file = paths::stickRekordboxBaselineMore(stickRoot);
+    const std::string fileText = pathToUtf8(file);
+    const auto refuse = [&](const std::string &why) {
+        *error = fileText + ": not written: " + why;
+        return false;
+    };
+
+    // The lines as given.
+    if (!isKindName(kind)) {
+        return refuse("the kind \"" + escapeManifestField(std::string(kind)) + "\" is not lowercase letters");
+    }
+    bool anyBound = false;
+    std::set<std::string> genreKeys;
+    for (const BaselineMoreLine &line : lines) {
+        if (line.kind != kind) {
+            return refuse("a line of kind \"" + escapeManifestField(line.kind) + "\" among the lines of \""
+                          + std::string(kind) + "\"");
+        }
+        anyBound = anyBound || line.bound;
+        if (kind == GenreKind) {
+            if (line.pathKey.empty() || !line.bound || line.fields.size() != 1) {
+                return refuse("a genre line needs a pathKey, the binding b and one field");
+            }
+            if (!genreKeys.insert(line.pathKey).second) {
+                return refuse("two genre lines for " + line.pathKey);
+            }
+        }
+    }
+
+    // The record it binds to, as it is on the stick now.
+    std::string problem;
+    const std::optional<std::string> recordHash = readRekordboxBaselineHash(stickRoot, &problem);
+    if (!recordHash && !problem.empty()) {
+        return refuse("the record beside it cannot be read: " + problem);
+    }
+    const std::string hash = recordHash.value_or(std::string());
+    if (anyBound && hash.empty()) {
+        return refuse("the stick has no record for its bound lines to belong to");
+    }
+
+    // Everything already there, of other kinds.
+    bool otherVersion = false;
+    const std::optional<Parsed> existing = readCompanion(stickRoot, &problem, &otherVersion);
+    if (!existing && !problem.empty()) {
+        if (otherVersion) {
+            return refuse("the companion there is of another version (" + problem + ")");
+        }
+        said.replacedDamaged = true;
+        said.damage = problem;
+    }
+    // A record that is not the one the file was written with: what its b
+    // lines describe is not what the record describes now.
+    const bool stale = existing && (existing->boundToHash != hash || hash.empty());
+
+    std::string out;
+    out += Magic;
+    out += '\t' + std::to_string(RekordboxBaselineMoreFormatVersion);
+    out += '\t' + hash;
+    out += '\t' + escapeManifestField(std::string(Writer));
+    out += '\n';
+    if (existing) {
+        for (const BaselineMoreLine &line : existing->lines) {
+            if (line.kind == kind) {
+                continue;
+            }
+            if (stale && line.bound) {
+                ++said.staleBoundDropped;
+                continue;
+            }
+            out += line.raw;
+            out += '\n';
+        }
+    }
+    for (const BaselineMoreLine &line : lines) {
+        out += serializeLine(line);
+        out += '\n';
+    }
+    const hashing::Sha256Digest digest = hashing::Sha256::of(out);
+    out += TrailerPrefix;
+    out += hashing::toHex(digest);
+    out += '\n';
+
+    const std::optional<std::string> compressed = gzipBytes(out, &problem);
+    if (!compressed) {
+        return refuse(problem);
+    }
+    // Never create a stick root (the record's rule).
+    std::error_code ec;
+    if (!fs::is_directory(stickRoot, ec)) {
+        return refuse("the stick root " + pathToUtf8(stickRoot) + " is not a directory");
+    }
+
+    beforeWrite(fileText);
+
+    fs::create_directories(paths::stickDir(stickRoot), ec);
+    if (ec) {
+        return refuse("cannot create its directory (" + ec.message() + ")");
+    }
+    if (!writeFileDurablyAtomic(fileText, *compressed)) {
+        *error = fileText + ": the write failed; the previous file, if any, is unchanged";
+        return false;
+    }
+    return true;
+}
+
+bool writeRekordboxBaselineGenres(const std::filesystem::path &stickRoot,
+                                  const std::map<std::string, std::string> &genreByPathKey,
+                                  const std::function<void(const std::string &)> &beforeWrite, std::string *error,
+                                  BaselineMoreWriteNote *note)
+{
+    std::vector<BaselineMoreLine> lines;
+    lines.reserve(genreByPathKey.size());
+    for (const auto &[pathKey, genre] : genreByPathKey) {
+        lines.push_back({std::string(GenreKind), true, pathKey, {genre}, {}});
+    }
+    return writeRekordboxBaselineMoreKind(stickRoot, GenreKind, lines, beforeWrite, error, note);
+}
+
+}  // namespace seabass::infrastructure::local

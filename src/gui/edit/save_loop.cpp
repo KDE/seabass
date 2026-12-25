@@ -306,6 +306,12 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     if (baselineAtStart.exists && !upfront.empty()) {
         upfront.push_back({baselineAtStart.file, baselineLabel});
     }
+    // Its companion (#368) the same way, so Undo never puts back one of the
+    // two without the other. A save that writes the companion and finds
+    // none also declares it itself, as absent (removeOnRestoreIfAbsent).
+    if (!baselineAtStart.moreFile.empty() && !upfront.empty()) {
+        upfront.push_back({baselineAtStart.moreFile, baselineLabel});
+    }
     // The Engine database keepImportLevel() writes after the changes, when
     // this save declares export.pdb: a write there moves its sequence on, so
     // the import record is no longer level and the step runs. Backed up here

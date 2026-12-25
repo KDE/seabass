@@ -69,6 +69,13 @@ inline constexpr int RekordboxBaselineFormatVersion = 1;
 std::optional<domain::RekordboxBaseline> readRekordboxBaseline(const std::filesystem::path &stickRoot,
                                                                std::string *error);
 
+// The value of the record's #sha256 line (64 lowercase hex digits), what
+// its companion binds to (rekordbox_baseline_more_file.hpp). Only of a
+// record that reads in full, as readRekordboxBaseline reads it: a record
+// that is refused binds nothing. Same error rules as readRekordboxBaseline
+// (missing file: nullopt, error empty).
+std::optional<std::string> readRekordboxBaselineHash(const std::filesystem::path &stickRoot, std::string *error);
+
 // Only the header's pdb sequence, for the badge: inflates until the first
 // newline and stops. It does NOT verify the #sha256 line, which needs the
 // whole file; readRekordboxBaseline does. A file whose body is damaged

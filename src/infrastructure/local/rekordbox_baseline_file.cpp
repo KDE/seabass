@@ -490,12 +490,13 @@ std::optional<RekordboxBaseline> readHeader(const fs::path &stickRoot, std::stri
 
 }  // namespace
 
-std::optional<domain::RekordboxBaseline> readRekordboxBaseline(const std::filesystem::path &stickRoot,
-                                                               std::string *error)
+namespace
 {
-    if (error == nullptr) {
-        throw std::invalid_argument("readRekordboxBaseline: the error out-parameter is required");
-    }
+
+// The whole read; `trailerHex`, when given, gets the #sha256 line's value
+// of a file that reads.
+std::optional<RekordboxBaseline> readWhole(const fs::path &stickRoot, std::string *trailerHex, std::string *error)
+{
     const fs::path file = paths::stickRekordboxBaseline(stickRoot);
     std::ifstream in;
     if (!openBaseline(file, in, error)) {
@@ -510,8 +511,41 @@ std::optional<domain::RekordboxBaseline> readRekordboxBaseline(const std::filesy
     std::optional<RekordboxBaseline> baseline = parseText(text, &problem);
     if (!baseline) {
         *error = pathToUtf8(file) + ": " + problem;
+        return std::nullopt;
+    }
+    if (trailerHex != nullptr) {
+        // parseText found the line and its digest well formed: the text
+        // ends "#sha256\t<hex>\n". In one spelling, lowercase, whichever
+        // case the line has.
+        const std::size_t start = text.rfind(TrailerPrefix);
+        const std::string_view hex =
+            std::string_view(text).substr(start + TrailerPrefix.size(), text.size() - 1 - start - TrailerPrefix.size());
+        *trailerHex = hashing::toHex(*hashing::digestFromHex(hex));
     }
     return baseline;
+}
+
+}  // namespace
+
+std::optional<domain::RekordboxBaseline> readRekordboxBaseline(const std::filesystem::path &stickRoot,
+                                                               std::string *error)
+{
+    if (error == nullptr) {
+        throw std::invalid_argument("readRekordboxBaseline: the error out-parameter is required");
+    }
+    return readWhole(stickRoot, nullptr, error);
+}
+
+std::optional<std::string> readRekordboxBaselineHash(const std::filesystem::path &stickRoot, std::string *error)
+{
+    if (error == nullptr) {
+        throw std::invalid_argument("readRekordboxBaselineHash: the error out-parameter is required");
+    }
+    std::string hex;
+    if (!readWhole(stickRoot, &hex, error)) {
+        return std::nullopt;
+    }
+    return hex;
 }
 
 std::optional<std::uint64_t> readRekordboxBaselineSequence(const std::filesystem::path &stickRoot,

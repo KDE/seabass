@@ -270,6 +270,16 @@ int main()
     // export entirely, and the manifest has to say that it did.
     writeFile(engineSource / "Database2" / "hm.db", "real play history: who played what, when");
 
+    // Seabass's rekordbox record and its companion (#368), which name real
+    // artists and titles, beside both catalogs: no anonymizer reads the
+    // Seabass folder, so neither goes into an export.
+    const std::string CompanionSecret = "Companion Real Artist Secret";
+    for (const fs::path &stick : {root, engineSource.parent_path()}) {
+        writeFile(stick / "Seabass" / "rekordbox-baseline.tsv.gz", "record " + CompanionSecret);
+        writeFile(stick / "Seabass" / "rekordbox-baseline-more.tsv.gz",
+                  "d\tf\tcontents/x.mp3\t2026-12-24\t" + CompanionSecret + "\tTitle\t1000\n");
+    }
+
     // Both catalogs together.
     {
         fs::path outDir = root / "out_both";
@@ -337,6 +347,12 @@ int main()
         assert(fs::exists(extracted / "engine" / "Database2"));
         assert(!fs::exists(extracted / "engine" / "Database2" / "hm.db") && "and the export really is without it");
         assert(readFile(extracted / "MANIFEST.txt") == summary.manifestText);
+        for (const auto &entry : fs::recursive_directory_iterator(extracted)) {
+            assert(seabass::pathToUtf8(entry.path().filename()).find("rekordbox-baseline") == std::string::npos
+                   && "the record and its companion stay out of the export");
+            assert((!entry.is_regular_file() || readFile(entry.path()).find(CompanionSecret) == std::string::npos)
+                   && "nothing of them is in it");
+        }
         std::cout << "case 1a (zip contents extract back to the expected tree, manifest matches summary.manifestText) OK\n";
 
         // The one property this whole fixture design exists to prove:
