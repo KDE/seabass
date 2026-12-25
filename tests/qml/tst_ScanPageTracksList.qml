@@ -1415,7 +1415,7 @@ TestCase {
         compare(browse1.moveInPlaylist(t.pioneer, t.engine, renamed, gone, "Going", 0), false);
         verify(browse1.errorMessage.indexOf("Keep on Stick") > 0, browse1.errorMessage);
         compare(browse1.planDeleteTrack(t.pioneer, t.engine, gone, "Going"), false);
-        verify(browse1.errorMessage.indexOf("already") > 0, browse1.errorMessage);
+        verify(browse1.errorMessage.indexOf("is to be deleted from the stick already") > 0, browse1.errorMessage);
         compare(session.pendingCount, 3);
 
         // Kept: its other edits stay as they were.

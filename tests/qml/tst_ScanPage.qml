@@ -1588,7 +1588,8 @@ TestCase {
         compare(item.visible, true);
         compare(item.enabled, true);
         compare(item.text, "Delete from Stick...");
-        verify(item.y > findChild(page, "removeFromPlaylistItem").y, "below Remove from playlist");
+        // The open menu's list places its items a polish later.
+        tryVerify(() => item.y > findChild(page, "removeFromPlaylistItem").y, 5000, "below Remove from playlist");
         waitForRendering(page);
         saveScreenshot(page, "browse_delete_track_menu");
         item.triggered();
