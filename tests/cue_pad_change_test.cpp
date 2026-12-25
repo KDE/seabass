@@ -1511,7 +1511,8 @@ void besideAddCue()
     const auto shown = [&] { return pages.padOf("rekordbox", stick.pioneerQ(), stick.track.rekordboxId, 1); };
     bool readBetween = false;
     rb::RekordboxCueWriter::setAfterWriteForTesting([&](const std::string &file) {
-        if (file == stick.ext()) {
+        // As paths: on Windows the two are spelled with different slashes.
+        if (pathFromUtf8(file) == pathFromUtf8(stick.ext())) {
             pages.cache.invalidate("rekordbox", stick.pioneerQ().toStdString());
             readBetween = isAt(shown(), 3000.0);
         }
