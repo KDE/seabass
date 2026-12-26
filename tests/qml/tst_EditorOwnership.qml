@@ -40,16 +40,33 @@ TestCase {
             // Every page with changes staged (#471): Free Up Space's beside
             // another's.
             property var stagedOwners: []
-            // The page whose part the next save takes, set at the press.
-            property string partToSave: ""
+            // What each page staged, by its feature (#471).
+            property var descriptionsOf: ({})
             property var saved: []
             property var discarded: []
+            // The session refuses a discard (a save writes, and is not one
+            // waiting for its stick).
+            property bool refusesDiscard: false
             signal saveFinished(var summary)
             signal lockRefused(var holder)
             signal editorConflict(string owner, string attempted)
-            function save() { saved = saved.concat([partToSave]); partToSave = ""; }
+            // The part a page's Save saves, named with the save.
+            function save(part) { saved = saved.concat([part === undefined ? "" : part]); }
+            function saveInBackground(part) { save(part); }
             function discard() { discarded = discarded.concat(["all"]); }
-            function discardPart(owner) { discarded = discarded.concat([owner]); }
+            function discardPart(owner) {
+                if (refusesDiscard) {
+                    return false;
+                }
+                discarded = discarded.concat([owner]);
+                return true;
+            }
+            function pendingCountOf(owner) {
+                return descriptionsOf[owner] === undefined ? pendingCount : descriptionsOf[owner].length;
+            }
+            function pendingDescriptionsOf(owner) {
+                return descriptionsOf[owner] === undefined ? pendingDescriptions : descriptionsOf[owner];
+            }
             function cancelWrite() {}
         }
     }
@@ -205,6 +222,57 @@ TestCase {
         compare(t.session.saved, [data.feature]);
         t.host.requestDiscard();
         compare(t.session.discarded, [data.feature]);
+    }
+
+    // The Save button's tooltip and the discard question list what this
+    // page's Save saves and its Cancel discards, not the other page's
+    // part (#471).
+    function test_theSaveListsOnlyThisPagesPart_data() {
+        return [{tag: "free up space", feature: "free-up-space", own: "Remove 2 files", other: "Rating of Track"},
+                {tag: "the other page", feature: "sync", own: "Rating of Track", other: "Remove 2 files"}];
+    }
+    function test_theSaveListsOnlyThisPagesPart(data) {
+        const t = makeHost(data.feature);
+        t.session.descriptionsOf = {"sync": ["Rating of Track", "Rating of Other"], "free-up-space": ["Remove 2 files"]};
+        t.session.pendingDescriptions = ["Rating of Track", "Rating of Other", "Remove 2 files"];
+        t.session.pendingCount = 3;
+        t.session.editorOwner = "sync";
+        t.session.stagedOwners = ["sync", "free-up-space"];
+        t.session.dirty = true;
+        const overlay = findByObjectName(t.host, "saveOverlay");
+        verify(overlay.toolTipText.indexOf(data.own) >= 0, overlay.toolTipText);
+        verify(overlay.toolTipText.indexOf(data.other) < 0, overlay.toolTipText);
+        const dialog = findByObjectName(t.host, "discardDialog");
+        if (dialog.count > 0) {
+            verify(dialog.detailText.indexOf(data.own) >= 0, dialog.detailText);
+            verify(dialog.detailText.indexOf(data.other) < 0, dialog.detailText);
+        }
+    }
+
+    // Discard on leaving, refused by the session (a save is writing that
+    // part): the page stays, as it does for a leave asked during a save,
+    // and does not go as if its changes were gone (#471).
+    function test_aRefusedDiscardDoesNotLeave() {
+        const t = makeHost("free-up-space");
+        t.session.editorOwner = "sync";
+        t.session.stagedOwners = ["sync", "free-up-space"];
+        t.session.pendingCount = 2;
+        t.session.dirty = true;
+        let left = 0;
+        const dialog = findByObjectName(t.host, "unsavedDialog");
+        t.host.requestLeave(() => { left += 1; });
+        tryCompare(dialog, "opened", true, 5000);
+        t.session.refusesDiscard = true;
+        dialog.discardRequested();
+        compare(left, 0, "a refused discard does not leave");
+        dialog.close();
+        tryCompare(dialog, "opened", false, 5000);
+        t.session.refusesDiscard = false;
+        t.host.requestLeave(() => { left += 1; });
+        tryCompare(dialog, "opened", true, 5000);
+        dialog.discardRequested();
+        compare(left, 1, "a discard done leaves");
+        compare(t.session.discarded, ["free-up-space"]);
     }
 
     // A page with no feature set (Browse before a cue is staged, or a page

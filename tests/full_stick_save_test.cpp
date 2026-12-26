@@ -45,6 +45,7 @@
 #include <set>
 #include <string>
 #include <system_error>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -53,17 +54,21 @@
 #endif
 
 #include "application/path_key.hpp"
+#include "application/prefetch_registry.hpp"
 #include "application/use_cases/plan_engine_update.hpp"
 #include "application/use_cases/scan_library.hpp"
 #include "domain/track.hpp"
 #include "gui/edit/changes/add_cue_change.hpp"
 #include "gui/edit/changes/align_cues_change.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
+#include "gui/edit/changes/cleanup_group_change.hpp"
+#include "gui/edit/changes/copy_analysis_change.hpp"
 #include "gui/edit/changes/engine_playlist_changes.hpp"
 #include "gui/edit/changes/free_up_space_changes.hpp"
 #include "gui/edit/changes/kept_analysis_save.hpp"
 #include "gui/edit/changes/moved_file_changes.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
+#include "gui/edit/changes/reanalyse_track_change.hpp"
 #include "gui/edit/changes/repair_artwork_change.hpp"
 #include "gui/edit/changes/restore_analysis_change.hpp"
 #include "gui/edit/changes/sync_plan_change.hpp"
@@ -96,6 +101,7 @@
 #include "hang_limit.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
+#include "wait_until.hpp"
 // After the rest: sqlcipher_dyn.hpp has constants sqlite3.h would replace.
 #include "engine_change_fixture.hpp"
 
@@ -1108,12 +1114,33 @@ void mixedAtZero()
 // Free Up Space beside another page's staged changes (#471): its Save saves
 // its own changes as a part of their own, and the others stay staged.
 
-// Saved as the page whose part it is presses Save: the next save takes only
-// that page's changes (LibraryEditSession::partToSave).
+// Saved as the page whose part it is presses Save: the save takes only that
+// page's changes, the part named with the save itself (LibraryEditSession::
+// save(part)), so nothing of it outlives the press.
+bool startPart(Editing &editing, const QString &owner, const char *how = "save")
+{
+    return QMetaObject::invokeMethod(editing.session, how, Q_ARG(QString, owner));
+}
 std::string savePart(Editing &editing, const QString &owner, const std::string &name)
 {
-    check(editing.session->setProperty("partToSave", owner), name + ": the session saves one page's part");
-    return editing.save();
+    if (editing.session->pendingCount() == 0) {
+        return "(nothing staged to save)";
+    }
+    if (!startPart(editing, owner)) {
+        check(false, name + ": the session saves one page's part, named with the save");
+        return "(not saved)";
+    }
+    return editing.ended();
+}
+
+// Whether the session says a staged change needs `place`, as Free Up Space's
+// rows ask it.
+bool stagedNeed(const Editing &editing, const std::string &place)
+{
+    bool asked = false;
+    QMetaObject::invokeMethod(editing.session, "stagedChangeNeeds", Q_RETURN_ARG(bool, asked),
+                              Q_ARG(QString, QString::fromStdString(place)));
+    return asked;
 }
 
 // The ids staged, for what stays.
@@ -1161,6 +1188,9 @@ void freeUpWithStagedAtZero()
 
 // After Free Up Space saved, with an undo copy of its own, the rating staged
 // before it saves as staged: not refused, not left alone as changed since.
+// That much holds by construction: changed-since goes by a catalog row, and
+// Free Up Space writes no row. What the case covers is the bookkeeping of
+// the two parts.
 void stagedSavesAfterFreeUp()
 {
     const std::string name = "staged-after-free-up";
@@ -1263,11 +1293,15 @@ void freeUpSparesRestoreSource()
     std::ofstream(keptRecord, std::ios::binary) << "record";
     const fs::path other = kept.parent_path() / "other.tsv.gz";
     std::ofstream(other, std::ios::binary) << "other";
+    // The player's, which Restore Engine's Analysis puts back.
+    const fs::path keptEngine = pathFromUtf8(keptEngineAnalysisFileOf(stickRoot, key));
+    fs::create_directories(keptEngine.parent_path());
+    std::ofstream(keptEngine, std::ios::binary) << "engine entry";
 
     Editing editing(stick, name);
     const std::string stickPath = "/" + pathToGenericUtf8(pathFromUtf8(stick.file).lexically_relative(stick.root));
     auto restore = std::make_unique<RestoreAnalysisChange>(
-        stick.file, stickPath, pathToQString(stick.root), stick.pioneerQ(), QString(),
+        stick.file, stickPath, pathToQString(stick.root), stick.pioneerQ(), stick.engineQ(),
         std::vector<std::string>{"/PIONEER/USBANLZ/P000/00000000/ANLZ0000.DAT"}, false, QStringLiteral("T"),
         QStringLiteral("A"), 1);
     const QString restoreId = restore->id();
@@ -1276,10 +1310,11 @@ void freeUpSparesRestoreSource()
     QMetaObject::invokeMethod(editing.session, "stagedChangeNeeds", Q_RETURN_ARG(bool, asked),
                               Q_ARG(QString, pathToQString(kept)));
     check(asked, name + ": the session says the restore needs its kept analysis");
+    check(stagedNeed(editing, pathToUtf8(keptEngine)), name + ": and the player's kept analysis");
     // Free Up Space removes the kept analyses and old backups ticked before.
-    const auto keptEntry = [](const fs::path &file, const fs::path &record) {
+    const auto keptEntry = [](const fs::path &file, const fs::path &record, const char *kind = "rekordbox") {
         KeptAnalysisToRemove entry;
-        entry.kind = QStringLiteral("rekordbox");
+        entry.kind = QString::fromLatin1(kind);
         entry.info.file = pathToUtf8(file);
         entry.info.record = record.empty() ? std::string() : pathToUtf8(record);
         entry.info.readable = true;
@@ -1287,16 +1322,17 @@ void freeUpSparesRestoreSource()
         return entry;
     };
     check(editing.session->stage(std::make_unique<RemoveKeptAnalysisChange>(
-              stick.pioneerQ(), QString(), std::vector<KeptAnalysisToRemove>{keptEntry(kept, keptRecord),
-                                                                              keptEntry(other, {})})),
+              stick.pioneerQ(), stick.engineQ(),
+              std::vector<KeptAnalysisToRemove>{keptEntry(kept, keptRecord), keptEntry(keptEngine, {}, "engine"),
+                                                keptEntry(other, {})})),
           name + ": the kept analyses are staged");
     stick.leave(0);
     std::string error = savePart(editing, FreeUpSpaceOwner, name);
     std::string notes = editing.session->lastSummary().value(QStringLiteral("notes")).toString().toStdString();
     std::cout << "  " << name << " kept notes: " << notes << "\n";
     check(error.empty(), name + ": saved: " + error);
-    check(fs::exists(kept) && fs::exists(keptRecord) && !fs::exists(other),
-          name + ": the kept analysis the restore needs stays, the other goes");
+    check(fs::exists(kept) && fs::exists(keptRecord) && fs::exists(keptEngine) && !fs::exists(other),
+          name + ": the kept analyses the restore needs stay, the other goes");
     check(has(notes, "A change you haven't saved yet needs"), name + ": the summary says why it stayed");
     check(stagedIds(editing) == std::set<QString>{restoreId}, name + ": the restore is still staged");
 
@@ -1343,6 +1379,9 @@ void freeUpStagedCutOff()
     infrastructure::setDurableStepFailureForTests({});
     std::cout << "  " << name << " says: " << error << "\n";
     check(!isThere(files.front()) && !isThere(files.back()), name + ": the files are gone");
+    const std::string cutNotes = editing.session->lastSummary().value(QStringLiteral("notes")).toString().toStdString();
+    check(has(cutNotes, "list of files waiting to be deleted could not be updated"),
+          name + ": the summary says the list could not be updated: " + cutNotes);
     std::vector<infrastructure::cleanup::PendingDeletion> left;
     infrastructure::cleanup::PendingDeletionManifest manifest(list, pathToUtf8(stick.root));
     check(manifest.readAll(left) && left.size() == 2, name + ": the list still names them");
@@ -1389,9 +1428,10 @@ void freeUpPulledThenSaveAll()
     EditSessionRegistry::setStickIdentityProbeForTesting({});
 }
 
-// To verify (#471): a staged change that adds to the list of files waiting to
-// be deleted (Delete Tracks, at its save) does not make Free Up Space's part
-// read the list as changed since its tick.
+// To verify (#471): an entry added to the list of files waiting to be deleted
+// after the tick does not make Free Up Space's part read the list as changed
+// since. Added here by hand, as Delete Tracks' save adds one, not by a staged
+// Delete Tracks.
 void freeUpAfterListGrew()
 {
     const std::string name = "free-up-list-grew";
@@ -1445,6 +1485,416 @@ void halfRemovedRecord()
           name + ": staged");
     const std::string error = editing.save();
     check(error.empty() && !fs::exists(pathFromUtf8(records[0].path)), name + ": removed the second time: " + error);
+}
+
+// Free Up Space and the kept analyses a staged change carries (#471): the
+// kept originals of a track, keyed by its path, which a staged change takes
+// along to the track's new name, back to its old one, or keeps as the
+// original before it writes its own. Free Up Space lists them (as kept for a
+// track no longer on the stick, or not), and neither its tick nor its save
+// may remove them first.
+struct KeptOfTrack
+{
+    fs::path rekordbox, record, engine;
+};
+KeptOfTrack plantKept(const Stick &stick, const std::string &file)
+{
+    const std::string root = infrastructure::paths::normalStickRootForCatalogPath(pathToUtf8(stick.pioneer));
+    const std::string key = application::normalizedPathKey(application::stickRelativePathOf(file, root));
+    const KeptOfTrack kept{pathFromUtf8(keptRekordboxAnalysisFileOf(root, key)),
+                           pathFromUtf8(keptRekordboxRecordFileOf(root, key)),
+                           pathFromUtf8(keptEngineAnalysisFileOf(root, key))};
+    for (const fs::path &one : {kept.rekordbox, kept.record, kept.engine}) {
+        check(!one.empty(), "a kept file has a place for " + file);
+        fs::create_directories(one.parent_path());
+        std::ofstream(one, std::ios::binary) << "kept";
+    }
+    return kept;
+}
+
+// The session says the staged change needs the three; Free Up Space's part,
+// with them ticked beside another kept file, leaves them and says why, and
+// the staged change stays staged.
+void freeUpLeavesKeptOf(const std::string &name, Stick &stick, Editing &editing, const KeptOfTrack &kept,
+                        const QString &changeId)
+{
+    check(stagedNeed(editing, pathToUtf8(kept.rekordbox)), name + ": the staged change needs rekordbox's kept analysis");
+    check(stagedNeed(editing, pathToUtf8(kept.record)), name + ": and its record");
+    check(stagedNeed(editing, pathToUtf8(kept.engine)), name + ": and the player's kept analysis");
+    const fs::path other = kept.rekordbox.parent_path() / "other.tsv.gz";
+    std::ofstream(other, std::ios::binary) << "other";
+    check(!stagedNeed(editing, pathToUtf8(other)), name + ": and not another track's");
+    const auto entry = [](const fs::path &file, const fs::path &record, const char *kind) {
+        KeptAnalysisToRemove one;
+        one.kind = QString::fromLatin1(kind);
+        one.gone = true;  // listed as kept for a track no longer on the stick
+        one.info.file = pathToUtf8(file);
+        one.info.record = record.empty() ? std::string() : pathToUtf8(record);
+        one.info.readable = true;
+        one.info.bytes = 4;
+        return one;
+    };
+    check(editing.session->stage(std::make_unique<RemoveKeptAnalysisChange>(
+              stick.pioneerQ(), stick.engineQ(),
+              std::vector<KeptAnalysisToRemove>{entry(kept.rekordbox, kept.record, "rekordbox"),
+                                                entry(kept.engine, {}, "engine"), entry(other, {}, "rekordbox")})),
+          name + ": Free Up Space ticks them beside it");
+    stick.leave(0);
+    const std::string error = savePart(editing, FreeUpSpaceOwner, name);
+    const std::string notes = editing.session->lastSummary().value(QStringLiteral("notes")).toString().toStdString();
+    std::cout << "  " << name << " notes: " << notes << "\n";
+    check(error.empty(), name + ": saved: " + error);
+    check(fs::exists(kept.rekordbox) && fs::exists(kept.record) && fs::exists(kept.engine),
+          name + ": the kept analyses the staged change carries stay");
+    check(!fs::exists(other), name + ": the other goes");
+    check(has(notes, "A change you haven't saved yet needs"), name + ": the summary says why they stayed");
+    check(stagedIds(editing) == std::set<QString>{changeId}, name + ": the staged change is still staged");
+    stick.makeRoom();
+}
+
+// A file found moved, its rows expecting it at "where it was.mp3".
+domain::MovedFileFinding movedFinding(const Stick &stick)
+{
+    domain::MovedFileFinding finding;
+    finding.expectedPath = pathToUtf8(stick.root / "Contents" / "where it was.mp3");
+    domain::Track row;
+    row.filePath = finding.expectedPath;
+    finding.rows.push_back(row);
+    return finding;
+}
+
+// Library Health's relink carries the kept analyses of the old name to the
+// new one.
+void freeUpSparesRelinkKept()
+{
+    const std::string name = "free-up-spares-relink-kept";
+    Stick stick(name);
+    const infrastructure::cleanup::PendingDeletion found = orphan(stick, "moved here.mp3");
+    const domain::MovedFileFinding finding = movedFinding(stick);
+    const KeptOfTrack kept = plantKept(stick, finding.expectedPath);
+    Editing editing(stick, name);
+    domain::Track file;
+    file.filePath = found.filePath;
+    auto relink = std::make_unique<RelinkMovedFileChange>(stick.pioneerQ(), stick.engineQ(), finding, file);
+    const QString id = relink->id();
+    check(editing.session->stage(std::move(relink)), name + ": the relink is staged");
+    check(stagedNeed(editing, found.filePath), name + ": it needs the file found");
+    freeUpLeavesKeptOf(name, stick, editing, kept, id);
+}
+
+// The relocate as the controller makes it, with the library it repairs; by
+// its finding and file alone where it takes no library (before #471's
+// review: it could not tell where its kept analyses are).
+template<typename Change = RelocateMovedFileChange>
+std::unique_ptr<PendingChange> relocate(const Stick &stick, domain::MovedFileFinding finding, domain::Track file)
+{
+    if constexpr (std::is_constructible_v<Change, domain::MovedFileFinding, domain::Track, QString>) {
+        return std::make_unique<Change>(std::move(finding), std::move(file), stick.pioneerQ());
+    } else {
+        (void)stick;
+        return std::make_unique<Change>(std::move(finding), std::move(file));
+    }
+}
+
+// Library Health's default repair moves the file back to the name its kept
+// analyses are kept under.
+void freeUpSparesRelocateKept()
+{
+    const std::string name = "free-up-spares-relocate-kept";
+    Stick stick(name);
+    const infrastructure::cleanup::PendingDeletion found = orphan(stick, "moved here.mp3");
+    const domain::MovedFileFinding finding = movedFinding(stick);
+    const KeptOfTrack kept = plantKept(stick, finding.expectedPath);
+    Editing editing(stick, name);
+    domain::Track file;
+    file.filePath = found.filePath;
+    auto repair = relocate(stick, finding, file);
+    const QString id = repair->id();
+    check(editing.session->stage(std::move(repair)), name + ": the repair is staged");
+    freeUpLeavesKeptOf(name, stick, editing, kept, id);
+}
+
+// Analyse again and the analysis copies keep the analysis a track has as its
+// original only when none is kept yet: removed before they save, theirs would
+// be kept as the original. Clean Up's survivor of a group with no catalogued
+// copy is a file the list may name.
+void freeUpSparesStagedAnalyses()
+{
+    const std::string name = "free-up-spares-staged-analyses";
+    Stick stick(name);
+    const std::string root = infrastructure::paths::normalStickRootForCatalogPath(pathToUtf8(stick.pioneer));
+    const std::string key = application::normalizedPathKey(application::stickRelativePathOf(stick.file, root));
+    const KeptOfTrack kept = plantKept(stick, stick.file);
+    Editing editing(stick, name);
+    const auto needsOnly = [&](std::unique_ptr<PendingChange> change, const std::string &what,
+                               const std::vector<fs::path> &needed) {
+        check(editing.session->stage(std::move(change)), name + ": " + what + " is staged");
+        for (const fs::path &file : needed) {
+            check(stagedNeed(editing, pathToUtf8(file)),
+                  name + ": " + what + " needs " + pathToUtf8(file.filename()));
+        }
+        editing.session->discard();
+    };
+
+    auto analysis = std::make_shared<ImportAnalysis>();
+    for (int i = 0; i < 16; ++i) {
+        analysis->beats.push_back({i * 500.0, i % 4 + 1});
+    }
+    analysis->bpm = 120.0;
+    const std::string stickPath = "/" + pathToGenericUtf8(pathFromUtf8(stick.file).lexically_relative(stick.root));
+    needsOnly(std::make_unique<ReanalyseTrackChange>(
+                  stick.file, stickPath, pathToQString(stick.root), stick.pioneerQ(), stick.engineQ(),
+                  std::vector<ReanalyseTrackChange::AnalysisFileOf>{
+                      {QStringLiteral("rekordbox"), "/PIONEER/USBANLZ/P000/00000000/ANLZ0000.DAT"}},
+                  analysis, std::string(), QStringLiteral("T"), QStringLiteral("A"), 1),
+              "Analyse again", {kept.rekordbox, kept.record, kept.engine});
+
+    application::BeatGridCopyItem item = application::beatGridCopyItemFor(stick.rekordboxTrack, "1", root);
+    check(item.ledgerKey == key, name + ": the copy's key is the track's");
+    needsOnly(std::make_unique<CopyAnalysisChange>(stick.engineQ(), stick.pioneerQ(), root, item, std::string(),
+                                                   application::AnalysisImportOptions{}, std::string(), 1, true),
+              "the copy of rekordbox's analysis", {kept.engine});
+    needsOnly(std::make_unique<EngineAnalysisChange>(EngineAnalysisChange::Kind::Restore, stick.engineQ(), root, item,
+                                                     std::string(), 1, true),
+              "the player's analysis", {kept.engine});
+    SyncAnalysisChange::Track synced;
+    synced.rekordbox = stick.rekordboxTrack;
+    needsOnly(std::make_unique<SyncAnalysisChange>(QStringLiteral("sync"), stick.pioneerQ(), stick.engineQ(), root,
+                                                   synced, application::AnalysisCopyOptions{}, nullptr, 1, true),
+              "the sync's analysis", {kept.engine});
+
+    const infrastructure::cleanup::PendingDeletion stray = orphan(stick, "best copy.mp3");
+    domain::DuplicateCleanupPlan plan;
+    plan.survivor.filePath = stray.filePath;
+    plan.survivor.sourceId = "stray";
+    needsOnly(std::make_unique<CleanupGroupChange>(QStringLiteral("rekordbox"), stick.pioneerQ(), plan, 1),
+              "Clean Up's group", {pathFromUtf8(stray.filePath)});
+}
+
+// Discard while Free Up Space's part waits for its pulled stick (#229, #471):
+// that part (`ownPart`) stops the save, which has written nothing, and is
+// discarded; the other page's discards its own part at once, and the save
+// carries on with the stick back.
+bool discardPart(Editing &editing, const QString &owner)
+{
+    bool done = false;
+    if (!QMetaObject::invokeMethod(editing.session, "discardPart", Q_RETURN_ARG(bool, done), Q_ARG(QString, owner))) {
+        editing.session->discardPart(owner);
+        return false;
+    }
+    return done;
+}
+
+void freeUpDiscardWhileWaiting(bool ownPart)
+{
+    const std::string name = ownPart ? "free-up-discard-waiting" : "other-discard-waiting";
+    Stick stick(name);
+    const Orphans files{orphan(stick, "orphan.mp3")};
+    const auto before = stick.contents();
+    EditSessionRegistry::setStickIdentityProbeForTesting(
+        [name](const QString &) { return EditSessionRegistry::ProbedIdentity{QString::fromStdString("uuid-" + name), true}; });
+    auto &prefetch = application::PrefetchRegistry::instance();
+    {
+        Editing editing(stick, name);
+        auto edit = rating(stick);
+        const QString ratingId = edit->id();
+        const QString ratingOwner = edit->owner();
+        check(editing.session->stage(std::move(edit)), name + ": the rating is staged");
+        auto deletes = std::make_unique<DeletePendingFilesChange>(stick.pioneerQ(), files);
+        const QString deletesId = deletes->id();
+        check(editing.session->stage(std::move(deletes)), name + ": Free Up Space takes ticks beside it");
+        const QString identity = editing.registry.strongStickIdentityAt(pathToQString(stick.root));
+        application::CancellationToken readCancel;
+        int reader = 0;
+        auto ticket = prefetch.begin(pathToUtf8(stick.pioneer), readCancel, &reader, "test", nullptr);
+        check(ticket.admitted(), name + ": a background read of the stick");
+        const bool started = startPart(editing, FreeUpSpaceOwner);
+        check(started && editing.session->writing(), name + ": Free Up Space's part starts, and waits for the read");
+        prefetch.stickGone(pathToUtf8(stick.root));
+        const bool waits = started && tests::waitUntil([&] {
+            QCoreApplication::processEvents();
+            return editing.session->writeLabel().contains(QStringLiteral("was removed. Nothing was changed"));
+        }, 10000);
+        check(waits, name + ": the save waits for the stick: " + editing.session->writeLabel().toStdString());
+        const bool discarded = discardPart(editing, ownPart ? FreeUpSpaceOwner : ratingOwner);
+        check(discarded, name + ": the discard is done, not refused");
+        if (!ownPart) {
+            check(stagedIds(editing) == std::set<QString>{deletesId}, name + ": the rating is gone at once");
+        }
+        ticket.release();
+        prefetch.stickBack(pathToUtf8(stick.root), identity.toStdString(), true);
+        const std::string error = started ? editing.ended() : std::string("(not started)");
+        std::cout << "  " << name << " says: " << error << "\n";
+        if (ownPart) {
+            check(isThere(files.front()), name + ": the stopped save deleted nothing");
+            check(stagedIds(editing) == std::set<QString>{ratingId}, name + ": Free Up Space's part is discarded, "
+                                                                           "the rating still staged");
+        } else {
+            check(error.empty() && !isThere(files.front()), name + ": Free Up Space's part saves: " + error);
+            check(editing.session->pendingCount() == 0, name + ": nothing is staged");
+        }
+        same(before, stick.contents(), name + ": the rating is not written");
+        prefetch.forgetOwner(&reader);
+        editing.session->discard();
+    }
+    EditSessionRegistry::setStickIdentityProbeForTesting({});
+}
+
+// A part named with a background save that does not start, a save writing
+// already, is not kept for the next save (#471): that saves everything.
+void partNotKeptPastABusySave()
+{
+    const std::string name = "part-not-kept";
+    Stick stick(name);
+    const Orphans files{orphan(stick, "orphan.mp3")};
+    const auto before = stick.contents();
+    auto &prefetch = application::PrefetchRegistry::instance();
+    Editing editing(stick, name);
+    auto edit = rating(stick);
+    const QString ratingOwner = edit->owner();
+    check(editing.session->stage(std::move(edit)), name + ": the rating is staged");
+    check(editing.session->stage(std::make_unique<DeletePendingFilesChange>(stick.pioneerQ(), files)),
+          name + ": Free Up Space takes ticks beside it");
+    application::CancellationToken readCancel;
+    int reader = 0;
+    auto ticket = prefetch.begin(pathToUtf8(stick.pioneer), readCancel, &reader, "test", nullptr);
+    const bool started = startPart(editing, FreeUpSpaceOwner);
+    check(started && editing.session->writing(), name + ": Free Up Space's part is saving");
+    check(startPart(editing, ratingOwner, "saveInBackground"), name + ": the other page's Save is pressed meanwhile");
+    ticket.release();
+    prefetch.forgetOwner(&reader);
+    const std::string freed = started ? editing.ended() : std::string("(not started)");
+    check(freed.empty() && !isThere(files.front()), name + ": Free Up Space's part saved: " + freed);
+    check(editing.session->pendingCount() == 1, name + ": the rating still staged");
+    const std::string saved = editing.save();
+    check(saved.empty() && editing.session->pendingCount() == 0, name + ": the next save saves it: " + saved);
+    check(stick.contents() != before, name + ": the rating is on the stick");
+}
+
+// Free Up Space's Save taken by a save held for an import (#471): when the
+// import lets it run, it saves Free Up Space's part, not the import's too.
+void freeUpPartThroughHeldSave()
+{
+    const std::string name = "free-up-held-save";
+    Stick stick(name);
+    const Orphans files{orphan(stick, "orphan.mp3")};
+    const auto before = stick.contents();
+    Editing editing(stick, name);
+    auto edit = rating(stick);
+    const QString ratingId = edit->id();
+    check(editing.session->stage(std::move(edit)), name + ": the rating is staged");
+    check(editing.session->stage(std::make_unique<DeletePendingFilesChange>(stick.pioneerQ(), files)),
+          name + ": Free Up Space takes ticks beside it");
+    int handled = 0;
+    editing.session->setSaveHandledBy([&handled] { ++handled; });
+    const bool started = startPart(editing, FreeUpSpaceOwner);
+    check(started && handled == 1 && editing.session->saveOwed(), name + ": the held save takes Free Up Space's Save");
+    editing.session->setSaveHandledBy({});
+    if (!started) {
+        return;
+    }
+    // As the import runs it once its copy is ahead: naming no part.
+    editing.session->saveInBackground();
+    const std::string error = editing.ended();
+    check(error.empty() && !isThere(files.front()), name + ": Free Up Space's part saved: " + error);
+    check(stagedIds(editing) == std::set<QString>{ratingId}, name + ": the rating still staged");
+    same(before, stick.contents(), name + ": and not written");
+}
+
+// Carry On, answered on Free Up Space's Save after a save that was cut off
+// (#471): what that save wrote is put back, then Free Up Space's part saved;
+// the other page's changes stay staged for its own Save.
+void carryOnSavesThePart()
+{
+    const std::string name = "carry-on-part";
+    Stick stick(name);
+    const auto before = stick.contents();
+    const Orphans files{orphan(stick, "orphan.mp3")};
+    EditSessionRegistry::setStickIdentityProbeForTesting(
+        [name](const QString &) { return EditSessionRegistry::ProbedIdentity{QString::fromStdString("uuid-" + name), true}; });
+    {
+        Editing editing(stick, name);
+        auto edit = rating(stick);
+        const QString owner = edit->owner();
+        check(editing.session->stage(std::make_unique<FillStick>(stick, owner)), name + ": the filling is staged");
+        check(editing.session->stage(std::move(edit)), name + ": the rating is staged");
+        const std::string cut = editing.save();
+        std::cout << "  " << name << " cut off: " << cut << "\n";
+        if (cluster > 32 * Kib && stick.contents() == before) {
+            check(false, name + ": can't be set up with clusters of " + std::to_string(cluster / Kib) + " KB");
+            EditSessionRegistry::setStickIdentityProbeForTesting({});
+            return;
+        }
+        check(editing.session->interruptedSave() && editing.session->pendingCount() == 2,
+              name + ": cut off, still staged, and to put back");
+        const std::set<QString> others = stagedIds(editing);
+        stick.makeRoom();
+        check(editing.session->stage(std::make_unique<DeletePendingFilesChange>(stick.pioneerQ(), files)),
+              name + ": Free Up Space takes ticks beside them");
+        editing.session->confirmCarryOn();
+        const std::string error = savePart(editing, FreeUpSpaceOwner, name);
+        const QVariantMap summary = editing.session->lastSummary();
+        std::cout << "  " << name << " carried on: " << error << "\n";
+        check(error.empty() && !isThere(files.front()), name + ": Free Up Space's part saved: " + error);
+        check(summary.value(QStringLiteral("owner")).toString() == FreeUpSpaceOwner,
+              name + ": the summary is Free Up Space's");
+        check(stagedIds(editing) == others, name + ": the other page's changes still staged");
+        check(!editing.session->interruptedSave(), name + ": what the cut-off save wrote is put back");
+        same(before, stick.contents(), name + ": the libraries are as before the cut-off save");
+        const std::string saved = editing.save();
+        check(saved.empty() && editing.session->pendingCount() == 0, name + ": the other page's Save saves them: " + saved);
+    }
+    EditSessionRegistry::setStickIdentityProbeForTesting({});
+}
+
+// Free Up Space's part refused (#471): the summary counts and names that part
+// alone, so Free Up Space's lists are listed again, and the rating is not
+// counted.
+void refusedPartSummary()
+{
+    const std::string name = "refused-part";
+    Stick stick(name);
+    const Orphans files{orphan(stick, "orphan one.mp3"), orphan(stick, "orphan two.mp3")};
+    Editing editing(stick, name);
+    check(editing.session->stage(rating(stick)), name + ": the rating is staged");
+    const int ratingUnits = editing.session->pendingUnits();
+    auto deletes = std::make_unique<DeletePendingFilesChange>(stick.pioneerQ(), files);
+    const QString unit = deletes->unit();
+    check(editing.session->stage(std::move(deletes)), name + ": Free Up Space takes ticks beside it");
+    const int partUnits = editing.session->pendingUnits() - ratingUnits;
+    // Back with only its label and size to go by: maybe another stick.
+    editing.session->setStickPresent(false, QStringLiteral("hardware"));
+    editing.session->setStickPresent(true, QStringLiteral("weak"));
+    const std::string error = savePart(editing, FreeUpSpaceOwner, name);
+    const QVariantMap summary = editing.session->lastSummary();
+    std::cout << "  " << name << " says: " << error << "\n";
+    check(!error.empty() && isThere(files.front()), name + ": refused");
+    check(summary.value(QStringLiteral("owner")).toString() == FreeUpSpaceOwner, name + ": the summary is Free Up Space's");
+    check(summary.value(QStringLiteral("total")).toInt() == partUnits && summary.value(QStringLiteral("unit")).toString() == unit,
+          name + ": and counts its part alone: " + std::to_string(summary.value(QStringLiteral("total")).toInt()) + " of "
+              + std::to_string(partUnits));
+    check(editing.session->pendingCount() == 2, name + ": both still staged");
+    editing.session->discard();
+}
+
+// With nothing of Free Up Space's staged, its page counts nothing to save
+// and its Save saves nothing (#471): not the other page's changes.
+void freeUpCountsItsOwn()
+{
+    const std::string name = "free-up-own-count";
+    Stick stick(name);
+    const auto before = stick.contents();
+    Editing editing(stick, name);
+    auto edit = rating(stick);
+    const QString owner = edit->owner();
+    check(editing.session->stage(std::move(edit)), name + ": the rating is staged");
+    check(editing.session->pendingCountOf(FreeUpSpaceOwner) == 0, name + ": Free Up Space counts nothing of its own");
+    check(editing.session->pendingCountOf(owner) == 1, name + ": the rating's page counts it");
+    check(startPart(editing, FreeUpSpaceOwner), name + ": Free Up Space's Save is pressed");
+    check(!editing.session->writing() && editing.finished.isEmpty() && !editing.finished.wait(500),
+          name + ": nothing is saved");
+    check(editing.session->pendingCount() == 1, name + ": the rating still staged");
+    same(before, stick.contents(), name + ": and not written");
 }
 
 // A click that saves in two halves, the folders last: with the first on the
@@ -2327,6 +2777,16 @@ int main(int argc, char **argv)
              {"free-up-pulled-save-all", freeUpPulledThenSaveAll},
              {"free-up-list-grew", freeUpAfterListGrew},
              {"half-removed-record", halfRemovedRecord},
+             {"free-up-spares-relink-kept", freeUpSparesRelinkKept},
+             {"free-up-spares-relocate-kept", freeUpSparesRelocateKept},
+             {"free-up-spares-staged-analyses", freeUpSparesStagedAnalyses},
+             {"free-up-discard-waiting", [] { freeUpDiscardWhileWaiting(true); }},
+             {"other-discard-waiting", [] { freeUpDiscardWhileWaiting(false); }},
+             {"part-not-kept", partNotKeptPastABusySave},
+             {"free-up-held-save", freeUpPartThroughHeldSave},
+             {"carry-on-part", carryOnSavesThePart},
+             {"refused-part", refusedPartSummary},
+             {"free-up-own-count", freeUpCountsItsOwn},
              {"earlier-save-zero", earlierSaveAtZero},
              {"earlier-failure-zero", earlierSaveThenFailureAtZero},
              {"earlier-cut-off-zero", earlierCutOffAtZero},

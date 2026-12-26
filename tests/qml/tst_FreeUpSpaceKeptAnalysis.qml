@@ -168,4 +168,43 @@ TestCase {
         verify(!stickFixture.fileExists(kept[0]), "the ticked damaged one is removed");
         verify(stickFixture.fileExists(kept[1]), "the sound one stays");
     }
+
+    // Kept analyses a change staged on another page restores from (#471):
+    // the group says how many, they are left out of what is ticked, and a
+    // group of only such files cannot be ticked.
+    function test_d_keptAnalysesAStagedChangeNeedsSaySo() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture must copy");
+        const kept = stickFixture.plantKeptAnalyses(stick, 2, 1);
+        compare(kept.length, 3, "three kept entries planted");
+        const page = createTemporaryObject(pageComponent, testCase,
+                                           {rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
+        verify(page !== null);
+        const section = findChild(page, "keptAnalysisSection");
+        tryCompare(section.controller, "totalCount", 3, 10000);
+        compare(section.controller.groups.length, 2);
+        const host = findChild(page, "editHost");
+        verify(stickFixture.stageNeeding(host.session, [kept[0], kept[2]]), "the other page's change is staged");
+        tryVerify(() => section.controller.groups[0].needed === 1, 5000, "the group counts the needed file");
+        compare(section.controller.groups[1].needed, 1);
+        const rows = findChild(section, "keptAnalysisGroups");
+        const onStick = rows.itemAt(0);
+        const gone = rows.itemAt(1);
+        verify(onStick !== null && gone !== null);
+        const partly = findChild(onStick, "keptAnalysisNeededLabel");
+        verify(partly.visible, "the group says some are needed");
+        compare(partly.text, "A change you haven't saved yet needs 1 of these, which stays.");
+        compare(findChild(onStick, "keptAnalysisGroupCheck").enabled, true, "the rest can be ticked");
+        const all = findChild(gone, "keptAnalysisNeededLabel");
+        verify(all.visible);
+        compare(all.text, "A change you haven't saved yet needs this file. Save or discard that first.");
+        compare(findChild(gone, "keptAnalysisGroupCheck").enabled, false, "a group of needed files cannot be ticked");
+        verify(section.controller.setIncluded(0, true), "a tick stages the rest");
+        compare(section.controller.includedCount, 1, "the needed one is not counted");
+        const groupBytes = section.controller.groups[0].bytes;
+        verify(section.controller.includedBytes > 0 && section.controller.includedBytes < groupBytes,
+               "nor its size: " + section.controller.includedBytes + " of " + groupBytes);
+        compare(section.includedOnStick, 1, "nor in the question before Save");
+        host.session.discard();
+    }
 }

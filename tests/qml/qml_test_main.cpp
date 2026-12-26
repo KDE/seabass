@@ -682,6 +682,28 @@ private:
 std::atomic<bool> quitChangesGo{false};
 // A "held" change is inside apply(): the save has taken it.
 std::atomic<bool> quitChangeHeld{false};
+// A change of another page that needs files on the stick when it is saved,
+// as Library Health's moved file repair or a restore of a kept analysis
+// does (#471): Free Up Space's rows for them say so, and cannot be ticked.
+class NeedsPlacesChange : public seabass::gui::PendingChange
+{
+public:
+    explicit NeedsPlacesChange(QStringList places) : m_places(std::move(places)) {}
+    QString id() const override { return QStringLiteral("test:needs-places"); }
+    QString owner() const override { return QStringLiteral("library-health"); }
+    QString description() const override { return QStringLiteral("a change that needs files"); }
+    QString unit() const override { return QStringLiteral("things"); }
+    QStringList formatsTouched() const override { return {}; }
+    QStringList stickPlacesNeeded() const override { return m_places; }
+    seabass::gui::ChangeOutcome apply(seabass::gui::SaveContext &) override
+    {
+        return seabass::gui::ChangeOutcome::success();
+    }
+
+private:
+    QStringList m_places;
+};
+
 class QuitChange : public seabass::gui::PendingChange
 {
 public:
@@ -949,6 +971,13 @@ public:
         const QString catalog = stickRoot + QStringLiteral("/PIONEER");
         auto *session = registry->openSession(registry->libraryIdForPath(catalog), label, catalog);
         return session && session->stage(std::make_unique<QuitChange>(mode));
+    }
+    // Stages on `session` (a page's) a change of another page that needs
+    // `places` when it is saved (NeedsPlacesChange).
+    Q_INVOKABLE bool stageNeeding(QObject *session, const QStringList &places)
+    {
+        auto *edit = qobject_cast<seabass::gui::LibraryEditSession *>(session);
+        return edit && edit->stage(std::make_unique<NeedsPlacesChange>(places));
     }
     Q_INVOKABLE void letQuitChangesGo(bool go) { quitChangesGo = go; }
     Q_INVOKABLE bool quitChangeIsHeld() const { return quitChangeHeld.load(); }

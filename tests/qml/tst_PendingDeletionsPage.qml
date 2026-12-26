@@ -466,6 +466,41 @@ TestCase {
         compare(seen, ["Engine cleanup", "rekordbox cleanup"]);
     }
 
+    // A file a change staged on another page needs when it is saved (#471):
+    // its row says so in place of its path, it cannot be ticked, and Select
+    // All leaves it out.
+    function test_k_aFileAStagedChangeNeedsSaysSo() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture must copy");
+        verify(backupFixture.orphanFile(stick, "rekordbox", "Contents/orphan-a.mp3", "Left Behind", "RB"));
+        verify(backupFixture.orphanFile(stick, "rekordbox", "Contents/orphan-b.mp3", "Left Behind Too", "RB"));
+        const page = makePage(stick);
+        const list = findChild(page, "pendingListView");
+        tryCompare(list, "count", 2, 10000);
+        const session = sessionOf(page);
+        verify(stickFixture.stageNeeding(session, [stick + "/Contents/orphan-a.mp3"]), "the other page's change is staged");
+        let needed = null;
+        let free = null;
+        for (let r = 0; r < list.count; ++r) {
+            const row = list.itemAtIndex(r);
+            verify(row !== null, "row " + r + " is built");
+            if (row.filePath.endsWith("orphan-a.mp3")) {
+                needed = row;
+            } else {
+                free = row;
+            }
+        }
+        verify(needed !== null && free !== null);
+        tryCompare(findChild(needed, "pendingPathLabel"), "text", page.neededText, 5000);
+        compare(findChild(needed, "includeTick").enabled, false, "the needed file cannot be ticked");
+        verify(findChild(free, "pendingPathLabel").text.endsWith("orphan-b.mp3"), "the other row shows its path");
+        compare(findChild(free, "includeTick").enabled, true);
+        mouseClick(findChild(page, "selectAllButton"));
+        tryCompare(page.cleanupController, "pendingDeletionsIncludedCount", 1, 5000);
+        compare(findChild(needed, "includeTick").checked, false, "Select All leaves it out");
+        session.discard();
+    }
+
     function test_c_nothingStaleNothingToPrune() {
         const stick = stickFixture.stickCopy(testCase.fixtureRoot);
         verify(stick.length > 0, "the fixture must copy");
