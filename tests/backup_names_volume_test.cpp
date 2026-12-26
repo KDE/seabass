@@ -16,17 +16,25 @@
 // said, never under another name. What macOS lists and opens for each is
 // printed for the record, and so is what becomes of a Hebrew letter Unicode
 // never composes again (N1).
+//
+// #478 on a Mac: a backup holding a name in both spellings is restored with
+// two files of one name and different bytes refused, the same song written
+// once, and folders of two spellings made one, each file landing in it. An
+// exact restore of a Mac's earlier backup onto a stick holding both
+// spellings removes neither and writes over neither.
 
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <set>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "application/path_key.hpp"
 #include "application/use_cases/backup_stick.hpp"
 #include "application/use_cases/restore_stick_backup.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
@@ -229,6 +237,28 @@ std::size_t entriesBelow(const fs::path &folder)
     return count;
 }
 
+std::size_t foldersBelow(const fs::path &folder)
+{
+    std::size_t count = 0;
+    std::error_code ec;
+    for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+        count += it->is_directory(ec) ? 1 : 0;
+    }
+    return count;
+}
+
+// Entries below a folder, without the files macOS adds itself (names that
+// start with a dot).
+std::size_t musicBelow(const fs::path &folder)
+{
+    std::size_t count = 0;
+    std::error_code ec;
+    for (fs::recursive_directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+        count += pathToUtf8(it->path().filename()).starts_with('.') ? 0 : 1;
+    }
+    return count;
+}
+
 void prepare(const fs::path &volume)
 {
     for (const Case &c : Cases) {
@@ -299,6 +329,51 @@ void runSigns(const fs::path &volume)
     }
 }
 
+// #478 on this Mac's own FAT32 or exFAT: a backup made on Linux, restored
+// onto an empty folder. Its names need no stick of the image.
+void runRestoreOnly(const fs::path &volume)
+{
+    struct Restore
+    {
+        const char *what;
+        Files files;
+    };
+    const Restore restores[] = {
+        // Folders of two spellings, each with a file of one name and
+        // different bytes: the second would be written over the first.
+        {"folder twins, one file name", {{"Contents/" + Composed + "/x.mp3", "A's bytes"}, {"Contents/" + Decomposed + "/x.mp3", "B's bytes"}}},
+        // The same song under both spellings, as 1.0 restored a Mac's backup:
+        // written once.
+        {"twins, the same song", {{"Contents/" + Composed, "the same"}, {"Contents/" + Decomposed, "the same"}}},
+    };
+    for (const Restore &r : restores) {
+        const std::string what = r.what;
+        const fs::path out = volume / "out" / ("restore-" + std::to_string(&r - restores));
+        fs::create_directories(out);
+        const fs::path archive = archiveFor("restore-" + std::to_string(&r - restores));
+        Files files = r.files;
+        files["Contents/plain.mp3"] = "plain";
+        backupFromElsewhere(archive, files);
+        application::RestoreOptions options;
+        options.archivePath = archive;
+        options.targetRoot = out;
+        const auto restored = application::RestoreStickBackup::execute(options);
+        std::cout << what << ": " << restored.rejected.size() << " refused, " << restored.writeErrors.size() << " errors; "
+                  << restored.message << std::endl;
+        for (const auto &[name, reason] : restored.rejected) {
+            std::cout << "  refused: " << name << ": " << reason << std::endl;
+        }
+        expect(read(out / "Contents" / "plain.mp3") == "plain", what + ": the plain file is written");
+        const std::string first = read(out / pathFromUtf8(r.files.begin()->first));
+        if (r.files.begin()->second != std::next(r.files.begin())->second) {
+            expect(restored.rejected.size() == 2 && first == "gone", what + ": both refused, none written: " + first);
+        } else {
+            expect(restored.rejected.empty() && restored.writeErrors.empty() && first == "the same" && musicBelow(out / "Contents") == 2,
+                   what + ": written once: " + first + ", " + std::to_string(musicBelow(out / "Contents")) + " entries");
+        }
+    }
+}
+
 void run(const fs::path &volume)
 {
     for (const Case &c : Cases) {
@@ -354,6 +429,31 @@ void run(const fs::path &volume)
                what + " restore onto its own stick: said, and no file added: " + std::to_string(before) + " -> "
                    + std::to_string(after));
 
+        // (b) An exact restore of a whole backup a Mac made before, of one
+        // spelling, onto the stick holding both: neither is removed, and
+        // neither written over (--verify reads them back as they were).
+        if (!c.earlierOnMac.empty()) {
+            const fs::path old = archiveFor(what + "-old");
+            Files earlier = c.earlierOnMac;
+            earlier["Contents/plain.mp3"] = "plain";
+            earlier["PIONEER/rekordbox/export.pdb"] = "pdb";
+            backupFromElsewhere(old, earlier);
+            const std::size_t there = musicBelow(stick);
+            application::RestoreOptions exact;
+            exact.archivePath = old;
+            exact.targetRoot = stick;
+            exact.exact = true;
+            const auto put = application::RestoreStickBackup::execute(exact);
+            std::cout << what << " exact restore of the Mac's whole backup: " << put.extrasRemoved << " removed, "
+                      << put.writeErrors.size() << " errors; " << put.message << std::endl;
+            for (const std::string &error : put.writeErrors) {
+                std::cout << "  error: " << error << std::endl;
+            }
+            expect(musicBelow(stick) == there,
+                   what + " exact restore of the Mac's whole backup: nothing removed: " + std::to_string(there) + " -> "
+                       + std::to_string(musicBelow(stick)));
+        }
+
         // An exact restore of the incomplete one deletes nothing.
         write(stick / "Contents" / "extra.mp3", "extra");
         application::RestoreOptions back;
@@ -387,14 +487,27 @@ void run(const fs::path &volume)
             landed += read(out / pathFromUtf8(name)) == content ? 1 : 0;
         }
         expect(read(out / "Contents" / "plain.mp3") == "plain", what + " restore: the plain file is written");
-        if (c.elsewhere.size() > 1) {
+        // Two files of one name are refused (#478); folders of two spellings
+        // are one folder on this Mac, and the files of other names in them
+        // all land in it.
+        std::set<std::string> names;
+        for (const auto &[name, content] : c.elsewhere) {
+            names.insert(application::foldedText(name));
+        }
+        if (names.size() < c.elsewhere.size()) {
             expect(!restored.rejected.empty() && landed == 0,
                    what + " restore: the two that would share a path are refused, " + std::to_string(landed) + " landed");
+        } else if (c.elsewhere.size() > 1) {
+            expect(restored.rejected.empty() && restored.writeErrors.empty() && landed == c.elsewhere.size()
+                       && foldersBelow(out / "Contents") == 1,
+                   what + " restore: each file lands, in one folder: " + std::to_string(landed) + " landed, "
+                       + std::to_string(foldersBelow(out / "Contents")) + " folders");
         } else {
             expect(restored.rejected.empty() && restored.writeErrors.empty() && landed == 1, what + " restore: one file alone is written");
         }
     }
     runSigns(volume);
+    runRestoreOnly(volume);
 }
 
 void verify(const fs::path &volume)
