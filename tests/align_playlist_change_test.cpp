@@ -1657,6 +1657,22 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
         check(!paths.contains("Crate") && paths.contains("F/Crate") && paths.contains("Other"), tag + "no second Crate in Engine");
         fs::remove_all(m.stick->root);
     }
+    // o9. Two rows inside Crate in one save: where the moved playlists are
+    //     is worked out once for the save. With a cache that reads again on
+    //     every ask, Engine's tracks are read once, not once per row.
+    {
+        const std::string tag = "o9: ";
+        InsideMoved m = insideMoved("inside_moved_once", 2);
+        alwaysStale = true;
+        engineReads = 0;
+        const auto result = m.stick->saveAll({m.inside[0], m.inside[1], m.other});
+        const int reads = engineReads;
+        alwaysStale = false;
+        check(result.error.isEmpty(), tag + "the save goes on: " + result.error.toStdString());
+        check(result.skippedIds == QStringList({m.inside[0]->id(), m.inside[1]->id()}), tag + "both rows left alone");
+        check(reads == 1, tag + "Engine's tracks read once, not " + std::to_string(reads) + " times");
+        fs::remove_all(m.stick->root);
+    }
     LibraryCatalogCache::setInstanceForTesting(nullptr);
     // p. #411: a renamed child Seabass can show is its own, followed by a
     //    change from before the pairing was known: not made in Engine.
