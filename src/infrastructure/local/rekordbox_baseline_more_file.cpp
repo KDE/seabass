@@ -448,11 +448,16 @@ bool writeRekordboxBaselineMoreKind(const std::filesystem::path &stickRoot, std:
     if (!fs::is_directory(stickRoot, ec)) {
         return refuse("the stick root " + pathToUtf8(stickRoot) + " is not a directory");
     }
+    // The root as it was looked at: a stick pulled from here on is not
+    // made again on the computer's own disk (makeFolderOnStick).
+    const paths::FolderIdentity root = paths::folderIdentityOf(stickRoot);
 
     beforeWrite(fileText);
 
-    fs::create_directories(paths::stickDir(stickRoot), ec);
-    if (ec) {
+    if (!paths::makeFolderOnStick(paths::stickDir(stickRoot), stickRoot, ec, &root)) {
+        if (!ec) {
+            ec = std::make_error_code(std::errc::no_such_device);
+        }
         return refuse("cannot create its directory (" + ec.message() + ")");
     }
     if (!writeFileDurablyAtomic(fileText, *compressed)) {
