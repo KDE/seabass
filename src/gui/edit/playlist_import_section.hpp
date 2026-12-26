@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -26,8 +27,39 @@
 // What happens to a member's file (copied, used where it is, already on
 // the stick) is not decided here: the import plan decides it, and
 // takePlanAnswers() hands its answer in per file.
+//
+// Names are compared as the stick's playlist editing compares them
+// ("There is already a playlist or folder that reads ..."): title for
+// title, byte for byte, folders counted. Two kinds of clash are kept
+// apart. Two files of one name in this import: the later becomes
+// "Name (2)" by itself. A name the stick has already: the row asks "Add
+// the missing tracks to it" or "Make a second one: Name (2)", with no
+// default, and ready() is false until every ticked row that asks is
+// answered.
 namespace seabass::gui
 {
+
+// A top-level node of the stick, by name, in any of its libraries.
+struct StickPlaylistNode
+{
+    std::string name;
+    // A folder in at least one library: it takes no tracks, so a row of
+    // that name may only make a second one, and still asks.
+    bool folder = false;
+};
+
+// The answer to a clash with the stick: the same three as
+// PlaylistExportChoices::Existing.
+enum class StickClashAnswer {
+    Ask,
+    // Its missing tracks go to the end of the stick's playlist.
+    AddMissing,
+    // A new playlist at the top level, named `secondName`.
+    NewName,
+};
+
+// The name a playlist file gives when its own is blank or only dots.
+inline constexpr const char *FallbackPlaylistName = "Playlist";
 
 // One playlist file as the walk found it. `resolved` is always what
 // resolvePlaylist() gave for the file, also for a refused one (whose
@@ -66,28 +98,59 @@ struct PlaylistImportProblem
 
 struct PlaylistImportRow
 {
-    std::string file;     // the playlist file, absolute
-    std::string name;     // on the stick: the file's name, made unique
+    std::string file;  // the playlist file, absolute
+    // The file's name (FallbackPlaylistName when blank), "(2)" ... against
+    // the other files of this import only: the name the row wants.
+    std::string wantedName;
+    // On the stick: wantedName; the stick's playlist (AddMissing, or
+    // already on the stick); secondName (NewName); empty while it asks.
+    std::string name;
     std::string refusal;  // non-empty: the file could not be read
-    bool ticked = true;   // false and fixed for a refused file
+    // False and fixed for a refused file, one with no members ("no tracks
+    // found") and one already on the stick.
+    bool ticked = true;
+    // The stick's node of wantedName; empty: no clash with the stick.
+    std::string stickName;
+    bool stickNodeIsFolder = false;  // AddMissing is not offered then
+    StickClashAnswer answer = StickClashAnswer::Ask;
+    // What NewName names it: free of the stick's names and of every other
+    // row's names, whatever the answers. Empty without a clash.
+    std::string secondName;
+    // Every member is in the stick's playlist of that name already
+    // (takeStickPlaylistContents, takePlanAnswers): nothing to ask or do.
+    bool alreadyOnStick = false;
     std::vector<PlaylistImportMember> members;
     std::vector<PlaylistImportProblem> problems;  // file order
     std::size_t duplicates = 0;          // entries naming a member again
     std::size_t entriesWithoutFile = 0;  // xspf tracks with no location
 };
 
-// What the dialog shows. The playlist counts are over every row; the
-// rest are over the ticked playlists only.
+// What the dialog shows, for every row (counts()) or one (countsOf()).
+// The playlist counts are over the rows; in counts() the rest are over
+// the ticked rows, in countsOf() over the row ticked or not. The track
+// counts are distinct files.
 struct PlaylistImportCounts
 {
     std::size_t playlists = 0;
     std::size_t playlistsTicked = 0;
     std::size_t playlistsRefused = 0;
-    std::size_t entries = 0;        // ticked members, summed per playlist
-    std::size_t tracks = 0;         // distinct files of those: offeredPaths().size()
-    std::size_t outsideFolder = 0;  // members outside the import folder
-    std::size_t outsideTicked = 0;  // of those, ticked
-    std::size_t needsCheck = 0;     // members marked, outside ones included
+    std::size_t playlistsNoTracks = 0;  // readable, but no member
+    std::size_t playlistsAlreadyOnStick = 0;
+    std::size_t clashes = 0;      // ticked rows that clash with the stick
+    std::size_t clashesOpen = 0;  // of those, not answered yet
+    // Ticked members the plan imports or finds on the stick (Import,
+    // AlreadyOnStick, OfferedTwice): summed per playlist, and as files.
+    std::size_t entries = 0;
+    std::size_t tracks = 0;
+    // Ticked files the plan has no answer for, and ones it does not import
+    // (any other verdict). Neither is in entries or tracks.
+    std::size_t tracksUnanswered = 0;
+    std::size_t tracksNotImported = 0;
+    // Files of the import folder ticked in none of the ticked playlists.
+    std::size_t tracksUnticked = 0;
+    std::size_t outsideFolder = 0;  // files outside the import folder
+    std::size_t outsideTicked = 0;  // of those, ticked in a ticked playlist
+    std::size_t needsCheck = 0;     // files marked, outside ones included
     std::size_t missing = 0;
     std::size_t unsure = 0;
     std::size_t streams = 0;
@@ -102,20 +165,28 @@ using PlaylistPlanAnswer = std::function<std::optional<domain::ImportPlanEntry>(
 class PlaylistImportSection
 {
 public:
-    // Rows go shallowest file first, then by pathKey of the file. A name
-    // already taken, by `takenNameKeys` (pathKey of the stick's top-level
-    // playlist names) or by an earlier row, becomes "Name (2)", "Name (3)"
-    // ... (domain::uniquePlaylistName). A refused file takes no name.
-    // Throws std::invalid_argument without pathKey.
-    PlaylistImportSection(std::vector<FoundPlaylist> found, std::set<std::string> takenNameKeys,
+    // Rows go shallowest file first, then by pathKey of the file, then by
+    // the file as spelled. A name an earlier row wants already becomes
+    // "Name (2)", "Name (3)" ...; a refused file takes no name. A row whose
+    // wantedName is among `stickTopLevel` clashes with the stick.
+    // `pathKey` (normalizedPathKey) orders the files and compares the
+    // stick's track paths. Throws std::invalid_argument without it.
+    PlaylistImportSection(std::vector<FoundPlaylist> found, std::vector<StickPlaylistNode> stickTopLevel,
                           std::function<std::string(const std::string &)> pathKey);
 
     const std::vector<PlaylistImportRow> &rows() const;
 
-    // False, and nothing changes, for a row or member out of range or a
-    // refused row.
+    // False, and nothing changes, for a row or member out of range, or a
+    // row that cannot be ticked (see PlaylistImportRow::ticked).
     bool setPlaylistTicked(std::size_t row, bool ticked);
     bool setMemberTicked(std::size_t row, std::size_t member, bool ticked);
+
+    // False, and nothing changes, for a row without a clash, one already
+    // on the stick, or AddMissing against a folder.
+    bool setStickAnswer(std::size_t row, StickClashAnswer answer);
+
+    // True when every ticked row that clashes with the stick is answered.
+    bool ready() const;
 
     // The ticked members of the ticked playlists, each file once, in the
     // order the rows first name them: what the import is offered.
@@ -125,10 +196,25 @@ public:
     // what it gives in each member's `plan`.
     void takePlanAnswers(const PlaylistPlanAnswer &answer);
 
+    // The tracks of the stick's playlists: per playlist name (as the stick
+    // spells it), the pathKey of each audio file it holds, absolute. A row
+    // is already on the stick when every member's plan says AlreadyOnStick
+    // with an existingPath among those. A name not given is not known: the
+    // row asks.
+    void takeStickPlaylistContents(std::map<std::string, std::set<std::string>> trackKeysByName);
+
     PlaylistImportCounts counts() const;
+    PlaylistImportCounts countsOf(std::size_t row) const;  // all zero out of range
 
 private:
+    void settle();
+    PlaylistImportCounts countsOver(const std::vector<std::size_t> &rows, bool unticked) const;
+
     std::vector<PlaylistImportRow> m_rows;
+    std::function<std::string(const std::string &)> m_pathKey;
+    std::vector<StickPlaylistNode> m_stick;
+    std::vector<std::string> m_baseNames;  // per row: the file's name before any number
+    std::map<std::string, std::set<std::string>> m_stickContents;
 };
 
 }  // namespace seabass::gui

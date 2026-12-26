@@ -18,19 +18,44 @@ namespace
 {
 
 using domain::EntryMatch;
+using domain::ImportVerdict;
 
 // How many folders down the playlist file is: the count of separators.
+// The same count for every row on one disk, so only an order.
 std::size_t depthOf(const std::string &file)
 {
     const auto separator = [](char c) { return c == '/' || c == '\\'; };  // path-ok: a file path on disk, not a playlist path
     return static_cast<std::size_t>(std::count_if(file.begin(), file.end(), separator));
 }
 
+// The stick's playlist editing compares a top-level name title for title,
+// byte for byte (playlistWhereaboutsByTitles: node.titles == titles), and
+// so does this: the dialog and the save never disagree.
+std::string sameName(const std::string &name)
+{
+    return name;
+}
+
+// A file named " .m3u" or "...m3u" gives no name a person can read.
+std::string readableName(const std::string &stem)
+{
+    if (stem.find_first_not_of(" \t.") == std::string::npos) {
+        return FallbackPlaylistName;
+    }
+    return stem;
+}
+
+// The plan puts the file on the stick, or finds it there.
+bool goesIn(const domain::ImportPlanEntry &plan)
+{
+    return plan.verdict == ImportVerdict::Import || plan.verdict == ImportVerdict::AlreadyOnStick
+        || plan.verdict == ImportVerdict::OfferedTwice;
+}
+
 PlaylistImportRow rowOf(const FoundPlaylist &found)
 {
     PlaylistImportRow row;
     row.file = found.resolved.playlistFile;
-    row.name = found.resolved.name;
     row.refusal = found.parsed.refusal;
     row.entriesWithoutFile = found.parsed.entriesWithoutFile;
     if (!row.refusal.empty()) {
@@ -71,32 +96,103 @@ PlaylistImportRow rowOf(const FoundPlaylist &found)
             break;
         }
     }
+    // "No tracks found": nothing to make a playlist of.
+    row.ticked = !row.members.empty();
     return row;
+}
+
+bool canTick(const PlaylistImportRow &row)
+{
+    return row.refusal.empty() && !row.members.empty() && !row.alreadyOnStick;
 }
 
 }  // namespace
 
-PlaylistImportSection::PlaylistImportSection(std::vector<FoundPlaylist> found, std::set<std::string> takenNameKeys,
+PlaylistImportSection::PlaylistImportSection(std::vector<FoundPlaylist> found, std::vector<StickPlaylistNode> stickTopLevel,
                                              std::function<std::string(const std::string &)> pathKey)
+    : m_pathKey(std::move(pathKey))
+    , m_stick(std::move(stickTopLevel))
 {
-    if (!pathKey) {
+    if (!m_pathKey) {
         throw std::invalid_argument("PlaylistImportSection needs a pathKey");
     }
-    std::vector<std::tuple<std::size_t, std::string, std::size_t>> order;
+    std::vector<std::tuple<std::size_t, std::string, std::string, std::size_t>> order;
     order.reserve(found.size());
     for (std::size_t i = 0; i < found.size(); ++i) {
         const std::string &file = found[i].resolved.playlistFile;
-        order.emplace_back(depthOf(file), pathKey(file), i);
+        order.emplace_back(depthOf(file), m_pathKey(file), file, i);
     }
     std::sort(order.begin(), order.end());
+    std::set<std::string> wanted;
     m_rows.reserve(found.size());
-    for (const auto &[depth, fileKey, i] : order) {
+    m_baseNames.reserve(found.size());
+    for (const auto &[depth, fileKey, file, i] : order) {
         PlaylistImportRow row = rowOf(found[i]);
+        const std::string base = readableName(found[i].resolved.name);
         if (row.refusal.empty()) {
-            row.name = domain::uniquePlaylistName(row.name, takenNameKeys, pathKey);
-            takenNameKeys.insert(pathKey(row.name));
+            row.wantedName = domain::uniquePlaylistName(base, wanted, sameName);
+            wanted.insert(row.wantedName);
+            for (const StickPlaylistNode &node : m_stick) {
+                if (node.name == row.wantedName) {
+                    row.stickName = node.name;
+                    row.stickNodeIsFolder = row.stickNodeIsFolder || node.folder;
+                }
+            }
         }
         m_rows.push_back(std::move(row));
+        m_baseNames.push_back(base);
+    }
+    settle();
+}
+
+// The names that follow from the answers and the facts handed in. The
+// second names depend on no answer: every clash row reserves its own, in
+// row order, so they come out the same whatever order the answers come in.
+void PlaylistImportSection::settle()
+{
+    std::set<std::string> taken;
+    for (const StickPlaylistNode &node : m_stick) {
+        taken.insert(node.name);
+    }
+    for (const PlaylistImportRow &row : m_rows) {
+        if (row.refusal.empty()) {
+            taken.insert(row.wantedName);
+        }
+    }
+    for (std::size_t i = 0; i < m_rows.size(); ++i) {
+        PlaylistImportRow &row = m_rows[i];
+        if (!row.refusal.empty()) {
+            continue;
+        }
+        if (row.stickName.empty()) {
+            row.name = row.wantedName;
+            continue;
+        }
+        row.secondName = domain::uniquePlaylistName(m_baseNames[i], taken, sameName);
+        taken.insert(row.secondName);
+
+        const bool wasAlready = row.alreadyOnStick;
+        row.alreadyOnStick = false;
+        const auto contents = m_stickContents.find(row.stickName);
+        if (!row.stickNodeIsFolder && contents != m_stickContents.end() && !row.members.empty()) {
+            row.alreadyOnStick = std::all_of(row.members.begin(), row.members.end(), [&](const PlaylistImportMember &m) {
+                return m.plan && m.plan->verdict == ImportVerdict::AlreadyOnStick
+                    && contents->second.count(m_pathKey(m.plan->existingPath)) > 0;
+            });
+        }
+        if (row.alreadyOnStick) {
+            row.ticked = false;
+        } else if (wasAlready) {
+            row.ticked = true;
+        }
+
+        if (row.alreadyOnStick || row.answer == StickClashAnswer::AddMissing) {
+            row.name = row.stickName;
+        } else if (row.answer == StickClashAnswer::NewName) {
+            row.name = row.secondName;
+        } else {
+            row.name.clear();
+        }
     }
 }
 
@@ -107,7 +203,7 @@ const std::vector<PlaylistImportRow> &PlaylistImportSection::rows() const
 
 bool PlaylistImportSection::setPlaylistTicked(std::size_t row, bool ticked)
 {
-    if (row >= m_rows.size() || !m_rows[row].refusal.empty()) {
+    if (row >= m_rows.size() || !canTick(m_rows[row])) {
         return false;
     }
     m_rows[row].ticked = ticked;
@@ -116,11 +212,32 @@ bool PlaylistImportSection::setPlaylistTicked(std::size_t row, bool ticked)
 
 bool PlaylistImportSection::setMemberTicked(std::size_t row, std::size_t member, bool ticked)
 {
-    if (row >= m_rows.size() || !m_rows[row].refusal.empty() || member >= m_rows[row].members.size()) {
+    if (row >= m_rows.size() || member >= m_rows[row].members.size()) {
         return false;
     }
     m_rows[row].members[member].ticked = ticked;
     return true;
+}
+
+bool PlaylistImportSection::setStickAnswer(std::size_t row, StickClashAnswer answer)
+{
+    if (row >= m_rows.size()) {
+        return false;
+    }
+    PlaylistImportRow &r = m_rows[row];
+    if (r.stickName.empty() || r.alreadyOnStick || (r.stickNodeIsFolder && answer == StickClashAnswer::AddMissing)) {
+        return false;
+    }
+    r.answer = answer;
+    settle();
+    return true;
+}
+
+bool PlaylistImportSection::ready() const
+{
+    return std::none_of(m_rows.begin(), m_rows.end(), [](const PlaylistImportRow &r) {
+        return r.ticked && !r.stickName.empty() && r.answer == StickClashAnswer::Ask;
+    });
 }
 
 std::vector<std::string> PlaylistImportSection::offeredPaths() const
@@ -152,25 +269,63 @@ void PlaylistImportSection::takePlanAnswers(const PlaylistPlanAnswer &answer)
             m.plan = it->second;
         }
     }
+    settle();
+}
+
+void PlaylistImportSection::takeStickPlaylistContents(std::map<std::string, std::set<std::string>> trackKeysByName)
+{
+    m_stickContents = std::move(trackKeysByName);
+    settle();
 }
 
 PlaylistImportCounts PlaylistImportSection::counts() const
 {
+    std::vector<std::size_t> all(m_rows.size());
+    for (std::size_t i = 0; i < all.size(); ++i) {
+        all[i] = i;
+    }
+    return countsOver(all, false);
+}
+
+PlaylistImportCounts PlaylistImportSection::countsOf(std::size_t row) const
+{
+    return row < m_rows.size() ? countsOver({row}, true) : PlaylistImportCounts{};
+}
+
+PlaylistImportCounts PlaylistImportSection::countsOver(const std::vector<std::size_t> &rows, bool unticked) const
+{
     PlaylistImportCounts c;
-    c.playlists = m_rows.size();
-    for (const PlaylistImportRow &row : m_rows) {
-        if (!row.refusal.empty()) {
-            ++c.playlistsRefused;
-        }
-        if (!row.ticked) {
+    c.playlists = rows.size();
+    // Per file over the ticked rows: ticked in any of them, outside,
+    // marked, and the plan's answer (one per file).
+    struct File
+    {
+        bool ticked = false;
+        bool outside = false;
+        bool check = false;
+        const std::optional<domain::ImportPlanEntry> *plan = nullptr;
+    };
+    std::map<std::string, File> files;
+    for (const std::size_t i : rows) {
+        const PlaylistImportRow &row = m_rows[i];
+        c.playlistsRefused += row.refusal.empty() ? 0 : 1;
+        c.playlistsNoTracks += row.refusal.empty() && row.members.empty() ? 1 : 0;
+        c.playlistsAlreadyOnStick += row.alreadyOnStick ? 1 : 0;
+        c.playlistsTicked += row.ticked ? 1 : 0;
+        if (!row.ticked && !unticked) {
             continue;
         }
-        ++c.playlistsTicked;
+        if (!row.stickName.empty()) {
+            ++c.clashes;
+            c.clashesOpen += row.answer == StickClashAnswer::Ask ? 1 : 0;
+        }
         for (const PlaylistImportMember &m : row.members) {
-            c.entries += m.ticked ? 1 : 0;
-            c.outsideFolder += m.outsideFolder ? 1 : 0;
-            c.outsideTicked += m.outsideFolder && m.ticked ? 1 : 0;
-            c.needsCheck += m.needsCheck ? 1 : 0;
+            File &f = files[m.path];
+            f.ticked = f.ticked || m.ticked;
+            f.outside = f.outside || m.outsideFolder;
+            f.check = f.check || m.needsCheck;
+            f.plan = &m.plan;
+            c.entries += m.ticked && m.plan && goesIn(*m.plan) ? 1 : 0;
         }
         for (const PlaylistImportProblem &p : row.problems) {
             c.missing += p.match == EntryMatch::Missing ? 1 : 0;
@@ -181,7 +336,20 @@ PlaylistImportCounts PlaylistImportSection::counts() const
         c.duplicates += row.duplicates;
         c.withoutFile += row.entriesWithoutFile;
     }
-    c.tracks = offeredPaths().size();
+    for (const auto &[path, f] : files) {
+        c.outsideFolder += f.outside ? 1 : 0;
+        c.outsideTicked += f.outside && f.ticked ? 1 : 0;
+        c.needsCheck += f.check ? 1 : 0;
+        if (!f.ticked) {
+            c.tracksUnticked += f.outside ? 0 : 1;
+        } else if (!*f.plan) {
+            ++c.tracksUnanswered;
+        } else if (goesIn(**f.plan)) {
+            ++c.tracks;
+        } else {
+            ++c.tracksNotImported;
+        }
+    }
     return c;
 }
 
