@@ -5082,6 +5082,19 @@ if(TARGET seabass_edit)
     set_tests_properties(engine_library_creator_controller_test PROPERTIES
         ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 1200)
 
+    # Create Libraries through its controller (#367).
+    add_executable(libraries_creator_controller_test
+        src/gui/libraries_creator_controller.cpp
+        src/gui/sleep_inhibitor.cpp
+        tests/libraries_creator_controller_test.cpp
+    )
+    target_include_directories(libraries_creator_controller_test PRIVATE src tests)
+    target_link_libraries(libraries_creator_controller_test PRIVATE seabass_gui_edit_session_testing seabass_edit
+        Qt6::Core Qt6::Concurrent Qt6::Qml Qt6::Test)
+    add_test(NAME libraries_creator_controller_test COMMAND libraries_creator_controller_test)
+    set_tests_properties(libraries_creator_controller_test PROPERTIES
+        ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 1200)
+
     # Free Up Space's old backups through CleanupController: the
     # staleBackups listing, pruneStaleBackups() on the worker, its cancel
     # and a record that will not delete, against a stick in scratch.

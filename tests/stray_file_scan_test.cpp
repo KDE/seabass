@@ -164,6 +164,25 @@ int main()
         std::cout << "case 2 (no catalog at all -> refused, never 'all unreferenced') OK\n";
     }
 
+    // Libraries that are there and empty, as Create Libraries leaves them on
+    // a stick with music (#367): each file is seen, and only the two songs
+    // that are there twice make a group, each keeping one.
+    {
+        application::CatalogTracks empty;
+        empty.rekordbox = empty.engine = empty.oneLibrary = std::vector<domain::Track>{};
+        auto all = infrastructure::cleanup::scanStrayFiles(seabass::pathToUtf8(root), empty, {},
+                                                            application::CancellationToken::none());
+        assert(all.usable && all.filesFound == 5 && all.tracks.size() == 5);
+        const auto groups = domain::DuplicateTrackFinder::find(all.tracks);
+        assert(groups.size() == 2);
+        for (const auto &group : groups) {
+            assert(group.tracks.size() == 2);
+            assert(findStray(group.tracks, "lonely.mp3") == nullptr);
+            assert(domain::DuplicateCleanupPlanner::plan(group).unreferencedFilesToDelete.size() <= 1);
+        }
+        std::cout << "case 2b (empty libraries: a song that is there once is never offered) OK\n";
+    }
+
     auto scan = infrastructure::cleanup::scanStrayFiles(seabass::pathToUtf8(root), catalogs, {},
                                                          application::CancellationToken::none());
     assert(scan.usable);

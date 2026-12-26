@@ -30,10 +30,10 @@ feature, and it is on for everyone.
   Browse), Local Cue merge.
 - **Direct write**: an operation that writes as soon as it is confirmed,
   because staging it makes no sense: full stick backup/restore/clone/
-  compact, Format USB, Create Engine Library, deleting a full backup
-  in Manage Backups, deleting orphaned files. These get the write-mode
-  semantics (lock, progress, cancel where safe, summary) without a
-  staging step.
+  compact, Format USB, Create Engine Library, Create Libraries, deleting
+  a full backup in Manage Backups, deleting orphaned files. These get
+  the write-mode semantics (lock, progress, cancel where safe, summary)
+  without a staging step.
 - **Edit lock** (cookie): a small JSON file in
   `<app data>/seabass/edit-locks/<library id>.json`, on the local machine,
   never on the stick. Held while a library has staged changes or is being
@@ -113,6 +113,7 @@ idle ----stage()---- editing ----save()---- writing
 | Manage Backups: delete a full backup | no | one step | status line |
 | Free up space | yes | between files | summary; manifest keeps the rest |
 | Create Engine Library | until "Copying to stick" | between tracks (scratch build) | "Cancelled, nothing was created" |
+| Create Libraries | until the first library is in place | between steps | "Stopped at your request. Nothing was created on the stick." |
 | Full stick backup / clone / compact | yes (pre-existing) | per file, keep/discard partial | own result frame |
 | Format USB | no | one call | result |
 

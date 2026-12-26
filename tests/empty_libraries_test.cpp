@@ -378,6 +378,22 @@ void survivesAPull()
         }
     }
     check(none > 4 && one == 1 && both == 1, "pull: before, between and after");
+
+    // Pulled before the first folder is made, the mount point still there:
+    // nothing is made in it, on the computer's own disk (#308).
+    const fs::path gone = newStick("gone");
+    const fs::path away = pulled / "away";
+    const auto before = treeOf(gone);
+    infrastructure::local::emptyLibrariesStepForTesting() = [&](const std::string &step) {
+        if (step == "built") {
+            fs::rename(gone, away);
+            fs::create_directory(gone);
+        }
+    };
+    const EmptyLibrariesResult nowhere = create(gone);
+    infrastructure::local::emptyLibrariesStepForTesting() = {};
+    check(!nowhere.errorMessage.empty() && fs::is_empty(gone) && treeOf(away) == before,
+          "pull: nothing is made where the stick was: " + nowhere.errorMessage);
 }
 
 }  // namespace

@@ -328,6 +328,20 @@ from day one.
   besides: a WAV's file type measured from a rekordbox export (11 is the
   published number), and cues moved by Analyse again checked on a player.
 
+- **Create Libraries** (added 2026-12-26, #367) — empty libraries on a
+  stick that has none: DeviceLibrary (export.pdb), OneLibrary
+  (exportLibrary.db, only together with DeviceLibrary) and Engine 1.x,
+  2.x or 3.x, so that Track import can fill a stick rekordbox never
+  exported to. `infrastructure::local::createEmptyLibraries` makes them in
+  a folder on this computer, copies each beside its place on the stick and
+  renames it there. Refused on a stick with any library, or with a
+  `PIONEER/rekordbox` or `Engine Library` folder that holds files. No
+  backup and no Undo: nothing that was on the stick is changed. Without
+  My Tag rows, exportExt.pdb and the players' settings files. Music that
+  is on the stick already is not taken into them. Still owed: a Pioneer
+  DJ, an AlphaTheta and a Denon player each load such a stick, empty and
+  after an import, and the Denon player offers no import.
+
 - **Save as FLAC** (added 2026-11-26 as "Keep this recording", #147, Own
   Recordings step 3) — on Clean Up Recordings, a WAV the DJ hardware
   recorded onto the stick becomes a FLAC with artist, track name, album,

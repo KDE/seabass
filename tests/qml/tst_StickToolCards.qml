@@ -206,7 +206,7 @@ TestCase {
              expected: ["Full Stick Backup", "Update Stick", "Restore Backup", "Manage Backups", "Format USB Stick"]},
             {tag: "backup of an empty stick", group: "backup", stick: {hasRekordbox: false, hasEngine: false},
              advice: {cloneSource: mainCloneSource(true)},
-             expected: ["Restore Backup", "Create Backup USB Stick", "Format USB Stick"]},
+             expected: ["Restore Backup", "Create Backup USB Stick", "Create Libraries", "Format USB Stick"]},
             {tag: "maintain", group: "maintain", stick: {},
              expected: ["Clean Up Duplicates", "Cues on Duplicate Copies", "Clean Up Stray Cues", "Align Cue Points", "Clean Up Recordings",
                  "Free Up Space", "Library Health"]},
@@ -323,6 +323,31 @@ TestCase {
         compare(argsOf(spy, 0), JSON.stringify(data.args));
     }
 
+    // Create Libraries (#367): on a stick without a library alone, and it
+    // asks for its page with the stick's place, there being no library's.
+    function test_createLibrariesIsForAStickWithoutALibrary() {
+        const cards = makeCards(emptyStick(), "backup", {});
+        const target = card(cards, "Create Libraries");
+        verify(target !== null && target.visible);
+        compare(target.enabled, true);
+        const spy = createTemporaryObject(spyComponent, testCase,
+                                          {target: cards, signalName: "librariesCreatorRequested"});
+        mouseClick(target);
+        compare(spy.count, 1);
+        compare(argsOf(spy, 0), JSON.stringify(["SPARE", "/media/SPARE"]));
+        compare(card(makeCards(emptyStick({mounted: false}), "backup", {}), "Create Libraries").enabled, false);
+        compare(target.experimental, true);
+        const settings = fakeAppSettings();
+        settings.experimentalFeaturesEnabled = false;
+        compare(card(makeCards(emptyStick(), "backup", {}, {appSettingsController: settings}), "Create Libraries").visible,
+                false, "behind the experimental setting");
+        for (const stick of [makeStick({}), makeStick({hasEngine: false}), makeStick({hasRekordbox: false}),
+                             emptyStick({libraryAccessDenied: true}), emptyStick({hasOneLibrary: true}),
+                             emptyStick({isFolder: true}), emptyStick({isBrowsedBackup: true})]) {
+            compare(card(makeCards(stick, "backup", {}), "Create Libraries").visible, false, JSON.stringify(stick));
+        }
+    }
+
     // Another instance holds the library's edit lock: every card that
     // would change the library is read-only and asks the page to explain
     // when clicked; the cards that only read stay plain.
@@ -412,7 +437,7 @@ TestCase {
         // An empty stick's card for making it a backup writes too.
         const empty = makeCards(emptyStick({readOnly: false, readOnlyKnown: false}), "backup",
                                 {"/media/SPARE": makeAdvice({cloneSource: mainCloneSource(true)})});
-        for (const title of ["Create Backup USB Stick", "Restore Backup"]) {
+        for (const title of ["Create Backup USB Stick", "Create Libraries", "Restore Backup"]) {
             const c = card(empty, title);
             verify(c !== null && c.visible, title + " missing");
             compare(c.readOnly, true, title + " must not open while the stick is not known to be writable");
@@ -460,7 +485,7 @@ TestCase {
         // An empty stick's own two cards write too.
         const empty = makeCards(emptyStick({readOnly: true}), "backup",
                                 {"/media/SPARE": makeAdvice({cloneSource: mainCloneSource(true)})});
-        for (const title of ["Create Backup USB Stick", "Restore Backup"]) {
+        for (const title of ["Create Backup USB Stick", "Create Libraries", "Restore Backup"]) {
             const c = card(empty, title);
             verify(c.visible, title + " missing");
             compare(c.readOnly, true, title + " should be read-only");
@@ -550,8 +575,8 @@ TestCase {
         compare(spy.signalArguments[0][3], "/media/SPARE");
     }
 
-    // One card answers to the experimental setting, Beat Grids & Waveforms
-    // (since 2026-11-19); every card that used to be gated is there with it
+    // Two cards answer to the experimental setting, Beat Grids & Waveforms
+    // (since 2026-11-19) and Create Libraries (#367, below); every card that used to be gated is there with it
     // off, Sync after Rekordbox Export since 2026-10-10 and Create Engine
     // Library since 2026-11-19.
     function test_onlyTheExperimentalCardsAnswerToTheSetting() {
@@ -617,7 +642,7 @@ TestCase {
             detail: "The newest backup can be restored onto this empty stick.", cloneSource: mainCloneSource(true)});
         const cards = makeCards(emptyStick(), "backup", advice);
         compare(JSON.stringify(shownTitles(cards)),
-                JSON.stringify(["Restore Backup", "Create Backup USB Stick", "Format USB Stick"]));
+                JSON.stringify(["Restore Backup", "Create Backup USB Stick", "Create Libraries", "Format USB Stick"]));
         const clone = card(cards, "Create Backup USB Stick");
         compare(clone.enabled, true);
         compare(clone.cardSubtitle, "Copy MAIN's library onto this stick.");

@@ -43,7 +43,8 @@ Item {
                      || root.showRestoreMetadata || root.showCreateEngine);
         case "backup":
             return !(root.showFullStickBackup || root.showUpdateStick || root.showRestoreBackup
-                     || root.showManageBackups || root.showCreateBackupStick || root.showFormat);
+                     || root.showManageBackups || root.showCreateBackupStick || root.showCreateLibraries
+                     || root.showFormat);
         case "maintain":
             return !(root.showCleanUp || root.showLibraryHealth);
         default:
@@ -71,6 +72,7 @@ Item {
     signal stickStatisticsRequested(string stickLabel, string rekordboxPath, string enginePath)
     signal stickPerformanceRequested(string stickLabel, string rekordboxPath, string enginePath, string mountPoint)
     signal engineLibraryCreatorRequested(string stickLabel, string rekordboxPath)
+    signal librariesCreatorRequested(string stickLabel, string mountPoint)
     signal settingsRequested(string stickLabel, string pioneerRoot)
     signal syncRequested(string stickLabel, string rekordboxPath, string enginePath)
     signal rekordboxExportSyncRequested(string stickLabel, string rekordboxPath, string enginePath)
@@ -274,6 +276,12 @@ Item {
     // Only when another mounted stick has a library to copy onto this
     // empty one; restoring from this computer is Restore Backup's job.
     readonly property bool showCreateBackupStick: !root.hasKnownLibrary && !root.isFolder && root.cloneSource !== null
+    // Empty libraries on a stick that has none (#367). Not where one is
+    // there that Seabass may not open. Experimental
+    // (docs/experimental-features.md), as Track Import, which fills them.
+    readonly property bool showCreateLibraries: !root.hasKnownLibrary && !root.isFolder && !root.isBrowsedBackup
+        && !root.libraryAccessDenied && root.hasRow && root.row.hasOneLibrary !== true
+        && root.appSettingsController.experimentalFeaturesEnabled === true
     // Restore Backup is one card for both kinds of stick: an empty one
     // (the disaster case, a blank replacement drive) and one with a
     // library (its own full backup put back). A folder row has no
@@ -867,6 +875,27 @@ Item {
                         root.requestClone(root.cloneSource);
                     }
                 }
+            }
+            ActionCard {
+                objectName: "createLibrariesCard"
+                large: root.large
+                Layout.preferredWidth: grid.cellWidth
+                Layout.maximumWidth: grid.cellWidth
+                Layout.fillHeight: true
+                cardTitle: "Create Libraries"
+                readOnly: root.lockedByOther || root.stickNotWritable
+                readOnlyReason: root.writeBlockNote
+                readOnlyMarked: root.writeBlockMarked
+                onReadOnlyClicked: root.explainWriteBlock()
+                cardSubtitle: "Put empty libraries on this stick, so that you can add music to it"
+                cardIcon: "server-database"
+                experimental: true
+                experimentalFeaturesEnabled: root.appSettingsController.experimentalFeaturesEnabled
+                visible: root.group === "backup" && root.showCreateLibraries
+                enabled: !root.thisRowBusy && root.mounted && root.jobReason("clone").length === 0
+                disabledReason: root.jobReason("clone").length > 0 ? root.jobReason("clone")
+                    : root.thisRowBusy ? "Wait until the stick has finished mounting or ejecting" : "Mount the stick first"
+                onClicked: root.librariesCreatorRequested(root.label, root.mountPoint)
             }
             ActionCard {
                 objectName: "formatUsbCard"

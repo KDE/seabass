@@ -456,6 +456,7 @@ Page {
     signal stickStatisticsRequested(string stickLabel, string rekordboxPath, string enginePath)
     signal stickPerformanceRequested(string stickLabel, string rekordboxPath, string enginePath, string mountPoint)
     signal engineLibraryCreatorRequested(string stickLabel, string rekordboxPath)
+    signal librariesCreatorRequested(string stickLabel, string mountPoint)
     signal settingsRequested(string stickLabel, string pioneerRoot)
     signal syncRequested(string stickLabel, string rekordboxPath, string enginePath)
     // The stick card's "Engine needs syncing" badge: Sync after Rekordbox
@@ -880,6 +881,8 @@ Page {
                                 root.stickPerformanceRequested(stickLabel, rekordboxPath, enginePath, mountPoint)
                             onEngineLibraryCreatorRequested: (stickLabel, rekordboxPath) =>
                                 root.engineLibraryCreatorRequested(stickLabel, rekordboxPath)
+                            onLibrariesCreatorRequested: (stickLabel, mountPoint) =>
+                                root.librariesCreatorRequested(stickLabel, mountPoint)
                             onSettingsRequested: (stickLabel, pioneerRoot) => root.settingsRequested(stickLabel, pioneerRoot)
                             onSyncRequested: (stickLabel, rekordboxPath, enginePath) =>
                                 root.syncRequested(stickLabel, rekordboxPath, enginePath)

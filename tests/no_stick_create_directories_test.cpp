@@ -70,6 +70,7 @@ const std::map<std::string, int> Listed = {
     {"src/infrastructure/local/beat_grid_ledger_file.cpp", 1},
     {"src/infrastructure/local/browsed_backup_file.cpp", 1},
     {"src/infrastructure/local/cue_origins_file.cpp", 1},
+    {"src/infrastructure/local/empty_libraries.cpp", 1},
     {"src/infrastructure/local/duration_cache.cpp", 1},
     {"src/infrastructure/local/engine_folder_marks.cpp", 1},
     {"src/infrastructure/local/file_library_edit_lock_store.cpp", 1},

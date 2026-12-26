@@ -126,6 +126,7 @@ set(SEABASS_GUI_QML_FILES
     qml/common/StickToolCards.qml
     qml/common/Subtitle.qml
     qml/common/PageSection.qml
+    qml/common/EngineSchemaChoice.qml
     qml/common/PanelPopup.qml
     qml/common/Card.qml
     qml/common/WarningBanner.qml
@@ -213,6 +214,7 @@ set(SEABASS_GUI_QML_FILES
     qml/StickPerformancePage.qml
     qml/TreemapView.qml
     qml/EngineLibraryCreatorPage.qml
+    qml/LibrariesCreatorPage.qml
     qml/SyncPage.qml
     qml/CueOffsetsSection.qml
     qml/RekordboxExportSyncPage.qml
@@ -375,6 +377,8 @@ set(SEABASS_GUI_SOURCES
     stick_performance_controller.cpp
     engine_library_creator_controller.hpp
     engine_library_creator_controller.cpp
+    libraries_creator_controller.hpp
+    libraries_creator_controller.cpp
     engine_library_creation_task.hpp
     engine_library_creation_task.cpp
     format_usb_controller.hpp

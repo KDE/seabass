@@ -20,6 +20,7 @@
 #include "infrastructure/onelibrary/empty_export_library.hpp"
 #include "infrastructure/own_folder.hpp"
 #include "infrastructure/paths/presence.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/empty_export_pdb.hpp"
 #include "infrastructure/scratch_dir_guard.hpp"
@@ -172,22 +173,31 @@ void flushFolderOf(const fs::path &entry, const std::string &shown)
     }
 }
 
-// The built folder, onto the stick beside its place.
-void copyBeside(const Side &side)
+// The stick being written to, as it was looked at first: no folder is made
+// at its place once it was pulled (#308).
+struct Stick
+{
+    fs::path root;
+    paths::FolderIdentity folder = paths::folderIdentityOf(root);
+};
+
+void makeOnStick(const fs::path &folder, const Stick &stick, const std::string &shown)
 {
     std::error_code ec;
-    const fs::path to = side.beside();
-    fs::create_directory(to, ec);
-    if (ec) {
-        throwNotWritten(side.shown, ec, ec.message());
+    if (!paths::makeFolderOnStick(folder, stick.root, ec, &stick.folder)) {
+        throwNotWritten(shown, ec, ec.message());
     }
+}
+
+// The built folder, onto the stick beside its place.
+void copyBeside(const Side &side, const Stick &stick)
+{
+    const fs::path to = side.beside();
+    makeOnStick(to, stick, side.shown);
     for (const fs::directory_entry &entry : fs::recursive_directory_iterator(side.scratch)) {
         const fs::path target = to / fs::relative(entry.path(), side.scratch);
         if (entry.is_directory()) {
-            fs::create_directory(target, ec);
-            if (ec) {
-                throwNotWritten(side.shown, ec, ec.message());
-            }
+            makeOnStick(target, stick, side.shown);
             continue;
         }
         forgetWhyNotWritten();
@@ -264,6 +274,7 @@ EmptyLibrariesResult createEmptyLibraries(const std::string &stickRoot, const Em
     }
 
     const fs::path root = pathFromUtf8(stickRoot);
+    const Stick stick{root};
     std::vector<Side> sides;
     std::vector<fs::path> named;  // renamed into place by this run
     bool madePioneer = false;
@@ -329,20 +340,19 @@ EmptyLibrariesResult createEmptyLibraries(const std::string &stickRoot, const Em
         }
 
         result.stickWritten = true;
+        noteStep("built");
         for (const Side &side : sides) {
             std::error_code ec;
             if (side.folder.parent_path() != root && lookAt(side.folder.parent_path()).notThere()) {
-                madePioneer = fs::create_directory(side.folder.parent_path(), ec);
-                if (ec) {
-                    throwNotWritten(side.shown, ec, ec.message());
-                }
+                makeOnStick(side.folder.parent_path(), stick, side.shown);
+                madePioneer = true;
                 flushFolderOf(side.folder.parent_path(), side.shown);
             }
             fs::remove_all(side.beside(), ec);  // an earlier run's
             if (ec) {
                 throwNotWritten(side.shown + BesideSuffix, ec, ec.message());
             }
-            copyBeside(side);
+            copyBeside(side, stick);
         }
         noteStep("copied");
         reporter.tick(2);

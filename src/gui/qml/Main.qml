@@ -1248,6 +1248,11 @@ ApplicationWindow {
                 rekordboxPath: rekordboxPath,
                 mediaController: mediaCtrl,
             })
+            onLibrariesCreatorRequested: (stickLabel, mountPoint) => stackView.push(librariesCreatorPageComponent, {
+                stickLabel: stickLabel,
+                mountPoint: mountPoint,
+                mediaController: mediaCtrl,
+            })
             onSettingsRequested: (stickLabel, pioneerRoot) => stackView.push(settingsPageComponent, {
                 stickLabel: stickLabel,
                 pioneerRoot: pioneerRoot,
@@ -1624,6 +1629,11 @@ ApplicationWindow {
     Component {
         id: engineLibraryCreatorPageComponent
         EngineLibraryCreatorPage {}
+    }
+
+    Component {
+        id: librariesCreatorPageComponent
+        LibrariesCreatorPage {}
     }
 
     Component {

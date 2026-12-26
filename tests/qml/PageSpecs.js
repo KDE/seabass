@@ -65,6 +65,8 @@ function pageSpecs(c) {
         {name: "SettingsPage", props: props({stickLabel: stick().stickLabel, pioneerRoot: stick().rekordboxPath})},
         {name: "EngineLibraryCreatorPage", props: props({stickLabel: stick().stickLabel, rekordboxPath: stick().rekordboxPath,
             mediaController: c.media})},
+        {name: "LibrariesCreatorPage", props: props({stickLabel: stick().stickLabel, mountPoint: "/nonexistent/BLANK",
+            mediaController: c.media})},
         {name: "StickListPage", props: props({mediaController: c.media, playbackController: c.playback,
             appSettingsController: c.appSettings, backupAdvisor: c.advisor})},
         {name: "JunkCuePage", props: stickProps({appSettingsController: c.appSettings})},

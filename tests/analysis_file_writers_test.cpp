@@ -137,6 +137,8 @@ const std::map<std::string, Entry> &knownWriters()
         {"infrastructure/local/browsed_backup_file.cpp",
          {Kind::NeverAnalysis, "an extracted audio file from a browsed backup's archive, in the app's extracts folder; "
                                "no analysis file"}},
+        {"infrastructure/local/empty_libraries.cpp",
+         {Kind::NotesItself, "renames the new libraries' folders into place, then notes export.pdb and m.db (#367)"}},
         {"infrastructure/local/file_library_edit_lock_store.cpp", {Kind::NeverAnalysis, "an edit lock file"}},
         {"infrastructure/local/local_cue_store.cpp", {Kind::NeverAnalysis, "the cue store's database on the computer"}},
         {"infrastructure/local/metadata_store.cpp",

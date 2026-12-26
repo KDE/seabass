@@ -55,6 +55,8 @@ const std::vector<Allowed> &smallFiles()
     static const std::vector<Allowed> all = {
         {"src/gui/backup_changelog_text.cpp", 1,
          "a plain-text history of one backup's manifest, written for the user to open: kilobytes"},
+        {"src/infrastructure/local/empty_libraries.cpp", 1,
+         "the empty libraries of Create Libraries, built before they go to the stick: no music, no size that grows"},
         {"src/gui/edit/changes/import_track_change.cpp", 1,
          "one cover JPEG handed to Engine for an imported track, a QTemporaryFile gone at the end of its block"},
         {"src/infrastructure/media/windows_usb_formatter.cpp", 1,

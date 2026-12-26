@@ -100,6 +100,7 @@
 #ifdef SEABASS_HAVE_FFMPEG_DECODER
 #include "infrastructure/audio/analysis_pcm_source.hpp"
 #endif
+#include "infrastructure/engine/engine_import_state.hpp"
 #include "infrastructure/engine/libdjinterop_beat_grid_reader.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
@@ -117,6 +118,7 @@
 #include "application/prefetch_registry.hpp"
 #include "infrastructure/audio/qt_multimedia_pcm_source.hpp"
 #include "infrastructure/local/analysis_ledger_file.hpp"
+#include "infrastructure/local/empty_libraries.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/rekordbox/anlz_analysis_merge.hpp"
 #include "infrastructure/rekordbox/anlz_file.hpp"
@@ -8535,6 +8537,70 @@ int main(int argc, char **argv)
         assert(playlistOf(infrastructure::onelibrary::OneLibraryReader(pathToUtf8(other.pioneer)), "AC/DC") == expected);
         assert(playlistOf(infrastructure::engine::LibdjinteropEngineReader(other.engineUtf8()), "AC/DC") == expected);
         std::cout << "case 41 (a new playlist's name holding a \"/\": one title in all three libraries) OK\n";
+    }
+
+    // 42. A stick whose libraries Create Libraries made (#367): the first
+    //     import into them, a folder into a new playlist, then a file into
+    //     none, each saved; and Undo Last Save takes the second out.
+    if (runs(3)) {
+        const fs::path root = testing::scratchRoot() / "track_import_controller_created";
+        fs::remove_all(root);
+        fs::create_directories(root);
+        const auto made = infrastructure::local::createEmptyLibraries(
+            pathToUtf8(root), {}, "2026-12-26", application::NullProgressReporter::instance(),
+            application::CancellationToken::none());
+        assert(made.errorMessage.empty() && made.stickWritten);
+        const QString pioneer42 = pathToQString(root / "PIONEER");
+        const QString engine42 = pathToQString(root / "Engine Library");
+        writeBeatWav(computer / "First" / "first one.wav", 20, 125.0);
+        writeWav(computer / "First" / "first two.wav", 2 * 44100, 181);
+        writeWav(computer / "first three.wav", 3 * 44100, 182);
+
+        TrackImportController first;
+        first.setExperimentalEnabled(true);
+        LibraryEditSession *its = registry->sessionFor(registry->libraryIdForPath(pioneer42));
+        assert(its && its->pendingCount() == 0);
+        QSignalSpy answered(&first, &TrackImportController::resultReady);
+        QSignalSpy written(its, &LibraryEditSession::saveFinished);
+        const auto importAndSave = [&](const fs::path &what, const QString &playlist) {
+            answered.clear();
+            written.clear();
+            assert(first.importFiles(pioneer42, engine42, QVariantList{pathToQString(what)}, playlist, !playlist.isEmpty()));
+            assert(waitUntil([&] { return !first.busy() && answered.count() > 0; }));
+            std::cerr << "  42 staged " << first.stagedCount() << ": " << first.errorMessage().toStdString() << "\n";
+            assert(first.errorMessage().isEmpty() && first.stagedCount() > 0);
+            first.resultClosed();
+            its->save();
+            assert(waitFor(its, &LibraryEditSession::saveFinished, [&] { return !written.isEmpty(); }));
+            std::cerr << "  42 saved: " << its->lastSummary().value("error").toString().toStdString() << "\n";
+            assert(its->lastSummary().value("error").toString().isEmpty() && its->pendingCount() == 0);
+        };
+        const auto eachLibraryHas = [&](std::size_t tracks) {
+            const std::vector<std::string> inOrder{"first one.wav", "first two.wav"};
+            infrastructure::rekordbox::KaitaiRekordboxReader device(pathToUtf8(root / "PIONEER"));
+            infrastructure::onelibrary::OneLibraryReader one(pathToUtf8(root / "PIONEER"));
+            infrastructure::engine::LibdjinteropEngineReader denon(pathToUtf8(root / "Engine Library"));
+            assert(device.readAll().size() == tracks && one.readAll().size() == tracks && denon.readAll().size() == tracks);
+            assert(playlistOf(device, "First Night") == inOrder && playlistOf(one, "First Night") == inOrder);
+            assert(playlistOf(denon, "First Night") == inOrder);
+            for (const auto &track : device.readAll()) {
+                assert(fs::exists(pathFromUtf8(track.filePath)));
+            }
+        };
+        importAndSave(computer / "First", QStringLiteral("First Night"));
+        eachLibraryHas(2);
+        importAndSave(computer / "first three.wav", QString());
+        eachLibraryHas(3);
+        assert(its->canUndo());
+        written.clear();
+        its->undoLastSave();
+        assert(waitFor(its, &LibraryEditSession::saveFinished, [&] { return !written.isEmpty(); }));
+        assert(its->lastSummary().value("error").toString().isEmpty());
+        eachLibraryHas(2);
+        const auto state = infrastructure::engine::readRekordboxImportState(pathToUtf8(root / "Engine Library"),
+                                                                           pathToUtf8(root / "PIONEER"));
+        assert(state.error.empty() && !state.playerWillOfferImport());
+        std::cout << "case 42 (into libraries Seabass made: two in a playlist, one in none, one undone) OK\n";
     }
 
     std::cout << "track_import_controller_test: all cases passed\n";
