@@ -142,6 +142,18 @@ infrastructure::Presence keptAnalysisTrack(const QString &kind, const infrastruc
         *why = pathToUtf8(track) + ": " + looked.error.message();
         return Presence::CannotTell;
     }
+    if (looked.notThere()) {
+        // A Mac may have written the name as it lists it (#501).
+        infrastructure::paths::FolderNames folders;
+        const auto other = infrastructure::paths::otherAccentForms(pathToUtf8(track), pathToUtf8(stickRoot), folders);
+        if (!other.files.empty()) {
+            return Presence::There;
+        }
+        if (other.cannotTell) {
+            *why = pathToUtf8(track) + ": a folder on the way could not be read";
+            return Presence::CannotTell;
+        }
+    }
     return looked.isFile() ? Presence::There : Presence::NotThere;
 }
 

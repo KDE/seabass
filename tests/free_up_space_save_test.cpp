@@ -1037,6 +1037,42 @@ int main(int argc, char **argv)
         check(listed(stick) == std::set<std::string>{onList}, "18: the list is back without the deleted file only");
         registry->closeSession(libraryId);
     }
+
+    // Case 19 (#501): the same of a kept original analysis, listed as one of
+    // a track that is gone: its track is there, so the only copy stays.
+    {
+        const Stick stick = freshStick(scratch, "STICK19");
+        plantFile(stick.root / "Contents" / seabass::pathFromUtf8("Caf\xc3\xa9.mp3"));
+        const fs::path keptDir = seabass::infrastructure::paths::stickKeptRekordboxAnalysisDir(stick.root);
+        for (const char *name : {"k1", "k2"}) {
+            writeText(keptDir / (std::string(name) + ".tsv.gz"), "entry");
+            writeText(keptDir / (std::string(name) + ".seabass.tsv"), "record");
+        }
+        std::vector<seabass::gui::KeptAnalysisToRemove> entries;
+        for (const auto &[name, track] : {std::pair<std::string, std::string>{"k1", "/Contents/Cafe\xcc\x81.mp3"},
+                                          std::pair<std::string, std::string>{"k2", "/Contents/The\xcc\x81.mp3"}}) {
+            seabass::gui::KeptAnalysisToRemove remove;
+            remove.kind = QStringLiteral("rekordbox");
+            remove.gone = true;
+            remove.info.file = seabass::pathToUtf8(keptDir / (name + ".tsv.gz"));
+            remove.info.record = seabass::pathToUtf8(keptDir / (name + ".seabass.tsv"));
+            remove.info.bytes = 100;
+            remove.info.readable = true;
+            remove.info.trackFile = track;
+            entries.push_back(remove);
+        }
+        const QString pioneer = pathToQString(stick.pioneer);
+        auto change = std::make_shared<seabass::gui::RemoveKeptAnalysisChange>(pioneer, QString(), entries);
+        seabass::application::CancellationToken token;
+        seabass::application::NullProgressReporter quiet;
+        seabass::gui::SaveContext ctx(token, quiet, [](const QString &) {}, pioneer, QString());
+        const auto result = seabass::gui::runSaveLoop({change}, ctx);
+        check(result.error.isEmpty(), "19: no error: " + result.error.toStdString());
+        check(fs::exists(keptDir / "k1.tsv.gz") && fs::exists(keptDir / "k1.seabass.tsv"),
+              "19: the kept analysis of a track that is there stays");
+        check(!fs::exists(keptDir / "k2.tsv.gz"), "19: that of a track that is gone goes");
+        check(change->unitsSkipped() == 1, "19: one counted skipped");
+    }
 #endif
 
     // R2 of the Round 2 review: a kept file listed as damaged is read again
