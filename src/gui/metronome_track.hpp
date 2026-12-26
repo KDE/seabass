@@ -16,6 +16,7 @@
 #include <memory>
 #include <vector>
 
+#include "infrastructure/audio/silent_sound.hpp"
 #include "musicanalyze/grid.hpp"
 
 namespace seabass::gui
@@ -43,6 +44,8 @@ class MetronomeTrack : public QObject
     Q_PROPERTY(QString timing READ timing NOTIFY changed)
     Q_PROPERTY(int beatCount READ beatCount NOTIFY changed)
     Q_PROPERTY(double lengthMs READ lengthMs NOTIFY changed)
+    // In a test program: what the window plays is muted.
+    Q_PROPERTY(bool soundSilenced READ soundSilenced CONSTANT)
 
 public:
     explicit MetronomeTrack(QObject *parent = nullptr);
@@ -56,6 +59,7 @@ public:
     QString timing() const { return m_timing; }
     int beatCount() const { return static_cast<int>(m_beatsMs.size()); }
     double lengthMs() const;
+    bool soundSilenced() const { return infrastructure::audio::soundSilenced(); }
 
     // Analyses `file` in place of whatever was there. A file dropped
     // while another is still analysed takes its place: the older

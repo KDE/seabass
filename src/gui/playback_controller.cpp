@@ -42,6 +42,7 @@
 #include "infrastructure/audio/default_output_follower.hpp"
 #include "infrastructure/audio/playback_timeline.hpp"
 #include "infrastructure/audio/player_start_guard.hpp"
+#include "infrastructure/audio/silent_sound.hpp"
 #include "infrastructure/local/browsed_backup_file.hpp"
 #ifdef SEABASS_HAVE_QT_AUDIO
 #include "infrastructure/audio/analysis_pcm_source.hpp"
@@ -552,6 +553,7 @@ QMediaPlayer *PlaybackController::player()
     m_player = new QMediaPlayer(this);
     m_audioOutput = new QAudioOutput(this);
     m_audioOutput->setVolume(static_cast<float>(m_volume));
+    m_audioOutput->setMuted(infrastructure::audio::soundSilenced());
     m_player->setAudioOutput(m_audioOutput);
     // A speaker or headphones connected later: play on those (#374).
     new infrastructure::audio::DefaultOutputFollower(m_player, m_audioOutput);

@@ -55,6 +55,7 @@ TestCase {
         compare(track.beatCount, 0);
         compare(track.phaseAt(1000), -1);
         compare(track.levels(0, 1000, 4).length, 4);
+        compare(track.soundSilenced, true, "what a test plays is not heard");
     }
 
     function test_aFileThatIsNoMusicIsSaidSoAndTheRobotStays() {

@@ -95,6 +95,17 @@ TestCase {
         fuzzyCompare(outputVolume(controller), 0.6, 0.001, "a volume set with a player did not reach its output");
     }
 
+    // The volume it tells is the player's own, and nobody hears it.
+    function test_thePlayerIsMutedInATestAndKeepsItsVolume() {
+        const controller = createTemporaryObject(controllerComponent, testCase);
+        controller.loadFile("engine", "/stick/Engine Library", aFile, "Session-0001.wav", "Sessions");
+        compare(stickFixture.childProperty(controller, "QAudioOutput", "muted"), true);
+        compare(outputVolume(controller), 1.0);
+        controller.volume = 0.5;
+        compare(stickFixture.childProperty(controller, "QAudioOutput", "muted"), true, "a new volume does not unmute it");
+        fuzzyCompare(outputVolume(controller), 0.5, 0.001);
+    }
+
     function outputVolume(controller) {
         return stickFixture.childProperty(controller, "QAudioOutput", "volume");
     }

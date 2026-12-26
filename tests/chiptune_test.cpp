@@ -6,6 +6,7 @@
 // should, a muted mixer is silent, an unmuted one is not, tunes loop.
 
 #include "gui/chiptune.hpp"
+#include "infrastructure/audio/silent_sound.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -50,6 +51,8 @@ bool allZero(const std::vector<int16_t> &v)
 
 int main()
 {
+    check(seabass::infrastructure::audio::soundSilenced(), "what a test program plays is not heard");
+
     check(std::abs(noteFrequency(69) - 440.0) < 1e-9, "A4 is 440 Hz");
     check(std::abs(noteFrequency(81) - 880.0) < 1e-6, "A5 is 880 Hz");
 

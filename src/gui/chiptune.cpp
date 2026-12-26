@@ -4,6 +4,8 @@
 
 #include "chiptune.hpp"
 
+#include "infrastructure/audio/silent_sound.hpp"
+
 #include <QAudioFormat>
 #include <QAudioSink>
 #include <QMediaDevices>
@@ -379,6 +381,9 @@ void GameAudio::ensureSink()
     m_sink = new QAudioSink(device, format, this);
     // A short buffer: sound effects must not lag behind the game.
     m_sink->setBufferSize(kSampleRate / 10 * 2);
+    if (infrastructure::audio::soundSilenced()) {
+        m_sink->setVolume(0);
+    }
     // Pull mode: the sink asks the mixer for samples on its own thread of
     // work, so the game loop only ever hands over small vectors.
     m_sink->start(&m_mixer);

@@ -15,6 +15,11 @@ trap 'rm -rf "$work"' EXIT
 # the same on every CI image.
 export HOME="$work/home" XDG_DATA_HOME="$work/home/data" XDG_CONFIG_HOME="$work/home/config" XDG_CACHE_HOME="$work/home/cache"
 mkdir -p "$HOME"
+# The game's own mute, as its settings keep it: this is the application, which
+# plays its title tune for real. (On macOS and Windows Qt does not take the
+# folder from these variables, and the tune is heard.)
+mkdir -p "$XDG_DATA_HOME/seabass/game"
+printf '{"format": 1, "muted": true}\n' > "$XDG_DATA_HOME/seabass/game/settings.json"
 export QT_FORCE_STDERR_LOGGING=1 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_AUDIO_BACKEND=
 "$bin" --justplay > "$work/out.log" 2>&1 &
 pid=$!

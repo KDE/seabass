@@ -2935,6 +2935,11 @@ add_executable(no_qt_audio_decoder_test tests/no_qt_audio_decoder_test.cpp)
 target_compile_definitions(no_qt_audio_decoder_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 add_test(NAME no_qt_audio_decoder_test COMMAND no_qt_audio_decoder_test)
 
+# What a test plays is not heard.
+add_executable(no_loud_tests_test tests/no_loud_tests_test.cpp)
+target_compile_definitions(no_loud_tests_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+add_test(NAME no_loud_tests_test COMMAND no_loud_tests_test)
+
 # Source guard: no file clock time converted to or from the system clock
 # but in infrastructure/file_clock.hpp. MSVC's file_clock has no to_sys()
 # or from_sys() and Apple's libc++ no clock_cast: silent on Linux.
@@ -10003,7 +10008,7 @@ foreach(_lint_test
         kaitai_spec_matches_parser_test no_claude_trailers_test
         no_em_dashes_test no_file_clock_conversions_test
         no_product_name_spelling_test
-        no_float_charconv_test no_large_temp_files_test
+        no_float_charconv_test no_large_temp_files_test no_loud_tests_test
         no_manual_file_urls_test no_near_far_names_test no_narrow_path_conversions_test no_stick_create_directories_test no_unrooted_stick_writers_test
         no_plain_checkboxes_test no_plain_dialogs_test no_plain_progressbars_test no_qml_multi_arg_test no_control_hovered_tooltip_test
         no_playlist_path_split_test no_qt_audio_decoder_test no_raw_future_reads_test
@@ -10018,6 +10023,35 @@ foreach(_lint_test
     # minutes in a Debug build. Asserts stay on, as nothing defines NDEBUG.
     if(TARGET ${_lint_test} AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(${_lint_test} PRIVATE $<$<CONFIG:Debug>:-O2>)
+    endif()
+endforeach()
+
+# Every test program with something in it that plays is silent, however it is
+# started (tests/silent_sound.cpp). The application has no source in tests/.
+get_property(_seabass_targets DIRECTORY ${CMAKE_SOURCE_DIR} PROPERTY BUILDSYSTEM_TARGETS)
+foreach(_seabass_target IN LISTS _seabass_targets)
+    get_target_property(_seabass_type ${_seabass_target} TYPE)
+    if(NOT _seabass_type STREQUAL "EXECUTABLE")
+        continue()
+    endif()
+    get_target_property(_seabass_sources ${_seabass_target} SOURCES)
+    if("${_seabass_sources}" MATCHES "(^|[;/])tests/"
+            AND "${_seabass_sources}" MATCHES "src/gui/(playback_controller|chiptune|metronome_track)\\.cpp")
+        target_sources(${_seabass_target} PRIVATE ${CMAKE_SOURCE_DIR}/tests/silent_sound.cpp)
+    endif()
+endforeach()
+# And nothing else is: not the application, nor a library it could link.
+get_property(_seabass_gui_targets DIRECTORY ${CMAKE_SOURCE_DIR}/src/gui PROPERTY BUILDSYSTEM_TARGETS)
+foreach(_seabass_target IN LISTS _seabass_targets _seabass_gui_targets)
+    get_target_property(_seabass_type ${_seabass_target} TYPE)
+    get_target_property(_seabass_sources ${_seabass_target} SOURCES)
+    if(NOT "${_seabass_sources}" MATCHES "tests/silent_sound\\.cpp")
+        continue()
+    endif()
+    list(FILTER _seabass_sources EXCLUDE REGEX "tests/silent_sound\\.cpp$")
+    if(NOT _seabass_type STREQUAL "EXECUTABLE" OR NOT "${_seabass_sources}" MATCHES "(^|[;/])tests/")
+        message(FATAL_ERROR "${_seabass_target} has tests/silent_sound.cpp, which mutes what a program plays: "
+            "it is for test programs alone")
     endif()
 endforeach()
 
