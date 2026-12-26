@@ -216,11 +216,11 @@ ParsedPlaylist refused(PlaylistFormat format, std::string reason)
 // How many trailing components of an entry path a rebase compares.
 constexpr std::size_t MaxRebaseTail = 8;
 
-const char *const TooBigText = "This playlist file is larger than 16 MiB, so it was not read.";
-const char *const LineTooLongText = "This playlist file has a line longer than 32 KiB, so it was not read.";
-const char *const TooManyText = "This playlist file lists more than 100000 entries, so it was not read.";
-const char *const NoEntriesText = "This playlist file has no entries.";
-const char *const StreamText = "This playlist points to an internet stream, not to music files.";
+const char *const TooBigText = "This playlist file is larger than 16 MiB, so it was not read. Export the playlist again, or pick another file.";
+const char *const LineTooLongText = "This playlist file has a line longer than 32 KiB, so it was not read. Export the playlist again, or pick another file.";
+const char *const TooManyText = "This playlist file lists more than 100000 entries, so it was not read. Split it into smaller playlists, or pick another file.";
+const char *const NoEntriesText = "This playlist file has no entries. Pick another file, or export the playlist again.";
+const char *const StreamText = "This playlist points to an internet stream, not to music files. Pick a playlist of files on disk.";
 
 std::string fileStem(std::string_view path)
 {
@@ -503,7 +503,7 @@ ParsedPlaylist parsePls(std::string_view bytes)
         }
     }
     if (!sawHeader) {
-        out.refusal = "This file has no [playlist] section, so it is not a playlist.";
+        out.refusal = "This file has no [playlist] section, so it is not a playlist. Pick another file.";
         return out;
     }
     for (auto &[number, raw] : byNumber) {
