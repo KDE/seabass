@@ -88,6 +88,9 @@ struct PlaylistFile
     // The file's size as each row that records one has it (export.pdb,
     // Engine; OneLibrary's reader gives none).
     std::vector<std::uint64_t> recordedSizes;
+    // The libraries that have a row that may be this file's or another's of
+    // almost the same name, and no row that is surely this file's (#479).
+    std::set<std::string> notTold;
 };
 
 // A track's grid before the new analysis. Unreadable is not the same as
@@ -363,6 +366,11 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
         {"rekordbox", &read.catalogs.rekordbox}, {"onelibrary", &read.catalogs.oneLibrary}, {"engine", &read.catalogs.engine}};
     std::vector<std::string> order;
     std::map<std::string, PlaylistFile> files;
+    // The stick's folders as listed, for telling two spellings of a path
+    // apart.
+    infrastructure::paths::FolderNames folders;
+    // Listed too, but of almost the same name as one of `files` (#479).
+    std::set<std::string> twins;
     // One track asked for: decided by the request, never by its key, so a
     // path that normalises to nothing is refused and never read as "All tracks".
     const bool oneTrack = !request.filePath.empty();
@@ -388,7 +396,8 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
         std::multimap<int, const domain::Track *> listed;
         for (const domain::Track &row : **catalog) {
             if (oneTrack) {
-                if (!oneFile.empty() && !row.filePath.empty() && application::normalizedPathKey(row.filePath) == oneFile) {
+                if (!oneFile.empty() && !row.filePath.empty() && application::normalizedPathKey(row.filePath) == oneFile
+                    && infrastructure::paths::isRowOfFile(row.filePath, request.filePath, folders).value_or(false)) {
                     listed.emplace(0, &row);
                 }
                 continue;
@@ -409,6 +418,8 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
             const std::string key = application::normalizedPathKey(row->filePath);
             if (files.emplace(key, PlaylistFile{row->filePath, row->title, row->artist, {}, false}).second) {
                 order.push_back(key);
+            } else if (!infrastructure::paths::isRowOfFile(row->filePath, files.at(key).filePath, folders).value_or(false)) {
+                twins.insert(row->filePath);
             }
         }
     }
@@ -427,6 +438,13 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
         std::erase_if(order, [&](const std::string &key) { return !only.contains(key); });
         std::erase_if(files, [&](const auto &file) { return !only.contains(file.first); });
     }
+    // Staged by the same key as the other, so one at a time.
+    for (const std::string &twin : twins) {
+        if (files.contains(application::normalizedPathKey(twin))) {
+            prepared.leftAlone.push_back({twin, "has almost the same name as another track here. Save first, then analyse "
+                                                "this one again on its own"});
+        }
+    }
     prepared.tracks = static_cast<int>(order.size());
     // OneLibrary's cue table, read once and only for a row whose .EXT is
     // gone: what it lists is then in no file that could be moved.
@@ -442,6 +460,7 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
         }
     };
     // Every row of those files, in every library: what each has to replace.
+    std::map<std::string, std::set<std::string>> surely;
     for (const auto &[library, catalog] : byLibrary) {
         if (!*catalog) {
             continue;
@@ -451,6 +470,15 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
             if (file == files.end()) {
                 continue;
             }
+            // Not another file's of almost the same name (#479).
+            const auto itsRow = infrastructure::paths::isRowOfFile(row.filePath, file->second.filePath, folders);
+            if (!itsRow.value_or(false)) {
+                if (!itsRow) {
+                    file->second.notTold.insert(library);
+                }
+                continue;
+            }
+            surely[file->first].insert(library);
             // With the .EXT gone the reader looks no further.
             const bool cuesMayBeInMissingFile =
                 row.cueFileMissing && !row.analysisFile.empty()
@@ -497,11 +525,13 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
         }
     }
 
+    for (auto &[key, file] : files) {
+        std::erase_if(file.notTold, [&](const std::string &library) { return surely[key].contains(library); });
+    }
+
     // Every row of rekordbox's libraries by the analysis file it names, once
-    // for the request from the rows read (#176), and the stick's folders as
-    // listed, for telling two spellings of a path apart.
+    // for the request from the rows read (#176).
     const RowsByAnalysisFile rowsByFile = rowsByAnalysisFile(read.catalogs.rekordbox, read.catalogs.oneLibrary);
-    infrastructure::paths::FolderNames folders;
 
     // The stick's analysis ledger: what Seabass said of each track's audio
     // when it last wrote an analysis of it. A track it records as
@@ -518,6 +548,10 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
     for (const std::string &key : order) {
         cancel.throwIfCancelled();
         const PlaylistFile &file = files.at(key);
+        if (!file.notTold.empty()) {
+            prepared.leftAlone.push_back({file.filePath, rowNotToldReason(file.notTold, QStringLiteral("analyse it again"))});
+            continue;
+        }
         std::error_code ec;
         const fs::path audio = infrastructure::longPathSafe(pathFromUtf8(file.filePath));
         if (!fs::is_regular_file(audio, ec)) {

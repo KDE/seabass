@@ -346,6 +346,12 @@ ChangeOutcome RestoreBackedUpAnalysisChange::apply(SaveContext &ctx)
         noteNotPutBack(ctx, id(), subject(), why);
         return ChangeOutcome::skip();
     };
+    // A library whose only row for the file may be another's (#479); beside
+    // the file's own such a row stays as it is, which the summary says.
+    std::set<std::string> besideNotTold;
+    const auto notTold = [&](const char *library) {
+        return refuse(rowNotToldReason({library}, QStringLiteral("restore the track again")));
+    };
     // A grid that would move the beat from under a cue point set on
     // today's grid (#453): the whole analysis stays, and the save says why.
     // Answered "anyway": as far as the row said.
@@ -481,7 +487,16 @@ ChangeOutcome RestoreBackedUpAnalysisChange::apply(SaveContext &ctx)
                 pdbRows.emplace(exportPdbUnder(rekordboxSession->writeRoot()));
                 const auto *index = sharedAnlzPathIndex(ctx, m_pioneerRoot);
                 bool named = false;
-                for (const std::uint32_t row : pdbRows->trackIdsForFile(pioneer, m_audioFile)) {
+                std::vector<std::uint32_t> ids;
+                auto &ask = askWhoseRow(ctx);
+                ids = pdbRows->trackIdsForFile(pioneer, m_audioFile, &ask);
+                if (ask.unsure) {
+                    if (ids.empty()) {
+                        return notTold("rekordbox");
+                    }
+                    besideNotTold.insert("rekordbox");
+                }
+                for (const std::uint32_t row : ids) {
                     const auto path = index ? index->pathFor(row) : rekordbox::findAnlzPathForTrackId(pioneer, row);
                     if (!path || application::normalizedPathKey(*path) != setKey) {
                         continue;
@@ -509,6 +524,18 @@ ChangeOutcome RestoreBackedUpAnalysisChange::apply(SaveContext &ctx)
                     return refuse("the stick has no exportLibrary.db for the OneLibrary analysis");
                 }
                 auto &writer = sharedOneLibraryWriter(ctx, pioneer);
+                try {
+                    auto &ask = askWhoseRow(ctx);
+                    const bool none = writer.contentIdsForFile(m_audioFile, ask).empty();
+                    if (ask.unsure && none) {
+                        return notTold("onelibrary");
+                    }
+                    if (ask.unsure) {
+                        besideNotTold.insert("onelibrary");
+                    }
+                } catch (const onelibrary::OneLibraryRowMissing &) {
+                    // Two spellings of the file itself: as below.
+                }
                 // By what the rows name, whether or not the files are there:
                 // a set that is gone is what a restore puts back.
                 const auto naming = writer.contentIdsNamingAnalysisSet(a.analyzePath);
@@ -561,7 +588,15 @@ ChangeOutcome RestoreBackedUpAnalysisChange::apply(SaveContext &ctx)
         FormatWriteSession *engineSession = nullptr;
         if (engineAnalysis) {
             engineSession = &sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), m_itemCountHint, Label);
-            std::vector<std::int64_t> now = sharedEngineTrackFiles(ctx, *engineSession).idsForFile(m_audioFile);
+            engine::EngineTrackFileIndex::Spellings spellings;
+            auto &ask = askWhoseRow(ctx);
+            std::vector<std::int64_t> now = sharedEngineTrackFiles(ctx, *engineSession).idsForFile(m_audioFile, spellings, &ask);
+            if (ask.unsure && now.empty()) {
+                return notTold("engine");
+            }
+            if (ask.unsure) {
+                besideNotTold.insert("engine");
+            }
             std::vector<std::int64_t> staged = m_engineRows;
             std::sort(now.begin(), now.end());
             std::sort(staged.begin(), staged.end());
@@ -757,6 +792,7 @@ ChangeOutcome RestoreBackedUpAnalysisChange::apply(SaveContext &ctx)
         line += (line.empty() ? "" : "; ") + part;
     }
     ctx.log().record(std::string(Label) + ": restored the backed-up beat grid and waveforms of " + name + ": " + line);
+    noteRowsNotTold(ctx, subject(), besideNotTold);
     return ChangeOutcome::success();
 }
 

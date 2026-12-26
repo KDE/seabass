@@ -497,6 +497,8 @@ QString rowNotToldWhy(const std::set<std::string> &formats);
 // What to do about it, two sentences; `then` ends the second: "make the
 // change again".
 QString rowNotToldAdvice(const QString &then);
+// Both, for a place that adds the last full stop itself.
+std::string rowNotToldReason(const std::set<std::string> &formats, const QString &then);
 // For an edit that was made, in the file's own rows, beside such a row.
 void noteRowsNotTold(SaveContext &ctx, const QString &title, const std::set<std::string> &formats);
 

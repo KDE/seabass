@@ -55,6 +55,9 @@ struct PlaylistFile
     std::vector<std::vector<domain::CuePoint>> deviceLibraryCues;
     std::vector<std::vector<domain::CuePoint>> oneLibraryCues;
     std::vector<std::string> analysisFiles;
+    // The libraries that have a row that may be this file's or another's of
+    // almost the same name, and no row that is surely this file's (#479).
+    std::set<std::string> notTold;
 };
 
 struct StickPlaylist
@@ -64,6 +67,9 @@ struct StickPlaylist
     QString pioneerRoot;
     QString enginePath;
     std::vector<PlaylistFile> files;
+    // Listed too, but of almost the same name as one of `files`, which
+    // took its place (#479).
+    std::vector<std::string> twins;
     // At full detail: every row of export.pdb and exportLibrary.db that
     // names an analysis file (gui::rowsByAnalysisFile()), made once per
     // read.
@@ -118,6 +124,8 @@ StickPlaylist readPlaylist(const AnalysisRestoreRequest &request, bool full, con
         {"rekordbox", &read.catalogs.rekordbox}, {"onelibrary", &read.catalogs.oneLibrary}, {"engine", &read.catalogs.engine}};
     std::vector<std::string> order;
     std::map<std::string, PlaylistFile> files;
+    // For telling two spellings of a path apart.
+    infrastructure::paths::FolderNames folders;
     // One track: its rows, wherever they are listed.
     const std::string oneFile = request.filePath.empty() ? std::string() : application::normalizedPathKey(request.filePath);
     // Two playlists of the stick can have this path (#324).
@@ -144,7 +152,8 @@ StickPlaylist readPlaylist(const AnalysisRestoreRequest &request, bool full, con
                 continue;
             }
             if (!oneFile.empty()) {
-                if (application::normalizedPathKey(row.filePath) == oneFile) {
+                if (application::normalizedPathKey(row.filePath) == oneFile
+                    && infrastructure::paths::isRowOfFile(row.filePath, request.filePath, folders).value_or(false)) {
                     listed.emplace(0, &row);
                 }
                 continue;
@@ -157,11 +166,15 @@ StickPlaylist readPlaylist(const AnalysisRestoreRequest &request, bool full, con
         }
         for (const auto &[position, row] : listed) {
             const std::string key = application::normalizedPathKey(row->filePath);
-            if (files.emplace(key, PlaylistFile{row->filePath, row->title, row->artist, {}, std::nullopt, 0.0, {}, {}, {}}).second) {
+            if (files.emplace(key, PlaylistFile{row->filePath, row->title, row->artist, {}, std::nullopt, 0.0, {}, {}, {}, {}}).second) {
                 order.push_back(key);
+            } else if (!infrastructure::paths::isRowOfFile(row->filePath, files.at(key).filePath, folders).value_or(false)
+                       && std::find(out.twins.begin(), out.twins.end(), row->filePath) == out.twins.end()) {
+                out.twins.push_back(row->filePath);
             }
         }
     }
+    std::map<std::string, std::set<std::string>> surely;
     for (const auto &[library, catalog] : byLibrary) {
         if (!*catalog) {
             continue;
@@ -171,6 +184,15 @@ StickPlaylist readPlaylist(const AnalysisRestoreRequest &request, bool full, con
             if (file == files.end()) {
                 continue;
             }
+            // Not another file's of almost the same name (#479).
+            const auto itsRow = infrastructure::paths::isRowOfFile(row.filePath, file->second.filePath, folders);
+            if (!itsRow.value_or(false)) {
+                if (!itsRow) {
+                    file->second.notTold.insert(library);
+                }
+                continue;
+            }
+            surely[file->first].insert(library);
             if (std::string(library) == "engine") {
                 file->second.engineIds.push_back(row.sourceId);
             } else {
@@ -185,6 +207,9 @@ StickPlaylist readPlaylist(const AnalysisRestoreRequest &request, bool full, con
                 file->second.bpm = row.bpm;
             }
         }
+    }
+    for (auto &[key, file] : files) {
+        std::erase_if(file.notTold, [&](const std::string &library) { return surely[key].contains(library); });
     }
     for (const std::string &key : order) {
         out.files.push_back(files.at(key));
@@ -429,6 +454,10 @@ PreparedAnalysisRestore prepareAnalysisRestore(const AnalysisRestoreRequest &req
         if (found.status == Status::None) {
             continue;
         }
+        if (!file.notTold.empty()) {
+            prepared.leftAlone.push_back({file.filePath, rowNotToldReason(file.notTold, QStringLiteral("restore it again"))});
+            continue;
+        }
         if (found.status == Status::Damaged) {
             prepared.leftAlone.push_back({file.filePath, "what Seabass kept of rekordbox's analysis of it cannot be "
                                                          "read (" + found.error + ")"});
@@ -460,6 +489,13 @@ PreparedAnalysisRestore prepareAnalysisRestore(const AnalysisRestoreRequest &req
                 {file.filePath, "its rows name other analysis files (" + other
                                     + ") than the ones its original was kept from, so the kept original cannot be "
                                       "put back; it can only be removed in Free Up Space"});
+            // The two share one kept original, so it is the other's.
+            for (const std::string &twin : stick.twins) {
+                if (keyOf(twin, stick.root) == key) {
+                    prepared.leftAlone.push_back({twin, "it has almost the same name as another track here. Restore this "
+                                                        "one on its own"});
+                }
+            }
             continue;
         }
         // Rows of other audio files naming a file to be put back.

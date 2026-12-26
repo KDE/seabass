@@ -386,6 +386,7 @@ struct ReanalysisNotes
     // The tracks left alone because a row of another audio file names one
     // of the analysis files to be written (#162): the summary's whole note,
     // naming both tracks.
+    // Or, #479, why a row of the track's own library cannot be told.
     std::map<QString, QString> sharedFile;
     // The tracks left alone because a row of rekordbox's libraries cannot
     // be read, so whether another track names their analysis files is not
@@ -1255,6 +1256,21 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
         return ChangeOutcome::skip();
     }
 
+    // A library whose only row for the file may be another's (#479): the
+    // track is left alone in all of them, before anything is written.
+    // Beside the file's own such a row stays as it is, which the summary
+    // says.
+    std::set<std::string> besideNotTold;
+    const auto notTold = [&](const char *library) {
+        leftAlone("left as it is, nothing written: the stick does not tell which file a row of " + std::string(library)
+                  + " means");
+        saveNotesOf(ctx).sharedFile[id()] =
+            QStringLiteral("\"%1\" was not analysed again: %2. %3")
+                .arg(subject(), rowNotToldWhy({library}), rowNotToldAdvice(QStringLiteral("analyse the track again")));
+        return ChangeOutcome::skip();
+    };
+
+
     try {
         // Engine's rows, read from the save's own copy of m.db (a scratch
         // copy in a large save), and what the writer would do to each.
@@ -1282,7 +1298,16 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
                 return fileRate > 0.0 ? std::optional<double>(fileRate) : std::nullopt;
             });
             const auto &ledger = saveBeatGridLedger(ctx, stickRoot);
-            for (const std::int64_t id : sharedEngineTrackFiles(ctx, *engineSession).idsForFile(m_audioFile)) {
+            infrastructure::engine::EngineTrackFileIndex::Spellings spellings;
+            auto &ask = askWhoseRow(ctx);
+            const auto engineIds = sharedEngineTrackFiles(ctx, *engineSession).idsForFile(m_audioFile, spellings, &ask);
+            if (ask.unsure) {
+                if (engineIds.empty()) {
+                    return notTold("engine");
+                }
+                besideNotTold.insert("engine");
+            }
+            for (const std::int64_t id : engineIds) {
                 EngineRow row;
                 row.id = id;
                 row.track = reader.readTrack(std::to_string(id)).value_or(domain::Track{});
@@ -1374,7 +1399,14 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
                 [&]() { return std::make_unique<PdbRowsByFile>(exportPdbUnder(pioneer)); });
             std::vector<std::uint32_t> ids;
             try {
-                ids = byFile.writer.trackIdsForFile(pioneer, m_audioFile);
+                auto &ask = askWhoseRow(ctx);
+                ids = byFile.writer.trackIdsForFile(pioneer, m_audioFile, &ask);
+                if (ask.unsure) {
+                    if (ids.empty()) {
+                        return notTold("rekordbox");
+                    }
+                    besideNotTold.insert("rekordbox");
+                }
                 // A row whose analyze_path cannot be read, the track's own
                 // included: asked here, through the writer's index, before
                 // the paths are looked up one row at a time (#176).
@@ -1411,7 +1443,14 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
             auto &writer = sharedOneLibraryWriter(ctx, pioneer);
             std::vector<std::int64_t> ids;
             try {
-                ids = writer.contentIdsForFile(m_audioFile);
+                auto &ask = askWhoseRow(ctx);
+                ids = writer.contentIdsForFile(m_audioFile, ask);
+                if (ask.unsure) {
+                    if (ids.empty()) {
+                        return notTold("onelibrary");
+                    }
+                    besideNotTold.insert("onelibrary");
+                }
             } catch (const infrastructure::onelibrary::OneLibraryRowMissing &) {
                 // No row: nothing of OneLibrary's to compare.
             }
@@ -1849,7 +1888,7 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
             // there.
             std::vector<std::uint32_t> toWriteIds;
             try {
-                toWriteIds = pdbRows->trackIdsForFile(pioneer, m_audioFile);
+                toWriteIds = pdbRows->trackIdsForFile(pioneer, m_audioFile, &askWhoseRow(ctx));
             } catch (const std::exception &e) {
                 return cannotTell(e.what());
             }
@@ -2484,6 +2523,7 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
                      + " BPM, analysed key " + (m_analysedKey.empty() ? std::string("none") : m_analysedKey) + ": "
                      + joined(done) + (same.empty() ? "" : "; " + joined(same))
                      + (left.empty() ? "" : "; left as it was: " + joined(left)));
+    noteRowsNotTold(ctx, subject(), besideNotTold);
     return ChangeOutcome::success();
 }
 

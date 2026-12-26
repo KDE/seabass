@@ -660,6 +660,20 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
         saveNotesOf(ctx).cannotTell[id()] = true;
         return ChangeOutcome::skip();
     };
+    // A library whose only row for the file may be another's (#479): the
+    // track is left alone in all of them, before anything is written.
+    // Beside the file's own such a row stays as it is, which the summary
+    // says.
+    std::set<std::string> besideNotTold;
+    const auto notTold = [&](const char *library) {
+        ctx.log().record(std::string(Label) + ": " + name
+                         + ": the original analysis not restored, nothing written: the stick does not tell which file a "
+                           "row of " + library + " means");
+        saveNotesOf(ctx).shared[id()] =
+            QStringLiteral("\"%1\" kept the analysis it has: %2. %3")
+                .arg(subject(), rowNotToldWhy({library}), rowNotToldAdvice(QStringLiteral("restore the track again")));
+        return ChangeOutcome::skip();
+    };
     if (key.empty()) {
         return refuse("the file has no place under the stick's root");
     }
@@ -721,7 +735,14 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
                 pdbRows.emplace(exportPdbUnder(rekordboxSession->writeRoot()));
                 // Every row the reader lists for the file, in any spelling.
                 try {
-                    pdbIds = pdbRows->trackIdsForFile(pioneer, m_audioFile);
+                    auto &ask = askWhoseRow(ctx);
+                    pdbIds = pdbRows->trackIdsForFile(pioneer, m_audioFile, &ask);
+                    if (ask.unsure) {
+                        if (pdbIds.empty()) {
+                            return notTold("rekordbox");
+                        }
+                        besideNotTold.insert("rekordbox");
+                    }
                     // A row whose analyze_path cannot be read, the track's own
                     // included: asked here, through the writer's index, before
                     // the paths are looked up one row at a time (#176).
@@ -755,7 +776,14 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
                 auto &writer = sharedOneLibraryWriter(ctx, pioneer);
                 std::vector<std::int64_t> ids;
                 try {
-                    ids = writer.contentIdsForFile(m_audioFile);
+                    auto &ask = askWhoseRow(ctx);
+                    ids = writer.contentIdsForFile(m_audioFile, ask);
+                    if (ask.unsure) {
+                        if (ids.empty()) {
+                            return notTold("onelibrary");
+                        }
+                        besideNotTold.insert("onelibrary");
+                    }
                 } catch (const infrastructure::onelibrary::OneLibraryRowMissing &) {
                 }
                 if (!ids.empty()) {
@@ -941,7 +969,16 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
             reader.setAudioRoot(engineSession->realRoot());
             useSaveRates(ctx, reader, engineSession->realRoot());
             std::string why;
-            for (const std::int64_t row : sharedEngineTrackFiles(ctx, *engineSession).idsForFile(m_audioFile)) {
+            infrastructure::engine::EngineTrackFileIndex::Spellings spellings;
+            auto &ask = askWhoseRow(ctx);
+            const auto engineIds = sharedEngineTrackFiles(ctx, *engineSession).idsForFile(m_audioFile, spellings, &ask);
+            if (ask.unsure) {
+                if (engineIds.empty()) {
+                    return notTold("engine");
+                }
+                besideNotTold.insert("engine");
+            }
+            for (const std::int64_t row : engineIds) {
                 using Outcome = application::EngineAnalysisRestoreResult::Outcome;
                 engineRows.push_back({row, reader.readTrack(std::to_string(row)).value_or(domain::Track{}).cues});
                 if (!engineHere) {
@@ -1727,6 +1764,7 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
         line += (line.empty() ? "" : "; ") + part;
     }
     ctx.log().record(std::string(Label) + ": restored the original analysis of " + name + ": " + line);
+    noteRowsNotTold(ctx, subject(), besideNotTold);
     return ChangeOutcome::success();
 }
 

@@ -1131,6 +1131,13 @@ QString rowNotToldAdvice(const QString &then)
         .arg(then);
 }
 
+std::string rowNotToldReason(const std::set<std::string> &formats, const QString &then)
+{
+    QString both = rowNotToldWhy(formats) + QStringLiteral(". ") + rowNotToldAdvice(then);
+    both.chop(1);
+    return both.toStdString();
+}
+
 void noteRowsNotTold(SaveContext &ctx, const QString &title, const std::set<std::string> &formats)
 {
     if (formats.empty()) {
