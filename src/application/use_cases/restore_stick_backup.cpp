@@ -526,46 +526,61 @@ std::string logsTheBackupLacks(const fs::path &targetRoot, const PlannedEntry &m
     return names;
 }
 
-// The names a Mac would keep as one though the backup holds two, made where
-// an accented and a decomposed spelling can lie side by side: the second
-// would be written over the first (#487). foldedText() of each.
-std::set<std::string> namesKeptAsOne(const Zip64Reader &reader)
+// Two files of the backup a Mac would keep as one, made where an accented
+// and a decomposed spelling can lie side by side (#478, #487), by entry
+// index: `refused` where their content differs, by size or SHA-256, as the
+// second would be written over the first; `skipped` where it is the same
+// song twice, as a restore by Seabass 1.0 of a Mac's backup left it, and
+// written once. Folders are never a conflict: each file below one is
+// judged by its own whole name, foldedText() of it.
+struct KeptAsOne
 {
-    std::set<std::string> shared;
+    std::set<std::size_t> refused;
+    std::set<std::size_t> skipped;
+};
+
+KeptAsOne namesKeptAsOne(const Zip64Reader &reader, const std::map<std::string, const ManifestRow *> &rowsByPath)
+{
+    KeptAsOne kept;
 #if !defined(__APPLE__)
     if (!keepsTwoSpellingsAsOneForTesting) {
-        return shared;
+        return kept;
     }
 #endif
-    std::map<std::string, std::string> spelled;
-    for (const CentralEntry &entry : reader.entries()) {
-        std::string name = entry.name;
-        while (name.ends_with('/')) {
-            name.pop_back();
+    std::map<std::string, std::vector<std::size_t>> files;
+    for (std::size_t i = 0; i < reader.entries().size(); ++i) {
+        const CentralEntry &entry = reader.entries()[i];
+        if (!entry.isDirectory && !entry.name.ends_with('/')) {
+            files[foldedText(entry.name)].push_back(i);
         }
-        const std::string key = foldedText(name);
-        const auto [first, fresh] = spelled.emplace(key, name);
+    }
+    const auto same = [&](const CentralEntry &a, const CentralEntry &b) {
+        const auto ra = rowsByPath.find(a.name);
+        const auto rb = rowsByPath.find(b.name);
+        return ra != rowsByPath.end() && rb != rowsByPath.end() && ra->second->size == rb->second->size
+            && ra->second->sha256 == rb->second->sha256;
+    };
+    for (const auto &[key, indices] : files) {
+        const CentralEntry &first = reader.entries()[indices.front()];
         // Spellings that differ in case alone are not told apart here.
-        if (!fresh && first->second != name
-            && (composedPathSpelling(name) != name || composedPathSpelling(first->second) != first->second)) {
-            shared.insert(key);
+        const bool twoSpellings = std::any_of(indices.begin() + 1, indices.end(), [&](std::size_t i) {
+            const std::string &name = reader.entries()[i].name;
+            return name != first.name && (composedPathSpelling(name) != name || composedPathSpelling(first.name) != first.name);
+        });
+        if (!twoSpellings) {
+            continue;
+        }
+        const bool conflict = std::any_of(indices.begin() + 1, indices.end(),
+                                          [&](std::size_t i) { return !same(first, reader.entries()[i]); });
+        for (std::size_t n = 0; n < indices.size(); ++n) {
+            if (conflict) {
+                kept.refused.insert(indices[n]);
+            } else if (n > 0) {
+                kept.skipped.insert(indices[n]);
+            }
         }
     }
-    return shared;
-}
-
-bool atOrBelowOneOf(const std::set<std::string> &places, const std::string &name)
-{
-    if (places.empty()) {
-        return false;
-    }
-    const std::string key = foldedText(name);
-    for (std::size_t at = key.find('/'); at != std::string::npos; at = key.find('/', at + 1)) {  // path-ok: an entry name
-        if (places.count(key.substr(0, at)) != 0) {
-            return true;
-        }
-    }
-    return places.count(key) != 0;
+    return kept;
 }
 
 // A backup made on a Mac holds every accented name decomposed, though the
@@ -737,7 +752,7 @@ RestorePlan planRestore(const Zip64Reader &reader, const BackupManifest &manifes
     for (const ManifestRow &row : manifest.rows) {
         rowsByPath.emplace(row.path, &row);
     }
-    const std::set<std::string> keptAsOne = namesKeptAsOne(reader);
+    const KeptAsOne keptAsOne = namesKeptAsOne(reader, rowsByPath);
     // A Mac writes the composed spelling itself.
 #if !defined(__APPLE__)
     const std::map<std::size_t, std::string> respelled =
@@ -757,7 +772,11 @@ RestorePlan planRestore(const Zip64Reader &reader, const BackupManifest &manifes
             plan.rejected.emplace_back(entry.name, reason);
             continue;
         }
-        if (atOrBelowOneOf(keptAsOne, pathToGenericUtf8(*relative))) {
+        if (keptAsOne.skipped.count(i) != 0) {
+            plan.backupPaths.insert(pathToGenericUtf8(*relative));  // in the backup, so no extra
+            continue;
+        }
+        if (keptAsOne.refused.count(i) != 0) {
             plan.backupPaths.insert(pathToGenericUtf8(*relative));  // in the backup, so no extra
             plan.rejected.emplace_back(entry.name, "the backup holds two names here that differ only in how an accent is "
                                                    "stored, and this Mac can keep only one. Restore on a Windows or Linux "
