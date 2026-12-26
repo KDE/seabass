@@ -686,7 +686,8 @@ Location classifyLocation(std::string_view raw)
         path = std::string(raw);
         std::replace(path.begin(), path.end(), '\\', '/');
     }
-    if (path.empty()) {
+    // %00 decodes to a NUL, which no path can hold.
+    if (path.empty() || path.find('\0') != std::string::npos) {
         out.kind = LocationKind::Empty;
         return out;
     }
