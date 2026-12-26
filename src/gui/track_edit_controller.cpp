@@ -48,6 +48,10 @@ QString valueText(TrackField field, const CatalogRows &rows, std::size_t row)
         return comment.isEmpty() ? QStringLiteral("no comment") : comment;
     }
     if (field == TrackField::Genre) {
+        // Never "no genre" for one Seabass cannot read (#370).
+        if (!rows.genresReadable) {
+            return QStringLiteral("a genre Seabass cannot read");
+        }
         const QString genre = row < rows.genres.size() ? QString::fromStdString(rows.genres[row]) : QString();
         return genre.isEmpty() ? QStringLiteral("no genre") : genre;
     }
@@ -129,7 +133,7 @@ QString bothValuesText(const TrackFieldValue &value, const TrackRows &rows)
         mine = text.isEmpty() ? QStringLiteral("your choice of no genre is")
                               : QStringLiteral("your genre \"") + text + QStringLiteral("\" is");
         for (auto &[genre, libraries] : held) {
-            if (genre != QStringLiteral("no genre")) {
+            if (genre != QStringLiteral("no genre") && genre != QStringLiteral("a genre Seabass cannot read")) {
                 genre = QStringLiteral("the genre \"") + genre + QLatin1Char('"');
             }
         }

@@ -15,6 +15,7 @@
 #include <iostream>
 #include <iterator>
 #include <map>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -263,6 +264,59 @@ void indexedEqualsUnindexedAndNewPage(const fs::path &fixture, const fs::path &s
     std::cout << "indexed equals unindexed, new page OK\n";
 }
 
+
+// Genres at the cap (#370 R2-N2): 255 UTF-16 units, odd, as long ASCII
+// (a 263-byte row) and as UTF-16 (518 bytes), one after another until the
+// genres pages have had to start new ones: each lands on the last page
+// when it fits and on a new page when it does not, never refused for its
+// size. With and without the index the same bytes, every name read back.
+void atTheCapOnAFullPage(const fs::path &fixture, const fs::path &scratch)
+{
+    constexpr int Names = 24;
+    const auto nameOf = [](int i) {
+        const std::string digits = std::to_string(i);
+        if (i % 2 == 0) {
+            return digits + std::string(255 - digits.size(), 'g');
+        }
+        std::string wide = digits;
+        for (std::size_t n = digits.size(); n < 255; ++n) {
+            wide += "\xc3\xa9";  // é, one UTF-16 unit
+        }
+        return wide;
+    };
+    std::map<bool, std::string> bytes;
+    for (const bool indexed : {true, false}) {
+        Stick s = freshStick(fixture, scratch, indexed ? "cap-indexed" : "cap-unindexed");
+        const std::size_t sizeBefore = fs::file_size(s.pdb);
+        PdbRowWriter w(pathToUtf8(s.pdb));
+        w.setIndexedForTesting(indexed);
+        if (indexed) {
+            w.buildIndexForTesting();
+        }
+        const char *titles[] = {"g-techno", "g-house", "g-none"};
+        for (int i = 0; i < Names; ++i) {
+            assert(w.setTrackGenre(s.ids.at(titles[i % 3]), nameOf(i)));
+            if (indexed) {
+                assert(w.indexMismatchForTesting().empty());
+            }
+        }
+        assert(w.commit());
+        // 12 rows of 264 and 12 of 520 bytes: more than two pages hold.
+        assert(fs::file_size(s.pdb) >= sizeBefore + 2 * 4096 && "the genres pages started new ones");
+        bytes[indexed] = readFile(s.pdb);
+    }
+    assert(bytes[true] == bytes[false] && "with and without the index: the same bytes");
+    const Parsed parsed = parse(bytes[true]);
+    std::set<std::string> names;
+    for (const auto &[id, name] : parsed.genres) {
+        names.insert(name);
+    }
+    for (int i = 0; i < Names; ++i) {
+        assert(names.count(nameOf(i)) == 1 && "every genre at the cap is one row, read back as written");
+    }
+    std::cout << "genres at the cap start new pages OK\n";
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -278,6 +332,7 @@ int main(int argc, char **argv)
     reuseAndNew(fixture, scratch);
     refusals(fixture, scratch);
     indexedEqualsUnindexedAndNewPage(fixture, scratch);
+    atTheCapOnAFullPage(fixture, scratch);
     fs::remove_all(scratch);
     std::cout << "pdb_genre_write_test OK\n";
     return 0;
