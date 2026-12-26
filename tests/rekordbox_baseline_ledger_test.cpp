@@ -49,10 +49,13 @@
 //    not current (rekordbox exported since, #468): the record takes the
 //    order the save left, though no cue, rating or sequence moved, or the
 //    next Sync would put the old order over the player's.
+// 16. A 48 kHz track the record does not have yet and the player has not
+//    analysed: recorded with the cue both libraries have (#433).
 
 #include <QCoreApplication>
 
 #include <cassert>
+#include <cmath>
 #include <filesystem>
 #include <iostream>
 #include <fstream>
@@ -67,7 +70,9 @@
 #include "gui/edit/changes/restore_metadata_change.hpp"
 #include "gui/edit/changes/track_field_edit_change.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
+#include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/local/engine_update_stick_facts.hpp"
+#include "mp3_fixture.hpp"
 #include "rekordbox_baseline_fixture.hpp"
 
 using namespace seabass;
@@ -655,6 +660,51 @@ int main(int argc, char **argv)
         assert(after->members == want && "the record takes the order Seabass's move left");
         std::cout << "case 15 (Seabass's move over the player's order is recorded over a record not current) OK\n";
     }
+
+#ifdef SEABASS_HAVE_TAGLIB
+    // 16. A track the record does not have yet, a 48 kHz file the player has
+    //     not analysed: Engine's row holds its cue at the file's rate and no
+    //     rate. Both libraries have the same cue, so it goes in (#433).
+    {
+        const Planted p = plantedStick(fixture, "ledger_unanalysed_48k", testing::FixtureSequence);
+        const std::string name = pathToUtf8(pathFromUtf8(p.tracks[1].filePath).filename());
+        const std::vector<CuePoint> pad{CuePoint{CuePoint::Kind::Hot, 1, 60000.0, "", ""}};
+        const SaveLoopResult synced = testing::saveChanges(
+            {std::shared_ptr<PendingChange>(testing::syncOntoRekordbox(p.stick, p.tracks[1], pad))}, p.stick.pioneerPath(),
+            p.stick.enginePath());
+        assert(synced.error.isEmpty());
+        test_fixture::mp3::writeMp3(p.stick.root / "Contents" / pathFromUtf8(name), 10, true, 48000);
+        const auto ids = testing::sqlRows(p.stick.db, "SELECT id FROM Track WHERE filename = '" + name + "';");
+        assert(ids.size() == 1);
+        const std::string id = ids[0][0];
+        // Its rating and comment as rekordbox has them: settled.
+        const bool set = testing::sqlExec(p.stick.db, "UPDATE Track SET path = '../Contents/" + name + "', rating = "
+                                                          + std::to_string(p.tracks[1].rating.value_or(0) * 20) + ", comment = '"
+                                                          + p.tracks[1].comment + "' WHERE id = " + id + ";"
+                                                          + "UPDATE PerformanceData SET trackData = NULL WHERE trackId = " + id + ";");
+        assert(set);
+        (void)set;
+        infrastructure::engine::LibdjinteropEngineCueWriter(p.stick.engineUtf8()).writeHotCuesAtSampleRate(id, pad, 48000.0);
+        auto record = *testing::readBaseline(p.stick);
+        std::erase_if(record.tracks, [&](const domain::BaselineTrack &row) { return row.pathKey == p.k2; });
+        testing::plantBaseline(p.stick, record);
+
+        const SaveLoopResult saved = testing::saveChanges(
+            {std::make_shared<CreatePlaylistChange>(p.stick.pioneerPath(), p.stick.enginePath(), "Made in Seabass",
+                                                    QStringList{QStringLiteral("rekordbox")})},
+            p.stick.pioneerPath(), p.stick.enginePath());
+        reportError(saved, "save");
+        assert(saved.error.isEmpty() && saved.warning.isEmpty() && saved.appliedIds.size() == 1);
+        const auto b = testing::readBaseline(p.stick);
+        const domain::BaselineTrack *row = b ? b->findTrack(p.k2) : nullptr;
+        if (!row || row->cues.size() != 1 || std::abs(row->cues[0].cue.positionMs - 60000.0) > 1.0) {
+            std::cerr << "FAIL: a new 48 kHz track went into the record "
+                      << (row ? "with " + std::to_string(row->cues.size()) + " cues" : std::string("not at all")) << "\n";
+            return 1;
+        }
+        std::cout << "case 16 (a new 48 kHz track with no rate in Engine is recorded with its cue) OK\n";
+    }
+#endif
 
     std::cout << "rekordbox_baseline_ledger_test: all passed\n";
     return 0;
