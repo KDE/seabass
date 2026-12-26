@@ -959,5 +959,58 @@ int main()
         std::cout << "case store rows (a track the store has no row for is new) OK\n";
     }
 
+    // ---- the genre (#368) --------------------------------------------------
+    {
+        const seabass::domain::GenreSame same = [](std::string_view a, std::string_view b) {
+            const auto fold = [](std::string_view text) {
+                std::string out;
+                for (const char c : text) {
+                    if (c != ' ') {
+                        out += static_cast<char>(c >= 'A' && c <= 'Z' ? c + 32 : c);
+                    }
+                }
+                return out;
+            };
+            return fold(a) == fold(b);
+        };
+        const auto planned = [&](const std::string &onStick, const Track &stored, std::int64_t at, const ValueOrigins &from = {},
+                                 bool unread = false) {
+            Track stick = stickTrack("Zwielicht");
+            stick.genre = onStick;
+            stick.genreUnread = unread;
+            return planMetadataBackup({stick}, {stored}, at, {"A", {{"7", from}}}, {}, same);
+        };
+        Track none = storedTrack("Zwielicht");
+        none.genreUnread = true;  // no genre backed up
+        Track house = storedTrack("Zwielicht");
+        house.genre = "House";
+
+        const MetadataBackupProposal gap = only(planned("House", none, StickWrittenLongAgo));
+        assert(gap.genreOffered && !gap.genreConflict && gap.replaced.genre.empty() && "a gap is filled, however old");
+        Track blank = storedTrack("Zwielicht");  // backed up as none
+        assert(only(planned("House", blank, StickWrittenLongAgo)).genreOffered);
+        assert(planned(" house ", house, StickWrittenRecently).proposals.empty() && "one genre: nothing to offer");
+        assert(planned("", house, StickWrittenRecently).proposals.empty() && "none never erases a genre");
+        assert(planned("Techno", none, StickWrittenRecently, {}, true).proposals.empty() && "an unread genre is not backed up");
+
+        const MetadataBackupProposal newer = only(planned("Techno", house, StickWrittenRecently, ValueOrigins::all("A")));
+        assert(newer.genreOffered && newer.genreConflict && newer.replaced.genre == "House" && !newer.replaced.conflict
+               && "a newer stick wins; its own genre goes without a word");
+        const MetadataBackupProposal anothers = only(planned("Techno", house, StickWrittenRecently, ValueOrigins::all("B")));
+        assert(anothers.replaced.genre == "House" && anothers.replaced.conflict && anothers.replaced.each.contains("genre House")
+               && "another stick's genre is decided by hand");
+        const auto older = planned("Techno", house, StickWrittenLongAgo);
+        assert(older.proposals.empty() && "an older stick's other genre does not win");
+
+        // Engine's own genre goes before the folded one.
+        Track both = stickTrack("Zwielicht");
+        both.genre = "House";
+        both.catalogRows = {{.format = "rekordbox", .genre = "House"}, {.format = "engine", .genre = "Techno"}};
+        const MetadataBackupProposal engines = only(planMetadataBackup({both}, {house}, StickWrittenRecently, {}, {}, same));
+        assert(engines.genreOffered && engines.replaced.genre == "House");
+        assert(only(planMetadataBackup({both}, {}, StickWrittenRecently, {}, {}, same)).genreOffered && "new, with its genre");
+        std::cout << "case genre (backed up by the merge rule, one genre in two spellings) OK\n";
+    }
+
     return 0;
 }

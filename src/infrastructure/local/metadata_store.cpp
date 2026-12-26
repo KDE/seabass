@@ -1486,14 +1486,16 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
             stored.rating = storedRating;
             stored.comment = storedComment;
             stored.playCount = storedPlayCount;
+            stored.genre = storedGenre.value_or(std::string());
             const domain::ReplacedValues now =
                 domain::replacedByBackup(track, split, stored,
                                          {.cues = writeCues,
                                           .engineCues = writeEngineCues,
                                           .rating = writeRating,
                                           .comment = writeComment,
-                                          .playCount = writePlayCount},
-                                         {source.strongId, {{stored.sourceId, valueOriginsFor(id)}}, {}});
+                                          .playCount = writePlayCount,
+                                          .genre = writeGenre},
+                                         {source.strongId, {{stored.sourceId, valueOriginsFor(id)}}, {}}, sameGenre);
             if (now.goesBeyond(source.replacesAsShown[i])) {
                 summary.leftAlone.push_back(i);
                 continue;

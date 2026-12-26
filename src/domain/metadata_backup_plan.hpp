@@ -61,6 +61,11 @@ struct MetadataBackupProposal
     bool commentOffered = false;
     bool commentConflict = false;
 
+    // The genre (#368), genreForBackup() of the stick track: offered by the
+    // merge rule, two spellings of one genre are no conflict.
+    bool genreOffered = false;
+    bool genreConflict = false;
+
     // ---- the rest of what a backup keeps current ---------------------
     // MetadataStore::store() does more than the three groups above, and
     // a plan that ignored the difference quietly stopped the store being
@@ -112,7 +117,7 @@ struct MetadataBackupProposal
     // were already current rather than leaving them unexplained.
     bool offersAnything() const
     {
-        return isNew || cuesOffered || ratingOffered || commentOffered || playCountOffered || playlistsOffered
+        return isNew || cuesOffered || ratingOffered || commentOffered || genreOffered || playCountOffered || playlistsOffered
             || artworkOffered || identityRefresh || cueTimingCorrected || engineCuesOffered;
     }
 
@@ -162,11 +167,12 @@ struct BackupTakes
     bool rating = false;
     bool comment = false;
     bool playCount = false;
+    bool genre = false;
 };
 // What `stored` loses to `stick`, all but playlists. `split` is
-// splitCues(stick, ...) of the two.
+// splitCues(stick, ...) of the two; `sameGenre` says which genres are one.
 ReplacedValues replacedByBackup(const Track &stick, const CueSplit &split, const Track &stored, const BackupTakes &takes,
-                                const KnownOrigins &origins);
+                                const KnownOrigins &origins, const GenreSame &sameGenre = {});
 
 // Pairs each stick track with its stored copy and works out what storing
 // it would change.
@@ -177,6 +183,9 @@ ReplacedValues replacedByBackup(const Track &stick, const CueSplit &split, const
 // so the path branch never fires and never should: the store outlives
 // the stick it was filled from, and a path does not survive a re-export
 // while artist and title travel with the recording.
+//
+// `sameGenre` is application::sameGenre, by which two genres are one (#368);
+// unset, every other spelling is another genre.
 //
 // `stickModifiedAt` is when this stick's catalogs were last written, in
 // seconds since the epoch (0 if unknown); the stored side brings its own
@@ -207,6 +216,6 @@ ReplacedValues replacedByBackup(const Track &stick, const CueSplit &split, const
 MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
                                        const std::vector<Track> &storedTracks,
                                        std::int64_t stickModifiedAt, const KnownOrigins &origins = {},
-                                       const std::vector<std::string> &storeRows = {});
+                                       const std::vector<std::string> &storeRows = {}, const GenreSame &sameGenre = {});
 
 }  // namespace seabass::domain

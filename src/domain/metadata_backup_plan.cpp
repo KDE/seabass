@@ -97,7 +97,7 @@ std::string spelled(const char *what, const CuePoint &cue)
 }  // namespace
 
 ReplacedValues replacedByBackup(const Track &stick, const CueSplit &split, const Track &stored, const BackupTakes &takes,
-                                const KnownOrigins &origins)
+                                const KnownOrigins &origins, const GenreSame &sameGenre)
 {
     ReplacedValues gone;
     const ValueOrigins from = origins.of(stored.sourceId);
@@ -136,6 +136,14 @@ ReplacedValues replacedByBackup(const Track &stick, const CueSplit &split, const
         gone.each.insert("comment " + stored.comment);
         gone.conflict = gone.conflict || !origins.isThisStick(from.comment);
     }
+    // A genre goes only for another, never for none (#368).
+    const std::string genre = genreForBackup(stick).value_or(std::string());
+    if (takes.genre && !genre.empty() && !stored.genre.empty()
+        && !(sameGenre ? sameGenre(genre, stored.genre) : genre == stored.genre)) {
+        gone.genre = stored.genre;
+        gone.each.insert("genre " + stored.genre);
+        gone.conflict = gone.conflict || !origins.isThisStick(from.genre);
+    }
     // A count only goes up with playing, so a lower one is another stick's,
     // and the higher one is lost.
     if (takes.playCount && stick.playCount && stored.playCount && *stored.playCount > *stick.playCount) {
@@ -164,7 +172,7 @@ int MetadataBackupProposal::cuesAdded() const
 MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
                                        const std::vector<Track> &storedTracks,
                                        std::int64_t stickModifiedAt, const KnownOrigins &origins,
-                                       const std::vector<std::string> &storeRows)
+                                       const std::vector<std::string> &storeRows, const GenreSame &sameGenre)
 {
     MetadataBackupPlan plan;
 
@@ -218,6 +226,7 @@ MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
             proposal.cuesFillAGap = proposal.cuesOffered;
             proposal.ratingOffered = stick.rating.has_value();
             proposal.commentOffered = !stick.comment.empty();
+            proposal.genreOffered = !genreForBackup(stick).value_or(std::string()).empty();
             proposal.playCountOffered = stick.playCount.has_value();
             proposal.playlistsOffered = !stick.playlists.empty();
             proposal.artworkOffered = !stick.artworkPath.empty();
@@ -276,6 +285,15 @@ MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
             !stick.comment.empty() && !stored->comment.empty() && stick.comment != stored->comment;
         proposal.commentOffered = takeIncomingComment(stick.comment, stored->comment, stickModifiedAt, storedAt.comment);
 
+        // ---- genre ----
+        // None backed up and one backed up as none are both a blank to fill.
+        if (const std::optional<std::string> genre = genreForBackup(stick)) {
+            const std::string storedGenre = stored->genreUnread ? std::string() : stored->genre;
+            proposal.genreConflict = !genre->empty() && !storedGenre.empty()
+                && !(sameGenre ? sameGenre(*genre, storedGenre) : *genre == storedGenre);
+            proposal.genreOffered = takeIncomingGenre(*genre, storedGenre, stickModifiedAt, storedAt.genre, sameGenre);
+        }
+
         // ---- play count ----
         proposal.playCountOffered =
             takeIncomingPlayCount(stick.playCount, stored->playCount, stickModifiedAt, storedAt.playCount);
@@ -286,8 +304,9 @@ MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
                                               .engineCues = proposal.engineCuesOffered,
                                               .rating = proposal.ratingOffered,
                                               .comment = proposal.commentOffered,
-                                              .playCount = proposal.playCountOffered},
-                                             origins);
+                                              .playCount = proposal.playCountOffered,
+                                              .genre = proposal.genreOffered},
+                                             origins, sameGenre);
 
         // ---- playlist membership ----
         // Compared as a set of names, which is what store() writes and

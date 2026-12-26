@@ -53,6 +53,9 @@ QString changeSummaryOf(const MetadataBackupProposal &proposal)
     if (proposal.commentOffered && proposal.replaced.comment.empty()) {
         parts << QStringLiteral("comment");
     }
+    if (proposal.genreOffered && proposal.replaced.genre.empty()) {
+        parts << QStringLiteral("genre");
+    }
     if (proposal.playlistsOffered && !proposal.replaced.playlists) {
         parts << QStringLiteral("playlists");
     }
@@ -138,6 +141,9 @@ QString storesSummaryOf(const MetadataBackupProposal &proposal)
     }
     if (proposal.commentOffered) {
         parts << QStringLiteral("comment");
+    }
+    if (proposal.genreOffered) {
+        parts << QStringLiteral("genre");
     }
     if (proposal.playlistsOffered) {
         parts << QStringLiteral("playlist membership");

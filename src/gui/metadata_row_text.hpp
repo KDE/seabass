@@ -99,6 +99,9 @@ inline QString metadataReplacesText(const domain::ReplacedValues &replaced)
     if (!replaced.comment.empty()) {
         gone << (replaced.moreComments.empty() ? QStringLiteral("the comment") : QStringLiteral("the comments"));
     }
+    if (!replaced.genre.empty()) {
+        gone << QStringLiteral("the genre");
+    }
     if (replaced.playlists) {
         gone << QStringLiteral("the playlists");
     }
@@ -138,6 +141,9 @@ inline QString metadataReplacesNote(const domain::ReplacedValues &replaced, int 
             comments << quoted(more);
         }
         gone << (comments.size() == 1 ? QStringLiteral("its comment ") : QStringLiteral("its comments ")) + metadataSpokenList(comments);
+    }
+    if (!replaced.genre.empty()) {
+        gone << QStringLiteral("its genre “%1”").arg(QString::fromStdString(replaced.genre).simplified());
     }
     if (replaced.playlists) {
         gone << QStringLiteral("its playlists");

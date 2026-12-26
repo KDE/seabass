@@ -65,6 +65,7 @@ struct ReplacedValues
     std::vector<int> moreRatings;
     std::vector<std::string> moreComments;
     std::optional<int> playCount;  // a higher one than is written
+    std::string genre;  // of a backup (#368); a restore never replaces one
     bool playlists = false;  // some, and another stick may have brought them
     // Cues, their names, a rating or a comment among them came from another
     // stick, or nothing tells from which: decided by hand, Select All leaves
@@ -82,7 +83,8 @@ struct ReplacedValues
     }
     bool any() const
     {
-        return cues > 0 || engineCues > 0 || cueNames > 0 || rating || !comment.empty() || playCount || playlists;
+        return cues > 0 || engineCues > 0 || cueNames > 0 || rating || !comment.empty() || playCount || playlists
+            || !genre.empty();
     }
 };
 

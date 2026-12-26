@@ -14,6 +14,7 @@ using seabass::domain::CuePoint;
 using seabass::domain::takeIncomingComment;
 using seabass::domain::takeIncomingCues;
 using seabass::domain::takeIncomingField;
+using seabass::domain::takeIncomingGenre;
 using seabass::domain::takeIncomingPlayCount;
 using seabass::domain::takeIncomingRating;
 
@@ -176,10 +177,35 @@ void aLoopIsNeverTheCueAtItsStart()
     assert(takeIncomingCues(drifted, withLoop, Newer, Older));
 }
 
+// A genre by the same rule (#368), with what is the same genre handed in:
+// another spelling of the stored one is no change, none never erases one.
+void genresTakeTheRuleWithTheirOwnSameness()
+{
+    const seabass::domain::GenreSame folded = [](std::string_view a, std::string_view b) {
+        const auto fold = [](std::string_view text) {
+            std::string out;
+            for (const char c : text) {
+                if (c != ' ') {
+                    out += static_cast<char>(c >= 'A' && c <= 'Z' ? c + 32 : c);
+                }
+            }
+            return out;
+        };
+        return fold(a) == fold(b);
+    };
+    assert(takeIncomingGenre("House", "", Older, Newer, folded) && "a blank is filled");
+    assert(!takeIncomingGenre("", "House", Newer, Older, folded) && "none never erases");
+    assert(!takeIncomingGenre(" house ", "House", Newer, Older, folded) && "one genre in two spellings");
+    assert(takeIncomingGenre(" house ", "House", Newer, Older, {}) && "unset: the exact spelling");
+    assert(takeIncomingGenre("Techno", "House", Newer, Older, folded) && "a later other genre wins");
+    assert(!takeIncomingGenre("Techno", "House", Older, Newer, folded) && "an earlier one does not");
+}
+
 }  // namespace
 
 int main()
 {
+    genresTakeTheRuleWithTheirOwnSameness();
     aLoopIsNeverTheCueAtItsStart();
     fillsABlankWhicheverSideIsNewer();
     neverReplacesAValueWithNothing();

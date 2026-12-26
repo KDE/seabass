@@ -3065,6 +3065,22 @@ int main()
             assert(row.rating == 5 && row.datesOfFields().rating == CatalogNewest && row.datesOfFields().genre == CatalogNew);
             assert(metadata.valueOriginsBySourceId().at(row.sourceId).genre == StickB);
         }
+        // A genre the row did not say would go is not replaced (#460).
+        {
+            MetadataStore metadata(genreDb);
+            store(metadata, {track("Gezeigt", "House")}, from(StickB, CatalogOld));
+            MetadataSource source = from(StickA, CatalogNew);
+            source.replacesAsShown = {seabass::domain::ReplacedValues{}};
+            assert(store(metadata, {track("Gezeigt", "Techno")}, source).leftAlone.size() == 1);
+            assert(rowOf(metadata, "Gezeigt").genre == "House");
+            const auto plan = seabass::domain::planMetadataBackup({track("Gezeigt", "Techno")}, metadata.readAll(), CatalogNew,
+                                                                  metadata.knownOriginsFor(StickA), {},
+                                                                  [](std::string_view a, std::string_view b) { return a == b; });
+            assert(plan.proposals.size() == 1 && plan.proposals[0].replaced.genre == "House" && plan.proposals[0].replaced.conflict);
+            source.replacesAsShown = {plan.proposals[0].replaced};
+            assert(store(metadata, {track("Gezeigt", "Techno")}, source).leftAlone.empty());
+            assert(rowOf(metadata, "Gezeigt").genre == "Techno");
+        }
         // 1.0 writes the row (it moves authored_at, and knows no genre): the
         // genre stays, its date is the row's, its stick no longer known.
         rawExec(genreDb, "UPDATE tracks SET rating = 1, authored_at = '2029-01-01T00:00:00Z' WHERE title = 'Datum'");

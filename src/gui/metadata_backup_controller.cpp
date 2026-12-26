@@ -24,6 +24,7 @@
 #include <string>
 #include <utility>
 
+#include "application/genre_spelling.hpp"
 #include "application/use_cases/collapse_catalog_rows.hpp"
 #include "domain/metadata_backup_plan.hpp"
 #include "domain/metadata_merge.hpp"
@@ -200,7 +201,8 @@ MetadataBackupScanResult runScanTask(QString libraryPath, QString strongId, std:
             storeRows.push_back(id == 0 ? std::string() : std::to_string(id));
         }
         result.plan = domain::planMetadataBackup(stickTracks, storedTracks,
-                                                 catalogsLastModified(libraryPath.toStdString()), origins, storeRows);
+                                                 catalogsLastModified(libraryPath.toStdString()), origins, storeRows,
+                                                 [](std::string_view a, std::string_view b) { return application::sameGenre(a, b); });
         result.plan.cuesAtAGuess = std::move(cuesAtAGuess);
         // Kept for the save: store() asks how many tracks on the stick
         // share a key, which is not something the ticked ones can answer.
