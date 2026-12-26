@@ -15,6 +15,7 @@
 
 #include "domain/track.hpp"
 #include "infrastructure/paths/file_times.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
@@ -249,6 +250,8 @@ int rowsOfAnotherSpelling()
         Ids expected;
         bool twoForms = false;
         bool twoSpellings = false;
+        // Whose row it is cannot be told: said, not taken for "not listed".
+        bool unsure = false;
     };
     const std::vector<Setup> setups = {
         {"another file's row", asked, {"/" + twin}, {asked, twin}, "", {}, true},
@@ -258,11 +261,13 @@ int rowsOfAnotherSpelling()
         {"no music on the stick at all", asked, {"/" + twin}, {}, "", {1}},
         {"a file where the folder should be", inFolder, {"/" + inTwinFolder}, {"Contents"}, "", {1}},
         {"one file, in a third spelling", asked, {"/" + twin}, {capitals}, "", {1}},
-        {"two files, in two others", asked, {"/" + twin}, {capitals, twinCapitals}, "", {}, true},
-        {"the row's file cannot be looked at", asked, {"/" + twin}, {asked}, twin, {}, true},
-        {"the asked file cannot be looked at", asked, {"/" + twin}, {twin}, asked, {}, true},
-        {"the folder cannot be looked at", asked, {"/" + twin}, {}, "Contents", {}},
+        {"two files, in two others", asked, {"/" + twin}, {capitals, twinCapitals}, "", {}, true, false, true},
+        {"the row's file cannot be looked at", asked, {"/" + twin}, {asked}, twin, {}, true, false, true},
+        {"the asked file cannot be looked at", asked, {"/" + twin}, {twin}, asked, {}, true, false, true},
+        {"the folder cannot be looked at", asked, {"/" + twin}, {}, "Contents", {}, false, false, true},
         {"the exact spelling, which asks nothing", asked, {"/" + twin, "/" + asked}, {}, "Contents", {2}},
+        {"a third spelling beside two files", asked, {"/" + capitals}, {asked, twin}, "", {}, true, false, true},
+        {"the file's own row beside a third spelling", asked, {"/" + capitals, "/" + asked}, {asked, twin}, "", {2}, true, false, true},
         {"another file's row before the file's own", asked, {"/" + twin, "/./" + asked}, {asked, twin}, "", {2}, true},
         {"the file twice in one other spelling", asked, {"/" + twin, "/" + twin}, {asked}, "", {1, 2}},
         {"two other spellings", asked, {"/" + twin, "/" + capitals}, {}, "", {}, false, true},
@@ -302,12 +307,26 @@ int rowsOfAnotherSpelling()
         OneLibraryCueWriter writer(pathToUtf8(pioneerRoot));
         Ids found;
         bool inTwoSpellings = false;
+        bool notTold = false;
         try {
             found = writer.contentIdsForFile(file);
+        } catch (const OneLibraryRowNotTold &) {
+            notTold = true;
         } catch (const OneLibraryRowInTwoSpellings &) {
             inTwoSpellings = true;
         } catch (const OneLibraryRowMissing &) {
         }
+        // The same rows with the question handed along, which is answered
+        // rather than thrown, and answered beside the file's own row too.
+        // That one alone looks past an exact spelling, so where the folder
+        // cannot be looked at it says so there as well.
+        seabass::infrastructure::paths::AskWhoseRow ask;
+        Ids askedFor;
+        try {
+            askedFor = writer.contentIdsForFile(file, ask);
+        } catch (const OneLibraryRowInTwoSpellings &) {
+        }
+        const bool unsure = setup.unsure || setup.unlookable == "Contents";
         OneLibraryRatingsLeftOut leftOut;
         const auto ratings = oneLibraryRatingsOf(pathToUtf8(pioneerRoot), {file}, &leftOut);
         Ids rated;
@@ -317,9 +336,12 @@ int rowsOfAnotherSpelling()
             }
         }
         if (found != setup.expected || writer.hasTrackAtPath(file) == setup.expected.empty() || rated != setup.expected
-            || inTwoSpellings != setup.twoSpellings || (leftOut.twoSpellings.count(file) > 0) != setup.twoSpellings) {
+            || inTwoSpellings != setup.twoSpellings || askedFor != setup.expected || ask.unsure != unsure
+            || notTold != (setup.unsure && setup.expected.empty())
+            || (leftOut.twoSpellings.count(file) > 0) != (setup.twoSpellings || notTold)) {
             std::cerr << "FAIL: rows of another spelling, " << setup.what << ": found " << shown(found) << ", rated "
-                      << shown(rated) << ", expected " << shown(setup.expected) << "\n";
+                      << shown(rated) << ", asked " << shown(askedFor) << (ask.unsure ? " unsure" : "")
+                      << (notTold ? " not told" : "") << ", expected " << shown(setup.expected) << "\n";
             ++failures;
             continue;
         }

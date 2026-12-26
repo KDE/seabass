@@ -299,16 +299,14 @@ int main(int argc, char **argv)
     }
     std::cout << "case 4 (an untagged file: no lookup row named, none made) OK\n";
 
-    // 5. Refused, nothing written: a file a row already names (in
-    //    another letter case too, as the stick's filesystem compares),
+    // 5. Refused, nothing written: a file a row already names
+    //    (in other spellings of it: case 10),
     //    no title, a date in another spelling, a type with no number.
     {
         const std::string before = one(db, "SELECT count(*) || '/' || (SELECT count(*) FROM artist) || '/' || "
                                            "(SELECT numberOfContents FROM property) FROM content");
         OneLibraryCueWriter::NewTrack again = full;
         again.artist = "Never Made";
-        assert(throws<std::invalid_argument>([&] { (void)w.addTrack(again); }));
-        again.filePath = file(stick, "01 TAGGED.FLAC");
         assert(throws<std::invalid_argument>([&] { (void)w.addTrack(again); }));
         // rekordbox's own row for that file.
         again.filePath = touch(stick / "Contents" / "Seabass Test" / "T73 Base" / "T73-B07-click-44k-114bpm.flac");
@@ -579,6 +577,50 @@ int main(int argc, char **argv)
                == "1/2/0/0/2/0");
     }
     std::cout << "case 11 (a row that does not read back as written is removed again, with its lookup rows) OK\n";
+
+    // 12. Two files whose names differ only in an accent's form are two
+    //     tracks (#479): the second is added beside the first one's row,
+    //     and neither twice. A row in a third spelling may mean either, so
+    //     then neither is added, and why is said.
+    {
+        const fs::path other = stickAt("twins");
+        const std::string otherDb = pathToUtf8(other / "PIONEER" / "rekordbox" / "exportLibrary.db");
+        const std::string composed = file(other, "01 Caf\xC3\xA9.flac");
+        const std::string decomposed = file(other, "01 Cafe\xCC\x81.flac");
+        if (fs::equivalent(seabass::pathFromUtf8(composed), seabass::pathFromUtf8(decomposed))) {
+            std::cout << "SKIPPED case 12 on a disk that takes both forms of an accent for one name\n";
+        } else {
+            OneLibraryCueWriter twins(pathToUtf8(other / "PIONEER"));
+            OneLibraryCueWriter::NewTrack t = full;
+            t.analysisDataFilePath.clear();
+            t.filePath = composed;
+            (void)twins.addTrack(t);
+            t.filePath = decomposed;
+            const std::int64_t second = twins.addTrack(t);
+            assert(twins.contentIdsForFile(decomposed) == std::vector<std::int64_t>{second});
+            assert(throws<std::invalid_argument>([&] { (void)twins.addTrack(t); }));
+            twins.finishWriting();
+            assert(one(otherDb, "SELECT count(*) FROM content") == "13");
+            {
+                SqlCipherLibrary lib;
+                SqlCipherDb raw(lib, otherDb, false);
+                raw.exec(oneLibraryKeyPragma(otherDb));
+                raw.exec("UPDATE content SET path = replace(path, 'Cafe\xCC\x81', 'CAF\xC3\x89') WHERE content_id = "
+                         + std::to_string(second) + ";");
+            }
+            OneLibraryCueWriter third(pathToUtf8(other / "PIONEER"));
+            std::string why;
+            try {
+                (void)third.addTrack(t);
+            } catch (const std::invalid_argument &e) {
+                why = e.what();
+            }
+            assert(why.find("cannot tell") != std::string::npos);
+            third.finishWriting();
+            assert(one(otherDb, "SELECT count(*) FROM content") == "13");
+            std::cout << "case 12 (two files of almost one name are two tracks, and a row that may be either is said) OK\n";
+        }
+    }
 
     fs::remove_all(scratch);
     std::cout << "onelibrary_add_track_test: all cases passed\n";
