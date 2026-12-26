@@ -87,6 +87,9 @@ public:
     bool opensExportPdb() const override { return formatsTouched().contains(QLatin1String("rekordbox")); }
     QStringList targetPaths() const override { return {m_rekordboxPath, m_enginePath}; }
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
+    // The analysis rider's (#471): it keeps the Engine analysis as the
+    // original only when none is kept yet.
+    QStringList stickPlacesNeeded() const override { return m_rider ? m_rider->stickPlacesNeeded() : QStringList(); }
     // The plan's cues, when the target is rekordbox or OneLibrary.
     std::vector<RekordboxWrite> rekordboxWrites() const override;
     void beforeSave(SaveContext &ctx) override;
