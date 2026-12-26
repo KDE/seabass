@@ -8364,7 +8364,7 @@ add_test(NAME backup_restore_test COMMAND backup_restore_test)
 # #489: a stick backup that holds its accented names decomposed, as a Mac
 # makes one, restored and updated from a stick that has them composed.
 add_executable(backup_mac_spelling_test tests/backup_mac_spelling_test.cpp)
-target_link_libraries(backup_mac_spelling_test PRIVATE seabass_core_testing)
+target_link_libraries(backup_mac_spelling_test PRIVATE seabass_core)
 target_include_directories(backup_mac_spelling_test PRIVATE src)
 target_link_libraries(backup_mac_spelling_test PRIVATE ZLIB::ZLIB SQLite::SQLite3)
 add_test(NAME backup_mac_spelling_test COMMAND backup_mac_spelling_test)

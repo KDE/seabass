@@ -196,6 +196,7 @@ void meetTestError(WalkStep step, const std::string &relativePath, std::error_co
 
 std::function<std::error_code(WalkStep, const std::string &)> walkErrorForTesting;
 std::function<std::string(const std::string &)> storedNameForTesting;
+std::function<bool(const fs::path &, const fs::path &)> sameEntryForTesting;
 
 bool TreeWalk::couldNotLookAt(std::string_view relativePath) const
 {

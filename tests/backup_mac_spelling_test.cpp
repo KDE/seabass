@@ -14,6 +14,7 @@
 
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <set>
@@ -21,6 +22,7 @@
 
 #include "application/path_key.hpp"
 #include "application/use_cases/backup_stick.hpp"
+#include "application/use_cases/clone_stick.hpp"
 #include "application/use_cases/restore_stick_backup.hpp"
 #include "infrastructure/stick_backup/backup_manifest.hpp"
 #include "infrastructure/stick_backup/posix_archive_file.hpp"
@@ -153,19 +155,25 @@ struct MacBackup
     fs::path archive;
     fs::path target;
 
-    explicit MacBackup(const std::string &name)
+    // `made`: the backup a Mac made before #489, or one made on Linux of a
+    // stick with the composed names. `more` adds to the stick before it.
+    enum class Made { OnMac, OnLinux };
+    explicit MacBackup(const std::string &name, Made made = Made::OnMac, const std::function<void(const fs::path &)> &more = {})
         : root(seabass::testing::scratchRoot() / ("seabass_backup_mac_spelling_" + name)), macListing(root / "listed"),
           archive(root / "Seabass Backups" / "STICK.zip"), target(root / "stick")
     {
         fs::remove_all(root);
-        writeStick(macListing, true);
-        const BackupStickOutcome made = BackupStick::execute(backupOf(macListing));
-        if (made.status != BackupOutcomeStatus::Complete) {
-            std::cout << "setup: the backup did not complete: " << made.message << "\n";
+        writeStick(macListing, made == Made::OnMac);
+        if (more) {
+            more(macListing);
+        }
+        const BackupStickOutcome outcome = BackupStick::execute(backupOf(macListing));
+        if (outcome.status != BackupOutcomeStatus::Complete) {
+            std::cout << "setup: the backup did not complete: " << outcome.message << "\n";
             std::exit(1);
         }
         const std::string song = decompose("Contents/" + Artist + "/" + Song);
-        if (manifestPaths(archive).count(song) == 0) {
+        if (made == Made::OnMac && manifestPaths(archive).count(song) == 0) {
             std::cout << "setup: the backup does not hold the decomposed spelling as a Mac's does\n";
             std::exit(1);
         }
@@ -205,7 +213,33 @@ bool saysSpelling(const RestoreSummary &summary, std::size_t files)
     const std::string line = spellingSentence(summary);
     return summary.filesUnderStickSpelling == files
         && line == std::to_string(files) + (files == 1 ? " file" : " files")
-               + " with accents in the name went under the spelling the drive and its libraries use.";
+               + " with accents in the name are under the spelling the stick uses.";
+}
+
+const std::string KeptText = " stored differently. Listen to both and delete the one you do not need.";
+
+// The one warning that names the files kept beside another spelling: how
+// many of those there are, the warnings that say it, and none with a dash.
+std::size_t keptWarnings(const RestoreSummary &summary, const std::string &what)
+{
+    std::size_t lines = 0;
+    for (const std::string &warning : summary.warnings) {
+        lines += warning.find(KeptText) != std::string::npos ? 1 : 0;
+        check(warning.find("--") == std::string::npos && warning.find("\xE2\x80\x94") == std::string::npos,
+              what + ": a warning with a dash: " + warning);
+        check(warning.find("could not tell") == std::string::npos, what + ": a file of the backup called unknown: " + warning);
+    }
+    return lines;
+}
+
+// Every file of the music under the composed spelling, with its bytes.
+void checkComposedThere(const fs::path &root, const std::string &what)
+{
+    for (const auto &[path, bytes] : music()) {
+        const fs::path composed = root / seabass::pathFromUtf8(path);
+        check(fs::exists(composed) && readFile(composed) == bytes,
+              what + ": " + path + " is not where the library looks for it, with its bytes");
+    }
 }
 
 }  // namespace
@@ -221,9 +255,9 @@ int main()
         const fs::path listed = seabass::testing::scratchRoot() / "seabass_backup_mac_spelling_walk";
         fs::remove_all(listed);
         writeStick(listed, true);
-        storedNameForTesting = [](const std::string &name) { return composedPathSpelling(name); };
+        sameEntryForTesting = [](const fs::path &, const fs::path &) { return true; };
         const TreeWalk walk = walkStickTree(listed, CancellationToken::none());
-        storedNameForTesting = nullptr;
+        sameEntryForTesting = nullptr;
         std::map<std::string, std::uint64_t> sizes;
         for (const TreeEntry &entry : walk.entries) {
             sizes[entry.relativePath] = entry.isDirectory ? 0 : entry.size;
@@ -251,7 +285,7 @@ int main()
         check(namesIn(f.target / "Contents" / Artist) == std::set<std::string>{Song, Plain},
               "(a) restore onto the stick: the stick's artist folder holds a second song");
         checkStickSpelling(f.target, "(a) restore onto the stick");
-        check(saysSpelling(summary, 4), "(a) restore onto the stick: no line says 4 files went under the stick's spelling");
+        check(saysSpelling(summary, 4), "(a) restore onto the stick: no line says 4 files are under the stick's spelling");
         std::cout << "(a) restore onto the stick done\n";
     }
 
@@ -262,7 +296,7 @@ int main()
         const RestoreSummary summary = RestoreStickBackup::execute(f.restore(false));
         check(summary.status == RestoreSummary::Status::Restored, "(a) restore onto an empty stick: " + summary.message);
         checkStickSpelling(f.target, "(a) restore onto an empty stick");
-        check(saysSpelling(summary, 4), "(a) restore onto an empty stick: no line says 4 files went under the drive's spelling");
+        check(saysSpelling(summary, 4), "(a) restore onto an empty stick: no line says 4 files are under the stick's spelling");
         std::cout << "(a) restore onto an empty stick done\n";
     }
 
@@ -280,27 +314,42 @@ int main()
         std::cout << "(b) exact restore onto the stick done\n";
     }
 
-    // (b) A stick that holds a file under both spellings, and a backup that
-    // holds one: the other is kept, and named, never removed.
-    {
-        MacBackup f("exact-both-on-stick");
+    // (b), M2: a stick that holds a file under both spellings, as every
+    // restore of an old Mac backup without Exact left it, the library's own
+    // one damaged. The composed one gets the backup's bytes, the other is
+    // kept as it is, and named.
+    for (const bool exact : {true, false}) {
+        const std::string what = std::string("(b) both spellings on the stick") + (exact ? ", exact" : "");
+        MacBackup f(exact ? "exact-both-on-stick" : "both-on-stick");
         writeStick(f.target, false);
         const std::string song = "Contents/" + Artist + "/" + Song;
-        writeFile(f.target / seabass::pathFromUtf8("Contents/" + Artist + "/" + decompose(Song)), "a second file", 1'600'000'000);
-        const RestoreSummary summary = RestoreStickBackup::execute(f.restore(true));
-        check(fs::exists(f.target / seabass::pathFromUtf8(song)),
-              "(b) both spellings on the stick: the composed one was removed as an extra");
-        check(fs::exists(f.target / seabass::pathFromUtf8("Contents/" + Artist + "/" + decompose(Song))),
-              "(b) both spellings on the stick: the decomposed one was removed");
+        const fs::path other = f.target / seabass::pathFromUtf8("Contents/" + Artist + "/" + decompose(Song));
+        writeFile(f.target / seabass::pathFromUtf8(song), "damaged", 1'600'000'000);
+        writeFile(other, "a second file", 1'600'000'000);
+        const RestoreSummary summary = RestoreStickBackup::execute(f.restore(exact));
+        checkComposedThere(f.target, what);
+        check(fs::exists(other) && readFile(other) == "a second file", what + ": the decomposed one was removed or written over");
+        check(keptWarnings(summary, what) == 1, what + ": not one warning names the file kept");
         bool named = false;
         for (const std::string &warning : summary.warnings) {
-            named = named || warning.find(Artist + "/" + Song) != std::string::npos
-                || warning.find(Artist + "/" + decompose(Song)) != std::string::npos;
-            check(warning.find("--") == std::string::npos && warning.find("\xE2\x80\x94") == std::string::npos,
-                  "(b) both spellings on the stick: a warning with a dash: " + warning);
+            named = named || (warning.find(KeptText) != std::string::npos && warning.find(Artist + "/" + decompose(Song)) != std::string::npos);
         }
-        check(named, "(b) both spellings on the stick: no warning names the file kept");
-        std::cout << "(b) both spellings on the stick done\n";
+        check(named, what + ": the warning does not name the file kept");
+        std::cout << what << " done\n";
+    }
+
+    // M2: a stick the old Exact left with the decomposed copies alone. The
+    // restore puts every file back where the library looks, keeps the
+    // copies, and names them once.
+    for (const bool exact : {false, true}) {
+        const std::string what = std::string("(b) only the decomposed copies on the stick") + (exact ? ", exact" : "");
+        MacBackup f(exact ? "exact-only-decomposed" : "only-decomposed");
+        writeStick(f.target, true);
+        const RestoreSummary summary = RestoreStickBackup::execute(f.restore(exact));
+        checkComposedThere(f.target, what);
+        check(fs::exists(f.target / seabass::pathFromUtf8(decompose("Contents/" + Loose))), what + ": a decomposed copy was removed");
+        check(keptWarnings(summary, what) == 1, what + ": not one warning names the copies kept");
+        std::cout << what << " done\n";
     }
 
     // (c) That backup updated on Linux from the stick it was made of: each
@@ -379,7 +428,177 @@ int main()
         check(readFile(f.target / seabass::pathFromUtf8(decompose(song))) == music().at(song)
                   && readFile(f.target / seabass::pathFromUtf8(song)) == "the composed twin",
               "twins: a backup holding both spellings does not restore both files");
+        // S3: and again onto the stick that now has both: both are the
+        // backup's own, neither unknown.
+        const RestoreSummary again = RestoreStickBackup::execute(f.restore(true));
+        check(again.status == RestoreSummary::Status::Restored && again.warnings.empty(),
+              "twins: restored again, a file of the backup is called unknown: " + (again.warnings.empty() ? again.message : again.warnings.front()));
+        check(readFile(f.target / seabass::pathFromUtf8(decompose(song))) == music().at(song)
+                  && readFile(f.target / seabass::pathFromUtf8(song)) == "the composed twin",
+              "twins: restored again, a file is gone or changed");
         std::cout << "twins done\n";
+    }
+
+
+    // M1: a backup made on Linux of a stick that holds a name really
+    // decomposed, restored onto an empty stick: that name as it is, as the
+    // stick's library names it.
+    const std::string Real = decompose("Contents/R\xC3\xA9" "el.mp3");
+    {
+        MacBackup f("linux-onto-empty", MacBackup::Made::OnLinux,
+                    [&](const fs::path &stick) { writeFile(stick / seabass::pathFromUtf8(Real), "stored decomposed", 1'650'000'000); });
+        const RestoreSummary summary = RestoreStickBackup::execute(f.restore(false));
+        check(summary.status == RestoreSummary::Status::Restored, "M1 Linux backup onto an empty stick: " + summary.message);
+        check(fs::exists(f.target / seabass::pathFromUtf8(Real)) && readFile(f.target / seabass::pathFromUtf8(Real)) == "stored decomposed",
+              "M1 Linux backup onto an empty stick: the decomposed name was renamed");
+        check(!fs::exists(f.target / seabass::pathFromUtf8(composedPathSpelling(Real))),
+              "M1 Linux backup onto an empty stick: the decomposed name was written composed");
+        check(summary.filesUnderStickSpelling == 0 && spellingSentence(summary).empty(),
+              "M1 Linux backup onto an empty stick: a line says files went under another spelling");
+        std::cout << "M1 Linux backup onto an empty stick done\n";
+    }
+
+    // M1: Clone keeps every name as the source stick stores it, decomposed
+    // ones too, though the backup looks like an old Mac one.
+    {
+        MacBackup f("clone-decomposed");
+        CloneStickOptions clone;
+        clone.backup = f.backupOf(f.macListing);
+        clone.targetRoot = f.target;
+        const CloneStickOutcome cloned = CloneStick::execute(clone);
+        check(cloned.status == CloneStickOutcome::Status::Cloned, "M1 clone: " + cloned.message);
+        for (const auto &[path, bytes] : music()) {
+            const fs::path stored = f.target / seabass::pathFromUtf8(decompose(path));
+            check(fs::exists(stored) && readFile(stored) == bytes, "M1 clone: " + path + " is not on the clone as the source stores it");
+            check(decompose(path) == path || !fs::exists(f.target / seabass::pathFromUtf8(path)),
+                  "M1 clone: " + path + " was written composed");
+        }
+        std::cout << "M1 clone done\n";
+    }
+
+    // M3: the first update of an old Mac backup, with one accented file that
+    // cannot be read whole now, keeps the backup's whole copy of it.
+    for (const bool readOnly : {false, true}) {
+        const std::string what = std::string("M3 unreadable on the first update") + (readOnly ? ", read-only stick" : "");
+        MacBackup f(readOnly ? "unreadable-read-only" : "unreadable");
+        writeStick(f.target, false);
+        BackupStickOptions update = f.backupOf(f.target);
+        update.sourceReadOnly = readOnly;
+        const std::string song = "Contents/" + Artist + "/" + Song;
+        update.readLimitForTesting = [&song](const std::string &file) {
+            return file == song ? std::optional<std::uint64_t>(100) : std::nullopt;
+        };
+        const BackupStickOutcome outcome = BackupStick::execute(update);
+        check(outcome.status != BackupOutcomeStatus::Failed, what + ": " + outcome.message);
+        check(outcome.keptOld == 1, what + ": kept " + std::to_string(outcome.keptOld) + " old copies, not 1");
+        const fs::path restored = f.root / "restored";
+        fs::create_directories(restored);
+        RestoreStickBackup::execute(f.restore(false, restored));
+        check(musicIn(restored), what + ": the backup lost its whole copy of a file");
+        std::cout << what << " done\n";
+    }
+
+    // M4: the walk composes pairs only, as our table does, never one
+    // character into another; and only when the composed name opens the
+    // entry the folder listed.
+    {
+        const fs::path listed = seabass::testing::scratchRoot() / "seabass_backup_mac_spelling_walk_signs";
+        fs::remove_all(listed);
+        const std::string angstrom = "Contents/\xE2\x84\xAB.mp3";              // U+212B
+        const std::string ohm = "Contents/\xE2\x84\xA6.mp3";                   // U+2126
+        const std::string ideograph = "Contents/\xEF\xA8\x99.mp3";             // U+FA19
+        const std::string korean = "Contents/\xE1\x84\x92\xE1\x85\xA1\xE1\x86\xAB.mp3";  // U+D55C decomposed
+        const std::string refused = decompose("Contents/" + Loose);            // composed, it opens another entry
+        for (const std::string &name : {angstrom, ohm, ideograph, korean, refused}) {
+            writeFile(listed / seabass::pathFromUtf8(name), name, 1'650'000'000);
+        }
+        sameEntryForTesting = [&](const fs::path &, const fs::path &composed) {
+            return seabass::pathToUtf8(composed.filename()) != Loose;
+        };
+        const TreeWalk walk = walkStickTree(listed, CancellationToken::none());
+        sameEntryForTesting = nullptr;
+        std::set<std::string> names;
+        for (const TreeEntry &entry : walk.entries) {
+            names.insert(entry.relativePath);
+        }
+        for (const std::string &name : {angstrom, ohm, ideograph, std::string("Contents/\xED\x95\x9C.mp3"), refused}) {
+            check(names.count(name) == 1, "M4 walk: not named " + name);
+        }
+        check(walk.skipped.empty(), "M4 walk: an entry was left out");
+        fs::remove_all(listed);
+        std::cout << "M4 walk done\n";
+    }
+
+    // S1: a backup that holds a name composed and in another case
+    // decomposed, onto an empty stick: each file under its own name.
+    {
+        const std::string upper = "Contents/CAF\xC3\x89.mp3";
+        const std::string lower = decompose("Contents/caf\xC3\xA9.mp3");
+        MacBackup f("case-and-accent", MacBackup::Made::OnLinux, [&](const fs::path &stick) {
+            writeFile(stick / seabass::pathFromUtf8(upper), "upper", 1'650'000'000);
+            writeFile(stick / seabass::pathFromUtf8(lower), "lower", 1'650'000'000);
+        });
+        RestoreStickBackup::execute(f.restore(false));
+        check(readFile(f.target / seabass::pathFromUtf8(upper)) == "upper" && fs::exists(f.target / seabass::pathFromUtf8(lower))
+                  && readFile(f.target / seabass::pathFromUtf8(lower)) == "lower",
+              "S1: a file of two names that differ in case and accent storage was not restored under its own name");
+        std::cout << "S1 done\n";
+    }
+
+    // S2: an exact restore keeps a file that differs from one of the backup
+    // in accent storage and case.
+    {
+        MacBackup f("case-extra");
+        writeStick(f.target, false);
+        const fs::path folder = f.target / seabass::pathFromUtf8("Contents/" + Artist);
+        fs::remove(folder / seabass::pathFromUtf8(Song));
+        writeFile(folder / seabass::pathFromUtf8("CAF\xC3\x89.mp3"), "upper", 1'650'000'000);
+        writeFile(folder / seabass::pathFromUtf8(decompose("caf\xC3\xA9.mp3")), "lower", 1'650'000'000);
+        const RestoreSummary summary = RestoreStickBackup::execute(f.restore(true));
+        check(fs::exists(folder / seabass::pathFromUtf8("CAF\xC3\x89.mp3")) && fs::exists(folder / seabass::pathFromUtf8(decompose("caf\xC3\xA9.mp3"))),
+              "S2: an exact restore removed a name that differs from the backup's in case and accent storage");
+        checkComposedThere(f.target, "S2");
+        keptWarnings(summary, "S2");
+        std::cout << "S2 done\n";
+    }
+
+    // S4: an update over an old Mac backup that lists the artist folder only
+    // in part holds each of its files once.
+    {
+        MacBackup f("listed-in-part");
+        writeStick(f.target, false);
+        int listings = 0;
+        walkErrorForTesting = [&](WalkStep step, const std::string &path) {
+            return step == WalkStep::List && path.rfind("Contents/" + Artist, 0) == 0 && ++listings == 2
+                       ? std::make_error_code(std::errc::io_error)
+                       : std::error_code();
+        };
+        const BackupStickOutcome outcome = BackupStick::execute(f.backupOf(f.target));
+        walkErrorForTesting = nullptr;
+        check(listings >= 2, "S4: the folder was not listed in part");
+        check(outcome.status != BackupOutcomeStatus::Failed, "S4: " + outcome.message);
+        const std::set<std::string> rows = manifestPaths(f.archive);
+        for (const auto &[path, bytes] : music()) {
+            check(rows.count(path) + (decompose(path) == path ? 0 : rows.count(decompose(path))) == 1,
+                  "S4: " + path + " is not in the backup once");
+        }
+        std::cout << "S4 done\n";
+    }
+
+    // S5: a database with its log below an accented folder is restored.
+    {
+        const std::string db = "Contents/" + Artist + "/lib/x.db";
+        MacBackup f("db-below-accent", MacBackup::Made::OnMac, [&](const fs::path &stick) {
+            createEngineDb(stick / seabass::pathFromUtf8(decompose(db)));
+            writeFile(stick / seabass::pathFromUtf8(decompose(db) + "-journal"), std::string(600, '\0'), 1'650'000'000);
+        });
+        if (manifestPaths(f.archive).count(decompose(db) + "-journal") == 0) {
+            check(false, "S5: setup: the backup holds no log of the database");
+        }
+        const RestoreSummary summary = RestoreStickBackup::execute(f.restore(false));
+        check(summary.writeErrors.empty(), "S5: " + (summary.writeErrors.empty() ? std::string() : summary.writeErrors.front()));
+        check(fs::exists(f.target / seabass::pathFromUtf8(db)), "S5: the database below an accented folder was not restored");
+        std::cout << "S5 done\n";
     }
 
     std::cout << (failures == 0 ? "all OK\n" : std::to_string(failures) + " RED\n");

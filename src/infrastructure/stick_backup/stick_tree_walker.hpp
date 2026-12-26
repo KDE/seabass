@@ -117,6 +117,11 @@ extern std::function<std::error_code(WalkStep step, const std::string &relativeP
 // listed name of every entry the walk could look at.
 extern std::function<std::string(const std::string &listed)> storedNameForTesting;
 
+// Test seam, unset in the app: whether the composed spelling of a listed name
+// opens the same entry as the listed one, as macOS answers it for a FAT32 or
+// exFAT stick (#489). Set, every folder counts as listing names decomposed.
+extern std::function<bool(const std::filesystem::path &listed, const std::filesystem::path &composed)> sameEntryForTesting;
+
 // Unix seconds from a std::filesystem timestamp, truncated toward zero.
 std::int64_t toUnixSeconds(std::filesystem::file_time_type time);
 std::filesystem::file_time_type fromUnixSeconds(std::int64_t seconds);

@@ -19,7 +19,6 @@
 #include <string>
 #include <vector>
 
-#include "application/path_key.hpp"
 #include "application/use_cases/backup_stick.hpp"
 #include "application/use_cases/clone_stick.hpp"
 #include "application/use_cases/compact_stick_backup.hpp"
@@ -83,15 +82,12 @@ BackupManifest manifestOf(const fs::path &archivePath)
 
 using Files = std::map<std::string, std::string>;
 
-// By name with its accents composed: a restore onto an empty drive writes an
-// accented name the backup holds decomposed composed (#489).
 Files filesIn(const fs::path &root)
 {
     Files files;
     for (const fs::directory_entry &entry : fs::recursive_directory_iterator(root)) {
         if (entry.is_regular_file()) {
-            files[seabass::application::composedPathSpelling(seabass::pathToGenericUtf8(fs::relative(entry.path(), root)))] =
-                readFile(entry.path());
+            files[seabass::pathToGenericUtf8(fs::relative(entry.path(), root))] = readFile(entry.path());
         }
     }
     return files;
@@ -113,6 +109,9 @@ struct Fixture
         writeFile(stick / "Contents" / "a.mp3", std::string(9'000, 'a'));
         writeFile(stick / "Contents" / "gone.mp3", std::string(8'000, 'g'));
         writeFile(stick / "Contents" / "Name.mp3", std::string(7'000, 'n'));
+        // Composed, as no Mac before #489 put a name into a backup: the
+        // decomposed one below is the stick's own spelling (#489).
+        writeFile(stick / "Contents" / seabass::pathFromUtf8("Bj\xC3\xB6rk.mp3"), "a composed name");
         writeFile(stick / "Contents" / "was a folder" / "x.mp3", "x");
         writeFile(stick / "Contents" / "was a file", "y");
         writeFile(stick / "Contents" / seabass::pathFromUtf8("\xC3\xA9.mp3"), "one letter");
@@ -144,7 +143,7 @@ struct Fixture
         writeFile(stick / "Contents" / "was a folder", "a file now");
         fs::remove(stick / "Contents" / "was a file");
         writeFile(stick / "Contents" / "was a file" / "z.mp3", "z");
-        // The same name, decomposed, as a Mac lists it.
+        // The same name, stored decomposed.
         fs::remove(stick / "Contents" / seabass::pathFromUtf8("\xC3\xA9.mp3"));
         writeFile(stick / "Contents" / seabass::pathFromUtf8("e\xCC\x81.mp3"), "e and an accent");
         writeFile(stick / "Contents" / "new1.mp3", std::string(5'000, '1'));
