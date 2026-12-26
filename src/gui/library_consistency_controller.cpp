@@ -1246,6 +1246,12 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
 
         std::vector<domain::Track> healthy;
         std::vector<domain::Track> broken;
+        infrastructure::paths::FolderNames folders;
+        const std::string root = infrastructure::paths::stickRootForCatalogPath(pathToUtf8(pathFromQString(path)));
+        std::set<std::string> named;
+        for (const auto &t : tracks) {
+            named.insert(infrastructure::paths::spellingBelowStickRoot(root, t.filePath).value_or(t.filePath));
+        }
         for (auto &t : tracks) {
             // Streaming tracks (Engine/TIDAL) have no real local file by
             // design, neither healthy nor broken, just not a local-
@@ -1262,9 +1268,24 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
             case infrastructure::Presence::There:
                 healthy.push_back(std::move(t));
                 break;
-            case infrastructure::Presence::NotThere:
-                broken.push_back(std::move(t));
+            case infrastructure::Presence::NotThere: {
+                // A Mac may have written the path as it lists the name, an
+                // accent stored another way than on the stick (#501): the
+                // file is there, and its row must not go as a missing one's.
+                // Not the file another entry names just so: that is its own.
+                auto other = infrastructure::paths::otherAccentForms(t.filePath, root, folders);
+                std::erase_if(other.files, [&](const std::string &file) {
+                    return named.contains(infrastructure::paths::spellingBelowStickRoot(root, file).value_or(file));
+                });
+                if (!other.files.empty()) {
+                    result.otherAccentForm.push_back(t.filePath);
+                } else if (other.cannotTell) {
+                    result.uncheckedFiles.push_back({t.filePath, "a folder on the way could not be read"});
+                } else {
+                    broken.push_back(std::move(t));
+                }
                 break;
+            }
             case infrastructure::Presence::CannotTell:
                 // Neither a copy to repair from nor a row to remove.
                 if (t.pathUnread) {
@@ -1689,6 +1710,7 @@ void LibraryConsistencyController::startScanChain(const QString &rekordboxPath, 
     m_damagedAnalysis.clear();
     emit damagedAnalysisChanged();
     m_uncheckedFiles.clear();
+    m_otherAccentForm.clear();
     m_unreadEntries.clear();
     emit uncheckedFilesChanged();
     m_movedFiles.clear();
@@ -1958,6 +1980,12 @@ void LibraryConsistencyController::onScanFinished(LibraryConsistencyScanResult &
             for (const auto &[file, why] : result.uncheckedFiles) {
                 m_uncheckedFiles.emplace(application::normalizedPathKey(file),
                                          QString::fromStdString(file + " (" + why + ")"));
+            }
+            emit uncheckedFilesChanged();
+        }
+        if (!result.otherAccentForm.empty()) {
+            for (const std::string &file : result.otherAccentForm) {
+                m_otherAccentForm.emplace(application::normalizedPathKey(file), QString::fromStdString(file));
             }
             emit uncheckedFilesChanged();
         }
@@ -3893,6 +3921,15 @@ QStringList LibraryConsistencyController::uncheckedFiles() const
 {
     QStringList out;
     for (const auto &[key, file] : m_uncheckedFiles) {
+        out << file;
+    }
+    return out;
+}
+
+QStringList LibraryConsistencyController::otherAccentForm() const
+{
+    QStringList out;
+    for (const auto &[key, file] : m_otherAccentForm) {
         out << file;
     }
     return out;

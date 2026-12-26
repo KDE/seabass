@@ -370,6 +370,9 @@ struct LibraryConsistencyScanResult
     std::vector<DamagedAnalysisTrack> damagedAnalysis;
     // Track files that could not be looked at, each with why.
     std::vector<std::pair<std::string, std::string>> uncheckedFiles;
+    // Paths no file answers to while the stick has one that differs only in
+    // how an accent is stored (#501): not missing.
+    std::vector<std::string> otherAccentForm;
     // Rows whose path could not be read: "<format>/<row id>" and what to
     // say of it.
     std::vector<std::pair<std::string, std::string>> unreadEntries;
@@ -599,6 +602,10 @@ private:
     // Track files the scan could not look at, one "<path> (<why>)" each.
     // Their rows are in no finding: whether the file is there is unknown.
     Q_PROPERTY(QStringList uncheckedFiles READ uncheckedFiles NOTIFY uncheckedFilesChanged)
+    // Paths a library spells with an accent stored another way than the
+    // stick does (#501), one per file. Their rows are in no finding: the
+    // file is there, so nothing may offer to remove them.
+    Q_PROPERTY(QStringList otherAccentForm READ otherAccentForm NOTIFY uncheckedFilesChanged)
     // Rows whose path could not be read: neither there nor missing.
     Q_PROPERTY(QStringList unreadEntries READ unreadEntries NOTIFY uncheckedFilesChanged)
     // Tracks whose rows point at a file that is gone, and the files on
@@ -781,6 +788,7 @@ public:
     QVariantList cueTableRows() const;
     QVariantList damagedAnalysisTracks() const;
     QStringList uncheckedFiles() const;
+    QStringList otherAccentForm() const;
     QStringList unreadEntries() const;
     int cueTableLeftAloneCount() const { return m_cueTables.noReadableFile + m_cueTables.notUnderstood; }
     int cueTableStagedCount() const;
@@ -1125,6 +1133,7 @@ private:
     QString m_cueTablesError;
     std::map<std::string, DamagedAnalysisTrack> m_damagedAnalysis;  // by path key
     std::map<std::string, QString> m_uncheckedFiles;                // by path key, "<path> (<why>)"
+    std::map<std::string, QString> m_otherAccentForm;               // by path key, the library's path
     std::map<std::string, QString> m_unreadEntries;                 // by "<format>/<row id>"
     std::set<int64_t> m_stagedCueTables;  // content ids
     // Stages one LevelCueTableChange for the listed rows among `wanted`,

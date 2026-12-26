@@ -424,6 +424,60 @@ std::optional<bool> sameFileOnStick(const std::string &a, const std::string &b, 
     }
 }
 
+OtherAccentForms otherAccentForms(const std::string &file, const std::string &stickRoot, FolderNames &folders)
+{
+    OtherAccentForms found;
+    try {
+        const auto ascii = [](const std::string &text) {
+            return std::all_of(text.begin(), text.end(), [](char c) { return static_cast<unsigned char>(c) < 0x80; });
+        };
+        const std::optional<std::string> below = spellingBelowStickRoot(stickRoot, file);
+        if (!below || ascii(*below)) {
+            return found;
+        }
+        std::vector<fs::path> places{pathFromUtf8(stickRoot)};
+        for (const fs::path &part : pathFromUtf8(below->substr(1))) {
+            const std::string name = pathToUtf8(part);
+            std::vector<fs::path> next;
+            for (const fs::path &folder : places) {
+                if (ascii(name)) {
+                    next.push_back(folder / part);
+                    continue;
+                }
+                const Looked looked = lookAt(folder);
+                if (looked.notThere()) {
+                    continue;
+                }
+                if (looked.cannotTell() || !folders.of(folder)) {
+                    found.cannotTell = true;
+                    continue;
+                }
+                for (const std::string &entry : folders.ofKey(folder, application::normalizedPathKey(name))) {
+                    next.push_back(folder / pathFromUtf8(entry));
+                }
+            }
+            places = std::move(next);
+        }
+        for (const fs::path &place : places) {
+            const std::string spelled = pathToUtf8(place);
+            const std::optional<std::string> its = spellingBelowStickRoot(stickRoot, spelled);
+            if (!its || !domain::accentsWrittenOtherwise(*its, *below)) {
+                continue;
+            }
+            const Looked looked = lookAt(place);
+            if (looked.cannotTell()) {
+                found.cannotTell = true;
+            } else if (looked.isFile()) {
+                found.files.push_back(spelled);
+            }
+        }
+    } catch (const std::exception &) {
+        // A path that is not UTF-8, or no memory to spell it.
+        found.cannotTell = true;
+    }
+    return found;
+}
+
 std::vector<bool> mayBeAnotherTracks(const std::vector<std::string> &rows, const std::string &file, bool listed,
                                      FolderNames &folders)
 {

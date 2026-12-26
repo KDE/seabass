@@ -213,6 +213,22 @@ std::optional<bool> sameFileOnStick(const std::string &a, const std::string &b, 
 // without a look. Never throws.
 std::optional<bool> isRowOfFile(const std::string &rowFile, const std::string &file, FolderNames &folders);
 
+// The files on the stick whose path is `file`'s but for how an accent is
+// stored (#501): "Café.mp3" beside the same name with the "é" as an "e" and
+// an accent. FAT32 and exFAT keep the two apart except on a Mac, which lists
+// the second form where the first is stored, so a path that came from a Mac
+// may name no file elsewhere while its file is there. Only what the folders
+// below `stickRoot` list, folders on the way included; `file` itself is never
+// one of them. It may be another file all the same (#473): a caller that
+// writes or removes has to know more than this. Never throws.
+struct OtherAccentForms
+{
+    std::vector<std::string> files;
+    // A folder or a file could not be looked at: there may be more.
+    bool cannotTell = false;
+};
+OtherAccentForms otherAccentForms(const std::string &file, const std::string &stickRoot, FolderNames &folders);
+
 // Where one of two files of almost the same name can be renamed or removed,
 // as the end of such a sentence: a Mac cannot tell the two apart itself.
 #ifdef __APPLE__

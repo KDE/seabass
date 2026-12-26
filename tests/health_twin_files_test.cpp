@@ -280,22 +280,30 @@ int main(int argc, char **argv)
                       && said.contains(QStringLiteral("\"Pair composed\" ") + twoFiles),
                   "each beside the other says its own: " + said.toStdString());
         }
-        // Followed: the entry whose file is gone is listed to be settled,
-        // and the track can be deleted.
+        // Followed: the track can be deleted. The file left could be its own,
+        // stored another way (#501), so its entry is named as that and not
+        // as missing one. Engine has an entry of its own for the file left
+        // of "follow", so the other one there is missing its file.
         std::filesystem::rename(stick.root / pathFromUtf8(pair->composed), stick.root / "Contents" / "Twins" / "renamed.mp3");
         if (pairThirdMade) {
             std::filesystem::remove(pairThirdFile);
         }
+        std::filesystem::rename(stick.root / pathFromUtf8("Contents/Twins/follow\xC3\xA9.mp3"),
+                                stick.root / "Contents" / "Twins" / "renamed too.mp3");
         health.scan(stick.pioneerPath(), stick.enginePath(), {});
         requireTwin(QTest::qWaitFor([&] { return !health.busy(); }, 120000), "the third scan ends");
         QCoreApplication::processEvents();
         const auto &issues = health.issuesModel()->issues();
-        check(std::any_of(issues.begin(), issues.end(),
-                          [](const auto &issue) {
-                              return std::any_of(issue.brokenGroup.begin(), issue.brokenGroup.end(),
-                                                 [](const domain::Track &row) { return row.title == "Pair composed"; });
-                          }),
-              "with one renamed, its entry is listed as missing its file");
+        const auto missing = [&issues](const std::string &format, const std::string &title) {
+            return std::any_of(issues.begin(), issues.end(), [&](const auto &issue) {
+                return std::any_of(issue.brokenGroup.begin(), issue.brokenGroup.end(), [&](const domain::Track &row) {
+                    return row.title == title && row.format == format;
+                });
+            });
+        };
+        check(!missing("rekordbox", "Pair composed") && health.otherAccentForm().contains(pairFile),
+              "with one renamed, its entry is named as stored another way");
+        check(missing("engine", "Follow composed"), "an entry is missing its file where the other one has an entry too");
         health.deleteTracksInNoPlaylist({pairFile});
         check(health.noPlaylistStagedCount() == 1, "and it is no longer in doubt: " + health.errorMessage().toStdString());
         health.unstageTracksInNoPlaylist();

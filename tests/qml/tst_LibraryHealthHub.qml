@@ -85,6 +85,20 @@ TestCase {
         tryCompare(page.consistencyController, "busy", false);
     }
 
+    // A file whose name the library spells with an accent stored another way
+    // is there: never called missing or gone (#501).
+    function test_anAccentStoredAnotherWayIsNotMissing() {
+        const page = createTemporaryObject(pageComponent, testCase);
+        const one = page.otherAccentSentence(["/stick/Contents/a.mp3"]);
+        verify(one.startsWith("One track isn't missing") && one.includes("/stick/Contents/a.mp3")
+               && one.endsWith("don't delete it."), one);
+        const two = page.otherAccentSentence(["/stick/Contents/a.mp3", "/stick/Contents/b.mp3"]);
+        verify(two.startsWith("2 tracks aren't missing") && two.includes("/stick/Contents/a.mp3")
+               && two.endsWith("don't delete them."), two);
+        verify(!/[\u2013\u2014]|--/.test(one + two), "no dashes on screen");
+        tryCompare(page.consistencyController, "busy", false);
+    }
+
     // The repair takes the stick away and brings it back on purpose, and
     // the window asks the page in front whether that is expected before it
     // says "USB stick removed" -- a scary message to get for the middle of

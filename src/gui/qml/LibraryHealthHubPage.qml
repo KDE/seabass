@@ -263,6 +263,9 @@ Page {
     // not read: neither there nor missing.
     readonly property var uncheckedFiles: healthController.uncheckedFiles
     readonly property var unreadEntries: healthController.unreadEntries
+    // Files that are there, under a name with an accent stored another way
+    // than in the library (#501).
+    readonly property var otherAccentForm: healthController.otherAccentForm
     readonly property string uncheckedText: {
         const parts = [];
         const count = root.uncheckedFiles.length;
@@ -274,6 +277,9 @@ Page {
                       + root.uncheckedFiles[0] + ". Their tracks are left as they are.")
                 + " Check the stick, then scan again.");
         }
+        if (root.otherAccentForm.length > 0) {
+            parts.push(root.otherAccentSentence(root.otherAccentForm));
+        }
         const unread = root.unreadEntries.length;
         if (unread > 0) {
             parts.push(unread === 1
@@ -282,6 +288,16 @@ Page {
                   + root.unreadEntries[0] + ", then scan again.");
         }
         return parts.join(" ");
+    }
+
+    // A function of the files, so a test can read the wording (#501).
+    function otherAccentSentence(files) {
+        return (files.length === 1
+                ? "One track isn't missing, but the library stores an accent in its file's name another way than the "
+                  + "stick does, so a player may not find it: " + files[0]
+                : files.length + " tracks aren't missing, but the library stores an accent in their files' names another "
+                  + "way than the stick does, so a player may not find them; the first is " + files[0])
+            + ". Seabass can't put this right yet, so don't delete " + (files.length === 1 ? "it." : "them.");
     }
 
     // A function of the counts, so a test can read the wording (#449).
