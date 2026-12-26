@@ -105,6 +105,8 @@
 #include "gui/edit/save_loop.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/qt_path.hpp"
+#include "infrastructure/backup/interrupted_save.hpp"
+#include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/local/cue_origins_file.hpp"
@@ -1933,6 +1935,88 @@ void koreanOldKey()
                        == local::CueOriginsLookup::Status::None;
             check(oldGone, what + ": the record under the old key is still there");
         }
+    }
+}
+
+std::optional<std::string> bytesOf(const fs::path &file)
+{
+    return fs::exists(file) ? std::optional<std::string>(readAll(file)) : std::nullopt;
+}
+
+// R2-S1 (#487): Undo Last Save of a save that took over the record under
+// the old key puts that record's file back byte for byte, and today's file
+// as it was: the lookup gives the first place again. Once after a save that
+// ended, once after one cut off after it wrote its records and before it
+// ended, undone from the records its note names.
+void koreanOldKeyUndo()
+{
+    const std::string jamo = "\xE1\x84\x92\xE1\x85\xA1\xE1\x86\xAB";  // "한" as a Mac lists it
+    for (const bool cutOff : {false, true}) {
+        const std::string what = std::string("korean old key, undo after a save ") + (cutOff ? "cut off" : "that ended");
+        const Stick stick = freshStick(cutOff ? "korean_old_key_undo_cut" : "korean_old_key_undo");
+        Track row;
+        row.format = "rekordbox";
+        row.filePath = stick.str() + "/Contents/" + jamo + ".mp3";
+        row.analysisFile = "/PIONEER/USBANLZ/P000/0000/ANLZ0000.DAT";
+        const std::string key = cueOriginsKeyOf(stick.pioneer(), row);
+        const std::string oldKey = "contents/" + jamo + ".mp3";
+        if (key == oldKey) {
+            return check(false, what + ": setup: the key does not compose jamo");
+        }
+        local::StickCueOriginsStore(stick.root)
+            .keep(domain::withCueMoves(CueOrigins{oldKey, "/Contents/" + jamo + ".mp3", {}}, "rekordbox", {hot(1, 1000.0)},
+                                       {hot(1, 1004.0)}, "align-cues", 1));
+        const fs::path oldFile = local::cueOriginsFile(stick.root, oldKey);
+        const fs::path todayFile = local::cueOriginsFile(stick.root, key);
+        if (oldFile == todayFile) {
+            return check(false, what + ": setup: both keys in one file");
+        }
+        const std::optional<std::string> oldBefore = bytesOf(oldFile);
+        const std::optional<std::string> todayBefore = bytesOf(todayFile);
+        // Cut off: the stick as the save left it at its last record write,
+        // put back in its place once the save has run on.
+        const fs::path left = fs::path(stick.root).concat("_left");
+        std::error_code ec;
+        fs::remove_all(left, ec);
+        if (cutOff) {
+            local::setCueOriginsAfterWriteHookForTesting([&](const std::string &) {
+                fs::remove_all(left);
+                fs::copy(stick.root, left, fs::copy_options::recursive);
+            });
+        }
+        const SaveLoopResult result =
+            save(stick, {std::make_shared<RecordMoveForTest>(stick.pioneer(), row, std::vector{hot(1, 1004.0)}, std::vector{hot(1, 1010.0)})});
+        local::setCueOriginsAfterWriteHookForTesting(nullptr);
+        check(result.error.isEmpty(), what + ": the save failed: " + result.error.toStdString());
+        const bool tookOver = !bytesOf(oldFile) || bytesOf(oldFile) != oldBefore;
+        check(tookOver, what + ": setup: the save left the old key's record as it was");
+        std::vector<UndoableBackup> records = lastBackups();
+        if (cutOff) {
+            if (!fs::exists(left)) {
+                return check(false, what + ": setup: no record was written");
+            }
+            fs::remove_all(stick.root);
+            fs::rename(left, stick.root);
+            // Before finish(): today's record written, the old one not yet taken away.
+            check(bytesOf(todayFile) != todayBefore && bytesOf(oldFile) == oldBefore,
+                  what + ": setup: not cut off between today's record and the old one's going");
+            const std::string backupDir = infrastructure::backup::backupDirForStickRoot(stick.str());
+            const std::vector<std::string> ids = infrastructure::backup::interruptedSaveRecords(backupDir);
+            check(!ids.empty(), what + ": setup: the stick holds no note of the save");
+            records.clear();
+            for (const std::string &id : ids) {
+                records.push_back({QString::fromStdString(backupDir), QString::fromStdString(id), {}, {}});
+            }
+        }
+        const SaveLoopResult undone = save(stick, {std::make_shared<RestoreBackupsChange>(records)});
+        check(undone.error.isEmpty(), what + ": Undo goes through: " + undone.error.toStdString());
+        check(bytesOf(oldFile) == oldBefore, what + ": the old key's record is not back byte for byte");
+        check(bytesOf(todayFile) == todayBefore, what + ": today's key's file is not as it was");
+        const local::CueOriginsLookup found = local::StickCueOriginsStore(stick.root).find(key);
+        check(found.status == local::CueOriginsLookup::Status::Found && found.record.cues.size() == 1
+                  && found.record.cues.front().origin.positionMs == 1000.0,
+              what + ": the lookup does not give the first place again: "
+                  + (found.status == local::CueOriginsLookup::Status::Found ? describe(found.record) : found.error));
     }
 }
 
@@ -4860,6 +4944,8 @@ int main(int argc, char **argv)
         file();
     } else if (which == "korean-old-key") {
         koreanOldKey();
+    } else if (which == "korean-old-key-undo") {
+        koreanOldKeyUndo();
     } else if (which == "align-rekordbox") {
         alignRekordbox();
     } else if (which == "align-engine") {
