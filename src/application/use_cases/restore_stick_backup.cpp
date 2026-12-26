@@ -404,8 +404,9 @@ std::string logsTheBackupLacks(const fs::path &targetRoot, const PlannedEntry &m
 // A backup made on a Mac holds every accented name decomposed, though the
 // stick has it composed (#489). Where the target has a part of such a name
 // composed, and not as the backup has it, the name goes under the target's
-// spelling. Not below a name the backup holds in two spellings: those are two
-// files, each restored as it is.
+// spelling. Not below a name the backup holds in two spellings, upper and
+// lower case alike, as a stick does not tell them apart: those are two files,
+// each restored as it is.
 std::map<std::size_t, std::string> stickSpellings(const Zip64Reader &reader, const fs::path &targetRoot)
 {
     std::map<std::string, std::string> seen;
@@ -415,7 +416,7 @@ std::map<std::size_t, std::string> stickSpellings(const Zip64Reader &reader, con
         while (name.ends_with('/')) {
             name.pop_back();
         }
-        const auto [first, fresh] = seen.emplace(composedPathSpelling(name), name);
+        const auto [first, fresh] = seen.emplace(normalizedPathKey(name), name);
         if (!fresh && first->second != name) {
             twice.insert(first->first);
         }
@@ -433,7 +434,7 @@ std::map<std::size_t, std::string> stickSpellings(const Zip64Reader &reader, con
             const std::size_t slash = asStored.find('/', start);  // path-ok: a stick-relative path
             const std::string part = asStored.substr(start, slash == std::string::npos ? std::string::npos : slash - start);
             const std::string composed = composedPathSpelling(part);
-            if (twice.count(composedPathSpelling(asStored.substr(0, slash))) != 0) {
+            if (twice.count(normalizedPathKey(asStored.substr(0, slash))) != 0) {
                 break;
             }
             std::error_code ec;
@@ -596,9 +597,9 @@ RestorePlan planRestore(const Zip64Reader &reader, const BackupManifest &manifes
 // walk skips the lock file itself, so they are never empty and removing them
 // could only fail.
 //
-// Nor is a name that differs from one of the backup only in how its accents
-// are stored (#489): the stick's own spelling of a backup file, or a second
-// file. It goes into `keptSpellings`.
+// Nor is a name that differs from one of the backup in how its accents are
+// stored, and perhaps in case (#489): the stick's own spelling of a backup
+// file, or a second file. It goes into `keptSpellings`.
 std::vector<std::string> extrasOnTarget(const fs::path &targetRoot, const RestorePlan &plan,
                                         std::set<std::string> *keptSpellings = nullptr)
 {
@@ -628,7 +629,7 @@ std::vector<std::string> extrasOnTarget(const fs::path &targetRoot, const Restor
                     && !ec)) {
                 continue;
             }
-            if (composedPathSpelling(path) == composedPathSpelling(match->second)) {
+            if (composedPathSpelling(path) != path || composedPathSpelling(match->second) != match->second) {
                 if (keptSpellings != nullptr) {
                     keptSpellings->insert(path);
                 }
@@ -668,7 +669,7 @@ std::string keptSpellingsWarning(const std::set<std::string> &kept)
         said += " and " + std::to_string(names.size() - 3) + " more";
     }
     return said + (names.size() == 1 ? " was kept: another file here has" : " were kept: for each, another file here has")
-           + " the same name with its accents stored differently. Listen to both and delete the one you do not need.";
+           + " the same name with its accents stored differently. Leave both where they are: your library may use either one.";
 }
 
 // Takes these databases and their -wal, -journal and -shm out of the extras.
