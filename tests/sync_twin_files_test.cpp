@@ -269,6 +269,20 @@ int main()
             require(theirsOnly.membership.empty() && asked != theirsOnly.conflicts.end()
                         && !asked->header.checkedByDefault && asked->rekordboxChoice.size() == 1 && says(theirsOnly, words),
                     "a track only Engine's playlist has is asked about" + way);
+
+            // Engine's playlist has another copy of the song, of a file
+            // rekordbox does not list: it only goes where the track goes in.
+            Track copy = row("engine", "12", Alone, 5, {{"Peak", 1, 1}});
+            copy.title = listed.title;
+            const auto swap = EngineUpdatePlanner::plan(inputOf({listed, r2}, {e, e2, copy}, before, peak));
+            const auto has = [&swap](MembershipEdit::Kind kind, const std::string &id) {
+                return std::any_of(swap.membership.begin(), swap.membership.end(), [&](const MembershipEdit &m) {
+                    return m.kind == kind && m.track.sourceId == id;
+                });
+            };
+            require(swap.membership.size() == 2 && has(MembershipEdit::Kind::Add, "1") && has(MembershipEdit::Kind::Remove, "12"),
+                    "the track is offered in place of the other copy" + way);
+            require(nothingTicked(swap), "and neither half of that is ticked" + way);
         }
         // The record made after such a sync holds both, and reads as level.
         {
