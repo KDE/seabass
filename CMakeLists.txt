@@ -607,6 +607,7 @@ add_library(seabass_core STATIC
     src/domain/stick_track_matching.cpp
     src/domain/imported_track.cpp
     src/domain/track_import_plan.cpp
+    src/domain/playlist_file.cpp
     src/domain/library_statistics.cpp
     src/domain/stick_performance.cpp
     src/domain/stick_trouble.cpp
@@ -903,6 +904,7 @@ add_library(seabass_core_testing STATIC
     src/domain/stick_track_matching.cpp
     src/domain/imported_track.cpp
     src/domain/track_import_plan.cpp
+    src/domain/playlist_file.cpp
     src/domain/onelibrary_cue_table.cpp
     src/domain/sync_planning.cpp
     src/domain/cue_offset_repair.cpp
@@ -3258,6 +3260,11 @@ add_executable(track_import_plan_test tests/track_import_plan_test.cpp)
 target_link_libraries(track_import_plan_test PRIVATE seabass_core_testing)
 target_include_directories(track_import_plan_test PRIVATE src)
 add_test(NAME track_import_plan_test COMMAND track_import_plan_test)
+
+add_executable(playlist_file_test tests/playlist_file_test.cpp)
+target_link_libraries(playlist_file_test PRIVATE seabass_core_testing)
+target_include_directories(playlist_file_test PRIVATE src)
+add_test(NAME playlist_file_test COMMAND playlist_file_test)
 
 add_executable(imported_track_test tests/imported_track_test.cpp)
 target_link_libraries(imported_track_test PRIVATE seabass_core_testing)
