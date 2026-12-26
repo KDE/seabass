@@ -70,6 +70,9 @@ const std::pair<const char *, const char *> Signs[] = {
 };
 const std::pair<const char *, const char *> NeverComposed = {"Shinx.mp3", "\xef\xac\xac.mp3"};  // U+FB2C
 const std::string WrittenHere = "Contents/Beyonc\xc3\xa9/Caf\xc3\xa9.mp3";
+// A sign our table composes, as "=" and U+0338, which a Mac is thought not to
+// list decomposed: written here, it is backed up as the stick stores it.
+const std::string NotEqual = "Contents/\xe2\x89\xa0.mp3";  // U+2260
 
 struct Case
 {
@@ -239,6 +242,7 @@ void prepare(const fs::path &volume)
     const fs::path signs = volume / "signs";
     write(signs / "Contents" / "plain.mp3", "plain");
     write(signs / pathFromUtf8(WrittenHere), "written here");
+    write(signs / pathFromUtf8(NotEqual), "not equal");
     for (const auto &[placeholder, name] : Signs) {
         write(signs / "Contents" / placeholder, placeholder);
     }
@@ -276,7 +280,9 @@ void runSigns(const fs::path &volume)
     report("signs backup", made, held);
     expect(held.files.count(WrittenHere) == 1 && held.files.at(WrittenHere) == "written here",
            "signs: a name written here with an accent is backed up composed, as the stick stores it");
-    std::set<std::string> stored{"Contents/plain.mp3", WrittenHere};
+    expect(held.files.count(NotEqual) == 1 && held.files.at(NotEqual) == "not equal",
+           "signs: " + hex(NotEqual) + "written here is backed up as the stick stores it");
+    std::set<std::string> stored{"Contents/plain.mp3", WrittenHere, NotEqual};
     for (const auto &[placeholder, name] : Signs) {
         const std::string path = std::string("Contents/") + name;
         stored.insert(path);
