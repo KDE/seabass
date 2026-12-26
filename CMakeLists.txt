@@ -8361,6 +8361,14 @@ target_include_directories(backup_restore_test PRIVATE src)
 target_link_libraries(backup_restore_test PRIVATE ZLIB::ZLIB SQLite::SQLite3)
 add_test(NAME backup_restore_test COMMAND backup_restore_test)
 
+# #489: a stick backup that holds its accented names decomposed, as a Mac
+# makes one, restored and updated from a stick that has them composed.
+add_executable(backup_mac_spelling_test tests/backup_mac_spelling_test.cpp)
+target_link_libraries(backup_mac_spelling_test PRIVATE seabass_core_testing)
+target_include_directories(backup_mac_spelling_test PRIVATE src)
+target_link_libraries(backup_mac_spelling_test PRIVATE ZLIB::ZLIB SQLite::SQLite3)
+add_test(NAME backup_mac_spelling_test COMMAND backup_mac_spelling_test)
+
 # #484: a backup that could not read everything notes what it did not get, where Seabass 1.0 does not look.
 add_executable(backup_not_read_note_test tests/backup_not_read_note_test.cpp)
 target_link_libraries(backup_not_read_note_test PRIVATE seabass_core_testing)

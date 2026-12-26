@@ -1521,6 +1521,12 @@ std::string coverLinksSentence(const RestoreSummary &summary)
            + std::to_string(summary.coverLinksRenamed) + " renamed to " + summary.coverLinksLabel + ".";
 }
 
+std::string spellingSentence(const RestoreSummary &summary)
+{
+    (void)summary;
+    return {};
+}
+
 std::string repairedSentence(const RestoreSummary &summary)
 {
     std::string said;
