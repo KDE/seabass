@@ -57,6 +57,12 @@ public:
     QStringList formatsTouched() const override;
     QStringList targetPaths() const override { return {m_pioneerRoot, m_enginePath}; }
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
+    // #443: asks the stick as it is at Save what Library Health's check
+    // asks (heldBackFromFollowing). Held back by now, apply() leaves the
+    // playlist alone, writes nothing for it and says why in the summary.
+    void beforeSave(SaveContext &ctx) override;
+    bool looksAtStickBeforeSave() const override { return true; }
+    bool notesWhyLeftAlone() const override { return true; }
     ChangeOutcome apply(SaveContext &ctx) override;
 
 private:
@@ -75,6 +81,8 @@ private:
     // titles named one of several that spell the path, else 0: the save
     // refuses when the titles name another one by then (#324).
     std::int64_t m_scannedEngineId = 0;
+    // Why the check would hold the playlist back now, from beforeSave().
+    QString m_heldAtSave;
 };
 
 }  // namespace seabass::gui

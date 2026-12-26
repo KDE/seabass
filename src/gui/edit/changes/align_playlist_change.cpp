@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <set>
 
 namespace seabass::gui
@@ -217,8 +218,30 @@ std::vector<BackupTarget> AlignPlaylistChange::filesToBackup(SaveContext &) cons
     return targets;
 }
 
+void AlignPlaylistChange::beforeSave(SaveContext &ctx)
+{
+    m_heldAtSave.clear();
+    if (mayBeHeldBackFromFollowing(m_pioneerRoot, m_playlist)) {
+        // Read once for every playlist of the save, before any is written.
+        const PairedPlaylists &stick = ctx.sharedForWholeSave<PairedPlaylists>(
+            "align-playlist-held:" + m_pioneerRoot.toStdString() + "|" + m_enginePath.toStdString(),
+            [this] { return std::make_unique<PairedPlaylists>(PairedPlaylists::read(m_pioneerRoot, m_enginePath)); });
+        m_heldAtSave = heldBackFromFollowing(stick, m_playlist);
+    }
+}
+
 ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
 {
+    // #443: chosen before something else changed the stick, and a check
+    // would not offer it now. Left alone before any library is opened.
+    if (!m_heldAtSave.isEmpty()) {
+        const QString said = QStringLiteral("\"%1\" was not made to match, nothing was changed for it: the stick changed "
+                                            "since it was chosen. %2")
+                                 .arg(QString::fromStdString(m_playlist), m_heldAtSave);
+        ctx.log().record("playlist-sync: " + said.toStdString());
+        ctx.addSummaryNote(said);
+        return ChangeOutcome::leaveAlone(LeftAloneReason::ChangedSinceStaged);
+    }
     const std::string pioneer = m_pioneerRoot.toStdString();
     int added = 0;
     int removed = 0;

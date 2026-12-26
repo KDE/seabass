@@ -1993,6 +1993,33 @@ bool holdsAccents(const std::string &path)
     return std::any_of(path.begin(), path.end(), [](char c) { return static_cast<unsigned char>(c) >= 0x80; });
 }
 
+QString heldBackFromFollowing(const PairedPlaylists &stick, const std::string &path)
+{
+    // In the check's order: a playlist held back by the tracks playlist is
+    // not asked about its accents.
+    const auto held = tracksChildrenFurtherDown(stick);
+    if (const auto it = held.find(path); it != held.end()) {
+        return it->second;
+    }
+    const auto conflicts = accentConflicts({path}, stick);
+    return conflicts.empty() ? QString() : conflicts.front().text;
+}
+
+bool mayBeHeldBackFromFollowing(const QString &pioneerRoot, const std::string &path)
+{
+    if (holdsAccents(path)) {
+        return true;
+    }
+    if (pioneerRoot.isEmpty()) {
+        return false;
+    }
+    std::error_code unknown;
+    const bool pairs = std::filesystem::exists(infrastructure::paths::stickPlaylistTracksChildren(pathFromUtf8(
+                                                   infrastructure::paths::normalStickRootForCatalogPath(pioneerRoot.toStdString()))),
+                                               unknown);
+    return pairs || unknown;
+}
+
 std::vector<AccentConflict> accentConflicts(const std::vector<std::string> &differing, const PairedPlaylists &stick)
 {
     std::vector<AccentConflict> conflicts;

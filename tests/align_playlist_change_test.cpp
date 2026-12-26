@@ -1411,6 +1411,38 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
         check(pdbMembers(stick.pioneer, "Crate/Inner").size() == 1, tag + "Inner followed in rekordbox");
         fs::remove_all(stick.root);
     }
+    // o4. The same save taken back: Undo puts export.pdb back byte for byte,
+    //     the left-alone row having written nothing to take back.
+    {
+        const std::string tag = "o4: ";
+        CrateStick stick(pdbFixtures, olFixture, "held_at_save_undo", Has::Folder);
+        stick.makeBoth("Crate", "Inner", false);
+        (void)stick.save(stick.follow(crate));
+        {
+            auto db = djinterop::engine::load_database(pathToUtf8(stick.engine));
+            auto tracks = db.tracks_by_relative_path(std::string("../Contents/") + A03);  // narrow-ok: ASCII fixture name, as Engine stores it
+            assert(!tracks.empty());
+            db.root_playlist_by_name("Crate")->add_track_back(tracks.front());
+        }
+        const auto crateFollow = stick.follow(crate);
+        assert(crateFollow);
+        stick.makeBoth("Crate", "Old", true);
+        {
+            infrastructure::rekordbox::PdbRowWriter rows(pathToUtf8(stick.pdbFile()));
+            const auto tree = rows.playlistTree();
+            const auto folder = CrateStick::idIn(tree, 0, "Crate");
+            assert(rows.movePlaylist(CrateStick::idIn(tree, folder, "Crate tracks"), CrateStick::idIn(tree, folder, "Old")));
+            assert(rows.commit());
+        }
+        const std::string pdbBefore = stick.bytesOf(stick.pdbFile());
+        const auto result = stick.saveAll({crateFollow, stick.follow(inner)});
+        check(result.error.isEmpty() && result.skippedIds == QStringList{crateFollow->id()},
+              tag + "left alone: " + result.error.toStdString());
+        const auto undone = stick.save(std::make_shared<RestoreBackupsChange>(result.backups));
+        check(undone.error.isEmpty() && undone.appliedIds.size() == 1, tag + "Undo: " + undone.error.toStdString());
+        check(stick.bytesOf(stick.pdbFile()) == pdbBefore, tag + "Undo puts export.pdb back byte for byte");
+        fs::remove_all(stick.root);
+    }
     // p. #411: a renamed child Seabass can show is its own, followed by a
     //    change from before the pairing was known: not made in Engine.
     {

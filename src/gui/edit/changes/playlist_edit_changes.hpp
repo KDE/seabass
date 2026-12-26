@@ -306,6 +306,20 @@ struct AccentConflict
 };
 std::vector<AccentConflict> accentConflicts(const std::vector<std::string> &differing, const PairedPlaylists &stick);
 
+// #443: why Library Health's check of `stick` gives the playlist `path`
+// no row to follow, by what that check asks of the playlists alone: the
+// tracks playlist Seabass made moved further down
+// (tracksChildrenFurtherDown), or a name stored in two ways
+// (accentConflicts). Empty when neither holds it back. A follow staged
+// before the stick changed asks it again at Save. What the check finds
+// only from every library's tracks (tracksChildConflicts,
+// movedPlaylists) is not asked here.
+QString heldBackFromFollowing(const PairedPlaylists &stick, const std::string &path);
+// Whether the stick under `pioneerRoot` can hold `path` back in that way
+// at all: its name holds accents, or Seabass paired a tracks playlist
+// there (or that is not known). Without it the stick is not read.
+bool mayBeHeldBackFromFollowing(const QString &pioneerRoot, const std::string &path);
+
 // Whether the Pioneer library `format` with these `nodes` has the playlist
 // `path`: a playlist, or a folder paired with a tracks playlist that is in
 // it. Another folder of that name is none: following the playlist there
