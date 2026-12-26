@@ -531,6 +531,61 @@ int main()
         }
     }
 
+    // g. The same two in rekordbox, Engine with only the row of the one
+    // without its file, and no record (#490). Engine's row is paired with
+    // rekordbox's row spelled as it, whichever rekordbox lists first, so no
+    // rating, comment or cue of the track with its file goes onto it, nor
+    // back from it. Where rekordbox has no row spelled as Engine's, nothing
+    // is planned for the track, and a row says why.
+    for (const auto &[gone, there] : {std::pair(Composed, Decomposed), std::pair(Decomposed, Composed)}) {
+        const std::string way = gone == Composed ? " (the composed one is gone)" : " (the decomposed one is gone)";
+        putFiles({there, Alone});
+        // Whether any edit, ticked or a conflict's choice, pairs rekordbox's
+        // row `rId` with Engine's `eId`.
+        const auto pairs = [](const EngineUpdateProposal &p, const std::string &rId, const std::string &eId) {
+            const auto ofPair = [&](const Track &r, const Track &e) { return r.sourceId == rId && e.sourceId == eId; };
+            const auto edit = [&](const EngineUpdateEdit &any) {
+                if (const auto *m = std::get_if<MetadataEdit>(&any)) {
+                    return ofPair(m->rekordbox, m->engine);
+                }
+                if (const auto *c = std::get_if<CueEdit>(&any)) {
+                    return ofPair(c->plan.match.trackA, c->plan.match.trackB);
+                }
+                if (const auto *g = std::get_if<CueGridMoveEdit>(&any)) {
+                    return ofPair(g->rekordbox, g->engine);
+                }
+                if (const auto *a = std::get_if<AnalysisEdit>(&any)) {
+                    return ofPair(a->rekordbox, a->engine);
+                }
+                return false;
+            };
+            std::vector<EngineUpdateEdit> all;
+            all.insert(all.end(), p.metadataToEngine.begin(), p.metadataToEngine.end());
+            all.insert(all.end(), p.restoresToRekordbox.begin(), p.restoresToRekordbox.end());
+            all.insert(all.end(), p.cuesToEngine.begin(), p.cuesToEngine.end());
+            all.insert(all.end(), p.cuesToRekordbox.begin(), p.cuesToRekordbox.end());
+            all.insert(all.end(), p.cueMovesToEngine.begin(), p.cueMovesToEngine.end());
+            for (const auto &c : p.conflicts) {
+                all.insert(all.end(), c.rekordboxChoice.begin(), c.rekordboxChoice.end());
+                all.insert(all.end(), c.engineChoice.begin(), c.engineChoice.end());
+            }
+            return std::any_of(all.begin(), all.end(), edit);
+        };
+        for (const bool listedFirst : {true, false}) {
+            const std::string at = way + (listedFirst ? ", the one with its file listed first" : "");
+            const Track withFile = row("rekordbox", "1", there, 5);
+            const Track without = row("rekordbox", "2", gone, 2);
+            const std::vector<Track> rekordbox =
+                listedFirst ? std::vector<Track>{withFile, without} : std::vector<Track>{without, withFile};
+            Track engineRow = row("engine", "10", gone, 0);
+            engineRow.comment.clear();
+            engineRow.cues.clear();
+            const auto p = EngineUpdatePlanner::plan(inputOf(rekordbox, {engineRow}));
+            require(!pairs(p, "1", "10"), "nothing of the track with its file goes onto Engine's other row, or back" + at);
+            require(pairs(p, "2", "10"), "Engine's row is the one spelled as it" + at);
+        }
+    }
+
     // A path spelled the same everywhere costs no look at the stick, also
     // beside another file of its key.
     putFiles({Composed, Decomposed, Alone});
