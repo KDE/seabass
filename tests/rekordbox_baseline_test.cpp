@@ -728,6 +728,8 @@ void testRekeyed()
     assert((apart.playlists[0].members == Members{"own One", "no path"}) && "which of the two was in it is not known");
     assert((apart.declined
             == std::map<std::string, std::string>{{"track:own One", "b"},
+                                                  {"track:own Twin", "not known a"},
+                                                  {"track:own tWin", "not known a"},
                                                   {"member:7:own One", "c"},
                                                   {"member:7:own Twin", "not known"},
                                                   {"member:7:own tWin", "not known"},
@@ -743,6 +745,16 @@ void testRekeyed()
     const auto either = seabass::domain::rekeyed(answered, [](const std::string &path) { return "own " + path; });
     assert((either.declined
             == std::map<std::string, std::string>{{"member:7:own Twin", "not known"}, {"member:7:own tWin", "not known"}}));
+
+    // So may a value. The mark of a comment Seabass wrote names its text and
+    // holds for either; Engine's rating kept over rekordbox's asks anew.
+    answered.declined = {{"comment:twin", "written ab"}, {"cue:hot:2:twin", "a"}, {"rating:twin", "kept 3 over b"}};
+    const auto values = seabass::domain::rekeyed(answered, [](const std::string &path) { return "own " + path; });
+    const std::map<std::string, std::string> each{{"comment:own Twin", "written ab"},
+                                                  {"comment:own tWin", "written ab"},
+                                                  {"cue:hot:2:own Twin", "not known a"},
+                                                  {"cue:hot:2:own tWin", "not known a"}};
+    assert(values.declined == each);
 
     // And back, once one of them is gone and the key is shared again.
     const auto back = seabass::domain::rekeyed(apart, lowerKey);

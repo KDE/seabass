@@ -261,6 +261,25 @@ int main()
                         && out.membership[0].header.checkedByDefault,
                     "once put in, it is known" + way);
 
+            // In both libraries, at another place: who moved it?
+            const Track three = row("rekordbox", "3", Alone, 3, {{"Peak", 1, 7}});
+            const Track moved = row("rekordbox", "1", ours, 5, {{"Peak", 2, 7}});
+            RekordboxBaseline ordered = before;
+            RekordboxBaseline alone = recordOf({Alone}, 3);
+            ordered.tracks.push_back(alone.tracks[0]);
+            ordered.playlists[0].members = {alone.tracks[0].pathKey, before.tracks[0].pathKey};
+            const auto order = EngineUpdatePlanner::plan(
+                inputOf({three, moved, r2},
+                        {e, row("engine", "11", ours, 5, {{"Peak", 1, 1}}), row("engine", "12", Alone, 3, {{"Peak", 2, 1}})},
+                        ordered, peak));
+            require(!order.membership.empty()
+                        && std::all_of(order.membership.begin(), order.membership.end(),
+                                       [&](const MembershipEdit &m) {
+                                           return m.header.key == orderItemKey(7) && !m.header.checkedByDefault
+                                               && m.header.reasonText.find(words) != std::string::npos;
+                                       }),
+                    "an order changed on the player is not ticked to be put back" + way);
+
             // rekordbox took it out, or the DJ put it in in Engine.
             const auto theirsOnly = EngineUpdatePlanner::plan(
                 inputOf({row("rekordbox", "1", ours, 5), r2}, {e, row("engine", "11", ours, 5, {{"Peak", 1, 1}})}, before, peak));
@@ -283,6 +302,41 @@ int main()
             require(swap.membership.size() == 2 && has(MembershipEdit::Kind::Add, "1") && has(MembershipEdit::Kind::Remove, "12"),
                     "the track is offered in place of the other copy" + way);
             require(nothingTicked(swap), "and neither half of that is ticked" + way);
+        }
+        // A rating and a pad the DJ said no to, under the key both had.
+        {
+            RekordboxBaseline before = recordOf({ours, theirs}, 3);
+            for (BaselineTrack &t : before.tracks) {
+                t.comment = "";
+            }
+            const auto said = [](Track t) {
+                t.comment = "";
+                return t;
+            };
+            const std::vector<Track> rekordbox = {said(row("rekordbox", "1", ours, 5)), said(row("rekordbox", "2", theirs, 3))};
+            const std::vector<Track> engine = {said(row("engine", "10", theirs, 3)), said(row("engine", "11", ours, 3))};
+            const auto offered = EngineUpdatePlanner::plan(inputOf(rekordbox, engine, before));
+            require(offered.metadataToEngine.size() == 1 && offered.metadataToEngine[0].header.checkedByDefault
+                        && offered.cuesToEngine.size() == 1 && offered.cuesToEngine[0].header.checkedByDefault,
+                    "rekordbox's rating and pad are offered" + way);
+            const std::string shared = before.tracks[0].pathKey;
+            before.declined[ratingItemKey(shared)] = offered.metadataToEngine[0].header.rekordboxState;
+            for (const CueItemState &item : offered.cuesToEngine[0].header.cueItems) {
+                auto cue = parseItemKey(item.key);
+                cue->pathKey = shared;
+                before.declined[itemKey(*cue)] = item.rekordboxState;
+            }
+            const auto again = EngineUpdatePlanner::plan(inputOf(rekordbox, engine, before));
+            require(again.metadataToEngine.size() == 1 && !again.metadataToEngine[0].header.checkedByDefault
+                        && again.metadataToEngine[0].header.reasonText.find("left this out") != std::string::npos,
+                    "a rating declined for one of the two is not ticked" + way);
+            require(again.cuesToEngine.size() == 1 && !again.cuesToEngine[0].header.checkedByDefault,
+                    "nor is a pad" + way);
+            // Another one since: rekordbox changed it after the no.
+            const auto newer = EngineUpdatePlanner::plan(
+                inputOf({said(row("rekordbox", "1", ours, 4)), rekordbox[1]}, engine, before));
+            require(newer.metadataToEngine.size() == 1 && newer.metadataToEngine[0].header.checkedByDefault,
+                    "a rating changed after that is offered as any" + way);
         }
         // The record made after such a sync holds both, and reads as level.
         {
@@ -362,6 +416,7 @@ int main()
             require(nothingTicked(p) && nothingCrosses(p) && p.tracksToAdd.empty() && p.tracksToRemove.empty(),
                     "nothing is planned that is not sure" + at);
             require(asksToRemove(p, "10") && says(p, "two tracks"), "the dropped one is asked about, and why" + at);
+            require(!says(p, "only entry"), "Engine has the other one too" + at);
 
             // Out of Engine too: the other one's rating is Engine's own
             // change, whatever the record has for the one that is gone.
@@ -385,6 +440,7 @@ int main()
                             && crossed.tracksToRemove.empty(),
                         "one in each library: nothing is ticked" + at);
                 require(asksToRemove(crossed, "10") && says(crossed, "two tracks"), "and Engine's is asked about" + at);
+                require(says(crossed, "Engine DJ's only entry"), "with what Remove takes, if they are one file" + at);
             }
 
             // Both in both: nothing to do, and nothing to clean up.
