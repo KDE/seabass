@@ -661,6 +661,7 @@ std::uint64_t SaveContext::releaseAutomaticBackupsIfTight(const infrastructure::
         for (const UndoableBackup &backup : m_backups) {
             thisSave.insert(backup.id.toStdString());
         }
+        const bool undone = !m_undoRecords.empty();
         // Carry On's put-back, gone through: the records it restored from
         // are no longer needed and may be released. The note stops naming
         // them first, so a pull in between does not leave it naming a
@@ -694,6 +695,22 @@ std::uint64_t SaveContext::releaseAutomaticBackupsIfTight(const infrastructure::
             m_undoRecords.clear();
             m_noteStands = false;
             m_noteBefore.reset();
+        }
+        // What an undo that stays on offer restores from: the last save's
+        // records where this one made none and removed nothing for good, and
+        // whatever the note on the stick names by now.
+        if (!undone && m_backups.empty() && !m_removedWithoutUndoCopy) {
+            thisSave.insert(m_undoMayNeed.begin(), m_undoMayNeed.end());
+        }
+        if (hasStick()) {
+            const auto note = infrastructure::backup::readInterruptedSaveNote(
+                infrastructure::backup::backupDirForStickRoot(stickRoot()));
+            if (note.unreadable) {
+                log().record("save: the stick is short of room, but no automatic backup was deleted: the note of an "
+                             "earlier unfinished save cannot be read, so any of them may belong to that save");
+                return 0;
+            }
+            thisSave.insert(note.ids.begin(), note.ids.end());
         }
         std::vector<std::string> released;
         const std::uint64_t freed = archiveStore().releaseAutomaticBackups(headroom - space.freeBytes, thisSave, &released);
