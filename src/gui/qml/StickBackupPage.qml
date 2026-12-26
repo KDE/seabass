@@ -187,6 +187,9 @@ Page {
     }
     function beginOrEndWait() {
         if (waitingForBackup) {
+            // The backup goes on (a pulled stick back, #232): what was said
+            // about the pulled stick is no longer true.
+            messagePopup.close();
             beginWait();
         } else {
             // A run that stops without an outcome (cancelled with a decision
