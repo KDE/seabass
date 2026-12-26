@@ -376,7 +376,7 @@ ChangeOutcome DeleteTracksChange::apply(SaveContext &ctx)
         bool deletedBefore = false;
         std::vector<Resolved> doomed;
         for (const auto &e : m_entries) {
-            if (deletedAlready(deletedFiles, e, folders)) {
+            if (deletedAlready(deletedFiles, e, ask.folders)) {
                 deletedBefore = true;
                 continue;
             }
