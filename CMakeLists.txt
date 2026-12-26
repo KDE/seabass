@@ -4426,6 +4426,13 @@ target_include_directories(backup_mac_spelling_test PRIVATE src)
 target_link_libraries(backup_mac_spelling_test PRIVATE ZLIB::ZLIB SQLite::SQLite3)
 add_test(NAME backup_mac_spelling_test COMMAND backup_mac_spelling_test)
 
+# #489: an archive of Seabass 1.1 ends with a comment, its mark of names as stored.
+add_executable(backup_marked_archive_test tests/backup_marked_archive_test.cpp)
+target_link_libraries(backup_marked_archive_test PRIVATE seabass_core_testing)
+target_include_directories(backup_marked_archive_test PRIVATE src tests)
+target_link_libraries(backup_marked_archive_test PRIVATE ZLIB::ZLIB SQLite::SQLite3)
+add_test(NAME backup_marked_archive_test COMMAND backup_marked_archive_test)
+
 add_executable(restore_over_old_log_test src/application/use_cases/clone_stick.cpp tests/restore_over_old_log_test.cpp)
 target_link_libraries(restore_over_old_log_test PRIVATE seabass_core_testing)
 target_include_directories(restore_over_old_log_test PRIVATE src tests)
