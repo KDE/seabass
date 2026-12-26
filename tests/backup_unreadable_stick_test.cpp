@@ -466,6 +466,42 @@ void aCloneSaysSo()
            "a clone of a stick that is gone: refused, the target is not touched");
 }
 
+// With nothing earlier to carry it from, what could not be read is missing
+// from the backup, and the backup says so.
+void whatWasNotReadIsNotComplete()
+{
+    for (const auto &[step, path] : {std::pair{WalkStep::Open, "Contents/Album"}, std::pair{WalkStep::List, "Contents/Album/"},
+                                     std::pair{WalkStep::Look, "Contents/Album"}}) {
+        Fixture f;
+        failAt(step, path);
+        const BackupStickOutcome outcome = BackupStick::execute(f.options);
+        expect(outcome.partOfStickNotRead && manifestOf(f.archive).status == BackupStatus::PartialSkipped,
+               std::string("first backup, not read: ") + path + ": not complete");
+    }
+    Fixture f;
+    f.backUp();
+    writeFile(f.stick / "Contents" / "New" / "n.mp3", "new");
+    failAt(WalkStep::Open, "Contents/New");
+    const BackupStickOutcome outcome = BackupStick::execute(f.options);
+    expect(outcome.status != BackupOutcomeStatus::NothingToDo && outcome.partOfStickNotRead
+               && manifestOf(f.archive).status == BackupStatus::PartialSkipped,
+           "a new folder that cannot be read: not nothing to do, not complete");
+}
+
+// The system's own folders that a healthy stick lets nobody read are not
+// missing from a backup.
+void aHealthySticksOwnFoldersDoNotCount()
+{
+    for (const std::string path : {"lost+found", ".Trash-1000", "found.000", ".DocumentRevisions-V100"}) {
+        Fixture f;
+        writeFile(f.stick / path / "x", "x");
+        failAt(WalkStep::Open, path);
+        const BackupStickOutcome outcome = BackupStick::execute(f.options);
+        expect(!outcome.partOfStickNotRead && manifestOf(f.archive).status == BackupStatus::Complete,
+               path + " cannot be read: the backup is complete");
+    }
+}
+
 }  // namespace
 
 int main()
@@ -480,6 +516,8 @@ int main()
     aFolderCannotBeRead();
     oneFileOfADatabaseCannotBeRead();
     aCloneSaysSo();
+    whatWasNotReadIsNotComplete();
+    aHealthySticksOwnFoldersDoNotCount();
     assert(failures == 0);
     std::cout << "backup_unreadable_stick_test: ok\n";
     return failures == 0 ? 0 : 1;

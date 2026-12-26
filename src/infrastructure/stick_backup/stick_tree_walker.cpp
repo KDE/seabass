@@ -25,8 +25,10 @@ namespace fs = std::filesystem;
 namespace
 {
 
-constexpr std::array<std::string_view, 5> ExcludedRootDirectories = {
-    "System Volume Information", "$RECYCLE.BIN", ".Trashes", ".Spotlight-V100", ".fseventsd",
+// macOS lets nobody list .DocumentRevisions-V100 (d--x--x--x, root's).
+constexpr std::array<std::string_view, 6> ExcludedRootDirectories = {
+    "System Volume Information", "$RECYCLE.BIN",    ".Trashes",
+    ".Spotlight-V100",           ".fseventsd",      ".DocumentRevisions-V100",
 };
 constexpr std::string_view WriteLockPath = "Seabass/backups/.write.lock";
 // The browse cache's own marker. A backup taken from one must not carry
@@ -86,6 +88,22 @@ bool isExcludedFromBackup(std::string_view relativePath, bool isDirectory)
         return true;
     }
     return !isDirectory && engine::isSqliteShmFile(lastComponent(relativePath));
+}
+
+bool isUnreadableOnAHealthyStick(std::string_view place)
+{
+    if (place.ends_with('/')) {
+        place.remove_suffix(1);
+    }
+    if (isExcludedFromBackup(place, true) || isExcludedFromBackup(place, false)) {
+        return true;
+    }
+    const std::string_view first = firstComponent(place);
+    // chkdsk writes FOUND.000 on FAT, found.000 on NTFS.
+    std::string found(first.substr(0, 6));
+    std::transform(found.begin(), found.end(), found.begin(),
+                   [](char c) { return c >= 'a' && c <= 'z' ? static_cast<char>(c - 'a' + 'A') : c; });
+    return first == "lost+found" || first == ".TemporaryItems" || found == "FOUND." || first.starts_with(".Trash-");
 }
 
 std::int64_t toUnixSeconds(fs::file_time_type time)
