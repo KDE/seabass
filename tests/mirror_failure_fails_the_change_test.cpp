@@ -169,6 +169,21 @@ bool waitsForDeletion(const fs::path &pioneerRoot, const std::string &filePath)
     return pendingDeletionBytes(pioneerRoot).find("\"" + asListed + "\"") != std::string::npos;
 }
 
+// Whether that file waits and no other does. Asked where a file must NOT be
+// listed: the one that must be shows, in the same list, that a listed file
+// is found, and the count leaves no room for the other under any spelling.
+bool onlyThisWaitsForDeletion(const fs::path &pioneerRoot, const std::string &filePath)
+{
+    const std::string list = pendingDeletionBytes(pioneerRoot);
+    const auto lines = std::count(list.begin(), list.end(), '\n');
+    if (lines == 1 && waitsForDeletion(pioneerRoot, filePath)) {
+        return true;
+    }
+    std::cerr << "expected this file alone to wait for deletion: " << filePath << "\nthe list has " << lines
+              << " line(s):\n" << list << std::endl;
+    return false;
+}
+
 // One group to clean up, built by hand rather than through the planner:
 // which two copies the fixture happens to offer is not the point here,
 // only that both halves of the library list them. withAnExtraCue picks
@@ -854,13 +869,14 @@ int main()
     // that pair could never be cleaned up at all.
     {
         const fs::path root = freshCopy("seabass_cleanup_same_row");
-        const std::vector<Track> pair = mirroredTracks(root, 2, false);
-        assert(pair.size() == 2);
+        const std::vector<Track> pair = mirroredTracks(root, 3, false);
+        assert(pair.size() == 3);
         Track doomed = pair[1];
         doomed.filePath = pair[0].filePath;  // a second row for the kept copy's file
+        const Track &other = pair[2];         // a copy with a file of its own
         const auto before = snapshot(root);
 
-        const SaveLoopResult result = runOne(root, cleanupChange(root, pair[0], {doomed}, false));
+        const SaveLoopResult result = runOne(root, cleanupChange(root, pair[0], {doomed, other}, false));
         if (!result.error.isEmpty()) {
             std::cerr << "cleanup-same-row: refused a group whose two rows are one row in the mirror: "
                       << result.error.toStdString() << "\n";
@@ -873,6 +889,7 @@ int main()
         // Files page, where it would sit for good: the resolver will not
         // delete a file the library still references, and never clears
         // an entry it will not act on.
+        assert(onlyThisWaitsForDeletion(root, other.filePath) && "the copy with its own file waits, alone");
         assert(!waitsForDeletion(root, pair[0].filePath)
                && "the file being kept is not scheduled for deletion");
         std::error_code ec;
@@ -888,17 +905,19 @@ int main()
     // documents), and put the kept track on the deletion list.
     {
         const fs::path root = freshCopy("seabass_cleanup_same_file_spelling");
-        const std::vector<Track> pair = mirroredTracks(root, 2, false);
-        assert(pair.size() == 2);
+        const std::vector<Track> pair = mirroredTracks(root, 3, false);
+        assert(pair.size() == 3);
         Track doomed = pair[1];
         doomed.filePath = pair[0].filePath;
         std::transform(doomed.filePath.begin(), doomed.filePath.end(), doomed.filePath.begin(),
                        [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
         assert(doomed.filePath != pair[0].filePath && "the fixture path must have letters to re-spell");
+        const Track &other = pair[2];  // a copy with a file of its own
 
-        const SaveLoopResult result = runOne(root, cleanupChange(root, pair[0], {doomed}, false));
+        const SaveLoopResult result = runOne(root, cleanupChange(root, pair[0], {doomed, other}, false));
         assert(result.error.isEmpty());
         assert(result.appliedIds.size() == 1);
+        assert(onlyThisWaitsForDeletion(root, other.filePath) && "the copy with its own file waits, alone");
         assert(!waitsForDeletion(root, pair[0].filePath)
                && "the kept file is not scheduled under its own spelling");
         assert(!waitsForDeletion(root, doomed.filePath)
