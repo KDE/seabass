@@ -200,10 +200,12 @@ struct BackupStickOutcome
     // That, or a root that listed only in part, or a place that could not
     // be read with no earlier backup to carry it from.
     bool partOfStickNotRead = false;
-    // A restore of this stick stopped and may have left a database without
-    // its log (#481): RestoreUnfinishedSentence is among the warnings, and
-    // the backup is not called complete.
-    bool restoreUnfinished = false;
+    // A first backup of a stick a restore stopped on, which may have left a
+    // database without its log (#481): what to do, starting with
+    // RestoreUnfinishedSentence. Also among the warnings; the backup is not
+    // called complete. An update of such a stick changes nothing and ends
+    // with Failed and the same advice as its message.
+    std::string unfinishedRestore;
     std::uint64_t bytesRead = 0;
     std::uint64_t archiveBytes = 0;
     std::uint64_t deadBytes = 0;

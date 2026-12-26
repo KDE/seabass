@@ -246,6 +246,34 @@ void partOfStickNotReadPlusWarningsKeepsItsOwnWords()
 
 }  // namespace
 
+// A restore of this stick stopped and left a log aside (#481): a first
+// backup says the way out first, not a count of warnings; an update changes
+// nothing and says so.
+void anUnfinishedRestoreSaysTheWayOut()
+{
+    Fixture f;
+    const fs::path catalog = seabass::pathFromUtf8(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "anonymized_library"
+                             / "rekordbox" / "rekordbox" / "export.pdb";
+    assert(fs::is_regular_file(catalog) && "the anonymized export.pdb fixture is missing");
+    fs::create_directories(f.stick / "PIONEER" / "rekordbox");
+    fs::copy_file(catalog, f.stick / "PIONEER" / "rekordbox" / "export.pdb");
+    writeFile(f.stick / "PIONEER" / "rekordbox" / "exportLibrary.db", std::string(4096, 'o'));
+    writeFile(f.stick / "PIONEER" / "rekordbox" / "exportLibrary.db-wal.seabass-restore-aside", std::string(400, 'l'));
+    f.open(QStringLiteral("MYSTICK"), f.stick / "PIONEER", {});
+    for (const bool update : {false, true}) {
+        f.backUpAndSettle();
+        const QString message = update ? f.page->errorMessage() : f.page->statusMessage();
+        const std::string what = update ? "unfinished-restore case, an update: " : "unfinished-restore case, a first backup: ";
+        expect(message.startsWith(QStringLiteral("A restore of this stick did not finish. Restore again, then back up."))
+                   && message.contains(QStringLiteral("PIONEER/rekordbox/exportLibrary.db-wal.seabass-restore-aside"))
+                   && message.contains(QStringLiteral("The backup was not changed.")) == update
+                   && !message.contains(QStringLiteral("Some files")),
+               what + "the result says the way out first, and names the file", message.toStdString());
+        expect(!f.feedback.empty() && f.feedback.back().first == message && f.feedback.back().second,
+               what + "the popup is shown the same words");
+    }
+}
+
 int main(int argc, char **argv)
 {
     qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
@@ -260,6 +288,7 @@ int main(int argc, char **argv)
     cleanRunStillSaysDone();
     nothingToDoStillSaysWarnings();
     partOfStickNotReadPlusWarningsKeepsItsOwnWords();
+    anUnfinishedRestoreSaysTheWayOut();
 
     fs::remove_all(sandbox, ec);
     if (failures > 0) {

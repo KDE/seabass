@@ -158,6 +158,13 @@ CloneStickOutcome CloneStick::execute(const CloneStickOptions &options, Progress
     case RestoreSummary::Status::Cancelled: outcome.status = CloneStickOutcome::Status::Cancelled; break;
     case RestoreSummary::Status::Failed: outcome.status = CloneStickOutcome::Status::RestoreFailed; break;
     }
+    if (!backup.unfinishedRestore.empty()) {
+        // The source stick waits for a restore to finish (#481).
+        outcome.restore.warnings.push_back("On the source stick: " + backup.unfinishedRestore);
+        if (outcome.status == CloneStickOutcome::Status::Cloned) {
+            outcome.status = CloneStickOutcome::Status::ClonedWithProblems;
+        }
+    }
     if (backup.partOfStickNotRead) {
         outcome.restore.warnings.push_back(
             backup.keptUnseen > 0

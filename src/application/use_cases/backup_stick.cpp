@@ -853,22 +853,28 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
     // backup meant to capture and could not.
     const std::size_t walkWarnings = outcome.warnings.size();
     // A restore that stopped can leave a database without its log: the log
-    // moved aside, or the backup's own log not yet written (#481). Such a
-    // stick is not backed up as complete; a restore that finishes it is
-    // the way out.
-    outcome.restoreUnfinished =
-        std::any_of(plan.walk.restoreLeftovers.begin(), plan.walk.restoreLeftovers.end(), [](const std::string &leftover) {
-            for (const std::string_view log : {std::string_view("-wal"), std::string_view("-journal")}) {
-                for (const std::string_view suffix : {RestoreAsideSuffix, RestoreSecondAsideSuffix, RestoreTempSuffix}) {
-                    if (engine::endsWith(leftover, std::string(log) + std::string(suffix))) {
-                        return true;
-                    }
+    // moved aside, or the backup's own log not yet written (#481). An update
+    // would replace the very copy that restore needs, so it changes nothing;
+    // a first backup goes on, and is not called complete. A restore that
+    // finishes is the way out; a file it cannot settle is named.
+    std::string inTheWay;
+    for (const std::string &leftover : plan.walk.restoreLeftovers) {
+        for (const std::string_view log : {std::string_view("-wal"), std::string_view("-journal")}) {
+            for (const std::string_view suffix : {RestoreAsideSuffix, RestoreSecondAsideSuffix, RestoreTempSuffix}) {
+                if (engine::endsWith(leftover, std::string(log) + std::string(suffix))) {
+                    inTheWay += (inTheWay.empty() ? "" : " and ") + leftover;
                 }
             }
-            return false;
-        });
-    if (outcome.restoreUnfinished) {
-        outcome.warnings.push_back(std::string(RestoreUnfinishedSentence));
+        }
+    }
+    if (!inTheWay.empty()) {
+        const std::string after = " If it still says so after that, move " + inTheWay + " off the stick.";
+        if (opened.manifest) {
+            outcome.message = std::string(RestoreUnfinishedSentence) + " The backup was not changed." + after;
+            return outcome;
+        }
+        outcome.unfinishedRestore = std::string(RestoreUnfinishedSentence) + after;
+        outcome.warnings.push_back(outcome.unfinishedRestore);
     }
     outcome.added = plan.diff.added.size();
     outcome.changed = plan.diff.changed.size();
@@ -884,7 +890,7 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
     const bool previousComplete = opened.manifest && opened.manifest->status == BackupStatus::Complete;
     if (opened.existedBefore && previousComplete && plan.filesToRead.empty() && plan.directoriesToAdd.empty()
         && plan.dbSetsToCapture.empty() && plan.diff.removed.empty() && !outcome.partOfStickNotRead
-        && !outcome.restoreUnfinished) {
+        && outcome.unfinishedRestore.empty()) {
         outcome.status = BackupOutcomeStatus::NothingToDo;
         outcome.archiveBytes = opened.archive->size();
         outcome.deadBytes = deadSpace(*opened.reader).deadBytes;
