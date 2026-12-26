@@ -27,6 +27,8 @@ struct PlaylistImportLook
     std::vector<std::string> playlistFiles;
     // Empty when no playlist file was found or with a refusal.
     std::optional<PlaylistImportSection> section;
+    // What was looked at, and on which stick (its library paths).
+    ImportRequest request;
 };
 
 // Walks each offered folder for playlist files (and takes an offered

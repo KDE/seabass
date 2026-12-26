@@ -6,12 +6,14 @@
 
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <set>
 
 #include "application/path_key.hpp"
 #include "domain/playlist_file.hpp"
 #include "domain/sync_planning.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
+#include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/cleanup/audio_file_walk.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -121,6 +123,7 @@ PlaylistImportLook lookForPlaylists(const ImportRequest &request, const applicat
                                     const ImportProgressSink &progress)
 {
     PlaylistImportLook look;
+    look.request = request;
     // The playlist files, and the audio they are resolved against.
     std::vector<std::string> candidates;
     std::vector<std::string> roots;
@@ -169,6 +172,23 @@ PlaylistImportLook lookForPlaylists(const ImportRequest &request, const applicat
             if (walked.insert(keyOf(member.path)).second) {
                 asked.offered.push_back(member.path);
             }
+        }
+    }
+    // The stick is read under its write lock: a save or a copy writing it
+    // now would leave playlists half written, and a clash missed.
+    std::vector<std::unique_ptr<infrastructure::backup::StickWriteLock>> lock;
+    const QString anyLibrary = request.rekordboxPath.isEmpty() ? request.enginePath : request.rekordboxPath;
+    if (!anyLibrary.isEmpty()) {
+        try {
+            lock = infrastructure::backup::acquireStickLocks(
+                {infrastructure::backup::backupDirForCatalogPath(anyLibrary.toStdString())});
+        } catch (const infrastructure::backup::StickBusyError &) {
+            look.refusal = "Another Seabass task is writing to this stick. Look for playlists again once it has "
+                           "finished.";
+            return look;
+        } catch (const std::exception &e) {
+            look.refusal = std::string("The stick could not be read for its playlists: ") + e.what();
+            return look;
         }
     }
     const PlannedImport planned = planTrackImportFor(asked, cancel, progress);

@@ -19,6 +19,7 @@
 #include "application/ports/cancellation_token.hpp"
 #include "engine_change_fixture.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
+#include "infrastructure/backup/stick_locks.hpp"
 #include "gui/edit/playlist_import_look.hpp"
 #include "gui/playlist_import_model.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -211,6 +212,77 @@ int main(int argc, char **argv)
         }
         assert(stopped);
         std::cout << "case 6 (cancelled during the look: stops) OK\n";
+    }
+
+    // 7. Another Seabass task writing the stick (its lock held): the look
+    //    does not read it half written, and says so.
+    {
+        auto held = infrastructure::backup::acquireStickLocks(
+            {infrastructure::backup::backupDirForCatalogPath(pathToUtf8(stick.pioneer))});
+        const PlaylistImportLook look = lookForPlaylists(requestFor(stick, {pathToUtf8(crate)}), never);
+        assert(!look.refusal.empty() && !look.section && look.playlistFiles.size() == 3);
+        std::cout << "case 7 (the stick locked by a writer: refused, not read) OK\n";
+    }
+
+    // 8. A playlist of that name in one library only, OneLibrary or
+    //    Engine: it clashes all the same.
+    for (const char *library : {"onelibrary", "engine"}) {
+        const std::string name = std::string("Only in ") + library;
+        const gui::SaveLoopResult saved = testing::saveChanges(
+            {std::make_shared<CreatePlaylistChange>(stick.pioneerPath(), stick.enginePath(), name,
+                                                    QStringList{QString::fromLatin1(library)})},
+            stick.pioneerPath(), stick.enginePath());
+        assert(saved.error.isEmpty());
+        const fs::path folder = computer / ("Crate " + std::string(library));
+        wav(folder / "e.wav", 1, library[0] == 'o' ? 8 : 9);
+        write(folder / (name + ".m3u"), "e.wav\n");
+        PlaylistImportLook look = lookForPlaylists(requestFor(stick, {pathToUtf8(folder)}), never);
+        assert(look.refusal.empty() && look.section && look.section->rows().size() == 1);
+        const PlaylistImportRow &row = look.section->rows()[0];
+        if (row.stickName != name || look.section->ready()) {
+            std::cerr << "case 8: no clash with the " << library << "-only playlist\n";
+            assert(false);
+        }
+        std::cout << "case 8 (a playlist only in " << library << ": asks) OK\n";
+    }
+
+    // 9. A playlist that names itself and one through a link onto the
+    //    stick: the first is a problem, not a loop; the second is pinned as
+    //    the plan answers it today (re-spelled onto the stick: unanswered).
+    {
+        const fs::path folder = computer / "Crate5";
+        wav(folder / "f.wav", 1, 10);
+        write(folder / "Self.m3u", "f.wav\nSelf.m3u\n");
+#ifndef _WIN32
+        fs::create_directory_symlink(stick.root / "Contents" / "Crate2", computer / "to the stick");
+        write(folder / "Linked.m3u", "../to the stick/x.wav\n");
+#endif
+        const PlaylistImportLook look = lookForPlaylists(requestFor(stick, {pathToUtf8(folder)}), never);
+        assert(look.refusal.empty() && look.section);
+        const PlaylistImportRow &self = rowNamed(*look.section, "Self");
+        assert(self.members.size() == 1 && self.problems.size() == 1);
+        assert(self.problems[0].match == domain::EntryMatch::NestedPlaylist);
+#ifndef _WIN32
+        const PlaylistImportRow &linked = rowNamed(*look.section, "Linked");
+        assert(linked.members.size() == 1);
+        // The plan has the file by its place on the stick, the playlist by
+        // the link: no answer, so it is not imported (S4 to settle).
+        assert(linked.members[0].outsideFolder && !linked.members[0].plan);
+        fs::remove(computer / "to the stick");
+#endif
+        std::cout << "case 9 (a playlist naming itself; one through a link onto the stick) OK\n";
+    }
+
+    // 10. A library on the stick that cannot be read: refused, never "no
+    //     clash".
+    {
+        const testing::EngineChangeStick broken =
+            testing::makeEngineChangeStick(pathFromUtf8(argv[1]), "playlist_import_look_broken");
+        write(broken.engine / "Database2" / "m.db", "not a database");
+        const PlaylistImportLook look = lookForPlaylists(requestFor(broken, {pathToUtf8(crate)}), never);
+        assert(!look.refusal.empty() && !look.section);
+        fs::remove_all(broken.root);
+        std::cout << "case 10 (a library that cannot be read: refused) OK\n";
     }
 
     fs::remove_all(computer);
