@@ -651,15 +651,33 @@ void incompleteBackup(const Kind &kind)
             expect(!BackupStick::execute(c.backup).warnings.empty(), kind.name + ": the backup could not read everything");
             const RestorePreview preview = c.preview(c.target);
             const RestoreSummary summary = c.restore(c.target, exact);
-            const std::size_t held = kind.encrypted ? 1 : 0;
-            expect(preview.filesHeldBack == held && summary.filesHeldBack == held && preview.filesUnchanged == 0 && summary.filesUnchanged == 0,
-                   kind.name + ", the backup could not read a track" + how + ": a database left as it is counts as held back, not as there ("
+            // The backup notes the track it could not read, and nothing about the database: the log
+            // came later (#484). m.db's fingerprint says so as well.
+            expect(preview.filesHeldBack == 0 && summary.filesHeldBack == 0 && preview.filesUnchanged == 0 && summary.filesUnchanged == 0,
+                   kind.name + ", the backup could not read a track" + how + ": the database is written, not held back ("
                        + std::to_string(preview.filesHeldBack) + " and " + std::to_string(preview.filesUnchanged) + ", then "
                        + std::to_string(summary.filesHeldBack) + " and " + std::to_string(summary.filesUnchanged) + ")");
-            // m.db's fingerprint says that it had no log. Device Library Plus's has none.
-            expect(c.on(c.target) == (kind.encrypted ? c.before : c.backedUp)
-                       && saysAbout(summary.warnings, "left as it is on this drive") == kind.encrypted,
+            expect(c.on(c.target) == c.backedUp && !saysAbout(summary.warnings, "left as it is on this drive"),
                    kind.name + ", the backup could not read a track" + how + ": " + summaryOf(c.on(c.target)));
+        }
+        if (kind.encrypted) {
+            // An update that could not read the database keeps its old copy, and notes it: the log on the
+            // stick may be one it missed. (m.db is read as a set, and never by halves.)
+            Case c(kind);
+            c.makeSource(true, false);
+            c.makeTarget(Stick::OnlyTheLogIsNewer);
+            c.backUp();
+            fs::last_write_time(c.source / kind.relative, seabass::infrastructure::stick_backup::fromUnixSeconds(Mtime + 60));
+            c.backup.readLimitForTesting = [&kind](const std::string &path) {
+                return path == seabass::pathToGenericUtf8(kind.relative) ? std::optional<std::uint64_t>(100) : std::nullopt;
+            };
+            expect(!BackupStick::execute(c.backup).warnings.empty(), kind.name + ": the update could not read the database");
+            const RestorePreview preview = c.preview(c.target);
+            const RestoreSummary summary = c.restore(c.target, exact);
+            expect(preview.filesHeldBack == 1 && summary.filesHeldBack == 1 && c.on(c.target) == c.before
+                       && saysAbout(summary.warnings, "left as it is on this drive"),
+                   kind.name + ", the update could not read the database" + how + ": left as it is, held back, and said ("
+                       + summaryOf(c.on(c.target)) + ")");
         }
     }
 }
@@ -674,8 +692,12 @@ void incompleteBackupOverTheOldDamage(const Kind &kind)
     fs::copy_file(c.source / kind.relative, c.target / kind.relative, fs::copy_options::overwrite_existing);
     fs::last_write_time(c.target / kind.relative, fs::last_write_time(c.source / kind.relative));
     const std::string log = readFile((c.target / kind.relative).concat("-wal"));
-    c.backup.readLimitForTesting = [](const std::string &path) {
-        return path.ends_with(".mp3") ? std::optional<std::uint64_t>(100) : std::nullopt;
+    // An update that could not read the database: the old log beside it may be one it missed.
+    c.backUp();
+    fs::last_write_time(c.source / kind.relative, seabass::infrastructure::stick_backup::fromUnixSeconds(Mtime + 60));
+    c.backup.readLimitForTesting = [&kind](const std::string &path) {
+        return path == seabass::pathToGenericUtf8(kind.relative) || path.ends_with(".mp3") ? std::optional<std::uint64_t>(100)
+                                                                                          : std::nullopt;
     };
     BackupStick::execute(c.backup);
     const std::string label = kind.name + ", an incomplete backup over the old damage";

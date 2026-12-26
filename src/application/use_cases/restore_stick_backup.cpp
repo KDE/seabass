@@ -46,6 +46,7 @@
 #include "infrastructure/stick_backup/archive_recovery.hpp"
 #include "infrastructure/stick_backup/archive_updater.hpp"
 #include "infrastructure/stick_backup/archive_vacuum.hpp"
+#include "infrastructure/stick_backup/not_read_note.hpp"
 #include "infrastructure/stick_backup/posix_archive_file.hpp"
 #include "infrastructure/stick_backup/restore_path_sanitizer.hpp"
 #include "infrastructure/stick_backup/restored_databases.hpp"
@@ -707,6 +708,19 @@ RestorePlan planRestore(const Zip64Reader &reader, const BackupManifest &manifes
         }
     }
     const bool backupReadAll = extrasStayReason(manifest).empty();
+    // What a backup that ran to its end without reading everything notes it
+    // did not get (#484). A log on the target it does not name, beside a
+    // database it does not name, was not on the stick then: it came later.
+    // Without a note, any log may be one the backup missed.
+    const std::optional<infrastructure::stick_backup::NotReadNote> notRead =
+        backupReadAll ? std::nullopt : infrastructure::stick_backup::notReadNoteOf(reader, manifest);
+    const auto mayHaveMissed = [&notRead](const PlannedEntry &member) {
+        if (!notRead) {
+            return true;
+        }
+        const std::string main = pathToGenericUtf8(member.relative);
+        return notRead->names(main) || notRead->names(main + "-wal") || notRead->names(main + "-journal");
+    };
     for (const PlannedEntry &member : databaseFiles) {
         if (setsToWrite.count(member.setMainPath) != 0 || plan.setsAsRestored.count(member.setMainPath) != 0) {
             continue;
@@ -714,7 +728,7 @@ RestorePlan planRestore(const Zip64Reader &reader, const BackupManifest &manifes
         if (const std::string logs = logsTheBackupLacks(targetRoot, member, plan.backupPaths); !logs.empty()) {
             // The database looks like the backup's, and its log may be the
             // one the backup could not read, which this database needs.
-            if (backupReadAll) {
+            if (backupReadAll || !mayHaveMissed(member)) {
                 setsToWrite.insert(member.setMainPath);
             } else {
                 plan.setsLeftWithLog.emplace(member.name, logs);

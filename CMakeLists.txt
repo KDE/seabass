@@ -748,6 +748,7 @@ add_library(seabass_core STATIC
     src/infrastructure/stick_backup/stick_tree_walker.cpp
     src/infrastructure/stick_backup/stat_diff.cpp
     src/infrastructure/stick_backup/sqlite_db_set.cpp
+    src/infrastructure/stick_backup/not_read_note.cpp
     src/infrastructure/stick_backup/restored_databases.cpp
     src/infrastructure/stick_backup/library_catalog_mtime.cpp
     src/infrastructure/stick_backup/archive_compactor.cpp
@@ -999,6 +1000,7 @@ add_library(seabass_core_testing STATIC
     src/infrastructure/stick_backup/archive_updater.cpp
     src/infrastructure/stick_backup/library_catalog_mtime.cpp
     src/infrastructure/stick_backup/sqlite_db_set.cpp
+    src/infrastructure/stick_backup/not_read_note.cpp
     src/infrastructure/stick_backup/restored_databases.cpp
     src/infrastructure/stick_backup/stat_diff.cpp
     src/infrastructure/stick_backup/zip64_reader.cpp
@@ -8312,6 +8314,13 @@ target_link_libraries(backup_restore_test PRIVATE seabass_core_testing)
 target_include_directories(backup_restore_test PRIVATE src)
 target_link_libraries(backup_restore_test PRIVATE ZLIB::ZLIB SQLite::SQLite3)
 add_test(NAME backup_restore_test COMMAND backup_restore_test)
+
+# #484: a backup that could not read everything notes what it did not get, where Seabass 1.0 does not look.
+add_executable(backup_not_read_note_test tests/backup_not_read_note_test.cpp)
+target_link_libraries(backup_not_read_note_test PRIVATE seabass_core_testing)
+target_include_directories(backup_not_read_note_test PRIVATE src tests)
+target_link_libraries(backup_not_read_note_test PRIVATE ZLIB::ZLIB SQLite::SQLite3)
+add_test(NAME backup_not_read_note_test COMMAND backup_not_read_note_test)
 
 add_executable(restore_over_old_log_test src/application/use_cases/clone_stick.cpp tests/restore_over_old_log_test.cpp)
 target_link_libraries(restore_over_old_log_test PRIVATE seabass_core_testing)

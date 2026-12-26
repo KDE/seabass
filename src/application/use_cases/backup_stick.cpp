@@ -32,6 +32,7 @@
 #include "infrastructure/stick_backup/archive_stats.hpp"
 #include "infrastructure/stick_backup/archive_updater.hpp"
 #include "infrastructure/stick_backup/file_entry_source.hpp"
+#include "infrastructure/stick_backup/not_read_note.hpp"
 #include "infrastructure/stick_backup/posix_archive_file.hpp"
 #include "infrastructure/stick_backup/sqlite_db_set.hpp"
 #include "infrastructure/stick_backup/stat_diff.hpp"
@@ -132,8 +133,23 @@ private:
 // The run's own warnings are appended because they say what is NOT in
 // the archive at all -- a file whose open failed leaves no row behind to
 // find later.
-std::string salvageLogText(const BackupManifest &manifest, const std::vector<std::string> &warnings)
+// `salvage`: the stick was read-only, or a file is here only in part. Else
+// a backup of a healthy stick that could not read everything, which says
+// only that, and what.
+std::string salvageLogText(const BackupManifest &manifest, const std::vector<std::string> &warnings,
+                           const std::optional<NotReadNote> &notRead, bool salvage)
 {
+    if (!salvage) {
+        std::string out = "This backup could not read everything on the stick.\n";
+        if (!warnings.empty()) {
+            out += "\nWhat this run could not do:\n";
+            for (const std::string &warning : warnings) {
+                out += "  " + warning + "\n";
+            }
+        }
+        out += "\nThe lines below list what is not in this backup as it was on the stick, for Seabass to read.\n\n";
+        return out + serializeNotReadNote(*notRead);
+    }
     std::string out = "This backup was taken off a stick that could not be read in full.\n"
                       "Some of the files below are here only in part, and some are not here at all.\n\n";
     std::size_t partial = 0;
@@ -157,6 +173,10 @@ std::string salvageLogText(const BackupManifest &manifest, const std::vector<std
     out += "\nThe authoritative record is SEABASS-MANIFEST.tsv: each row's eighth\n"
            "field is the size the file had on the stick, where the archive holds\n"
            "less than that. This file is the readable companion to it.\n";
+    if (notRead) {
+        out += "\nThe lines below list what is not in this backup as it was on the stick, for Seabass to read.\n\n"
+            + serializeNotReadNote(*notRead);
+    }
     return out;
 }
 
@@ -2005,6 +2025,7 @@ BackupStickOutcome BackupStick::executeRun(const BackupStickOptions &options, Pr
     // beside a database since, is compared with what the archive holds.
     // Not on a read-only stick, which cannot change, nor when the stick
     // went or DJ software started: that is said already.
+    std::vector<std::string> changedSince;
     if (!options.sourceReadOnly && !gone && !conflict) {
         std::set<std::string> checked = copiedThisRun;
         for (const TreeEntry *entry : plan.carried) {
@@ -2017,7 +2038,6 @@ BackupStickOutcome BackupStick::executeRun(const BackupStickOptions &options, Pr
         const auto isCatalog = [](const std::string &path) {
             return path.starts_with("PIONEER/") || path.starts_with("Engine Library/");
         };
-        std::vector<std::string> changedSince;
         for (const ManifestRow &row : manifest.rows) {
             if (row.kind != ManifestRow::Kind::File || !isCatalog(row.path) || checked.count(row.path) == 0) {
                 continue;
@@ -2112,8 +2132,40 @@ BackupStickOutcome BackupStick::executeRun(const BackupStickOptions &options, Pr
     const bool holdsATruncatedFile = std::any_of(manifest.rows.begin(), manifest.rows.end(),
                                                   [](const ManifestRow &row) { return row.salvagedFromSize != 0; });
     const bool anythingToSalvageLog = holdsATruncatedFile || (options.sourceReadOnly && !outcome.warnings.empty());
-    if (anythingToSalvageLog) {
-        const std::string log = salvageLogText(manifest, outcome.warnings);
+    // A backup that ran to its end and could not read everything notes what
+    // it lacks (#484): every file the walk found that it does not hold as
+    // the stick had it, and every place the walk could not look into. A
+    // restore then knows a log it lacks from one that came later.
+    std::optional<NotReadNote> notRead;
+    if (manifest.status == BackupStatus::PartialSkipped && !manifest.wholeLibraryFrom()) {
+        notRead.emplace();
+        notRead->createdAtUnix = manifest.createdAtUnix;
+        std::map<std::string_view, const ManifestRow *> rowsByPath;
+        for (const ManifestRow &row : manifest.rows) {
+            rowsByPath.emplace(row.path, &row);
+        }
+        std::set<std::string> named(changedSince.begin(), changedSince.end());
+        for (const TreeEntry &entry : plan.walk.entries) {
+            if (entry.isDirectory) {
+                continue;
+            }
+            const auto found = rowsByPath.find(entry.relativePath);
+            const ManifestRow *row = found == rowsByPath.end() ? nullptr : found->second;
+            const bool asOnStick = row != nullptr && row->kind == ManifestRow::Kind::File && row->salvagedFromSize == 0
+                && (row->stickSize != 0 ? row->stickSize : row->size) == entry.size
+                && (row->stickSize != 0 ? row->stickMtimeUnix : row->mtimeUnix) == entry.mtimeUnix;
+            if (!asOnStick) {
+                named.insert(entry.relativePath);
+            }
+        }
+        notRead->files.assign(named.begin(), named.end());
+        notRead->places = outcome.placesNotRead;
+        if (plan.walk.rootListedInPart) {
+            notRead->places.push_back({});  // the whole stick
+        }
+    }
+    if (anythingToSalvageLog || notRead) {
+        const std::string log = salvageLogText(manifest, outcome.warnings, notRead, anythingToSalvageLog);
         try {
             updater.appendFromMemory(std::string(SalvageLogEntryName), manifest.createdAtUnix,
                                      std::as_bytes(std::span<const char>(log.data(), log.size())));
