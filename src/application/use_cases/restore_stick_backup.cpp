@@ -631,6 +631,9 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
     if (row == nullptr) {
         return entry.name + " is not described by the backup's manifest; not restored";
     }
+    if (const std::error_code doubt = infrastructure::doubtAboutName(destination)) {
+        return "could not write " + entry.name + ": " + doubt.message();
+    }
     fs::path temp = destination;
     temp += std::string(TempSuffix);
     std::error_code ec;

@@ -6,6 +6,7 @@
 
 #include "application/path_key.hpp"
 #include "infrastructure/long_paths.hpp"
+#include "infrastructure/paths/twin_names.hpp"
 
 #include <system_error>
 
@@ -44,12 +45,62 @@ bool stillThere(const fs::path &prefixed)
     return !fs::status_known(status) || fs::exists(status);
 }
 
+// Calls `act` for the other spellings of `target`'s name under which the
+// volume may have stored the entry it resolves `target` to (composed or
+// decomposed accented letters), until it answers true: a Mac finds it by
+// either, and then removes it (exFAT) by the stored one only (#478).
+// Composed first, as Windows and Linux write names, and only then as the
+// folder lists it, which is how a Mac wrote it.
+template<class Act>
+void tryOtherSpellings(const fs::path &target, Act act)
+{
+    // equivalent() confirms one inode, not one directory entry, and it
+    // resolves symlinks -- hence the check for one, so that a link pointing
+    // at the same file is never the thing that gets acted on.
+    const auto sameEntry = [&target](const fs::path &candidate) {
+        std::error_code linkEc;
+        std::error_code sameEc;
+        return !fs::is_symlink(fs::symlink_status(longPathSafe(candidate), linkEc))
+            && fs::equivalent(longPathSafe(target), longPathSafe(candidate), sameEc) && !sameEc;
+    };
+    const fs::path composed = fromUtf8(application::composedPathSpelling(toUtf8(target)));
+    if (composed != target && sameEntry(composed) && act(composed)) {
+        return;
+    }
+    const std::string name = application::composedPathSpelling(toUtf8(target.filename()));
+    std::error_code ec;
+    for (fs::directory_iterator it(longPathSafe(target.parent_path()), ec), end; !ec && it != end; it.increment(ec)) {
+        if (application::composedPathSpelling(toUtf8(it->path().filename())) != name) {
+            continue;
+        }
+        const fs::path candidate = target.parent_path() / it->path().filename();
+        if (candidate != target && candidate != composed && sameEntry(candidate) && act(candidate)) {
+            return;
+        }
+    }
+}
+
 }  // namespace
+
+std::error_code doubtAboutName([[maybe_unused]] const fs::path &target)
+{
+    // Only a Mac has two spellings that open one entry; elsewhere the two are
+    // two files.
+#ifdef __APPLE__
+    return troubleWithNames(target);
+#else
+    return {};
+#endif
+}
 
 bool removeEntry(const fs::path &target, std::string &failure)
 {
     const fs::path prefixed = longPathSafe(target);
-    std::error_code ec;
+    std::error_code ec = doubtAboutName(target);
+    if (ec) {
+        failure = ec.message();
+        return false;
+    }
     if (fs::remove(prefixed, ec)) {
         return true;  // it unlinked something; nothing to ask
     }
@@ -63,23 +114,17 @@ bool removeEntry(const fs::path &target, std::string &failure)
         if (!stillThere(prefixed)) {
             return true;
         }
-        const fs::path composed = fromUtf8(application::composedPathSpelling(toUtf8(target)));
-        std::error_code linkEc;
-        if (composed != target && !fs::is_symlink(fs::symlink_status(longPathSafe(composed), linkEc))) {
-            // equivalent() confirms one inode, not one directory entry,
-            // and it resolves symlinks -- hence the check above, so that
-            // a link pointing at the same file is never the thing that
-            // gets deleted.
-            std::error_code sameEc;
-            if (fs::equivalent(prefixed, longPathSafe(composed), sameEc) && !sameEc) {
-                std::error_code composedEc;
-                if (fs::remove(longPathSafe(composed), composedEc)) {
-                    return true;
-                }
-                if (composedEc) {
-                    ec = composedEc;
-                }
+        bool removed = false;
+        tryOtherSpellings(target, [&](const fs::path &spelling) {
+            std::error_code spellingEc;
+            removed = fs::remove(longPathSafe(spelling), spellingEc);
+            if (spellingEc) {
+                ec = spellingEc;
             }
+            return removed;
+        });
+        if (removed) {
+            return true;
         }
     }
     // fs::remove returns false both for a real failure and for "there was

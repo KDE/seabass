@@ -6,6 +6,7 @@
 
 #include <filesystem>
 #include <string>
+#include <system_error>
 
 namespace seabass::infrastructure
 {
@@ -19,24 +20,31 @@ namespace seabass::infrastructure
 // theoretical difference. Its exFAT driver hands out decomposed names
 // from a directory read ("Ko" + U+0308 for the "ö" in "Kölsch") and
 // resolves either spelling for stat, but unlink and rmdir take only the
-// composed one and answer ENOENT for the spelling the directory read
-// just produced. An exact restore counted 42 folders as removed that
+// one the name is stored in, composed or decomposed, and answer ENOENT
+// for the other. An exact restore counted 42 folders as removed that
 // were still on the stick, and said so in its summary; Clean Up would
 // have told someone a track was deleted when it was not.
 //
 // So: remove, then look. If the entry is still there, retry the composed
-// spelling of its name -- but only once the filesystem itself confirms
-// the two names are one entry, so that on a filesystem where they are
-// two files (ext4, APFS) nothing else is touched. There the first remove
-// worked anyway.
+// spelling of its name and the one its folder lists -- but only once the
+// filesystem itself confirms the two names are one entry, so that where
+// they are two files (ext4) nothing else is touched. There the first
+// remove worked anyway.
 //
 // Paths are long-path prefixed here, so callers do not have to: a track
 // under a long artist/album path can sit past Windows' MAX_PATH, where
 // the unprefixed calls answer "not there" about a file that is present.
 //
+// A Mac can list two names that are one name to it, or one it cannot open
+// (paths/twin_names.hpp). Such a name is refused, never counted as gone.
+//
 // `failure` is set only when the entry is still there afterwards, and
 // carries a reason fit to show a person -- never the empty string, and
 // never "The operation completed successfully".
 bool removeEntry(const std::filesystem::path &target, std::string &failure);
+
+// Why nothing may be removed or written over under this name, or nothing
+// when it may. For a write that does not go through removeEntry().
+std::error_code doubtAboutName(const std::filesystem::path &target);
 
 }  // namespace seabass::infrastructure

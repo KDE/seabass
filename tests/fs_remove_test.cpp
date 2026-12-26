@@ -17,6 +17,7 @@
 // person.
 
 #include "infrastructure/fs_remove.hpp"
+#include "infrastructure/paths/twin_names.hpp"
 
 #include "scratch_path.hpp"
 
@@ -147,6 +148,67 @@ int main()
         assert(!fs::exists(directory));
         std::cout << "case 6 (still there is a failure; emptied, it goes) OK\n";
     }
+
+    // Linux and Windows: a composed and a decomposed name are two files, and
+    // the check a Mac needs for them (#478) must find nothing here. A Mac
+    // cannot make the two on its own disk; twin_names_volume_test has them.
+#ifdef __APPLE__
+    constexpr bool TwoSpellingsAreTwoFiles = false;
+#else
+    constexpr bool TwoSpellingsAreTwoFiles = true;
+#endif
+    if (TwoSpellingsAreTwoFiles) {
+        const fs::path directory = root / "twins";
+        const fs::path composed = directory / fs::path(u8"Caf\u00e9");
+        const fs::path decomposed = directory / fs::path(u8"Cafe\u0301");
+        for (const fs::path &folder : {composed, decomposed}) {
+            writeFile(folder / fs::path(u8"\u00e9.mp3"), "composed");
+            writeFile(folder / fs::path(u8"e\u0301.mp3"), "decomposed");
+        }
+        for (const fs::path &folder : {composed, decomposed}) {
+            const fs::path one = folder / fs::path(u8"\u00e9.mp3");
+            const fs::path other = folder / fs::path(u8"e\u0301.mp3");
+            seabass::infrastructure::NameListings listings;
+            assert(!seabass::infrastructure::troubleWithNames(one, &listings));
+            assert(!seabass::infrastructure::troubleWithNames(other, &listings));
+            std::string failure;
+            assert(removeEntry(one, failure));
+            assert(!fs::exists(one));
+            assert(fs::exists(other));
+            assert(removeEntry(other, failure));
+            assert(!fs::exists(other));
+            assert(removeEntry(folder, failure));
+        }
+        assert(fs::is_empty(directory));
+        std::cout << "case 7 (two spellings that are two files are each removed) OK\n";
+    }
+
+    // What a Mac sees of two such files, one file behind both names: here a
+    // hard link. The look itself runs on every platform, so its answers are
+    // checked here; that a Mac acts on them, on a Mac.
+#if !defined(__APPLE__) && !defined(_WIN32)
+    {
+        using seabass::infrastructure::NameTrouble;
+        using seabass::infrastructure::nameTroubleCode;
+        using seabass::infrastructure::troubleWithNames;
+        const fs::path directory = root / "one-file";
+        const fs::path composed = directory / fs::path(u8"Caf\u00e9.mp3");
+        const fs::path decomposed = directory / fs::path(u8"Cafe\u0301.mp3");
+        writeFile(composed, "one");
+        writeFile(directory / fs::path(u8"\u00fc.mp3"), "another");
+        assert(!troubleWithNames(composed));
+        fs::create_hard_link(composed, decomposed);
+        assert(troubleWithNames(composed) == nameTroubleCode(NameTrouble::Twins));
+        assert(troubleWithNames(decomposed) == nameTroubleCode(NameTrouble::Twins));
+        assert(!troubleWithNames(directory / fs::path(u8"\u00fc.mp3")) && "another file beside the two");
+        assert(!troubleWithNames(directory / fs::path(u8"\u00dcber.mp3")) && "a name that is not there");
+        assert(!troubleWithNames(directory / fs::path(u8"\u00dcber") / fs::path(u8"\u00e9.mp3")) && "nor its folder");
+        assert(!troubleWithNames(directory / "plain.mp3"));
+        const std::string text = nameTroubleCode(NameTrouble::Twins).message();
+        assert(text.find("Rename one of them") != std::string::npos);
+        std::cout << "case 8 (one file behind two names is told, another name beside it is not) OK\n";
+    }
+#endif
 
     fs::remove_all(root);
     std::cout << "all cases passed\n";

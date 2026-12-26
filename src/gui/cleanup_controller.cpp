@@ -760,6 +760,7 @@ PendingDeletionApplyResult runDeletePendingTask(QString format, QString path,
 
         int deleted = 0;
         int failed = 0;
+        QString firstFailure;
         using Status = infrastructure::cleanup::PendingDeletionOutcome::Status;
         for (const auto &outcome : outcomes) {
             switch (outcome.status) {
@@ -782,6 +783,10 @@ PendingDeletionApplyResult runDeletePendingTask(QString format, QString path,
                     break;
                 case Status::Failed:
                     failed++;
+                    if (firstFailure.isEmpty()) {
+                        // Named: the reason may ask for that very file to be renamed.
+                        firstFailure = QString::fromStdString(outcome.entry.filePath + ": " + outcome.failureReason);
+                    }
                     log.record("cleanup: failed to delete orphaned duplicate file -> " + outcome.entry.filePath +
                                 " (" + outcome.failureReason + ")");
                     break;
@@ -803,7 +808,7 @@ PendingDeletionApplyResult runDeletePendingTask(QString format, QString path,
                          .arg(static_cast<int>(resolution.stillReferenced.size()));
         }
         if (failed > 0) {
-            parts << QString("%1 failed to delete").arg(failed);
+            parts << QString::number(failed) + (failed == 1 ? " failed to delete: " : " failed to delete, the first: ") + firstFailure;
         }
         result.statusMessage = parts.join("; ");
         if (!manifestNotUpdated.empty()) {

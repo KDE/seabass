@@ -232,6 +232,24 @@ int main(int argc, char **argv)
         check(!fs::exists(stick.file), "empty path: the file is deleted: " + controller.errorMessage().toStdString());
     }
 
+    // One that cannot be deleted is named, with the reason: that may ask for
+    // this very file to be renamed (#478). A folder with a file in it, where
+    // the list names a file.
+    {
+        const Stick stick = freshStick(scratch, fixture, "NAMED");
+        fs::remove(stick.file);
+        fs::create_directories(stick.file);
+        std::ofstream(stick.file / "inside.dat") << "x";
+        CleanupController controller;
+        load(controller, stick);
+        deleteAll(controller);
+        const std::string said = controller.statusMessage().toStdString();
+        check(fs::exists(stick.file / "inside.dat") && stick.manifest().list().size() == 1, "named: it is kept and stays in the list");
+        const std::string wanted = "1 failed to delete: " + seabass::pathToUtf8(stick.file) + ": ";
+        check(said.find(wanted) != std::string::npos && said.size() > said.find(wanted) + wanted.size(),
+              "named: the page names the file and says why: " + said);
+    }
+
     fs::remove_all(scratch);
     std::cout << failures << " failures" << std::endl;
     return failures == 0 ? 0 : 1;

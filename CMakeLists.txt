@@ -4136,6 +4136,23 @@ target_link_libraries(fs_remove_test PRIVATE seabass_core_testing)
 target_include_directories(fs_remove_test PRIVATE src tests)
 add_test(NAME fs_remove_test COMMAND fs_remove_test)
 
+# #478: accented names on FAT32 and exFAT, on a disk image the script makes
+# and removes. Run on macOS only: the behaviour is its filesystem drivers'.
+foreach(program name_forms_volume_test twin_names_volume_test)
+    add_executable(${program} tests/${program}.cpp
+        src/infrastructure/cleanup/pending_deletion_applier.cpp src/infrastructure/paths/absence_check.cpp)
+    target_include_directories(${program} PRIVATE src tests)
+    target_link_libraries(${program} PRIVATE seabass_core_testing ZLIB::ZLIB SQLite::SQLite3 ${CMAKE_DL_LIBS})
+endforeach()
+if(APPLE)
+    foreach(volume exfat fat32)
+        add_test(NAME name_forms_${volume}_test
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/macos_on_volume.sh ${volume} $<TARGET_FILE:name_forms_volume_test>)
+        add_test(NAME twin_names_${volume}_test
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/macos_on_volume.sh ${volume} --foreign-names $<TARGET_FILE:twin_names_volume_test>)
+    endforeach()
+endif()
+
 add_executable(pending_deletion_applier_test
     src/infrastructure/cleanup/pending_deletion_applier.cpp
     tests/pending_deletion_applier_test.cpp
