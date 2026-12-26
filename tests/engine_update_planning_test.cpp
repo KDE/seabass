@@ -4501,15 +4501,33 @@ int main()
         assert(genreRows(sp.metadataToEngine) == 0);
         assert(genreConflict(sp, UnrecordedGenresItemKey)->rekordboxChoice.size() == 2 && "A and G");
 
-        // A declined question stays out while the genres stay as they were;
-        // a changed genre brings it back.
+        // A declined question is remembered track by track, each at both
+        // its genres: it stays out while they stay as they were, and a
+        // changed genre brings back that track alone.
         auto declined = base;
-        declined.declined[UnrecordedGenresItemKey] = genreConflict(f, UnrecordedGenresItemKey)->header.rekordboxState;
+        for (const auto &choice : genreConflict(f, UnrecordedGenresItemKey)->rekordboxChoice) {
+            const auto &m = std::get<MetadataEdit>(choice);
+            assert(m.header.key == genreItemKey(m.pathKey) && "each answer under its own track's key");
+            declined.declined[m.header.key] = m.header.rekordboxState;
+        }
         const auto quiet = planGenres(w, declined, false, recorded);
         assert(!genreConflict(quiet, UnrecordedGenresItemKey));
+        assert(std::count_if(quiet.declinedSuppressed.begin(), quiet.declinedSuppressed.end(),
+                             [](const std::string &k) { return k.rfind("genre:", 0) == 0; })
+                   == 4
+               && "kept out, and the record keeps the four declines");
         World moved = w;
         moved.rekordbox[3].genre = "Electro";
-        assert(genreConflict(planGenres(moved, declined, false, recorded), UnrecordedGenresItemKey));
+        const auto movedPlan = planGenres(moved, declined, false, recorded);
+        const auto *back = genreConflict(movedPlan, UnrecordedGenresItemKey);
+        assert(back && back->rekordboxChoice.size() == 1
+               && std::get<MetadataEdit>(back->rekordboxChoice.front()).rekordbox.genre == "Electro"
+               && "only the track whose genre changed comes back");
+        World engineMoved = w;
+        engineMoved.engine[0].genre = "Dub";
+        const auto engineMovedPlan = planGenres(engineMoved, declined, false, recorded);
+        const auto *engineBack = genreConflict(engineMovedPlan, UnrecordedGenresItemKey);
+        assert(engineBack && engineBack->rekordboxChoice.size() == 1 && "Engine's side counts too");
         // An unticked rekordbox change, declined at its genre, stays out.
         auto declinedA = base;
         declinedA.declined[genreItemKey("music/a.mp3")] = a->header.rekordboxState;

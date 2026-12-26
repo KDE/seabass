@@ -3995,10 +3995,10 @@ void testGenreSync(const fs::path &fixture)
             continue;
         }
         assert(row.section == Section::MetadataToEngine && row.kind == QStringLiteral("genre"));
-        assert(row.header.key == d::UnrecordedGenresItemKey && "an answer row carries its question's key");
         ++answers;
         const auto *edit = row.edit ? std::get_if<d::MetadataEdit>(&*row.edit) : nullptr;
         assert(edit && edit->field == d::MetadataEdit::Field::Genre);
+        assert(row.header.key == d::genreItemKey(edit->pathKey) && "an answer row carries its track's own key");
         ours = ours || edit->pathKey == pathKey;
         if (!row.included) {
             controller.setIncluded(static_cast<int>(i), true);  // its section was switched off above
@@ -4087,7 +4087,33 @@ void testGenreKeptEngine(const fs::path &fixture)
                                 "cuesToEngine", "restoresToRekordbox"}) {
         controller.setSectionIncluded(QString::fromLatin1(section), false);
     }
-    controller.resolveConflict(question, false);
+    // rekordbox's side first: one row a track, each under its own key, so
+    // unticking one leaves the rest ticked.
+    controller.resolveConflict(question, true);
+    std::vector<int> answers;
+    for (std::size_t i = 0; i < rowsOf(controller).size(); ++i) {
+        const Row &row = rowsOf(controller)[i];
+        if (row.fromConflictUid >= 0 && row.edit && std::get_if<d::MetadataEdit>(&*row.edit)
+            && std::get<d::MetadataEdit>(*row.edit).field == d::MetadataEdit::Field::Genre) {
+            answers.push_back(static_cast<int>(i));
+        }
+    }
+    assert(answers.size() == 12);
+    for (int i : answers) {
+        const Row &row = rowsOf(controller)[static_cast<std::size_t>(i)];
+        assert(row.header.key == d::genreItemKey(std::get<d::MetadataEdit>(*row.edit).pathKey));
+        if (!row.included) {
+            controller.setIncluded(i, true);
+        }
+    }
+    controller.setIncluded(answers.front(), false);
+    int stillTicked = 0;
+    for (int i : answers) {
+        stillTicked += rowsOf(controller)[static_cast<std::size_t>(i)].included ? 1 : 0;
+    }
+    std::cout << "  unticked one answer: " << stillTicked << " of " << answers.size() << " still ticked\n";
+    assert(stillTicked == 11 && "one track unticked, the rest stay");
+    controller.resolveConflict(findRow(d::UnrecordedGenresItemKey), false);
     assert(controller.checkedCount() == 0);
     controller.stageSelected();
     assert(controller.errorMessage().isEmpty());
@@ -4103,9 +4129,14 @@ void testGenreKeptEngine(const fs::path &fixture)
     assert(set);
     (void)set;
     analyze(controller, stick);
-    assert(findRow(d::UnrecordedGenresItemKey) >= 0 && "a genre changed since asks again");
+    const int back = findRow(d::UnrecordedGenresItemKey);
+    assert(back >= 0 && "a genre changed since asks again");
+    const auto &again = rowsOf(controller)[static_cast<std::size_t>(back)].conflict->rekordboxChoice;
+    std::cout << "  asked again about " << again.size() << " track(s)\n";
+    assert(again.size() == 1 && std::get<d::MetadataEdit>(again.front()).engine.sourceId == engineId
+           && "only the track whose genre changed: the other declines hold");
     std::cout << "case 22 (#368: the genre question answered with Engine's side writes nothing, is not asked again, "
-                 "and comes back once a genre changes) OK\n";
+                 "and comes back for the one track whose genre changed; its answers are one a track) OK\n";
 }
 
 // An answer row of the one genre question (#368), by its edit.
@@ -4428,11 +4459,28 @@ void testOpenGenreQuestionLetsTheRecordMoveOn(const fs::path &fixture)
         RekordboxExportSyncController controller;
         analyze(controller, stick);
         assert(controller.errorMessage().isEmpty());
-        bool asked = false;
-        for (const auto &row : rowsOf(controller)) {
-            asked = asked || (row.conflict && row.header.key == d::UnrecordedGenresItemKey);
+        int asked = -1;
+        for (std::size_t i = 0; i < rowsOf(controller).size(); ++i) {
+            const Row &row = rowsOf(controller)[i];
+            if (row.conflict && row.header.key == d::UnrecordedGenresItemKey) {
+                asked = static_cast<int>(i);
+            }
         }
-        assert(asked && "the genre question is still open");
+        assert(asked >= 0 && "the genre question is still open");
+        // Answered with rekordbox's side and every answer unticked again:
+        // as open as before, under the tracks' own keys.
+        controller.resolveConflict(asked, true);
+        int unticked = 0;
+        for (std::size_t i = 0; i < rowsOf(controller).size(); ++i) {
+            const Row &row = rowsOf(controller)[i];
+            if (row.fromConflictUid >= 0 && isGenreAnswer(row)) {
+                if (row.included) {
+                    controller.setIncluded(static_cast<int>(i), false);
+                }
+                ++unticked;
+            }
+        }
+        assert(unticked > 0);
         controller.stageSelected();
         assert(controller.errorMessage().isEmpty());
         const QVariantMap summary = saveAndWait(sessionOf(stick), controller,

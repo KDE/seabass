@@ -1389,7 +1389,11 @@ void RekordboxExportSyncListModel::insertAnswerRows(const domain::EngineUpdateCo
         // An old item's delete under the plan's own key (a reused id, #99)
         // stays an item of its own, so the page stages it before the new
         // item's create and the record reads it as #99's (stageSelected).
-        if (!domain::parseReusedPlaylistItemKey(row.header.key)) {
+        // So does each track of the one genre question (#368): its own
+        // genre:<path> key, so a track is ticked, staged and declined on
+        // its own.
+        if (!domain::parseReusedPlaylistItemKey(row.header.key)
+            && conflict.header.key != domain::UnrecordedGenresItemKey) {
             row.header.key = conflict.header.key;
         }
         row.header.checkedByDefault = true;

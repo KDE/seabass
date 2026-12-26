@@ -396,6 +396,9 @@ private:
     std::set<std::string> heldBack;
     // Cue items left out of their rows because the user declined them.
     std::set<std::string> cueSuppressed;
+    // Tracks left out of the one genre question because the user declined
+    // them at both their genres (#368).
+    std::set<std::string> genreSuppressed;
     // titlesOf's map: spelled path to titles.
     std::map<std::string, std::vector<std::string>> titlesAt;
 
@@ -3883,10 +3886,26 @@ private:
     }
 
     // #368: every genre nothing recorded is ONE question, unticked: the first
-    // Sync of a stick may hold hundreds. Its state is every track's two
-    // genres, so a decline holds while they stay as they were.
+    // Sync of a stick may hold hundreds. Each track in it carries its own
+    // key and both its genres as its state, so Engine's side declines it
+    // track by track: a declined track stays out while its two genres stay
+    // as they were, and one that changed comes back alone.
     void askUnrecordedGenres(std::vector<MetadataEdit> &unrecorded)
     {
+        for (MetadataEdit &m : unrecorded) {
+            m.header.rekordboxState =
+                "genres:" + foldedGenre(m.rekordbox.genre) + '\x1f' + foldedGenre(m.engine.genre);
+        }
+        if (base) {
+            std::erase_if(unrecorded, [&](const MetadataEdit &m) {
+                const auto it = base->declined.find(m.header.key);
+                if (it == base->declined.end() || it->second != m.header.rekordboxState) {
+                    return false;
+                }
+                genreSuppressed.insert(m.header.key);
+                return true;
+            });
+        }
         if (unrecorded.empty()) {
             return;
         }
@@ -4688,6 +4707,7 @@ private:
         });
         const auto record = [&](std::set<std::string> keys) {
             keys.insert(cueSuppressed.begin(), cueSuppressed.end());
+            keys.insert(genreSuppressed.begin(), genreSuppressed.end());
             eachDecidable(out, [&](auto &rows) {
                 for (const auto &row : rows) {
                     if (suppressed.count(row.header.key)) {

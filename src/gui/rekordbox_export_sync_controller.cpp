@@ -1186,9 +1186,19 @@ RecordPlan recordPlanOf(const std::vector<Row> &rows, const RekordboxExportSyncA
                 // remembered as declined with its state: the record keeps
                 // no genre for it, so advancing the item would not stop it
                 // coming back. Left open, it is asked again, as above.
+                // The one question about the genres nothing recorded,
+                // track by track (each its own key and both its genres), so
+                // a genre changed later brings back that track alone.
                 if (domain::isGenreItemKey(conflict->header.key)) {
                     if (emptyAnswer && !answeredByARow.count(row.uid)) {
-                        declined[conflict->header.key] = conflict->header.rekordboxState;
+                        if (conflict->header.key == domain::UnrecordedGenresItemKey) {
+                            for (const auto &edit : conflict->rekordboxChoice) {
+                                const auto &m = std::get<MetadataEdit>(edit);
+                                declined[m.header.key] = m.header.rekordboxState;
+                            }
+                        } else {
+                            declined[conflict->header.key] = conflict->header.rekordboxState;
+                        }
                         record.answeredWithoutAWrite = true;
                     }
                     continue;
@@ -1267,13 +1277,21 @@ bool leavesOpen(const std::vector<Row> &rows, const RecordPlan &record)
         return key.rfind("cue:", 0) != 0 && key.rfind("analysis:", 0) != 0 && key != domain::UnrecordedGenresItemKey
             && !record.applied.count(key) && !record.declined.count(key);
     };
+    // That question's answers carry their tracks' own keys.
+    std::set<int> genreQuestions;
+    for (const Row &row : rows) {
+        if (row.section == Section::Conflicts && row.header.key == domain::UnrecordedGenresItemKey) {
+            genreQuestions.insert(row.uid);
+        }
+    }
     return std::any_of(rows.begin(), rows.end(), [&](const Row &row) {
         if (row.section == Section::Conflicts) {
             const auto conflicts = RekordboxExportSyncListModel::conflictsOf(row);
             return std::any_of(conflicts.begin(), conflicts.end(),
                                [&](const auto *conflict) { return open(conflict->header.key); });
         }
-        return RekordboxExportSyncListModel::writable(row.section) && open(row.header.key);
+        return RekordboxExportSyncListModel::writable(row.section) && !genreQuestions.count(row.fromConflictUid)
+            && open(row.header.key);
     });
 }
 
