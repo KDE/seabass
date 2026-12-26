@@ -319,7 +319,7 @@ std::vector<std::int64_t> EngineTrackFileIndex::idsForFile(const std::string &fi
 }
 
 std::vector<std::int64_t> EngineTrackFileIndex::idsForFile(const std::string &filePath, Spellings &spellings,
-                                                          paths::AskBeforeDelete *ask)
+                                                          paths::AskWhoseRow *ask)
 {
     spellings = {};
     // Live for a save, else from the shared read copy when a read would
@@ -373,6 +373,7 @@ std::vector<std::int64_t> EngineTrackFileIndex::idsForFile(const std::string &fi
     std::set<std::int64_t> ids;
     std::set<std::int64_t> alike;
     std::set<std::int64_t> elsewhere;
+    std::set<std::int64_t> leftOut;  // with `ask`: not the file's, or not told
     const std::string wanted = keyOf(filePath);
     if (!wanted.empty()) {
         if (const auto kept = m_idsByKey.find(wanted); kept != m_idsByKey.end()) {
@@ -393,8 +394,9 @@ std::vector<std::int64_t> EngineTrackFileIndex::idsForFile(const std::string &fi
                         // folders say it is another file, both there.
                         const std::optional<bool> same = ask ? paths::isRowOfFile(joined, filePath, ask->folders)
                                                              : paths::sameFileOnStick(joined, filePath, m_folders);
-                        if (ask && !same) {
-                            ask->unsure = true;
+                        if (ask && same != std::optional<bool>(true)) {
+                            ask->unsure = ask->unsure || !same;
+                            leftOut.insert(id);
                             return;
                         }
                         if (same != std::optional<bool>(false)) {
@@ -416,7 +418,10 @@ std::vector<std::int64_t> EngineTrackFileIndex::idsForFile(const std::string &fi
             "SELECT id FROM Track WHERE path = ?1",
             [&](sqlite3_stmt *stmt) { sqlite3_bind_text(stmt, 1, path.c_str(), -1, SQLITE_TRANSIENT); },
             [&](sqlite3_stmt *stmt) {
-                ids.insert(sqlite3_column_int64(stmt, 0));
+                // The disk's spelling may be that of a row left out above.
+                if (const std::int64_t id = sqlite3_column_int64(stmt, 0); !leftOut.contains(id)) {
+                    ids.insert(id);
+                }
                 any = true;
             });
         return any;

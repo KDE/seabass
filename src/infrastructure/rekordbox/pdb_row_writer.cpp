@@ -4140,7 +4140,7 @@ std::vector<uint32_t> PdbRowWriter::trackIdsWithFilePath(const std::string &path
 }
 
 std::vector<uint32_t> PdbRowWriter::trackIdsForFile(const std::string &pioneerRoot, const std::string &file,
-                                                    paths::AskBeforeDelete *ask) const
+                                                    paths::AskWhoseRow *ask) const
 {
     // The readers' spelling of the stick root, so a row joins to the
     // same path here as there.

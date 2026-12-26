@@ -109,6 +109,15 @@ public:
     using OneLibraryRowMissing::OneLibraryRowMissing;
 };
 
+// No row is certainly the file's, and one may be: it is spelled otherwise,
+// and the stick cannot tell which of two files it means (#479,
+// paths::isRowOfFile()). Which row it is not being known, as above.
+class OneLibraryRowNotTold : public OneLibraryRowInTwoSpellings
+{
+public:
+    using OneLibraryRowInTwoSpellings::OneLibraryRowInTwoSpellings;
+};
+
 // The row a removal would repoint playlists AT is the one missing. The
 // opposite of OneLibraryRowMissing above in what it means for a caller:
 // the row to remove is right there, and removing it with nowhere to send
@@ -892,6 +901,12 @@ public:
     // Every content row listing the file, oldest first (the ids
     // playlistContent names); throws OneLibraryRowMissing when none does.
     std::vector<int64_t> contentIdsForFile(const std::string &filePath);
+    // The same as the other two libraries' lookups answer it
+    // (PdbRowWriter::trackIdsForFile()): empty when no row is certainly the
+    // file's, with `ask` saying whether one may be. Still throws
+    // OneLibraryRowInTwoSpellings for rows in two other spellings of the
+    // one file.
+    std::vector<int64_t> contentIdsForFile(const std::string &filePath, paths::AskWhoseRow &ask);
 
     // Fills in a Clean Up survivor's missing bpm/key/artwork from
     // another copy in its duplicate group (see domain::

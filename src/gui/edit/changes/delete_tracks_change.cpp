@@ -346,7 +346,7 @@ ChangeOutcome DeleteTracksChange::apply(SaveContext &ctx)
             }
         }
         // OneLibrary's rows of a file, by the other two lookups' rule.
-        infrastructure::paths::AskBeforeDelete ask;
+        infrastructure::paths::AskWhoseRow ask;
         const auto isRowOf = [&ask](const std::string &rowFile, const std::string &file) {
             return infrastructure::paths::isRowOfFile(rowFile, file, ask.folders);
         };

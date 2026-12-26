@@ -211,12 +211,14 @@ std::optional<bool> sameFileOnStick(const std::string &a, const std::string &b, 
 // without a look. Never throws.
 std::optional<bool> isRowOfFile(const std::string &rowFile, const std::string &file, FolderNames &folders);
 
-// What a delete hands the lookups of a file's rows (#473): a row in another
-// spelling is then taken only while isRowOfFile() says it is the file's, and
-// one it cannot tell is left out and sets `unsure`. With folders listed for
-// this delete alone: a lookup keeps its own for a whole save, and on FAT32
-// and exFAT a folder's time does not show that a file came in since.
-struct AskBeforeDelete
+// What a change hands the lookups of a file's rows (#473, #479): a row in
+// another spelling is then taken only while isRowOfFile() says it is the
+// file's, and one it cannot tell is left out and sets `unsure`, also beside
+// rows that are the file's. Unsure with no row found is not "not listed".
+// A delete lists its folders for itself alone: on FAT32 and exFAT a
+// folder's time does not show that a file came in since, and it cannot be
+// taken back. An edit, which can, keeps one for the save (askWhoseRow()).
+struct AskWhoseRow
 {
     FolderNames folders;
     bool unsure = false;

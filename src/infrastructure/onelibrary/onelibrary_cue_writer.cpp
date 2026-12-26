@@ -199,7 +199,11 @@ constexpr const AskedStick *ByKeyAlone = nullptr;
 struct OtherSpelling
 {
     std::optional<std::string> path;  // none: the file is not listed
-    bool several = false;             // two or more could be
+    bool several = false;             // two or more are; `path` is none then
+    bool unsure = false;              // one may be another file's instead
+
+    // Which rows are the file's is not known, which is not "none is".
+    bool undecided() const { return several || (unsure && !path); }
 };
 
 OtherSpelling otherSpellingOf(const std::set<std::string> &spellings, const std::string &contentPath,
@@ -207,7 +211,6 @@ OtherSpelling otherSpellingOf(const std::set<std::string> &spellings, const std:
 {
     const auto onStick = [&](const std::string &path) { return rekordbox::trackFilePathOnStick(stick->root, path); };
     OtherSpelling found;
-    bool told = true;
     for (const std::string &stored : spellings) {
         const std::optional<bool> same = stick
             ? paths::isRowOfFile(onStick(stored), onStick(contentPath), stick->folders)
@@ -215,13 +218,17 @@ OtherSpelling otherSpellingOf(const std::set<std::string> &spellings, const std:
         if (same == std::optional<bool>(false)) {
             continue;
         }
-        if (found.path) {
-            return {std::nullopt, true};
+        if (!same) {
+            found.unsure = true;
+            continue;
         }
+        found.several = found.several || found.path;
         found.path = stored;
-        told = same.has_value();
     }
-    return told ? found : OtherSpelling{};
+    if (found.several) {
+        found.path.reset();
+    }
+    return found;
 }
 
 // The content rows whose path names `contentPath` the way the stick's
@@ -250,9 +257,11 @@ OtherSpelling otherSpellingOf(const std::set<std::string> &spellings, const std:
 //
 // Rows in two or more other spellings are not chosen between: nothing
 // says which of them the player reads, so this answers "none", as it did
-// before it folded anything, and sets `twoSpellings` when given.
+// before it folded anything, and `other` says so when given; also of a row
+// the stick cannot tell, which is never taken (#479). With `besideExact`
+// such a row is looked for beside an exact spelling too.
 std::vector<int64_t> contentIdsMatching(SqlCipherDb &db, const std::string &contentPath, const AskedStick *stick,
-                                        bool *twoSpellings = nullptr)
+                                        OtherSpelling *other = nullptr, bool besideExact = false)
 {
     std::vector<int64_t> ids;
     {
@@ -262,7 +271,8 @@ std::vector<int64_t> contentIdsMatching(SqlCipherDb &db, const std::string &cont
             ids.push_back(find.columnInt64(0));
         }
     }
-    if (!ids.empty()) {
+    const bool exact = !ids.empty();
+    if (exact && !besideExact) {
         return ids;
     }
     const std::string wanted = application::normalizedPathKey(contentPath);
@@ -277,15 +287,18 @@ std::vector<int64_t> contentIdsMatching(SqlCipherDb &db, const std::string &cont
         scan.bindText(1, likeAnyPathWithPart(lastPartOf(wanted)).value_or("%"));
         while (scan.step()) {
             std::string path = scan.columnText(1);
-            if (application::normalizedPathKey(path) == wanted) {
+            if (path != contentPath && application::normalizedPathKey(path) == wanted) {
                 spellings.insert(path);
                 rows.emplace_back(scan.columnInt64(0), std::move(path));
             }
         }
     }
     const OtherSpelling spelling = otherSpellingOf(spellings, contentPath, stick);
-    if (twoSpellings && spelling.several) {
-        *twoSpellings = true;
+    if (other) {
+        *other = spelling;
+    }
+    if (exact) {
+        return ids;
     }
     for (const auto &[id, path] : rows) {
         if (path == spelling.path) {
@@ -302,10 +315,14 @@ std::vector<int64_t> contentIdsMatching(SqlCipherDb &db, const std::string &cont
 // reach all of them.
 std::vector<int64_t> contentIdsAt(SqlCipherDb &db, const std::string &contentPath, const AskedStick *stick)
 {
-    bool twoSpellings = false;
-    std::vector<int64_t> ids = contentIdsMatching(db, contentPath, stick, &twoSpellings);
-    if (twoSpellings) {
+    OtherSpelling other;
+    std::vector<int64_t> ids = contentIdsMatching(db, contentPath, stick, &other);
+    if (other.several) {
         throw OneLibraryRowInTwoSpellings("onelibrary: content rows name " + contentPath + " in two spellings");
+    }
+    if (other.undecided()) {
+        throw OneLibraryRowNotTold("onelibrary: a content row may name " + contentPath
+                                   + " or another file of almost the same name");
     }
     if (ids.empty()) {
         throw OneLibraryRowMissing("onelibrary: no content row for path " + contentPath);
@@ -2331,21 +2348,21 @@ std::map<std::string, OneLibraryRatingsAsRead> oneLibraryRatingsOf(const std::st
             }
         }
         const auto it = wanted.empty() ? byKey->end() : byKey->find(wanted);
-        bool twoSpellings = false;
+        bool undecided = false;
         if (it != byKey->end()) {
             std::set<std::string> spellings;
             for (const std::size_t i : it->second) {
                 spellings.insert(rows[i].path);
             }
             const OtherSpelling spelling = otherSpellingOf(spellings, contentPath, &stick);
-            twoSpellings = spelling.several;
+            undecided = spelling.undecided();
             for (const std::size_t i : it->second) {
                 if (rows[i].path == spelling.path) {
                     ratings.push_back(rows[i].rating);
                 }
             }
         }
-        if (!twoSpellings) {
+        if (!undecided) {
             found.emplace(filePath, std::move(ratings));
         } else if (leftOut) {
             leftOut->twoSpellings.insert(filePath);
@@ -3658,6 +3675,11 @@ int64_t OneLibraryCueWriter::addTrack(const NewTrack &track)
         // file under. Not contentIdsMatching(): that answers "none" for a
         // file two rows name in two other spellings, which is the right
         // answer to "which row" and the wrong one to "is there a row".
+        // A row of that name may still be another file's, both there
+        // (#479): asked with folders listed now, since the file was often
+        // copied a moment ago and FAT32's folder times do not show it.
+        paths::FolderNames folders;
+        const auto onStick = [this](const std::string &path) { return rekordbox::trackFilePathOnStick(m_stickRoot, path); };
         const std::string wanted = application::normalizedPathKey(contentPath);
         const std::string wantedAnalysis = application::normalizedPathKey(track.analysisDataFilePath);
         SqlCipherStatement scan(db, "SELECT path, analysisDataFilePath FROM content");
@@ -3665,7 +3687,15 @@ int64_t OneLibraryCueWriter::addTrack(const NewTrack &track)
             if (!scan.columnIsNull(0)) {
                 const std::string path = scan.columnText(0);
                 if (path == contentPath || application::normalizedPathKey(path) == wanted) {
-                    throw std::invalid_argument("onelibrary: a content row already names " + path);
+                    const std::optional<bool> same = paths::isRowOfFile(onStick(path), onStick(contentPath), folders);
+                    if (!same) {
+                        throw std::invalid_argument("OneLibrary lists " + path + ", and Seabass cannot tell whether that is "
+                                                    + contentPath + " or another file of almost the same name. Rename or "
+                                                    "remove one of the two on your computer, then add the track again.");
+                    }
+                    if (*same) {
+                        throw std::invalid_argument("onelibrary: a content row already names " + path);
+                    }
                 }
             }
             if (!track.analysisDataFilePath.empty() && !scan.columnIsNull(1)
@@ -4318,6 +4348,19 @@ std::vector<int64_t> OneLibraryCueWriter::contentIdsForFile(const std::string &f
     return contentIdsOfFile(verifyConnection(), toContentPath(m_stickRoot, filePath));
 }
 
+std::vector<int64_t> OneLibraryCueWriter::contentIdsForFile(const std::string &filePath, paths::AskWhoseRow &ask)
+{
+    const std::string contentPath = toContentPath(m_stickRoot, filePath);
+    const AskedStick stick{m_stickRoot, ask.folders};
+    OtherSpelling other;
+    std::vector<int64_t> ids = contentIdsMatching(verifyConnection(), contentPath, &stick, &other, /*besideExact=*/true);
+    if (ids.empty() && other.several) {
+        throw OneLibraryRowInTwoSpellings("onelibrary: content rows name " + contentPath + " in two spellings");
+    }
+    ask.unsure = ask.unsure || other.unsure;
+    return ids;
+}
+
 void OneLibraryCueWriter::writeAnnotationForPath(const std::string &filePath, const std::optional<int> &stars,
                                                    const std::optional<std::string> &comment)
 {
@@ -4415,10 +4458,10 @@ OneLibraryCueWriter::RatingSinceRead OneLibraryCueWriter::writeRatingForPathIfAs
         std::optional<RatingSinceRead> leave;
         OneLibraryRatingsAsRead now;
         try {
-            bool twoSpellings = false;
+            OtherSpelling other;
             const AskedStick stick{m_stickRoot, m_folders};
-            contentIds = contentIdsMatching(db, contentPath, &stick, &twoSpellings);
-            if (twoSpellings) {
+            contentIds = contentIdsMatching(db, contentPath, &stick, &other);
+            if (other.undecided()) {
                 leave = RatingSinceRead::Unreadable;
             }
             for (int64_t contentId : contentIds) {
