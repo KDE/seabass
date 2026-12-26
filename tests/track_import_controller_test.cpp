@@ -4699,6 +4699,14 @@ int main(int argc, char **argv)
                 reading.store(true);
                 holdUntil("case 29e's read of the stick", [&] { return readGoesOn.load(); });
             };
+            // On Windows a save waits for a read the user asked for (#271,
+            // readsHoldUpWrites()), and this read is held until the save is
+            // under way: the two would wait for each other. The case is about
+            // what the queue does when they meet, so that is set as it is
+            // elsewhere (29i and 29j do the same). Before the head reads: a
+            // read that has begun is waited for whatever is set later.
+            const bool readsHeldUpWrites = seabass::application::PrefetchRegistry::readsHoldUpWrites();
+            seabass::application::PrefetchRegistry::setReadsHoldUpWritesForTesting(false);
             copyGoesOn.store(true);
             assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
             formatWriteSessionObserverForTesting() = {};
@@ -4706,13 +4714,6 @@ int main(int argc, char **argv)
             assert(waitUntil([&] { return reading.load(); }) && "the head reads the stick");
             assert(controller.busy() && controller.queue().isEmpty() && "the head reads the stick");
             assert(controller.progressStep() != QLatin1String("analysis"));
-            // On Windows a save waits for a read the user asked for (#271,
-            // readsHoldUpWrites()), and this read is held until the save is
-            // under way: the two would wait for each other. The case is about
-            // what the queue does when they meet, so that is set as it is
-            // elsewhere (29i and 29j do the same).
-            const bool readsHeldUpWrites = seabass::application::PrefetchRegistry::readsHoldUpWrites();
-            seabass::application::PrefetchRegistry::setReadsHoldUpWritesForTesting(false);
             // Everything said from here on.
             QStringList said;
             const auto listening = QObject::connect(&controller, &TrackImportController::errorMessageChanged, [&] {
