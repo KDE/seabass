@@ -1024,7 +1024,14 @@ QStringList RekordboxExportSyncListModel::markKeysOf(const Row &row)
 {
     QStringList keys{q(row.header.key)};
     const auto cuesOf = [&keys](const EngineUpdateEdit &edit) {
-        if (const auto *cues = std::get_if<CueEdit>(&edit)) {
+        if (const auto *meta = std::get_if<domain::MetadataEdit>(&edit)) {
+            // The one question for unrecorded genres holds one edit per
+            // track, each known by its own key: a genre left alone since
+            // marks it under that key (#368, #425).
+            if (meta->field == domain::MetadataEdit::Field::Genre) {
+                keys << q(meta->header.key);
+            }
+        } else if (const auto *cues = std::get_if<CueEdit>(&edit)) {
             keys << QStringLiteral("cues-of|") + q(cues->pathKey);
         } else if (const auto *move = std::get_if<domain::CueGridMoveEdit>(&edit)) {
             keys << QStringLiteral("cues-of|") + q(move->pathKey);

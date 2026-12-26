@@ -4042,6 +4042,12 @@ void testGenreSync(const fs::path &fixture)
         assert(row.conflict && !row.included && row.conflict->rekordboxChoice.size() == 1);
         const auto *edit = std::get_if<d::MetadataEdit>(&row.conflict->rekordboxChoice.front());
         assert(edit && edit->engine.sourceId == staleId);
+        // Changed on the stick since it was chosen (#425): marked, and
+        // "rekordbox for all" leaves it for the DJ to look at.
+        assert(row.changedSinceChosen && "the left-alone genre's mark reaches the question");
+        controller.resolveAllConflicts(true);
+        const Row &after = rowsOf(controller)[static_cast<std::size_t>(findRow(d::UnrecordedGenresItemKey))];
+        assert(after.resolvedSide.isEmpty() && "rekordbox for all skips a genre changed since");
     }
 
     // The player changes it: Engine's own, kept and shown, never ticked.
