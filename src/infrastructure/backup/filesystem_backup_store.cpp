@@ -2409,7 +2409,7 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id, bool onlyCha
             break;
         }
         if (!retryWhileOpen(pathToUtf8(move.to), [&] {
-                fs::rename(move.to, move.from, moveEc);
+                infrastructure::renameEntry(move.to, move.from, moveEc);
                 return !moveEc;
             })) {
             m_lastRestoreError = "could not move " + pathToUtf8(move.to) + " back to " + pathToUtf8(move.from)
@@ -2426,7 +2426,7 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id, bool onlyCha
         for (auto it = made.rbegin(); it != made.rend(); ++it) {
             std::error_code backEc;
             if (!retryWhileOpen(pathToUtf8((*it)->from), [&] {
-                    fs::rename((*it)->from, (*it)->to, backEc);
+                    infrastructure::renameEntry((*it)->from, (*it)->to, backEc);
                     return !backEc;
                 })) {
                 stuck.push_back(pathToUtf8((*it)->from) + " (" + backEc.message() + ")");

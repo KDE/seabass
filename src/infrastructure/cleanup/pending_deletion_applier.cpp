@@ -77,6 +77,11 @@ std::vector<PendingDeletionOutcome> applyPendingDeletions(const std::vector<Pend
         if (existsEc) {
             outcome.status = PendingDeletionOutcome::Status::Failed;
             outcome.failureReason = "could not tell whether the file is still there: " + existsEc.message();
+        } else if (const std::error_code doubt = present ? std::error_code{} : doubtAboutName(path)) {
+            // A name the folder lists and this computer cannot open reads as
+            // absent: not "gone already".
+            outcome.status = PendingDeletionOutcome::Status::Failed;
+            outcome.failureReason = doubt.message();
         } else if (!present) {
             outcome.status = PendingDeletionOutcome::Status::AlreadyAbsent;
             processed.insert(entry.filePath);

@@ -17,6 +17,7 @@
 // person.
 
 #include "infrastructure/fs_remove.hpp"
+#include "infrastructure/paths/twin_names.hpp"
 
 #include "scratch_path.hpp"
 
@@ -146,6 +147,40 @@ int main()
         assert(removeEntry(directory, childFailure));
         assert(!fs::exists(directory));
         std::cout << "case 6 (still there is a failure; emptied, it goes) OK\n";
+    }
+
+    // Linux and Windows: a composed and a decomposed name are two files, and
+    // the check a Mac needs for them (#478) must find nothing here. A Mac
+    // cannot make the two on its own disk; twin_names_volume_test has them.
+#ifdef __APPLE__
+    constexpr bool TwoSpellingsAreTwoFiles = false;
+#else
+    constexpr bool TwoSpellingsAreTwoFiles = true;
+#endif
+    if (TwoSpellingsAreTwoFiles) {
+        const fs::path directory = root / "twins";
+        const fs::path composed = directory / fs::path(u8"Caf\u00e9");
+        const fs::path decomposed = directory / fs::path(u8"Cafe\u0301");
+        for (const fs::path &folder : {composed, decomposed}) {
+            writeFile(folder / fs::path(u8"\u00e9.mp3"), "composed");
+            writeFile(folder / fs::path(u8"e\u0301.mp3"), "decomposed");
+        }
+        for (const fs::path &folder : {composed, decomposed}) {
+            const fs::path one = folder / fs::path(u8"\u00e9.mp3");
+            const fs::path other = folder / fs::path(u8"e\u0301.mp3");
+            seabass::infrastructure::NameListings listings;
+            assert(!seabass::infrastructure::troubleWithNames(one, &listings));
+            assert(!seabass::infrastructure::troubleWithNames(other, &listings));
+            std::string failure;
+            assert(removeEntry(one, failure));
+            assert(!fs::exists(one));
+            assert(fs::exists(other));
+            assert(removeEntry(other, failure));
+            assert(!fs::exists(other));
+            assert(removeEntry(folder, failure));
+        }
+        assert(fs::is_empty(directory));
+        std::cout << "case 7 (two spellings that are two files are each removed) OK\n";
     }
 
     fs::remove_all(root);

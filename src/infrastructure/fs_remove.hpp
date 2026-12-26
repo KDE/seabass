@@ -35,14 +35,22 @@ namespace seabass::infrastructure
 // under a long artist/album path can sit past Windows' MAX_PATH, where
 // the unprefixed calls answer "not there" about a file that is present.
 //
+// A Mac can list two names that are one name to it, or one it cannot open
+// (paths/twin_names.hpp). Such a name is refused, never counted as gone.
+//
 // `failure` is set only when the entry is still there afterwards, and
 // carries a reason fit to show a person -- never the empty string, and
 // never "The operation completed successfully".
 bool removeEntry(const std::filesystem::path &target, std::string &failure);
 
+// Why nothing may be removed, renamed or written over under this name, or
+// nothing when it may. For a write that does not go through the two here.
+std::error_code doubtAboutName(const std::filesystem::path &target);
+
 // std::filesystem::rename() for a file Seabass did not name itself. macOS's
 // FAT32 driver renames only by the spelling the name is stored in (#478), so
 // a "no such file" for a file that is there is retried as removeEntry() does.
+// Refuses, for either end, what removeEntry() refuses.
 void renameEntry(const std::filesystem::path &from, const std::filesystem::path &to, std::error_code &ec);
 
 }  // namespace seabass::infrastructure

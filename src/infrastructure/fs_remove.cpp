@@ -6,10 +6,9 @@
 
 #include "application/path_key.hpp"
 #include "infrastructure/long_paths.hpp"
+#include "infrastructure/paths/twin_names.hpp"
 
-#include <algorithm>
 #include <system_error>
-#include <vector>
 
 namespace seabass::infrastructure
 {
@@ -46,43 +45,62 @@ bool stillThere(const fs::path &prefixed)
     return !fs::status_known(status) || fs::exists(status);
 }
 
-// The other spellings of `target`'s name under which the volume may have
-// stored the entry it resolves `target` to (composed or decomposed accented
-// letters): a Mac finds it by either, and then removes (exFAT) or renames
-// (FAT32) it by the stored one only (#478). Composed, as Windows and Linux
-// write names, and as the folder lists it, which is how a Mac wrote it.
-std::vector<fs::path> otherSpellings(const fs::path &target)
+// Calls `act` for the other spellings of `target`'s name under which the
+// volume may have stored the entry it resolves `target` to (composed or
+// decomposed accented letters), until it answers true: a Mac finds it by
+// either, and then removes (exFAT) or renames (FAT32) it by the stored one
+// only (#478). Composed first, as Windows and Linux write names, and only
+// then as the folder lists it, which is how a Mac wrote it.
+template<class Act>
+void tryOtherSpellings(const fs::path &target, Act act)
 {
-    std::vector<fs::path> spellings;
-    const auto add = [&](const fs::path &candidate) {
-        // equivalent() confirms one inode, not one directory entry, and it
-        // resolves symlinks -- hence the check for one, so that a link
-        // pointing at the same file is never the thing that gets acted on.
+    // equivalent() confirms one inode, not one directory entry, and it
+    // resolves symlinks -- hence the check for one, so that a link pointing
+    // at the same file is never the thing that gets acted on.
+    const auto sameEntry = [&target](const fs::path &candidate) {
         std::error_code linkEc;
         std::error_code sameEc;
-        if (candidate != target && std::find(spellings.begin(), spellings.end(), candidate) == spellings.end()
-            && !fs::is_symlink(fs::symlink_status(longPathSafe(candidate), linkEc))
-            && fs::equivalent(longPathSafe(target), longPathSafe(candidate), sameEc) && !sameEc) {
-            spellings.push_back(candidate);
-        }
+        return !fs::is_symlink(fs::symlink_status(longPathSafe(candidate), linkEc))
+            && fs::equivalent(longPathSafe(target), longPathSafe(candidate), sameEc) && !sameEc;
     };
-    add(fromUtf8(application::composedPathSpelling(toUtf8(target))));
+    const fs::path composed = fromUtf8(application::composedPathSpelling(toUtf8(target)));
+    if (composed != target && sameEntry(composed) && act(composed)) {
+        return;
+    }
     const std::string name = application::composedPathSpelling(toUtf8(target.filename()));
     std::error_code ec;
     for (fs::directory_iterator it(longPathSafe(target.parent_path()), ec), end; !ec && it != end; it.increment(ec)) {
-        if (application::composedPathSpelling(toUtf8(it->path().filename())) == name) {
-            add(target.parent_path() / it->path().filename());
+        if (application::composedPathSpelling(toUtf8(it->path().filename())) != name) {
+            continue;
+        }
+        const fs::path candidate = target.parent_path() / it->path().filename();
+        if (candidate != target && candidate != composed && sameEntry(candidate) && act(candidate)) {
+            return;
         }
     }
-    return spellings;
 }
 
 }  // namespace
 
+std::error_code doubtAboutName([[maybe_unused]] const fs::path &target)
+{
+    // Only a Mac has two spellings that open one entry; elsewhere the two are
+    // two files.
+#ifdef __APPLE__
+    return troubleWithNames(target);
+#else
+    return {};
+#endif
+}
+
 bool removeEntry(const fs::path &target, std::string &failure)
 {
     const fs::path prefixed = longPathSafe(target);
-    std::error_code ec;
+    std::error_code ec = doubtAboutName(target);
+    if (ec) {
+        failure = ec.message();
+        return false;
+    }
     if (fs::remove(prefixed, ec)) {
         return true;  // it unlinked something; nothing to ask
     }
@@ -96,14 +114,17 @@ bool removeEntry(const fs::path &target, std::string &failure)
         if (!stillThere(prefixed)) {
             return true;
         }
-        for (const fs::path &spelling : otherSpellings(target)) {
+        bool removed = false;
+        tryOtherSpellings(target, [&](const fs::path &spelling) {
             std::error_code spellingEc;
-            if (fs::remove(longPathSafe(spelling), spellingEc)) {
-                return true;
-            }
+            removed = fs::remove(longPathSafe(spelling), spellingEc);
             if (spellingEc) {
                 ec = spellingEc;
             }
+            return removed;
+        });
+        if (removed) {
+            return true;
         }
     }
     // fs::remove returns false both for a real failure and for "there was
@@ -116,6 +137,13 @@ bool removeEntry(const fs::path &target, std::string &failure)
 
 void renameEntry(const fs::path &from, const fs::path &to, std::error_code &ec)
 {
+    ec = doubtAboutName(from);
+    if (!ec) {
+        ec = doubtAboutName(to);  // a rename writes over what has the name
+    }
+    if (ec) {
+        return;
+    }
     const fs::path destination = longPathSafe(to);
     fs::rename(longPathSafe(from), destination, ec);
     // "No such file" for a file that is there: the spelling (#478), or a
@@ -123,14 +151,14 @@ void renameEntry(const fs::path &from, const fs::path &to, std::error_code &ec)
     if (ec != std::errc::no_such_file_or_directory || !stillThere(longPathSafe(from))) {
         return;
     }
-    for (const fs::path &spelling : otherSpellings(from)) {
+    tryOtherSpellings(from, [&](const fs::path &spelling) {
         std::error_code spellingEc;
         fs::rename(longPathSafe(spelling), destination, spellingEc);
         if (!spellingEc) {
             ec.clear();
-            return;
         }
-    }
+        return !spellingEc;
+    });
 }
 
 }  // namespace seabass::infrastructure
