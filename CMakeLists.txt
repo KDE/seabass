@@ -7259,6 +7259,18 @@ endif()
     set_tests_properties(delete_track_from_stick_test PROPERTIES LABELS "integration"
         ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 1200)
 
+    # #479: Browse's edits where a row may mean either of two files.
+    add_executable(twin_edits_test src/gui/stick_catalogs.cpp tests/twin_edits_test.cpp)
+    target_include_directories(twin_edits_test PRIVATE src tests)
+    target_link_libraries(twin_edits_test PRIVATE seabass_gui_edit_session_testing seabass_edit
+        Qt6::Core Qt6::Concurrent Qt6::Qml Qt6::Test ZLIB::ZLIB DjInterop SQLite::SQLite3)
+    if(NOT WIN32)
+        target_link_libraries(twin_edits_test PRIVATE ${CMAKE_DL_LIBS})
+    endif()
+    add_test(NAME twin_edits_test COMMAND twin_edits_test ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
+    set_tests_properties(twin_edits_test PROPERTIES LABELS "integration"
+        ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 900)
+
     # What Browse reads before it asks to delete one track, and each
     # reason it refuses for.
     add_executable(track_delete_plan_test tests/track_delete_plan_test.cpp src/gui/edit/track_delete_plan.cpp
