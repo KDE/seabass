@@ -148,19 +148,21 @@ int main()
     }
 
     // A stick with both spellings, the second as a restore without Exact
-    // left it: an exact restore removes neither and names the one it kept.
+    // left it: an exact restore writes the backup's own spelling, removes
+    // neither, and names the one it kept.
     {
         MacBackup f("both-on-stick");
         writeStick(f.target, false);
+        const std::string song = "Contents/" + Artist + "/" + Song;
         const std::string other = "Contents/" + Artist + "/" + decompose(Song);
         writeFile(f.target / seabass::pathFromUtf8(other), "a second file", 1'600'000'000);
         const RestoreSummary summary = f.restore(true);
-        check(fs::exists(f.target / seabass::pathFromUtf8("Contents/" + Artist + "/" + Song)), "both on the stick: the composed one was removed");
-        check(fs::exists(f.target / seabass::pathFromUtf8(other)) && readFile(f.target / seabass::pathFromUtf8(other)) == "a second file",
-              "both on the stick: the decomposed one was removed or written over");
+        check(fs::exists(f.target / seabass::pathFromUtf8(song)) && readFile(f.target / seabass::pathFromUtf8(song)) == music().at(song),
+              "both on the stick: the composed one was removed or changed");
+        check(fs::exists(f.target / seabass::pathFromUtf8(other)), "both on the stick: the decomposed one was removed");
         std::size_t named = 0;
         for (const std::string &warning : summary.warnings) {
-            named += warning.find(other) != std::string::npos
+            named += warning.find(song) != std::string::npos
                 && warning.find("stored differently. Listen to both and delete the one you do not need.") != std::string::npos;
             check(warning.find("--") == std::string::npos && warning.find("\xE2\x80\x94") == std::string::npos,
                   "both on the stick: a warning with a dash: " + warning);
