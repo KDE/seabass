@@ -14,6 +14,7 @@
 #include "infrastructure/paths/absence_check.hpp"
 #include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/presence.hpp"
+#include "infrastructure/paths/stored_name.hpp"
 #include "infrastructure/paths/twin_names.hpp"
 #include "infrastructure/file_clock.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -546,6 +547,78 @@ IsItGone isItGone(const std::string &file, const std::string &stickRoot, FolderN
                 "could not tell whether the file is still there: a folder on the way could not be read"};
     }
     return {Answer::Gone, {}, {}};
+}
+
+OtherAccentForms storedAccentForm(const std::string &file, const std::string &stickRoot, FolderNames &folders)
+{
+    OtherAccentForms found;
+    try {
+        const std::optional<std::string> below = spellingBelowStickRoot(stickRoot, file);
+        if (!below || !infrastructure::hasAccent(*below) || !infrastructure::listsNamesDecomposed(pathFromUtf8(stickRoot))) {
+            return found;
+        }
+        fs::path listed = pathFromUtf8(stickRoot);
+        fs::path stored = listed;
+        for (const fs::path &part : pathFromUtf8(below->substr(1))) {
+            const std::string name = pathToUtf8(part);
+            if (!infrastructure::hasAccent(name)) {
+                listed /= part;
+                stored /= part;
+                continue;
+            }
+            const std::vector<std::string> entries = folders.of(listed)
+                ? folders.ofKey(listed, application::normalizedPathKey(name))
+                : std::vector<std::string>{};
+            if (entries.size() != 1) {
+                found.cannotTell = true;
+                return found;
+            }
+            const fs::path entry = listed / pathFromUtf8(entries.front());
+            const std::string its = infrastructure::storedName(entry, entries.front(), true);
+            // Not the composed form, as far as storedName() could see: then
+            // nothing may be there under it, or the two can't be told apart.
+            if (const std::string composed = application::composedPathSpelling(entries.front());
+                its != composed && !lookAt(listed / pathFromUtf8(composed)).notThere()) {
+                found.cannotTell = true;
+                return found;
+            }
+            listed = entry;
+            stored /= pathFromUtf8(its);
+        }
+        const std::string spelled = pathToUtf8(stored);
+        const std::optional<std::string> its = spellingBelowStickRoot(stickRoot, spelled);
+        if (!its || !domain::accentsWrittenOtherwise(*its, *below)) {
+            return found;
+        }
+        const Looked looked = lookAt(listed);
+        if (looked.cannotTell() || infrastructure::doubtAboutName(listed)) {
+            found.cannotTell = true;
+        } else if (looked.isFile()) {
+            found.files.push_back(spelled);
+        }
+    } catch (const std::exception &) {
+        found.cannotTell = true;
+    }
+    return found;
+}
+
+bool opensByOtherAccentForm(const std::string &file, const std::string &stored, const std::string &stickRoot)
+{
+    try {
+        if (!infrastructure::listsNamesDecomposed(pathFromUtf8(stickRoot))
+            || application::normalizedPathKey(file) != application::normalizedPathKey(stored)
+            || !domain::accentsWrittenOtherwise(file, stored)) {
+            return false;
+        }
+        const fs::path one = pathFromUtf8(file);
+        const fs::path other = pathFromUtf8(stored);
+        std::error_code ec;
+        const bool same = infrastructure::sameEntryForTesting ? infrastructure::sameEntryForTesting(one, other)
+                                                              : fs::equivalent(one, other, ec) && !ec;
+        return same && !infrastructure::doubtAboutName(other);
+    } catch (const std::exception &) {
+        return false;
+    }
 }
 
 std::vector<bool> mayBeAnotherTracks(const std::vector<std::string> &rows, const std::string &file, bool listed,

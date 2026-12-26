@@ -254,6 +254,16 @@ struct IsItGone
 };
 IsItGone isItGone(const std::string &file, const std::string &stickRoot, FolderNames &folders);
 
+// `file` as the stick stores its name, where that differs from `file` in the
+// form of an accent although `file` opens it: a Mac on FAT32 or exFAT (#501),
+// nothing anywhere else. At most one. cannotTell when two entries are listed
+// alike, or a look failed. Never throws.
+OtherAccentForms storedAccentForm(const std::string &file, const std::string &stickRoot, FolderNames &folders);
+
+// Whether `file` opens the very file `stored` is, as such a Mac has it: one
+// file on the volume, in two forms of an accent. False when it can't be told.
+bool opensByOtherAccentForm(const std::string &file, const std::string &stored, const std::string &stickRoot);
+
 // Where one of two files of almost the same name can be renamed or removed,
 // as the end of such a sentence: a Mac cannot tell the two apart itself.
 #ifdef __APPLE__

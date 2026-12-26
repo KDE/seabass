@@ -71,7 +71,17 @@ void judge(AccentRespelling &one, const std::vector<std::string> &files, const s
     }
     const std::filesystem::path path = pathFromUtf8(files.front());
     std::error_code ec;
-    const std::uintmax_t size = std::filesystem::file_size(infrastructure::longPathSafe(path), ec);
+    std::uintmax_t size = std::filesystem::file_size(infrastructure::longPathSafe(path), ec);
+    if (ec) {
+        // The row's own name opens it where the stored one is only another
+        // spelling of it (storedAccentForm()).
+        std::error_code own;
+        const auto its = std::filesystem::file_size(infrastructure::longPathSafe(pathFromUtf8(one.finding.expectedPath)), own);
+        if (!own) {
+            size = its;
+            ec.clear();
+        }
+    }
     if (ec) {
         one.whyNot = "the file could not be looked at: " + ec.message();
         return;
@@ -113,10 +123,26 @@ std::vector<AccentRespelling> findAccentRespellings(const std::vector<domain::Tr
             continue;
         }
         const std::string key = normalizedPathKey(row.filePath);
-        if (trackFilePresence(row) != infrastructure::Presence::NotThere) {
+        const infrastructure::Presence presence = trackFilePresence(row);
+        if (presence != infrastructure::Presence::NotThere && presence != infrastructure::Presence::There) {
             continue;
         }
-        auto others = infrastructure::paths::otherAccentForms(row.filePath, stickRoot, folders);
+        // There: a Mac opens a file by either form, and other computers and
+        // players only by the stored one.
+        auto others = presence == infrastructure::Presence::There
+            ? infrastructure::paths::storedAccentForm(row.filePath, stickRoot, folders)
+            : infrastructure::paths::otherAccentForms(row.filePath, stickRoot, folders);
+        if (presence == infrastructure::Presence::NotThere) {
+            for (std::string &file : others.files) {
+                // Named as its folder lists it, which on a Mac may not be how
+                // it is stored.
+                const auto stored = infrastructure::paths::storedAccentForm(file, stickRoot, folders);
+                others.cannotTell = others.cannotTell || stored.cannotTell;
+                if (!stored.files.empty()) {
+                    file = stored.files.front();
+                }
+            }
+        }
         if (others.files.empty()) {
             continue;
         }

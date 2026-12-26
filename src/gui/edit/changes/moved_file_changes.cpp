@@ -749,7 +749,9 @@ ChangeOutcome RelinkMovedFileChange::apply(SaveContext &ctx)
                                                          "again.")
                                               .arg(QString::fromStdString(old)));
         }
-        if (!looked.notThere()) {
+        // On a Mac the old name may only be another spelling of the very file
+        // the library is pointed at (#501).
+        if (!looked.notThere() && !infrastructure::paths::opensByOtherAccentForm(old, newPath, stickRoot())) {
             return ChangeOutcome::failure(QStringLiteral("%1 is there again, so the library is not pointed away from "
                                                          "it. Run the check again.")
                                               .arg(QString::fromStdString(old)));

@@ -4,7 +4,9 @@
 
 // #501: which library rows can be pointed at a file whose name only stores an
 // accent another way, and why the others can't. Each rule alone, on a folder
-// as the stick. Not on a Mac, which opens a file by either form.
+// as the stick. Not on a Mac, which opens a file by either form; what one
+// answers for a FAT32 or exFAT stick is played here at the end, and is on real
+// ones in relink_stored_names_{exfat,fat32}_test.
 
 #include <cstdlib>
 #include <filesystem>
@@ -14,6 +16,9 @@
 #include <vector>
 
 #include "application/use_cases/find_accent_respellings.hpp"
+#include "infrastructure/fs_remove.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/paths/stored_name.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
 #include "scratch_path.hpp"
@@ -217,6 +222,52 @@ int main()
         stick.write("Bj\xc3\xb6rk/Joga.mp3");
         stick.row("engine", Listed);
         check(stick.find().empty(), "a file without the accent is another file");
+    }
+
+    // As on a Mac: the stick stores the name composed, the folder lists it
+    // decomposed, and either opens the file. Here the disk has it as listed.
+    const auto sameAsStored = [](const fs::path &, const fs::path &) { return true; };
+    const auto otherFile = [](const fs::path &, const fs::path &) { return false; };
+    {
+        Stick stick("mac");
+        stick.write(Listed);
+        stick.row("onelibrary", Listed);
+        stick.row("engine", Listed);
+        check(stick.find().empty(), "not on a Mac: a row whose name opens its file is right");
+        infrastructure::sameEntryForTesting = sameAsStored;
+        const auto one = stick.one("on a Mac, the listed name in the library");
+        check(one.offered() && one.finding.oneClick() && one.finding.rows.size() == 2
+                  && one.finding.only()->file.filePath == stick.at(Stored),
+              "on a Mac: offered, at the name the stick stores");
+        check(infrastructure::paths::opensByOtherAccentForm(stick.at(Listed), stick.at(Stored), pathToUtf8(stick.root)),
+              "the save sees one file in the two names");
+        check(!infrastructure::paths::opensByOtherAccentForm(stick.at(Listed), stick.at("Bj\xc3\xb6rk/Joga.mp3"),
+                                                             pathToUtf8(stick.root)),
+              "but not in a name without the accent");
+        infrastructure::doubtAboutNameForTesting = [](const fs::path &) {
+            return std::make_error_code(std::errc::file_exists);
+        };
+        check(stick.find().empty(), "two entries that can't be told apart: nothing offered");
+        check(!infrastructure::paths::opensByOtherAccentForm(stick.at(Listed), stick.at(Stored), pathToUtf8(stick.root)),
+              "nor does the save take them for one");
+        infrastructure::doubtAboutNameForTesting = {};
+        infrastructure::sameEntryForTesting = otherFile;
+        check(stick.find().empty(), "a name really stored decomposed is right");
+        check(!infrastructure::paths::opensByOtherAccentForm(stick.at(Listed), stick.at(Stored), pathToUtf8(stick.root)),
+              "another file is not the same one, whatever its size");
+        infrastructure::sameEntryForTesting = {};
+        check(!infrastructure::paths::opensByOtherAccentForm(stick.at(Listed), stick.at(Stored), pathToUtf8(stick.root)),
+              "off a Mac two names are two files");
+    }
+    {
+        Stick stick("mactwins");
+        stick.write(Listed);
+        stick.write(HalfListed);
+        stick.write("Bjo\xcc\x88rk/J\xc3\xb3ga.mp3");
+        stick.row("engine", Listed);
+        infrastructure::sameEntryForTesting = sameAsStored;
+        check(stick.find().empty(), "on a Mac, two entries of the name: nothing offered");
+        infrastructure::sameEntryForTesting = {};
     }
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
