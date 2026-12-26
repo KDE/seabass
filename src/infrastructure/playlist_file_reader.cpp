@@ -279,7 +279,12 @@ domain::ResolveFacts diskResolveFacts(std::vector<std::string> candidates, std::
     const auto folders = std::make_shared<FolderMemory>();
     // False: the folder holding p is known to be missing, so p is too.
     const auto folderHolds = [asked, folders](const std::string &p) {
+#ifdef _WIN32
         const std::size_t cut = p.find_last_of("/\\");
+#else
+        // A backslash is part of a name here, not a separator.
+        const std::size_t cut = p.find_last_of('/');  // path-ok: a file path on disk
+#endif
         if (cut == std::string::npos || cut == 0) {
             return true;  // no folder part to ask about
         }

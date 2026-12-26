@@ -483,6 +483,20 @@ void testFolderAskedOnce(const fs::path &root)
     std::cout << "case 10 (a missing folder is asked once) OK\n";
 }
 
+#ifndef _WIN32
+// On Linux and Mac a backslash is part of a name, not a folder separator.
+void testBackslashInName(const fs::path &root)
+{
+    const std::string name = "a\\b.mp3";
+    writeFile(root / name);
+    auto facts = diskResolveFacts({}, {}, lower, nullptr);
+    const std::string p = u8(root) + "/" + name;
+    assert(facts.exists(p) && "a file with a backslash in its name was called missing");
+    assert(!facts.canonical(p).empty() && facts.sizeOf(p) == 1);
+    std::cout << "case 11 (backslash in a name) OK\n";
+}
+#endif
+
 }  // namespace
 
 int main()
@@ -500,6 +514,9 @@ int main()
     testOddEntries(root / "c8");
     testEdges(root / "c9");
     testFolderAskedOnce(root / "c10");
+#ifndef _WIN32
+    testBackslashInName(root / "c11");
+#endif
     fs::remove_all(root);
     std::cout << "playlist_file_reader_test: all passed\n";
     return 0;
