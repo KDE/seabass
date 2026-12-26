@@ -227,6 +227,35 @@ int main()
         std::cout << "case 4 (the player's default colour on each of the eight pads) OK\n";
     }
 
+    // Case 5: Create Engine Library cuts a name longer than the 255 bytes
+    // Engine's label length can say, on a cue and on a loop, and never in
+    // the middle of a character. Uncut, no cue of the track could be read
+    // again (#52).
+    {
+        fs::path root = freshRoot("case5");
+        CuePoint cue{CuePoint::Kind::Hot, 1, 5000.0, "#ff0000", std::string(300, 'x')};
+        CuePoint loop{CuePoint::Kind::Hot, 2, 10000.0, "#00ff00", std::string(254, 'y') + "\xC3\xA9" + std::string(100, 'z')};
+        loop.isLoop = true;
+        loop.loopEndMs = 14000.0;
+        std::vector<Track> source = oneTrackTemplate(root);
+        source[0].cues = {cue, loop};
+        seabass::testing::writeFileAtRate(root / "song.mp3", 44100);  // no cues without a rate (#433)
+        auto created = EngineLibraryCreator::create(seabass::pathToUtf8(root), source, EngineSchemaGeneration::V2, {});
+        assert(created.errorMessage.empty() && created.tracksCreated == 1);
+
+        LibdjinteropEngineReader reader(seabass::pathToUtf8(root));
+        auto tracks = seabass::application::ScanLibrary(reader).execute();
+        const Track *track = findByTitle(tracks, "Loop Song");
+        assert(track != nullptr);
+        const CuePoint *slot1 = findBySlot(track->cues, 1);
+        assert(slot1 != nullptr && !slot1->isLoop && slot1->positionMs == 5000.0);
+        assert(slot1->comment == std::string(255, 'x'));
+        const CuePoint *slot2 = findBySlot(track->cues, 2);
+        assert(slot2 != nullptr && slot2->isLoop && slot2->loopEndMs == 14000.0);
+        assert(slot2->comment == std::string(254, 'y'));
+        std::cout << "case 5 (Create Engine Library cuts names past Engine's label length) OK\n";
+    }
+
     std::cout << "All libdjinterop_engine_loop_cue_test cases passed.\n";
     return 0;
 }
