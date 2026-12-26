@@ -302,6 +302,40 @@ TestCase {
         verify(!session.canUndo, "and Undo Last Save is not offered");
     }
 
+    // Where the last save did not finish, a save without an undo copy ends
+    // the offer to repair it: said before the click, and only then.
+    function test_f_saysThatTheUnfinishedSaveCannotBeRepairedAfter() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(backupFixture.orphanFile(stick, "rekordbox", "Contents/orphan-a.mp3", "Left Behind", "RB"));
+        verify(backupFixture.noteInProgress(stick, backupFixture.plantRecords(stick, 1, 0).automatic));
+        const page = makePage(stick);
+        const list = findChild(page, "pendingListView");
+        tryCompare(list, "count", 1, 10000);
+        const session = sessionOf(page);
+        tryVerify(() => session.interruptedSave, 5000, "the last save did not finish");
+        tryVerify(() => session.stickSpaceMeasured, 10000);
+        mouseClick(findChild(page, "selectAllButton"));
+        tryCompare(page.cleanupController, "pendingDeletionsIncludedCount", 1, 5000);
+        const confirm = findChild(page, "saveConfirmDialog");
+        const button = findChild(page, "saveButton");
+        tryVerify(() => button.visible && button.enabled, 5000);
+        const looked = createTemporaryObject(signalSpyComponent, testCase,
+                                             {target: session, signalName: "undoCopyLeftOutChanged"});
+        const sentence = "The last save to this stick did not finish. Undo Last Save cannot repair it after this: "
+            + "undo it first if you want that.";
+        for (const full of [false, true]) {
+            stickFixture.setBytesFree(full ? 0 : 64 * 1024 * 1024);
+            looked.clear();
+            mouseClick(button);
+            tryVerify(() => confirm.opened, 5000, "Save asks first");
+            tryVerify(() => looked.count > 0, 5000, "and looks at the room");
+            compare(confirm.detailText.split("\n\n").indexOf(sentence) >= 0, full,
+                    (full ? "full: " : "with room: ") + confirm.detailText);
+            mouseClick(findChild(confirm, "keepEditingBeforeSaveButton"));
+            tryVerify(() => !confirm.visible, 5000);
+        }
+    }
+
     // Leaving with something staged asks, and does not leave.
     function test_g_leavingWithSomethingStagedAsks() {
         const stick = stickFixture.stickCopy(testCase.fixtureRoot);
