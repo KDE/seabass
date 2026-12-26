@@ -794,6 +794,36 @@ void oldBackupsAtZero()
     same(before, stick.contents(), "old backups");
 }
 
+// And for the kept original analyses, whose records are what a copy would
+// have held.
+void keptAnalysesAtZero()
+{
+    const std::string name = "kept-analyses";
+    Stick stick(name);
+    const fs::path folder = infrastructure::paths::stickKeptRekordboxAnalysisDir(stick.root);
+    fs::create_directories(folder);
+    const fs::path kept = folder / "k1.tsv.gz";
+    const fs::path record = folder / "k1.seabass.tsv";
+    std::ofstream(kept, std::ios::binary) << "entry";
+    std::ofstream(record, std::ios::binary) << "record";
+    KeptAnalysisToRemove entry;
+    entry.kind = QStringLiteral("rekordbox");
+    entry.info.file = pathToUtf8(kept);
+    entry.info.record = pathToUtf8(record);
+    entry.info.bytes = 11;
+    const auto before = stick.contents();
+    Editing editing(stick, name);
+    check(editing.session->stage(std::make_unique<RemoveKeptAnalysisChange>(stick.pioneerQ(), QString(),
+                                                                            std::vector<KeptAnalysisToRemove>{entry})),
+          name + ": staged");
+    stick.leave(0);
+    const std::string error = editing.save();
+    check(error.empty() && editing.session->pendingCount() == 0, name + ": saved with nothing free: " + error);
+    check(!fs::exists(kept) && !fs::exists(record), name + ": the kept analysis and its record are gone");
+    check(!editing.session->canUndo() && !editing.session->interruptedSave(), name + ": nothing to undo is offered");
+    same(before, stick.contents(), name);
+}
+
 // A file of 1 MB no library names, on the stick's list of files to delete.
 infrastructure::cleanup::PendingDeletion orphan(const Stick &stick, const std::string &name)
 {
@@ -1878,6 +1908,7 @@ int main(int argc, char **argv)
              {"last-byte-settings", [&] { refused("last-byte-settings", settings, false, 0, full); }},
              {"free-up-space-zero", freeUpSpaceAtZero},
              {"old-backups-zero", oldBackupsAtZero},
+             {"kept-analyses-zero", keptAnalysesAtZero},
              {"mixed-zero", mixedAtZero},
              {"earlier-save-zero", earlierSaveAtZero},
              {"earlier-failure-zero", earlierSaveThenFailureAtZero},
