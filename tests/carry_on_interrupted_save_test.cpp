@@ -107,6 +107,7 @@
 #include "infrastructure/unreadable_for_testing.hpp"
 #include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/track_import/verified_file_copy.hpp"
+#include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/undo_fingerprint.hpp"
 #include "gui/edit/changes/restore_backups_change.hpp"
 #include "infrastructure/backup/stick_space.hpp"
@@ -518,6 +519,18 @@ bool roundedTime(const fs::path &file)
 {
     return fs::last_write_time(file).time_since_epoch() % std::chrono::milliseconds(10) == fs::file_time_type::duration::zero();
 }
+
+// While it lives, the clock that says whether a file's time may hide a
+// write (timeMayHideAWrite()) stands still: how much is read then depends
+// on the disk alone, not on how fast the test runs.
+class StoppedClock
+{
+public:
+    explicit StoppedClock(fs::file_time_type at) { infrastructure::fileTimeHooksForTesting().clock = [at] { return at; }; }
+    ~StoppedClock() { infrastructure::fileTimeHooksForTesting().clock = nullptr; }
+    StoppedClock(const StoppedClock &) = delete;
+    StoppedClock &operator=(const StoppedClock &) = delete;
+};
 
 // A save that rewrites a file, then fails and goes back whole (case 27c).
 class RewriteAndFailChange : public PendingChange
@@ -3427,8 +3440,12 @@ int main(int argc, char **argv)
         // 31a. An import cut off after it copied two songs: the songs are
         //      proven by the hashes the copy took, nothing of them read
         //      whole again; no question, undone. Each record opened once.
-        {
-            Stick stick(scratch / "twenty-five-a", Pullable::Yes);
+        //      A moment after the save the put-back reads a song whole once
+        //      more where the disk's times are too coarse to tell another
+        //      write (#492); ten seconds after it, on no disk.
+        for (const bool aMomentAgo : {true, false}) {
+            const std::string what = aMomentAgo ? "case 31a, a moment later" : "case 31a, ten seconds later";
+            Stick stick(scratch / (aMomentAgo ? "twenty-five-a" : "twenty-five-a-later"), Pullable::Yes);
             const fs::path sources = scratch / "twenty-five-a-sources";
             fs::remove_all(sources);
             fs::create_directories(sources);
@@ -3440,12 +3457,18 @@ int main(int argc, char **argv)
                 audio.emplace_back(source, stick.root / "Contents" / ("song " + std::to_string(i) + ".mp3"));
             }
             const std::vector<fs::path> analysis{stick.pioneer / "USBANLZ" / "P001" / "00000001" / "ANLZ0000.DAT"};
-            LibraryEditSession *session = open(QStringLiteral("lib-s5-twenty-five-a"), stick);
+            LibraryEditSession *session = open(aMomentAgo ? QStringLiteral("lib-s5-twenty-five-a") : QStringLiteral("lib-s5-twenty-five-a-later"), stick);
             cutOffAt(session, stick, std::make_unique<BulkChange>(audio, analysis, std::string(64, 'a'), stick.files()),
-                     "stand-in-onelibrary", "case 31a");
+                     "stand-in-onelibrary", what);
             check(fs::exists(audio[0].second) && fs::exists(audio[1].second) && stick.lines() == std::vector<int>{1, 0, 0},
-                  "case 31a: the songs copied, one stand-in written (lines " + said(stick.lines()) + ")");
+                  what + ": the songs copied, one stand-in written (lines " + said(stick.lines()) + ")");
             const auto rounded = std::count_if(audio.begin(), audio.end(), [](const auto &one) { return roundedTime(one.second); });
+            const StoppedClock clock(std::max(fs::last_write_time(audio[0].second), fs::last_write_time(audio[1].second))
+                                     + std::chrono::seconds(aMomentAgo ? 1 : 10));
+            const auto coarse = std::count_if(audio.begin(), audio.end(), [](const auto &one) {
+                return infrastructure::timeMayHideAWrite(infrastructure::lastWriteTime(one.second));
+            });
+            check(aMomentAgo || coarse == 0, what + ": the songs' times tell every write");
             const std::uint64_t readBefore = infrastructure::undoFingerprintBytesRead();
             const std::size_t openedBefore = infrastructure::backup::FilesystemBackupStore::backedUpOpeningsForTesting();
             const QVariantMap undone = undo(session);
@@ -3454,15 +3477,16 @@ int main(int argc, char **argv)
                 infrastructure::backup::FilesystemBackupStore::backedUpOpeningsForTesting() - openedBefore;
             check(undone.value("undoQuestion").toString().isEmpty() && undone.value("error").toString().isEmpty()
                       && stick.asBefore() && !fs::exists(audio[0].second) && !fs::exists(audio[1].second),
-                  "case 31a: no question, undone: " + undone.value("undoQuestion").toString().toStdString() + " / "
+                  what + ": no question, undone: " + undone.value("undoQuestion").toString().toStdString() + " / "
                       + undone.value("error").toString().toStdString());
-            // Each song's first and last MB, and the small files whole.
-            check(read <= 2 * 2 * infrastructure::UndoEndsBytes + rounded * songBytes + 4096,
-                  "case 31a: no song read whole for nothing (" + std::to_string(read) + " bytes read)");
+            // Each song's first and last MB, all of it where its time is one
+            // a stick rounded, and the small files whole.
+            check(read <= 2 * 2 * infrastructure::UndoEndsBytes + (rounded + coarse) * songBytes + 4096,
+                  what + ": no song read whole for nothing (" + std::to_string(read) + " bytes read)");
             check(opened <= session->lastSaveBackups().size() + 1,
-                  "case 31a: each record opened at most once (" + std::to_string(opened) + ")");
+                  what + ": each record opened at most once (" + std::to_string(opened) + ")");
             fs::remove_all(sources);
-            std::cout << "case 31a (an import cut off: the copied songs proven, no question) done\n";
+            std::cout << what << " (an import cut off: the copied songs proven, no question) done\n";
         }
         // 31a2. The same, and a player changed the middle of one since:
         //       asked about, and read whole once for all it is compared with.
