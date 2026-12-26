@@ -3266,6 +3266,22 @@ target_link_libraries(playlist_file_test PRIVATE seabass_core_testing)
 target_include_directories(playlist_file_test PRIVATE src)
 add_test(NAME playlist_file_test COMMAND playlist_file_test)
 
+# XSPF through QXmlStreamReader and the disk facts of the playlist import:
+# Qt lives here, in infrastructure, never in seabass_core.
+if(TARGET Qt6::Core)
+    add_library(seabass_playlist_file_qt STATIC
+        src/infrastructure/playlist_file_reader.cpp
+    )
+    target_include_directories(seabass_playlist_file_qt PUBLIC src)
+    target_link_libraries(seabass_playlist_file_qt PUBLIC seabass_core Qt6::Core)
+    if(SEABASS_TESTS)
+        add_executable(playlist_file_reader_test tests/playlist_file_reader_test.cpp)
+        target_link_libraries(playlist_file_reader_test PRIVATE seabass_playlist_file_qt seabass_core_testing)
+        target_include_directories(playlist_file_reader_test PRIVATE src)
+        add_test(NAME playlist_file_reader_test COMMAND playlist_file_reader_test)
+    endif()
+endif()
+
 add_executable(imported_track_test tests/imported_track_test.cpp)
 target_link_libraries(imported_track_test PRIVATE seabass_core_testing)
 target_include_directories(imported_track_test PRIVATE src)
