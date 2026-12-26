@@ -281,9 +281,13 @@ CuesFromEngine cuesFromEngine(const std::vector<CuePoint> &engineCues, const std
         const bool isOwnHotCue = std::any_of(cues.begin(), cues.end(), [&](const CuePoint &own) {
             return isHot(own) && own.hotCueNumber == cue.hotCueNumber && samePlace(own, cue, toleranceMs);
         });
-        // One in the first second is only here to be compared with the
-        // other side's hot cue on its pad (SyncPlanner::plan).
-        if (isOwnHotCue || isJunkCue(cue)) {
+        // One in the first second is no translation of a memory cue after
+        // it. The planners leave those before it out of `cues`, and give an
+        // early pad only to compare it with the other side's hot cue there.
+        const bool atAnEarlyMemoryCue = std::any_of(cues.begin(), cues.end(), [&](const CuePoint &own) {
+            return !isHot(own) && isJunkCue(own) && samePlace(own, cue, toleranceMs);
+        });
+        if (isOwnHotCue || (isJunkCue(cue) && !atAnEarlyMemoryCue)) {
             result.hotCues.push_back(cue);
             continue;
         }

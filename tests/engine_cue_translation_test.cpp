@@ -186,6 +186,17 @@ int main()
         std::cout << "case 11 (a pad that is also the cue point is one memory cue in rekordbox's terms) OK\n";
     }
 
+    // A pad in the first second is the translation of a memory cue there,
+    // and of none after it, however near (cue_conversion_roundtrip_test's
+    // case 97).
+    {
+        auto early = cuesInTermsOf({hot(1, 155.0), hot(2, 25290.0), memory(155.0)}, {memory(155.0), memory(25290.0)});
+        assert(early.size() == 2 && early[0].kind == CuePoint::Kind::Memory && early[1].kind == CuePoint::Kind::Memory);
+        auto straddling = cuesFromEngine({hot(1, 980.0)}, {memory(1020.0)});
+        assert(straddling.hotCues.size() == 1 && straddling.memoryCues.empty());
+        std::cout << "case 12 (a pad in the first second is a memory cue's only where that one is early too) OK\n";
+    }
+
     std::cout << "all cases passed\n";
     return 0;
 }
