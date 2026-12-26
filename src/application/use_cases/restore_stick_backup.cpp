@@ -1797,12 +1797,12 @@ void removeRecordTheBackupLacks(const fs::path &targetRoot, const RestorePlan &p
         removed = true;
     };
     if (removes) {
-        removeFromStick(record, ", the record of the last Sync after Rekordbox Export",
+        removeFromStick(record, ", the record of the last Sync after rekordbox Export",
                         ". Sync may take the restored rekordbox values for changes made in rekordbox; remove the "
                         "file before you sync.");
     }
     if (removesCompanion) {
-        removeFromStick(companion, ", the companion of the record of the last Sync after Rekordbox Export",
+        removeFromStick(companion, ", the companion of the record of the last Sync after rekordbox Export",
                         ". Sync may take restored tracks for deleted ones; remove the file before you sync.");
     }
     if (removed) {
