@@ -1491,6 +1491,51 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
         check(stick.moved().size() == 1, tag + "the row that settles where Crate is still there");
         fs::remove_all(stick.root);
     }
+    // o6. #443: a follow that makes "Café" in Engine made ready, and Engine DJ
+    //     given a "Café" whose accent is stored the other way before Save. A
+    //     check would ask about the two names in place of the row; followed,
+    //     Engine would have two playlists that look the same. Left alone,
+    //     saying why; the other row of the save is written.
+    {
+        const std::string tag = "o6: ";
+        const std::string inOne = "Caf\xC3\xA9";
+        const std::string inTwo = "Cafe\xCC\x81";
+        CrateStick stick(pdbFixtures, olFixture, "accent_at_save", Has::Folder);
+        const auto withTrack = [&](const std::string &name, const char *leaf, const char *file) {
+            stick.makeBoth("", name, false);
+            infrastructure::rekordbox::PdbRowWriter rows(pathToUtf8(stick.pdbFile()));
+            std::uint32_t id = 0;
+            for (const auto &row : rows.trackPathRows()) {
+                id = row.filePath.ends_with(leaf) ? row.id : id;
+            }
+            assert(id != 0);
+            assert(rows.appendPlaylistEntries(CrateStick::idIn(rows.playlistTree(), 0, name), {id}) == 1);
+            assert(rows.commit());
+            assert(infrastructure::onelibrary::OneLibraryCueWriter(pathToUtf8(stick.pioneer))
+                       .addToPlaylist(name, pathToUtf8(stick.root / "Contents" / file)));
+        };
+        withTrack(inOne, "a02.mp3", A02);
+        withTrack("Other", "a01.mp3", A01);
+        const auto cafeFollow = stick.followFrom({inOne}, "rekordbox");
+        const auto otherFollow = stick.followFrom({"Other"}, "rekordbox");
+        check(cafeFollow != nullptr && otherFollow != nullptr, tag + "both there to follow");
+        (void)djinterop::engine::load_database(pathToUtf8(stick.engine)).create_root_playlist(inTwo);
+        check(!accentConflicts({inOne}, PairedPlaylists::read(pathToQString(stick.pioneer), pathToQString(stick.engine))).empty(),
+              tag + "a check now asks about the two names");
+        if (cafeFollow && otherFollow) {
+            const auto result = stick.saveAll({cafeFollow, otherFollow});
+            check(result.error.isEmpty(), tag + "the save goes on: " + result.error.toStdString());
+            check(result.skippedIds == QStringList{cafeFollow->id()}, tag + "Café's row is left alone");
+            check(result.appliedIds.contains(otherFollow->id()) && !result.skippedIds.contains(otherFollow->id()),
+                  tag + "Other's row is written");
+            check(result.notes.join(QLatin1Char('\n')).contains(QStringLiteral("the stick changed since it was chosen")),
+                  tag + "the summary says why: " + result.notes.join(QLatin1Char('|')).toStdString());
+        }
+        const auto paths = stick.enginePaths();
+        check(!paths.contains(inOne) && paths.contains(inTwo), tag + "no second Café in Engine");
+        check(paths.contains("Other"), tag + "Other made in Engine");
+        fs::remove_all(stick.root);
+    }
     // p. #411: a renamed child Seabass can show is its own, followed by a
     //    change from before the pairing was known: not made in Engine.
     {
