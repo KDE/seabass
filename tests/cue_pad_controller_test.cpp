@@ -1173,6 +1173,10 @@ void testTwins()
     check(page.pads.takeBackOn(other, 6) && page.session->pendingCount() == 1 && page.pads.hasUnsaved(file)
               && !page.pads.hasUnsaved(other),
           "the other's taken back, this one's stays");
+
+    page.pads.showTrack(Rekordbox, stick.pioneer(), QString(), other, QStringLiteral("Other"));
+    checkIs(page.pads.state(), QStringLiteral("reading"), "the one's pads are not shown for the other: read again");
+    checkComes([&] { return page.pads.state() != QLatin1String("reading"); }, "the other is read");
 }
 
 }  // namespace

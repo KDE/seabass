@@ -68,6 +68,12 @@ bool samePlace(const QString &a, const QString &b)
     return application::samePath(a.toStdString(), b.toStdString());
 }
 
+// samePlace(), but for two files of almost the same name (#479).
+bool sameTrack(const QString &a, const QString &b)
+{
+    return sameTrackFile(a.toStdString(), b.toStdString());
+}
+
 bool isUnder(const QString &path, const QString &root)
 {
     return !path.isEmpty() && !root.isEmpty() && application::pathIsAtOrUnder(path.toStdString(), root.toStdString());
@@ -367,10 +373,10 @@ QVariantList CuePadController::stagedPads(const QString &file) const
 void CuePadController::showTrack(const QString &format, const QString &libraryPath, const QString &sourceId,
                                  const QString &filePath, const QString &title, const QString &streamingSource)
 {
-    const bool same = m_state != State::None && samePlace(filePath, m_file) && libraryPath == m_libraryPath
+    const bool same = m_state != State::None && sameTrack(filePath, m_file) && libraryPath == m_libraryPath
         && sourceId == m_sourceId && streamingSource == m_streamingSource;
     // Another side of the track: the same file, the same pads.
-    const bool sameFile = m_state != State::None && !filePath.isEmpty() && samePlace(filePath, m_file);
+    const bool sameFile = m_state != State::None && !filePath.isEmpty() && sameTrack(filePath, m_file);
     if (!sameFile) {
         for (int pad = 1; pad <= Pads; ++pad) {
             const std::string was = m_file.toStdString();
@@ -770,7 +776,7 @@ bool CuePadController::refuse(const QString &why)
 
 std::optional<double> CuePadController::placeAt(double playerMs, QString &why) const
 {
-    if (!m_player || !m_player->hasTrack() || !samePlace(m_player->currentFilePath(), m_file)) {
+    if (!m_player || !m_player->hasTrack() || !sameTrack(m_player->currentFilePath(), m_file)) {
         why = QStringLiteral("The player does not have this track loaded, so Seabass does not know the place. Play the track, "
                              "then set the hot cue.");
         return std::nullopt;
