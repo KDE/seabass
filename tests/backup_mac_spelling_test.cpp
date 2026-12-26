@@ -214,6 +214,31 @@ int main()
 {
     seabass::testing::everyScratchFolderIsAStick();  // the fake sticks are bare scratch folders
 
+    // The walk names an entry as the stick stores it and reads it by the
+    // name its folder listed: a Mac's walk of a FAT32 or exFAT stick, through
+    // the seam that stands in for macOS composing the listed names.
+    {
+        const fs::path listed = seabass::testing::scratchRoot() / "seabass_backup_mac_spelling_walk";
+        fs::remove_all(listed);
+        writeStick(listed, true);
+        storedNameForTesting = [](const std::string &name) { return composedPathSpelling(name); };
+        const TreeWalk walk = walkStickTree(listed, CancellationToken::none());
+        storedNameForTesting = nullptr;
+        std::map<std::string, std::uint64_t> sizes;
+        for (const TreeEntry &entry : walk.entries) {
+            sizes[entry.relativePath] = entry.isDirectory ? 0 : entry.size;
+        }
+        for (const auto &[path, bytes] : music()) {
+            check(sizes.count(path) == 1 && sizes.at(path) == bytes.size(), "walk: " + path + " is not named as the stick stores it");
+        }
+        for (const auto &[path, size] : sizes) {
+            check(composedPathSpelling(path) == path, "walk: an entry is named as the folder listed it: " + path);
+        }
+        check(walk.skipped.empty() && walk.unreadable.empty(), "walk: an entry named as stored could not be looked at");
+        fs::remove_all(listed);
+        std::cout << "walk done\n";
+    }
+
     // (a) An ordinary restore onto the stick it was made of: every file is
     // there under its own spelling, and stays the only one.
     {

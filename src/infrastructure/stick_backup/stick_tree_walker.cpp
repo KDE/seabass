@@ -20,6 +20,12 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/restored_databases.hpp"
 
+#if defined(__APPLE__)
+#include <CoreFoundation/CoreFoundation.h>
+#include <sys/mount.h>
+#include <sys/param.h>
+#endif
+
 namespace seabass::infrastructure::stick_backup
 {
 
@@ -124,6 +130,61 @@ void dropNamesListedTwice(TreeWalk &walk)
     std::erase_if(walk.restoreLeftovers, below);
 }
 
+#if defined(__APPLE__)
+// macOS lists every name on FAT32 and exFAT decomposed, but stores and opens
+// it composed (#489). APFS lists a name as it was written.
+bool listsNamesDecomposed(const fs::path &root)
+{
+    struct statfs info = {};
+    if (::statfs(root.c_str(), &info) != 0) {
+        return false;
+    }
+    const std::string_view type(info.f_fstypename);
+    return type == "msdos" || type == "exfat";
+}
+
+// The name as macOS composes it, which is the name the stick stores; the
+// listed one when it cannot be composed.
+std::string composedByMacOs(const std::string &listed)
+{
+    CFStringRef text = CFStringCreateWithBytes(nullptr, reinterpret_cast<const UInt8 *>(listed.data()),
+                                               static_cast<CFIndex>(listed.size()), kCFStringEncodingUTF8, false);
+    if (text == nullptr) {
+        return listed;
+    }
+    CFMutableStringRef composed = CFStringCreateMutableCopy(nullptr, 0, text);
+    CFRelease(text);
+    if (composed == nullptr) {
+        return listed;
+    }
+    CFStringNormalize(composed, kCFStringNormalizationFormC);
+    const CFRange all = CFRangeMake(0, CFStringGetLength(composed));
+    CFIndex bytes = 0;
+    CFStringGetBytes(composed, all, kCFStringEncodingUTF8, 0, false, nullptr, 0, &bytes);
+    std::string name(static_cast<std::size_t>(bytes), '\0');
+    const CFIndex converted = CFStringGetBytes(composed, all, kCFStringEncodingUTF8, 0, false,
+                                               reinterpret_cast<UInt8 *>(name.data()), bytes, &bytes);
+    CFRelease(composed);
+    return converted == all.length ? name : listed;
+}
+#endif
+
+// The name the stick stores for one its folder lists. Only a Mac on FAT32
+// and exFAT lists another (#489).
+std::string storedName(const std::string &listed, [[maybe_unused]] bool listedDecomposed)
+{
+    if (storedNameForTesting) {
+        return storedNameForTesting(listed);
+    }
+#if defined(__APPLE__)
+    if (listedDecomposed
+        && std::any_of(listed.begin(), listed.end(), [](char c) { return static_cast<unsigned char>(c) >= 0x80; })) {
+        return composedByMacOs(listed);
+    }
+#endif
+    return listed;
+}
+
 void meetTestError(WalkStep step, const std::string &relativePath, std::error_code &ec)
 {
     if (!ec && walkErrorForTesting) {
@@ -134,6 +195,7 @@ void meetTestError(WalkStep step, const std::string &relativePath, std::error_co
 }  // namespace
 
 std::function<std::error_code(WalkStep, const std::string &)> walkErrorForTesting;
+std::function<std::string(const std::string &)> storedNameForTesting;
 
 bool TreeWalk::couldNotLookAt(std::string_view relativePath) const
 {
@@ -266,6 +328,11 @@ TreeWalk walkStickTree(const fs::path &root, application::CancellationToken canc
     // names clean: lexically_relative() would otherwise have to reconcile
     // a \\?\ prefix that appears partway down the tree against a root
     // that does not have one.
+#if defined(__APPLE__)
+    const bool listedDecomposed = listsNamesDecomposed(rootNormalized);
+#else
+    const bool listedDecomposed = false;
+#endif
     std::vector<WalkLevel> stack;
     {
         auto reader = std::make_unique<DirectoryReader>(rootNormalized, ec);
@@ -324,7 +391,7 @@ TreeWalk walkStickTree(const fs::path &root, application::CancellationToken canc
         // prefix -- it is only directory listing that does not, which is
         // what DirectoryReader is for.
         const fs::path full = longPathSafe(childPath);
-        const std::string relative = prefix + archiveNameOf(childPath.filename());
+        std::string relative = prefix + archiveNameOf(childPath.filename());
 
         std::error_code statusEc;
         fs::file_status linkStatus = fs::symlink_status(full, statusEc);
@@ -350,6 +417,8 @@ TreeWalk walkStickTree(const fs::path &root, application::CancellationToken canc
             couldNotLook();
             continue;
         }
+        // Named as the stick has it, read by the name that was listed.
+        relative = prefix + storedName(name, listedDecomposed);
         if (fs::is_symlink(linkStatus)) {
             walk.skipped.push_back(relative + ": symbolic link");
             continue;

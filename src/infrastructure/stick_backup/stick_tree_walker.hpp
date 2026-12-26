@@ -112,6 +112,11 @@ bool stickRootReadable(const std::filesystem::path &root, std::error_code &ec);
 enum class WalkStep { Open, List, Look, MayRead };
 extern std::function<std::error_code(WalkStep step, const std::string &relativePath)> walkErrorForTesting;
 
+// Test seam, unset in the app: the name a stick stores for one its folder
+// lists, as a Mac on FAT32 and exFAT answers it (#489). Called with the
+// listed name of every entry the walk could look at.
+extern std::function<std::string(const std::string &listed)> storedNameForTesting;
+
 // Unix seconds from a std::filesystem timestamp, truncated toward zero.
 std::int64_t toUnixSeconds(std::filesystem::file_time_type time);
 std::filesystem::file_time_type fromUnixSeconds(std::int64_t seconds);
