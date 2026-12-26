@@ -19,6 +19,12 @@ dir=$(mktemp -d "${TMPDIR:-/tmp}/sbpw.XXXXXX")
 pids=()
 cleanup() {
     [ ${#pids[@]} -eq 0 ] || kill "${pids[@]}" 2>/dev/null || true
+    # One that does not go within 5 s is not waited for.
+    for _ in $(seq 50); do
+        [ -n "$(jobs -rp)" ] || break
+        sleep 0.1
+    done
+    [ ${#pids[@]} -eq 0 ] || kill -KILL "${pids[@]}" 2>/dev/null || true
     wait 2>/dev/null || true
     rm -rf "$dir"
 }
@@ -28,7 +34,9 @@ unset PULSE_SERVER PIPEWIRE_REMOTE WAYLAND_DISPLAY DISPLAY QT_AUDIO_BACKEND
 export XDG_RUNTIME_DIR="$dir/run" PIPEWIRE_RUNTIME_DIR="$dir/run" PULSE_RUNTIME_PATH="$dir/run/pulse"
 export XDG_STATE_HOME="$dir/state" XDG_CONFIG_HOME="$dir/config" QT_QPA_PLATFORM=offscreen
 mkdir -p "$XDG_STATE_HOME" "$XDG_CONFIG_HOME/wireplumber/wireplumber.conf.d"
-mkdir -m 700 "$XDG_RUNTIME_DIR"
+# The second as well: pactl and pipewire-pulse both make it when it is not
+# there, and pipewire-pulse gives up when pactl was first.
+mkdir -m 700 "$XDG_RUNTIME_DIR" "$PULSE_RUNTIME_PATH"
 cat > "$XDG_CONFIG_HOME/wireplumber/wireplumber.conf.d/no-hardware.conf" <<'CONF'
 wireplumber.profiles = {
   main = { hardware.audio = disabled, hardware.bluetooth = disabled, hardware.video-capture = disabled }
@@ -37,14 +45,13 @@ CONF
 
 wait_until() {
     for _ in $(seq 100); do
-        if "$@" >/dev/null 2>&1; then return 0; fi
+        if timeout 10 "$@" >/dev/null 2>&1; then return 0; fi
         sleep 0.1
     done
     echo "FAIL: gave up waiting for: $*"
     cat "$dir"/*.log
     return 1
 }
-default_is_one() { [ "$(pactl get-default-sink)" = one ]; }
 
 pipewire > "$dir/pipewire.log" 2>&1 & pids+=($!)
 wait_until test -S "$XDG_RUNTIME_DIR/pipewire-0"
@@ -54,6 +61,12 @@ wait_until pactl info
 pactl load-module module-null-sink sink_name=one >/dev/null
 pactl load-module module-null-sink sink_name=two >/dev/null
 wait_until pactl set-default-sink one
-wait_until default_is_one
+wait_until bash -c '[ "$(pactl get-default-sink)" = one ]'
 
-"$1"
+# Its waits end by themselves after ten minutes. This is for a call into Qt
+# that never comes back, and below ctest's own limit, which ends it all
+# without a word.
+code=0
+timeout --foreground --kill-after=10 1000 "$1" || code=$?
+[ "$code" -ne 124 ] && [ "$code" -ne 137 ] || echo "FAIL: the test hung after the last line above"
+exit "$code"

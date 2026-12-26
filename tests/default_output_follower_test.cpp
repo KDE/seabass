@@ -49,9 +49,69 @@ bool waitFor(const std::function<bool()> &condition, int timeoutMs = seabass::te
     return condition();
 }
 
-bool setDefault(const char *sink)
+// The rest of the test stands on what a wait waited for, and each of them
+// would wait as long again: the first that fails ends it.
+struct Stopped
 {
-    return QProcess::execute("pactl", {"set-default-sink", sink}) == 0;
+};
+
+void await(const std::function<bool()> &condition, const char *what)
+{
+    const bool came = waitFor(condition);
+    check(came, what);
+    if (!came) {
+        throw Stopped{};
+    }
+}
+
+QByteArray pactl(const QStringList &arguments, bool *ok = nullptr)
+{
+    QProcess process;
+    process.start("pactl", arguments);
+    const bool ended = process.waitForFinished(seabass::tests::HangLimitMs);
+    if (ok != nullptr) {
+        *ok = ended && process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0;
+    }
+    if (!ended) {
+        check(false, "pactl answers");
+        throw Stopped{};
+    }
+    return process.readAllStandardOutput();
+}
+
+void command(const QStringList &arguments, const char *what)
+{
+    bool ok = false;
+    pactl(arguments, &ok);
+    check(ok, what);
+    if (!ok) {
+        throw Stopped{};
+    }
+}
+
+void setDefault(const char *sink, const char *what)
+{
+    command({"set-default-sink", sink}, what);
+}
+
+// Makes `sink` the default in place of `old`, until Qt knows. Its PulseAudio
+// backend can miss a change (1 of 400 runs on a busy machine): the server
+// has the new default, no signal comes, and QMediaDevices names the old one
+// for good. Playback then stays on the old output, and the follower cannot
+// know. That case alone is let through, by making the change again.
+void setDefaultUntilQtKnows(const char *sink, const char *old, const char *what)
+{
+    for (int i = 0; i < 3; ++i) {
+        setDefault(sink, what);
+        if (waitFor([&] { return QMediaDevices::defaultAudioOutput().id() == sink; }, 30000)) {
+            return;
+        }
+        if (pactl({"get-default-sink"}).trimmed() != sink || QMediaDevices::defaultAudioOutput().id() != old) {
+            return;  // something else: what comes next fails, and says how things stood
+        }
+        std::cout << "known Qt fault: the server's default is " << sink << ", Qt still names " << old << std::endl;
+        setDefault(old, "the default goes back, to be changed again");
+    }
 }
 
 // The sink PipeWire itself has the playing stream on, not what Qt says. A
@@ -59,14 +119,8 @@ bool setDefault(const char *sink)
 // went away behind.
 bool streamIsOn(const QByteArray &sink)
 {
-    const auto run = [](const QStringList &arguments) {
-        QProcess process;
-        process.start("pactl", arguments);
-        process.waitForFinished();
-        return process.readAllStandardOutput();
-    };
     QByteArray index;
-    for (const QByteArray &line : run({"list", "short", "sinks"}).split('\n')) {
+    for (const QByteArray &line : pactl({"list", "short", "sinks"}).split('\n')) {
         const auto fields = line.split('\t');
         if (fields.size() > 1 && fields[1] == sink) {
             index = fields[0];
@@ -74,7 +128,7 @@ bool streamIsOn(const QByteArray &sink)
     }
     int streams = 0;
     bool there = false;
-    for (const QByteArray &line : run({"list", "short", "sink-inputs"}).split('\n')) {
+    for (const QByteArray &line : pactl({"list", "short", "sink-inputs"}).split('\n')) {
         const auto fields = line.split('\t');
         if (fields.size() > 1 && fields[1] != "4294967295") {
             ++streams;
@@ -84,11 +138,12 @@ bool streamIsOn(const QByteArray &sink)
     return !index.isEmpty() && streams == 1 && there;
 }
 
-// 30 s of silence, 16-bit mono at 44.1 kHz.
+// 20 minutes of silence, 16-bit mono at 8 kHz: longer than the test may take,
+// so that it never ends by itself.
 bool writeSilence(const QString &path)
 {
-    constexpr quint32 rate = 44100;
-    constexpr quint32 bytes = rate * 2 * 30;
+    constexpr quint32 rate = 8000;
+    constexpr quint32 bytes = rate * 2 * 60 * 20;
     QFile file(path);
     if (!file.open(QIODevice::WriteOnly)) {
         return false;
@@ -104,16 +159,33 @@ bool writeSilence(const QString &path)
     return file.write(QByteArray(bytes, '\0')) == bytes;
 }
 
-}  // namespace
-
-int main(int argc, char **argv)
+// Where things stood when the test ended early.
+struct ToldOnFailure
 {
-    QGuiApplication app(argc, argv);
-    if (qgetenv("SEABASS_PRIVATE_PIPEWIRE") != "1") {
-        std::cerr << "run tests/default_output_follower_test.sh\n";
-        return 2;
-    }
+    const QMediaPlayer &player;
+    const QAudioOutput &output;
 
+    ~ToldOnFailure()
+    {
+        if (failures == 0) {
+            return;
+        }
+        const auto shown = [](const QStringList &arguments) {
+            QProcess process;
+            process.start("pactl", arguments);
+            process.waitForFinished(10000);
+            return process.readAllStandardOutput().toStdString();
+        };
+        std::cout << "state " << player.playbackState() << ", position " << player.position() << ", output "
+                  << output.device().id().toStdString() << ", default for Qt "
+                  << QMediaDevices::defaultAudioOutput().id().toStdString() << ", default for the server "
+                  << shown({"get-default-sink"}) << shown({"list", "short", "sinks"})
+                  << shown({"list", "short", "sink-inputs"}) << std::flush;
+    }
+};
+
+void run()
+{
     const QTemporaryDir dir;
     const QString track = dir.filePath("silence.wav");
     check(writeSilence(track), "the track is written");
@@ -123,45 +195,89 @@ int main(int argc, char **argv)
     player.setAudioOutput(&output);
     const seabass::infrastructure::audio::DefaultOutputFollower follower(&player);
 
-    check(waitFor([] { return QMediaDevices::defaultAudioOutput().id() == "one"; }), "the default output is one");
+    const ToldOnFailure told{player, output};
+
+    await([] { return QMediaDevices::defaultAudioOutput().id() == "one"; }, "the default output is one");
     player.setSource(QUrl::fromLocalFile(track));
     player.play();
-    check(waitFor([&] { return player.position() > 500; }), "the track plays");
-    check(waitFor([] { return streamIsOn("one"); }), "it plays on one");
+    await([&] { return player.position() > 500; }, "the track plays");
+    await([] { return streamIsOn("one"); }, "it plays on one");
 
     const qint64 before = player.position();
-    check(setDefault("two"), "the default is set to two");
-    check(waitFor([] { return streamIsOn("two"); }), "playback moved to two");
-    check(output.device().id() == "two", "because the output was moved, not by the sound server");
+    setDefaultUntilQtKnows("two", "one", "the default is set to two");
+    await([] { return streamIsOn("two"); }, "playback moved to two");
+    // PulseAudio's streams are moved by the sound server too, and it can be
+    // there first.
+    await([&] { return output.device().id() == "two"; }, "the output was moved, not only the stream by the sound server");
     check(player.isPlaying(), "it still plays");
     check(player.position() >= before, "it did not start over");
     check(std::abs(output.volume() - 0.3F) < 0.001F, "the volume is kept");
     const qint64 moved = player.position();
-    check(waitFor([&] { return player.position() > moved + 500; }), "it goes on from there");
+    await([&] { return player.position() > moved + 500; }, "it goes on from there");
 
     // Paused, the next play() has to be on the new default.
     player.pause();
-    check(setDefault("one"), "the default is set back to one while paused");
-    check(waitFor([&] { return output.device().id() == "one"; }), "the output moved while paused");
+    setDefaultUntilQtKnows("one", "two", "the default is set back to one while paused");
+    await([&] { return output.device().id() == "one"; }, "the output moved while paused");
     check(!player.isPlaying(), "moving did not start it");
     player.play();
-    check(waitFor([] { return streamIsOn("one"); }), "it plays on one again");
+    await([] { return streamIsOn("one"); }, "it plays on one again");
 
     // The only output goes and comes back under the same name.
-    check(QProcess::execute("pactl", {"unload-module", "module-null-sink"}) == 0, "both outputs go");
+    command({"unload-module", "module-null-sink"}, "both outputs go");
     // WirePlumber puts up a stand-in, auto_null, which Qt's PulseAudio
     // backend (the one before 6.10) lists and its PipeWire one does not.
-    check(waitFor([] {
-              const QAudioDevice device = QMediaDevices::defaultAudioOutput();
-              return device.isNull() || device.id() == "auto_null";
-          }),
-          "there is no output");
-    check(QProcess::execute("pactl", {"load-module", "module-null-sink", "sink_name=one"}) == 0, "one comes back");
-    check(waitFor([] { return streamIsOn("one"); }), "it plays on one once it is back");
-    check(player.isPlaying(), "and still plays");
-    const qint64 back = player.position();
-    check(waitFor([&] { return player.position() > back + 500; }), "and goes on from there");
+    await([] {
+        const QAudioDevice device = QMediaDevices::defaultAudioOutput();
+        return device.isNull() || device.id() == "auto_null";
+    }, "there is no output");
+    command({"load-module", "module-null-sink", "sink_name=one"}, "one comes back");
+    const auto playsOnOneFrom = [&](qint64 position) {
+        await([] { return streamIsOn("one"); }, "it plays on one once it is back");
+        check(player.isPlaying(), "and still plays");
+        check(player.position() >= position, "it did not start over");
+        const qint64 back = player.position();
+        await([&] { return player.position() > back + 500; }, "and goes on from there");
+    };
+    // On a busy machine with Qt's PulseAudio backend 2 of 150 runs failed
+    // here: the position stood still for good, with one stream on "one".
+    // Not explained yet (#483).
+    playsOnOneFrom(moved);
 
+    // Gone and back before anybody here looks: pactl is waited for without
+    // an event being handled, so the player never sees it missing (#483).
+    const auto dropsOut = [] {
+        command({"unload-module", "module-null-sink"}, "one drops out");
+        command({"load-module", "module-null-sink", "sink_name=one"}, "and is back at once");
+    };
+    qint64 dropped = player.position();
+    dropsOut();
+    playsOnOneFrom(dropped);
+
+    player.pause();
+    dropped = player.position();
+    dropsOut();
+    // What play() then plays on has to be the one that is there now.
+    waitFor([] { return false; }, 300);
+    check(!player.isPlaying(), "dropping out did not start it");
+    player.play();
+    playsOnOneFrom(dropped);
+}
+
+}  // namespace
+
+int main(int argc, char **argv)
+{
+    QGuiApplication app(argc, argv);
+    if (qgetenv("SEABASS_PRIVATE_PIPEWIRE") != "1") {
+        std::cerr << "run tests/default_output_follower_test.sh\n";
+        return 2;
+    }
+    try {
+        run();
+    } catch (const Stopped &) {
+        std::cout << "stopped there" << std::endl;
+    }
     std::cout << failures << " failures" << std::endl;
     return failures == 0 ? 0 : 1;
 }

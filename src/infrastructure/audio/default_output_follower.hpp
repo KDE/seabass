@@ -5,6 +5,7 @@
 #pragma once
 
 #include <QObject>
+#include <QTimer>
 
 class QAudioOutput;
 class QMediaPlayer;
@@ -23,6 +24,11 @@ namespace seabass::infrastructure::audio
 // switched off and on). What Qt played on is gone then, and setDevice()
 // does nothing for a device it already has, so the player is given its
 // output anew.
+//
+// Gone and back within a moment, it may never be seen missing: the first
+// look comes when it is there again (#483). The player then says it plays,
+// at a position that stands still, and nothing is heard. So after every
+// change of the outputs it is watched until it does go on.
 class DefaultOutputFollower : public QObject
 {
 public:
@@ -31,10 +37,18 @@ public:
 
 private:
     void follow();
+    void giveOutputAnew();
+    void watch();
+    void checkItGoesOn();
 
     QMediaPlayer *m_player;
     QAudioOutput *m_output;
     bool m_outputWasLost = false;
+    QTimer m_check;
+    qint64 m_positionAtCheck = 0;
+    bool m_watching = false;
+    int m_moves = 0;
+    int m_triesLeft = 0;
 };
 
 }  // namespace seabass::infrastructure::audio
