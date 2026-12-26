@@ -24,6 +24,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -489,6 +490,85 @@ int main()
         infrastructure::paths::setFolderListingRuleForTesting({});
         require(listed == 0, "nothing is asked where every path has one spelling");
         require(same.tracksToAdd.empty() && same.tracksToRemove.empty(), "and nothing is to do for them");
+    }
+
+    // The genres of the record's companion (#368), by each file's exact
+    // path under the plain key, as every companion before #474 has them.
+    // Each twin plans against its own recorded genre, found there although
+    // the twins now have keys of their own, and never against the other's;
+    // where the stick cannot tell them apart, no genre and no tick.
+    putFiles({Composed, Decomposed, Alone});
+    {
+        using Genres = std::map<std::pair<std::string, std::string>, std::string>;
+        const std::string plain = application::normalizedPathKey(Composed);
+        const auto genred = [](Track t, const std::string &genre) {
+            t.genre = genre;
+            return t;
+        };
+        const auto planWith = [](const std::vector<Track> &rekordbox, const std::vector<Track> &engine,
+                                 RekordboxBaseline record, Genres genres) {
+            application::EngineUpdateStickFacts facts;
+            facts.stickRoot = pathToUtf8(stickRoot());
+            facts.currentSequence = 6;
+            record.authorUnknown = false;
+            facts.baseline = std::move(record);
+            for (const Track &track : engine) {
+                facts.enginePdbImportKey[track.sourceId] = 0;
+            }
+            facts.fileExists = application::fileExistsUnder(facts.stickRoot);
+            facts.genresRecorded = true;
+            facts.recordedGenres = std::move(genres);
+            return EngineUpdatePlanner::plan(application::buildEngineUpdateInput(rekordbox, engine, std::move(facts)));
+        };
+        const auto genreEdits = [](const EngineUpdateProposal &p) {
+            std::vector<MetadataEdit> edits;
+            for (const MetadataEdit &m : p.metadataToEngine) {
+                if (m.field == MetadataEdit::Field::Genre) {
+                    edits.push_back(m);
+                }
+            }
+            return edits;
+        };
+        const auto genreAsked = [](const EngineUpdateProposal &p) {
+            return std::any_of(p.conflicts.begin(), p.conflicts.end(), [](const EngineUpdateConflict &c) {
+                return isGenreItemKey(c.header.key);
+            });
+        };
+        const auto genreKept = [](const EngineUpdateProposal &p) {
+            return std::any_of(p.engineOwnKept.begin(), p.engineOwnKept.end(),
+                               [](const EngineOwnItem &k) { return isGenreItemKey(k.header.key); });
+        };
+        const Track r1 = genred(row("rekordbox", "1", Composed, 1), "Deep");
+        const Track r2 = genred(row("rekordbox", "2", Decomposed, 1), "Techno");
+        const Track e1 = genred(row("engine", "10", Composed, 1), "House");
+        const Track e2 = genred(row("engine", "11", Decomposed, 1), "Techno");
+        const RekordboxBaseline both = recordOf({Composed, Decomposed}, 1);
+
+        // rekordbox changed the composed one's genre since the record.
+        const auto changed = planWith({r1, r2}, {e1, e2}, both, {{{plain, Composed}, "House"}, {{plain, Decomposed}, "Techno"}});
+        const auto edits = genreEdits(changed);
+        require(edits.size() == 1 && edits[0].engine.sourceId == "10" && edits[0].genre == "Deep"
+                    && edits[0].header.checkedByDefault && !genreAsked(changed),
+                "a twin's genre is planned against its own recorded one, under the plain key of an older companion");
+
+        // Only the other twin has a recorded genre, the one rekordbox has
+        // now: the composed one is not recorded, so it is asked, unticked.
+        const auto other = planWith({r1, r2}, {e1, e2}, both, {{{plain, Decomposed}, "Deep"}});
+        require(genreEdits(other).empty() && !genreKept(other) && genreAsked(other)
+                    && std::none_of(other.conflicts.begin(), other.conflicts.end(),
+                                    [](const EngineUpdateConflict &c) { return c.header.checkedByDefault; }),
+                "a twin never takes the other's recorded genre");
+
+        // The stick cannot tell: no genre at all, nothing ticked.
+        const auto unsure = planWith({genred(row("rekordbox", "1", Composed, 1), "Deep")},
+                                     {genred(row("engine", "10", Capitals, 1), "House")}, recordOf({Composed}, 1),
+                                     {{{plain, Composed}, "House"}});
+        require(genreEdits(unsure).empty() && !genreKept(unsure) && nothingTicked(unsure)
+                    && std::none_of(unsure.conflicts.begin(), unsure.conflicts.end(),
+                                    [](const EngineUpdateConflict &c) {
+                                        return isGenreItemKey(c.header.key) || c.header.key == UnrecordedGenresItemKey;
+                                    }),
+                "twins the stick cannot tell apart get no genre and no tick");
     }
     fs::remove_all(stickRoot());
 
