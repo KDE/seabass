@@ -76,11 +76,15 @@ TestCase {
         tryVerify(() => dialog.opened);
         compare(dialog.headline, "This creates on this stick, empty: DeviceLibrary, OneLibrary and "
                 + FormatLabels.engineDjLibrary + ".");
+        const back = (folders) => dialog.detailText.endsWith("There is no Undo: to go back, delete " + folders + ".");
+        verify(back("PIONEER/rekordbox, PIONEER/USBANLZ (once there is one) and Engine Library"), dialog.detailText);
+        verify(dialog.detailText.includes("no player has been tried"));
         dialog.close();
         page.engine = false;
         compare(dialog.headline, "This creates on this stick, empty: DeviceLibrary and OneLibrary.");
         page.deviceLibrary = false;
         page.engine = true;
+        verify(back("Engine Library"), dialog.detailText);
         compare(dialog.headline, "This creates on this stick, empty: " + FormatLabels.engineDjLibrary + ".");
     }
 

@@ -32,6 +32,18 @@ Page {
     // 3.x, as Create Engine Library.
     property int schemaGeneration: 2
 
+    // What takes the libraries away again; PIONEER/USBANLZ comes with the
+    // first import. Not all of PIONEER: a player's settings are in it.
+    readonly property string foldersToDelete: {
+        const folders = root.deviceLibrary ? ["PIONEER/rekordbox"] : [];
+        if (root.deviceLibrary) {
+            folders.push("PIONEER/USBANLZ (once there is one)");
+        }
+        if (root.engine) {
+            folders.push("Engine Library");
+        }
+        return folders.length > 1 ? folders.slice(0, -1).join(", ") + " and " + folders[folders.length - 1] : folders.join("");
+    }
     readonly property string chosenNames: {
         const names = [];
         if (root.deviceLibrary) {
@@ -87,7 +99,8 @@ Page {
         severity: SeabassDialog.Warning
         title: "Create Libraries?"
         headline: "This creates on this stick, empty: " + root.chosenNames + "."
-        detailText: "Nothing that is on the stick now is changed or removed."
+        detailText: "Nothing that is on the stick now is changed or removed. This is new: no player has been tried with "
+            + "such a stick yet. There is no Undo: to go back, delete " + root.foldersToDelete + "."
         acceptText: "Create"
         onAccepted: root.create()
     }
