@@ -1304,17 +1304,22 @@ void StickBackupController::finishOutcome(const BackupStickOutcome &outcome)
 {
     QString bytes = QString::number(static_cast<double>(outcome.bytesRead) / (1024.0 * 1024.0), 'f', 1) + QStringLiteral(" MiB");
     switch (outcome.status) {
-    case BackupOutcomeStatus::Complete:
+    case BackupOutcomeStatus::Complete: {
         // First: it says how to finish what the stick is waiting for (#481).
-        if (!outcome.unfinishedRestore.empty() || !outcome.unfinishedRestoreReadOnly.empty()) {
-            setStatusMessage(QString::fromStdString(!outcome.unfinishedRestore.empty() ? outcome.unfinishedRestore
-                                                                                       : outcome.unfinishedRestoreReadOnly));
+        if (!outcome.unfinishedRestore.empty()) {
+            setStatusMessage(QString::fromStdString(outcome.unfinishedRestore));
             emit actionFeedback(m_statusMessage, true);
             break;
         }
+        // Off a read-only stick, what became of a database a stopped
+        // restore left is said too, after what else could not be read.
+        const QString readOnlyNote = outcome.unfinishedRestoreReadOnly.empty()
+            ? QString()
+            : QStringLiteral(" ") + QString::fromStdString(outcome.unfinishedRestoreReadOnly);
         if (outcome.keptOld > 0) {
             setStatusMessage(QStringLiteral("Some files could not be read this time. The rest is backed up, and the copies of "
-                                            "those files from the last backup are kept."));
+                                            "those files from the last backup are kept.")
+                             + readOnlyNote);
             emit actionFeedback(m_statusMessage, true);
             break;
         }
@@ -1327,7 +1332,12 @@ void StickBackupController::finishOutcome(const BackupStickOutcome &outcome)
                                     ? QStringLiteral(". The rest is backed up, and what the backup already had from that "
                                                      "part is kept.")
                                     : QStringLiteral(". The rest is backed up."))
-                             + QStringLiteral(" Check the stick, then back up again."));
+                             + QStringLiteral(" Check the stick, then back up again.") + readOnlyNote);
+            emit actionFeedback(m_statusMessage, true);
+            break;
+        }
+        if (!readOnlyNote.isEmpty()) {
+            setStatusMessage(readOnlyNote.mid(1));
             emit actionFeedback(m_statusMessage, true);
             break;
         }
@@ -1353,6 +1363,7 @@ void StickBackupController::finishOutcome(const BackupStickOutcome &outcome)
                              .arg(bytes));
         emit actionFeedback(m_statusMessage, false);
         break;
+    }
     case BackupOutcomeStatus::NothingToDo:
         // The walk still raised its warnings (a skipped link, an entry it
         // could not look at), and "nothing changed" alone would hide them

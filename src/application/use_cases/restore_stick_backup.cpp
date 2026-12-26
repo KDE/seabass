@@ -967,11 +967,15 @@ using infrastructure::backup::availableBytes;
 // if the rename fails they are put back. A sidecar left aside that cannot
 // be removed afterwards goes into `warnings`. `logsKeptAside` is set when
 // they were left there because the drive did not confirm the new file.
+// A non-empty `logMark` (the temporary name of the set's own log, which
+// the backup has) is made, if not there yet, and flushed right before the
+// rename: until the log is written, it marks the database as standing
+// without it (#481). `markMade` says this run made it.
 // Returns an error message or empty.
 std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, const ManifestRow *row,
                        const fs::path &destination, std::size_t chunkSize,
                        const std::function<void(std::uint64_t)> &progress, bool replaceSidecars = false, std::vector<std::string> *warnings = nullptr,
-                       bool *logsKeptAside = nullptr)
+                       bool *logsKeptAside = nullptr, const fs::path &logMark = {}, bool *markMade = nullptr)
 {
     const CentralEntry &entry = reader.entries()[planned.index];
     if (row == nullptr) {
@@ -1226,6 +1230,23 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
                 // The drive may still have the old log under its own name.
                 return refuse("the drive did not confirm that the files beside it were moved aside (" + flushEc.message() + ")");
             }
+        }
+        if (!logMark.empty()) {
+            // An older one, a restore before this one left, stays as it is.
+            std::error_code markEc;
+            if (!fs::exists(fs::symlink_status(longPathSafe(logMark), markEc))) {
+                std::ofstream(longPathSafe(logMark), std::ios::binary | std::ios::trunc);
+                if (!fs::exists(fs::symlink_status(longPathSafe(logMark), markEc))) {
+                    return refuse("what it stands without until its log is written could not be noted");
+                }
+                if (markMade != nullptr) {
+                    *markMade = true;
+                }
+            }
+            if (!infrastructure::fsyncDirectoryContaining(pathToUtf8(logMark), &markEc)) {
+                return refuse("the drive did not confirm the note that it stands without its log (" + markEc.message() + ")");
+            }
+            step();
         }
         if (replaceSidecars && restoreBeforePlacingMainHookForTesting) {
             restoreBeforePlacingMainHookForTesting(destination);
@@ -2410,23 +2431,16 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         // Until the set's own log is written, a file under the name the log
         // is written through marks the placed database as without it: a
         // restore stopped in between leaves that mark, and the next backup
-        // knows the database stands without its log (#481). Writing the log
-        // takes the mark's name over; the sweep removes one left.
+        // knows the database stands without its log (#481). writeEntry()
+        // makes it right before placing the database; writing the log takes
+        // its name over.
         fs::path logMark;
+        bool markMade = false;
         if (replaceSidecars) {
             for (const PlannedEntry &member : plan.files) {
                 if (member.databaseMember && member.setMainPath == file.name && member.name != file.name) {
                     logMark = options.targetRoot / seabass::pathFromUtf8(member.name);
                     logMark += std::string(TempSuffix);
-                    // Made under its own name, so it never shows under another,
-                    // and on the drive before the database is placed.
-                    std::ofstream(longPathSafe(logMark), std::ios::binary | std::ios::trunc);
-                    std::error_code markEc;
-                    if (!fs::exists(fs::symlink_status(longPathSafe(logMark), markEc))) {
-                        logMark.clear();
-                    } else {
-                        infrastructure::fsyncDirectoryContaining(pathToUtf8(logMark));
-                    }
                     break;
                 }
             }
@@ -2434,7 +2448,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         bool logsKeptAside = false;
         std::string error = file.databaseMember
                                 ? writeEntry(*opened.reader, file, row, destination, options.chunkSize, wroteSoFar,
-                                             replaceSidecars, &summary.warnings, &logsKeptAside)
+                                             replaceSidecars, &summary.warnings, &logsKeptAside, logMark, &markMade)
                                 : writeInPlace(*opened.reader, file, row, destination, options.chunkSize, wroteSoFar,
                                                &keptTemps);
         if (logsKeptAside) {
@@ -2452,10 +2466,14 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                     mainsNotWritten.insert(file.name);
                 }
             }
-            if (!logMark.empty()) {
+            std::error_code markEc;
+            if (markMade) {
                 // The old set is as it was: nothing to mark.
                 std::string markFailure;
                 infrastructure::removeEntry(logMark, markFailure);
+            } else if (replaceSidecars && !logMark.empty() && fs::exists(fs::symlink_status(longPathSafe(logMark), markEc))) {
+                // An earlier restore's: its database still stands without the log.
+                keptTemps.push_back(normalizedPathKey(pathToGenericUtf8(logMark)));
             }
             if (file.databaseMember && !replaceSidecars && mainsPlaced.count(file.setMainPath) != 0) {
                 // The database went in and its log did not: writing the log
@@ -2622,6 +2640,27 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                 && std::find(keptTemps.begin(), keptTemps.end(), normalizedPathKey(pathToGenericUtf8(path))) != keptTemps.end()) {
                 continue;  // this run's own "could not replace": the one copy of that file
             }
+            if (item.kind == Kind::Temp) {
+                // A log's temporary name marks its database as standing
+                // without it: it goes only once that database is settled,
+                // or gone (an exact restore's removal takes it with it).
+                const std::string side = leftover.substr(0, leftover.size() - TempSuffix.size());
+                bool waits = false;
+                for (const std::string_view log : {std::string_view("-wal"), std::string_view("-journal")}) {
+                    if (!engine::endsWith(side, log)) {
+                        continue;
+                    }
+                    const std::string mainPath = side.substr(0, side.size() - log.size());
+                    std::error_code mainEc;
+                    waits = leftToExtrasRemoval.count(normalizedPathKey(mainPath)) != 0
+                        || (settledMains.count(normalizedPathKey(mainPath)) == 0
+                            && fs::exists(fs::symlink_status(
+                                longPathSafe(options.targetRoot / seabass::pathFromUtf8(mainPath)), mainEc)));
+                }
+                if (waits) {
+                    continue;
+                }
+            }
             if (item.kind == Kind::Temp || item.kind == Kind::Other) {
                 // A record caught being written goes; any other name is
                 // none a restore makes, and not ours to judge.
@@ -2755,7 +2794,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
             // database, and only once that is really gone.
             for (const char *log : {"-wal", "-journal"}) {
                 for (const std::string_view asideSuffix :
-                     {SidecarAsideSuffix, infrastructure::stick_backup::RestoreSecondAsideSuffix}) {
+                     {SidecarAsideSuffix, infrastructure::stick_backup::RestoreSecondAsideSuffix, TempSuffix}) {
                     fs::path aside = target;
                     aside += std::string(log) + std::string(asideSuffix);
                     std::error_code asideEc;

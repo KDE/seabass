@@ -942,6 +942,122 @@ void logCannotBeWritten(const Kind &kind, bool exact)
            label + "and the next backup is complete");
 }
 
+// A restore placed the database and not its log, and left the mark. A
+// second restore stops at any step, or fails on the database: the mark
+// stays until the log is written, and a backup never takes the database
+// without it (A-M1).
+void secondRestoreStopsOrFails(const Kind &kind, bool fails)
+{
+    Case c(kind);
+    c.makeSource(true, true);
+    c.backUp();
+    c.makeTarget(Stick::MovedOn);
+    const fs::path main = c.target / kind.relative;
+    const fs::path log = fs::path(main).concat("-wal");
+    const fs::path mark = fs::path(log).concat(".seabass-restore-tmp");
+    restoreDatabaseStepHookForTesting = [&](const fs::path &destination) {
+        if (destination == log && !fs::is_directory(log)) {
+            fs::remove(log);
+            fs::create_directories(log / "in the way");
+        }
+    };
+    c.restore(c.target);
+    restoreDatabaseStepHookForTesting = nullptr;
+    fs::remove_all(log);
+    assert(fs::is_regular_file(mark));
+    // The database since touched, so the second restore writes it again.
+    fs::last_write_time(main, seabass::infrastructure::stick_backup::fromUnixSeconds(Mtime + 7));
+    const std::string label0 = kind.name + ", a second restore " + (fails ? "fails on the database" : "stops");
+    std::vector<fs::path> stops;
+    if (fails) {
+        const fs::path inTheWay = fs::path(main).concat(".seabass-restore-tmp");
+        fs::create_directories(inTheWay / "in the way");
+        const RestoreSummary second = c.restore(c.target);
+        fs::remove_all(inTheWay);
+        expect(!second.writeErrors.empty(), label0 + ": the restore says so");
+        expect(fs::is_regular_file(mark), label0 + ": the mark stays");
+        stops.push_back(c.target);
+    } else {
+        int steps = 0;
+        restoreDatabaseStepHookForTesting = [&](const fs::path &) {
+            const fs::path stopped = c.root / ("second" + std::to_string(++steps));
+            fs::copy(c.target, stopped, fs::copy_options::recursive);
+            for (const auto &entry : fs::recursive_directory_iterator(c.target)) {
+                if (entry.is_regular_file()) {
+                    fs::last_write_time(stopped / entry.path().lexically_relative(c.target), entry.last_write_time());
+                }
+            }
+            stops.push_back(stopped);
+        };
+        c.restore(c.target);
+        restoreDatabaseStepHookForTesting = nullptr;
+        expect(steps >= 3, label0 + ": stopped at " + std::to_string(steps) + " steps");
+    }
+    for (std::size_t at = 0; at < stops.size(); ++at) {
+        const fs::path &stopped = stops[at];
+        const std::string label = label0 + (fails ? "" : " at step " + std::to_string(at + 1) + " of " + std::to_string(stops.size()))
+            + ", then backed up: ";
+        const fs::path archive = c.root / ("again" + std::to_string(at)) / "STICK.zip";
+        fs::create_directories(archive.parent_path());
+        fs::copy_file(c.backup.archivePath, archive);
+        BackupStickOptions options = c.backup;
+        options.stickRoot = stopped;
+        options.archivePath = archive;
+        const std::vector<std::string> onStick = c.on(stopped);
+        const BackupStickOutcome first = BackupStick::execute(options);
+        const fs::path look = c.root / "held";
+        fs::remove_all(look);
+        fs::create_directories(look);
+        RestoreOptions held;
+        held.archivePath = archive;
+        held.targetRoot = look;
+        RestoreStickBackup::execute(held);
+        expect(c.on(look) == c.backedUp, label + "the backup still holds the library whole (" + summaryOf(c.on(look)) + ")");
+        expect(onStick == c.backedUp || (statusOf(archive) != BackupStatus::Complete && !first.unfinishedRestore.empty()),
+               label + "a database without its log is not called complete, and the way out is said");
+        RestoreOptions again;
+        again.archivePath = archive;
+        again.targetRoot = stopped;
+        RestoreStickBackup::execute(again);
+        expect(c.on(stopped) == c.backedUp && !hasLeftovers(stopped), label + "restoring again finishes the stick");
+        const BackupStickOutcome second = BackupStick::execute(options);
+        expect(second.unfinishedRestore.empty() && statusOf(archive) == BackupStatus::Complete,
+               label + "and the next backup is complete");
+    }
+}
+
+// A restore placed the database and not its log; a restore from another
+// backup, without that database, leaves the mark (S1).
+void anotherBackupLeavesTheMark(const Kind &kind)
+{
+    Case c(kind);
+    c.makeSource(true, true);
+    c.backUp();
+    c.makeTarget(Stick::MovedOn);
+    const fs::path log = fs::path(c.target / kind.relative).concat("-wal");
+    const fs::path mark = fs::path(log).concat(".seabass-restore-tmp");
+    restoreDatabaseStepHookForTesting = [&](const fs::path &destination) {
+        if (destination == log && !fs::is_directory(log)) {
+            fs::remove(log);
+            fs::create_directories(log / "in the way");
+        }
+    };
+    c.restore(c.target);
+    restoreDatabaseStepHookForTesting = nullptr;
+    fs::remove_all(log);
+    assert(fs::is_regular_file(mark));
+    BackupStickOptions other = c.backup;
+    other.stickRoot = c.root / "other";
+    other.archivePath = c.root / "Other Backups" / "STICK.zip";
+    writeFile(other.stickRoot / "Contents" / "b.mp3", pseudoRandom(5'000, 3), Mtime);
+    assert(BackupStick::execute(other).status == BackupOutcomeStatus::Complete);
+    RestoreOptions options;
+    options.archivePath = other.archivePath;
+    options.targetRoot = c.target;
+    RestoreStickBackup::execute(options);
+    expect(fs::is_regular_file(mark), kind.name + ", a restore from a backup without the database: the mark stays");
+}
+
 // The database on the stick is the backup's, a log a stopped restore moved
 // aside still matches it, and a program has written a new log since. The
 // backup keeps its copy and leaves it to a restore, which writes it; the
@@ -1014,6 +1130,9 @@ int main()
         stoppedRestoreThenANewLog(kind);
         logCannotBeWritten(kind, false);
         logCannotBeWritten(kind, true);
+        secondRestoreStopsOrFails(kind, false);
+        secondRestoreStopsOrFails(kind, true);
+        anotherBackupLeavesTheMark(kind);
         onlyTheLogInTheBackup(kind);
         besideAnEqualDatabase(kind);
         carryOnWithANewLog(kind);

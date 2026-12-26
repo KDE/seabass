@@ -623,15 +623,6 @@ RunPlan planRun(const BackupStickOptions &options, const OpenedArchive &opened)
         if (!mainDb || *mainDb == side || plan.withoutLog.count(*mainDb) != 0) {
             continue;  // not a -wal or -journal: the main file's own temporary file leaves the old set whole
         }
-        // The log's mark goes down before the database is streamed: while
-        // the database's own temporary file is still there, the old set is
-        // whole (R2). An aside says what it says all the same.
-        if (beingWritten
-            && std::find(plan.walk.restoreLeftovers.begin(), plan.walk.restoreLeftovers.end(),
-                         *mainDb + std::string(RestoreTempSuffix))
-                   != plan.walk.restoreLeftovers.end()) {
-            continue;
-        }
         const fs::path main = options.stickRoot / seabass::pathFromUtf8(*mainDb);
         const fs::path left = options.stickRoot / seabass::pathFromUtf8(leftover);
         std::error_code ec;
