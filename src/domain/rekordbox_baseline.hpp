@@ -158,12 +158,19 @@ struct RekordboxBaseline
     const BaselinePlaylist *findPlaylistByPath(const std::string &path) const;
 };
 
+// The declined entry of a membership the record does not know: of this
+// track or of another of nearly its name (rekeyed). It stays in the record
+// until the membership is applied, declined or the same everywhere. Never
+// equal to a state hash, so it is not taken for a decline.
+inline constexpr const char *MemberNotKnown = "not known";
+
 // `record` with each track under the key `pathKeyOf` gives its
 // stickRelativePath, and its playlists' members and its declines with it
 // (#474): two files whose paths once shared a key have one each. Where one
 // old key becomes several, a member and a decline under it could be any of
 // them and are left out: the record then does not know, and nothing is
-// removed on its word. A row without a path keeps its key.
+// removed on its word. For a membership each of them gets a declined entry
+// MemberNotKnown instead. A row without a path keeps its key.
 RekordboxBaseline rekeyed(RekordboxBaseline record,
                           const std::function<std::string(const std::string &)> &pathKeyOf);
 

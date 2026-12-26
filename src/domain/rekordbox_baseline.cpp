@@ -11,6 +11,7 @@
 #include <cmath>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 
 namespace seabass::domain
 {
@@ -260,18 +261,31 @@ RekordboxBaseline rekeyed(RekordboxBaseline record,
         }
         return it->second.size() == 1 ? *it->second.begin() : std::string();
     };
+    std::map<std::string, std::string> declined;
+    std::map<std::string, std::string> notKnown;
+    const auto noteNotKnown = [&](std::uint32_t playlistId, const std::string &key) {
+        for (const std::string &own : keysNow.at(key)) {
+            notKnown.emplace(memberItemKey(playlistId, own), MemberNotKnown);
+        }
+    };
     for (auto &playlist : record.playlists) {
         for (auto &member : playlist.members) {
-            member = keyNow(member);
+            std::string key = keyNow(member);
+            if (key.empty() && !member.empty()) {
+                noteNotKnown(playlist.id, member);
+            }
+            member = std::move(key);
         }
         std::erase_if(playlist.members, [](const std::string &member) { return member.empty(); });
     }
-    std::map<std::string, std::string> declined;
     for (const auto &[text, state] : record.declined) {
         std::string renamed = text;
         if (auto item = parseItemKey(text)) {
             if (!item->pathKey.empty()) {
-                item->pathKey = keyNow(item->pathKey);
+                const std::string was = std::exchange(item->pathKey, keyNow(item->pathKey));
+                if (item->pathKey.empty() && item->kind == ItemKey::Kind::Member) {
+                    noteNotKnown(item->playlistId, was);
+                }
                 renamed = item->pathKey.empty() ? std::string() : itemKey(*item);
             }
         } else if (text.rfind("analysis:", 0) == 0) {
@@ -285,6 +299,7 @@ RekordboxBaseline rekeyed(RekordboxBaseline record,
             declined.emplace(std::move(renamed), state);
         }
     }
+    declined.merge(notKnown);
     record.declined = std::move(declined);
     return record;
 }

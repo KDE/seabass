@@ -158,7 +158,9 @@ enum class EngineUpdateReason {
     // rekordbox dropped the recorded file, and Engine's row may be of
     // another one of nearly that name, or the record has two such tracks and
     // the stick not both files: conflict, the row stays unless the DJ takes
-    // it out.
+    // it out. Or the record had one of two such tracks in a playlist and does
+    // not say which (MemberNotKnown): putting it in is offered unticked,
+    // taking it out is a conflict.
     RecordedFileUnsure,
 };
 

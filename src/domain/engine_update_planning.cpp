@@ -1503,7 +1503,7 @@ private:
         if (base && !held.empty()) {
             const std::string prefix = "member:" + std::to_string(b.id) + ":";
             for (const auto &[declinedKey, hash] : base->declined) {
-                if (declinedKey.rfind(prefix, 0) == 0) {
+                if (declinedKey.rfind(prefix, 0) == 0 && hash != MemberNotKnown) {
                     if (const auto parsed = parseItemKey(declinedKey)) {
                         held.insert(parsed->pathKey);
                     }
@@ -3077,6 +3077,18 @@ private:
                 bSet.insert(bp->members.begin(), bp->members.end());
             }
 
+            // The record had this track in the playlist, or another of nearly
+            // its name: who changed it since is not known.
+            const auto notKnown = [&](const std::string &key) {
+                if (!bp || st.created || bSet.count(key)) {
+                    return false;
+                }
+                const auto it = base->declined.find(memberItemKey(r.id, key));
+                return it != base->declined.end() && it->second == MemberNotKnown;
+            };
+            const std::string notKnownText = "Seabass cannot tell which of the files with nearly the same name was in "
+                + quoted(path) + " at the last sync";
+
             // rekordbox's state of a member: in or out, and after which.
             const auto memberState = [&](const std::string &key) {
                 const auto it = std::find(r.members.begin(), r.members.end(), key);
@@ -3146,7 +3158,7 @@ private:
                     finish(edit, true, EngineUpdateReason::RekordboxRemoved,
                            changer() + " took this track out of " + quoted(path) + since(), key);
                     removes.push_back(std::move(edit));
-                } else if (bp) {
+                } else if (bp && !notKnown(key)) {
                     EngineOwnItem kept;
                     if (const Track *row = engineRow(key)) {
                         kept.engine = *row;
@@ -3158,14 +3170,16 @@ private:
                                              memberState(key));
                     out.engineOwnKept.push_back(std::move(kept));
                 } else {
+                    const auto reason = bp ? EngineUpdateReason::RecordedFileUnsure : EngineUpdateReason::NoBaselineEngineMember;
                     auto edit = removeEdit(key, itemKeyText);
-                    finish(edit, true, EngineUpdateReason::NoBaselineEngineMember,
+                    finish(edit, true, reason,
                            "Take it out of " + engineName + "'s " + quoted(path), key);
                     EngineUpdateConflict conflict;
-                    conflict.header = makeHeader(itemKeyText, false, true, EngineUpdateReason::NoBaselineEngineMember,
+                    conflict.header = makeHeader(itemKeyText, false, true, reason,
                                                  engineName + "'s " + quoted(path)
-                                                     + " holds this track and rekordbox's does not; no earlier "
-                                                       "record says which side changed it",
+                                                     + " holds this track and rekordbox's does not"
+                                                     + (bp ? ". " + notKnownText
+                                                           : std::string("; no earlier record says which side changed it")),
                                                  memberState(key), st.deps);
                     conflict.pathKey = key;
                     conflict.rekordboxSide = "Take it out of " + quoted(path) + " in " + engineName;
@@ -3295,7 +3309,7 @@ private:
                     if (addedKeys.count(key)) {
                         edit.header.dependsOn.push_back(trackItemKey(key));
                     }
-                    finish(edit, true, EngineUpdateReason::SameSongCopy,
+                    finish(edit, !notKnown(key), EngineUpdateReason::SameSongCopy,
                            "Another copy of this song in " + engineName + "'s " + quoted(path)
                                + " makes room for rekordbox's",
                            key);
@@ -3314,8 +3328,14 @@ private:
                     auto add = addEdit(key, anchor);
                     if (!isMove) {
                         const bool known = bp || (base && st.created);
-                        finish(add, true, known ? EngineUpdateReason::RekordboxAdded : EngineUpdateReason::NoBaselineAddition,
-                               known ? changer() + " added this track to " + quoted(path) + since()
+                        const bool unsure = notKnown(key);
+                        finish(add, !unsure,
+                               unsure  ? EngineUpdateReason::RecordedFileUnsure
+                               : known ? EngineUpdateReason::RekordboxAdded
+                                       : EngineUpdateReason::NoBaselineAddition,
+                               unsure ? "rekordbox's " + quoted(path) + " holds this track and " + engineName
+                                       + "'s does not. " + notKnownText
+                               : known ? changer() + " added this track to " + quoted(path) + since()
                                      : "No earlier record of this playlist: rekordbox's " + quoted(path)
                                          + " holds this track and " + engineName + "'s does not",
                                key);
