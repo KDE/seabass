@@ -2705,8 +2705,8 @@ Page {
             const missing = unsure - twoFiles;
             if (missing > 0) {
                 lines.push(missing === 1
-                    ? qsTr("1 track stays on the stick: there may be more than one file of its name, with other accents or capitals, and Seabass cannot tell which one each library means. To delete it too, settle its missing files in Library Health and Save first.")
-                    : qsTr("%1 tracks stay on the stick: there may be more than one file of their names, with other accents or capitals, and Seabass cannot tell which one each library means. To delete them too, settle their missing files in Library Health and Save first.")
+                    ? qsTr("1 track stays on the stick: there may be more than one file of its name, with other accents or capitals, and Seabass cannot tell which one each library means. To delete it too, copy a missing file back to its folder or settle it in Library Health, then check the stick again.")
+                    : qsTr("%1 tracks stay on the stick: there may be more than one file of their names, with other accents or capitals, and Seabass cannot tell which one each library means. To delete them too, copy missing files back to their folder or settle them in Library Health, then check the stick again.")
                         .arg(missing));
             }
             if (withoutFile > 0) {

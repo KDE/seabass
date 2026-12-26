@@ -114,6 +114,56 @@ int main()
         require(none.tracks.size() == 1 && none.tracks[0].rows.size() == 2 && !none.tracks[0].fileUnsure,
                 "with no file there at all, the spellings are one track");
     }
+    // Two tracks of ONE library whose names differ in how the accent is
+    // written, and a file that is missing: neither goes with the other.
+    // Spelled that way by two libraries it is one file, which does go.
+    {
+        const std::string there = pathToUtf8(folder / pathFromUtf8("Solo\xC3\xA9.mp3"));
+        const std::string missing = pathToUtf8(folder / pathFromUtf8("Soloe\xCC\x81.mp3"));
+        const application::SameFile bothOpen = [](const std::string &, const std::string &) { return std::optional<bool>(true); };
+        for (const bool one : {true, false}) {
+            if (one) {
+                std::ofstream(pathFromUtf8(there)) << "the only one";
+                if (fs::exists(pathFromUtf8(missing))) {
+                    fs::remove(pathFromUtf8(there));
+                    std::cout << "SKIPPED on a disk that takes both forms of an accent for one name\n";
+                    continue;
+                }
+            }
+            const std::string which = one ? "one there" : "both missing";
+            const std::vector<domain::PlaylistCatalog> together = {
+                {"rekordbox", {row("rekordbox", there, "There"), row("rekordbox", missing, "Missing", "Peak")}},
+                {"engine", {row("engine", there, "There")}},
+            };
+            const auto listed = application::playlistTracksDeletion(together, "Peak");
+            require(listed.going.empty() && listed.unsure.size() == 1 && !listed.unsure[0].twoFiles, which + ": the playlist's track stays");
+            std::vector<domain::PlaylistCatalog> unlisted = together;
+            unlisted[0].tracks[1].playlists.clear();
+            const auto scan = application::tracksInNoPlaylist(unlisted);
+            require(scan.tracks.size() == 1 && scan.tracks[0].fileUnsure && !scan.tracks[0].twoFiles, which + ": in no playlist, in doubt");
+            for (const std::string &chosen : {there, missing}) {
+                bool twoFiles = true;
+                require(!application::spellingsOfOtherFiles(chosen, {{there, missing}, {there}}, {}, &twoFiles) && !twoFiles,
+                        which + ": not known, whichever is chosen");
+                require(application::spellingsOfOtherFiles(chosen, {{there}, {missing}}) == std::vector<std::string>{},
+                        which + ": spelled so by two libraries, one file");
+            }
+            const std::vector<domain::PlaylistCatalog> apart = {{"rekordbox", {row("rekordbox", there, "One")}},
+                                                                {"engine", {row("engine", missing, "One")}}};
+            const auto single = application::tracksInNoPlaylist(apart);
+            require(single.tracks.size() == 1 && single.tracks[0].rows.size() == 2 && !single.tracks[0].fileUnsure,
+                    which + ": one file of two libraries goes");
+            if (one) {
+                fs::remove(pathFromUtf8(there));
+            }
+        }
+        // Two rows of one library that both open the one file.
+        require(application::spellingsOfOtherFiles(composed, {{composed, decomposed}}, bothOpen) == std::vector<std::string>{},
+                "both open one file: the stick's answer holds");
+        // Another letter case alone is one file, listed twice.
+        infrastructure::paths::FolderNames folders;
+        require(!application::mayBeTwoFiles({alone, pathToUtf8(folder / "ALONE.mp3")}, {}, folders), "capitals are no second track");
+    }
     // Two files on the stick, of which the libraries name one or none, and
     // another spelling that names neither: it may mean either file. In
     // capitals, it opens nothing where the disk tells case apart, and one
@@ -176,17 +226,17 @@ int main()
     // One file: which spellings of its key are others.
     {
         using Others = std::vector<std::string>;
-        require(application::spellingsOfOtherFiles(composed, {composed, composed}, saying(false)) == Others{} && asked == 0,
+        require(application::spellingsOfOtherFiles(composed, {{composed, composed}}, saying(false)) == Others{} && asked == 0,
                 "one spelling: none, and nothing is asked");
-        require(application::spellingsOfOtherFiles(composed, {composed, decomposed}, saying(true)) == Others{}, "one file: none");
-        require(application::spellingsOfOtherFiles(composed, {decomposed, composed, decomposed}, saying(false)) == Others{decomposed},
+        require(application::spellingsOfOtherFiles(composed, {{composed}, {decomposed}}, saying(true)) == Others{}, "one file: none");
+        require(application::spellingsOfOtherFiles(composed, {{decomposed, composed}, {decomposed}}, saying(false)) == Others{decomposed},
                 "two files: the other, once");
-        require(application::spellingsOfOtherFiles(decomposed, {decomposed, composed}, saying(false)) == Others{composed},
+        require(application::spellingsOfOtherFiles(decomposed, {{decomposed, composed}}, saying(false)) == Others{composed},
                 "and the other way round");
-        require(!application::spellingsOfOtherFiles(composed, {decomposed}, saying(std::nullopt)), "no answer: not known");
+        require(!application::spellingsOfOtherFiles(composed, {{decomposed}}, saying(std::nullopt)), "no answer: not known");
         const std::string gone = pathToUtf8(folder / "gone.mp3");
-        require(application::spellingsOfOtherFiles(gone, {composed}, saying(true)) == Others{}, "one that opens nothing goes with the only file");
-        require(!application::spellingsOfOtherFiles(gone, {composed, decomposed}, saying(false)), "beside two files it is not known");
+        require(application::spellingsOfOtherFiles(gone, {{gone}, {composed}}, saying(true)) == Others{}, "one that opens nothing goes with the only file");
+        require(!application::spellingsOfOtherFiles(gone, {{composed, decomposed}}, saying(false)), "beside two files it is not known");
     }
     // A stop is heard while the paths are read.
     {

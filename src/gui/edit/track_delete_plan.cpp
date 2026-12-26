@@ -36,15 +36,16 @@ TrackDeletePlan planTrackDelete(const QString &rekordboxPath, const QString &eng
     Library libraries[] = {{"rekordbox", stick.catalogs.rekordbox, {}},
                            {"onelibrary", stick.catalogs.oneLibrary, {}},
                            {"engine", stick.catalogs.engine, {}}};
-    std::vector<std::string> spellings;
+    std::vector<std::vector<std::string>> spellings;  // of each library
     for (Library &library : libraries) {
         if (!library.tracks) {
             continue;
         }
+        std::vector<std::string> &own = spellings.emplace_back();
         for (const domain::Track &row : *library.tracks) {
             if (!row.filePath.empty() && application::normalizedPathKey(row.filePath) == key) {
                 library.rows.push_back(&row);
-                spellings.push_back(row.filePath);
+                own.push_back(row.filePath);
             }
         }
     }
@@ -124,8 +125,11 @@ QString trackDeleteRefusal(const TrackDeletePlan &plan, const QString &title)
     }
     if (plan.fileUnsure) {
         return QStringLiteral("\"%1\" is not deleted: the stick may have more than one file of this name, with other "
-                              "accents or capitals, and Seabass cannot tell which one each library means. Settle its "
-                              "missing files in Library Health and Save, then delete it.")
+                              "accents or capitals, and Seabass cannot tell which one each library means.\n"
+                              "1. If a file is missing, copy it back to its folder, or settle it in Library Health "
+                              "and Save.\n"
+                              "2. Check the stick again, then delete the track.\n"
+                              "You can also delete it in rekordbox or Engine DJ, where the library was made.")
             .arg(title);
     }
     return {};

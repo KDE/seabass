@@ -3806,12 +3806,19 @@ void LibraryConsistencyController::deleteTracksInNoPlaylist(const QStringList &f
         leftOutWords += (leftOutWords.isEmpty() ? QString() : QStringLiteral(" "))
             + (unsure.size() == 1
                    ? QStringLiteral("\"%1\" is not deleted: the stick may have more than one file of this name, with "
-                                    "other accents or capitals, and Seabass cannot tell which one each library means. "
-                                    "Settle its missing files in Library Health and Save, then delete it.")
+                                    "other accents or capitals, and Seabass cannot tell which one each library means.\n"
+                                    "1. If a file is missing, copy it back to its folder, or settle it in Library "
+                                    "Health and Save.\n"
+                                    "2. Check the stick again, then delete the track.\n"
+                                    "You can also delete it in rekordbox or Engine DJ, where the library was made.")
                          .arg(unsure.front())
                    : QStringLiteral("%1 tracks are not deleted: the stick may have more than one file of their names, "
                                     "with other accents or capitals, and Seabass cannot tell which one each library "
-                                    "means. Settle their missing files in Library Health and Save, then delete them.")
+                                    "means.\n"
+                                    "1. If a file is missing, copy it back to its folder, or settle it in Library "
+                                    "Health and Save.\n"
+                                    "2. Check the stick again, then delete the tracks.\n"
+                                    "You can also delete them in rekordbox or Engine DJ, where the library was made.")
                          .arg(unsure.size()));
     }
     // Renamed or removed, a file leaves an entry pointing at nothing, which

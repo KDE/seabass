@@ -1526,14 +1526,16 @@ TestCase {
              detail: "The playlist is deleted from Engine DJ. Its track is taken out of every library on the stick, and "
                      + "the file is listed for Free Up Space to delete. 1 track stays on the stick: there may be more than "
                      + "one file of its name, with other accents or capitals, and Seabass cannot tell which one each "
-                     + "library means. To delete it too, settle its missing files in Library Health and Save first. "
+                     + "library means. To delete it too, copy a missing file back to its folder or settle it in Library Health, "
+                     + "then check the stick again. "
                      + "Nothing changes until you Save."},
             {tag: "one of two files that are there, and one whose file is in doubt",
              plan: {libraries: ["Engine DJ"], going: 0, staying: 0, unsure: 2, twoFiles: 1, withoutFile: 0, megabytes: 0},
              headline: "Delete \"Peak\"? None of its tracks would go with it.",
              detail: "The playlist is deleted from Engine DJ. 1 track stays on the stick: there may be more than one file "
                      + "of its name, with other accents or capitals, and Seabass cannot tell which one each library "
-                     + "means. To delete it too, settle its missing files in Library Health and Save first. Nothing "
+                     + "means. To delete it too, copy a missing file back to its folder or settle it in Library Health, then "
+                     + "check the stick again. Nothing "
                      + "changes until you Save.\n"
                      + "1 track stays: two files on the stick have almost the same name, and Seabass cannot tell which "
                      + "one it means.\n"

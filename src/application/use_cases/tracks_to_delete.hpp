@@ -13,6 +13,7 @@
 #include "domain/playlist_sync.hpp"
 #include "domain/playlist_tracks_deletion.hpp"
 #include "domain/tracks_in_no_playlist.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
 
 namespace seabass::application
 {
@@ -22,7 +23,9 @@ namespace seabass::application
 // one key by file (tellFilesApart()), so that deleting one track never takes
 // the other's rows. Where it cannot be told which file a spelling of the key
 // means, all its rows are one entry with fileUnsure set, to be left alone:
-// also where the stick has a second file of the key that no library names.
+// also where the stick has a second file of the key that no library names,
+// and where one library lists two tracks of the key and a file is missing
+// (mayBeTwoFiles()).
 // The stick is asked only about keys spelled in more than one way. `stop`
 // may throw to end it.
 domain::NoPlaylistScan tracksInNoPlaylist(const std::vector<domain::PlaylistCatalog> &catalogs, const SameFile &same = {},
@@ -39,9 +42,20 @@ domain::PlaylistTracksDeletion playlistTracksDeletion(const std::vector<domain::
 // under `path`'s normalizedPathKey, are other files than `path`'s. nullopt
 // where it cannot be told what one of them means, also beside a file of the
 // key that no library names; `twoFiles` is then set where every spelling
-// opens a file (TrackInNoPlaylist::twoFiles). The stick is asked only when
-// one is spelled another way than `path`.
-std::optional<std::vector<std::string>> spellingsOfOtherFiles(const std::string &path, const std::vector<std::string> &spellings,
+// opens a file (TrackInNoPlaylist::twoFiles). `spellings` holds each
+// library's own, for mayBeTwoFiles(). The stick is asked only when one is
+// spelled another way than `path`.
+std::optional<std::vector<std::string>> spellingsOfOtherFiles(const std::string &path,
+                                                              const std::vector<std::vector<std::string>> &spellings,
                                                               const SameFile &same = {}, bool *twoFiles = nullptr);
+
+// Whether `paths`, rows of ONE library under one normalizedPathKey, may name
+// two files although at most one is there: two of them write an accent in
+// another way (domain::accentsWrittenOtherwise()), and the stick does not
+// say they are one. A program lists a file once, so these are two tracks, of
+// which one or both have lost their file; deleting the one would take the
+// other's rows. Different libraries may well spell one file differently.
+// `same` answers for the stick, or infrastructure::paths::sameFileOnStick().
+bool mayBeTwoFiles(const std::vector<std::string> &paths, const SameFile &same, infrastructure::paths::FolderNames &folders);
 
 }  // namespace seabass::application

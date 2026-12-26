@@ -1180,6 +1180,44 @@ int main(int argc, char **argv)
         }
     }
 
+    // 16. A track whose file is missing, and one of almost the same name
+    //     that got into one of the libraries before Save: not deleted, in
+    //     each library in turn, and nothing of either is gone. Where only
+    //     another library has it, it is the same file, and both rows go.
+    for (const std::string library : {"rekordbox", "onelibrary", "engine", "another"}) {
+        Stick stick = freshStick(fixture, "lost-" + library);
+        if (const auto twins = testing::makeTwinFiles(stick.at.root, "lost")) {
+            const auto plant = [&](const std::string &format, const std::string &relative, const std::string &title) {
+                if (format == "rekordbox") {
+                    testing::plantRekordboxRow(stick.at, relative, title);
+                } else if (format == "onelibrary") {
+                    testing::plantOneLibraryRow(stick.at, relative, title);
+                } else {
+                    testing::plantEngineRowFor(stick.at, relative, title);
+                }
+            };
+            const bool another = library == "another";
+            const std::string composed = pathToUtf8(stick.at.root / pathFromUtf8(twins->composed));
+            fs::remove(pathFromUtf8(composed));
+            plant(another ? "rekordbox" : library, twins->composed, "Lost");
+            const TrackDeletePlan chosen = choose(stick, composed);
+            plant(another ? "engine" : library, twins->decomposed, "There");
+            const auto rows = testing::rowsOnStick(stick.at);
+
+            const SaveLoopResult result = save(stick, {deleteOne(stick, chosen)});
+            if (another) {
+                requireLanded(result, "one file, two libraries");
+                require(testing::rowsOnStick(stick.at) == testing::withoutTitle(testing::withoutTitle(rows, "Lost"), "There"),
+                        "one file, two libraries: both rows go");
+                continue;
+            }
+            require(result.error.isEmpty() && result.skippedIds.size() == 1, library + ": a skip: " + result.error.toStdString());
+            require(result.notes.join(QLatin1Char(' ')).contains(QStringLiteral("\"Lost\" was not deleted")), library + ": said");
+            require(testing::rowsOnStick(stick.at) == rows && !onPendingDeletions(stick, composed), library + ": nothing is gone");
+        }
+    }
+    std::cout << "case 16 (a track whose file is missing, beside one of almost its name) OK\n";
+
     std::cout << "delete_track_from_stick_test: all cases passed\n";
     return 0;
 }

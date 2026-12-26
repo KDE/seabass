@@ -16,6 +16,7 @@
 
 #include "application/path_key.hpp"
 #include "application/use_cases/find_unreferenced_files.hpp"
+#include "application/use_cases/tracks_to_delete.hpp"
 #include "domain/sync_planning.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
@@ -367,6 +368,31 @@ ChangeOutcome DeleteTracksChange::apply(SaveContext &ctx)
             std::set<std::int64_t> oneLibraryIds;
             std::set<std::int64_t> engineIds;
         };
+        // One library's rows found for a file may be two tracks, one of
+        // which has lost its file (application::mayBeTwoFiles()): by their
+        // paths, joined as that library's reader joins them. Asked only
+        // where a library has more than one row, which is rare.
+        const auto mayBeTwo = [&](const Resolved &r) {
+            const auto differ = [&ask](const auto &ids, const auto &rows, const auto &join) {
+                std::vector<std::string> paths;
+                for (const auto &[id, stored] : rows) {
+                    if (ids.count(id) > 0) {
+                        paths.push_back(join(stored));
+                    }
+                }
+                return application::mayBeTwoFiles(paths, {}, ask.folders);
+            };
+            const auto onStick = [&](const std::string &stored) {
+                return infrastructure::rekordbox::trackFilePathOnStick(readersStickRoot, stored);
+            };
+            const auto besideEngine = [&](const std::string &stored) {
+                return pathToUtf8((pathFromUtf8(engine) / pathFromUtf8(stored)).lexically_normal());
+            };
+            return (r.rekordboxIds.size() > 1 && differ(r.rekordboxIds, pdb->trackFilePaths(), onStick))
+                || (r.oneLibraryIds.size() > 1 && differ(r.oneLibraryIds, oneLibrary->contentPaths(), onStick))
+                || (r.engineIds.size() > 1
+                    && differ(r.engineIds, infrastructure::engine::engineTrackPaths(engineSession->writeRoot()), besideEngine));
+        };
         const auto changedSince = [](const Entry &e, const std::string &format) {
             return std::runtime_error(domain::catalogDisplayName(format) + " no longer lists \"" + e.filePath
                                       + "\" since Seabass read the stick, so nothing was saved. "
@@ -419,6 +445,7 @@ ChangeOutcome DeleteTracksChange::apply(SaveContext &ctx)
                     throw changedSince(e, row.format);
                 }
             }
+            ask.unsure = ask.unsure || mayBeTwo(r);
             if (ask.unsure) {
                 ctx.log().record(std::string(Label) + ": \"" + e.filePath
                                  + "\" cannot be told from another file of its path key, left alone");

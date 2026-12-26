@@ -169,6 +169,31 @@ int main(int argc, char **argv)
         std::cout << "case 4 (two files under one path key) OK\n";
     }
 
+    // The same two in one library, with a file missing: the one that is
+    // there is not the other's. In two libraries they are one file.
+    if (const auto twins = testing::makeTwinFiles(stick.root, "missing")) {
+        testing::plantRekordboxRow(stick, twins->composed, "Lost composed", "Lost One");
+        testing::plantRekordboxRow(stick, twins->decomposed, "Lost decomposed", "Lost Two");
+        for (const std::string &gone : {twins->composed, twins->decomposed}) {
+            fs::remove(stick.root / pathFromUtf8(gone));
+            for (const std::string &chosen : {twins->composed, twins->decomposed}) {
+                const TrackDeletePlan plan = reader.plan(pathToUtf8(stick.root / pathFromUtf8(chosen)));
+                requireRefusal(plan, QStringLiteral("\n1. If a file is missing, copy it back to its folder"), true);
+            }
+        }
+        const auto pair = testing::makeTwinFiles(stick.root, "shared");
+        testing::plantRekordboxRow(stick, pair->composed, "Shared");
+        testing::plantEngineRowFor(stick, pair->decomposed, "Shared");
+        fs::remove(stick.root / pathFromUtf8(pair->decomposed));
+        for (const std::string &chosen : {pair->composed, pair->decomposed}) {
+            const TrackDeletePlan plan = reader.plan(pathToUtf8(stick.root / pathFromUtf8(chosen)));
+            require(trackDeleteRefusal(plan, QStringLiteral("Shared")).isEmpty()
+                        && plan.having == QStringList({QStringLiteral("rekordbox"), QStringLiteral("engine")}),
+                    "one file, spelled another way by each library, can go");
+        }
+        std::cout << "case 4b (two tracks of one library, a file missing) OK\n";
+    }
+
     // Two files of which the libraries name one, and a row in a third
     // spelling, here capitals: it may mean either, so neither goes.
     if (const auto twins = testing::makeTwinFiles(stick.root, "unlisted")) {

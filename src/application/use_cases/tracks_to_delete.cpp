@@ -13,6 +13,7 @@
 #include <unordered_map>
 
 #include "application/path_key.hpp"
+#include "domain/track_matching.hpp"
 #include "infrastructure/paths/presence.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -52,6 +53,27 @@ bool anyUnsure(const std::vector<SpelledFile> &told)
     return std::any_of(told.begin(), told.end(), [](const SpelledFile &one) { return one.unsure; });
 }
 
+// mayBeTwoFiles() of any library's paths that `told` takes for one file.
+bool anyMayBeTwoFiles(const std::vector<std::vector<std::string>> &byLibrary, const std::vector<std::string> &spellings,
+                      const std::vector<SpelledFile> &told, const SameFile &same, infrastructure::paths::FolderNames &folders)
+{
+    for (const std::vector<std::string> &paths : byLibrary) {
+        std::map<std::size_t, std::vector<std::string>> byFile;
+        for (const std::string &path : paths) {
+            const auto at = std::find(spellings.begin(), spellings.end(), path);
+            if (at != spellings.end()) {
+                byFile[told[static_cast<std::size_t>(at - spellings.begin())].file].push_back(path);
+            }
+        }
+        for (const auto &[file, ofFile] : byFile) {
+            if (mayBeTwoFiles(ofFile, same, folders)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 // The key of each path the libraries name: one per file on the stick.
 class FileKeys
 {
@@ -72,6 +94,21 @@ public:
                 spelled[key].push_back(row.filePath);
             }
         }
+        // Each library's own paths of a key spelled in more than one way.
+        std::unordered_map<std::string, std::vector<std::vector<std::string>>> byLibrary;
+        for (std::size_t i = 0; i < catalogs.size(); ++i) {
+            for (const domain::Track &row : catalogs[i].tracks) {
+                if (row.filePath.empty()) {
+                    continue;
+                }
+                const std::string &key = m_keys.at(row.filePath);
+                if (spelled.at(key).size() > 1) {
+                    auto &libraries = byLibrary[key];
+                    libraries.resize(catalogs.size());
+                    libraries[i].push_back(row.filePath);
+                }
+            }
+        }
         infrastructure::paths::FolderNames folders;
         for (auto &[key, spellings] : spelled) {
             if (spellings.size() < 2) {
@@ -81,7 +118,7 @@ public:
                 stop();
             }
             const std::vector<SpelledFile> told = tellApartToDelete(spellings, same, folders);
-            if (anyUnsure(told)) {
+            if (anyUnsure(told) || anyMayBeTwoFiles(byLibrary[key], spellings, told, same, folders)) {
                 m_unsure.emplace(key, allThere(spellings, folders));
                 continue;
             }
@@ -153,13 +190,30 @@ domain::PlaylistTracksDeletion playlistTracksDeletion(const std::vector<domain::
     return plan;
 }
 
-std::optional<std::vector<std::string>> spellingsOfOtherFiles(const std::string &path, const std::vector<std::string> &spellings,
+bool mayBeTwoFiles(const std::vector<std::string> &paths, const SameFile &same, infrastructure::paths::FolderNames &folders)
+{
+    for (std::size_t i = 0; i < paths.size(); ++i) {
+        for (std::size_t j = i + 1; j < paths.size(); ++j) {
+            if (domain::accentsWrittenOtherwise(paths[i], paths[j])
+                && (same ? same(paths[i], paths[j]) : infrastructure::paths::sameFileOnStick(paths[i], paths[j], folders))
+                       != std::optional<bool>(true)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+std::optional<std::vector<std::string>> spellingsOfOtherFiles(const std::string &path,
+                                                              const std::vector<std::vector<std::string>> &spellings,
                                                               const SameFile &same, bool *twoFiles)
 {
     std::vector<std::string> distinct{path};
-    for (const std::string &spelling : spellings) {
-        if (std::find(distinct.begin(), distinct.end(), spelling) == distinct.end()) {
-            distinct.push_back(spelling);
+    for (const std::vector<std::string> &library : spellings) {
+        for (const std::string &spelling : library) {
+            if (std::find(distinct.begin(), distinct.end(), spelling) == distinct.end()) {
+                distinct.push_back(spelling);
+            }
         }
     }
     std::vector<std::string> others;
@@ -168,7 +222,7 @@ std::optional<std::vector<std::string>> spellingsOfOtherFiles(const std::string 
     }
     infrastructure::paths::FolderNames folders;
     const std::vector<SpelledFile> told = tellApartToDelete(distinct, same, folders);
-    if (anyUnsure(told)) {
+    if (anyUnsure(told) || anyMayBeTwoFiles(spellings, distinct, told, same, folders)) {
         if (twoFiles) {
             *twoFiles = allThere(distinct, folders);
         }
