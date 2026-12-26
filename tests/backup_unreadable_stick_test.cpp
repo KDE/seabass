@@ -610,6 +610,25 @@ void anExactRestoreFromAPartialBackup()
            "a complete backup: the extra is removed, the rest stays");
 }
 
+// The same status stands for DJ software that started, a database that kept
+// changing and one that could not be read: the reason names none of them.
+void theReasonDoesNotBlameDjSoftware()
+{
+    Fixture f;
+    f.options.readLimitForTesting = [](const std::string &path) {
+        return path == "Engine Library/Database2/m.db" ? std::optional<std::uint64_t>(0) : std::nullopt;
+    };
+    BackupStick::execute(f.options);
+    expect(manifestOf(f.archive).status == BackupStatus::PartialConflict, "a database that cannot be read: the status");
+    RestoreOptions restore;
+    restore.archivePath = f.archive;
+    restore.targetRoot = f.root / "target";
+    restore.exact = true;
+    fs::create_directories(restore.targetRoot);
+    const std::string reason = RestoreStickBackup::preview(restore).extrasStay;
+    expect(reason == "the backup could not read every library", "a database that cannot be read, exact: " + reason);
+}
+
 }  // namespace
 
 int main()
@@ -628,6 +647,7 @@ int main()
     aHealthySticksOwnFoldersDoNotCount();
     anExactCloneRemovesNothingItCouldNotCompare();
     anExactRestoreFromAPartialBackup();
+    theReasonDoesNotBlameDjSoftware();
     assert(failures == 0);
     std::cout << "backup_unreadable_stick_test: ok\n";
     return failures == 0 ? 0 : 1;

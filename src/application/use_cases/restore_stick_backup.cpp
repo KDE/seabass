@@ -965,7 +965,9 @@ std::string extrasStayReason(const BackupManifest &manifest)
     case BackupStatus::Complete: return {};
     case BackupStatus::PartialCancelled: return "the backup was stopped before it had read the whole stick";
     case BackupStatus::PartialConflict:
-        return "the backup left the libraries out, because Engine DJ or rekordbox started while it ran";
+        // DJ software started, the database kept changing, or reading it
+        // failed: the status does not tell them apart.
+        return "the backup could not read every library";
     case BackupStatus::PartialDbTooLarge: return "the backup left out a library that was too large";
     case BackupStatus::PartialSkipped: break;
     }
