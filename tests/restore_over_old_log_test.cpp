@@ -37,6 +37,7 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/backup_manifest.hpp"
 #include "infrastructure/stick_backup/posix_archive_file.hpp"
+#include "infrastructure/stick_backup/restore_aside_record.hpp"
 #include "infrastructure/stick_backup/zip64_reader.hpp"
 #include "scratch_path.hpp"
 #include "stick_fixture.hpp"
@@ -46,6 +47,7 @@ using namespace seabass::test_fixture;
 namespace fs = std::filesystem;
 namespace onelibrary = seabass::infrastructure::onelibrary;
 using seabass::pathToUtf8;
+using seabass::infrastructure::stick_backup::BackupStatus;
 
 namespace
 {
@@ -812,6 +814,126 @@ void cancelledInTheSet(const Kind &kind)
     expect(summary.status == RestoreSummary::Status::Cancelled && !fs::exists(c.target / next), kind.name + ", cancelled while it was written: stopped after it");
 }
 
+BackupStatus statusOf(const fs::path &archive)
+{
+    using namespace seabass::infrastructure::stick_backup;
+    PosixArchiveFile file(archive, PosixArchiveFile::OpenMode::ReadOnly);
+    const auto reader = Zip64Reader::tryOpen(file);
+    assert(reader);
+    const auto manifest = BackupManifest::parse(reader->readEntryToString(*reader->findEntry(ManifestEntryName)));
+    assert(manifest);
+    return manifest->status;
+}
+
+// A restore really stopped at every step, then what a person does next:
+// back up the stick to the same archive, restore again with that backup,
+// back up once more (#481). The backup never holds a database without its
+// log or calls a stick in that state complete, and the second restore
+// finishes the first.
+void stoppedRestoreThenBackUp(const Kind &kind, Stick stick, bool withLog, const std::string &what)
+{
+    Case c(kind);
+    c.makeSource(stick == Stick::OnlyTheLogIsNewer || withLog, withLog);
+    c.backUp();
+    c.makeTarget(stick);
+    int steps = 0;
+    restoreDatabaseStepHookForTesting = [&](const fs::path &) {
+        const fs::path stopped = c.root / ("stopped" + std::to_string(++steps));
+        fs::copy(c.target, stopped, fs::copy_options::recursive);
+        for (const auto &entry : fs::recursive_directory_iterator(c.target)) {
+            if (entry.is_regular_file()) {
+                fs::last_write_time(stopped / entry.path().lexically_relative(c.target), entry.last_write_time());
+            }
+        }
+    };
+    c.restore(c.target);
+    restoreDatabaseStepHookForTesting = nullptr;
+    expect(steps >= 5, kind.name + ", " + what + ", then backed up: stopped at " + std::to_string(steps) + " steps");
+    const auto heldIn = [&c](const fs::path &archive) {
+        const fs::path look = c.root / "held";
+        fs::remove_all(look);
+        fs::create_directories(look);
+        RestoreOptions options;
+        options.archivePath = archive;
+        options.targetRoot = look;
+        RestoreStickBackup::execute(options);
+        return c.on(look);
+    };
+    for (int at = 1; at <= steps; ++at) {
+        const fs::path stopped = c.root / ("stopped" + std::to_string(at));
+        const std::string label = kind.name + ", " + what + ", stopped at step " + std::to_string(at) + " of "
+            + std::to_string(steps) + ", then backed up: ";
+        const fs::path archive = c.root / ("archive" + std::to_string(at)) / "STICK.zip";
+        fs::create_directories(archive.parent_path());
+        fs::copy_file(c.backup.archivePath, archive);
+        BackupStickOptions options = c.backup;
+        options.stickRoot = stopped;
+        options.archivePath = archive;
+        const std::vector<std::string> onStick = c.on(stopped);
+        const BackupStickOutcome first = BackupStick::execute(options);
+        const std::vector<std::string> held = heldIn(archive);
+        expect(held == c.backedUp || held == c.before,
+               label + "the backup holds a whole database, the backup's or the stick's (" + summaryOf(held) + ")");
+        expect(statusOf(archive) != BackupStatus::Complete || held == onStick,
+               label + "it is called complete only when it holds what the stick has (" + summaryOf(onStick) + ")");
+        if (onStick != c.backedUp && onStick != c.before) {
+            expect(statusOf(archive) != BackupStatus::Complete && !first.unfinishedRestore.empty(),
+                   label + "a stick without its database's log is not called complete, and the way out is said");
+        }
+        RestoreOptions again;
+        again.archivePath = archive;
+        again.targetRoot = stopped;
+        const RestoreSummary restored = RestoreStickBackup::execute(again);
+        expect(c.on(stopped) == held && !hasLeftovers(stopped),
+               label + "restoring again with that backup finishes the stick (" + summaryOf(c.on(stopped)) + ", "
+                   + (restored.warnings.empty() ? std::string("no warning") : restored.warnings.front()) + ")");
+        const BackupStickOutcome second = BackupStick::execute(options);
+        expect(second.unfinishedRestore.empty() && statusOf(archive) == BackupStatus::Complete && heldIn(archive) == held,
+               label + "and the next backup is complete" + (second.warnings.empty() ? "" : " (" + second.warnings.front() + ")"));
+    }
+}
+
+// The database on the stick is the backup's, a log a stopped restore moved
+// aside still matches it, and a program has written a new log since. The
+// backup keeps its copy and leaves it to a restore, which writes it; the
+// next backup is complete. No circle (S2).
+void stoppedRestoreThenANewLog(const Kind &kind)
+{
+    Case c(kind);
+    c.makeSource(true, false);
+    c.backUp();
+    const fs::path work = c.root / "work" / "used.db";
+    fs::copy_file(c.source / kind.relative, work);
+    fs::copy_file(c.source / kind.relative, c.target / kind.relative);
+    const fs::path aside = fs::path(c.target / kind.relative).concat("-wal.seabass-restore-aside");
+    writeFile(aside, pseudoRandom(4'000, 7), Mtime);
+    seabass::infrastructure::writeFileDurablyAtomic(
+        pathToUtf8(seabass::infrastructure::stick_backup::asideRecordPath(aside)),
+        seabass::infrastructure::stick_backup::mainFileRecord(c.target / kind.relative));
+    {
+        const auto db = kind.open(work);
+        db->query("PRAGMA journal_mode = WAL;");
+        db->query("PRAGMA wal_autocheckpoint = 0;");
+        db->exec("UPDATE t SET name = 'after the stop ' || id WHERE id % 7 = 0;");
+        fs::copy_file(fs::path(work).concat("-wal"), (c.target / kind.relative).concat("-wal"));
+    }
+    const std::string label = kind.name + ", a stopped restore's aside, then a new log: ";
+    expect(!seabass::infrastructure::stick_backup::asideRecordNamesAnotherFile(c.target / kind.relative, aside),
+           label + "the aside still names the database there");
+    BackupStickOptions options = c.backup;
+    options.stickRoot = c.target;
+    const BackupStickOutcome first = BackupStick::execute(options);
+    expect(!first.unfinishedRestore.empty() && statusOf(options.archivePath) != BackupStatus::Complete,
+           label + "the backup says the restore did not finish");
+    const RestoreSummary restored = c.restore(c.target);
+    expect(c.on(c.target) == c.backedUp && !hasLeftovers(c.target),
+           label + "restoring again writes the backup's database (" + summaryOf(c.on(c.target)) + ", "
+               + (restored.warnings.empty() ? std::string("no warning") : restored.warnings.front()) + ")");
+    const BackupStickOutcome second = BackupStick::execute(options);
+    expect(second.unfinishedRestore.empty() && statusOf(options.archivePath) == BackupStatus::Complete,
+           label + "and the next backup is complete" + (second.warnings.empty() ? "" : " (" + second.warnings.front() + ")"));
+}
+
 }  // namespace
 
 int main()
@@ -835,6 +957,12 @@ int main()
             logCannotBeMoved(kind, Stick::HotJournal, withLog);
         }
         stoppedAtEveryStep(kind, Stick::OnlyTheLogIsNewer, false, "only the -wal is newer");
+        for (const bool withLog : {false, true}) {
+            const std::string own = withLog ? ", the backup has a log" : "";
+            stoppedRestoreThenBackUp(kind, Stick::MovedOn, withLog, "a -wal" + own);
+            stoppedRestoreThenBackUp(kind, Stick::HotJournal, withLog, "a hot -journal" + own);
+        }
+        stoppedRestoreThenANewLog(kind);
         onlyTheLogInTheBackup(kind);
         besideAnEqualDatabase(kind);
         carryOnWithANewLog(kind);

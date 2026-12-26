@@ -2406,6 +2406,30 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
             wrote(bytesPassed - std::min(bytesPassed, unflushedBytes) + bytes);
             report(RestoreProgress::Phase::Writing);
         };
+        // Until the set's own log is written, a file under the name the log
+        // is written through marks the placed database as without it: a
+        // restore stopped in between leaves that mark, and the next backup
+        // knows the database stands without its log (#481). Writing the log
+        // takes the mark's name over; the sweep removes one left.
+        fs::path logMark;
+        if (replaceSidecars) {
+            for (const PlannedEntry &member : plan.files) {
+                if (member.databaseMember && member.setMainPath == file.name && member.name != file.name) {
+                    logMark = options.targetRoot / seabass::pathFromUtf8(member.name);
+                    logMark += std::string(TempSuffix);
+                    // Made under its own name, so it never shows under another,
+                    // and on the drive before the database is placed.
+                    std::ofstream(longPathSafe(logMark), std::ios::binary | std::ios::trunc);
+                    std::error_code markEc;
+                    if (!fs::exists(fs::symlink_status(longPathSafe(logMark), markEc))) {
+                        logMark.clear();
+                    } else {
+                        infrastructure::fsyncDirectoryContaining(pathToUtf8(logMark));
+                    }
+                    break;
+                }
+            }
+        }
         bool logsKeptAside = false;
         std::string error = file.databaseMember
                                 ? writeEntry(*opened.reader, file, row, destination, options.chunkSize, wroteSoFar,
@@ -2426,6 +2450,11 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                 if (replaceSidecars) {
                     mainsNotWritten.insert(file.name);
                 }
+            }
+            if (!logMark.empty()) {
+                // The old set is as it was: nothing to mark.
+                std::string markFailure;
+                infrastructure::removeEntry(logMark, markFailure);
             }
             // A yanked stick would otherwise produce one error per
             // remaining file: stop at the first error whose target is gone.
