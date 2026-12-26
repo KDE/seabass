@@ -25,6 +25,7 @@
 #include "application/use_cases/restore_stick_backup.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/posix_archive_file.hpp"
+#include "infrastructure/stick_backup/stick_tree_walker.hpp"
 #include "infrastructure/stick_backup/zip64_reader.hpp"
 #include "scratch_path.hpp"
 
@@ -675,6 +676,59 @@ void firstBackupHasNoLogAlone()
     }
 }
 
+// The other way round: a first backup that read the database and not the log
+// beside it holds neither, or a restore would put the database back without the
+// changes its log still had. Off a damaged stick it keeps the database, and says
+// that its latest changes may be missing.
+void firstBackupHasNoDatabaseWithoutItsLog()
+{
+    const std::string one = "PIONEER/rekordbox/exportLibrary.db";
+    for (const std::string log : {"-wal", "-journal"}) {
+        for (const std::string how : {"read stops", "not looked at", "damaged stick"}) {
+            Fixture f;
+            writeFile(f.stick / one, std::string(4'000, 'o'));
+            writeFile(f.stick / (one + log), std::string(400, 'l'));
+            const Files now = filesIn(f.stick);
+            if (how == "read stops") {
+                f.options.readLimitForTesting = [&one, &log](const std::string &file) {
+                    return file == one + log ? std::optional<std::uint64_t>(10) : std::nullopt;
+                };
+            } else {
+                walkErrorForTesting = [&one, &log](WalkStep step, const std::string &path) {
+                    return step == WalkStep::Look && path == one + log ? std::make_error_code(std::errc::io_error)
+                                                                       : std::error_code();
+                };
+            }
+            f.options.sourceReadOnly = how == "damaged stick";
+            const BackupStickOutcome outcome = BackupStick::execute(f.options);
+            walkErrorForTesting = nullptr;
+            const std::string what = "a first backup, " + how + ", its " + log + " not read: ";
+            const Files held = f.restored();
+            const auto says = [&outcome, &one](const std::string &text) {
+                return std::any_of(outcome.warnings.begin(), outcome.warnings.end(), [&](const std::string &warning) {
+                    return warning.starts_with(one + ":") && warning.find(text) != std::string::npos;
+                });
+            };
+            expect(held.count(one + log) == 0, what + "the log is not in it");
+            if (how == "damaged stick") {
+                expect(held.count(one) == 1 && says("its latest changes may be missing"),
+                       what + "the database is kept, and the result says its latest changes may be missing");
+            } else {
+                expect(held.count(one) == 0 && says("left out"), what + "the database is left out with it, and said");
+            }
+            expect(held.count("Contents/a.mp3") == 1 && manifestOf(f.archive).status != BackupStatus::Complete
+                       && BackupStick::verify(f.archive, CancellationToken::none()).ok,
+                   what + "the rest is in it, it is not complete, and it verifies");
+            if (how == "damaged stick") {
+                continue;
+            }
+            f.options.readLimitForTesting = {};
+            expect(BackupStick::execute(f.options).status == BackupOutcomeStatus::Complete && f.restored() == now,
+                   what + "the next run completes it");
+        }
+    }
+}
+
 void cloneSaysWhy()
 {
     for (const bool pulled : {true, false}) {
@@ -811,6 +865,7 @@ int main()
     databaseAndItsLogStayTogether();
     everySetIsOfOneRun();
     firstBackupHasNoLogAlone();
+    firstBackupHasNoDatabaseWithoutItsLog();
     cloneSaysWhy();
     writingFails();
     saysWhichLibrariesItHolds();

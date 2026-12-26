@@ -35,6 +35,9 @@
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/stick_backup/backup_manifest.hpp"
+#include "infrastructure/stick_backup/posix_archive_file.hpp"
+#include "infrastructure/stick_backup/zip64_reader.hpp"
 #include "scratch_path.hpp"
 #include "stick_fixture.hpp"
 
@@ -158,6 +161,21 @@ std::vector<std::string> contentOf(const Kind &kind, const fs::path &path, const
     } catch (const std::exception &e) {
         return {std::string("DAMAGED: ") + e.what()};
     }
+}
+
+std::set<std::string> rowsOf(const fs::path &archive)
+{
+    using namespace seabass::infrastructure::stick_backup;
+    PosixArchiveFile file(archive, PosixArchiveFile::OpenMode::ReadOnly);
+    const auto reader = Zip64Reader::tryOpen(file);
+    assert(reader);
+    const auto manifest = BackupManifest::parse(reader->readEntryToString(*reader->findEntry(ManifestEntryName)));
+    assert(manifest);
+    std::set<std::string> rows;
+    for (const ManifestRow &row : manifest->rows) {
+        rows.insert(row.path);
+    }
+    return rows;
 }
 
 std::string summaryOf(const std::vector<std::string> &rows)
@@ -617,9 +635,11 @@ void incompleteBackup(const Kind &kind)
             const RestoreSummary summary = c.restore(c.target, exact);
             expect(c.on(c.target) == c.before, kind.name + ", the backup could not read its -journal" + how
                        + ": the stick's database is as it was (" + summaryOf(c.on(c.target)) + ")");
-            // m.db is backed up with its log or not at all.
-            expect(!kind.encrypted || (saysAbout(summary.warnings, "left as it is on this drive") && summary.status != RestoreSummary::Status::Restored),
-                   kind.name + ", the backup could not read its -journal" + how + ": said");
+            // A first backup takes a database with its log or not at all.
+            const std::string main = seabass::pathToGenericUtf8(kind.relative);
+            const std::set<std::string> held = rowsOf(c.backup.archivePath);
+            expect(held.count(main) == 0 && held.count(main + "-journal") == 0 && summary.filesHeldBack == 0,
+                   kind.name + ", the backup could not read its -journal" + how + ": the backup holds neither");
         }
         {
             Case c(kind);

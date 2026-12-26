@@ -978,18 +978,43 @@ struct PendingBackup::Impl
 
     // For a first backup: a log whose database was not read is left out.
     // Restored onto a stick that has the database, it would be applied to it.
-    // An update keeps the two together anyway (keepOldCopies).
+    // And a database whose -wal or -journal is on the stick and was not read
+    // goes with it: restored alone it would lack the changes its log had.
+    // Off a damaged stick what was read is better than nothing, so the
+    // database stays, and the result says so. An update keeps the two
+    // together anyway (keepOldCopies).
     std::set<std::string> databasesOnStick;
+    std::set<std::string> logsOnStick;
+    TreeWalk notLookedAt;  // only `unreadable`: the places the walk could not look at
     void leaveOutLogsAlone(BackupStickOutcome &outcome)
     {
         std::set<std::string> have;
         for (const ManifestRow &row : manifest.rows) {
             have.insert(row.path);
         }
+        std::set<std::string> withoutLog;
+        for (const ManifestRow &row : manifest.rows) {
+            if (row.kind != ManifestRow::Kind::File || dbSetOf(row.path) != row.path) {
+                continue;
+            }
+            for (const char *suffix : {"-wal", "-journal"}) {
+                const std::string log = row.path + suffix;
+                if (have.count(log) != 0 || (logsOnStick.count(log) == 0 && !notLookedAt.couldNotLookAt(log))) {
+                    continue;
+                }
+                if (options.sourceReadOnly) {
+                    outcome.warnings.push_back(row.path + ": kept without its " + suffix
+                                               + ", which was not read, so its latest changes may be missing");
+                } else if (withoutLog.insert(row.path).second) {
+                    outcome.warnings.push_back(row.path + ": left out, because its " + suffix + " was not read");
+                }
+            }
+        }
         std::set<std::string> forgotten;
         std::erase_if(manifest.rows, [&](const ManifestRow &row) {
             const std::optional<std::string> set = dbSetOf(row.path);
-            return row.kind == ManifestRow::Kind::File && set && have.count(*set) == 0 && databasesOnStick.count(*set) != 0
+            return row.kind == ManifestRow::Kind::File && set
+                && ((have.count(*set) == 0 && databasesOnStick.count(*set) != 0) || withoutLog.count(*set) != 0)
                 && forgotten.insert(row.path).second;
         });
         updater->forgetEntries(forgotten);
@@ -1521,10 +1546,16 @@ BackupStickOutcome BackupStick::executeRun(const BackupStickOptions &options, Pr
     }
 
     for (const TreeEntry &entry : plan.walk.entries) {
-        if (!entry.isDirectory && dbSetOf(entry.relativePath) == entry.relativePath) {
+        if (entry.isDirectory) {
+            continue;
+        }
+        if (const std::optional<std::string> set = dbSetOf(entry.relativePath); set == entry.relativePath) {
             impl->databasesOnStick.insert(entry.relativePath);
+        } else if (set) {
+            impl->logsOnStick.insert(entry.relativePath);
         }
     }
+    impl->notLookedAt.unreadable = plan.walk.unreadable;
 
     // Carried entries and their manifest rows come straight from the
     // previous generation.
