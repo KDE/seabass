@@ -74,6 +74,8 @@
 //     read back is forgotten, a genre agreed for its exact path recorded.
 // 19. #474 on real twin files: no genre agreed across two files of one
 //     key, nor where the stick cannot tell them apart.
+// 21. #474 a twin whose partner is gone: its genre, counted under its own
+//     key, is carried to the record's plain key.
 
 #include <QCoreApplication>
 
@@ -1314,6 +1316,21 @@ int main(int argc, char **argv)
         assert(cannotTell.unknownKeys == std::set<std::string>{key(composed)} && "and are forgotten");
         fs::remove_all(twinRoot);
         std::cout << "case 19 (no genre agreed across two files of one key, nor where the stick cannot tell) OK\n";
+    }
+
+    // 21. #474: of a twin pair one file is gone. The other goes back to the
+    //     plain key in the record, while the companion counted it under its
+    //     own key. Its genre is one exact path's, so it is carried.
+    {
+        const std::string decomposed = "Contents/Cafe\xcc\x81.mp3";
+        const std::string plain = key(decomposed);
+        assert(plain != decomposed && "precondition: its own key was not the plain one");
+        const GenreTrack before{decomposed, decomposed};
+        const GenreTrack now{plain, decomposed};
+        const auto carried = infrastructure::local::genresToRecord({now}, {{before, "Deep"}}, GenresAfterCommit{});
+        assert(carried == (std::map<GenreTrack, std::string>{{now, "Deep"}})
+               && "a twin whose partner is gone keeps its carried genre");
+        std::cout << "case 21 (a twin whose partner is gone keeps its genre) OK\n";
     }
 
     std::cout << "genres_after_commit_test: all passed\n";
