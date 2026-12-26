@@ -783,6 +783,7 @@ add_library(seabass_core STATIC
     src/application/use_cases/keep_recording.cpp
     src/infrastructure/local/local_keep_recording_files.cpp
     src/infrastructure/file_placement.cpp
+    src/application/use_cases/find_accent_respellings.cpp
     src/application/use_cases/find_unreferenced_files.cpp
     src/infrastructure/stick_layout.cpp
     src/application/use_cases/unreferenced_tracks.cpp
@@ -3114,6 +3115,14 @@ add_executable(stick_layout_test tests/stick_layout_test.cpp)
 target_include_directories(stick_layout_test PRIVATE src)
 target_link_libraries(stick_layout_test PRIVATE seabass_core)
 add_test(NAME stick_layout_test COMMAND stick_layout_test)
+
+# #501: a Mac opens a file by either form, so there is nothing to find there.
+if(NOT APPLE)
+    add_executable(find_accent_respellings_test tests/find_accent_respellings_test.cpp)
+    target_include_directories(find_accent_respellings_test PRIVATE src)
+    target_link_libraries(find_accent_respellings_test PRIVATE seabass_core)
+    add_test(NAME find_accent_respellings_test COMMAND find_accent_respellings_test)
+endif()
 
 add_executable(find_unreferenced_files_test tests/find_unreferenced_files_test.cpp)
 target_include_directories(find_unreferenced_files_test PRIVATE src)
