@@ -37,11 +37,19 @@ TestCase {
             property string stickIdentityStrength: "hardware"
             // "" while nothing is staged; the owning page once something is.
             property string editorOwner: ""
+            // Every page with changes staged (#471): Free Up Space's beside
+            // another's.
+            property var stagedOwners: []
+            // The page whose part the next save takes, set at the press.
+            property string partToSave: ""
+            property var saved: []
+            property var discarded: []
             signal saveFinished(var summary)
             signal lockRefused(var holder)
             signal editorConflict(string owner, string attempted)
-            function save() {}
-            function discard() {}
+            function save() { saved = saved.concat([partToSave]); partToSave = ""; }
+            function discard() { discarded = discarded.concat(["all"]); }
+            function discardPart(owner) { discarded = discarded.concat([owner]); }
             function cancelWrite() {}
         }
     }
@@ -157,6 +165,46 @@ TestCase {
         t.session.editorOwner = "";
         t.session.dirty = false;
         compare(t.host.blockedByOtherPage, false);
+    }
+
+    // Free Up Space takes ticks beside another page's staged changes, and
+    // another page edits beside Free Up Space's (#471): its Save saves its
+    // own as a part of their own.
+    function test_freeUpSpaceTakesTicksBesideAnotherPage() {
+        const t = makeHost("free-up-space");
+        t.session.editorOwner = "sync";
+        t.session.stagedOwners = ["sync"];
+        t.session.dirty = true;
+        compare(t.host.blockedByOtherPage, false);
+        compare(t.host.ownsStagedChanges, false, "nothing of its own staged yet");
+        t.session.stagedOwners = ["sync", "free-up-space"];
+        compare(t.host.ownsStagedChanges, true, "its own ticks are its to save or discard");
+    }
+
+    function test_anotherPageEditsBesideFreeUpSpace() {
+        const t = makeHost("sync");
+        t.session.editorOwner = "free-up-space";
+        t.session.stagedOwners = ["free-up-space"];
+        t.session.dirty = true;
+        compare(t.host.blockedByOtherPage, false);
+        compare(t.host.ownsStagedChanges, false);
+    }
+
+    // Each page saves and discards its own part, never the other's.
+    function test_eachPageSavesAndDiscardsItsOwnPart_data() {
+        return [{tag: "free up space", feature: "free-up-space"}, {tag: "the other page", feature: "sync"}];
+    }
+    function test_eachPageSavesAndDiscardsItsOwnPart(data) {
+        const t = makeHost(data.feature);
+        t.session.editorOwner = "sync";
+        t.session.stagedOwners = ["sync", "free-up-space"];
+        t.session.pendingCount = 1;
+        t.session.dirty = true;
+        verify(t.host.ownsStagedChanges);
+        findByObjectName(t.host, "saveOverlay").saveNow();
+        compare(t.session.saved, [data.feature]);
+        t.host.requestDiscard();
+        compare(t.session.discarded, [data.feature]);
     }
 
     // A page with no feature set (Browse before a cue is staged, or a page

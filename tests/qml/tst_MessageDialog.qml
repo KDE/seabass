@@ -609,16 +609,17 @@ TestCase {
         tryCompare(dialog, "visible", false);
     }
 
-    // Free Up Space cannot take ticks while a page has changes staged, this
-    // one or another.
-    function test_theNoticeOffersNoFreeUpSpaceWithChangesStaged() {
+    // Free Up Space takes ticks beside changes staged here (#471): offered
+    // all the same, and nothing is discarded.
+    function test_theNoticeOffersFreeUpSpaceWithChangesStaged() {
         const made = makeHostInWindow(Object.assign({}, testCase.tight, {dirty: true, pendingCount: 2}));
         const dialog = findByObjectName(made.host, "lowSpaceDialog");
         tryCompare(dialog, "opened", true);
-        verify(!button(dialog, "lowSpaceFreeUpButton").visible);
-        verify(dialog.detailText.indexOf("Free Up Space") < 0, dialog.detailText);
-        button(dialog, "acceptButton").clicked();
+        verify(button(dialog, "lowSpaceFreeUpButton").visible);
+        button(dialog, "lowSpaceFreeUpButton").clicked();
+        compare(made.win.opened.length, 1);
         compare(made.session.pendingCount, 2, "nothing is discarded");
+        compare(made.session.discardCalls, 0);
     }
 
     function test_freeUpSpaceItselfHasNoNotice() {
@@ -734,41 +735,25 @@ TestCase {
         verify(!made.host.leavingAfterSave);
     }
 
-    // Free Up Space needs the changes out of the way. One goes at once, for
-    // more the page asks as its Cancel button does.
-    function test_freeUpSpaceDiscardsFirst_data() {
-        return [
-            {tag: "one", pending: 1, lost: "Your 1 unsaved change will be lost.", answer: "", opens: true},
-            {tag: "more, agreed", pending: 3, lost: "Your 3 unsaved changes will be lost.",
-             answer: "confirmDiscardButton", opens: true},
-            {tag: "more, kept", pending: 3, lost: "Your 3 unsaved changes will be lost.",
-             answer: "keepEditingButton", opens: false}];
+    // Free Up Space takes ticks beside the changes staged here (#471): the
+    // way there keeps them, and says so. No Discard on the way.
+    function test_freeUpSpaceKeepsTheChanges_data() {
+        return [{tag: "one", pending: 1}, {tag: "more", pending: 3}];
     }
-    function test_freeUpSpaceDiscardsFirst(data) {
-        const made = makeHostInWindow({dirty: true, pendingCount: data.pending});
+    function test_freeUpSpaceKeepsTheChanges(data) {
+        const made = makeHostInWindow({dirty: true, pendingCount: data.pending, editorOwner: "sync"},
+                                      {feature: "sync"});
         made.session.saveFinished({noRoom: true, error: testCase.refusal, written: 0, total: data.pending});
         const dialog = findByObjectName(made.host, "noRoomDialog");
         tryCompare(dialog, "opened", true);
-        compare(button(dialog, "noRoomFreeUpButton").text, "Discard and free up space");
-        verify(dialog.detailText.indexOf(data.lost) >= 0, "says what is lost: " + dialog.detailText);
+        compare(button(dialog, "noRoomFreeUpButton").text, "Free up space");
+        verify(dialog.detailText.indexOf("lost") < 0 && dialog.detailText.indexOf("Discard") < 0,
+               "nothing said to be lost: " + dialog.detailText);
+        verify(dialog.detailText.indexOf("stay staged") >= 0, "says they stay: " + dialog.detailText);
         button(dialog, "noRoomFreeUpButton").clicked();
-        if (data.answer.length > 0) {
-            const asked = findByObjectName(made.host, "discardDialog");
-            tryCompare(asked, "opened", true);
-            compare(made.win.opened.length, 0, "not before the answer");
-            button(asked, data.answer).clicked();
-            tryCompare(asked, "visible", false);
-        }
-        compare(made.win.opened.length, data.opens ? 1 : 0);
-        compare(made.session.pendingCount, data.opens ? 0 : data.pending);
-        if (!data.opens) {
-            // Kept: a later Cancel discards, and goes nowhere.
-            made.host.requestDiscard();
-            const asked = findByObjectName(made.host, "discardDialog");
-            tryCompare(asked, "opened", true);
-            button(asked, "confirmDiscardButton").clicked();
-            compare(made.session.pendingCount, 0);
-            compare(made.win.opened.length, 0);
-        }
+        compare(findByObjectName(made.host, "discardDialog").visible, false, "nothing asked");
+        compare(made.win.opened.length, 1);
+        compare(made.session.pendingCount, data.pending);
+        compare(made.session.discardCalls, 0);
     }
 }
