@@ -8198,6 +8198,12 @@ target_include_directories(backup_archive_compaction_test PRIVATE src)
 target_link_libraries(backup_archive_compaction_test PRIVATE ZLIB::ZLIB)
 add_test(NAME backup_archive_compaction_test COMMAND backup_archive_compaction_test)
 
+add_executable(backup_archive_barrier_test tests/backup_archive_barrier_test.cpp)
+target_link_libraries(backup_archive_barrier_test PRIVATE seabass_core_testing)
+target_include_directories(backup_archive_barrier_test PRIVATE src)
+target_link_libraries(backup_archive_barrier_test PRIVATE ZLIB::ZLIB SQLite::SQLite3)
+add_test(NAME backup_archive_barrier_test COMMAND backup_archive_barrier_test)
+
 add_executable(backup_archive_vacuum_test tests/backup_archive_vacuum_test.cpp)
 target_link_libraries(backup_archive_vacuum_test PRIVATE seabass_core_testing)
 target_include_directories(backup_archive_vacuum_test PRIVATE src)

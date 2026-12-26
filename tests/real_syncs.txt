@@ -13,6 +13,7 @@
 
 durable_file_write_test               the durable write itself, its syncs and what it does when one fails
 archive_file_test                     the backup archive's barrier: what is on the stick before the next step
+backup_archive_barrier_test           order: the archive is on the medium before the journal or the old archive goes
 artwork_repair_flush_count_test       which files and folders a repair syncs, and how often
 restore_flush_count_test              which files and folders a restore syncs, and how often
 rekordbox_cue_writer_read_back_test   order: the read back comes after the write and before the folder's sync

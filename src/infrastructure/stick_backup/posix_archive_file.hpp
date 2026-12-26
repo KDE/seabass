@@ -92,5 +92,9 @@ std::function<void(std::uint64_t settledTo)> &archiveSettledHookForTesting();
 // For tests: an errno settle() fails with, as a stick that refuses the
 // write would make it; 0 for none.
 std::function<int()> &archiveSettleFailsForTesting();
+// Told the file each time a barrier() on it has returned from the medium;
+// for tests that check a rewritten archive is there before it takes the
+// old one's place.
+std::function<void(const std::filesystem::path &file)> &archiveBarrierHookForTesting();
 
 }  // namespace seabass::infrastructure::stick_backup

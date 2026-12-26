@@ -174,6 +174,9 @@ void PosixArchiveFile::barrier()
     if (!FlushFileBuffers(static_cast<HANDLE>(m_handle))) {
         throwIo("FlushFileBuffers failed on", m_path);
     }
+    if (const auto &hook = archiveBarrierHookForTesting()) {
+        hook(m_path);
+    }
 }
 
 void PosixArchiveFile::settle()
@@ -323,12 +326,15 @@ void PosixArchiveFile::barrier()
     // fsync() on macOS only pushes data to the drive, not through its
     // write cache; F_FULLFSYNC is the call that actually waits for the
     // medium. Fall back to fsync on filesystems that reject it.
-    if (::fcntl(m_fd, F_FULLFSYNC) == 0) {
-        return;
-    }
+    const bool flushed = ::fcntl(m_fd, F_FULLFSYNC) == 0;
+#else
+    const bool flushed = false;
 #endif
-    if (::fsync(m_fd) != 0) {
+    if (!flushed && ::fsync(m_fd) != 0) {
         throwIo("fsync failed on", m_path);
+    }
+    if (const auto &hook = archiveBarrierHookForTesting()) {
+        hook(m_path);
     }
 }
 
@@ -392,6 +398,12 @@ void PosixArchiveFile::settle()
 std::function<void(std::uint64_t settledTo)> &archiveSettledHookForTesting()
 {
     static std::function<void(std::uint64_t)> hook;
+    return hook;
+}
+
+std::function<void(const std::filesystem::path &file)> &archiveBarrierHookForTesting()
+{
+    static std::function<void(const std::filesystem::path &file)> hook;
     return hook;
 }
 

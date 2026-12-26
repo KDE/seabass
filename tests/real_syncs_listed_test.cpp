@@ -38,7 +38,7 @@ std::string readAll(const fs::path &file)
 const char *const AboutSyncs[] = {"fsync",           "fsyncs",        "fdatasync",         "syncfs",
                                   "sync_file_range", "fileFlushes",   "directorySyncs",    "sqliteSyncs",
                                   "filesystemFlushes", "StickWriteProbe", "slowWriteWarningFor", "stickSpeedAnswerFor",
-                                  "setFileFlushObserverForTests"};
+                                  "setFileFlushObserverForTests", "archiveBarrierHookForTesting"};
 
 bool inWord(char c)
 {
