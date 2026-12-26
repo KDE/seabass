@@ -581,7 +581,7 @@ ParsedPlaylist parsePlaylistBytes(std::string_view bytes, PlaylistFormat format)
     case PlaylistFormat::Xspf:
         break;
     }
-    return refused(format, "This is an XSPF playlist, which is opened through the playlist import, not read here. Pick the file in the import dialog.");
+    return refused(format, "This XSPF playlist is read by the file reader, not by the text parser.");
 }
 
 std::string percentDecode(std::string_view text)
@@ -734,8 +734,6 @@ std::vector<std::string> ResolvedPlaylist::members() const
         switch (e.match) {
         case EntryMatch::Exact:
         case EntryMatch::Folded:
-        case EntryMatch::ViaLink:
-        case EntryMatch::Rebased:
             if (seen.insert(e.sourceFile).second) {
                 out.push_back(e.sourceFile);
             }
@@ -745,6 +743,31 @@ std::vector<std::string> ResolvedPlaylist::members() const
         }
     }
     return out;
+}
+
+std::vector<std::string> ResolvedPlaylist::checkMembers() const
+{
+    std::vector<std::string> out;
+    std::unordered_set<std::string> seen;
+    for (const std::string &m : members()) {
+        seen.insert(m);
+    }
+    for (const ResolvedEntry &e : entries) {
+        if ((e.match == EntryMatch::ViaLink || e.match == EntryMatch::Rebased) && seen.insert(e.sourceFile).second) {
+            out.push_back(e.sourceFile);
+        }
+    }
+    return out;
+}
+
+bool entryIsOrdinary(EntryMatch match)
+{
+    return match == EntryMatch::Exact || match == EntryMatch::Folded;
+}
+
+bool entryNeedsCheck(EntryMatch match)
+{
+    return match == EntryMatch::Rebased || match == EntryMatch::ViaLink || match == EntryMatch::Outside || match == EntryMatch::Unsure;
 }
 
 std::size_t ResolvedPlaylist::count(EntryMatch match) const

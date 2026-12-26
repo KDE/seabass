@@ -326,8 +326,41 @@ void testViaLinkAndOutside()
     assert(r.entries[1].match == EntryMatch::Outside);
     assert(r.entries[1].sourceFile == "/elsewhere/z.mp3" && r.entries[1].sizeBytes == 1234);
     assert(r.entries[2].match == EntryMatch::Missing);
-    // Outside is not a member of the import's own files.
-    assert(r.members().size() == 1);
+    // Outside and ViaLink are only marked: neither is an ordinary member.
+    assert(r.members().empty());
+    assert(entryNeedsCheck(EntryMatch::ViaLink) && entryNeedsCheck(EntryMatch::Outside));
+    assert(!entryIsOrdinary(EntryMatch::ViaLink) && !entryIsOrdinary(EntryMatch::Outside));
+    const std::vector<std::string> marked = {"/stick/real/a.mp3"};
+    assert(r.checkMembers() == marked);
+}
+
+void testOrdinaryAndCheck()
+{
+    for (auto m : {EntryMatch::Exact, EntryMatch::Folded}) {
+        assert(entryIsOrdinary(m) && !entryNeedsCheck(m));
+    }
+    for (auto m : {EntryMatch::Rebased, EntryMatch::ViaLink, EntryMatch::Outside, EntryMatch::Unsure}) {
+        assert(!entryIsOrdinary(m) && entryNeedsCheck(m));
+    }
+    for (auto m : {EntryMatch::Missing, EntryMatch::Stream, EntryMatch::Duplicate, EntryMatch::NestedPlaylist}) {
+        assert(!entryIsOrdinary(m) && !entryNeedsCheck(m));
+    }
+    // A rebased entry is a "please check" one, not an ordinary member.
+    auto f = baseFacts({"/mnt/music/Rock/a.mp3", "/mnt/music/Pop/b.mp3"}, {"/mnt/music"});
+    const auto r = resolvePlaylist("/lists/x.m3u", listOf({"/old/Rock/a.mp3", "/old/Pop/b.mp3", "/mnt/music/Pop/b.mp3"}), f);
+    assert(r.count(EntryMatch::Rebased) >= 1);
+    for (const auto &e : r.entries) {
+        if (e.match == EntryMatch::Rebased) {
+            for (const auto &m : r.members()) {
+                assert(m != e.sourceFile);
+            }
+            bool found = false;
+            for (const auto &m : r.checkMembers()) {
+                found = found || m == e.sourceFile;
+            }
+            assert(found);
+        }
+    }
 }
 
 void testRebase()
@@ -456,7 +489,8 @@ void testDispatch()
     assert(parsePlaylistBytes("/a.mp3\n", PlaylistFormat::M3u).entries.size() == 1);
     assert(parsePlaylistBytes("[playlist]\nFile1=/a.mp3\n", PlaylistFormat::Pls).entries.size() == 1);
     const auto x = parsePlaylistBytes("<playlist/>", PlaylistFormat::Xspf);
-    assert(x.refusal == "This is an XSPF playlist, which is opened through the playlist import, not read here. Pick the file in the import dialog.");
+    // XSPF needs an XML reader, which infrastructure has: the domain parser says so.
+    assert(x.refusal == "This XSPF playlist is read by the file reader, not by the text parser.");
 }
 
 void testRebaseTies()
@@ -648,6 +682,7 @@ int main(int argc, char **argv)
         {"testNestedNeverFollowed", testNestedNeverFollowed},
         {"testRelative", testRelative},
         {"testViaLinkAndOutside", testViaLinkAndOutside},
+        {"testOrdinaryAndCheck", testOrdinaryAndCheck},
         {"testRebase", testRebase},
         {"testDuplicateAcrossSteps", testDuplicateAcrossSteps},
         {"testResolveThrows", testResolveThrows},

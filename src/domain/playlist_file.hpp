@@ -77,7 +77,8 @@ struct ParsedPlaylist {
 
 ParsedPlaylist parseM3u(std::string_view bytes, PlaylistFormat format);  // M3u or M3u8
 ParsedPlaylist parsePls(std::string_view bytes);
-// By format. Xspf is refused here ("read by infrastructure"): it needs an XML reader.
+// By format. Xspf is not parsed here (it needs an XML reader, which the
+// infrastructure file reader has): asking for it gives a refusal that says so.
 ParsedPlaylist parsePlaylistBytes(std::string_view bytes, PlaylistFormat format);
 
 enum class LocationKind { Relative, PosixAbsolute, WindowsDrive, Unc, FileUrl, Stream, Empty };
@@ -121,6 +122,13 @@ struct ResolvedEntry {
     std::vector<std::string> unsureOf;  // Unsure: the candidates that fit
 };
 
+// Ordinary: found in the import's own files by name alone (Exact, Folded).
+// Needs a check: found, but not by name alone, or not in the import at all
+// (Rebased, ViaLink, Outside, Unsure). A dialog marks those, and never
+// offers them as ordinary entries.
+bool entryIsOrdinary(EntryMatch match);
+bool entryNeedsCheck(EntryMatch match);
+
 struct ResolveFacts {
     std::vector<std::string> candidates;  // the import's files, absolute, '/' separators
     std::vector<std::string> roots;       // offered folders (rebase targets)
@@ -134,8 +142,11 @@ struct ResolvedPlaylist {
     std::string playlistFile;
     std::string name;                     // file stem, ';' -> ','
     std::vector<ResolvedEntry> entries;   // file order, one per entry text: nothing is dropped
-    // sourceFile of Exact..Rebased entries, first occurrences only, in order.
+    // sourceFile of the ordinary entries (Exact, Folded), first occurrences only, in order.
     std::vector<std::string> members() const;
+    // sourceFile of the ViaLink and Rebased entries (files of the import that
+    // need a check), first occurrences only, in order, none already in members().
+    std::vector<std::string> checkMembers() const;
     // How many entries ended as this. Over every EntryMatch the counts add
     // up to entries.size(), which is the parsed entry total.
     std::size_t count(EntryMatch match) const;
