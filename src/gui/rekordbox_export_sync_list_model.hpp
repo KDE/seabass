@@ -326,6 +326,8 @@ private:
     // changed) that would bring a row depending on an open conflict.
     // `byHand` false: a mark unticks them, not the person.
     bool setKeysIncluded(std::vector<std::string> keys, bool included, bool byHand = true);
+    // An answer's new rows ticked, as setIncluded would one by one.
+    void includeAnswerRows(const std::vector<int> &uids);
     static QStringList markKeysOf(const Row &row);
     // Which rows show the mark, no tick touched: a marked row may be
     // ticked, through one that needs it.

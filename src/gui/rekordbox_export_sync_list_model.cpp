@@ -6,6 +6,7 @@
 #include "gui/product_names.hpp"
 
 #include <algorithm>
+#include <unordered_set>
 #include <array>
 #include <cmath>
 #include <map>
@@ -1391,6 +1392,8 @@ void RekordboxExportSyncListModel::insertAnswerRows(const domain::EngineUpdateCo
                                                     bool rekordboxSide, std::vector<int> &added)
 {
     const auto &choice = rekordboxSide ? conflict.rekordboxChoice : conflict.engineChoice;
+    std::vector<Row> made;
+    made.reserve(choice.size());
     for (const auto &edit : choice) {
         Row row = rowForEdit(edit);
         row.uid = m_nextUid++;
@@ -1421,15 +1424,79 @@ void RekordboxExportSyncListModel::insertAnswerRows(const domain::EngineUpdateCo
         }
         row.included = false;  // ticked by the caller, with what it depends on
         assignPlanKey(row);
-        const int at = endOfSection(row.section);
-        if (!m_bulk) {
-            beginInsertRows(QModelIndex(), at, at);
+        made.push_back(std::move(row));
+    }
+    // Each at the end of its section, in the choice's order: a block a
+    // section, so thousands of rows (one genre question, #368) go in at
+    // once and not one by one into the middle.
+    std::vector<Section> sections;
+    for (const Row &row : made) {
+        if (std::find(sections.begin(), sections.end(), row.section) == sections.end()) {
+            sections.push_back(row.section);
         }
-        m_rows.insert(m_rows.begin() + at, std::move(row));
+    }
+    for (const Section section : sections) {
+        std::vector<Row> block;
+        for (Row &row : made) {
+            if (row.section == section) {
+                block.push_back(std::move(row));
+            }
+        }
+        const int at = endOfSection(section);
+        const int count = static_cast<int>(block.size());
+        if (!m_bulk) {
+            beginInsertRows(QModelIndex(), at, at + count - 1);
+        }
+        m_rows.insert(m_rows.begin() + at, std::make_move_iterator(block.begin()), std::make_move_iterator(block.end()));
         if (!m_bulk) {
             endInsertRows();
         }
-        added.push_back(m_rows[static_cast<std::size_t>(at)].uid);
+        for (int i = 0; i < count; ++i) {
+            added.push_back(m_rows[static_cast<std::size_t>(at + i)].uid);
+        }
+    }
+}
+
+void RekordboxExportSyncListModel::includeAnswerRows(const std::vector<int> &uids)
+{
+    std::unordered_set<int> wanted(uids.begin(), uids.end());
+    std::vector<std::size_t> at;
+    bool plain = m_changed.isEmpty();
+    for (std::size_t i = 0; i < m_rows.size(); ++i) {
+        const Row &row = m_rows[i];
+        if (wanted.count(row.uid)) {
+            at.push_back(i);
+            plain = plain && writable(row.section) && row.header.dependsOn.empty()
+                && row.header.dependsOnOneOf.empty();
+        }
+    }
+    if (!plain) {
+        // What a tick brings along, or a mark to forget: one by one, by
+        // setIncluded's rule.
+        for (int uid : uids) {
+            setIncluded(rowIndexOfUid(uid), true);
+        }
+        return;
+    }
+    // Nothing to bring along and nothing open behind them (an answer's own
+    // keys are never an open conflict's): each row ticks with the other
+    // rows of its key, in one pass, so thousands of rows (one genre
+    // question, #368) do not scan the page once each.
+    std::unordered_set<std::string> keys;
+    for (std::size_t i : at) {
+        keys.insert(m_rows[i].header.key);
+    }
+    bool changed = false;
+    for (Row &row : m_rows) {
+        if (writable(row.section) && !row.included && keys.count(row.header.key)) {
+            row.included = true;
+            row.touched = true;
+            row.untickedByMark = false;
+            changed = true;
+        }
+    }
+    if (changed) {
+        announceIncluded();
     }
 }
 
@@ -1475,9 +1542,7 @@ bool RekordboxExportSyncListModel::resolveConflict(int rowIndex, bool rekordboxS
     m_rows[static_cast<std::size_t>(conflictAt)].resolvedSide =
         rekordboxSide ? QStringLiteral("rekordbox") : QStringLiteral("engine");
     m_rows[static_cast<std::size_t>(conflictAt)].included = true;
-    for (int uid : added) {
-        setIncluded(rowIndexOfUid(uid), true);
-    }
+    includeAnswerRows(added);
     // An answer that writes something: the rows held back for it take
     // their default tick (#128), but not those the DJ unticked under an
     // earlier answer. One that writes nothing leaves them out.

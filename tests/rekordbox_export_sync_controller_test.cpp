@@ -86,6 +86,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -4513,6 +4514,104 @@ void testOpenGenreQuestionLetsTheRecordMoveOn(const fs::path &fixture)
                  "export, and knows who changed what again) OK\n";
 }
 
+// 25. Genre (#368): the one question with 5,000 tracks, timed on the
+//     page's model (the GUI thread): answering, unticking one track,
+//     answering again and taking the answer back, beside 5,000 other rows.
+void testGenreQuestionTiming()
+{
+    namespace d = seabass::domain;
+    using Clock = std::chrono::steady_clock;
+    const int n = 5000;
+    d::EngineUpdateProposal proposal;
+    d::EngineUpdateConflict question;
+    question.header.key = d::UnrecordedGenresItemKey;
+    question.header.conflict = true;
+    question.header.reasonText = "timing";
+    for (int i = 0; i < n; ++i) {
+        const std::string path = "Contents/Track " + std::to_string(i) + ".mp3";
+        const std::string key = "contents/track " + std::to_string(i) + ".mp3";
+        d::MetadataEdit m;
+        m.field = d::MetadataEdit::Field::Genre;
+        m.direction = d::MetadataEdit::Direction::ToEngine;
+        m.pathKey = key;
+        m.rekordbox.sourceId = std::to_string(i + 1);
+        m.rekordbox.filePath = "/stick/" + path;
+        m.rekordbox.title = "Track " + std::to_string(i);
+        m.rekordbox.genre = "House";
+        m.engine = m.rekordbox;
+        m.engine.sourceId = std::to_string(100000 + i);
+        m.engine.genre = "Techno";
+        m.genre = "House";
+        m.header.key = d::genreItemKey(key);
+        m.header.rekordboxState = "genres:house\x1ftechno";
+        m.header.checkedByDefault = true;
+        question.rekordboxChoice.emplace_back(m);
+        // A rating row for another 5,000 tracks: the rest of a big page.
+        d::MetadataEdit r = m;
+        r.field = d::MetadataEdit::Field::Rating;
+        r.pathKey = "contents/other " + std::to_string(i) + ".mp3";
+        r.rating = 3;
+        r.header.key = d::ratingItemKey(r.pathKey);
+        r.header.checkedByDefault = true;
+        proposal.metadataToEngine.push_back(r);
+    }
+    proposal.conflicts.push_back(question);
+    RekordboxExportSyncListModel model;
+    auto t0 = Clock::now();
+    model.setProposal(proposal, "/stick");
+    const auto ms = [](Clock::time_point a, Clock::time_point b) {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(b - a).count();
+    };
+    auto t1 = Clock::now();
+    int at = -1;
+    for (int i = 0; i < model.rowCount(); ++i) {
+        if (model.index(i).data(RekordboxExportSyncListModel::IsConflictRole).toBool()) {
+            at = i;
+        }
+    }
+    assert(at >= 0);
+    const auto a0 = Clock::now();
+    const bool answered = model.resolveConflict(at, true);
+    const auto a1 = Clock::now();
+    assert(answered && model.rowCount() == 2 * n + 1);
+    (void)answered;
+    int first = -1;
+    for (int i = 0; i < model.rowCount() && first < 0; ++i) {
+        if (model.index(i).data(RekordboxExportSyncListModel::KindRole).toString() == QStringLiteral("genre")) {
+            first = i;
+        }
+    }
+    assert(first >= 0);
+    const auto u0 = Clock::now();
+    model.setIncluded(first, false);
+    const auto u1 = Clock::now();
+    int conflictAt = -1;
+    for (int i = 0; i < model.rowCount(); ++i) {
+        if (model.index(i).data(RekordboxExportSyncListModel::IsConflictRole).toBool()) {
+            conflictAt = i;
+        }
+    }
+    const auto r0 = Clock::now();
+    model.resolveConflict(conflictAt, true);
+    const auto r1 = Clock::now();
+    for (int i = 0; i < model.rowCount(); ++i) {
+        if (model.index(i).data(RekordboxExportSyncListModel::IsConflictRole).toBool()) {
+            conflictAt = i;
+        }
+    }
+    const auto c0 = Clock::now();
+    model.clearResolution(conflictAt);
+    const auto c1 = Clock::now();
+    assert(model.rowCount() == n + 1);
+    std::cout << "  5,000 genre tracks beside 5,000 rows: setProposal " << ms(t0, t1) << " ms, answer " << ms(a0, a1)
+              << " ms, untick one " << ms(u0, u1) << " ms, answer again " << ms(r0, r1) << " ms, take back "
+              << ms(c0, c1) << " ms\n";
+    // It took eleven seconds an answer, row by row into the middle and a
+    // scan of the page for each tick; the bound is loose for a busy box.
+    assert(ms(a0, a1) < 5000 && ms(r0, r1) < 5000 && "answering 5,000 tracks is no stall on the GUI thread");
+    std::cout << "case 25 (#368: the genre question with 5,000 tracks, timed) OK\n";
+}
+
 // Every case of a whole run, in its order. Each builds its own stick, so
 // they run apart as well: CTest runs them in parts, side by side.
 std::vector<std::pair<std::string, std::function<void()>>> allCases(const fs::path &fixture)
@@ -4555,6 +4654,7 @@ std::vector<std::pair<std::string, std::function<void()>>> allCases(const fs::pa
         {"testGenreKeptEngine", [&] { testGenreKeptEngine(fixture); }},
         {"testGenreLeavesAnalysisAlone", [&] { testGenreLeavesAnalysisAlone(fixture); }},
         {"testOpenGenreQuestionLetsTheRecordMoveOn", [&] { testOpenGenreQuestionLetsTheRecordMoveOn(fixture); }},
+        {"testGenreQuestionTiming", [&] { testGenreQuestionTiming(); }},
     };
     for (const auto &[since, name] : ratingSinceNames()) {
         cases.emplace_back("rating " + name, [&fixture, since = since] { testOneLibraryRatingSinceRead(fixture, since); });
@@ -4632,6 +4732,10 @@ int main(int argc, char **argv)
             for (const auto &[since, name] : ratingSinceNames()) {
                 testOneLibraryRatingSinceRead(fixture, since);
             }
+            return 0;
+        }
+        if (which == "genretiming") {
+            testGenreQuestionTiming();
             return 0;
         }
         if (which == "genreopen") {

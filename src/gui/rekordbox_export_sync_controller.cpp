@@ -1071,24 +1071,36 @@ std::vector<std::string> withCueItems(const domain::EngineUpdateItemHeader &head
 }
 
 // The items an answer's row settles beyond its own key: its conflict's
-// heldWhileOpen, for the rows that carry the conflict's key.
-std::vector<std::string> heldWithAnswer(const std::vector<Row> &rows, const Row &row)
+// heldWhileOpen, for the rows that carry the conflict's key. `conflictRows`:
+// each conflict row by its uid (conflictRowsByUid), so thousands of answer
+// rows do not scan the page once each.
+std::vector<std::string> heldWithAnswer(const std::map<int, const Row *> &conflictRows, const Row &row)
 {
     if (row.fromConflictUid < 0) {
         return {};
     }
     std::vector<std::string> held;
-    for (const Row &conflictRow : rows) {
-        if (conflictRow.uid != row.fromConflictUid) {
-            continue;
-        }
-        for (const auto *conflict : RekordboxExportSyncListModel::conflictsOf(conflictRow)) {
-            if (conflict->header.key == row.header.key) {
-                held.insert(held.end(), conflict->heldWhileOpen.begin(), conflict->heldWhileOpen.end());
-            }
+    const auto conflictRow = conflictRows.find(row.fromConflictUid);
+    if (conflictRow == conflictRows.end()) {
+        return held;
+    }
+    for (const auto *conflict : RekordboxExportSyncListModel::conflictsOf(*conflictRow->second)) {
+        if (conflict->header.key == row.header.key) {
+            held.insert(held.end(), conflict->heldWhileOpen.begin(), conflict->heldWhileOpen.end());
         }
     }
     return held;
+}
+
+std::map<int, const Row *> conflictRowsByUid(const std::vector<Row> &rows)
+{
+    std::map<int, const Row *> byUid;
+    for (const Row &row : rows) {
+        if (row.section == Section::Conflicts) {
+            byUid.emplace(row.uid, &row);
+        }
+    }
+    return byUid;
 }
 
 // What a stage records beside its changes (domain::nextBaseline): every
@@ -2507,6 +2519,7 @@ void RekordboxExportSyncController::stageSelected()
     };
     std::vector<RowsOfChange> rowsOfChange;
     std::set<std::pair<QString, QString>> unitsAndVerbs;
+    const std::map<int, const Row *> conflictRows = conflictRowsByUid(rows);
     for (Planned &p : planned) {
         std::unique_ptr<PendingChange> change = std::make_unique<PageChange>(
             p.make(engineChanges), PageChange::Said{{}, {}, {}, {}, unitKeysOf(rows, p.rows)});
@@ -2515,7 +2528,7 @@ void RekordboxExportSyncController::stageSelected()
             std::vector<std::string> rowKeys = withCueItems(rows[i].header);
             // What an answer settles beyond its key goes with it: a save
             // that stops before it lands puts those items back too.
-            const auto held = heldWithAnswer(rows, rows[i]);
+            const auto held = heldWithAnswer(conflictRows, rows[i]);
             rowKeys.insert(rowKeys.end(), held.begin(), held.end());
             for (const auto &key : rowKeys) {
                 applied.insert(key);
