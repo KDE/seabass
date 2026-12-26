@@ -906,6 +906,10 @@ void syncMoveNotTold()
     check(result.error.isEmpty(), "sync, a move not told: no failure: " + result.error.toStdString());
     check(listed(*twins, "List") == before, "sync, a move not told: the entry is still in Engine's playlist");
     saysWhy(result.notes.join(QLatin1Char(' ')), QStringLiteral("Engine DJ"), "sync, a move not told");
+    // Still in the playlist: not moved, never "not put into" (#488 N3).
+    check(result.notes.join(QLatin1Char(' ')).contains(QStringLiteral("\"Chosen\" was not moved in"))
+              && !result.notes.join(QLatin1Char(' ')).contains(QStringLiteral("was not put into")),
+          "sync, a move not told: the summary says it was not moved");
 }
 
 // The record of the stick as rekordbox has it now, as a save makes it, but
