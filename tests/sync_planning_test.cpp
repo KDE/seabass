@@ -1127,7 +1127,7 @@ int main()
         assert(pad2.needsChoice && pad2.reason == SyncPlan::Reason::EngineMemoryOrHotCue);
         assert(pad2.reasonText
                == "Engine pad 2 sits where rekordbox has a memory cue (0:09.904); a translated memory cue or a new "
-                  "hot cue? If Engine wins, rekordbox's pad 2 goes.");
+                  "hot cue? If Engine wins, rekordbox's pad 2 (2:20.000) goes.");
         // Either answer settles it: rekordbox's puts the memory cue on the
         // import's pad and pad 2 back; Engine's makes pad 2 a hot cue on
         // rekordbox too, and the next sync is a plain copy.
@@ -1715,8 +1715,14 @@ int main()
                 && c.loopEndMs == 14000.0;
         });
         assert(loopWritten != full && "the memory loop goes onto a free pad, and onto none where all are taken");
-        assert((plan.reasonText.find("no pad is left for its memory loop at 0:10.000") != std::string::npos) == full
-               && "the question names the loop that stays off Engine");
+        assert(plan.reasonText.find(full ? "If rekordbox wins, Engine pad 2 stays, and no pad is left for rekordbox's "
+                                           "memory loop at 0:10.000."
+                                         : "If rekordbox wins, Engine pad 2 stays.")
+                   != std::string::npos
+               && "the question names the pad that stays and the loop that stays off Engine");
+        // The page adds the left-out cues only where the question does not
+        // name them.
+        assert(describeCuesLeftOut(plan.cuesLeftOut, plan.reasonText).empty() && "said once, in the question");
         std::cout << "case (an imported memory loop never takes Engine's pad, " << (full ? "none free" : "one free")
                   << ", no tempo, #332) OK\n";
     }
@@ -1736,9 +1742,40 @@ int main()
         assert(std::none_of(plan.cuesIfBWins.begin(), plan.cuesIfBWins.end(),
                             [](const CuePoint &c) { return c.kind == CuePoint::Kind::Hot && c.hotCueNumber == 2; })
                && "Engine winning takes rekordbox's pad 2 off");
-        assert(plan.reasonText.find("If Engine wins, rekordbox's pad 2 goes.") != std::string::npos
+        assert(plan.reasonText.find("If Engine wins, rekordbox's pad 2 (0:10.000) goes.") != std::string::npos
                && "the question names the pad Engine's answer takes off");
         std::cout << "case (the pad Engine's answer takes off rekordbox: said, no tempo) OK\n";
+    }
+
+    // Engine holds all eight pads; rekordbox a memory cue, a memory loop and
+    // pads 1 to 6 only. Pads 7 and 8 stay, and the two do not fit: said once.
+    {
+        CuePoint memoryLoop = memory(10000.0);
+        memoryLoop.isLoop = true;
+        memoryLoop.loopEndMs = 14000.0;
+        std::vector<CuePoint> rc{memory(10000.0), memoryLoop};
+        std::vector<CuePoint> ec{memory(10000.0)};
+        for (int pad = 1; pad <= 8; ++pad) {
+            ec.push_back(hot(pad, 20200.0 + 1000.0 * pad));
+            if (pad <= 6) {
+                rc.push_back(hot(pad, 20000.0 + 1000.0 * pad));
+            }
+        }
+        const SyncPlan plan = SyncPlanner::plan(SyncMatch{side("rekordbox", 0.0, rc), side("engine", 0.0, ec)}, now, now);
+        assert(plan.needsChoice && plan.reason == SyncPlan::Reason::TempoUnsure);
+        for (const int pad : {7, 8}) {
+            assert(std::any_of(plan.cuesIfAWins.begin(), plan.cuesIfAWins.end(), [pad](const CuePoint &c) {
+                       return c.kind == CuePoint::Kind::Hot && c.hotCueNumber == pad
+                           && c.positionMs == 20200.0 + 1000.0 * pad;
+                   })
+                   && "Engine's pad stays over the empty one");
+        }
+        assert(plan.cuesLeftOut.size() == 2 && "the memory cue and the memory loop have no pad");
+        assert(plan.reasonText.find("If rekordbox wins, Engine pads 7 and 8 stay, and no pad is left for "
+                                    "2 of rekordbox's memory cues and loops.")
+                   != std::string::npos
+               && "said with its pads");
+        std::cout << "case (all eight Engine pads taken: no pad left, said, no tempo) OK\n";
     }
 
     std::cout << "all cases passed\n";
