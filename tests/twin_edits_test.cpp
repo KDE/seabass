@@ -16,7 +16,9 @@
 #include <QString>
 #include <QStringList>
 
+#include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <map>
@@ -27,6 +29,7 @@
 #include <vector>
 
 #include "gui/edit/changes/cue_pad_change.hpp"
+#include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "gui/edit/changes/track_field_edit_change.hpp"
 #include "gui/edit/changes/track_rows.hpp"
 #include "gui/edit/save_context.hpp"
@@ -164,8 +167,13 @@ void saysWhy(const QString &text, const QString &library, const std::string &wha
 void leftAlone(const SaveLoopResult &result, const std::shared_ptr<PendingChange> &change, const QString &library,
                const std::string &what)
 {
-    check(result.error.isEmpty() && !result.appliedIds.contains(change->id()), what + ": left alone: " + result.error.toStdString());
+    check(result.error.isEmpty() && result.leftAloneIds == QStringList{change->id()}, what + ": left alone: " + result.error.toStdString());
     saysWhy(result.notes.join(QLatin1Char(' ')), library, what);
+}
+
+bool landed(const SaveLoopResult &result)
+{
+    return !result.appliedIds.isEmpty() && result.skippedIds.isEmpty();
 }
 
 const std::vector<std::pair<std::string, QString>> Libraries{{"rekordbox", QStringLiteral("rekordbox")},
@@ -220,7 +228,7 @@ void fieldsBeside()
     auto expected = fieldsOf(*twins);
     const SaveLoopResult result = save(*twins, {fieldEdit(*twins, TrackField::Rating,
                                                           findTrackRows(twins->pioneer(), twins->engine(), twins->file()))});
-    check(result.error.isEmpty() && result.appliedIds.size() == 1, "beside: written: " + result.error.toStdString());
+    check(result.error.isEmpty() && landed(result), "beside: written: " + result.error.toStdString());
     for (const auto &[library, spoken] : Libraries) {
         expected[library + " Chosen"].replace(0, 1, "4");
         check(result.notes.join(QLatin1Char(' ')).contains(spoken), "beside: the summary names " + library + ": "
@@ -245,7 +253,7 @@ void fieldsOfTwo()
     auto expected = fieldsOf(*twins);
     const SaveLoopResult result = save(*twins, {fieldEdit(*twins, TrackField::Rating,
                                                           findTrackRows(twins->pioneer(), twins->engine(), twins->file()))});
-    check(result.error.isEmpty() && result.appliedIds.size() == 1 && result.notes.isEmpty(),
+    check(result.error.isEmpty() && landed(result) && result.notes.isEmpty(),
           "two files: written: " + result.error.toStdString() + result.notes.join(QLatin1Char(' ')).toStdString());
     for (const auto &[library, spoken] : Libraries) {
         expected[library + " Chosen"].replace(0, 1, "4");
@@ -266,7 +274,7 @@ void fieldsPlain()
         twins->plantAllBut(library);
         const SaveLoopResult result = save(*twins, {fieldEdit(*twins, TrackField::Rating,
                                                               findTrackRows(twins->pioneer(), twins->engine(), twins->file()))});
-        check(result.error.isEmpty() && result.appliedIds.size() == 1 && result.notes.isEmpty(),
+        check(result.error.isEmpty() && landed(result) && result.notes.isEmpty(),
               library + " in capitals, one file: written: " + result.error.toStdString()
                   + result.notes.join(QLatin1Char(' ')).toStdString());
         const auto fields = fieldsOf(*twins);
@@ -274,6 +282,173 @@ void fieldsPlain()
         for (const auto &[row, held] : fields) {
             check(held.starts_with("4"), library + " in capitals: " + row + " is " + held);
         }
+    }
+}
+
+// --- playlists -------------------------------------------------------------
+
+const std::string Filler = "Contents/Twins/filler\xC3\xA9.mp3";
+
+// The rows of `paths`, in that order, in the new top-level playlist `name`
+// of every library. By their exact spelling, which the libraries have.
+void list(const Twins &twins, const std::string &name, const std::vector<std::map<std::string, std::string>> &paths)
+{
+    const std::string pioneer = pathToUtf8(twins.at.pioneer);
+    {
+        infrastructure::rekordbox::PdbRowWriter rows(pathToUtf8(twins.at.pioneer / "rekordbox" / "export.pdb"));
+        const std::uint32_t id = rows.createPlaylist(0, name, false);
+        std::vector<std::uint32_t> ids;
+        for (const auto &path : paths) {
+            ids.push_back(rows.trackIdsForFile(pioneer, pathToUtf8(twins.at.root / pathFromUtf8(path.at("rekordbox")))).at(0));
+        }
+        rows.appendPlaylistEntries(id, ids);
+        check(rows.commit(), "export.pdb is written");
+    }
+    infrastructure::onelibrary::OneLibraryCueWriter writer(pioneer);
+    const std::int64_t id = writer.createPlaylist("", name, false);
+    auto db = djinterop::engine::load_database(twins.at.engineUtf8());
+    auto playlist = db.create_root_playlist(name);
+    for (const auto &path : paths) {
+        check(writer.addToPlaylistById(id, pathToUtf8(twins.at.root / pathFromUtf8(path.at("onelibrary")))), "in OneLibrary's list");
+        playlist.add_track_back(*db.track_by_id(
+            testing::sqlScalar(twins.at.db, "SELECT id FROM Track WHERE path = '../" + path.at("engine") + "'")));
+    }
+}
+
+// The rows of the playlist `name`, by library.
+std::map<std::string, std::vector<std::int64_t>> listed(const Twins &twins, const std::string &name)
+{
+    std::map<std::string, std::vector<std::int64_t>> out;
+    const infrastructure::rekordbox::PdbRowWriter rows(pathToUtf8(twins.at.pioneer / "rekordbox" / "export.pdb"));
+    for (const auto &node : rows.playlistTree()) {
+        if (node.name == name) {
+            const auto ids = rows.playlistTrackIds(node.id);
+            out["rekordbox"].assign(ids.begin(), ids.end());
+        }
+    }
+    infrastructure::onelibrary::OneLibraryCueWriter writer(pathToUtf8(twins.at.pioneer));
+    for (const auto &[id, sequence] : writer.playlistContent(name)) {
+        out["onelibrary"].push_back(id);
+    }
+    out["engine"] = testing::rootPlaylistTracks(twins.at.db, name);
+    return out;
+}
+
+const QStringList All{QStringLiteral("rekordbox"), QStringLiteral("onelibrary"), QStringLiteral("engine")};
+
+// The four edits of a playlist's tracks: an add to "Empty", and a take
+// out, a move and a move of several in "List".
+std::vector<std::shared_ptr<PendingChange>> playlistEdits(const Twins &twins)
+{
+    const QString title = QStringLiteral("Chosen");
+    return {std::make_shared<AddToPlaylistChange>(twins.pioneer(), twins.engine(), "Empty", twins.file(), title, All),
+            std::make_shared<MoveInPlaylistChange>(twins.pioneer(), twins.engine(), "List", twins.file(), title, 0, All),
+            std::make_shared<PlaceInPlaylistChange>(twins.pioneer(), twins.engine(), "List",
+                                                    std::vector<std::string>{twins.file()}, 0, All),
+            std::make_shared<RemoveFromPlaylistChange>(twins.pioneer(), twins.engine(), "List", twins.file(), title, All)};
+}
+
+// "List" with a filler and then the file's row, in every library; "Empty"
+// with nothing. The row of `unsure` is the one in capitals.
+void plantLists(const Twins &twins, const std::string &unsure)
+{
+    std::ofstream(twins.at.root / pathFromUtf8(Filler), std::ios::binary) << "filler";
+    twins.plantAllBut(unsure);
+    std::map<std::string, std::string> filler;
+    std::map<std::string, std::string> chosen;
+    for (const auto &[library, spoken] : Libraries) {
+        twins.plant(library, Filler, "Filler");
+        filler[library] = Filler;
+        chosen[library] = library == unsure ? twins.capitals : twins.composed;
+    }
+    list(twins, "List", {filler, chosen});
+    list(twins, "Empty", {});
+    twins.level();
+}
+
+void playlistsNotTold()
+{
+    for (const auto &[library, spoken] : Libraries) {
+        const auto twins = twinsOn("lists_" + library);
+        if (!twins) {
+            return;
+        }
+        twins->hideSecond();
+        plantLists(*twins, library);
+        twins->showSecond();
+        const PlaylistWhereabouts where = playlistWhereabouts(twins->pioneer(), twins->engine(), "Empty", twins->file());
+        check(where.fileNotTold == QStringList{QString::fromStdString(library)} && where.withFile.size() == 2,
+              library + ": Browse is told, before an add is staged: " + where.fileNotTold.join(QLatin1Char(' ')).toStdString());
+        const auto before = std::pair(listed(*twins, "List"), listed(*twins, "Empty"));
+        for (const auto &change : playlistEdits(*twins)) {
+            const std::string what = library + ": " + change->description().toStdString();
+            leftAlone(save(*twins, {change}), change, spoken, what);
+            check(std::pair(listed(*twins, "List"), listed(*twins, "Empty")) == before, what + ": no list changed");
+        }
+    }
+}
+
+// The same edits where the second file is not there, a row in capitals or
+// not: made in every library.
+void playlistsPlain()
+{
+    for (const auto &[library, spoken] : Libraries) {
+        const auto twins = twinsOn("lists_plain_" + library);
+        if (!twins) {
+            return;
+        }
+        twins->hideSecond();
+        plantLists(*twins, library);
+        const auto before = listed(*twins, "List");
+        const auto changes = playlistEdits(*twins);
+        for (const std::size_t i : {0, 1, 3}) {  // the third would find it moved already
+            const SaveLoopResult result = save(*twins, {changes[i]});
+            check(result.error.isEmpty() && landed(result) && result.notes.isEmpty(),
+                  library + " in capitals: " + changes[i]->description().toStdString() + ": " + result.error.toStdString()
+                      + result.notes.join(QLatin1Char(' ')).toStdString());
+            const auto list = listed(*twins, i == 0 ? "Empty" : "List");
+            for (const auto &[in, spokenIn] : Libraries) {
+                const std::vector<std::int64_t> was = before.at(in);
+                const std::vector<std::int64_t> expected = i == 0   ? std::vector<std::int64_t>{was.at(1)}
+                                                           : i == 1 ? std::vector<std::int64_t>{was.at(1), was.at(0)}
+                                                                    : std::vector<std::int64_t>{was.at(0)};
+                check(list.contains(in) && list.at(in) == expected,
+                      library + " in capitals: " + changes[i]->description().toStdString() + ": in " + in);
+            }
+        }
+    }
+}
+
+// A list holding the row in capitals and the file's own: a take out takes
+// the file's own, and the summary names the other.
+void playlistsBeside()
+{
+    const auto twins = twinsOn("lists_beside");
+    if (!twins) {
+        return;
+    }
+    twins->hideSecond();
+    plantLists(*twins, {});
+    std::map<std::string, std::string> third;
+    std::map<std::string, std::string> chosen;
+    for (const auto &[library, spoken] : Libraries) {
+        twins->plant(library, twins->capitals, "Third");
+        third[library] = twins->capitals;
+        chosen[library] = twins->composed;
+    }
+    list(*twins, "Both", {third, chosen});
+    twins->level();
+    twins->showSecond();
+    const auto before = listed(*twins, "Both");
+    const SaveLoopResult result = save(*twins, {std::make_shared<RemoveFromPlaylistChange>(
+                                                   twins->pioneer(), twins->engine(), "Both", twins->file(),
+                                                   QStringLiteral("Chosen"), All)});
+    check(result.error.isEmpty() && landed(result) && result.notes.size() == 1, "beside, taken out: " + result.error.toStdString()
+              + result.notes.join(QLatin1Char('|')).toStdString());
+    const auto after = listed(*twins, "Both");
+    for (const auto &[library, spoken] : Libraries) {
+        check(after.contains(library) && after.at(library) == std::vector<std::int64_t>{before.at(library).at(0)},
+              "beside: the row in capitals stays in " + library);
     }
 }
 
@@ -303,6 +478,9 @@ int main(int argc, char **argv)
              {"a rating beside a row not told", fieldsBeside},
              {"a rating of one of two files", fieldsOfTwo},
              {"a rating, one file in another spelling", fieldsPlain},
+             {"playlists, the row not told", playlistsNotTold},
+             {"playlists, one file in another spelling", playlistsPlain},
+             {"a playlist holding a row not told beside the file's", playlistsBeside},
          }) {
         const int before = failures;
         run();
