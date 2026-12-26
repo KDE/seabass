@@ -27,4 +27,11 @@ std::string mainFileRecord(const std::filesystem::path &main);
 // Whether `aside` has its record and `main` is still the file it names.
 bool mainMatchesAsideRecord(const std::filesystem::path &main, const std::filesystem::path &aside);
 
+// The backup's question, the careful one for it: whether the record beside
+// `aside` is whole and names another main file than `main`, by size or by
+// SHA-256. The time is left out, as FAT and exFAT times move by whole
+// hours between systems. A record that is missing, empty, cut short or
+// unreadable, or a main file that cannot be read, names no other file.
+bool asideRecordNamesAnotherFile(const std::filesystem::path &main, const std::filesystem::path &aside);
+
 }  // namespace seabass::infrastructure::stick_backup

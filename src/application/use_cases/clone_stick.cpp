@@ -205,6 +205,25 @@ CloneStickOutcome CloneStick::execute(const CloneStickOptions &options, Progress
     case RestoreSummary::Status::Cancelled: outcome.status = CloneStickOutcome::Status::Cancelled; break;
     case RestoreSummary::Status::Failed: outcome.status = CloneStickOutcome::Status::RestoreFailed; break;
     }
+    if (!backup.unfinishedRestoreKept.empty() || !backup.unfinishedRestoreLeftOut.empty()) {
+        // A restore of the source stopped and left a database without its
+        // log (#481): copied as its last backup had it, or not at all.
+        const auto names = [](const std::vector<std::string> &paths) {
+            std::string text;
+            for (const std::string &path : paths) {
+                text += (text.empty() ? "" : " and ") + path;
+            }
+            return text;
+        };
+        const std::string leftOut = names(backup.unfinishedRestoreLeftOut);
+        const std::string kept = names(backup.unfinishedRestoreKept);
+        outcome.restore.warnings.push_back(
+            "Restore the source stick again, or use Carry On, then clone it again. A restore of it did not finish, so "
+            + (leftOut.empty() ? std::string()
+                               : leftOut + (backup.unfinishedRestoreLeftOut.size() > 1 ? " were" : " was") + " not copied")
+            + (!leftOut.empty() && !kept.empty() ? ", and " : "")
+            + (kept.empty() ? std::string() : "the target has " + kept + " as the last backup had it") + ".");
+    }
     if (backup.keptOld > 0) {
         outcome.restore.warnings.push_back(
             "Some files on the source stick could not be read, so they were copied from its last backup.");

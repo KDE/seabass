@@ -4,7 +4,10 @@
 
 #include "infrastructure/stick_backup/restore_aside_record.hpp"
 
+#include <algorithm>
 #include <fstream>
+#include <optional>
+#include <vector>
 #include <iterator>
 #include <string_view>
 #include <system_error>
@@ -23,6 +26,46 @@ namespace
 
 constexpr std::string_view SidecarAsideSuffix = RestoreAsideSuffix;
 constexpr std::string_view AsideMainSuffix = RestoreAsideMainSuffix;
+
+// A record as mainFileRecord() writes it, split into size and hash; empty
+// when it is not one.
+struct SizeAndHash
+{
+    std::string size;
+    std::string hash;
+};
+
+std::optional<SizeAndHash> sizeAndHashOf(std::string_view record)
+{
+    constexpr std::string_view Header = "seabass-restore-aside-main\t2\n";
+    if (!record.starts_with(Header)) {
+        return std::nullopt;
+    }
+    record.remove_prefix(Header.size());
+    std::vector<std::string_view> lines;
+    while (!record.empty()) {
+        const std::size_t end = record.find('\n');
+        if (end == std::string_view::npos) {
+            return std::nullopt;  // cut short
+        }
+        lines.push_back(record.substr(0, end));
+        record.remove_prefix(end + 1);
+    }
+    const auto digits = [](std::string_view text, bool sign) {
+        if (sign && text.starts_with('-')) {
+            text.remove_prefix(1);
+        }
+        return !text.empty() && std::all_of(text.begin(), text.end(), [](char c) { return c >= '0' && c <= '9'; });
+    };
+    const auto hex = [](std::string_view text) {
+        return text.size() == 64
+            && std::all_of(text.begin(), text.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
+    };
+    if (lines.size() != 3 || !digits(lines[0], false) || !digits(lines[1], true) || !hex(lines[2])) {
+        return std::nullopt;
+    }
+    return SizeAndHash{std::string(lines[0]), std::string(lines[2])};
+}
 
 }  // namespace
 
@@ -92,6 +135,27 @@ bool mainMatchesAsideRecord(const fs::path &main, const fs::path &aside)
     }
     const std::string recorded((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     return recorded == now;
+}
+
+bool asideRecordNamesAnotherFile(const fs::path &main, const fs::path &aside)
+{
+    std::ifstream in(longPathSafe(asideRecordPath(aside)), std::ios::binary);
+    if (!in) {
+        return false;
+    }
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (in.bad()) {
+        return false;
+    }
+    const std::optional<SizeAndHash> recorded = sizeAndHashOf(text);
+    if (!recorded) {
+        return false;
+    }
+    const std::optional<SizeAndHash> now = sizeAndHashOf(mainFileRecord(main));
+    if (!now) {
+        return false;
+    }
+    return now->size != recorded->size || now->hash != recorded->hash;
 }
 
 }  // namespace seabass::infrastructure::stick_backup

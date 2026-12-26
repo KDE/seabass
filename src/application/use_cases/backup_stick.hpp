@@ -252,6 +252,10 @@ struct BackupStickOutcome
     // stands without its log, so it was not read (#481). What to do, and
     // what the backup has of it. Also among `warnings`.
     std::string unfinishedRestore;
+    // The databases that sentence is about: the ones this backup keeps as
+    // its last copy had them, and the ones it has none of.
+    std::vector<std::string> unfinishedRestoreKept;
+    std::vector<std::string> unfinishedRestoreLeftOut;
     // Something on the stick is not in this backup as it is now: either of
     // those.
     bool notAllRead = false;

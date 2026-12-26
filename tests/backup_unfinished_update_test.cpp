@@ -765,102 +765,291 @@ void firstBackupHasNoLogOfADatabaseNotLookedAt()
 }
 
 // A restore that stopped left a database without its log: the log moved
-// aside, a record beside it naming the database it belongs to (#481). The
-// backup reads neither, keeps what it had, and says the way out first.
+// aside, a record beside it naming the database it belongs to, or the
+// backup's own log half written under a temporary name (#481). The backup
+// reads neither, keeps what it had, and says the way out first. Off a
+// read-only stick, where no restore can finish it, it keeps what it can.
+const ManifestRow *rowOf(const fs::path &archive, const std::string &path)
+{
+    static BackupManifest manifest;
+    manifest = manifestOf(archive);
+    for (const ManifestRow &row : manifest.rows) {
+        if (row.path == path) {
+            return &row;
+        }
+    }
+    return nullptr;
+}
+
+std::optional<NotReadNote> noteOf(const fs::path &archive)
+{
+    PosixArchiveFile file(archive, PosixArchiveFile::OpenMode::ReadOnly);
+    const auto reader = Zip64Reader::tryOpen(file);
+    const BackupManifest manifest = manifestOf(archive);
+    return reader ? notReadNoteOf(*reader, manifest) : std::nullopt;
+}
+
+bool hasDash(const std::string &text)
+{
+    return text.find(" - ") != std::string::npos || text.find("\xE2\x80\x94") != std::string::npos
+        || text.find("\xE2\x80\x93") != std::string::npos || text.find("--") != std::string::npos;
+}
+
 void afterAStoppedRestore()
 {
     const std::string one = "PIONEER/rekordbox/exportLibrary.db";
     const std::string wayOut = "Restore again, or use Carry On, then back up.";
-    auto rowOf = [](const fs::path &archive, const std::string &path) -> const ManifestRow * {
-        static BackupManifest manifest;
-        manifest = manifestOf(archive);
-        for (const ManifestRow &row : manifest.rows) {
-            if (row.path == path) {
-                return &row;
-            }
-        }
-        return nullptr;
-    };
-    auto noteOf = [](const fs::path &archive) -> std::optional<NotReadNote> {
-        PosixArchiveFile file(archive, PosixArchiveFile::OpenMode::ReadOnly);
-        const auto reader = Zip64Reader::tryOpen(file);
-        const BackupManifest manifest = manifestOf(archive);
-        return reader ? notReadNoteOf(*reader, manifest) : std::nullopt;
-    };
-    enum class Record { Matches, Missing, OfAnotherDatabase };
+    enum class Record { Matches, Missing, OtherTime, Empty, Cut, OtherSize, OtherHash };
     struct Way
     {
         std::string log;
-        std::string asideSuffix;
+        std::string leftoverSuffix;
         Record record;
         std::string name;
+        bool held = true;      // the set stands without its log
+        bool emptyAside = false;
     };
-    for (const Way &way : {Way{"-wal", ".seabass-restore-aside", Record::Matches, "its -wal moved aside"},
-                           Way{"-journal", ".seabass-restore-aside.2", Record::Matches, "its -journal moved aside the second way"},
-                           Way{"-wal", ".seabass-restore-aside", Record::Missing, "its -wal moved aside, no record"},
-                           Way{"-journal", ".seabass-restore-aside", Record::OfAnotherDatabase,
-                               "a -journal aside of the database before"}}) {
+    const std::string tmp = ".seabass-restore-tmp";
+    const std::vector<Way> ways = {
+        {"-wal", ".seabass-restore-aside", Record::Matches, "its -wal moved aside"},
+        {"-journal", ".seabass-restore-aside.2", Record::Matches, "its -journal moved aside the second way"},
+        {"-wal", ".seabass-restore-aside", Record::Missing, "its -wal moved aside, no record"},
+        {"-wal", ".seabass-restore-aside", Record::OtherTime, "its -wal moved aside, the record an hour off"},
+        {"-wal", ".seabass-restore-aside", Record::Empty, "its -wal moved aside, the record empty"},
+        {"-journal", ".seabass-restore-aside", Record::Cut, "its -journal moved aside, the record cut short"},
+        {"-wal", tmp, Record::Missing, "the backup's -wal half written"},
+        {"-journal", tmp, Record::Missing, "the backup's -journal half written"},
+        {"-journal", ".seabass-restore-aside", Record::OtherSize, "a -journal aside of a database of another size", false},
+        {"-wal", ".seabass-restore-aside", Record::OtherHash, "a -wal aside of another database of the same size", false},
+        {"-wal", ".seabass-restore-aside", Record::Matches, "an empty -wal aside", false, true},
+        {"", tmp, Record::Missing, "the database's own temporary file", false},
+    };
+    for (const Way &way : ways) {
         for (const bool update : {false, true}) {
-            Fixture f;
-            const std::string what = std::string(update ? "an update" : "a first backup") + ", " + way.name + ": ";
-            writeFile(f.stick / one, std::string(4'000, 'o'));
-            if (update) {
-                f.backUp();
-                writeFile(f.stick / one, std::string(4'200, 'O'));
-            }
-            const fs::path aside = fs::path(f.stick / (one + way.log)).concat(way.asideSuffix);
-            writeFile(aside, std::string(400, 'l'));
-            if (way.record != Record::Missing) {
-                std::string record = mainFileRecord(f.stick / one);
-                if (way.record == Record::OfAnotherDatabase) {
-                    record = "seabass-restore-aside-main\t2\n1\n1\n00\n";
+            for (const bool readOnly : {false, true}) {
+                Fixture f;
+                f.options.sourceReadOnly = readOnly;
+                const std::string what = std::string(update ? "an update" : "a first backup")
+                    + (readOnly ? " off a read-only stick" : "") + ", " + way.name + ": ";
+                writeFile(f.stick / one, std::string(4'000, 'o'));
+                if (update) {
+                    f.options.sourceReadOnly = false;
+                    f.backUp();
+                    f.options.sourceReadOnly = readOnly;
+                    writeFile(f.stick / one, std::string(4'200, 'O'));
                 }
-                writeFile(asideRecordPath(aside), record);
+                const std::uint64_t now = update ? 4'200u : 4'000u;
+                const std::string leftoverPath = one + way.log + way.leftoverSuffix;
+                const fs::path leftover = f.stick / seabass::pathFromUtf8(leftoverPath);
+                writeFile(leftover, way.emptyAside ? std::string() : std::string(400, 'l'));
+                if (way.leftoverSuffix != tmp && way.record != Record::Missing) {
+                    std::string record = mainFileRecord(f.stick / one);
+                    assert(!record.empty());
+                    const std::size_t sizeEnd = record.find('\n', record.find('\n') + 1);
+                    const std::size_t timeEnd = record.find('\n', sizeEnd + 1);
+                    if (way.record == Record::OtherTime) {
+                        const std::int64_t time = std::stoll(record.substr(sizeEnd + 1, timeEnd - sizeEnd - 1));
+                        record = record.substr(0, sizeEnd + 1) + std::to_string(time + 3600) + record.substr(timeEnd);
+                    } else if (way.record == Record::Empty) {
+                        record.clear();
+                    } else if (way.record == Record::Cut) {
+                        record.resize(timeEnd + 10);
+                    } else if (way.record == Record::OtherSize) {
+                        record = record.substr(0, record.find('\n') + 1) + "1" + record.substr(sizeEnd);
+                    } else if (way.record == Record::OtherHash) {
+                        record = record.substr(0, timeEnd + 1) + std::string(64, '0') + "\n";
+                    }
+                    writeFile(asideRecordPath(leftover), record);
+                }
+                const BackupStickOutcome outcome = BackupStick::execute(f.options);
+                const ManifestRow *db = rowOf(f.archive, one);
+                const BackupStatus status = manifestOf(f.archive).status;
+                if (!way.held) {
+                    expect(outcome.unfinishedRestore.empty() && status == BackupStatus::Complete && db != nullptr
+                               && db->size == now,
+                           what + "nothing stands without its log: the database is backed up as it is, and the backup is complete");
+                    continue;
+                }
+                expect(status != BackupStatus::Complete && outcome.notAllRead, what + "the backup is not called complete");
+                expect(rowOf(f.archive, one + way.log) == nullptr && rowOf(f.archive, leftoverPath) == nullptr,
+                       what + "nor holds its log, under either name");
+                expect(rowOf(f.archive, "Contents/a.mp3") != nullptr && BackupStick::verify(f.archive, CancellationToken::none()).ok,
+                       what + "the rest is in it, and it verifies");
+                expect(!outcome.filesNotRead && outcome.keptUnseen == 0 && !outcome.partOfStickNotRead,
+                       what + "nothing is called unread that was not");
+                if (readOnly) {
+                    // No restore can finish it here: what there is is kept.
+                    const std::string said = update ? "this backup keeps its earlier copy, because a stopped restore"
+                                                    : "kept without its " + way.log + ", which a stopped restore";
+                    const bool says = std::any_of(outcome.warnings.begin(), outcome.warnings.end(), [&](const std::string &w) {
+                        return w.starts_with(one + ": " + (update ? "" : "")) && w.find(said) != std::string::npos
+                            && (update || w.ends_with("so its latest changes may be missing")) && !hasDash(w);
+                    });
+                    expect(says, what + "it says what it kept, and that its latest changes may be missing");
+                    expect(outcome.unfinishedRestore.empty(), what + "no \"Restore again\" on a stick nothing can write to");
+                    expect(db != nullptr && db->size == 4'000u,
+                           what + (update ? "the backup keeps its earlier copy" : "the database is kept, as it can be read"));
+                    continue;
+                }
+                expect(outcome.unfinishedRestore.rfind(wayOut, 0) == 0
+                           && std::find(outcome.warnings.begin(), outcome.warnings.end(), outcome.unfinishedRestore)
+                                  != outcome.warnings.end()
+                           && outcome.unfinishedRestore.find(one) != std::string::npos
+                           && outcome.unfinishedRestore.find("did not finish") != std::string::npos
+                           && !hasDash(outcome.unfinishedRestore),
+                       what + "the result starts with the way out and names the database: " + outcome.unfinishedRestore);
+                expect(outcome.unfinishedRestore.find(update ? "keeps its earlier copy" : "was not backed up this time")
+                           != std::string::npos,
+                       what + "it says what the backup has of it: " + outcome.unfinishedRestore);
+                if (way.leftoverSuffix != tmp) {
+                    expect(outcome.unfinishedRestore.find("waits as " + leftoverPath) != std::string::npos
+                               && (outcome.unfinishedRestore.find("copy it off the stick") != std::string::npos)
+                                   == (way.record == Record::Missing),
+                           what + "it names the file set aside, and what to do with one no restore can put back: "
+                               + outcome.unfinishedRestore);
+                }
+                expect(update ? db != nullptr && db->size == 4'000u : db == nullptr,
+                       what + (update ? "the backup keeps its earlier copy of the database"
+                                      : "the backup holds no database"));
+                const std::optional<NotReadNote> note = noteOf(f.archive);
+                expect(update ? !note || (!note->names(one) && !note->names(one + way.log))
+                              : note && note->names(one) && note->names(one + way.log),
+                       what + (update ? "the note leaves the kept set to the restore, which finishes it"
+                                      : "the note names the database and its log"));
+                // Restoring again settles the log; the next backup takes the database.
+                fs::remove(leftover);
+                fs::remove(asideRecordPath(leftover));
+                const BackupStickOutcome next = BackupStick::execute(f.options);
+                const ManifestRow *after = rowOf(f.archive, one);
+                expect(next.status == BackupOutcomeStatus::Complete && next.unfinishedRestore.empty()
+                           && manifestOf(f.archive).status == BackupStatus::Complete && after != nullptr && after->size == now,
+                       what + "once the restore is finished, the next backup takes the database and completes");
             }
-            const BackupStickOutcome outcome = BackupStick::execute(f.options);
+        }
+    }
+}
+
+// The second run still cannot look at the database, or now at its log: an
+// update keeps the set as it was, never one half of it (S1 and S2 for an
+// update).
+void updateKeepsASetPartlyNotLookedAt()
+{
+    const std::string one = "PIONEER/rekordbox/exportLibrary.db";
+    for (const bool readOnly : {false, true}) {
+        // The database not looked at, twice; its -wal readable.
+        {
+            Fixture f;
+            writeFile(f.stick / one, std::string(4'000, 'o'));
+            writeFile(f.stick / (one + "-wal"), std::string(400, 'l'));
+            walkErrorForTesting = [&one](WalkStep step, const std::string &path) {
+                return step == WalkStep::Look && path == one ? std::make_error_code(std::errc::io_error) : std::error_code();
+            };
+            f.options.sourceReadOnly = readOnly;
+            BackupStick::execute(f.options);
+            writeFile(f.stick / (one + "-wal"), std::string(500, 'L'));
+            BackupStick::execute(f.options);
+            walkErrorForTesting = nullptr;
+            const std::string what = std::string("a second run") + (readOnly ? " off a read-only stick" : "")
+                + ", exportLibrary.db still not looked at: ";
+            expect(rowOf(f.archive, one + "-wal") == nullptr && rowOf(f.archive, one) == nullptr,
+                   what + "its -wal is not stored alone");
+        }
+        // The backup has the database whole; it changed since, and has a
+        // -wal the walk cannot look at.
+        {
+            Fixture f;
+            writeFile(f.stick / one, std::string(4'000, 'o'));
+            f.backUp();
+            writeFile(f.stick / one, std::string(4'200, 'O'));
+            writeFile(f.stick / (one + "-wal"), std::string(400, 'l'));
+            walkErrorForTesting = [&one](WalkStep step, const std::string &path) {
+                return step == WalkStep::Look && path == one + "-wal" ? std::make_error_code(std::errc::io_error)
+                                                                      : std::error_code();
+            };
+            f.options.sourceReadOnly = readOnly;
+            BackupStick::execute(f.options);
+            walkErrorForTesting = nullptr;
+            const std::string what = std::string("an update") + (readOnly ? " off a read-only stick" : "")
+                + ", the database changed and its -wal not looked at: ";
             const ManifestRow *db = rowOf(f.archive, one);
-            if (way.record == Record::OfAnotherDatabase) {
-                // The restore put this database in place; the aside is the
-                // old one's log. Nothing stands without its log.
-                expect(outcome.status == BackupOutcomeStatus::Complete && outcome.unfinishedRestore.empty()
-                           && manifestOf(f.archive).status == BackupStatus::Complete && db != nullptr
-                           && db->size == (update ? 4'200u : 4'000u),
-                       what + "the database is backed up as it is, and the backup is complete");
-                continue;
-            }
-            expect(outcome.unfinishedRestore.rfind(wayOut, 0) == 0
-                       && std::find(outcome.warnings.begin(), outcome.warnings.end(), outcome.unfinishedRestore)
-                              != outcome.warnings.end()
-                       && outcome.unfinishedRestore.find(one) != std::string::npos
-                       && outcome.unfinishedRestore.find("did not finish") != std::string::npos
-                       && outcome.unfinishedRestore.find(" - ") == std::string::npos
-                       && outcome.unfinishedRestore.find("\xE2\x80\x94") == std::string::npos,
-                   what + "the result starts with the way out and names the database: " + outcome.unfinishedRestore);
-            expect(outcome.unfinishedRestore.find(update ? "keeps its earlier copy" : "was not backed up this time")
-                       != std::string::npos,
-                   what + "it says what the backup has of it: " + outcome.unfinishedRestore);
-            expect(manifestOf(f.archive).status != BackupStatus::Complete,
-                   what + "the backup is not called complete");
-            expect(update ? db != nullptr && db->size == 4'000u : db == nullptr,
-                   what + (update ? "the backup keeps its earlier copy of the database"
-                                  : "the backup holds no database"));
-            expect(rowOf(f.archive, one + way.log) == nullptr && rowOf(f.archive, seabass::pathToUtf8(aside.lexically_relative(f.stick))) == nullptr,
-                   what + "nor its log, under either name");
-            const std::optional<NotReadNote> note = noteOf(f.archive);
-            expect(note && note->names(one) && note->names(one + way.log),
-                   what + "the note names the database and its log");
-            expect(rowOf(f.archive, "Contents/a.mp3") != nullptr && BackupStick::verify(f.archive, CancellationToken::none()).ok,
-                   what + "the rest is in it, and it verifies");
-            // Restoring again settles the log; the next backup takes the database.
-            fs::remove(aside);
-            fs::remove(asideRecordPath(aside));
+            expect(db != nullptr && db->size == 4'000u && rowOf(f.archive, one + "-wal") == nullptr
+                       && manifestOf(f.archive).status != BackupStatus::Complete,
+                   what + "the backup keeps its whole earlier copy, not the new database without its log");
+            f.options.sourceReadOnly = false;
             const BackupStickOutcome next = BackupStick::execute(f.options);
             const ManifestRow *after = rowOf(f.archive, one);
-            expect(next.status == BackupOutcomeStatus::Complete && next.unfinishedRestore.empty()
-                       && manifestOf(f.archive).status == BackupStatus::Complete && after != nullptr
-                       && after->size == (update ? 4'200u : 4'000u),
-                   what + "once the restore is finished, the next backup takes the database and completes");
+            expect(next.status == BackupOutcomeStatus::Complete && after != nullptr && after->size == 4'200u
+                       && rowOf(f.archive, one + "-wal") != nullptr,
+                   what + "once the walk can look, the set is taken whole");
         }
+    }
+}
+
+// A folder listed only in part, the database in what was listed: nobody
+// knows whether it has a log, and the result does not claim one (S4).
+void firstBackupInAPartlyListedFolder()
+{
+    const std::string one = "PIONEER/rekordbox/exportLibrary.db";
+    for (const bool readOnly : {false, true}) {
+        Fixture f;
+        writeFile(f.stick / one, std::string(4'000, 'o'));
+        int calls = 0;
+        walkErrorForTesting = [&calls](WalkStep step, const std::string &path) {
+            return step == WalkStep::List && path == "PIONEER/rekordbox/" && ++calls == 2
+                     ? std::make_error_code(std::errc::io_error)
+                     : std::error_code();
+        };
+        f.options.sourceReadOnly = readOnly;
+        const BackupStickOutcome outcome = BackupStick::execute(f.options);
+        walkErrorForTesting = nullptr;
+        const std::string what = std::string("a first backup") + (readOnly ? " off a read-only stick" : "")
+            + ", PIONEER/rekordbox listed in part after the database: ";
+        expect(calls >= 2, what + "the listing broke off");
+        const auto says = [&](const std::string &text) {
+            return std::any_of(outcome.warnings.begin(), outcome.warnings.end(), [&](const std::string &w) {
+                return w.starts_with(one + ":") && w.find(text) != std::string::npos;
+            });
+        };
+        expect(says("could not see whether it has a -wal") && !says("its -wal was not read")
+                   && !says("its -wal, which was not read"),
+               what + "it says Seabass could not see whether there is a -wal, not that one was not read");
+    }
+}
+
+// Clone of a stick a restore left that way says so, and nothing untrue (S1).
+void cloneOfAStickARestoreLeft()
+{
+    const std::string one = "PIONEER/rekordbox/exportLibrary.db";
+    for (const bool backedUpBefore : {false, true}) {
+        Fixture f;
+        writeFile(f.stick / one, std::string(4'000, 'o'));
+        if (backedUpBefore) {
+            f.backUp();
+        }
+        const fs::path aside = f.stick / (one + "-wal.seabass-restore-aside");
+        writeFile(aside, std::string(400, 'l'));
+        writeFile(asideRecordPath(aside), mainFileRecord(f.stick / one));
+        CloneStickOptions clone;
+        clone.backup = f.options;
+        clone.targetRoot = f.root / "target";
+        fs::create_directories(clone.targetRoot / "PIONEER");  // a stick, as a clone writes only to one
+        clone.targetLabel = f.options.stickLabel;  // no covers to move to another drive's name
+        const CloneStickOutcome cloned = CloneStick::execute(clone);
+        const std::vector<std::string> &warnings = cloned.restore.warnings;
+        const auto says = [&](const std::string &text) {
+            return std::any_of(warnings.begin(), warnings.end(),
+                               [&](const std::string &w) { return w.find(text) != std::string::npos; });
+        };
+        const std::string what = std::string("a clone of a stick a restore left") + (backedUpBefore ? ", backed up before" : "") + ": ";
+        expect(says("Restore the source stick again, or use Carry On, then clone it again.") && says(one)
+                   && says(backedUpBefore ? "as the last backup had it" : "was not copied"),
+               what + "it says the way out, and what the target has of the database");
+        expect(!says("Part of the source stick could not be read") && !says("could not be read, or changed while being copied"),
+               what + "nothing is called unreadable that was read");
+        expect(cloned.status != CloneStickOutcome::Status::Cloned, what + "the clone is not called clean");
+        expect(fs::exists(clone.targetRoot / one) == backedUpBefore && !fs::exists(clone.targetRoot / (one + "-wal")),
+               what + "the target has the database only as a backup had it, whole");
+        expect(warnings.size() == 1, what + "the way out is the one warning (" + std::to_string(warnings.size()) + ")");
     }
 }
 
@@ -1003,6 +1192,9 @@ int main()
     firstBackupHasNoDatabaseWithoutItsLog();
     firstBackupHasNoLogOfADatabaseNotLookedAt();
     afterAStoppedRestore();
+    updateKeepsASetPartlyNotLookedAt();
+    firstBackupInAPartlyListedFolder();
+    cloneOfAStickARestoreLeft();
     cloneSaysWhy();
     writingFails();
     saysWhichLibrariesItHolds();
