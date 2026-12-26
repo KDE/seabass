@@ -2146,6 +2146,21 @@ std::vector<std::string> SaveContext::protectForUndo(const std::string &file)
     return damaged;
 }
 
+SaveContext::Copies SaveContext::copiesSoFar() const
+{
+    return {m_checkpoints.size(), m_saveCheckpoints.size()};
+}
+
+void SaveContext::forgetCopiesSince(const Copies &before)
+{
+    for (; m_checkpoints.size() > before.ofChange; m_checkpoints.pop_back()) {
+        m_protected.erase(application::normalizedPathKey(m_checkpoints.back().original));
+    }
+    for (; m_saveCheckpoints.size() > before.ofSave; m_saveCheckpoints.pop_back()) {
+        m_saveProtected.erase(application::normalizedPathKey(m_saveCheckpoints.back().original));
+    }
+}
+
 void SaveContext::noteBeforeCopying(const std::string &file)
 {
     const std::string key = application::normalizedPathKey(file);
@@ -2225,8 +2240,7 @@ void SaveContext::stopIfCopiedFilesChanged()
 
 void SaveContext::protectFiles(const std::vector<std::string> &files, std::vector<std::string> *damaged)
 {
-    const std::size_t checkpointsBefore = m_checkpoints.size();
-    const std::size_t saveCheckpointsBefore = m_saveCheckpoints.size();
+    const Copies before = copiesSoFar();
     try {
         for (const std::string &file : files) {
             if (!file.empty()) {
@@ -2236,16 +2250,11 @@ void SaveContext::protectFiles(const std::vector<std::string> &files, std::vecto
         stopIfCopiedFilesChanged();
     } catch (...) {
         // Nothing has been written to these since they were copied.
-        for (; m_checkpoints.size() > checkpointsBefore; m_checkpoints.pop_back()) {
-            m_protected.erase(application::normalizedPathKey(m_checkpoints.back().original));
-        }
-        for (; m_saveCheckpoints.size() > saveCheckpointsBefore; m_saveCheckpoints.pop_back()) {
-            m_saveProtected.erase(application::normalizedPathKey(m_saveCheckpoints.back().original));
-        }
+        forgetCopiesSince(before);
         throw;
     }
     // The save may write these from here on.
-    for (std::size_t i = checkpointsBefore; i < m_checkpoints.size(); ++i) {
+    for (std::size_t i = before.ofChange; i < m_checkpoints.size(); ++i) {
         m_copied.erase(application::normalizedPathKey(m_checkpoints[i].original));
     }
 }

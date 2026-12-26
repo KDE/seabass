@@ -604,6 +604,16 @@ public:
     // it is not complete. A file that does not read for another reason
     // (another program has it open) throws as above.
     std::vector<std::string> protectForUndo(const std::string &file);
+    // The copies taken for a rollback so far, and to forget those taken
+    // since: a change that stops before its first write has nothing to put
+    // back, and what another program wrote meanwhile is not gone over.
+    struct Copies
+    {
+        std::size_t ofChange = 0;
+        std::size_t ofSave = 0;
+    };
+    Copies copiesSoFar() const;
+    void forgetCopiesSince(const Copies &before);
     // Writes to `liveFile` land in `writtenFile` for the rest of this save
     // (a scratch copy), so that is the file a failed change must put back.
     void redirectWrites(const std::string &liveFile, const std::string &writtenFile);

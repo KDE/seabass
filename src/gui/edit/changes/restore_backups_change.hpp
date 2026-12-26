@@ -114,12 +114,13 @@ private:
                                    const std::string &pendingPath, const std::string &stickRoot);
 
     // Refuses (and says why) when a file differs from `m_after`; nullopt
-    // when the undo may go on.
-    std::optional<ChangeOutcome> refusalOverNewerWork(SaveContext &ctx) const;
+    // when the undo may go on. `librariesOnly`: asks the databases and the
+    // logs beside them alone, for the second look after the copying.
+    std::optional<ChangeOutcome> refusalOverNewerWork(SaveContext &ctx, bool librariesOnly = false) const;
     // The same after a cut-off run (compareAfterCutOff()). A file that is
     // damaged, not held open, and that the undo replaces or removes is asked
     // about too, as long as the rest of the stick reads (#428).
-    std::optional<ChangeOutcome> refusalAfterCutOff(SaveContext &ctx) const;
+    std::optional<ChangeOutcome> refusalAfterCutOff(SaveContext &ctx, bool librariesOnly) const;
     // The stick, or its backups folder, gone: a pull, whatever the files read as.
     std::optional<ChangeOutcome> refusalForAPull(SaveContext &ctx, const std::string &stickRoot) const;
     std::string stickRootOfBackups() const;

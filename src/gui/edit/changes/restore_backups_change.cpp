@@ -238,6 +238,13 @@ std::string RestoreBackupsChange::stickRootOfBackups() const
 namespace
 {
 // `carryOn`: Carry On's put-back, whose session says the rest of the sentence.
+// A database, or the log beside one: few and mostly small, where songs and
+// analysis files are many.
+bool isLibraryFile(const std::string &file)
+{
+    return file.ends_with(".db") || file.ends_with(".pdb") || file.ends_with(".db-wal") || file.ends_with(".db-journal");
+}
+
 ChangeOutcome cancelledWhileChecking(SaveContext &ctx, bool carryOn = false)
 {
     ctx.log().record("undo: cancelled while comparing the stick, nothing restored");
@@ -285,7 +292,7 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalForAPull(SaveContext &
     return std::nullopt;
 }
 
-std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContext &ctx) const
+std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContext &ctx, bool librariesOnly) const
 {
     namespace fs = std::filesystem;
     using infrastructure::UndoFingerprintKind;
@@ -330,6 +337,9 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
             take(files[i] + "-wal");
             take(files[i] + "-journal");
         }
+    }
+    if (librariesOnly) {
+        std::erase_if(files, [](const std::string &file) { return !isLibraryFile(file); });
     }
     // Each record opened once for the whole check.
     std::vector<std::optional<infrastructure::backup::FilesystemBackupStore::BackedUpReader>> readers(m_backups.size());
@@ -683,10 +693,10 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
     return ChangeOutcome::failure(paragraphs.join(QStringLiteral("\n\n")));
 }
 
-std::optional<ChangeOutcome> RestoreBackupsChange::refusalOverNewerWork(SaveContext &ctx) const
+std::optional<ChangeOutcome> RestoreBackupsChange::refusalOverNewerWork(SaveContext &ctx, bool librariesOnly) const
 {
     if (m_cutOffMode) {
-        return refusalAfterCutOff(ctx);
+        return refusalAfterCutOff(ctx, librariesOnly);
     }
     if (!m_after) {
         return std::nullopt;
@@ -699,7 +709,10 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalOverNewerWork(SaveCont
     // Every file the undo would restore, remove or move back, as the
     // records name it. One the save left no fingerprint for refuses as
     // "cannot tell". Analysis files are read whole: cues live in them.
-    const std::vector<std::string> files = recordFilesOf(m_backups);
+    std::vector<std::string> files = recordFilesOf(m_backups);
+    if (librariesOnly) {
+        std::erase_if(files, [](const std::string &file) { return !isLibraryFile(file); });
+    }
     QElapsedTimer sinceSaid;
     sinceSaid.start();
     for (std::size_t i = 0; i < files.size(); ++i) {
@@ -1044,6 +1057,13 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
     // Damaged on the stick, so there is no copy of them: the undo replaces
     // them all the same, and names them (#295).
     std::set<std::string> uncopied;
+    const auto copiesBefore = ctx.copiesSoFar();
+    // Refused with nothing written: what differs from its copy by now is
+    // another program's work, and no rollback puts the copy over it.
+    const auto refuse = [&](ChangeOutcome refusal) {
+        ctx.forgetCopiesSince(copiesBefore);
+        return refusal;
+    };
     const auto protect = [&](const std::string &file) {
         const std::vector<std::string> damaged = ctx.protectForUndo(file);
         uncopied.insert(damaged.begin(), damaged.end());
@@ -1079,8 +1099,8 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
         for (const std::string &file : uncopied) {
             m_uncopied.insert(application::normalizedPathKey(file));
         }
-        if (auto refusal = refusalAfterCutOff(ctx)) {
-            return std::move(*refusal);
+        if (auto refusal = refusalAfterCutOff(ctx, false)) {
+            return refuse(std::move(*refusal));
         }
     }
 
@@ -1100,6 +1120,18 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
     std::vector<std::string> ids;
     for (const UndoableBackup &backup : m_backups) {
         ids.push_back(backup.id.toStdString());
+    }
+    // The libraries once more, right before the first write: the check above
+    // may have read songs for minutes, and the copying took its time too, and
+    // rekordbox on this computer may have saved to one meanwhile (#491).
+    if (auto refusal = refusalOverNewerWork(ctx, true)) {
+        // After a cut-off run it is a question, asked about everything at once.
+        if (m_cutOffMode) {
+            refusal = refusalOverNewerWork(ctx);
+        }
+        if (refusal) {
+            return refuse(std::move(*refusal));
+        }
     }
     // Closed or pulled halfway, this undo is offered again (#271). With a
     // damaged file, only once the backups are checked, below.

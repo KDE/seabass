@@ -26,6 +26,7 @@
 #include <unistd.h>
 #endif
 
+#include "application/path_key.hpp"
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/progress_reporter.hpp"
 #include "gui/edit/changes/restore_backups_change.hpp"
@@ -665,6 +666,48 @@ int main()
         }
     }
     std::cout << "case 16 (an undo is refused for a file another program has open) OK\n";
+
+    // 16b. rekordbox on this computer saves to export.pdb after the undo
+    //      looked at it and copied it, while the next file is copied (#491):
+    //      its work stays, the undo is refused or, after a cut-off save, asks.
+    for (const bool cutOff : {false, true}) {
+        const ScratchStick scratch(seabass::testing::scratchRoot() / (cutOff ? "seabass_undo_late_asks" : "seabass_undo_late"));
+        const SavedStick saved(scratch.path);
+        const std::string pdb = seabass::pathToUtf8(saved.pdb);
+        const std::string anlz = seabass::pathToUtf8(saved.anlz);
+        seabass::gui::UndoFingerprints after;
+        for (const std::string &file : {pdb, anlz}) {
+            after[application::normalizedPathKey(file)] = seabass::infrastructure::undoFingerprintOf(seabass::pathFromUtf8(file));
+        }
+        auto undo = std::make_shared<RestoreBackupsChange>(saved.backups, after, QStringLiteral("USB Stick T"));
+        if (cutOff) {
+            undo->compareAfterCutOff({}, false);
+        }
+        // Both are looked at, then both copied: written as the copying is at
+        // the second.
+        int at = 0;
+        seabass::infrastructure::fileIsUnreadableForTesting() = [&](const std::string &path) {
+            if ((at == 0 && path == anlz) || (at == 1 && path == pdb)) {
+                ++at;
+            } else if (at == 2 && path == anlz) {
+                ++at;
+                write(saved.pdb, "pdb-theirs");
+            }
+            return false;
+        };
+        CancellationToken token;
+        SaveContext ctx(token, application::NullProgressReporter::instance(), {}, seabass::gui::pathToQString(saved.pioneer), {});
+        const SaveLoopResult result = runSaveLoop({undo}, ctx);
+        seabass::infrastructure::fileIsUnreadableForTesting() = nullptr;
+        const QString wanted = cutOff ? QStringLiteral("Seabass can't tell whether this was changed: the rekordbox library")
+                                      : QStringLiteral("the rekordbox library on USB Stick T has changed since that save");
+        if (at != 3 || read(saved.pdb) != "pdb-theirs" || read(saved.anlz) != "anlz-after" || !result.error.contains(wanted)) {
+            std::cerr << "FAILED: export.pdb written while the undo copied" << (cutOff ? ", after a cut-off save" : "") << ": step "
+                      << at << " \"" << read(saved.pdb) << "\" \"" << read(saved.anlz) << "\" " << result.error.toStdString() << std::endl;
+            return 1;
+        }
+    }
+    std::cout << "case 16b (a library saved while the undo copies: refused, or asked about) OK\n";
 
     // 17. Any other change is refused for a damaged file, as before (#292).
     {
