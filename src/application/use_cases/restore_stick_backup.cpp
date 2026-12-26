@@ -529,6 +529,26 @@ bool makesCoversLabelProof(const RestoreOptions &options, const BackupManifest &
     return targetIsStick && !infrastructure::engine::sameStickLabel(options.targetLabel, manifest.stickLabel);
 }
 
+// Whether `member` is a database's main file with a -wal or -journal
+// beside it on the target that the backup does not hold. The main file may
+// then be the backup's to the byte, and the database is another one all the
+// same: SQLite plays the log into it. A fingerprint knows, but Device
+// Library Plus's database is encrypted and has none.
+bool hasLogTheBackupLacks(const fs::path &targetRoot, const PlannedEntry &member, const std::set<std::string> &backupPaths)
+{
+    if (member.setMainPath != member.name) {
+        return false;
+    }
+    for (const char *suffix : {"-wal", "-journal"}) {
+        fs::path log = member.relative;
+        log += suffix;
+        if (backupPaths.count(pathToGenericUtf8(log)) == 0 && databaseLogMayBeThere(targetRoot / log)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Only when this restore makes the covers label-proof
 // (makesCoversLabelProof()) is a database the record says an earlier
 // restore of this backup made label-proof what this one would write; onto
@@ -640,7 +660,7 @@ RestorePlan planRestore(const Zip64Reader &reader, const BackupManifest &manifes
     for (PlannedEntry &member : databaseFiles) {
         if (plan.setsAsRestored.count(member.setMainPath) != 0) {
             member.unchanged = true;
-        } else if (!member.unchanged) {
+        } else if (!member.unchanged || hasLogTheBackupLacks(targetRoot, member, plan.backupPaths)) {
             setsToWrite.insert(member.setMainPath);
         }
     }
@@ -1064,6 +1084,12 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
             return "could not restore " + entry.name + ": " + why + "; not restored"
                    + (back ? std::string() : ", and the files moved aside could not all be put back");
         };
+        const auto step = [&destination]() {
+            if (restoreDatabaseStepHookForTesting) {
+                restoreDatabaseStepHookForTesting(destination);
+            }
+        };
+        step();
         if (replaceSidecars) {
             for (const char *suffix : {"-wal", "-journal", "-shm"}) {
                 const bool isLog = std::string_view(suffix) != "-shm";
@@ -1074,7 +1100,10 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
                 fs::path secondAside = side;
                 secondAside += std::string(infrastructure::stick_backup::RestoreSecondAsideSuffix);
                 std::error_code existsEc;
-                const bool sideThere = fs::exists(fs::symlink_status(longPathSafe(side), existsEc));
+                // One the drive will not tell about counts as there: moving
+                // it then fails, and the database is not restored beside it.
+                const fs::file_type sideType = fs::symlink_status(longPathSafe(side), existsEc).type();
+                const bool sideThere = sideType != fs::file_type::not_found;
                 const bool asideThere = fs::exists(fs::symlink_status(longPathSafe(aside), existsEc));
                 const bool secondThere = fs::exists(fs::symlink_status(longPathSafe(secondAside), existsEc));
                 if (!isLog) {
@@ -1138,6 +1167,7 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
                     return refuse("what " + pathToUtf8(side.filename())
                                   + " beside it belongs to could not be noted before moving it aside");
                 }
+                step();
                 std::error_code moveEc;
                 fs::rename(longPathSafe(side), longPathSafe(to), moveEc);
                 if (moveEc) {
@@ -1147,6 +1177,7 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
                                   + moveEc.message() + "), and its contents would be replayed over the restored database");
                 }
                 movedAside.push_back({side, to, true, true});
+                step();
             }
             if (!movedAside.empty()) {
                 infrastructure::fsyncDirectoryContaining(pathToUtf8(destination));
@@ -1175,6 +1206,13 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
             }
             return result;
         }
+        if (!movedAside.empty()) {
+            // The new main file is on the drive before the old log goes:
+            // pulled in between, the drive could otherwise hold the old one
+            // with its latest changes gone.
+            infrastructure::fsyncDirectoryContaining(pathToUtf8(destination));
+        }
+        step();
         for (const MovedAside &moved : movedAside) {
             std::string failure;
             if (!removeAsideAndRecord(moved.aside, failure) && warnings != nullptr) {
@@ -1183,6 +1221,7 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
                 warnings->push_back(entry.name + ": the old " + pathToUtf8(moved.side.filename()) + " moved aside as "
                                     + pathToUtf8(moved.aside.filename()) + " could not be removed: " + failure);
             }
+            step();
         }
         // Placed by rename, not through writeFileDurablyAtomic(), and with
         // the time the backup recorded: an analysis kept on the computer
@@ -2101,6 +2140,14 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     // held back, only partly restored, or not written. What is there is
     // not known to be the backup's, so it is never recorded as such.
     std::set<std::string> setsNotPlaced;
+    // The main files among them that failed: the drive has the old one.
+    std::set<std::string> mainsNotWritten;
+    std::set<std::string> mainsInBackup;
+    for (const PlannedEntry &file : plan.files) {
+        if (file.databaseMember && file.setMainPath == file.name) {
+            mainsInBackup.insert(file.name);
+        }
+    }
     std::size_t filesPassed = progress.filesAlreadyPresent;
     std::uint64_t bytesPassed = 0;
     auto passFile = [&](const PlannedEntry &file) {
@@ -2213,6 +2260,23 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
             passFile(file);
             continue;
         }
+        // A log goes only beside its own database. Beside the one the drive
+        // has, SQLite would play it into that.
+        if (file.databaseMember && file.setMainPath != file.name) {
+            const bool mainFailed = mainsNotWritten.count(file.setMainPath) != 0;
+            const fs::path main = destination.parent_path() / seabass::pathFromUtf8(file.setMainPath).filename();
+            std::error_code mainEc;
+            if (mainFailed
+                || (mainsInBackup.count(file.setMainPath) == 0
+                    && fs::symlink_status(longPathSafe(main), mainEc).type() != fs::file_type::not_found)) {
+                summary.warnings.push_back(file.name + ": not restored, because its database "
+                                           + (mainFailed ? "could not be restored."
+                                                         : "is not in the backup, and the one on this drive is another."));
+                ++summary.filesHeldBack;
+                passFile(file);
+                continue;
+            }
+        }
         if (row != nullptr && row->salvagedFromSize != 0) {
             std::error_code existsEc;
             const std::uint64_t onTarget = fs::file_size(longPathSafe(destination), existsEc);
@@ -2252,6 +2316,9 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                 file.content == OnTarget::Differs || file.content == OnTarget::Unreadable ? 1 : 0;
             if (file.databaseMember) {
                 setsNotPlaced.insert(file.setMainPath);
+                if (replaceSidecars) {
+                    mainsNotWritten.insert(file.name);
+                }
             }
             // A yanked stick would otherwise produce one error per
             // remaining file: stop at the first error whose target is gone.

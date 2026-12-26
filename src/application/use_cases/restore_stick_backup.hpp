@@ -422,6 +422,11 @@ std::string restoreAsideMainRecord(const std::filesystem::path &main);
 // stick pulled at that moment holds.
 inline std::function<void(const std::filesystem::path &)> restoreBeforePlacingMainHookForTesting;
 
+// Test hook: the same at every step of putting a database file in place:
+// before it, before and after each old log is moved, once the file is
+// there, and after each old log is removed.
+inline std::function<void(const std::filesystem::path &)> restoreDatabaseStepHookForTesting;
+
 // Test hook: called before every read of the backup during a restore; a
 // test throws ArchiveIoError from it to stand for the backup's drive gone.
 inline std::function<void()> restoreArchiveReadForTesting;

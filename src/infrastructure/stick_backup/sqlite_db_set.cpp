@@ -245,6 +245,12 @@ bool dbSetSidecarRefused(const fs::path &mainDb)
     return presence == SidecarPresence::Refused;
 }
 
+bool databaseLogMayBeThere(const fs::path &log)
+{
+    std::error_code ec;
+    return sidecarIsThere(log, ec) || !absenceIsCertain(ec);
+}
+
 std::optional<DbSetFingerprint> fingerprintDbSet(const fs::path &mainDb)
 {
     unsigned char header[100];

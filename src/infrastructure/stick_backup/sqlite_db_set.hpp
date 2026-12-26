@@ -67,6 +67,10 @@ std::vector<std::filesystem::path> dbSetMembers(const std::filesystem::path &mai
 // every other reason it has nothing to give.
 bool dbSetSidecarRefused(const std::filesystem::path &mainDb);
 
+// Whether a -wal or -journal is at `log`, or its absence could not be made
+// sure of.
+bool databaseLogMayBeThere(const std::filesystem::path &log);
+
 // nullopt when `mainDb` is not a SQLite file (wrong magic, or shorter
 // than its header) or cannot be read or measured -- callers then treat
 // it as an ordinary file. Also nullopt for a database whose -wal or
