@@ -102,6 +102,7 @@ void LibraryEditSession::adoptInterruptedSave()
         return;
     }
     m_lastBackups = std::move(found);
+    m_lastLeftAs.clear();
     m_interruptedSave = true;
     emit canUndoChanged();
 }
@@ -483,7 +484,8 @@ void LibraryEditSession::save()
     QString enginePath = m_enginePath;
     application::CancellationToken cancel = m_writeCancel;
 
-    m_watcher.setFuture(QtConcurrent::run([changes, rekordboxPath, enginePath, cancel, bridge]() {
+    const std::vector<UndoableBackup> undone = undoing ? m_lastBackups : std::vector<UndoableBackup>();
+    m_watcher.setFuture(QtConcurrent::run([changes, rekordboxPath, enginePath, cancel, bridge, undone]() {
         SaveLoopResult result;
         QString refusal = refuseIfDjSoftwareRunning();
         if (!refusal.isEmpty()) {
@@ -511,6 +513,13 @@ void LibraryEditSession::save()
             auto status = [bridge](const QString &text) { bridge->warn(text.toStdString()); };
             SaveContext ctx(cancel, *bridge, status, rekordboxPath, enginePath);
             result = runSaveLoop(changes, ctx);
+            // While the stick is still held, so that nobody else's write is
+            // taken for this save's.
+            try {
+                result.leftAs = marksOf(undone.empty() ? result.backups : undone);
+            } catch (const std::exception &e) {
+                ctx.log().record(std::string("undo: how the files were left could not be read: ") + e.what());
+            }
         } catch (const std::exception &e) {
             result.error = QString::fromStdString(e.what());
         }
@@ -599,11 +608,21 @@ void LibraryEditSession::onSaveFinished()
     const bool madeBackups = !result.backups.empty();  // asked again after they are moved away
     if (undoRan && finished) {
         m_lastBackups.clear();
+        m_lastLeftAs.clear();
+    } else if (undoing) {
+        // Put back after a failed undo, the files are written anew. One it
+        // could not put back is still expected the way the save left it.
+        for (const auto &[file, mark] : result.leftAs) {
+            if (mark.there) {
+                m_lastLeftAs[file] = mark;
+            }
+        }
     } else if (!undoing && !nothingRun && (finished || madeBackups)) {
         // A save refused before it made a backup changed nothing on the
         // stick and leaves the last save's backups -- an adopted
         // interrupted save's among them -- where they were.
         m_lastBackups = std::move(result.backups);
+        m_lastLeftAs = std::move(result.leftAs);
     }
     // An undo that itself failed keeps the backups it was restoring from,
     // so it can be tried again. A save that failed with nothing applied
@@ -677,7 +696,7 @@ void LibraryEditSession::cancelWrite()
     setWriteProgress(QStringLiteral("Stopping after the current item"), m_writeCurrent, m_writeTotal);
 }
 
-void LibraryEditSession::undoLastSave()
+void LibraryEditSession::undoLastSave(bool overNewerWork)
 {
     if (m_writing || m_lastBackups.empty()) {
         return;
@@ -688,6 +707,16 @@ void LibraryEditSession::undoLastSave()
     // undo in one press -- saying so, rather than doing it quietly here.
     if (dirty()) {
         return;
+    }
+    // With the stick out every file would read as gone: the undo says so.
+    std::error_code ec;
+    const QString &any = m_rekordboxPath.isEmpty() ? m_enginePath : m_rekordboxPath;
+    if (!overNewerWork && std::filesystem::exists(pathFromUtf8(any.toStdString()), ec)) {
+        const QStringList changed = changedSince(m_lastLeftAs);
+        if (!changed.isEmpty()) {
+            emit undoNeedsAnswer(changed);
+            return;
+        }
     }
     if (stage(std::make_unique<RestoreBackupsChange>(m_lastBackups))) {
         save();

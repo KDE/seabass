@@ -587,7 +587,8 @@ int main(int argc, char **argv)
             // A file where the folder of the record restored last goes.
             fs::rename(folder, stick / "aside");
             std::ofstream(folder, std::ios::binary) << "in the way";
-            first = summaryOf(session, undo);
+            // Its file is gone, which is asked about first (#413).
+            first = summaryOf(session, [&] { session->undoLastSave(true); });
             assert(first.value("error").toString().contains(QLatin1String("Undo Last Save stopped at backup")));
             fs::remove(folder);
             fs::rename(stick / "aside", folder);
@@ -663,6 +664,44 @@ int main(int argc, char **argv)
         }
     }
     std::cout << "case 14 (a save cancelled before its first change leaves no note, and an earlier one's) OK\n";
+
+    // Case 15: what a player or another program wrote after the save is
+    // asked about before an undo replaces it (#413).
+    for (const std::string what : {"library", "log", "nothing"}) {
+        std::cerr << "  an undo after a player wrote " << what << "\n";
+        const fs::path stick = scratch / ("stick-newer-" + what);
+        const fs::path pdb = stick / "PIONEER" / "rekordbox" / "export.pdb";
+        const fs::path db = stick / "PIONEER" / "rekordbox" / "exportLibrary.db";
+        fs::create_directories(pdb.parent_path());
+        for (const fs::path &file : {pdb, db}) {
+            std::ofstream(file, std::ios::binary) << "before";
+        }
+        EditSessionRegistry registry(lockStoreIn(locks));
+        LibraryEditSession *session = registry.openSession(QStringLiteral("lib-o"), QStringLiteral("O"),
+                                                           seabass::gui::pathToQString(stick / "PIONEER"));
+        assert(session->stage(std::make_unique<WriteFilesChange>(std::vector<fs::path>{pdb, db})));
+        assert(summaryOf(session, [&] { session->save(); }).value("error").toString().isEmpty());
+        assert(session->canUndo());
+
+        QSignalSpy asked(session, &LibraryEditSession::undoNeedsAnswer);
+        if (what != "nothing") {
+            const fs::path written = what == "library" ? pdb : fs::path(stick / "PIONEER/rekordbox/exportLibrary.db-wal");
+            std::ofstream(written, std::ios::binary) << "newer work";
+            session->undoLastSave();
+            if (asked.size() != 1 || session->writing() || contentOf(written) != "newer work") {
+                std::cerr << "FAIL: the undo went over newer work without asking\n";
+                return 1;
+            }
+            assert(asked.first().at(0).toStringList()
+                   == QStringList{what == "library" ? QStringLiteral("the rekordbox library") : QStringLiteral("OneLibrary")});
+            assert(!session->dirty() && session->canUndo());
+        }
+        const bool anyway = what != "nothing";
+        assert(summaryOf(session, [&] { session->undoLastSave(anyway); }).value("error").toString().isEmpty());
+        assert(asked.size() == (anyway ? 1 : 0));
+        assert(contentOf(pdb) == "before" && contentOf(db) == "before" && !session->canUndo());
+    }
+    std::cout << "case 15 (an undo asks before it replaces newer work) OK\n";
 
     std::cout << "edit_session_registry_test: all cases passed\n";
     return 0;

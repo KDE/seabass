@@ -3655,6 +3655,17 @@ if(TARGET seabass_edit)
     set_tests_properties(record_rekordbox_baseline_change_test PROPERTIES LABELS "integration"
         ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
 
+    # #413: Undo Last Save on real databases asks nothing when only the
+    # pages read them since, and asks when a row was changed.
+    add_executable(undo_real_databases_test tests/undo_real_databases_test.cpp)
+    target_include_directories(undo_real_databases_test PRIVATE src tests)
+    target_link_libraries(undo_real_databases_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core
+        Qt6::Gui Qt6::Concurrent Qt6::Qml Qt6::Test)
+    add_test(NAME undo_real_databases_test COMMAND undo_real_databases_test
+        ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
+    set_tests_properties(undo_real_databases_test PROPERTIES LABELS "integration" TIMEOUT 900
+        ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
+
     # #476: a stick backup restored over a younger Sync after Rekordbox
     # Export record. Sync then asks as with no record (a rating, a cue, a
     # playlist); a failed music file still takes the record away, and a

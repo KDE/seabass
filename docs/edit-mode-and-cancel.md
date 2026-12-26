@@ -82,7 +82,9 @@ idle ----stage()---- editing ----save()---- writing
 3. **Backups happen once per file per save** (`SaveContext::backupOnce`),
    and the set of backups made by one save is the unit "Undo Last Save"
    restores (`RestoreBackupsChange`). All or nothing: if any record of
-   that set is gone, nothing is restored and the undo says which; the
+   that set is gone, nothing is restored and the undo says which. Where
+   those files no longer look the way the save left them, because the
+   stick was in a player or another program, the undo asks first; the
    space release after a save never takes one of that save's records.
 4. **Reads that are cancelled leave nothing behind.** Readers throw
    `OperationCancelled` at the next track; `LibraryCatalogCache` never

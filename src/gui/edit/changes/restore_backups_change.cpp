@@ -5,6 +5,7 @@
 #include "gui/edit/changes/restore_backups_change.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <set>
@@ -26,6 +27,85 @@
 
 namespace seabass::gui
 {
+
+namespace
+{
+
+FileMark markOf(const std::string &file)
+{
+    const std::filesystem::path path = pathFromUtf8(file);
+    std::error_code ec;
+    FileMark mark;
+    mark.size = std::filesystem::file_size(path, ec);
+    if (ec) {
+        return {};
+    }
+    mark.written = std::filesystem::last_write_time(path, ec);
+    // An empty log beside a database holds nothing: opening one to read it
+    // may leave it there or take it away.
+    mark.there = mark.size > 0 || !(file.ends_with("-wal") || file.ends_with("-journal"));
+    return mark;
+}
+
+}  // namespace
+
+FileMarks marksOf(const std::vector<UndoableBackup> &backups)
+{
+    FileMarks marks;
+    const auto mark = [&](const std::string &file) {
+        marks[file] = markOf(file);
+        if (file.ends_with(".db")) {
+            for (const char *log : {"-wal", "-journal"}) {
+                marks[file + log] = markOf(file + log);
+            }
+        }
+    };
+    for (const UndoableBackup &backup : backups) {
+        infrastructure::backup::FilesystemBackupStore store(backup.backupDir.toStdString());
+        for (const application::BackupRecord &record : store.list()) {
+            if (record.id == backup.id.toStdString()) {
+                std::for_each(record.filePaths.begin(), record.filePaths.end(), mark);
+                std::for_each(record.absentPaths.begin(), record.absentPaths.end(), mark);
+            }
+        }
+    }
+    return marks;
+}
+
+QStringList changedSince(const FileMarks &marks)
+{
+    QStringList libraries;
+    int others = 0;
+    for (const auto &[file, before] : marks) {
+        const FileMark now = markOf(file);
+        // FAT keeps times to two seconds, and a stick that was out reads
+        // them back rounded.
+        if (now.there == before.there
+            && (!now.there
+                || (now.size == before.size
+                    && std::chrono::abs(now.written - before.written) <= std::chrono::seconds(2)))) {
+            continue;
+        }
+        const std::string name = pathToUtf8(pathFromUtf8(file).filename());
+        QString library;
+        if (name.starts_with("export.pdb") || name.starts_with("exportExt.pdb")) {
+            library = QStringLiteral("the rekordbox library");
+        } else if (name.starts_with("exportLibrary.db")) {
+            library = QStringLiteral("OneLibrary");
+        } else if (pathToUtf8(pathFromUtf8(file).parent_path().filename()) == "Database2") {
+            library = QStringLiteral("the Engine DJ library");
+        }
+        if (library.isEmpty()) {
+            ++others;
+        } else if (!libraries.contains(library)) {
+            libraries << library;
+        }
+    }
+    if (others > 0) {
+        libraries << (others == 1 ? QStringLiteral("1 other file") : QStringLiteral("%1 other files").arg(others));
+    }
+    return libraries;
+}
 
 RestoreBackupsChange::RestoreBackupsChange(std::vector<UndoableBackup> backups) : m_backups(std::move(backups)) {}
 

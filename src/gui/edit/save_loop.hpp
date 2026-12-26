@@ -14,6 +14,7 @@
 
 #include "gui/edit/pending_change.hpp"
 #include "gui/edit/save_context.hpp"
+#include "gui/undo_tracking.hpp"
 
 namespace seabass::gui
 {
@@ -43,6 +44,8 @@ struct SaveLoopResult
     // lands whole or not at all; see SaveContext::rollBackSave().
     bool rolledBack = false;
     std::vector<UndoableBackup> backups;
+    // How the files an undo would replace were left; filled by the session.
+    FileMarks leftAs;
     // Bytes freed by releasing old automatic backups after this save,
     // which only happens when the stick was below its headroom. Worth
     // surfacing because the user's undo history just got shorter -- but

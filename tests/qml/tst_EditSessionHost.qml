@@ -42,7 +42,8 @@ TestCase {
             property bool interruptedSave: false
             function save() { calls.push("save"); }
             function discard() { calls.push("discard"); dirty = false; pendingCount = 0; state = "idle"; }
-            function undoLastSave() { calls.push("undoLastSave"); }
+            signal undoNeedsAnswer(var changed)
+            function undoLastSave(anyway) { calls.push(anyway === true ? "undoLastSave:anyway" : "undoLastSave"); }
             function cancelWrite() { calls.push("cancelWrite"); }
         }
     }
@@ -371,6 +372,23 @@ TestCase {
         button.clicked();
         compare(session.calls.slice(-2).join(","), "discard,undoLastSave");
         compare(session.dirty, false);
+    }
+
+    // Undo over what a player or another program wrote since is asked
+    // about, and only the button that says so goes ahead (#413).
+    function test_undoOverNewerWorkIsAsked() {
+        const t = makeHost();
+        const dialog = findByObjectName(t.host, "undoOverNewerDialog");
+        t.session.undoNeedsAnswer(["the rekordbox library", "2 other files"]);
+        tryCompare(dialog, "opened", true);
+        verify(dialog.detailText.includes("the rekordbox library, 2 other files."), dialog.detailText);
+        findByObjectName(dialog, "keepNewerButton").clicked();
+        tryCompare(dialog, "opened", false);
+        verify(!t.session.calls.some(call => call.startsWith("undoLastSave")), "nothing is undone");
+        t.session.undoNeedsAnswer(["the rekordbox library"]);
+        tryCompare(dialog, "opened", true);
+        findByObjectName(dialog, "undoAnywayButton").clicked();
+        compare(t.session.calls[t.session.calls.length - 1], "undoLastSave:anyway");
     }
 
     function test_closesTheSessionOnDestruction() {

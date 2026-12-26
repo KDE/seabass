@@ -377,6 +377,25 @@ Item {
         }
     }
 
+    // The stick was in a player or another program since the save: its
+    // undo would take that work away with it (#413).
+    MessageDialog {
+        id: undoOverNewerDialog
+        objectName: "undoOverNewerDialog"
+        property var changed: []
+        severity: SeabassDialog.Warning
+        destructive: true
+        title: "Undo last save"
+        headline: "The stick was changed after that save. Undo anyway?"
+        detailText: "Changed since then: " + undoOverNewerDialog.changed.join(", ")
+            + ".\n\nUndo puts these back as they were before the save. What was changed in them since then is lost."
+        acceptText: "Undo anyway"
+        acceptObjectName: "undoAnywayButton"
+        rejectText: "Keep as it is"
+        rejectObjectName: "keepNewerButton"
+        onAccepted: host.session.undoLastSave(true)
+    }
+
     UnsavedChangesDialog {
         id: unsavedDialog
         objectName: "unsavedDialog"
@@ -483,6 +502,10 @@ Item {
                 return;
             }
             summaryDialog.show(summary);
+        }
+        function onUndoNeedsAnswer(changed) {
+            undoOverNewerDialog.changed = changed;
+            undoOverNewerDialog.open();
         }
         function onLockRefused(holder) {
             lockedDialog.openFor(host.libraryId, holder);

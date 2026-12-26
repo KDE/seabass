@@ -6,11 +6,20 @@
 
 #include <vector>
 
+#include <QStringList>
+
 #include "gui/edit/pending_change.hpp"
 #include "gui/undo_tracking.hpp"
 
 namespace seabass::gui
 {
+
+// Every file those backups would put back or take away, and a database's
+// log beside it, as they are now.
+FileMarks marksOf(const std::vector<UndoableBackup> &backups);
+// The files that no longer look the way they are marked, in words for the
+// user: each library once, the rest counted. Empty if none.
+QStringList changedSince(const FileMarks &marks);
 
 // The undo of one save ("Undo Last Save"): puts every file that save backed
 // up back the way it was, newest backup first.

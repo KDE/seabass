@@ -174,8 +174,10 @@ public:
     Q_INVOKABLE void cancelWrite();
     // Stages one change that restores every backup the last save made,
     // then saves -- so undo gets the lock, the progress and the summary
-    // for free.
-    Q_INVOKABLE void undoLastSave();
+    // for free. Where the files changed since that save -- in a player,
+    // in another program -- it asks with undoNeedsAnswer() instead, and
+    // goes ahead only when called with `overNewerWork` (#413).
+    Q_INVOKABLE void undoLastSave(bool overNewerWork = false);
 
     // Registry plumbing.
     void addRef() { ++m_refs; }
@@ -202,6 +204,8 @@ signals:
     void changeApplied(const QString &changeId);
     void saveFinished(const QVariantMap &summary);
     void changesDiscarded();
+    // changed: what the undo would replace, in words.
+    void undoNeedsAnswer(const QStringList &changed);
     // holder: {instanceId, hostname, pid, stickLabel, startedAtUtc}
     void lockRefused(const QVariantMap &holder);
     // A second page tried to stage into a library another page is already
@@ -229,6 +233,9 @@ private:
     QFutureWatcher<infrastructure::backup::StickSpace> m_stickSpaceWatcher;
     std::vector<std::shared_ptr<PendingChange>> m_changes;
     std::vector<UndoableBackup> m_lastBackups;
+    // The files of m_lastBackups as that save left them. Empty for a save
+    // an earlier session made: what it left is not known then.
+    FileMarks m_lastLeftAs;
     // m_lastBackups belong to a save that did not finish; see
     // adoptInterruptedSave() and undoLastSave().
     bool m_interruptedSave = false;

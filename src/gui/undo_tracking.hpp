@@ -4,6 +4,11 @@
 
 #pragma once
 
+#include <cstdint>
+#include <filesystem>
+#include <map>
+#include <string>
+
 #include <QString>
 
 #include <vector>
@@ -23,5 +28,15 @@ struct UndoableBackup
     QString backupDir;
     QString id;
 };
+
+// What a file looks like from outside: enough to tell that something wrote
+// it since.
+struct FileMark
+{
+    bool there = false;
+    std::uintmax_t size = 0;
+    std::filesystem::file_time_type written;
+};
+using FileMarks = std::map<std::string, FileMark>;
 
 }  // namespace seabass::gui
