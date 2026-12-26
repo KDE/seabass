@@ -69,6 +69,9 @@
 //     as unread.
 // 16. recordGenresAlone without a stick root writes nothing (not the
 //     companion under the working directory).
+// 17. Restore Metadata's genre (#368 S5), as the Restore page plans it.
+// 18. #474 twins recorded under keys of their own: a twin written and not
+//     read back is forgotten, a genre agreed for its exact path recorded.
 
 #include <QCoreApplication>
 
@@ -1234,6 +1237,32 @@ int main(int argc, char **argv)
         }
         std::cout << "case 17 (Restore Metadata's genre: against Engine's own row, left alone when changed or "
                      "unread, carried when the libraries differ, undone) OK\n";
+    }
+
+    // 18. #474: two files that share a path key are recorded under keys of
+    //     their own (RecordRekordboxBaselineChange::keyTracksBy), while
+    //     genresFrom speaks of the plain key. A twin written and not read
+    //     back is forgotten under its own key too, never carried; a genre
+    //     agreed for its exact path is recorded under its own key.
+    {
+        const std::string composed = "Contents/Caf\xc3\xa9.mp3";
+        const std::string decomposed = "Contents/Cafe\xcc\x81.mp3";
+        const std::string plain = key(composed);
+        // Each file's own key is its path as spelled (StickTrackKeys).
+        const GenreTrack a{composed, composed};
+        const GenreTrack b{decomposed, decomposed};
+        assert(a.first != plain && b.first != plain && key(decomposed) == plain);
+        GenresAfterCommit written;
+        written.unknownKeys = {plain};  // what genresFrom says of a written twin (case 2)
+        written.changed = true;
+        const auto forgotten =
+            infrastructure::local::genresToRecord({a, b}, {{a, "House"}, {b, "Techno"}}, written);
+        assert(forgotten.empty() && "a twin written and not read back: nothing carried under its own key");
+        GenresAfterCommit agreed;
+        agreed.agreed = {{GenreTrack{plain, composed}, "Deep"}};
+        const auto found = infrastructure::local::genresToRecord({a}, {{a, "House"}}, agreed);
+        assert(found == (std::map<GenreTrack, std::string>{{a, "Deep"}}) && "agreed for its path: recorded under its own key");
+        std::cout << "case 18 (twins under keys of their own: forgotten when written, agreed by the exact path) OK\n";
     }
 
     std::cout << "genres_after_commit_test: all passed\n";
