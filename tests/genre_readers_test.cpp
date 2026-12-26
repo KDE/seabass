@@ -263,6 +263,78 @@ void pdbDanglingCase(const fs::path &fixture, const fs::path &scratch)
     std::cout << "pdb dangling genre_id: unread, and Sync plans nothing on it OK\n";
 }
 
+// One damaged row in a lookup table of export.pdb (#506): a long ASCII
+// header whose length is shorter than the header itself, which the string
+// reader refuses with std::length_error. The whole list used to stop at it
+// and Browse showed a DJ nothing. Every track must still come back; the
+// tracks naming the damaged row lose that one field, and a genre says so
+// (genreUnread), where an empty one would read as "no genre".
+enum class Lookup { Genre, Artist, Album, Key };
+
+void pdbDamagedLookupCase(const fs::path &fixture, const fs::path &scratch, Lookup which, const char *label)
+{
+    const fs::path stick = scratch / (std::string("pdb-damaged-") + label);
+    const fs::path pdb = stick / "PIONEER" / "rekordbox" / "export.pdb";
+    fs::create_directories(pdb.parent_path());
+    fs::copy_file(fixture / "stick" / "PIONEER" / "rekordbox" / "export.pdb", pdb);
+    const std::string broken = "Zzbroken";
+    {
+        PdbRowWriter writer(pathToUtf8(pdb));
+        const auto add = [&](const char *title, bool damaged) {
+            PdbRowWriter::NewTrack t;
+            t.pathOnStick = std::string("/Contents/A/B/") + title + ".mp3";
+            t.title = title;
+            t.date = "2026-12-25";
+            t.artist = which == Lookup::Artist && damaged ? broken : "Fine Artist";
+            t.album = which == Lookup::Album && damaged ? broken : "Fine Album";
+            t.genre = which == Lookup::Genre && damaged ? broken : "Fine Genre";
+            t.key = which == Lookup::Key && damaged ? broken : "Fm";
+            (void)writer.addTrack(t);
+        };
+        add("d-whole-a", false);
+        add("d-damaged", true);
+        add("d-whole-b", false);
+        assert(writer.commit());
+    }
+    std::string bytes;
+    {
+        std::ifstream in(pdb, std::ios::binary);
+        bytes.assign(std::istreambuf_iterator<char>(in), {});
+    }
+    const std::string named = std::string("\x13") + broken;  // short ASCII: (8 + 1) * 2 + 1
+    const auto at = bytes.find(named);
+    assert(at != std::string::npos && bytes.find(named, at + 1) == std::string::npos && "one row spells it");
+    bytes[at] = '\x40';
+    bytes[at + 1] = '\x01';
+    bytes[at + 2] = '\0';
+    {
+        std::ofstream out(pdb, std::ios::binary | std::ios::trunc);
+        out << bytes;
+    }
+    infrastructure::rekordbox::KaitaiRekordboxReader reader(pathToUtf8(stick / "PIONEER"));
+    const auto tracks = reader.readAll();
+    assert(tracks.size() == 14 && "every track comes back, the damaged row stops nothing");
+    int seen = 0;
+    for (const auto &t : tracks) {
+        if (t.title.rfind("d-", 0) != 0) {
+            assert(!t.genreUnread && "the fixture's own rows are whole");
+            continue;
+        }
+        ++seen;
+        const bool damaged = t.title == "d-damaged";
+        assert((t.genreUnread) == (damaged && which == Lookup::Genre) && "only a genre says it was unreadable");
+        assert((t.genre.empty()) == (damaged && which == Lookup::Genre));
+        assert((t.artist == "Fine Artist") == !(damaged && which == Lookup::Artist));
+        assert((t.album == "Fine Album") == !(damaged && which == Lookup::Album));
+        assert((t.key == "Fm") == !(damaged && which == Lookup::Key));
+        if (!damaged) {
+            assert(t.genre == "Fine Genre" && t.artist == "Fine Artist" && t.album == "Fine Album" && t.key == "Fm");
+        }
+    }
+    assert(seen == 3);
+    std::cout << "pdb damaged " << label << " row: the list still reads OK\n";
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2) {
@@ -274,6 +346,10 @@ int main(int argc, char **argv)
     fs::remove_all(scratch);
     pdbCase(fixture, scratch);
     pdbDanglingCase(fixture, scratch);
+    pdbDamagedLookupCase(fixture, scratch, Lookup::Genre, "genre");
+    pdbDamagedLookupCase(fixture, scratch, Lookup::Artist, "artist");
+    pdbDamagedLookupCase(fixture, scratch, Lookup::Album, "album");
+    pdbDamagedLookupCase(fixture, scratch, Lookup::Key, "key");
     oneLibraryCase(fixture, scratch);
     engineCase(scratch);
     fs::remove_all(scratch);
