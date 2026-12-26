@@ -6,6 +6,7 @@
 
 #include <filesystem>
 #include <string>
+#include <system_error>
 
 namespace seabass::infrastructure
 {
@@ -19,16 +20,16 @@ namespace seabass::infrastructure
 // theoretical difference. Its exFAT driver hands out decomposed names
 // from a directory read ("Ko" + U+0308 for the "ö" in "Kölsch") and
 // resolves either spelling for stat, but unlink and rmdir take only the
-// composed one and answer ENOENT for the spelling the directory read
-// just produced. An exact restore counted 42 folders as removed that
+// one the name is stored in, composed or decomposed, and answer ENOENT
+// for the other. An exact restore counted 42 folders as removed that
 // were still on the stick, and said so in its summary; Clean Up would
 // have told someone a track was deleted when it was not.
 //
 // So: remove, then look. If the entry is still there, retry the composed
-// spelling of its name -- but only once the filesystem itself confirms
-// the two names are one entry, so that on a filesystem where they are
-// two files (ext4, APFS) nothing else is touched. There the first remove
-// worked anyway.
+// spelling of its name and the one its folder lists -- but only once the
+// filesystem itself confirms the two names are one entry, so that where
+// they are two files (ext4) nothing else is touched. There the first
+// remove worked anyway.
 //
 // Paths are long-path prefixed here, so callers do not have to: a track
 // under a long artist/album path can sit past Windows' MAX_PATH, where
@@ -38,5 +39,10 @@ namespace seabass::infrastructure
 // carries a reason fit to show a person -- never the empty string, and
 // never "The operation completed successfully".
 bool removeEntry(const std::filesystem::path &target, std::string &failure);
+
+// std::filesystem::rename() for a file Seabass did not name itself. macOS's
+// FAT32 driver renames only by the spelling the name is stored in (#478), so
+// a "no such file" for a file that is there is retried as removeEntry() does.
+void renameEntry(const std::filesystem::path &from, const std::filesystem::path &to, std::error_code &ec);
 
 }  // namespace seabass::infrastructure

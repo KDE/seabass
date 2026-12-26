@@ -6599,6 +6599,18 @@ endif()
         set_tests_properties(moved_file_change_test PROPERTIES TIMEOUT 2400)
     endif()
 
+    # #478: accented names on FAT32 and exFAT, on a disk image the script makes
+    # and removes. macOS only: the behaviour is its filesystem drivers'.
+    if(APPLE)
+        add_executable(name_forms_volume_test tests/name_forms_volume_test.cpp)
+        target_include_directories(name_forms_volume_test PRIVATE src tests)
+        target_link_libraries(name_forms_volume_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB ${CMAKE_DL_LIBS})
+        foreach(volume exfat fat32)
+            add_test(NAME name_forms_${volume}_test
+                COMMAND ${CMAKE_SOURCE_DIR}/tests/macos_on_volume.sh ${volume} $<TARGET_FILE:name_forms_volume_test>)
+        endforeach()
+    endif()
+
     # #105: a track's rating and comment edited in Browse, written into
     # all three catalogs of a copy of the fixture, undone and rolled back.
     add_executable(track_field_edit_change_test tests/track_field_edit_change_test.cpp)

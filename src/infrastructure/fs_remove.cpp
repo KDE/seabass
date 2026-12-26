@@ -7,7 +7,9 @@
 #include "application/path_key.hpp"
 #include "infrastructure/long_paths.hpp"
 
+#include <algorithm>
 #include <system_error>
+#include <vector>
 
 namespace seabass::infrastructure
 {
@@ -44,6 +46,37 @@ bool stillThere(const fs::path &prefixed)
     return !fs::status_known(status) || fs::exists(status);
 }
 
+// The other spellings of `target`'s name under which the volume may have
+// stored the entry it resolves `target` to (composed or decomposed accented
+// letters): a Mac finds it by either, and then removes (exFAT) or renames
+// (FAT32) it by the stored one only (#478). Composed, as Windows and Linux
+// write names, and as the folder lists it, which is how a Mac wrote it.
+std::vector<fs::path> otherSpellings(const fs::path &target)
+{
+    std::vector<fs::path> spellings;
+    const auto add = [&](const fs::path &candidate) {
+        // equivalent() confirms one inode, not one directory entry, and it
+        // resolves symlinks -- hence the check for one, so that a link
+        // pointing at the same file is never the thing that gets acted on.
+        std::error_code linkEc;
+        std::error_code sameEc;
+        if (candidate != target && std::find(spellings.begin(), spellings.end(), candidate) == spellings.end()
+            && !fs::is_symlink(fs::symlink_status(longPathSafe(candidate), linkEc))
+            && fs::equivalent(longPathSafe(target), longPathSafe(candidate), sameEc) && !sameEc) {
+            spellings.push_back(candidate);
+        }
+    };
+    add(fromUtf8(application::composedPathSpelling(toUtf8(target))));
+    const std::string name = application::composedPathSpelling(toUtf8(target.filename()));
+    std::error_code ec;
+    for (fs::directory_iterator it(longPathSafe(target.parent_path()), ec), end; !ec && it != end; it.increment(ec)) {
+        if (application::composedPathSpelling(toUtf8(it->path().filename())) == name) {
+            add(target.parent_path() / it->path().filename());
+        }
+    }
+    return spellings;
+}
+
 }  // namespace
 
 bool removeEntry(const fs::path &target, std::string &failure)
@@ -63,22 +96,13 @@ bool removeEntry(const fs::path &target, std::string &failure)
         if (!stillThere(prefixed)) {
             return true;
         }
-        const fs::path composed = fromUtf8(application::composedPathSpelling(toUtf8(target)));
-        std::error_code linkEc;
-        if (composed != target && !fs::is_symlink(fs::symlink_status(longPathSafe(composed), linkEc))) {
-            // equivalent() confirms one inode, not one directory entry,
-            // and it resolves symlinks -- hence the check above, so that
-            // a link pointing at the same file is never the thing that
-            // gets deleted.
-            std::error_code sameEc;
-            if (fs::equivalent(prefixed, longPathSafe(composed), sameEc) && !sameEc) {
-                std::error_code composedEc;
-                if (fs::remove(longPathSafe(composed), composedEc)) {
-                    return true;
-                }
-                if (composedEc) {
-                    ec = composedEc;
-                }
+        for (const fs::path &spelling : otherSpellings(target)) {
+            std::error_code spellingEc;
+            if (fs::remove(longPathSafe(spelling), spellingEc)) {
+                return true;
+            }
+            if (spellingEc) {
+                ec = spellingEc;
             }
         }
     }
@@ -88,6 +112,25 @@ bool removeEntry(const fs::path &target, std::string &failure)
     // front of a person as the reason their file could not be deleted.
     failure = ec ? ec.message() : "the filesystem removed nothing and reported no error";
     return false;
+}
+
+void renameEntry(const fs::path &from, const fs::path &to, std::error_code &ec)
+{
+    const fs::path destination = longPathSafe(to);
+    fs::rename(longPathSafe(from), destination, ec);
+    // "No such file" for a file that is there: the spelling (#478), or a
+    // destination folder that is missing, which no other spelling changes.
+    if (ec != std::errc::no_such_file_or_directory || !stillThere(longPathSafe(from))) {
+        return;
+    }
+    for (const fs::path &spelling : otherSpellings(from)) {
+        std::error_code spellingEc;
+        fs::rename(longPathSafe(spelling), destination, spellingEc);
+        if (!spellingEc) {
+            ec.clear();
+            return;
+        }
+    }
 }
 
 }  // namespace seabass::infrastructure

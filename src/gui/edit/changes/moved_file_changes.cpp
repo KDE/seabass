@@ -25,6 +25,7 @@
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/qt_path.hpp"
+#include "infrastructure/fs_remove.hpp"
 #include "infrastructure/paths/presence.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/cleanup/stick_containment.hpp"
@@ -353,7 +354,7 @@ ChangeOutcome RelocateMovedFileChange::apply(SaveContext &ctx)
     // failed save know to move it back.
     ctx.noteMoved(m_file.filePath, m_finding.expectedPath, label);
     if (!infrastructure::retryWhileOpen(m_file.filePath, [&] {
-            fs::rename(from, to, ec);
+            infrastructure::renameEntry(from, to, ec);
             return !ec;
         })) {
         return ChangeOutcome::failure(QStringLiteral("Could not move %1 to %2%3: %4")

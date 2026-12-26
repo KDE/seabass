@@ -128,6 +128,9 @@ const std::map<std::string, Entry> &knownWriters()
         {"infrastructure/engine/libdjinterop_engine_library_creator.cpp",
          {Kind::NotesItself, "a new Engine Library's databases and covers; the m.db copied onto a stick is noted"}},
         {"infrastructure/engine/libdjinterop_engine_reader.cpp", {Kind::NeverAnalysis, "a cover cached on the computer"}},
+        {"infrastructure/fs_remove.cpp",
+         {Kind::NeverAnalysis, "the rename that finds a name's stored spelling; its callers are listed here themselves"}},
+        {"infrastructure/fs_remove.hpp", {Kind::NeverAnalysis, "the declaration of the same"}},
         {"infrastructure/local/analysis_backup.cpp",
          {Kind::NotesItself, "puts a kept analysis set back on a stick by rename, all or nothing (#149)"}},
         {"infrastructure/local/analysis_ledger_file.cpp", {Kind::NeverAnalysis, "sets a ledger that does not read aside"}},
@@ -183,7 +186,7 @@ const std::regex &rawWrite()
         // A POSIX descriptor opened for writing.
         R"(|\bO_(WRONLY|RDWR|TRUNC|APPEND)\b)"
         // Renames, links and replacements under other names.
-        R"(|\brename\(|\b_wrename\(|\bMoveFile(W|A)?\(|\bReplaceFile(W|A)?\(|\bCreateHardLink(W|A)?\()"
+        R"(|\brename\(|\brenameEntry\(|\b_wrename\(|\bMoveFile(W|A)?\(|\bReplaceFile(W|A)?\(|\bCreateHardLink(W|A)?\()"
         R"(|\bcreate_(hard_link|symlink|directory_symlink)\(|\bQFile::link\b|\bresize_file\()"
         // Qt's other ways to create or cut a file.
         R"(|QIODevice::Truncate|QIODevice::NewOnly|\bQTemporaryFile\b)"

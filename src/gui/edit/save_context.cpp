@@ -1900,7 +1900,7 @@ std::string SaveContext::setAside(const std::string &file, const std::string &la
     }
     ec.clear();
     if (!infrastructure::retryWhileOpen(file, [&] {
-            fs::rename(from, infrastructure::longPathSafe(pathFromUtf8(aside)), ec);
+            infrastructure::renameEntry(pathFromUtf8(file), pathFromUtf8(aside), ec);
             return !ec;
         })) {
         throw std::runtime_error("could not set " + file + " aside" + infrastructure::lastReplaceNote() + ": "
@@ -2020,7 +2020,7 @@ std::optional<QString> SaveContext::putBackMoves(std::vector<Move> &moves, int &
         } else {
             std::error_code moveEc;
             if (!infrastructure::retryWhileOpen(it->to, [&] {
-                    fs::rename(to, from, moveEc);
+                    infrastructure::renameEntry(to, from, moveEc);
                     forgetWrittenFile(it->from);
                     forgetWrittenFile(it->to);
                     return !moveEc;

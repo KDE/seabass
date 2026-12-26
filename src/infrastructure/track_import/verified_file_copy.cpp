@@ -19,6 +19,7 @@
 
 #include "application/path_key.hpp"
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/fs_remove.hpp"
 #include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -441,8 +442,8 @@ std::vector<fs::path> sweep(const fs::path &stickRoot, const fs::path &folder)
         }
     }
     for (const fs::path &leftover : leftovers) {
-        std::error_code removeEc;
-        if (fs::remove(longPathSafe(leftover), removeEc) && !removeEc) {
+        std::string failure;
+        if (removeEntry(leftover, failure)) {
             removed.push_back(leftover);
         }
     }
