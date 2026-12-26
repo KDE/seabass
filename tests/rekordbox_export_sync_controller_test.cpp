@@ -484,10 +484,11 @@ void testProposalTicksAndAnswers(const fs::path &fixture)
     assert(controller.checkedCount() == FixtureChecked);
     assert(controller.sectionCheckedCounts().value(QStringLiteral("membership")).toInt() == FixtureMembership);
     controller.setSectionIncluded(QStringLiteral("membership"), false);
-    assert(controller.checkedCount() == FixtureChecked - FixtureMembership);
+    assert(controller.checkedCount() == FixtureChecked - FixtureMembership - 1);
     assert(controller.sectionCheckedCounts().value(QStringLiteral("membership")).toInt() == 0);
-    assert(controller.sectionCheckedCounts().value(QStringLiteral("playlists")).toInt() == FixtureCreates);
-    assert(included(controller, create) && "unticking members leaves their playlist");
+    assert(controller.sectionCheckedCounts().value(QStringLiteral("playlists")).toInt() == FixtureCreates - 1
+           && "unticking members leaves their playlist");
+    assert(!included(controller, create) && "but for the one only a member had ticked again");
     controller.setSectionIncluded(QStringLiteral("playlists"), false);
     controller.setSectionIncluded(QStringLiteral("membership"), true);
     assert(included(controller, create) && "a section ticked brings what it depends on");
@@ -2378,12 +2379,104 @@ void testPlacesFollowTheirTrack()
     tick("member:8:a", true);
     assert(ticked() == (Keys{"track:a", "member:8:a"}));
 
+    // What a tick brought along goes with the last row that needs it,
+    // whichever tick that was: no empty playlist or folder, no track nobody
+    // chose.
+    tick("member:8:a", false);
+    assert(ticked().empty());
+    for (const Row &row : model.rows()) {
+        assert(row.touched == (row.header.key == "member:8:a") && "only the place was decided by hand");
+    }
+    fresh();
+    tick("track:a", true);
+    tick("member:7:a", false);
+    assert(ticked() == (Keys{"track:a", "member:8:a"}) && "the only place in the playlist unticked by hand");
+    fresh();
+    tick("member:7:a", true);
+    assert(ticked() == (Keys{"track:a", "member:7:a", "playlist:3", "playlist:7"}));
+    tick("track:a", false);
+    assert(ticked().empty() && "a place ticked by hand, then its track unticked");
+    fresh();
+    tick("track:a", true);
+    tick("playlist:7", false);
+    assert(ticked() == (Keys{"track:a", "member:8:a"}) && "the folder of a playlist unticked by hand");
+
     // All new tracks at once.
     fresh();
     model.setSectionIncluded(Section::TracksToAdd, true);
     assert(ticked() == both);
     model.setSectionIncluded(Section::TracksToAdd, false);
     assert(ticked().empty());
+
+    // Not one the DJ is known to have deleted, nor what would bring it, nor
+    // a playlist with nothing else in it. By hand, still.
+    const auto deleted = [&proposal](std::size_t track) {
+        const std::string name = proposal.tracksToAdd[track].pathKey;
+        proposal.tracksToAdd[track].header.reason = d::EngineUpdateReason::DeletedBefore;
+        proposal.tracksToAdd[track].header.forDeletedTrack = true;
+        for (auto &place : proposal.membership) {
+            place.header.forDeletedTrack = place.header.forDeletedTrack || place.pathKey == name;
+        }
+    };
+    const auto leftOut = [&model](const char *section) {
+        return model.sectionLeftOutCounts().value(QString::fromLatin1(section)).toInt();
+    };
+    deleted(0);
+    fresh();
+    assert(leftOut("tracksToAdd") == 1 && leftOut("membership") == 2 && leftOut("playlists") == 0);
+    model.setSectionIncluded(Section::TracksToAdd, true);
+    assert(ticked() == (Keys{"track:b", "member:7:b", "playlist:3", "playlist:7"}));
+    fresh();
+    model.setSectionIncluded(Section::Membership, true);
+    assert(ticked() == (Keys{"track:b", "member:7:b", "playlist:3", "playlist:7"}));
+    tick("track:a", true);
+    assert(ticked() == both && leftOut("tracksToAdd") == 0 && leftOut("membership") == 0);
+    deleted(1);
+    for (auto &create : proposal.playlistsToCreate) {
+        create.header.forDeletedTrack = true;
+    }
+    fresh();
+    assert(leftOut("tracksToAdd") == 2 && leftOut("membership") == 3 && leftOut("playlists") == 2);
+    for (const Section section : {Section::Playlists, Section::TracksToAdd, Section::Membership}) {
+        model.setSectionIncluded(section, true);
+        assert(ticked().empty());
+    }
+    tick("track:b", true);
+    assert(leftOut("playlists") == 0);
+    assert(ticked() == (Keys{"track:b", "member:7:b", "playlist:3", "playlist:7"}));
+
+    // Thousands of them in one playlist: the rows looked at follow the
+    // page's rows, not their square.
+    constexpr int Many = 5000;
+    proposal = {};
+    d::PlaylistCreate create;
+    create.header = header("playlist:7", {}, true);
+    create.path = "List";
+    proposal.playlistsToCreate.push_back(create);
+    for (int i = 0; i < Many; ++i) {
+        const std::string name = std::to_string(i);
+        d::TrackToAdd add;
+        add.header = header("track:" + name, {}, false);
+        add.pathKey = name;
+        proposal.tracksToAdd.push_back(add);
+        d::MembershipEdit place;
+        place.header = header("member:7:" + name, {"track:" + name, "playlist:7"}, true);
+        place.pathKey = name;
+        proposal.membership.push_back(place);
+    }
+    fresh();
+    for (const Section section : {Section::TracksToAdd, Section::Membership, Section::Playlists}) {
+        for (const bool on : {true, false}) {
+            const long long before = model.rowsVisitedForTests();
+            model.setSectionIncluded(section, on);
+            const long long visits = model.rowsVisitedForTests() - before;
+            if (visits > 40LL * Many) {
+                std::cerr << "section " << static_cast<int>(section) << (on ? " on: " : " off: ") << visits << " rows\n";
+            }
+            assert(visits <= 40LL * Many);
+            assert(section == Section::Playlists || model.checkedCount() == (on ? 2 * Many + 1 : 0));
+        }
+    }
 }
 
 // 19. #425: a row the last save left alone, changed on the stick since it was

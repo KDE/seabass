@@ -753,6 +753,7 @@ void RekordboxExportSyncListModel::setProposal(const domain::EngineUpdateProposa
 {
     beginResetModel();
     m_rows.clear();
+    m_links.reset();
     m_ordinals.clear();
     m_leftOutByHand.clear();
     m_stickRoot = stickRoot;
@@ -964,6 +965,7 @@ void RekordboxExportSyncListModel::clear()
 {
     beginResetModel();
     m_rows.clear();
+    m_links.reset();
     m_leftOutByHand.clear();
     endResetModel();
     emit countsChanged();
@@ -1004,23 +1006,10 @@ bool RekordboxExportSyncListModel::setIncluded(int rowIndex, bool included)
     if (!writable(start.section)) {
         return false;
     }
-    const bool newTrack = start.section == Section::TracksToAdd;
-    std::vector<int> tickedBefore;
-    if (newTrack && !included) {
-        for (const auto &row : m_rows) {
-            if (row.header.untickedWithTrack && row.included) {
-                tickedBefore.push_back(row.uid);
-            }
-        }
-    }
-    m_rows[static_cast<std::size_t>(rowIndex)].broughtByTrack = false;
-    const bool changed = setKeysIncluded({start.header.key}, included);
-    if (changed && newTrack) {
-        if (included) {
-            tickPlacesOf(start.header.key);
-        } else {
-            untickPlacesBrought(tickedBefore);
-        }
+    const std::string key = start.header.key;
+    const bool changed = setKeysIncluded({key}, included);
+    if (changed && included && start.section == Section::TracksToAdd) {
+        tickPlacesOf({key});
     }
     if (included && !m_changed.isEmpty()) {
         // Taken again: the item itself. What the tick brought along is
@@ -1038,66 +1027,87 @@ bool RekordboxExportSyncListModel::setIncluded(int rowIndex, bool included)
     return changed;
 }
 
-void RekordboxExportSyncListModel::tickPlacesOf(const std::string &key)
+const RekordboxExportSyncListModel::Links &RekordboxExportSyncListModel::links() const
 {
-    const auto free = [](const Row &row) {
-        return row.header.untickedWithTrack && !row.included && !row.touched && !row.changedSinceChosen;
-    };
-    // Whether a place's playlist, and the folders it is in, are there or
-    // may be ticked with it.
-    const std::function<bool(const std::string &)> mayBring = [&](const std::string &needed) {
-        return std::all_of(m_rows.begin(), m_rows.end(), [&](const Row &row) {
-            return !writable(row.section) || row.header.key != needed || row.included
-                || (free(row) && std::all_of(row.header.dependsOn.begin(), row.header.dependsOn.end(), mayBring));
-        });
-    };
-    std::vector<std::string> places;
-    std::vector<int> unticked;
-    for (const auto &row : m_rows) {
-        if (!writable(row.section) || !free(row)) {
+    if (m_links) {
+        return *m_links;
+    }
+    Links &made = m_links.emplace();
+    for (std::size_t i = 0; i < m_rows.size(); ++i) {
+        const Row &row = visited(i);
+        if (row.section == Section::Conflicts) {
+            for (const auto *conflict : conflictsOf(row)) {
+                made.conflictKeys.insert(conflict->header.key);
+            }
+        }
+        if (!writable(row.section)) {
             continue;
         }
-        unticked.push_back(row.uid);
-        const auto &needs = row.header.dependsOn;
-        if (std::find(needs.begin(), needs.end(), key) != needs.end() && std::all_of(needs.begin(), needs.end(), mayBring)) {
-            places.push_back(row.header.key);
+        made.byKey[row.header.key].push_back(i);
+        for (const auto *needs : {&row.header.dependsOn, &row.header.dependsOnOneOf}) {
+            for (const std::string &key : *needs) {
+                if (auto &by = made.neededBy[key]; key != row.header.key && (by.empty() || by.back() != i)) {
+                    by.push_back(i);
+                }
+            }
         }
     }
-    // One by one: a place that waits on an open conflict holds back no other.
-    for (const std::string &place : places) {
-        setKeysIncluded({place}, true);
-    }
-    for (const int uid : unticked) {
-        if (Row &row = m_rows[static_cast<std::size_t>(rowIndexOfUid(uid))]; row.included) {
-            row.broughtByTrack = true;
-        }
-    }
+    return made;
 }
 
-void RekordboxExportSyncListModel::untickPlacesBrought(const std::vector<int> &tickedBefore)
+const std::vector<std::size_t> &RekordboxExportSyncListModel::rowsOf(const std::string &key) const
 {
-    // A playlist brought along for its tracks goes with the last of them, or
-    // it would be made empty; then the folder it was in.
-    for (bool grew = true; grew;) {
-        grew = false;
-        for (std::size_t i = 0; i < m_rows.size() && !grew; ++i) {
-            const Row &playlist = m_rows[i];
-            if (playlist.section != Section::Playlists || !playlist.included || !playlist.broughtByTrack) {
-                continue;
+    static const std::vector<std::size_t> none;
+    const auto it = links().byKey.find(key);
+    return it == links().byKey.end() ? none : it->second;
+}
+
+const std::vector<std::size_t> &RekordboxExportSyncListModel::rowsNeeding(const std::string &key) const
+{
+    static const std::vector<std::size_t> none;
+    const auto it = links().neededBy.find(key);
+    return it == links().neededBy.end() ? none : it->second;
+}
+
+const RekordboxExportSyncListModel::Row &RekordboxExportSyncListModel::visited(std::size_t at) const
+{
+    ++m_rowsVisited;
+    return m_rows[at];
+}
+
+bool RekordboxExportSyncListModel::anyIncluded(const std::vector<std::string> &keys) const
+{
+    return std::any_of(keys.begin(), keys.end(), [this](const std::string &key) {
+        const auto &rows = rowsOf(key);
+        return std::any_of(rows.begin(), rows.end(), [this](std::size_t at) { return visited(at).included; });
+    });
+}
+
+bool RekordboxExportSyncListModel::comesWithItsTrack(const Row &row)
+{
+    return row.header.untickedWithTrack && !row.included && !row.touched && !row.changedSinceChosen;
+}
+
+void RekordboxExportSyncListModel::tickPlacesOf(const std::vector<std::string> &keys)
+{
+    // Whether what a place needs is there or may be ticked with it.
+    const std::function<bool(const std::string &)> mayBring = [&](const std::string &needed) {
+        const auto &rows = rowsOf(needed);
+        return std::all_of(rows.begin(), rows.end(), [&](std::size_t at) {
+            const Row &row = visited(at);
+            const auto &needs = row.header.dependsOn;
+            return row.included || (comesWithItsTrack(row) && std::all_of(needs.begin(), needs.end(), mayBring));
+        });
+    };
+    for (const std::string &key : keys) {
+        for (const std::size_t at : rowsNeeding(key)) {
+            const Row &row = visited(at);
+            const auto &needs = row.header.dependsOn;
+            if (comesWithItsTrack(row) && std::all_of(needs.begin(), needs.end(), mayBring)) {
+                // One by one: a place that waits on an open conflict holds
+                // back no other.
+                setKeysIncluded({row.header.key}, true, false);
             }
-            const std::string key = playlist.header.key;
-            const bool holdsAny = std::any_of(m_rows.begin(), m_rows.end(), [&key](const Row &row) {
-                const auto &needs = row.header.dependsOn;
-                return writable(row.section) && row.included && std::find(needs.begin(), needs.end(), key) != needs.end();
-            });
-            grew = !holdsAny && setKeysIncluded({key}, false);
-        }
-    }
-    // The person unticked the track, not these: ticked again, it brings them.
-    for (const int uid : tickedBefore) {
-        if (Row &row = m_rows[static_cast<std::size_t>(rowIndexOfUid(uid))]; !row.included) {
-            row.touched = false;
-            row.broughtByTrack = false;
         }
     }
 }
@@ -1182,33 +1192,51 @@ void RekordboxExportSyncListModel::applyChangedMarks()
     }
 }
 
-std::set<std::string> RekordboxExportSyncListModel::keysBringingMarked() const
+std::set<std::string> RekordboxExportSyncListModel::keysLeftOut(bool deletedToo) const
 {
     std::set<std::string> keys;
+    std::vector<std::string> pending;
+    const auto add = [&](const std::string &key) {
+        if (keys.insert(key).second) {
+            pending.push_back(key);
+        }
+    };
     for (const auto &row : m_rows) {
-        // Not one ticked already, through a row that needs it.
-        if (row.changedSinceChosen && !row.included) {
-            keys.insert(row.header.key);
+        // Not one ticked already, by hand or through a row that needs it.
+        const bool deleted = deletedToo && writable(row.section)
+            && row.header.reason == domain::EngineUpdateReason::DeletedBefore;
+        if ((row.changedSinceChosen || deleted) && !row.included) {
+            add(row.header.key);
         }
     }
-    const auto included = [this](const std::string &key) {
-        return std::any_of(m_rows.begin(), m_rows.end(), [&key](const Row &row) {
-            return writable(row.section) && row.included && row.header.key == key;
-        });
-    };
-    for (bool grew = !keys.empty(); grew;) {
-        grew = false;
-        for (const auto &row : m_rows) {
-            if (!writable(row.section) || keys.count(row.header.key)) {
-                continue;
-            }
+    // Per playlist only deleted tracks are in: the rows in it not left out.
+    std::map<std::string, std::size_t> others;
+    while (!pending.empty()) {
+        const std::string key = std::move(pending.back());
+        pending.pop_back();
+        for (const std::size_t at : rowsNeeding(key)) {
+            const Row &row = visited(at);
             const auto &all = row.header.dependsOn;
             const auto &one = row.header.dependsOnOneOf;
             // As setKeysIncluded() follows them.
-            if (std::any_of(all.begin(), all.end(), [&keys](const std::string &key) { return keys.count(key) != 0; })
-                || (!one.empty() && keys.count(one.front()) && std::none_of(one.begin(), one.end(), included))) {
-                keys.insert(row.header.key);
-                grew = true;
+            if (std::find(all.begin(), all.end(), key) != all.end()
+                || (!one.empty() && one.front() == key && !anyIncluded(one))) {
+                add(row.header.key);
+            }
+        }
+        if (!deletedToo) {
+            continue;
+        }
+        for (const std::size_t at : rowsOf(key)) {
+            for (const std::string &needed : visited(at).header.dependsOn) {
+                const auto &lists = rowsOf(needed);
+                const bool onlyDeleted = std::any_of(lists.begin(), lists.end(), [this](std::size_t list) {
+                    const Row &row = visited(list);
+                    return row.section == Section::Playlists && row.header.forDeletedTrack && !row.included;
+                });
+                if (onlyDeleted && --others.try_emplace(needed, rowsNeeding(needed).size()).first->second == 0) {
+                    add(needed);
+                }
             }
         }
     }
@@ -1235,16 +1263,25 @@ std::set<std::string> RekordboxExportSyncListModel::openConflictKeys() const
 
 bool RekordboxExportSyncListModel::setKeysIncluded(std::vector<std::string> keys, bool included, bool byHand)
 {
+    const std::set<std::string> chosen(keys.begin(), keys.end());
+    if (!m_links && !included) {
+        // An answer to a conflict nothing waits on, of which there may be
+        // thousands in one go: no need for the links.
+        const auto isChosen = [&chosen](const std::string &key) { return chosen.count(key) != 0; };
+        if (std::none_of(m_rows.begin(), m_rows.end(), [&](const Row &row) {
+                const auto &all = row.header.dependsOn;
+                const auto &one = row.header.dependsOnOneOf;
+                return writable(row.section) && row.included
+                    && (isChosen(row.header.key) || std::any_of(all.begin(), all.end(), isChosen)
+                        || std::any_of(one.begin(), one.end(), isChosen));
+            })) {
+            return false;
+        }
+    }
     if (included) {
         // What the tick would bring, by dependsOn: nothing of it while it
         // waits on an open conflict, whose answer decides it (#128). An
         // answer's own rows stand for the conflict's key.
-        std::set<std::string> open = openConflictKeys();
-        for (const auto &row : m_rows) {
-            if (writable(row.section)) {
-                open.erase(row.header.key);
-            }
-        }
         std::vector<std::string> pending = keys;
         std::set<std::string> seen;
         while (!pending.empty()) {
@@ -1253,62 +1290,87 @@ bool RekordboxExportSyncListModel::setKeysIncluded(std::vector<std::string> keys
             if (!seen.insert(key).second) {
                 continue;
             }
-            if (open.count(key)) {
+            const auto &rows = rowsOf(key);
+            if (rows.empty() && links().conflictKeys.count(key)) {
                 return false;
             }
-            for (const auto &row : m_rows) {
-                if (writable(row.section) && row.header.key == key) {
-                    pending.insert(pending.end(), row.header.dependsOn.begin(), row.header.dependsOn.end());
-                }
+            for (const std::size_t at : rows) {
+                const auto &needs = visited(at).header.dependsOn;
+                pending.insert(pending.end(), needs.begin(), needs.end());
             }
         }
     }
 
-    const auto anyIncluded = [this](const std::vector<std::string> &of) {
-        return std::any_of(m_rows.begin(), m_rows.end(), [&](const Row &row) {
-            return writable(row.section) && row.included && std::find(of.begin(), of.end(), row.header.key) != of.end();
-        });
-    };
     bool changed = false;
     std::vector<std::string> pending = std::move(keys);
     std::set<std::string> seen;
-    while (!pending.empty()) {
+    // Unticking: what the unticked rows needed.
+    std::set<std::string> maybeLeft;
+    while (!pending.empty() || !maybeLeft.empty()) {
+        if (pending.empty()) {
+            // Brought along and needed by nothing any more: a playlist would
+            // be made empty, and a deleted track come back.
+            const std::string key = std::move(maybeLeft.extract(maybeLeft.begin()).value());
+            const auto &rows = rowsOf(key);
+            const auto &needing = rowsNeeding(key);
+            if (std::any_of(rows.begin(), rows.end(), [this](std::size_t at) {
+                    return visited(at).included && visited(at).brought;
+                })
+                && std::none_of(needing.begin(), needing.end(), [this](std::size_t at) { return visited(at).included; })) {
+                pending.push_back(key);
+            } else {
+                continue;
+            }
+        }
         const std::string key = std::move(pending.back());
         pending.pop_back();
         if (!seen.insert(key).second) {
             continue;
         }
-        for (auto &row : m_rows) {
-            if (!writable(row.section)) {
-                continue;
-            }
-            if (row.header.key == key) {
-                // One item: every row of the key goes with it.
-                if (row.included != included) {
-                    row.included = included;
+        const bool itself = chosen.count(key) != 0;
+        // One item: every row of the key goes with it.
+        for (const std::size_t at : rowsOf(key)) {
+            Row &row = m_rows[at];
+            ++m_rowsVisited;
+            if (row.included != included) {
+                row.included = included;
+                // Brought along, and taken back when nothing needs it: not
+                // the person's choice, which stays what it was before.
+                if (itself || (!included && !row.brought)) {
                     row.touched = row.touched || byHand;
-                    row.untickedByMark = !byHand && !included;
-                    changed = true;
                 }
-                if (included) {
-                    // Ticking brings what it cannot be applied without.
-                    pending.insert(pending.end(), row.header.dependsOn.begin(), row.header.dependsOn.end());
-                    if (const auto &one = row.header.dependsOnOneOf; !one.empty() && !anyIncluded(one)) {
-                        pending.push_back(one.front());
-                    }
+                if (!included && !itself && !row.brought && row.header.untickedWithTrack) {
+                    row.touched = false;  // the person unticked its track, not this
                 }
-            } else if (!included && std::find(row.header.dependsOn.begin(), row.header.dependsOn.end(), key)
-                                        != row.header.dependsOn.end()) {
-                // Unticking takes what cannot be applied without it.
-                pending.push_back(row.header.key);
+                row.brought = included && !itself;
+                row.untickedByMark = !byHand && !included;
+                changed = true;
+                if (!included) {
+                    maybeLeft.insert(row.header.dependsOn.begin(), row.header.dependsOn.end());
+                    maybeLeft.insert(row.header.dependsOnOneOf.begin(), row.header.dependsOnOneOf.end());
+                }
+            } else if (included && itself) {
+                row.brought = false;
+            }
+            if (included) {
+                // Ticking brings what it cannot be applied without.
+                pending.insert(pending.end(), row.header.dependsOn.begin(), row.header.dependsOn.end());
+                if (const auto &one = row.header.dependsOnOneOf; !one.empty() && !anyIncluded(one)) {
+                    pending.push_back(one.front());
+                }
             }
         }
-        // And, with the last of the rows of which one was enough gone, what
-        // needed one of them.
-        for (const auto &row : m_rows) {
+        if (included) {
+            continue;
+        }
+        // Unticking takes what cannot be applied without it and, with the
+        // last of the rows of which one was enough gone, what needed one.
+        for (const std::size_t at : rowsNeeding(key)) {
+            const Row &row = visited(at);
+            const auto &all = row.header.dependsOn;
             const auto &one = row.header.dependsOnOneOf;
-            if (!included && writable(row.section) && std::find(one.begin(), one.end(), key) != one.end()
-                && !anyIncluded(one)) {
+            if (row.included && (std::find(all.begin(), all.end(), key) != all.end()
+                                 || (std::find(one.begin(), one.end(), key) != one.end() && !anyIncluded(one)))) {
                 pending.push_back(row.header.key);
             }
         }
@@ -1432,22 +1494,32 @@ void RekordboxExportSyncListModel::setSectionIncluded(Section section, bool incl
     if (!writable(section)) {
         return;
     }
-    // By uid: a tick never moves a row, but going by identity costs
-    // nothing and survives one that does. A row changed on the stick since
-    // it was chosen is looked at on its own (#425), and so is one that
-    // would bring it.
-    const std::set<std::string> leftOut = included ? keysBringingMarked() : std::set<std::string>{};
-    std::vector<int> uids;
+    // A row changed on the stick since it was chosen is looked at on its own
+    // (#425), and so are a track the DJ deleted and what would bring either.
+    const std::set<std::string> leftOut = included ? keysLeftOut(true) : std::set<std::string>{};
+    std::vector<std::string> keys;
     for (const auto &row : m_rows) {
-        if (row.section == section && !leftOut.count(row.header.key)) {
-            uids.push_back(row.uid);
+        if (row.section == section && !leftOut.count(row.header.key) && (included || row.included)) {
+            keys.push_back(row.header.key);
         }
     }
-    for (int uid : uids) {
-        const int at = rowIndexOfUid(uid);
-        if (at >= 0 && m_rows[static_cast<std::size_t>(at)].included != included) {
-            setIncluded(at, included);
-        }
+    if (!included) {
+        setKeysIncluded(keys, false);
+        return;
+    }
+    // One by one, as one that waits on an open conflict holds back no other,
+    // and announced once.
+    bool changed = false;
+    const bool bulk = std::exchange(m_bulk, true);
+    for (const std::string &key : keys) {
+        changed = setKeysIncluded({key}, true) || changed;
+    }
+    if (section == Section::TracksToAdd) {
+        tickPlacesOf(keys);
+    }
+    m_bulk = bulk;
+    if (changed) {
+        announceIncluded();
     }
 }
 
@@ -1470,6 +1542,7 @@ void RekordboxExportSyncListModel::removeAnswerRows(int conflictUid)
                 beginRemoveRows(QModelIndex(), i, i);
             }
             m_rows.erase(m_rows.begin() + i);
+            m_links.reset();
             if (!m_bulk) {
                 endRemoveRows();
             }
@@ -1537,6 +1610,7 @@ void RekordboxExportSyncListModel::insertAnswerRows(const domain::EngineUpdateCo
             beginInsertRows(QModelIndex(), at, at + count - 1);
         }
         m_rows.insert(m_rows.begin() + at, std::make_move_iterator(block.begin()), std::make_move_iterator(block.end()));
+        m_links.reset();
         if (!m_bulk) {
             endInsertRows();
         }
@@ -1637,7 +1711,7 @@ bool RekordboxExportSyncListModel::resolveConflict(int rowIndex, bool rekordboxS
     // earlier answer. One that writes nothing leaves them out.
     if (!added.empty()) {
         const std::set<int> &byHand = m_leftOutByHand[conflictUid];
-        const std::set<std::string> marked = keysBringingMarked();
+        const std::set<std::string> marked = keysLeftOut(false);
         for (int uid : dependentsOfAnswer(conflictUid, keys)) {
             const int row = rowIndexOfUid(uid);
             if (!byHand.count(uid) && row >= 0 && !m_rows[static_cast<std::size_t>(row)].included
@@ -1678,7 +1752,7 @@ void RekordboxExportSyncListModel::resolveAllConflicts(bool rekordboxSide)
 {
     // Not one changed on the stick since it was answered, nor one whose
     // answer would tick such a row (#425).
-    const std::set<std::string> leftOut = keysBringingMarked();
+    const std::set<std::string> leftOut = keysLeftOut(false);
     const auto bringsMarked = [&](const domain::EngineUpdateConflict *conflict) {
         const auto needsMarked = [&](const domain::EngineUpdateItemHeader &header) {
             return std::any_of(header.dependsOn.begin(), header.dependsOn.end(),
@@ -2122,7 +2196,7 @@ QVariantMap RekordboxExportSyncListModel::sectionLeftOutCounts() const
 {
     QVariantMap counts;
     std::array<int, SectionNames.size()> n{};
-    const std::set<std::string> leftOut = keysBringingMarked();
+    const std::set<std::string> leftOut = keysLeftOut(true);
     if (!leftOut.empty()) {
         for (const auto &row : m_rows) {
             if (writable(row.section) && !row.included && leftOut.count(row.header.key)) {
@@ -2341,6 +2415,7 @@ void RekordboxExportSyncListModel::removePlanAt(int index)
     }
     beginRemoveRows(QModelIndex(), index, index);
     m_rows.erase(m_rows.begin() + index);
+    m_links.reset();
     endRemoveRows();
     emit countsChanged();
 }

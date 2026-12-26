@@ -14,6 +14,8 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include "domain/engine_update_planning.hpp"
@@ -173,8 +175,9 @@ public:
         // Ticked or unticked since the rows were made: the person's own
         // choice, where `included` may still be the page's default (#448).
         bool touched = false;
-        // Ticked along with a track (header.untickedWithTrack), not itself.
-        bool broughtByTrack = false;
+        // Ticked only because a ticked row needs it: unticked again with
+        // the last one that does.
+        bool brought = false;
         // ChangedSinceChosenRole.
         bool changedSinceChosen = false;
         // Unticked by that mark, itself or with what it depends on, and
@@ -217,7 +220,9 @@ public:
     // Ticking a row marked as changed since it was chosen takes it again,
     // and its mark goes; so does the mark of what the tick brings along.
     bool setIncluded(int row, bool included);
-    // Ticking leaves out the marked rows, and those that would bring one.
+    // Ticking leaves out the marked rows, the tracks the DJ is known to have
+    // deleted (EngineUpdateReason::DeletedBefore), and those that would bring
+    // one; and a playlist with nothing else in it.
     void setSectionIncluded(Section section, bool included);
     // False for a row that is not a conflict, or a side nothing can be
     // written for while the other side can (a refusal: both empty).
@@ -249,7 +254,7 @@ public:
     // section-wide checkbox shows (ticked when every row is).
     QVariantMap sectionCheckedCounts() const;
     // Unticked rows per section name that ticking the section leaves out,
-    // every section present: the marked ones and those that need one.
+    // every section present.
     QVariantMap sectionLeftOutCounts() const;
     // What the proposal holds, for the page's overview bar, rows per
     // category, every category present: "newTracks" (tracks to add),
@@ -288,6 +293,9 @@ public:
     // carries neither the flag nor such a reason).
     int startCueOverEngineCount() const;
     int rowIndexOfUid(int uid) const;
+    // Rows looked at for ticks since the model was made: what a test counts,
+    // so that a tick's cost follows its own rows and not the page's.
+    long long rowsVisitedForTests() const { return m_rowsVisited; }
 
     int planCount() const override { return static_cast<int>(m_rows.size()); }
     QString planKeyAt(int index) const override;
@@ -328,11 +336,29 @@ private:
     // changed) that would bring a row depending on an open conflict.
     // `byHand` false: a mark unticks them, not the person.
     bool setKeysIncluded(std::vector<std::string> keys, bool included, bool byHand = true);
-    // The places in playlists that were unticked only for the new track
-    // `key`: ticked with it, playlist included, unless the person unticked
-    // one, and unticked again with it.
-    void tickPlacesOf(const std::string &key);
-    void untickPlacesBrought(const std::vector<int> &tickedBefore);
+    // The places in playlists that were unticked only for the new tracks
+    // `keys`: ticked with them, playlist included, unless the person unticked
+    // one. A place ticked by hand brings its track, but not the track's other
+    // places: those stay offered.
+    void tickPlacesOf(const std::vector<std::string> &keys);
+    // Offered unticked with its track, and not decided by hand.
+    static bool comesWithItsTrack(const Row &row);
+
+    // The writable rows by their key and by what they need, as indexes into
+    // m_rows. Made when a tick asks, dropped when rows come or go.
+    struct Links
+    {
+        std::unordered_map<std::string_view, std::vector<std::size_t>> byKey;
+        // dependsOn and dependsOnOneOf; not a row that needs its own key.
+        std::unordered_map<std::string_view, std::vector<std::size_t>> neededBy;
+        // Of every conflict, answered or not.
+        std::set<std::string> conflictKeys;
+    };
+    const Links &links() const;
+    const std::vector<std::size_t> &rowsOf(const std::string &key) const;
+    const std::vector<std::size_t> &rowsNeeding(const std::string &key) const;
+    const Row &visited(std::size_t at) const;
+    bool anyIncluded(const std::vector<std::string> &keys) const;
     // An answer's new rows ticked, as setIncluded would one by one.
     void includeAnswerRows(const std::vector<int> &uids);
     static QStringList markKeysOf(const Row &row);
@@ -341,7 +367,9 @@ private:
     void showChangedMarks();
     // The keys no "all" button may tick: the unticked marked rows' and, by
     // dependsOn, those of the rows a tick of which would bring one.
-    std::set<std::string> keysBringingMarked() const;
+    // `deletedToo`: also the unticked tracks known to be deleted, what would
+    // bring one, and the playlists only they are in.
+    std::set<std::string> keysLeftOut(bool deletedToo) const;
     // The rows held back for an answer to the conflict row `conflictUid`
     // (its `keys`): writable, ticked by default, depending on one of them,
     // not the answer's own (#128).
@@ -360,6 +388,8 @@ private:
     QString titleByPathKey(const std::string &pathKey) const;
 
     std::vector<Row> m_rows;
+    mutable std::optional<Links> m_links;
+    mutable long long m_rowsVisited = 0;
     // Set while resolveAllConflicts or clearAllResolutions runs inside one
     // model reset: no row signals, no announcement until the end.
     bool m_bulk = false;

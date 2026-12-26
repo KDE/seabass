@@ -889,7 +889,8 @@ Page {
                 readonly property int total: root.controller.sectionCounts[section] || 0
                 readonly property int ticked: root.controller.sectionCheckedCounts[section] || 0
                 // Rows its checkbox leaves out: changed on the stick since
-                // they were chosen, or bringing one along (#425).
+                // they were chosen (#425), tracks the DJ deleted, and what
+                // would bring one along.
                 readonly property int leftOut: (root.controller.sectionLeftOutCounts ?? {})[section] || 0
                 readonly property bool allTicked: ticked > 0 && ticked >= total - leftOut
                 readonly property bool writable: root.isWritable(section)
@@ -938,7 +939,7 @@ Page {
                                 ToolTip.visible: hovered
                                 ToolTip.text: checked ? "Deselect every row of this section"
                                     : sectionHeader.leftOut > 0
-                                    ? "Select every row of this section, except what changed on the stick since you chose it"
+                                    ? "Select every row of this section, except tracks you deleted and what changed on the stick since you chose it"
                                     : "Select every row of this section"
                                 onToggled: {
                                     root.controller.setSectionIncluded(sectionHeader.section, checked);
