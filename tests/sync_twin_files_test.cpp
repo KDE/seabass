@@ -27,6 +27,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <variant>
@@ -811,6 +812,66 @@ int main()
             require(p.metadataToEngine.empty() && p.cuesToEngine.empty() && p.restoresToRekordbox.empty()
                         && p.cuesToRekordbox.empty(),
                     "two tracks only OneLibrary lists: nothing crosses" + way);
+            require(std::any_of(p.conflicts.begin(), p.conflicts.end(),
+                                [](const EngineUpdateConflict &c) {
+                                    return c.header.reason == EngineUpdateReason::FilesNotTold
+                                        && c.header.key.rfind("track:", 0) == 0;
+                                }),
+                    "and a row says so" + way);
+        }
+    }
+
+    // k. OneLibrary is read only where a rekordbox row and an Engine row of
+    // one key write an accent otherwise (round 3, S4); unreadable, such a
+    // key is not told, and nothing crosses (S2).
+    for (const auto &[gone, there] : {std::pair(Composed, Decomposed), std::pair(Decomposed, Composed)}) {
+        const std::string way = gone == Composed ? " (the composed one is gone)" : " (the decomposed one is gone)";
+        putFiles({there, Alone});
+        int reads = 0;
+        const auto factsWith = [&](const std::vector<Track> &engine, bool readable) {
+            application::EngineUpdateStickFacts facts;
+            facts.stickRoot = pathToUtf8(stickRoot());
+            facts.currentSequence = 6;
+            for (const Track &track : engine) {
+                facts.enginePdbImportKey[track.sourceId] = 0;
+            }
+            facts.fileExists = application::fileExistsUnder(facts.stickRoot);
+            facts.readOneLibraryFiles = [&reads, readable, there = there, gone = gone]() -> std::vector<std::string> {
+                ++reads;
+                if (!readable) {
+                    throw std::runtime_error("unreadable");
+                }
+                return {pathToUtf8(stickRoot() / pathFromUtf8(there)), pathToUtf8(stickRoot() / pathFromUtf8(gone))};
+            };
+            return facts;
+        };
+        {
+            // Spelled alike in both: never read.
+            const std::vector<Track> engine{row("engine", "10", there, 0)};
+            const auto p = EngineUpdatePlanner::plan(application::buildEngineUpdateInput(
+                {row("rekordbox", "1", there, 5)}, engine, factsWith(engine, true)));
+            require(reads == 0, "OneLibrary is not read where rekordbox and Engine spell a name alike" + way);
+        }
+        {
+            // Written otherwise: read, and what it shows counts.
+            const std::vector<Track> engine{row("engine", "10", gone, 0)};
+            const auto p = EngineUpdatePlanner::plan(application::buildEngineUpdateInput(
+                {row("rekordbox", "1", there, 5)}, engine, factsWith(engine, true)));
+            require(reads == 1, "OneLibrary is read where they write an accent otherwise" + way);
+            require(p.metadataToEngine.empty() && p.cuesToEngine.empty() && p.restoresToRekordbox.empty(),
+                    "what it shows counts: nothing crosses" + way);
+        }
+        {
+            // Unreadable: not told, nothing crosses, a row says so.
+            reads = 0;
+            const std::vector<Track> engine{row("engine", "10", gone, 0)};
+            application::EngineUpdateStickFacts facts = factsWith(engine, false);
+            const auto p = EngineUpdatePlanner::plan(
+                application::buildEngineUpdateInput({row("rekordbox", "1", there, 5)}, engine, std::move(facts)));
+            require(reads == 1, "an unreadable OneLibrary is asked once" + way);
+            require(p.metadataToEngine.empty() && p.cuesToEngine.empty() && p.restoresToRekordbox.empty()
+                        && p.cuesToRekordbox.empty(),
+                    "OneLibrary unread: nothing crosses where the accent is written otherwise" + way);
             require(std::any_of(p.conflicts.begin(), p.conflicts.end(),
                                 [](const EngineUpdateConflict &c) {
                                     return c.header.reason == EngineUpdateReason::FilesNotTold

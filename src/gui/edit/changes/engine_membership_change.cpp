@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <set>
 
 #include "application/path_key.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
@@ -175,7 +176,38 @@ ChangeOutcome EngineMembershipChange::apply(SaveContext &ctx)
             return ids.empty() ? std::nullopt : std::optional(ids.front());
         };
 
+        // The adds are asked first (#488 S1): a move or a swap is a remove
+        // and an add of one entry, and the remove of an entry whose add is
+        // left out stays undone with it, so the entry is never lost.
+        std::vector<std::optional<std::int64_t>> addRows;
+        std::vector<bool> addLeftOut;
+        std::set<std::string> leftOutKeys;
+        std::set<std::string> leftOutFiles;  // by normalizedPathKey
+        for (const Add &a : m_adds) {
+            // rekordbox's file where it is another spelling of the paired
+            // row's: whose row that is is what the stick is asked.
+            const bool askRekordbox = !a.rekordboxFilePath.empty() && a.rekordboxFilePath != a.filePath
+                && application::normalizedPathKey(a.rekordboxFilePath) == application::normalizedPathKey(a.filePath);
+            addRows.push_back(onlyRow(askRekordbox ? a.rekordboxFilePath : a.filePath));
+            if (!ambiguity.isEmpty()) {
+                return ChangeOutcome::failure(ambiguity);
+            }
+            addLeftOut.push_back(!addRows.back() && notTold);
+            if (addLeftOut.back()) {
+                if (!a.itemKey.empty()) {
+                    leftOutKeys.insert(a.itemKey);
+                }
+                leftOutFiles.insert(application::normalizedPathKey(a.filePath));
+            }
+        }
+
         for (const Remove &r : m_removes) {
+            if ((!r.itemKey.empty() && leftOutKeys.count(r.itemKey))
+                || leftOutFiles.count(application::normalizedPathKey(r.filePath))) {
+                ctx.log().record(label + ": \"" + r.title + "\" stays in \"" + m_playlist
+                                 + "\": the entry that was to take its place is left out");
+                continue;
+            }
             const auto id = engineId(r.engineSourceId);
             if (!id) {
                 return ChangeOutcome::failure(QStringLiteral("\"%1\" is not an Engine track id.")
@@ -209,16 +241,10 @@ ChangeOutcome EngineMembershipChange::apply(SaveContext &ctx)
             }
         }
 
-        for (const Add &a : m_adds) {
-            // rekordbox's file where it is another spelling of the paired
-            // row's: whose row that is is what the stick is asked.
-            const bool askRekordbox = !a.rekordboxFilePath.empty() && a.rekordboxFilePath != a.filePath
-                && application::normalizedPathKey(a.rekordboxFilePath) == application::normalizedPathKey(a.filePath);
-            const auto id = onlyRow(askRekordbox ? a.rekordboxFilePath : a.filePath);
-            if (!ambiguity.isEmpty()) {
-                return ChangeOutcome::failure(ambiguity);
-            }
-            if (!id && notTold) {
+        for (std::size_t i = 0; i < m_adds.size(); ++i) {
+            const Add &a = m_adds[i];
+            const auto &id = addRows[i];
+            if (addLeftOut[i]) {
                 // Its only row may be another file's: the track is left
                 // out of the playlist, the rest goes on, the summary says why.
                 leaveOut(a.title, a.itemKey, true);

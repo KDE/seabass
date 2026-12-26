@@ -2285,8 +2285,12 @@ void RekordboxExportSyncController::stageSelected()
             std::vector<EngineMembershipChange::Remove> removeList;
             for (std::size_t i : group) {
                 const auto &e = std::get<MembershipEdit>(*rows[i].edit);
+                // The member's own item key, also for an answer's row, which
+                // carries its conflict's (#488 S3).
+                const std::string itemKey = rows[i].fromConflictUid >= 0 ? domain::memberItemKey(e.pdbId, e.pathKey)
+                                                                         : rows[i].header.key;
                 if (e.kind == MembershipEdit::Kind::Remove) {
-                    removeList.push_back({e.track.sourceId, e.track.filePath, e.track.title, rows[i].header.key});
+                    removeList.push_back({e.track.sourceId, e.track.filePath, e.track.title, itemKey});
                     continue;
                 }
                 EngineMembershipChange::Add add;
@@ -2296,7 +2300,7 @@ void RekordboxExportSyncController::stageSelected()
                 // rekordbox's own file too: the save asks whether the
                 // paired row is that track's (#488).
                 add.rekordboxFilePath = e.track.filePath;
-                add.itemKey = rows[i].header.key;
+                add.itemKey = itemKey;
                 if (!e.afterPathKey.empty()) {
                     // The anchor by its file. A key no file is known for
                     // still goes as a path (a non-empty one that names

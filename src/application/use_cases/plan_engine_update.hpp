@@ -76,12 +76,22 @@ struct EngineUpdateStickFacts
     std::shared_ptr<const StickTrackKeys> trackKeys;
     // The files the stick's OneLibrary lists, absolute as Track::filePath
     // (#488): two tracks of almost one name only it shows count for
-    // EngineUpdateInput::twoTracksKeys too. Empty without one, or when it
-    // could not be read.
+    // EngineUpdateInput::twoTracksKeys too. Those known already; the rest
+    // `readOneLibraryFiles` gives (unset: the stick has no OneLibrary),
+    // throwing when it cannot be read. settleEngineUpdateTwinRows asks it
+    // only where a rekordbox row and an Engine row of one key write an
+    // accent otherwise, the only rows it can tell anything about.
     std::vector<std::string> oneLibraryFiles;
-    // Set by settleEngineUpdateTwinRows: the keys under which one library
-    // lists two tracks of almost one name, and that it ran.
+    std::function<std::vector<std::string>()> readOneLibraryFiles;
+    // Set by settleEngineUpdateTwinRows: that OneLibrary was asked and
+    // could not be read; the keys under which one library lists two tracks
+    // of almost one name (and, OneLibrary unread, every key whose rekordbox
+    // and Engine rows write an accent otherwise); of those, the ones whose
+    // one Engine row is none of rekordbox's tracks for certain; and that it
+    // ran.
+    bool oneLibraryNotRead = false;
     std::set<std::string> twoTracksKeys;
+    std::set<std::string> notToldKeys;
     bool twinRowsSettled = false;
 };
 
@@ -105,12 +115,14 @@ void settleEngineUpdateTrackKeys(const std::vector<domain::Track> &rekordbox, co
 
 // #490: the facts' twoTracksKeys (application::keysOfTwoTracks over
 // rekordbox's, Engine's and OneLibrary's files), once, after the keys
-// above; and under each of those keys rekordbox's row spelled as Engine's
-// one row put first among rekordbox's rows of the key. Whatever takes "the
-// first row of a key" (the planner's pairing, the record baselineFrom
-// makes) then takes the track Engine's row is, never its twin. A caller
-// that keeps rekordbox's side for the record calls it before taking its
-// copy; buildEngineUpdateInput calls it for everyone else.
+// above; and under each of those keys rekordbox's row of the track
+// Engine's one row is (domain::spelledAs()) put first among rekordbox's
+// rows of the key, or, Engine without a row of it, the one whose file is
+// there (#488 M1). Whatever takes "the first row of a key" (the planner's
+// pairing, the record baselineFrom makes) then takes the track Engine's
+// row is or gets, never its twin. A caller that keeps rekordbox's side for
+// the record calls it before taking its copy; buildEngineUpdateInput calls
+// it for everyone else.
 void settleEngineUpdateTwinRows(std::vector<domain::Track> &rekordbox, const std::vector<domain::Track> &engine,
                                 EngineUpdateStickFacts &facts);
 

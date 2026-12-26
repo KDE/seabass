@@ -183,7 +183,9 @@ domain::EngineAfterSave engineAfterSave(const RekordboxSide &side, const std::ve
             continue;
         }
         // More than one, too, where the stick cannot tell whose the row is.
-        const int rows = side.facts.trackKeys->unsure().contains(key) ? 2 : 1;
+        // And where its one row is none of rekordbox's tracks for certain
+        // (#488, settleEngineUpdateTwinRows).
+        const int rows = side.facts.trackKeys->unsure().contains(key) || side.facts.notToldKeys.contains(key) ? 2 : 1;
         const auto [it, first] = out.tracks.try_emplace(key, domain::EngineAfterSave::Track{row.rating, row.comment, rows});
         if (!first) {
             ++it->second.rows;

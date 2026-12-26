@@ -19,7 +19,10 @@ namespace seabass::gui
 // Sync after Rekordbox Export: one Engine playlist's entries brought in
 // line with rekordbox's copy of it, one change per playlist (the
 // proposal's MembershipEdits for that playlist), removes first, then adds
-// in rekordbox's order.
+// in rekordbox's order. The adds' rows are looked up before anything is
+// written: a remove that shares its item key or its file's key with an add
+// left out (below) stays undone, so a move or a swap never loses its
+// entry (#488).
 //
 // Tracks are found by their file at apply time, as the Engine reader
 // lists them (the save's EngineTrackFileIndex, sharedEngineTrackFiles(),

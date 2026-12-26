@@ -78,6 +78,23 @@ bool accentsWrittenOtherwise(const std::string &a, const std::string &b)
     return accents(a) != accents(b);
 }
 
+std::optional<std::size_t> spelledAs(const std::vector<std::string> &paths, const std::string &path)
+{
+    if (const auto exact = std::find(paths.begin(), paths.end(), path); exact != paths.end()) {
+        return static_cast<std::size_t>(exact - paths.begin());
+    }
+    std::optional<std::size_t> found;
+    for (std::size_t i = 0; i < paths.size(); ++i) {
+        if (!accentsWrittenOtherwise(paths[i], path)) {
+            if (found) {
+                return std::nullopt;
+            }
+            found = i;
+        }
+    }
+    return found;
+}
+
 std::optional<std::string> titleArtistKey(const Track &track)
 {
     // \x1f (unit separator), not "|": a "|" is typeable, so title "A|B"

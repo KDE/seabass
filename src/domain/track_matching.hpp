@@ -29,6 +29,12 @@ std::string normalizeFilename(const std::string &filename);
 // the combining accents where they are, composing an accent does not.
 bool accentsWrittenOtherwise(const std::string &a, const std::string &b);
 
+// Which of `paths` (spellings of one key) is the track spelled `path`
+// (#488, #490): the one spelled exactly so, otherwise the only one whose
+// accents are written as in `path` (a difference in capitals alone is one
+// file on a stick). Nothing where none is, or where two are.
+std::optional<std::size_t> spelledAs(const std::vector<std::string> &paths, const std::string &path);
+
 // Tracks under different filenames are still the same song if title+artist
 // match exactly -- filenames can differ across formats/re-imports (e.g. a
 // filename that embeds a playlist index), so this is the primary signal

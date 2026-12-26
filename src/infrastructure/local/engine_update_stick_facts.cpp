@@ -82,18 +82,19 @@ application::EngineUpdateStickFacts readEngineUpdateStickFacts(const std::string
         }
     }
     // #488: the files OneLibrary lists, for two tracks of almost one name
-    // only it may show. Unread, the planner goes without them; each save
-    // still reads it before it writes such a row (learnTwoTracks()).
+    // only it may show, read only when asked (settleEngineUpdateTwinRows):
+    // almost no stick needs them. Unreadable, it throws, and the rows it
+    // could have told apart are not told.
     if (onelibrary::OneLibraryCueWriter::existsFor(pioneerRoot)) {
-        try {
+        facts.readOneLibraryFiles = [pioneerRoot, stickRoot = facts.stickRoot] {
+            std::vector<std::string> files;
             for (const auto &[id, stored] : onelibrary::oneLibraryContentPaths(pioneerRoot)) {
                 if (!stored.empty()) {
-                    facts.oneLibraryFiles.push_back(rekordbox::trackFilePathOnStick(facts.stickRoot, stored));
+                    files.push_back(rekordbox::trackFilePathOnStick(stickRoot, stored));
                 }
             }
-        } catch (const std::exception &) {
-            facts.oneLibraryFiles.clear();
-        }
+            return files;
+        };
     }
     facts.fileExists = application::fileExistsUnder(facts.stickRoot);
     return facts;

@@ -15,6 +15,7 @@
 
 #include "application/genre_spelling.hpp"
 #include "application/use_cases/sync_libraries.hpp"
+#include "domain/track_matching.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
@@ -111,49 +112,92 @@ void settleEngineUpdateTwinRows(std::vector<domain::Track> &rekordbox, const std
         return;
     }
     facts.twinRowsSettled = true;
-    std::vector<std::vector<std::string>> libraries;
-    for (const std::vector<domain::Track> *rows : {static_cast<const std::vector<domain::Track> *>(&rekordbox), &engine}) {
-        auto &library = libraries.emplace_back();
-        for (const auto &track : *rows) {
-            if (track.streamingSource.empty()) {
-                library.push_back(stickRelativePathOf(track.filePath, facts.stickRoot));
-            }
-        }
-    }
-    {
-        auto &library = libraries.emplace_back();
-        for (const auto &file : facts.oneLibraryFiles) {
-            library.push_back(stickRelativePathOf(file, facts.stickRoot));
-        }
-    }
-    facts.twoTracksKeys = keysOfTwoTracks(facts.stickRoot, libraries, *facts.trackKeys);
-    if (facts.twoTracksKeys.empty()) {
-        return;
-    }
+    const StickTrackKeys &keys = *facts.trackKeys;
     const auto relative = [&facts](const domain::Track &track) { return stickRelativePathOf(track.filePath, facts.stickRoot); };
-    // Engine's one row of each such key, by its spelling.
-    std::map<std::string, std::vector<std::string>> engineSpelled;
+    std::vector<std::vector<std::string>> libraries(2);
+    std::map<std::string, std::vector<std::size_t>> rekordboxOfKey;  // indexes into `rekordbox`
+    for (std::size_t i = 0; i < rekordbox.size(); ++i) {
+        if (rekordbox[i].streamingSource.empty()) {
+            libraries[0].push_back(relative(rekordbox[i]));
+            rekordboxOfKey[keys.keyOf(libraries[0].back())].push_back(i);
+        }
+    }
+    std::map<std::string, std::vector<std::string>> engineOfKey;
     for (const auto &track : engine) {
         if (track.streamingSource.empty()) {
-            const std::string path = relative(track);
-            if (const std::string key = facts.trackKeys->keyOf(path); facts.twoTracksKeys.count(key)) {
-                engineSpelled[key].push_back(path);
+            libraries[1].push_back(relative(track));
+            engineOfKey[keys.keyOf(libraries[1].back())].push_back(libraries[1].back());
+        }
+    }
+    // The keys whose rekordbox and Engine rows write an accent otherwise:
+    // two tracks, or one stored two ways. Only for them does OneLibrary
+    // tell anything (S4), and unread they are not told (S2).
+    std::set<std::string> writtenOtherwise;
+    for (const auto &[key, paths] : engineOfKey) {
+        const auto rows = rekordboxOfKey.find(key);
+        if (key.empty() || rows == rekordboxOfKey.end()) {
+            continue;
+        }
+        for (const std::size_t i : rows->second) {
+            const std::string path = relative(rekordbox[i]);
+            if (std::any_of(paths.begin(), paths.end(),
+                            [&](const std::string &e) { return domain::accentsWrittenOtherwise(path, e); })) {
+                writtenOtherwise.insert(key);
+                break;
             }
         }
     }
-    std::map<std::string, std::size_t> firstOfKey;
-    for (std::size_t i = 0; i < rekordbox.size(); ++i) {
-        const std::string path = relative(rekordbox[i]);
-        const std::string key = facts.trackKeys->keyOf(path);
-        const auto spelled = engineSpelled.find(key);
-        if (spelled == engineSpelled.end() || spelled->second.size() != 1) {
+    auto &oneLibrary = libraries.emplace_back();
+    for (const auto &file : facts.oneLibraryFiles) {
+        oneLibrary.push_back(stickRelativePathOf(file, facts.stickRoot));
+    }
+    if (!writtenOtherwise.empty() && facts.readOneLibraryFiles) {
+        try {
+            for (const auto &file : facts.readOneLibraryFiles()) {
+                oneLibrary.push_back(stickRelativePathOf(file, facts.stickRoot));
+            }
+        } catch (const std::exception &) {
+            facts.oneLibraryNotRead = true;
+        }
+    }
+    facts.twoTracksKeys = keysOfTwoTracks(facts.stickRoot, libraries, keys);
+    if (facts.oneLibraryNotRead) {
+        facts.twoTracksKeys.insert(writtenOtherwise.begin(), writtenOtherwise.end());
+    }
+    for (const auto &key : facts.twoTracksKeys) {
+        const auto rows = rekordboxOfKey.find(key);
+        if (rows == rekordboxOfKey.end()) {
             continue;
         }
-        const std::size_t first = firstOfKey.emplace(key, i).first->second;
-        if (path == spelled->second.front()) {
+        std::vector<std::string> paths;
+        for (const std::size_t i : rows->second) {
+            paths.push_back(relative(rekordbox[i]));
+        }
+        std::optional<std::size_t> first;
+        const auto spelled = engineOfKey.find(key);
+        if (spelled != engineOfKey.end()) {
+            if (spelled->second.size() != 1) {
+                continue;
+            }
+            first = domain::spelledAs(paths, spelled->second.front());
+            if (!first) {
+                facts.notToldKeys.insert(key);
+            }
+        } else if (facts.fileExists) {
+            // Engine gets the row of the file that is there (#488 M1).
+            std::vector<std::size_t> there;
+            for (std::size_t j = 0; j < paths.size(); ++j) {
+                if (facts.fileExists(paths[j])) {
+                    there.push_back(j);
+                }
+            }
+            if (there.size() == 1) {
+                first = there.front();
+            }
+        }
+        if (first && *first != 0) {
             // In the place of the first of its key: no other row moves.
-            std::swap(rekordbox[first], rekordbox[i]);
-            engineSpelled.erase(spelled);
+            std::swap(rekordbox[rows->second.front()], rekordbox[rows->second[*first]]);
         }
     }
 }
