@@ -135,6 +135,14 @@ struct NfcComposition
 // library actually carries are one mark deep.
 std::uint32_t composePair(std::uint32_t base, std::uint32_t mark)
 {
+    // Hangul composes by arithmetic, so the table has no rows for it: a
+    // leading and a vowel jamo, then a trailing one on that syllable.
+    if (base >= 0x1100 && base <= 0x1112 && mark >= 0x1161 && mark <= 0x1175) {
+        return 0xAC00 + (base - 0x1100) * 588 + (mark - 0x1161) * 28;
+    }
+    if (base >= 0xAC00 && base <= 0xD7A3 && (base - 0xAC00) % 28 == 0 && mark >= 0x11A8 && mark <= 0x11C2) {
+        return base + (mark - 0x11A7);
+    }
     const NfcComposition *first = std::begin(NfcCompositions);
     const NfcComposition *last = std::end(NfcCompositions);
     const auto found = std::lower_bound(first, last, std::pair<std::uint32_t, std::uint32_t>{base, mark},

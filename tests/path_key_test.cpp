@@ -206,6 +206,19 @@ int main()
         std::cout << "  (native and forward-slash spellings of one path agree)\n";
     }
 
+    // macOS lists a Korean name in jamo; a catalog and a Linux backup hold
+    // syllables. Composed by arithmetic, not by the table.
+    {
+        const std::string syllable = "/Contents/\xed\x95\x9c/song.mp3";
+        const std::string jamo = "/Contents/\xe1\x84\x92\xe1\x85\xa1\xe1\x86\xab/song.mp3";
+        same(syllable, jamo, "Hangul in jamo");
+        assert(seabass::application::composedPathSpelling(jamo) == syllable);
+        same("\xea\xb0\x80", "\xe1\x84\x80\xe1\x85\xa1", "a syllable with no final consonant");
+        // A syllable that has its final consonant takes no second one.
+        assert(seabass::application::composedPathSpelling("\xed\x95\x9c\xe1\x86\xab") == "\xed\x95\x9c\xe1\x86\xab");
+        std::cout << "  (Hangul composes)\n";
+    }
+
     std::cout << "all cases passed\n";
     return 0;
 }
