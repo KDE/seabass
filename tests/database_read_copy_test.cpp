@@ -34,6 +34,7 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/sqlite_pending_journal.hpp"
 #include "infrastructure/stick_catalog_stamps.hpp"
+#include "infrastructure/undo_fingerprint.hpp"
 #include "infrastructure/unreadable_for_testing.hpp"
 #include "one_time_step.hpp"
 #include "scratch_path.hpp"
@@ -369,6 +370,91 @@ int main()
         fs::remove_all(engine);
         std::cout << "case 5b (a database written again in the same step of the stick's time) OK\n";
     }
+
+    // Case 5c: the read copy after a commit in the same step of the stick's
+    // time (#505). In WAL mode it leaves the size, the time and the first
+    // bytes, and no log once that is folded in.
+    for (const auto ahead : {std::chrono::seconds(1), std::chrono::seconds(-1), std::chrono::seconds(3600)}) {
+        const fs::path library = root / "one step read";
+        const fs::path relative = fs::path("Database2") / "m.db";
+        const fs::path m = library / relative;
+        fs::create_directories(m.parent_path());
+        const auto write = [&m](const char *sql) {
+            sqlite3 *handle = open(m, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE);
+            exec(handle, sql);
+            exec(handle, "PRAGMA wal_checkpoint(TRUNCATE)");
+            sqlite3_close(handle);
+            for (const char *suffix : {"-wal", "-shm"}) {
+                fs::remove(pathToUtf8(m) + suffix);  // macOS's SQLite leaves them
+            }
+        };
+        const auto rowIn = [](const std::shared_ptr<const DatabaseReadCopy> &copy) {
+            sqlite3 *handle = open(copy->path(), SQLITE_OPEN_READONLY);
+            sqlite3_stmt *stmt = nullptr;
+            assert(sqlite3_prepare_v2(handle, "SELECT path FROM Track", -1, &stmt, nullptr) == SQLITE_OK
+                   && sqlite3_step(stmt) == SQLITE_ROW);
+            const std::string row = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 0));
+            sqlite3_finalize(stmt);
+            sqlite3_close(handle);
+            return row;
+        };
+        write("PRAGMA journal_mode=WAL; CREATE TABLE Track (id INTEGER PRIMARY KEY, path TEXT); "
+              "INSERT INTO Track (path) VALUES ('one.mp3')");
+        StickReadSnapshots &cache = StickReadSnapshots::instance();
+        auto clock = std::chrono::steady_clock::now();
+        StickReadSnapshots::clockForTesting() = [&clock] { return clock; };
+        const seabass::testing::OneTimeStep step(ahead);
+
+        const auto first = cache.snapshotOf(m, relative);
+        const StickDatabaseStamp was = StickDatabaseStamp::of(m);
+        write("UPDATE Track SET path = 'two.mp3'");
+        assert(was == StickDatabaseStamp::of(m) && "the case: nothing but the content tells");
+        clock += std::chrono::seconds(1);
+        const auto second = cache.snapshotOf(m, relative);
+        assert(rowIn(second) == "two.mp3" && "a read after the commit has it");
+        assert(rowIn(first) == "one.mp3" && "a read that has the old copy keeps it");
+
+        // Nothing written: the same copy, compared again, and nothing made
+        // beside the database.
+        const auto beside = listing(library);
+        clock += std::chrono::seconds(1);
+        auto read = undoFingerprintBytesRead();
+        assert(cache.snapshotOf(m, relative) == second && undoFingerprintBytesRead() == read + fs::file_size(m));
+        assert(listing(library) == beside);
+        // The GUI thread reads no database, also when a comparison is due.
+        clock += std::chrono::seconds(1);
+        read = undoFingerprintBytesRead();
+        assert(cache.snapshotOf(m, relative, false) == second && undoFingerprintBytesRead() == read);
+        // Past the step it is compared once more, and never again, whatever
+        // the file's time says.
+        clock += StickReadSnapshots::HidesAWriteFor;
+        assert(cache.snapshotOf(m, relative) == second && undoFingerprintBytesRead() == read + fs::file_size(m));
+        clock += std::chrono::seconds(1);
+        assert(cache.snapshotOf(m, relative) == second && undoFingerprintBytesRead() == read + fs::file_size(m));
+
+        // Written while it is copied: copied again.
+        cache.forget();
+        int tries = 0;
+        StickReadSnapshots::copyHookForTesting() = [&] {
+            if (++tries == 1) {
+                write("UPDATE Track SET path = 'six.mp3'");
+            }
+        };
+        assert(rowIn(cache.snapshotOf(m, relative)) == "six.mp3" && tries == 2);
+        StickReadSnapshots::copyHookForTesting() = nullptr;
+
+        // Only its log written: a row that is in the -wal alone.
+        {
+            sqlite3 *held = open(m, SQLITE_OPEN_READWRITE);
+            exec(held, "PRAGMA wal_autocheckpoint = 0; UPDATE Track SET path = 'ten.mp3'");
+            assert(rowIn(cache.snapshotOf(m, relative)) == "ten.mp3");
+            sqlite3_close(held);
+        }
+        cache.forget();
+        StickReadSnapshots::clockForTesting() = nullptr;
+        fs::remove_all(library);
+    }
+    std::cout << "case 5c (a read after a commit in the same step of the stick's time) OK\n";
 
     // Case 6: a database written to during every try says so, not that the
     // temporary folder may be full (#371).

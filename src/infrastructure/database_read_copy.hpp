@@ -5,6 +5,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -17,7 +18,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
-#include <set>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -30,6 +31,7 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stale_leftovers.hpp"
 #include "infrastructure/stick_job_gate.hpp"
+#include "infrastructure/undo_fingerprint.hpp"
 #include "infrastructure/unreadable_for_testing.hpp"
 #include "infrastructure/system/process_liveness.hpp"
 #include "infrastructure/paths/file_times.hpp"
@@ -354,11 +356,10 @@ bool sidecarHasContent(const std::filesystem::path &sidecar);
 // seconds. Known gap: a -wal SQLite restarts without shrinking, written
 // again to the same size within one such step, changes neither size nor
 // time, and only its header tells; a commit after that in the same step
-// changes nothing here, and the copy read before it is kept. That needs
-// another program committing in WAL mode while Seabass reads, which
-// Seabass does not guard against (it assumes it is the stick's only writer
-// while mounted); a player cannot, as a stick is not pulled, written and
-// put back within two seconds.
+// changes nothing here. Neither does one that leaves page 1 as it was, when
+// its log is folded in and gone again before the next look: any save of
+// OneLibrary may be one. While the time is that new, the read copies are
+// compared by their whole content too (StickReadSnapshots, #505).
 // A file that could not be looked at (File::looked) equals no other, not
 // even itself, and is not taken for one that is not there.
 struct StickDatabaseStamp
@@ -487,8 +488,21 @@ inline std::function<bool(const std::string &database, std::chrono::milliseconds
 // Every read compares the stick's files with the stamp the copy was taken
 // at (StickDatabaseStamp) and takes a new copy when they differ: a copy is
 // never older than the last commit to the stick, whoever made it, during
-// one of Seabass's own saves too. forget() drops them all; the app calls
-// it when a save ends and when the sticks change, so none outlives them.
+// one of Seabass's own saves too. forget() drops them; the app calls it
+// for a stick when a write to it ends, and for all when the sticks change,
+// so none outlives them. A read still holding a dropped copy keeps it until
+// it is done; it is not handed out again.
+//
+// While the stamp's time may hide a write (timeMayHideAWrite(): FAT keeps
+// two seconds, #505), the stick's files are read whole and compared with
+// what was copied, by hash. They are read as plain files, so nothing is
+// made beside them. This ends HidesAWriteFor after the stamp was first
+// seen, by a clock that only runs forward: whatever is written later has
+// another time, also where the file's time is ahead of the computer's. The
+// first look after that compares once more, and from then on the stamp
+// tells. So it costs a read of the database for each read of it in those
+// seconds and one after, mostly from the system's memory, as the copy was
+// read a moment before; reads that wait for each other share one.
 // A save's own reads of what it writes never come here (ReadFor::Writing
 // in StickDatabaseRead): they read the live file.
 //
@@ -497,7 +511,8 @@ inline std::function<bool(const std::string &database, std::chrono::milliseconds
 // and is compared with the stamp taken before it: a commit while it was
 // taken changes the stamp, and it is taken again. It is taken outside the
 // lock: a read that only asks whether one is ready (mayCopy false, a row
-// on the GUI thread), forget() and setWriting() never wait for a copy.
+// on the GUI thread) and forget() never wait for a copy, or for a
+// comparison: such a read gets the copy by the stamp alone.
 // Two reads that need the same copy share the one being made.
 //
 // Beside one of Seabass's own saves a copy is tried for as long as the save
@@ -507,6 +522,10 @@ inline std::function<bool(const std::string &database, std::chrono::milliseconds
 class StickReadSnapshots
 {
 public:
+    using Clock = std::chrono::steady_clock;
+    // Two of FAT's steps, as timeMayHideAWrite() counts.
+    static constexpr std::chrono::seconds HidesAWriteFor{4};
+
     static StickReadSnapshots &instance()
     {
         static StickReadSnapshots snapshots;
@@ -546,28 +565,36 @@ private:
                                                           int attempts)
     {
         const std::string key = pathToUtf8(db.lexically_normal()) + '\x1f' + pathToUtf8(relative);
+        const Clock::time_point asked = now();
+        // Not later than `before` was taken: its time is at least that old.
+        Clock::time_point seen = asked;
         StickDatabaseStamp before = StickDatabaseStamp::of(db);
-        std::uint64_t generation = 0;
+        std::optional<Snapshot> unsure;
         {
             std::unique_lock<std::mutex> lock(m_mutex);
             for (;;) {
                 const auto found = m_snapshots.find(key);
-                if (found != m_snapshots.end() && found->second.stamp == before) {
+                const bool same = found != m_snapshots.end() && found->second.stamp == before;
+                // Compared whole since this read asked is good for it too.
+                if (same && (!found->second.whole || !mayCopy || found->second.compared >= asked)) {
                     return found->second.copy;
                 }
                 if (!mayCopy) {
                     return nullptr;
                 }
                 if (m_copying.count(key) == 0) {
+                    if (same) {
+                        unsure = found->second;
+                    }
                     break;
                 }
                 // Another read is taking this copy: it is likely the one
                 // wanted, so wait for it rather than take a second.
                 m_copied.wait(lock);
+                seen = now();
                 before = StickDatabaseStamp::of(db);
             }
-            m_copying.insert(key);
-            generation = m_generation;
+            m_copying.emplace(key, false);
         }
         const auto done = [this, &key]() {
             const std::lock_guard<std::mutex> lock(m_mutex);
@@ -575,6 +602,25 @@ private:
             m_copied.notify_all();
         };
         try {
+            if (unsure) {
+                const Clock::time_point began = now();
+                if (wholeOf(db) == unsure->whole) {
+                    {
+                        const std::lock_guard<std::mutex> lock(m_mutex);
+                        const auto kept = m_snapshots.find(key);
+                        if (kept != m_snapshots.end() && kept->second.copy == unsure->copy) {
+                            kept->second.compared = began;
+                            if (began - unsure->seen >= HidesAWriteFor) {
+                                kept->second.whole.reset();
+                            }
+                        }
+                    }
+                    done();
+                    return unsure->copy;
+                }
+                seen = now();
+                before = StickDatabaseStamp::of(db);
+            }
             bool looked = true;
             std::exception_ptr unlooked;
             for (int attempt = 0; attempt < attempts; ++attempt) {
@@ -596,21 +642,32 @@ private:
                 if (copyHookForTesting()) {
                     copyHookForTesting()();
                 }
+                const Clock::time_point lookedAgain = now();
                 const StickDatabaseStamp after = StickDatabaseStamp::of(db);
                 looked = after.db.looked && after.wal.looked && after.journal.looked;
-                if (copy && after == before) {
+                bool good = copy && after == before;
+                Snapshot made{copy, after, std::nullopt, seen, {}};
+                if (good && timeMayHide(after)) {
+                    // A commit while it was copied may show in neither
+                    // stamp. Before the copy is settled, which changes it.
+                    made.whole = wholeOf(copy->path());
+                    made.compared = now();
+                    good = made.whole && wholeOf(db) == made.whole;
+                }
+                if (good) {
                     settleReadCopy(copy->path());
                     {
                         const std::lock_guard<std::mutex> lock(m_mutex);
                         // Not kept past a forget() made while it was taken.
-                        if (generation == m_generation) {
-                            m_snapshots[key] = Snapshot{copy, after};
+                        if (!m_copying[key]) {
+                            m_snapshots[key] = std::move(made);
                         }
                     }
                     done();
                     return copy;
                 }
                 before = after;
+                seen = lookedAgain;
             }
             // Beside a save of Seabass's own (one attempt at a time) a file
             // may be on its way out as it is looked at: tried again then.
@@ -630,25 +687,24 @@ private:
     }
 
 public:
-    // Every copy dropped (a read still holding one keeps it until done).
-    void forget()
+    // The copies of the databases `which` says yes to dropped, every one
+    // without it (a read still holding one keeps it until done).
+    void forget(const std::function<bool(const std::string &database)> &which = {})
     {
+        const auto meant = [&which](const std::string &key) { return !which || which(key.substr(0, key.find('\x1f'))); };
         const std::lock_guard<std::mutex> lock(m_mutex);
-        m_snapshots.clear();
-        ++m_generation;
+        std::erase_if(m_snapshots, [&](const auto &entry) { return meant(entry.first); });
+        for (auto &[key, forgotten] : m_copying) {
+            forgotten = forgotten || meant(key);
+        }
     }
 
-    // Whether Seabass is writing a stick now. Reads compare stamps all the
-    // same; the end of a write drops every copy, so the next read starts
-    // from what the write left.
-    void setWriting(bool writing)
+    // Tests: the clock HidesAWriteFor is counted by. Set before any thread
+    // reads.
+    static std::function<Clock::time_point()> &clockForTesting()
     {
-        const std::lock_guard<std::mutex> lock(m_mutex);
-        if (m_writing && !writing) {
-            m_snapshots.clear();
-            ++m_generation;
-        }
-        m_writing = writing;
+        static std::function<Clock::time_point()> clock;
+        return clock;
     }
 
     // Called between taking a copy and checking it, outside the lock: a
@@ -660,17 +716,58 @@ public:
     }
 
 private:
+    // The SHA-256 of a database, its -wal and its -journal; empty for one
+    // that is not there, or holds nothing.
+    using Whole = std::array<std::string, 3>;
+
     struct Snapshot
     {
         std::shared_ptr<const DatabaseReadCopy> copy;
         StickDatabaseStamp stamp;
+        // What was copied, while the stamp's time may hide a write.
+        std::optional<Whole> whole;
+        Clock::time_point seen;      // when the stamp was first there
+        Clock::time_point compared;  // when the last comparison began
     };
+
+    static Clock::time_point now() { return clockForTesting() ? clockForTesting()() : Clock::now(); }
+
+    static bool timeMayHide(const StickDatabaseStamp &stamp)
+    {
+        const auto may = [](const StickDatabaseStamp::File &file) { return file.present && timeMayHideAWrite(file.modified); };
+        return may(stamp.db) || may(stamp.wal) || may(stamp.journal);
+    }
+
+    // The database last, as it is copied. nullopt when a file cannot be read.
+    static std::optional<Whole> wholeOf(const std::filesystem::path &db)
+    {
+        Whole whole;
+        const std::array<const char *, 3> suffixes{"-wal", "-journal", ""};
+        for (std::size_t i = 0; i < suffixes.size(); ++i) {
+            std::filesystem::path file = db;
+            file += suffixes[i];
+            const StickDatabaseStamp::File is = StickDatabaseStamp::fileStamp(file, 0);
+            if (!is.looked) {
+                return std::nullopt;
+            }
+            if (!is.present || is.size == 0) {
+                continue;
+            }
+            auto hash = undoWholeHashOfFile(file);
+            if (!hash) {
+                return std::nullopt;
+            }
+            whole[i] = std::move(*hash);
+        }
+        return whole;
+    }
+
     std::mutex m_mutex;
     std::condition_variable m_copied;
     std::map<std::string, Snapshot> m_snapshots;
-    std::set<std::string> m_copying;
-    std::uint64_t m_generation = 0;
-    bool m_writing = false;
+    // The databases being copied or compared, and whether forget() was
+    // called for them since.
+    std::map<std::string, bool> m_copying;
 };
 
 // What a read of a stick database is for: only reading, or a lookup a

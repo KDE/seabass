@@ -2800,6 +2800,36 @@ int main(int argc, char **argv)
         }
         assert(registry->writePlaces().isEmpty());
         {
+            // A write that ends drops the read copies of its own stick's
+            // databases, another one still running or not, and only those
+            // (#505). One that names no stick drops them all.
+            using seabass::infrastructure::StickReadSnapshots;
+            const fs::path relative = fs::path("rekordbox") / "exportLibrary.db";
+            const auto copyOf = [&](const fs::path &stick, bool make) {
+                return StickReadSnapshots::instance().snapshotOf(stick / "PIONEER" / relative, relative, make);
+            };
+            for (const fs::path &stick : {stickA, stickB}) {
+                fs::create_directories(stick / "PIONEER" / "rekordbox");
+                std::ofstream(stick / "PIONEER" / relative, std::ios::binary) << std::string(4096, 'x');
+            }
+            Hold everywhere;
+            assert(!everywhere.acquire({QStringLiteral("lib-places-plain")}, QString()).has_value());
+            std::shared_ptr<const seabass::infrastructure::DatabaseReadCopy> held;
+            {
+                Hold restore;
+                assert(!restore.acquire({QStringLiteral("lib-places-a")}, QString(), {}, {}, {}, Hold::Kind::Exclusive, {},
+                                        QStringLiteral("restore"), rootA)
+                            .has_value());
+                held = copyOf(stickA, true);
+                assert(held && copyOf(stickB, true));
+            }
+            assert(!copyOf(stickA, false) && "the copy of the stick written is not handed out again");
+            assert(fs::exists(held->path()) && "and stays for the read that has it");
+            assert(copyOf(stickB, false) && "the other stick's is kept");
+            everywhere.release();
+            assert(!copyOf(stickB, false) && "a write that names no stick ends for all");
+        }
+        {
             // The backup read from stick C: only read there, so C is free.
             Hold restore;
             assert(!restore.acquire({QStringLiteral("lib-places-a"), QStringLiteral("lib-places-c")}, QString(), {}, {},

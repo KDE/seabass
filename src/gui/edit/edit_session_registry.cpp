@@ -85,11 +85,29 @@ EditSessionRegistry::EditSessionRegistry(std::unique_ptr<application::LibraryEdi
         }
     });
     m_heartbeat.start();
-    // Reads of the stick take their copies of its WAL-mode databases only
-    // while Seabass is not writing one, and drop them when it is done
-    // (#110, infrastructure::StickReadSnapshots).
-    connect(this, &EditSessionRegistry::stateChanged, this,
-            [this]() { infrastructure::StickReadSnapshots::instance().setWriting(anyWriting()); });
+    connect(this, &EditSessionRegistry::stateChanged, this, &EditSessionRegistry::forgetReadsOfWritten);
+}
+
+void EditSessionRegistry::forgetReadsOfWritten()
+{
+    const QStringList places = writePlaces();
+    const int running = writesRunning();
+    QStringList ended;
+    for (const QString &place : std::as_const(m_placesWritten)) {
+        if (!places.contains(place)) {
+            ended.append(place);
+        }
+    }
+    // One of two writes to the same place ended, or the next one began.
+    if (ended.isEmpty() && running < m_writesSeen) {
+        ended = m_placesWritten;
+    }
+    m_placesWritten = places;
+    m_writesSeen = running;
+    if (!ended.isEmpty()) {
+        infrastructure::StickReadSnapshots::instance().forget(
+            [&ended](const std::string &database) { return writePlacesCover(ended, QString::fromStdString(database)); });
+    }
 }
 
 EditSessionRegistry::~EditSessionRegistry()

@@ -81,8 +81,9 @@ GenreLibraries readGenreLibraries(const std::string &stickRoot, const std::strin
             // rekordbox's side of a save that may have written nothing
             // there. The copy holds this save's commit, though one taken
             // before the save may still be shared: a copy is used only while
-            // its stamp (size, time and head bytes of the file, its -wal and
-            // -journal) matches the stick, so a commit makes a new one.
+            // its stamp matches the stick, and its whole content too as long
+            // as the time is too new to tell (#505), so a commit makes a new
+            // one.
             // Its read hold does not wait for this save: this runs on the
             // save's worker thread, the registered writer, and
             // PrefetchRegistry::beginRead lets that thread by.

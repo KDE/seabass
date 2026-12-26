@@ -729,6 +729,13 @@ private:
         void forgetActivity() { notes.clear(); }
     };
     std::map<QString, DirectHolds> m_directHolds;
+    // Where a write ran and how many did when stateChanged was last sent.
+    QStringList m_placesWritten;
+    int m_writesSeen = 0;
+    // Drops the read copies of the databases a write has just ended on
+    // (infrastructure::StickReadSnapshots, #110), and leaves those of a
+    // stick another write is still on (#505).
+    void forgetReadsOfWritten();
     // library id -> "direct" while a direct write has the library or has just ended, see writeWhenPulled().
     std::map<QString, QString> m_pulledWrites;
     // library id -> the restores reading a backup of it, and its stick's

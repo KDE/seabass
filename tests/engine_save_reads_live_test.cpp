@@ -51,11 +51,10 @@ int main(int argc, char **argv)
         const std::vector<std::string> titles{hint == 1 ? "In Place" : "Scratch", "List"};
         // A read copy as Browse leaves one, then a save as the app runs it.
         (void)infrastructure::engine::listEnginePlaylists(library);
-        infrastructure::StickReadSnapshots::instance().setWriting(true);
         auto create = std::make_shared<CreateEnginePlaylistChange>(stick.enginePath(), path, hint, titles);
         auto again = std::make_shared<CreateEnginePlaylistChange>(stick.enginePath(), path, hint, titles);
         const SaveLoopResult saved = testing::saveChanges({create, again}, stick.pioneerPath(), stick.enginePath());
-        infrastructure::StickReadSnapshots::instance().setWriting(false);
+        infrastructure::StickReadSnapshots::instance().forget();  // as the app does when a write ends
         const std::string what = hint == 1 ? "in place" : "through a scratch copy";
         if (!saved.error.isEmpty()) {
             std::cerr << "FAIL (" << what << "): the save failed: " << saved.error.toStdString() << "\n";

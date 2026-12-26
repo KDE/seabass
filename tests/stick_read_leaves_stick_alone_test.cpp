@@ -230,7 +230,7 @@ void countCopies(const fs::path &stick)
 }
 
 // A read that only asks whether a copy is ready (a row on the GUI thread),
-// forget() and setWriting() never wait while another thread takes a copy.
+// and forget() never wait while another thread takes a copy.
 void noWaitForACopy(const fs::path &stick)
 {
     namespace infra = seabass::infrastructure;
@@ -249,8 +249,6 @@ void noWaitForACopy(const fs::path &stick)
     }
     const auto start = std::chrono::steady_clock::now();
     const bool none = snapshots.snapshotOf(db, relative, /*mayCopy=*/false) == nullptr;
-    snapshots.setWriting(true);
-    snapshots.setWriting(false);
     snapshots.forget();
     const auto waited = std::chrono::steady_clock::now() - start;
     slow.join();
