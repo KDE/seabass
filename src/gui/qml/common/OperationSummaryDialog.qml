@@ -131,7 +131,8 @@ SeabassDialog {
             font.family: Theme.titleFamily
             font.weight: Theme.cardTitleWeight
             font.pointSize: Theme.fontMedium
-            text: dialog.countSentence
+            // Named where the results of several sticks follow each other.
+            text: (dialog.summary.stick ? dialog.summary.stick + ": " : "") + dialog.countSentence
         }
         // Selectable, because when this carries an error it is the text
         // someone will be asked to paste into a bug report.

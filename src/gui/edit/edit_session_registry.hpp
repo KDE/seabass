@@ -60,6 +60,9 @@ public:
     bool anyEditing() const;
     bool anyWriting() const;
     bool anyDirty() const;
+    // Every session with changes not saved: {libraryId, stickLabel}, for
+    // the window to name after Save on quit.
+    Q_INVOKABLE QVariantList dirtySessions() const;
     QStringList lockedByOther() const { return m_lockedByOther; }
     QObject *mediaController() const;
     void setMediaController(QObject *controller);

@@ -97,8 +97,8 @@ ApplicationWindow {
     // ---- Edit mode, window-level pieces (see docs/edit-mode-and-cancel.md) ----
 
     // Quitting with staged changes: save them or throw them away first.
-    // While a save runs the window never closes; a cancelled save shows
-    // what landed and then quits (the rest is dropped on purpose).
+    // While a save runs the window never closes, and it closes after Save
+    // only when every change was saved (quitSavesEnded).
     property bool quitting: false
     onClosing: (close) => {
         if (window.quitting) {
@@ -113,6 +113,68 @@ ApplicationWindow {
             quitDialog.open();
         }
     }
+    // Save on quit: how each stick's save ended, by library id, while the
+    // saves the quit question started run. Then their results are shown one
+    // after the other, and the window closes only when nothing is left
+    // unsaved; otherwise it stays open and says which stick was not saved,
+    // why, and what next. Nothing is discarded but by Discard Changes.
+    property var quitResults: ({})
+    property var quitToRead: []
+    // Set while saveAll() starts the saves: a save refused at once ends
+    // before the others have begun, and is no reason to decide yet.
+    property bool quitSavesStarting: false
+    // Decided once the event that ended a save is over: a page's own
+    // handler of that end still sees Save on quit, and leaves the result to
+    // the window.
+    function quitSavesEnded() {
+        Qt.callLater(window.decideQuitSaves);
+    }
+    function decideQuitSaves() {
+        if (!EditSessionRegistry.quitAfterSave || window.quitSavesStarting || EditSessionRegistry.anyWriting) {
+            return;
+        }
+        // Over: a later save of a page must not close the window.
+        EditSessionRegistry.quitAfterSave = false;
+        const unsaved = EditSessionRegistry.dirtySessions().map((one) => one.libraryId);
+        const results = Object.entries(window.quitResults);
+        // A stick not saved has its line in quitNotSavedDialog.
+        let toRead = results.filter(([id, summary]) => (summary.skipped ?? 0) > 0 || (summary.warning ?? "").length > 0
+                                    || ((summary.error ?? "").length > 0 && unsaved.indexOf(id) < 0));
+        if (toRead.length === 0 && unsaved.length === 0) {
+            toRead = results.slice(-1);
+        }
+        window.quitToRead = toRead.map(([id, summary]) => results.length < 2 ? summary
+            : Object.assign({}, summary, {stick: window.quitStickName(EditSessionRegistry.sessionFor(id)?.stickLabel ?? "")}));
+        window.showNextQuitSummary();
+    }
+    function quitStickName(label) {
+        return label.length > 0 ? "USB stick " + label : "The USB stick";
+    }
+    function showNextQuitSummary() {
+        if (window.quitToRead.length > 0) {
+            const next = window.quitToRead[0];
+            window.quitToRead = window.quitToRead.slice(1);
+            quitSummaryDialog.show(next);
+            return;
+        }
+        const results = window.quitResults;
+        window.quitResults = ({});
+        const unsaved = EditSessionRegistry.dirtySessions();
+        if (unsaved.length === 0) {
+            window.quitNow();
+            return;
+        }
+        quitNotSavedDialog.headline = "Seabass is still open: "
+            + (unsaved.length === 1 ? "one USB stick was not saved." : unsaved.length + " USB sticks were not saved.");
+        quitNotSavedDialog.detailText = unsaved.map((one) => {
+            const summary = results[one.libraryId] ?? {};
+            const why = (summary.error ?? "").length > 0 ? summary.error.replace(/[.\s]+$/, "")
+                : summary.cancelled === true ? "the save was cancelled" : "it was not saved";
+            return window.quitStickName(one.stickLabel) + ": " + why + ".";
+        }).join("\n") + "\n\nThe changes are still staged. To try again, close the window and choose Save. "
+            + "To close Seabass without them, close the window and choose Discard Changes.";
+        quitNotSavedDialog.open();
+    }
     function quitNow() {
         window.quitting = true;
         window.close();
@@ -126,8 +188,12 @@ ApplicationWindow {
         saveText: "Save"
         discardText: "Discard Changes"
         onSaveRequested: {
+            window.quitResults = ({});
             EditSessionRegistry.quitAfterSave = true;
+            window.quitSavesStarting = true;
             EditSessionRegistry.saveAll();
+            window.quitSavesStarting = false;
+            window.quitSavesEnded();
         }
         onDiscardRequested: {
             EditSessionRegistry.discardAll();
@@ -138,11 +204,17 @@ ApplicationWindow {
     OperationSummaryDialog {
         id: quitSummaryDialog
         objectName: "quitSummaryDialog"
-        onAccepted: {
-            EditSessionRegistry.quitAfterSave = false;
-            EditSessionRegistry.discardAll();
-            window.quitNow();
-        }
+        // Once this one has closed: the next opens the same dialog.
+        onAccepted: Qt.callLater(window.showNextQuitSummary)
+    }
+
+    MessageDialog {
+        id: quitNotSavedDialog
+        objectName: "quitNotSavedDialog"
+        severity: SeabassDialog.Warning
+        title: "Not everything was saved"
+        showReject: false
+        acceptText: "OK"
     }
 
     // A direct writer (backup, clone, restore, format, ...) was refused
@@ -167,8 +239,9 @@ ApplicationWindow {
             directWriteRefusedDialog.open();
         }
         function onSaveFinished(libraryId, summary) {
-            if (EditSessionRegistry.quitAfterSave && !EditSessionRegistry.anyWriting) {
-                quitSummaryDialog.show(summary);
+            if (EditSessionRegistry.quitAfterSave) {
+                window.quitResults[libraryId] = summary;
+                window.quitSavesEnded();
             }
         }
     }

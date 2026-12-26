@@ -101,6 +101,17 @@ bool EditSessionRegistry::anyWriting() const
     return false;
 }
 
+QVariantList EditSessionRegistry::dirtySessions() const
+{
+    QVariantList out;
+    for (const auto &[id, session] : m_sessions) {
+        if (session->dirty()) {
+            out.append(QVariantMap{{QStringLiteral("libraryId"), id}, {QStringLiteral("stickLabel"), session->stickLabel()}});
+        }
+    }
+    return out;
+}
+
 bool EditSessionRegistry::anyDirty() const
 {
     for (const auto &[id, session] : m_sessions) {

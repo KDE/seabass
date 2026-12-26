@@ -155,8 +155,9 @@ pulled mid-write fails the save at the next I/O error; the summary says
 
 Closing the window with unsaved changes asks "Discard Changes" or
 "Save". Discard drops every session and quits. Save runs every dirty
-session; the summary shows once all are done (or the user cancelled),
-and the app quits on OK. While a write is running the window does not
+session; the summary shows once all are done, and the app quits on OK.
+When a save failed or was cancelled the app stays open instead, with the
+changes still staged, and names each stick that was not saved. While a write is running the window does not
 close at all.
 
 ## Staged playlist edits survive a crash

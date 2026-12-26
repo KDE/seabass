@@ -388,6 +388,38 @@ private:
     QStringList m_roots;
 };
 
+// A change staged for Save on quit: "ok" saves, "skip" is left
+// out, "fail" fails as a write that could not be made, "held" waits for
+// quitChangesGo and then saves.
+std::atomic<bool> quitChangesGo{false};
+class QuitChange : public seabass::gui::PendingChange
+{
+public:
+    explicit QuitChange(QString mode) : m_mode(std::move(mode)) {}
+    QString id() const override { return QStringLiteral("test:quit-change"); }
+    QString description() const override { return QStringLiteral("quit change"); }
+    QString unit() const override { return QStringLiteral("things"); }
+    QStringList formatsTouched() const override { return {}; }
+    seabass::gui::ChangeOutcome apply(seabass::gui::SaveContext &) override
+    {
+        if (m_mode == QLatin1String("held")) {
+            while (!quitChangesGo.load()) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+        }
+        if (m_mode == QLatin1String("skip")) {
+            return seabass::gui::ChangeOutcome::skip();
+        }
+        if (m_mode == QLatin1String("fail")) {
+            return seabass::gui::ChangeOutcome::failure(QStringLiteral("could not write the test change"));
+        }
+        return seabass::gui::ChangeOutcome::success();
+    }
+
+private:
+    QString m_mode;
+};
+
 // A whole stick built from the committed real-scale library: PIONEER and
 // "Engine Library" side by side, as a page is handed them. A copy for the
 // reason ArtworkFixture gives (a page opens an edit session on the stick,
@@ -547,6 +579,17 @@ public:
         m_roots.append(QString::fromStdString(seabass::pathToUtf8(root)));
         return m_roots.last();
     }
+
+    // A change staged on the stick at `stickRoot`, its session labelled
+    // `label`, that Save on quit saves as `mode` says (QuitChange).
+    Q_INVOKABLE bool stageForQuit(const QString &stickRoot, const QString &label, const QString &mode)
+    {
+        auto *registry = seabass::gui::EditSessionRegistry::instance();
+        const QString catalog = stickRoot + QStringLiteral("/PIONEER");
+        auto *session = registry->openSession(registry->libraryIdForPath(catalog), label, catalog);
+        return session && session->stage(std::make_unique<QuitChange>(mode));
+    }
+    Q_INVOKABLE void letQuitChangesGo(bool go) { quitChangesGo = go; }
 
     // An empty directory of the test's own, removed with the fixture, for
     // a test that lays out a stick by hand (makeDirectory, touchNew).
