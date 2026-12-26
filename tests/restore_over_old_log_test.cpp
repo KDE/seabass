@@ -1047,15 +1047,50 @@ void anotherBackupLeavesTheMark(const Kind &kind)
     fs::remove_all(log);
     assert(fs::is_regular_file(mark));
     BackupStickOptions other = c.backup;
-    other.stickRoot = c.root / "other";
-    other.archivePath = c.root / "Other Backups" / "STICK.zip";
+    // Outside the case's folder, which the next cases below start afresh.
+    const fs::path otherRoot = seabass::testing::scratchRoot() / "seabass_restore_over_old_log_other";
+    fs::remove_all(otherRoot);
+    other.stickRoot = otherRoot / "other";
+    other.archivePath = otherRoot / "Other Backups" / "STICK.zip";
     writeFile(other.stickRoot / "Contents" / "b.mp3", pseudoRandom(5'000, 3), Mtime);
     assert(BackupStick::execute(other).status == BackupOutcomeStatus::Complete);
     RestoreOptions options;
     options.archivePath = other.archivePath;
     options.targetRoot = c.target;
+    const RestoreSummary restored = RestoreStickBackup::execute(options);
+    const std::string label = kind.name + ", a restore from a backup without the database: ";
+    expect(fs::is_regular_file(mark), label + "the mark stays");
+    const std::string markName = seabass::pathToGenericUtf8(kind.relative) + "-wal.seabass-restore-tmp";
+    expect(saysAbout(restored.warnings, markName + " was kept"), label + "and it is named");
+
+    // The old log moved aside with a record of the database there, and a
+    // mark: the restore puts the log back, and the mark goes with it.
+    Case d(kind);
+    d.makeSource(true, true);
+    d.makeTarget(Stick::MovedOn);
+    const fs::path dLog = fs::path(d.target / kind.relative).concat("-wal");
+    const fs::path aside = fs::path(dLog).concat(".seabass-restore-aside");
+    seabass::infrastructure::writeFileDurablyAtomic(
+        pathToUtf8(seabass::infrastructure::stick_backup::asideRecordPath(aside)),
+        seabass::infrastructure::stick_backup::mainFileRecord(d.target / kind.relative));
+    fs::rename(dLog, aside);
+    writeFile(fs::path(dLog).concat(".seabass-restore-tmp"), std::string(), Mtime);
+    options.targetRoot = d.target;
     RestoreStickBackup::execute(options);
-    expect(fs::is_regular_file(mark), kind.name + ", a restore from a backup without the database: the mark stays");
+    expect(d.on(d.target) == d.before && !hasLeftovers(d.target),
+           kind.name + ", the old log put back beside its database: the mark goes too");
+
+    // An exact restore removes the database, and its mark with it.
+    Case e(kind);
+    e.makeSource(true, true);
+    e.makeTarget(Stick::MovedOn);
+    writeFile(fs::path(e.target / kind.relative).concat("-wal.seabass-restore-tmp"), std::string(), Mtime);
+    options.targetRoot = e.target;
+    options.exact = true;
+    RestoreStickBackup::execute(options);
+    expect(!fs::exists(e.target / kind.relative) && !hasLeftovers(e.target),
+           kind.name + ", an exact restore without the database: it goes, and its mark with it");
+    fs::remove_all(otherRoot);
 }
 
 // The database on the stick is the backup's, a log a stopped restore moved

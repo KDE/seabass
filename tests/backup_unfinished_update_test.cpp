@@ -913,6 +913,12 @@ void afterAStoppedRestore()
                 expect(outcome.unfinishedRestore.find(update ? "keeps its earlier copy" : "was not backed up this time")
                            != std::string::npos,
                        what + "it says what the backup has of it: " + outcome.unfinishedRestore);
+                if (way.leftoverSuffix == tmp) {
+                    expect(outcome.unfinishedRestore.find("If it still says so after that, remove " + leftoverPath
+                                                          + " from the stick, and the next backup takes the database as it is.")
+                               != std::string::npos,
+                           what + "it names the file in the way, and what removing it does: " + outcome.unfinishedRestore);
+                }
                 if (way.leftoverSuffix != tmp) {
                     expect(outcome.unfinishedRestore.find("waits as " + leftoverPath) != std::string::npos
                                && (outcome.unfinishedRestore.find("copy it off the stick") != std::string::npos)

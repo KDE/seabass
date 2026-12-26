@@ -1674,6 +1674,9 @@ BackupStickOutcome BackupStick::executeRun(const BackupStickOptions &options, Pr
                 if (set.recordless) {
                     where += " If restoring again leaves that file there, copy it off the stick and remove it.";
                 }
+            } else {
+                where += " If it still says so after that, remove " + set.leftover
+                    + " from the stick, and the next backup takes the database as it is.";
             }
         }
         if (!kept.empty() || !notBackedUp.empty()) {

@@ -1271,6 +1271,9 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
             }
             return result;
         }
+        if (markMade != nullptr) {
+            *markMade = false;  // the database is placed: the mark is needed now
+        }
         // The new main file is on the drive before the old log goes: pulled
         // in between, the drive could otherwise hold the old one with its
         // latest changes gone. The next restore removes a log kept here.
@@ -2606,6 +2609,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
             Kind kind = Kind::Other;
             std::string sidePath;  // the log's own name, for an aside or a record
         };
+        std::vector<std::pair<std::string, std::string>> keptMarks;  // a log's temporary name, its database
         std::vector<Leftover> sorted;
         for (const std::string &leftover : leftovers) {
             Leftover item{leftover, Kind::Other, {}};
@@ -2636,30 +2640,36 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
             auto couldNotRemove = [&]() {
                 summary.warnings.push_back(leftover + ", left by an earlier restore, could not be removed: " + failure);
             };
+            // A log's temporary name marks its database as standing without
+            // it: it goes only once that database is settled, or gone (an
+            // exact restore's removal takes it with it). One that stays is
+            // named, below.
+            std::string markOf;
+            if (item.kind == Kind::Temp) {
+                const std::string side = leftover.substr(0, leftover.size() - TempSuffix.size());
+                for (const std::string_view log : {std::string_view("-wal"), std::string_view("-journal")}) {
+                    std::error_code mainEc;
+                    if (engine::endsWith(side, log)
+                        && fs::exists(fs::symlink_status(
+                            longPathSafe(options.targetRoot / seabass::pathFromUtf8(side.substr(0, side.size() - log.size()))),
+                            mainEc))) {
+                        markOf = side.substr(0, side.size() - log.size());
+                    }
+                }
+            }
             if (item.kind == Kind::Temp
                 && std::find(keptTemps.begin(), keptTemps.end(), normalizedPathKey(pathToGenericUtf8(path))) != keptTemps.end()) {
+                if (!markOf.empty()) {
+                    keptMarks.emplace_back(leftover, markOf);
+                }
                 continue;  // this run's own "could not replace": the one copy of that file
             }
-            if (item.kind == Kind::Temp) {
-                // A log's temporary name marks its database as standing
-                // without it: it goes only once that database is settled,
-                // or gone (an exact restore's removal takes it with it).
-                const std::string side = leftover.substr(0, leftover.size() - TempSuffix.size());
-                bool waits = false;
-                for (const std::string_view log : {std::string_view("-wal"), std::string_view("-journal")}) {
-                    if (!engine::endsWith(side, log)) {
-                        continue;
-                    }
-                    const std::string mainPath = side.substr(0, side.size() - log.size());
-                    std::error_code mainEc;
-                    waits = leftToExtrasRemoval.count(normalizedPathKey(mainPath)) != 0
-                        || (settledMains.count(normalizedPathKey(mainPath)) == 0
-                            && fs::exists(fs::symlink_status(
-                                longPathSafe(options.targetRoot / seabass::pathFromUtf8(mainPath)), mainEc)));
+            if (!markOf.empty()
+                && (leftToExtrasRemoval.count(normalizedPathKey(markOf)) != 0 || settledMains.count(normalizedPathKey(markOf)) == 0)) {
+                if (leftToExtrasRemoval.count(normalizedPathKey(markOf)) == 0) {
+                    keptMarks.emplace_back(leftover, markOf);
                 }
-                if (waits) {
-                    continue;
-                }
+                continue;
             }
             if (item.kind == Kind::Temp || item.kind == Kind::Other) {
                 // A record caught being written goes; any other name is
@@ -2739,6 +2749,22 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
             summary.warnings.push_back(sidePath + " was put back under its own name from " + leftover
                                        + ", where an earlier restore that stopped had moved it; " + mainPath
                                        + " is as it was before that restore");
+            // The log is back beside its database: nothing stands without it.
+            fs::path mark = side;
+            mark += std::string(TempSuffix);
+            std::error_code markEc;
+            if (fs::exists(fs::symlink_status(longPathSafe(mark), markEc))) {
+                std::string markFailure;
+                infrastructure::removeEntry(mark, markFailure);
+            }
+        }
+        for (const auto &[mark, mainPath] : keptMarks) {
+            std::error_code markEc;
+            if (fs::exists(fs::symlink_status(longPathSafe(options.targetRoot / seabass::pathFromUtf8(mark)), markEc))) {
+                summary.warnings.push_back(mark + " was kept: it marks " + mainPath
+                                           + " as placed by a restore that did not write its log. Restore a backup "
+                                             "that holds that database to finish it");
+            }
         }
     }
 
