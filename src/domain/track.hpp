@@ -105,6 +105,10 @@ struct CatalogRowRef
     // on a row that genuinely has no cues, and on anything that was
     // never collapsed, where Track::cues IS the row's own set.
     std::vector<CuePoint> cues;
+    // The analysis file this row names (Track::analysisFile of the row):
+    // export.pdb's row and OneLibrary's can name the same one, and are then
+    // one cue source (#466). Empty when the row names none.
+    std::string analysisFile = {};
 };
 
 // A track as read from either a rekordbox USB export or an Engine Library,

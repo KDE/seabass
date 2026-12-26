@@ -3217,6 +3217,18 @@ if(TARGET seabass_edit)
         COMMAND cleanup_kept_file_missing_test ${CMAKE_SOURCE_DIR}/tests/fixtures/duplicate_engine_library)
     set_tests_properties(cleanup_kept_file_missing_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
 
+    # Clean Up keeping a copy whose export.pdb and OneLibrary rows share one
+    # analysis file writes both libraries one union of cues (#466).
+    add_executable(cleanup_shared_analysis_file_test
+        src/gui/stick_catalogs.cpp
+        tests/cleanup_shared_analysis_file_test.cpp
+    )
+    target_include_directories(cleanup_shared_analysis_file_test PRIVATE src tests)
+    target_link_libraries(cleanup_shared_analysis_file_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core Qt6::Concurrent Qt6::Qml)
+    add_test(NAME cleanup_shared_analysis_file_test
+        COMMAND cleanup_shared_analysis_file_test ${CMAKE_SOURCE_DIR}/tests/fixtures/one_stick_two_catalogs)
+    set_tests_properties(cleanup_shared_analysis_file_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
+
     # Full Stick Backup's Name field through its controller, against real
     # archives in scratch: a new name starts a new backup and moves none,
     # the old name goes back to the old one, another stick's is a collision.
