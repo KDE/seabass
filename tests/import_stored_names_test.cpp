@@ -1,0 +1,201 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// #494: macOS lists an accented name on FAT32 and exFAT decomposed, and the
+// stick stores it composed (#489). What Track Import writes into the libraries
+// is the name the stick stores: of a file taken where it is, and of the folder
+// a copy goes into.
+//
+// Alone, the names are decomposed on the disk, and sameEntryForTesting answers
+// for macOS. Given a real FAT32 or exFAT volume on a Mac as its argument
+// (tests/macos_on_volume.sh), they are written composed there and macOS lists
+// them its way.
+
+#include <QCoreApplication>
+#include <QString>
+
+#include <algorithm>
+#include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "application/ports/cancellation_token.hpp"
+#include "application/ports/progress_reporter.hpp"
+#include "gui/edit/changes/import_track_change.hpp"
+#include "gui/edit/track_import_prepare.hpp"
+#include "gui/library_catalog_cache.hpp"
+#include "gui/qt_path.hpp"
+#include "infrastructure/engine/libdjinterop_engine_reader.hpp"
+#include "infrastructure/local/empty_libraries.hpp"
+#include "infrastructure/onelibrary/onelibrary_reader.hpp"
+#include "infrastructure/paths/stored_name.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+
+#include "nothing_else_running.hpp"
+#include "scratch_path.hpp"
+
+#include "engine_change_fixture.hpp"
+
+using namespace seabass;
+using namespace seabass::gui;
+namespace fs = std::filesystem;
+
+namespace
+{
+
+int failures = 0;
+
+void check(bool ok, const std::string &what)
+{
+    std::cout << (ok ? "ok: " : "FAILED: ") << what << std::endl;
+    failures += ok ? 0 : 1;
+}
+
+const std::string FolderComposed = "Bj\xc3\xb6rk";
+const std::string FolderDecomposed = "Bjo\xcc\x88rk";
+const std::string NameComposed = "J\xc3\xb3ga.wav";
+const std::string NameDecomposed = "Jo\xcc\x81ga.wav";
+
+void writeWav(const fs::path &file, std::uint32_t frames, std::int16_t mark)
+{
+    fs::create_directories(file.parent_path());
+    std::ofstream out(file, std::ios::binary);
+    const auto u32 = [&](std::uint32_t v) { out.write(reinterpret_cast<const char *>(&v), 4); };
+    const auto u16 = [&](std::uint16_t v) { out.write(reinterpret_cast<const char *>(&v), 2); };
+    out << "RIFF";
+    u32(36 + frames * 2);
+    out << "WAVEfmt ";
+    u32(16);
+    u16(1);
+    u16(1);
+    u32(44100);
+    u32(88200);
+    u16(2);
+    u16(16);
+    out << "data";
+    u32(frames * 2);
+    std::vector<std::int16_t> samples(frames, 0);
+    samples[0] = mark;
+    out.write(reinterpret_cast<const char *>(samples.data()), static_cast<std::streamsize>(frames * 2));
+}
+
+PreparedImport offer(const fs::path &root, const fs::path &offered)
+{
+    LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(root));
+    ImportRequest request;
+    request.offered = {pathToUtf8(offered)};
+    request.rekordboxPath = pathToQString(root / "PIONEER");
+    request.enginePath = pathToQString(root / "Engine Library");
+    request.date = "2026-12-26";
+    return prepareTrackImport(request, application::CancellationToken{});
+}
+
+std::vector<std::shared_ptr<ImportTrackChange>> importsOf(const PreparedImport &prepared)
+{
+    std::vector<std::shared_ptr<ImportTrackChange>> out;
+    for (const auto &change : prepared.staged.changes) {
+        if (auto import = std::dynamic_pointer_cast<ImportTrackChange>(change)) {
+            out.push_back(std::move(import));
+        }
+    }
+    return out;
+}
+
+// `onVolume`: the names are the real volume's and macOS answers for them.
+void run(const fs::path &root, bool onVolume)
+{
+    // What the names are written as. macOS stores either composed.
+    const std::string folder = onVolume ? FolderComposed : FolderDecomposed;
+    const std::string name = onVolume ? NameComposed : NameDecomposed;
+    const fs::path file = root / "Music" / pathFromUtf8(folder) / pathFromUtf8(name);
+    writeWav(file, 44100, 1);
+    fs::create_directories(root / "PIONEER");  // which makes it a stick
+    const auto created = infrastructure::local::createEmptyLibraries(
+        pathToUtf8(root), {}, "2026-12-26", application::NullProgressReporter::instance(), application::CancellationToken::none());
+    check(created.errorMessage.empty(), "the stick has empty libraries " + created.errorMessage);
+
+    // Off a Mac the stored name is made to open the file once the walk has
+    // listed the folder and asks for it: a second name of the same file.
+    const fs::path stored = root / "Music" / pathFromUtf8(FolderComposed);
+    if (!onVolume) {
+        infrastructure::sameEntryForTesting = [file, stored](const fs::path &, const fs::path &) {
+            std::error_code there;
+            fs::create_directories(stored, there);
+            fs::create_hard_link(file, stored / pathFromUtf8(NameComposed), there);
+            return true;
+        };
+    }
+    // Taken where it is. On the volume offered as its folder too, so by what
+    // the walk of it says; elsewhere only the listed name opens the file.
+    PreparedImport prepared = offer(root, onVolume ? root / "Music" : file);
+    auto imports = importsOf(prepared);
+    check(prepared.refusal.empty() && imports.size() == 1 && imports[0]->inPlace(), "taken where it is " + prepared.refusal
+              + (prepared.notImported.empty() ? std::string() : prepared.notImported[0].why));
+    const std::string wanted = "/Music/" + FolderComposed + "/" + NameComposed;
+    if (imports.size() == 1) {
+        check(imports[0]->track().stickPath == wanted, "staged under the stored name: " + imports[0]->track().stickPath);
+        const SaveLoopResult saved =
+            testing::saveChanges({imports[0]}, pathToQString(root / "PIONEER"), pathToQString(root / "Engine Library"));
+        check(saved.error.isEmpty(), "saved " + saved.error.toStdString());
+        const std::string whole = pathToGenericUtf8(root) + wanted;
+        const std::string pioneer = pathToUtf8(root / "PIONEER");
+        const auto lists = [&](const std::vector<domain::Track> &tracks, const std::string &library) {
+            check(tracks.size() == 1 && tracks[0].filePath == whole,
+                  library + " has the stored name: " + (tracks.empty() ? std::string("no row") : tracks[0].filePath));
+        };
+        lists(infrastructure::rekordbox::KaitaiRekordboxReader(pioneer).readAll(), "export.pdb");
+        lists(infrastructure::onelibrary::OneLibraryReader(pioneer).readAll(), "OneLibrary");
+        lists(infrastructure::engine::LibdjinteropEngineReader(pathToUtf8(root / "Engine Library")).readAll(), "Engine");
+        check(fs::exists(file), "the file is there");
+    }
+    if (!onVolume) {
+        fs::remove_all(stored);
+        infrastructure::sameEntryForTesting = [](const fs::path &, const fs::path &) { return true; };
+    }
+
+    // A copy goes into the folder that is there, by its stored name.
+    writeWav(root / "Contents" / "UnknownArtist" / pathFromUtf8(folder) / "there.wav", 50000, 2);
+    const fs::path computer = testing::scratchRoot() / "import_stored_names_computer" / pathFromUtf8(FolderComposed);
+    writeWav(computer / "new.wav", 60000, 3);
+    prepared = offer(root, computer / "new.wav");
+    imports = importsOf(prepared);
+    check(imports.size() == 1 && !imports[0]->inPlace(), "copied from the computer " + prepared.refusal);
+    if (imports.size() == 1) {
+        check(imports[0]->track().stickPath == "/Contents/UnknownArtist/" + FolderComposed + "/new.wav",
+              "the copy's folder by its stored name: " + imports[0]->track().stickPath);
+    }
+}
+
+}  // namespace
+
+int main(int argc, char **argv)
+{
+    seabass::tests::assumeNothingElseRunning();
+    qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
+    testing::sandboxSeabassHome(testing::scratchRoot() / "import_stored_names_home");
+    testing::sandboxSettings(testing::scratchRoot() / "import_stored_names_config");
+    QCoreApplication app(argc, argv);
+    if (argc > 1) {
+        const fs::path volume = argv[1];
+        check(infrastructure::listsNamesDecomposed(volume), "the volume is FAT32 or exFAT on a Mac");
+        fs::create_directories(volume / "stick");
+        run(volume / "stick", true);
+        return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
+
+    const fs::path scratch = testing::scratchRoot() / "import_stored_names";
+    fs::remove_all(scratch);
+    fs::create_directories(scratch / "stick");
+    // As on a Mac: the composed name opens the entry listed decomposed.
+    run(scratch / "stick", false);
+    infrastructure::sameEntryForTesting = {};
+    fs::remove_all(scratch);
+    return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+}

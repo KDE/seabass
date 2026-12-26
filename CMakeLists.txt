@@ -7225,6 +7225,27 @@ endif()
     set_tests_properties(import_track_change_test PROPERTIES LABELS "integration"
         ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
 
+    # #494: the libraries get the names the stick stores, not the ones a Mac
+    # lists. On a Mac also on disk images the script makes and removes.
+    if(TARGET seabass_taglib)
+        add_executable(import_stored_names_test tests/import_stored_names_test.cpp
+            src/gui/edit/track_import_prepare.cpp src/gui/stick_catalogs.cpp)
+        target_include_directories(import_stored_names_test PRIVATE src tests)
+        target_link_libraries(import_stored_names_test PRIVATE seabass_edit seabass_taglib Qt6::Core Qt6::Gui
+            ZLIB::ZLIB DjInterop SQLite::SQLite3)
+        if(NOT WIN32)
+            target_link_libraries(import_stored_names_test PRIVATE ${CMAKE_DL_LIBS})
+        endif()
+        add_test(NAME import_stored_names_test COMMAND import_stored_names_test)
+        set_tests_properties(import_stored_names_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
+        if(APPLE)
+            foreach(volume exfat fat32)
+                add_test(NAME import_stored_names_${volume}_test
+                    COMMAND ${CMAKE_SOURCE_DIR}/tests/macos_on_volume.sh ${volume} $<TARGET_FILE:import_stored_names_test>)
+            endforeach()
+        endif()
+    endif()
+
     # Empty libraries on a stick without one (#367), and an import into them.
     add_executable(empty_libraries_test tests/empty_libraries_test.cpp)
     target_include_directories(empty_libraries_test PRIVATE src tests)
