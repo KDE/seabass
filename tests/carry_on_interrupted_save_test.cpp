@@ -491,6 +491,12 @@ private:
     std::vector<std::string> m_standIns;
 };
 
+// Whether a stick may have rounded the file's time: two writes may share it.
+bool roundedTime(const fs::path &file)
+{
+    return fs::last_write_time(file).time_since_epoch() % std::chrono::milliseconds(10) == fs::file_time_type::duration::zero();
+}
+
 // A save that rewrites a file, then fails and goes back whole (case 27c).
 class RewriteAndFailChange : public PendingChange
 {
@@ -2358,7 +2364,8 @@ int main(int argc, char **argv)
     //     100 imported songs and 3000 analysis files, none of them a
     //     database, are fingerprinted from what was written, so nothing.
     //     The press reads each analysis file whole and the first and last
-    //     MB of each song. Sizes from SEABASS_UNDO_COST_SONG_KB and
+    //     MB of each song, or all of it where its time is one a stick
+    //     rounded. Sizes from SEABASS_UNDO_COST_SONG_KB and
     //     SEABASS_UNDO_COST_ANALYSIS_KB, for a measurement.
     if (runs(1)) {
         const auto sizeFrom = [](const char *name, std::size_t fallback) {
@@ -2404,6 +2411,8 @@ int main(int argc, char **argv)
         const std::uint64_t readAtSave = infrastructure::undoFingerprintBytesRead() - beforeSave;
         check(saved.value("error").toString().isEmpty(), "case 27: saved: " + saved.value("error").toString().toStdString());
         check(readAtSave == 0, "case 27: nothing read back at the end of the save (" + std::to_string(readAtSave) + " bytes)");
+        // A song whose time the file system rounded is read whole too.
+        const auto rounded = std::count_if(audio.begin(), audio.end(), [](const auto &one) { return roundedTime(one.second); });
         const std::uint64_t beforeUndo = infrastructure::undoFingerprintBytesRead();
         QElapsedTimer undoing;
         undoing.start();
@@ -2415,7 +2424,7 @@ int main(int argc, char **argv)
             analysisRead += analysisBytes + pathToUtf8(file).size();
         }
         const std::uint64_t standInsRead = 3 * (Before.size() + Line.size());
-        const std::uint64_t expected = songs * 2 * infrastructure::UndoEndsBytes + analysisRead + standInsRead;
+        const std::uint64_t expected = songs * 2 * infrastructure::UndoEndsBytes + rounded * songBytes + analysisRead + standInsRead;
         check(error.isEmpty() && stick->asBefore(), "case 27: undone " + error.toStdString());
         check(readAtPress == expected, "case 27: the press reads the songs' ends and the analysis whole ("
                                            + std::to_string(readAtPress) + " of " + std::to_string(expected) + ")");
@@ -3395,6 +3404,7 @@ int main(int argc, char **argv)
                      "stand-in-onelibrary", "case 31a");
             check(fs::exists(audio[0].second) && fs::exists(audio[1].second) && stick.lines() == std::vector<int>{1, 0, 0},
                   "case 31a: the songs copied, one stand-in written (lines " + said(stick.lines()) + ")");
+            const auto rounded = std::count_if(audio.begin(), audio.end(), [](const auto &one) { return roundedTime(one.second); });
             const std::uint64_t readBefore = infrastructure::undoFingerprintBytesRead();
             const std::size_t openedBefore = infrastructure::backup::FilesystemBackupStore::backedUpOpeningsForTesting();
             const QVariantMap undone = undo(session);
@@ -3406,12 +3416,41 @@ int main(int argc, char **argv)
                   "case 31a: no question, undone: " + undone.value("undoQuestion").toString().toStdString() + " / "
                       + undone.value("error").toString().toStdString());
             // Each song's first and last MB, and the small files whole.
-            check(read <= 2 * 2 * infrastructure::UndoEndsBytes + 4096,
-                  "case 31a: no song read whole (" + std::to_string(read) + " bytes read)");
+            check(read <= 2 * 2 * infrastructure::UndoEndsBytes + rounded * songBytes + 4096,
+                  "case 31a: no song read whole for nothing (" + std::to_string(read) + " bytes read)");
             check(opened <= session->lastSaveBackups().size() + 1,
                   "case 31a: each record opened at most once (" + std::to_string(opened) + ")");
             fs::remove_all(sources);
             std::cout << "case 31a (an import cut off: the copied songs proven, no question) done\n";
+        }
+        // 31a2. The same, and a player changed the middle of one since:
+        //       asked about, and read whole once for all it is compared with.
+        {
+            Stick stick(scratch / "twenty-five-a2", Pullable::Yes);
+            const fs::path source = scratch / "twenty-five-a2-song.mp3";
+            const std::size_t songBytes = 3 * infrastructure::UndoEndsBytes;
+            write(source, std::string(songBytes, 's'));
+            const std::vector<std::pair<fs::path, fs::path>> audio{{source, stick.root / "Contents" / "song.mp3"}};
+            const fs::path song = audio[0].second;
+            const std::vector<fs::path> analysis{stick.pioneer / "USBANLZ" / "P001" / "00000001" / "ANLZ0000.DAT"};
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-twenty-five-a2"), stick);
+            cutOffAt(session, stick, std::make_unique<BulkChange>(audio, analysis, std::string(64, 'a'), stick.files()),
+                     "stand-in-onelibrary", "case 31a2");
+            const auto at = fs::last_write_time(song);
+            {
+                std::fstream middle(song, std::ios::in | std::ios::out | std::ios::binary);
+                middle.seekp(std::streamoff(songBytes / 2));
+                middle.write("MOVED CUE", 9);
+            }
+            fs::last_write_time(song, at + std::chrono::minutes(15));
+            const std::uint64_t readBefore = infrastructure::undoFingerprintBytesRead();
+            const QString asked = undo(session).value("undoQuestion").toString();
+            const std::uint64_t read = infrastructure::undoFingerprintBytesRead() - readBefore;
+            check(asked.contains(QStringLiteral("song.mp3")) && fs::exists(song), "case 31a2: asked: " + asked.toStdString());
+            check(read <= 2 * infrastructure::UndoEndsBytes + songBytes + 4096,
+                  "case 31a2: the song read whole once (" + std::to_string(read) + " bytes read)");
+            fs::remove(source);
+            std::cout << "case 31a2 (a copied song changed since: asked, read whole once) done\n";
         }
         // 31b. A save cut off after it moved a song Seabass has no
         //      fingerprint of: the song is named in the question; yes

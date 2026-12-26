@@ -358,9 +358,10 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
     // A full fingerprint: of every byte, or of a song's ends with its time
     // (and its whole hash once the time moved). A database's first page
     // with its time proves nothing here.
-    const auto fullySame = [](const infrastructure::UndoFingerprint &known, const fs::path &file) {
+    std::optional<std::string> wholeNow;  // of the file being looked at, once it is read
+    const auto fullySame = [&wholeNow](const infrastructure::UndoFingerprint &known, const fs::path &file) {
         return known.kind != UndoFingerprintKind::FirstPage && !known.changedSince
-               && infrastructure::compareUndoFingerprintWithFile(known, file) == UndoFingerprintVerdict::Same;
+               && infrastructure::compareUndoFingerprintWithFile(known, file, &wholeNow) == UndoFingerprintVerdict::Same;
     };
 
     QStringList unreadable;
@@ -384,6 +385,7 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
                            .arg(files.size()));
             sinceSaid.restart();
         }
+        wholeNow.reset();
         const std::string key = application::normalizedPathKey(file);
         const fs::path path = pathFromUtf8(file);
         const bool log_ = file.ends_with("-wal") || file.ends_with("-journal");
@@ -465,7 +467,7 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
                 }
             }
             if (!proven || marked || m_uncopied.contains(key)) {
-                const auto whole = infrastructure::undoWholeHashOfFile(path);
+                const auto whole = wholeNow ? wholeNow : infrastructure::undoWholeHashOfFile(path);
                 if (!whole || m_uncopied.contains(key)) {
                     didNotRead();
                     continue;
@@ -499,7 +501,7 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
             knownChanged.insert(key);
         }
         if (there && now.whole.empty()) {
-            const auto whole = infrastructure::undoWholeHashOfFile(path);
+            const auto whole = wholeNow ? wholeNow : infrastructure::undoWholeHashOfFile(path);
             if (!whole) {
                 didNotRead();
                 continue;

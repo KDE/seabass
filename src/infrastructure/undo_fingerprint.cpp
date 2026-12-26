@@ -368,7 +368,8 @@ bool onlyAZoneShift(fs::file_time_type a, fs::file_time_type b)
     return false;
 }
 
-UndoFingerprintVerdict compareUndoFingerprintWithFile(const UndoFingerprint &after, const fs::path &file)
+UndoFingerprintVerdict compareUndoFingerprintWithFile(const UndoFingerprint &after, const fs::path &file,
+                                                      std::optional<std::string> *whole)
 {
     using V = UndoFingerprintVerdict;
     const UndoFingerprint now = undoFingerprintOf(file);
@@ -397,18 +398,26 @@ UndoFingerprintVerdict compareUndoFingerprintWithFile(const UndoFingerprint &aft
     case UndoFingerprintKind::FirstPage:
         return sameTime || onlyAZoneShift(after.modified, now.modified) ? V::Same : V::CannotTell;
     case UndoFingerprintKind::Ends: {
-        if (sameTime) {
+        // A time in finer steps than any stick keeps is that very write's.
+        // One a stick rounded may be another's too, however long ago: a song
+        // put back in the step of the save before it (#491).
+        const bool rounded = now.modified.time_since_epoch() % std::chrono::milliseconds(10) == fs::file_time_type::duration::zero();
+        if (sameTime && (!rounded || after.whole.empty())) {
             return V::Same;
         }
-        // The time moved: only the whole file tells, if its hash was kept.
+        // Only the whole file tells, if its hash was kept.
         if (after.whole.empty()) {
             return V::CannotTell;
         }
-        const auto whole = hashOf(longPathSafe(file), 0, now.size);
-        if (!whole) {
+        std::optional<std::string> here;
+        std::optional<std::string> &read = whole ? *whole : here;
+        if (!read) {
+            read = hashOf(longPathSafe(file), 0, now.size);
+        }
+        if (!read) {
             return V::Unreadable;
         }
-        return *whole == after.whole ? V::Same : V::Changed;
+        return *read == after.whole ? V::Same : V::Changed;
     }
     }
     return V::CannotTell;

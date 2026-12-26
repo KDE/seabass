@@ -24,8 +24,9 @@
 //   nothing is read back at the end of the save. The undo reads it whole.
 // - Except an audio file of 2 MB or more: by its size, its first and last
 //   MB (where the tags are) and its time, with the hash of the whole file
-//   kept from the copy. Only when the time moved is it read whole at the
-//   undo and compared with that hash; one the save only moved, which
+//   kept from the copy. It is read whole at the undo and compared with
+//   that hash when the time moved, or is one a stick rounded (to 10 ms or
+//   more), which two writes may share; one the save only moved, which
 //   never went through Seabass's hands, has no such hash and cannot be
 //   told then.
 // - A database is read back (undoFingerprintOf()): its writers write it
@@ -132,8 +133,12 @@ bool onlyAZoneShift(std::filesystem::file_time_type a, std::filesystem::file_tim
 std::optional<std::string> undoWholeHashOfFile(const std::filesystem::path &file);
 
 // `after` against the file as it is now, reading only what its kind needs
-// (an audio file whole only when its time moved).
-UndoFingerprintVerdict compareUndoFingerprintWithFile(const UndoFingerprint &after, const std::filesystem::path &file);
+// (an audio file whole only when its time moved, or is one a stick
+// rounded). `whole`: the hash of the whole file, when the caller has just
+// read it; else set here once it is, so that a file compared with several
+// fingerprints in a row is read whole once.
+UndoFingerprintVerdict compareUndoFingerprintWithFile(const UndoFingerprint &after, const std::filesystem::path &file,
+                                                      std::optional<std::string> *whole = nullptr);
 
 // Bytes read from files on the stick by undoFingerprintOf() and
 // compareUndoFingerprintWithFile(), process-wide, for tests.

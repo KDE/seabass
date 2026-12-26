@@ -391,7 +391,7 @@ int main(int argc, char **argv)
 
     // 11. A song from what the save wrote: nothing read then; at the press
     //     its first and last MB, and the whole file only when its time
-    //     moved. One the save only moved has no whole hash: a moved time
+    //     moved or is one a stick rounded. One the save only moved has no whole hash: a moved time
     //     cannot be told then.
     {
         const fs::path dir = scratch / "eleven";
@@ -404,15 +404,42 @@ int main(int argc, char **argv)
         hashing::Sha256 sha;
         sha.update(bytes);
         const std::string whole = hashing::toHex(sha.finish());
-        const auto at = fs::last_write_time(song);
+        // Long past, and finer than a stick keeps it, wherever the test runs.
+        const auto longAgo = std::chrono::floor<std::chrono::duration<long long, std::ratio<2>>>(
+            fs::last_write_time(song).time_since_epoch() - std::chrono::hours(48));
+        fs::file_time_type says(longAgo + std::chrono::milliseconds(5));
+        infrastructure::fileTimeHooksForTesting().time = [&says](const fs::path &, fs::file_time_type) { return says; };
+        const auto at = says;
         const std::uint64_t before = undoFingerprintBytesRead();
         const UndoFingerprint after = undoFingerprintOfWritten(song, bytes.size(), at, whole, undoEndsHashOf(bytes));
         check(after.kind == UndoFingerprintKind::Ends && undoFingerprintBytesRead() == before,
               "11: by its ends, nothing read at the end of the save");
         check(verdictOf(after, song) == Verdict::Same, "11: untouched: the same");
         check(undoFingerprintBytesRead() - before == 2 * UndoEndsBytes, "11: the press read its two ends only");
+        // Two writes a stick gives one time, days ago: read whole.
+        {
+            says = fs::file_time_type(longAgo);
+            const UndoFingerprint first = undoFingerprintOfWritten(song, bytes.size(), says, whole, undoEndsHashOf(bytes));
+            check(verdictOf(first, song) == Verdict::Same, "11: a rounded time, untouched: the same");
+            std::string other = bytes;
+            other[other.size() / 2] = 'X';
+            write(song, other);
+            check(verdictOf(first, song) == Verdict::Changed, "11: the middle rewritten in the same step: changed");
+            // Compared with several in a row: read whole once.
+            std::optional<std::string> read;
+            const std::uint64_t readBefore = undoFingerprintBytesRead();
+            for (int i = 0; i < 3; ++i) {
+                check(compareUndoFingerprintWithFile(first, song, &read) == Verdict::Changed, "11: changed each time");
+            }
+            check(undoFingerprintBytesRead() - readBefore == 3 * 2 * UndoEndsBytes + other.size(),
+                  "11: compared three times, read whole once");
+            UndoFingerprint unhashed = first;
+            unhashed.whole.clear();
+            check(verdictOf(unhashed, song) == Verdict::Same, "11: only moved by the save, in the same step: not told");
+            write(song, bytes);
+        }
         // Only the time moved: read whole, the same.
-        fs::last_write_time(song, at + std::chrono::hours(1));
+        says = at + std::chrono::hours(1);
         check(verdictOf(after, song) == Verdict::Same, "11: only the time moved: read whole, the same");
         // The middle rewritten, the time moved: read whole, changed.
         bytes[bytes.size() / 2] = 'X';
@@ -423,6 +450,7 @@ int main(int argc, char **argv)
         moved.modified -= std::chrono::minutes(7);
         check(moved.whole.empty() && verdictOf(moved, song) == Verdict::CannotTell,
               "11: a moved song with another time: cannot tell");
+        infrastructure::fileTimeHooksForTesting() = {};
         std::cout << "case 11 (a song by its ends) OK\n";
     }
 
