@@ -6273,6 +6273,13 @@ if(TARGET seabass_edit)
     if(SEABASS_BASH)
         add_test(NAME justplay_start_test
             COMMAND ${SEABASS_BASH} ${CMAKE_SOURCE_DIR}/tests/justplay_start_test.sh $<TARGET_FILE:seabass>)
+        # The offscreen platform finds no fonts on Windows by itself, and Qt
+        # crashes when asked for the name of the font it then makes up
+        # (QRawFont::familyName() in interface_font.cpp).
+        if(MSVC)
+            set_tests_properties(justplay_start_test PROPERTIES
+                ENVIRONMENT "QT_QPA_FONTDIR=$ENV{SystemRoot}/Fonts")
+        endif()
     else()
         message(STATUS "bash not found: seabass --justplay is not tested by ctest")
     endif()
