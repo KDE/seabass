@@ -374,6 +374,20 @@ int main(int argc, char **argv)
         QSettings settings = gui::openSeabassSettings();
         settings.setValue(QStringLiteral("metadataBackup/beatGridsAndWaveforms"), on);
         settings.sync();
+        // A switch that was not stored is a failure here, not later as a
+        // count that is wrong: name the file, the status and the space.
+        const QString file = settings.fileName();
+        const QSettings fresh = gui::openSeabassSettings();
+        const bool readBack = fresh.value(QStringLiteral("metadataBackup/beatGridsAndWaveforms"), !on).toBool();
+        if (settings.status() != QSettings::NoError || readBack != on) {
+            std::error_code spaceEc;
+            const auto space = fs::space(gui::pathFromQString(file).parent_path(), spaceEc);
+            check(false,
+                  std::string("setAnalyses(") + (on ? "true" : "false") + ") was not stored in " + file.toStdString()
+                      + ": status " + std::to_string(static_cast<int>(settings.status())) + ", read back "
+                      + (readBack ? "true" : "false") + ", " + std::to_string(spaceEc ? -1 : static_cast<long long>(space.available))
+                      + " bytes free");
+        }
     };
     MetadataBackupController controller;
     Run run{controller, libraryPath};
@@ -619,6 +633,29 @@ int main(int argc, char **argv)
         controller.stageAllForAdd();
         check(controller.analysesToKeep() == 2, "6: staging again brings them back ("
                                                      + std::to_string(controller.analysesToKeep()) + ")");
+
+        // The switch cannot be stored (a folder where the settings file
+        // belongs): the box keeps what is stored, nothing of the count is
+        // dropped, and the person is told.
+        {
+            const fs::path ini = gui::pathFromQString(gui::openSeabassSettings().fileName());
+            std::error_code rmEc;
+            fs::remove(ini, rmEc);
+            fs::create_directories(ini, rmEc);
+            check(!rmEc && fs::is_directory(ini), "6: a folder stands where the settings file was");
+            int changes = 0;
+            const auto changeWatch = QObject::connect(&controller, &MetadataBackupController::beatGridsAndWaveformsChanged,
+                                                      [&] { ++changes; });
+            controller.setBeatGridsAndWaveforms(false);
+            QObject::disconnect(changeWatch);
+            check(controller.beatGridsAndWaveforms() && !controller.errorMessage().isEmpty() && changes >= 1,
+                  "6: a switch that cannot be stored leaves the box on what is stored, with a message ("
+                      + controller.errorMessage().toStdString() + ")");
+            check(controller.analysesToKeep() == 2, "6: and the count of what to keep stays ("
+                                                         + std::to_string(controller.analysesToKeep()) + ")");
+            fs::remove_all(ini, rmEc);
+            setAnalyses(true);
+        }
 
         // 6b. A playlist picked: the Save count, the list and the backup are
         //     of its tracks only, a track counted once.
