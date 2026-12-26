@@ -3229,6 +3229,26 @@ if(TARGET seabass_edit)
         COMMAND cleanup_shared_analysis_file_test ${CMAKE_SOURCE_DIR}/tests/fixtures/one_stick_two_catalogs)
     set_tests_properties(cleanup_shared_analysis_file_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
 
+    if(TARGET seabass_taglib)
+        # Stage Removing All on Stray Cues knows one audio file by its folded
+        # path in every library, and a row without a path as its own (#447).
+        add_executable(junk_cue_file_key_test
+            src/gui/library_consistency_controller.cpp
+            src/gui/artwork_rescue_sources.cpp
+            src/gui/app_settings_controller.cpp
+            src/gui/app_color_scheme.cpp
+            src/gui/style_color_scheme.cpp
+            src/gui/stick_catalogs.cpp
+            tests/junk_cue_file_key_test.cpp
+        )
+        target_include_directories(junk_cue_file_key_test PRIVATE src tests)
+        target_link_libraries(junk_cue_file_key_test PRIVATE seabass_gui_edit_session_testing seabass_edit
+            seabass_taglib Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::Qml Qt6::Quick)
+        add_test(NAME junk_cue_file_key_test COMMAND junk_cue_file_key_test)
+        set_tests_properties(junk_cue_file_key_test PROPERTIES
+            ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
+    endif()
+
     # Full Stick Backup's Name field through its controller, against real
     # archives in scratch: a new name starts a new backup and moves none,
     # the old name goes back to the old one, another stick's is a collision.

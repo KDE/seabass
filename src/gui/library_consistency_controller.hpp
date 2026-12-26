@@ -167,8 +167,16 @@ public:
     void removeAt(int index);
     const std::vector<domain::JunkCueIssue> &issues() const { return m_issues; }
     void setStaged(int index, bool staged);
+    bool isStaged(int index) const
+    {
+        return index >= 0 && static_cast<std::size_t>(index) < m_staged.size() && m_staged[static_cast<std::size_t>(index)];
+    }
     void clearStaged();
     int count() const { return static_cast<int>(m_issues.size()); }
+    // The audio file a row is on, as one key for every library: the path
+    // folded by application::normalizedPathKey (case, separators, Unicode
+    // form), and a row without a path is a file of its own.
+    static std::string fileKeyOf(const domain::Track &track);
     // The tracks those rows are on, each audio file once: the same cue is
     // a row in every library that holds it (rekordbox, OneLibrary,
     // Engine), so the row count overstates how much is wrong.
@@ -372,6 +380,11 @@ private:
     // and it should look like one.
     Q_PROPERTY(int unstagedRepairableCount READ unstagedRepairableCount NOTIFY issuesChanged)
     Q_PROPERTY(int unstagedJunkCueCount READ unstagedJunkCueCount NOTIFY issuesChanged)
+    // What "Remove All" would stage now, and the unstaged rows it leaves
+    // to be staged one by one: those of a track with hot cues crowded into
+    // its first two seconds (#447), a guess it does not make for anyone.
+    Q_PROPERTY(int removeAllCueCount READ removeAllCueCount NOTIFY issuesChanged)
+    Q_PROPERTY(int removeAllLeavesCueCount READ removeAllLeavesCueCount NOTIFY issuesChanged)
     // The stick itself, before anything about its library: a filesystem
     // the kernel has set read-only takes every write down with it.
     Q_PROPERTY(bool stickReadOnly READ stickReadOnly NOTIFY stickHealthChanged)
@@ -524,6 +537,8 @@ public:
     int repairableCount() const;
     int unstagedRepairableCount() const { return m_model.repairableUnstaged(); }
     int unstagedJunkCueCount() const { return m_junkCueModel.unstagedCount(); }
+    int removeAllCueCount() const;
+    int removeAllLeavesCueCount() const;
 
     // Cover art, Engine only. A track counts as readable when its art is
     // stored the way Engine stores its own: a hash, with the image in
@@ -746,6 +761,11 @@ private:
     int repairItemCountHint(const QString &format) const;
     void stageIssue(int index);
     void stageJunkCue(int index);
+    // The audio files with a row for a clustered hot cue, one isJunkCue()
+    // does not cover, in any library: "Remove All" leaves every row of
+    // them (#447). By file, not by row: a rekordbox write goes into
+    // OneLibrary too.
+    std::set<std::string> filesWithClusteredCues() const;
     int indexOfIssueKey(const QString &issueKey) const;
     int indexOfJunkKey(const QString &junkKey) const;
     void setScanningFormat(const QString &format);

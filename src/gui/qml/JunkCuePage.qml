@@ -354,8 +354,11 @@ Page {
                     // playlist, this page answers a different question
                     // from Library Health's card, and a number that does
                     // not say so reads as a disagreement about the same
-                    // one.
-                    text: junkCueListView.count + " cue(s) sitting at 0:00, likely accidental"
+                    // one. Not "at 0:00": hot cues crowded into the
+                    // first two seconds are listed too, each row with
+                    // its own reason.
+                    text: junkCueListView.count
+                        + (junkCueListView.count === 1 ? " cue that looks accidental" : " cues that look accidental")
                         + (root.selectedPlaylistName.length > 0
                             ? ", in " + root.selectedPlaylistName + " only" : ", across the whole library")
                         + (root.resultIncomplete ? " (so far: not every catalog was read)" : "")
@@ -369,12 +372,20 @@ Page {
                     // Nothing left to stage once they all are: the rows
                     // stay listed with their own Unstage buttons, so the
                     // list being long is no reason for this to be live.
+                    // Hot cues crowded into the first two seconds are a
+                    // guess (#447): their tracks are staged one by one.
                     enabled: !consistencyController.busy && !consistencyController.writing
-                        && consistencyController.unstagedJunkCueCount > 0
+                        && consistencyController.removeAllCueCount > 0
                     ToolTip.visible: hovered
                     ToolTip.text: consistencyController.unstagedJunkCueCount === 0
                         ? "Every one of them is staged already. Press Clean Up to write it."
+                        : consistencyController.removeAllCueCount === 0
+                        ? "What is left is on tracks with hot cues crowded into the first two seconds: "
+                          + "stage those one by one."
                         : "Stage removing every cue at 0:00 listed, in all catalogs."
+                          + (consistencyController.removeAllLeavesCueCount > 0
+                             ? " Tracks with hot cues crowded into the first two seconds are left to stage one by one."
+                             : "")
                     onClicked: consistencyController.removeAllJunkCues()
                 }
                 Button {
@@ -482,7 +493,8 @@ Page {
                         ToolTip.visible: hovered
                         ToolTip.text: junkDelegate.staged
                             ? "Staged for removal, not on the stick yet: press Clean Up. Untick to take it back out."
-                            : "Stage removing every cue this track has sitting at 0:00; Clean Up writes it, backed up first."
+                            : "Stage removing every cue listed for this track, at 0:00 or crowded into its first "
+                              + "two seconds; Clean Up writes it, backed up first."
                         onToggled: {
                             if (checked) {
                                 consistencyController.removeJunkCue(junkDelegate.index);
@@ -710,7 +722,7 @@ Page {
             // that was stopped, or that could not read a catalog, is not
             // a finding.
             visible: junkCueListView.count === 0 && !consistencyController.busy && !root.resultIncomplete
-            text: "No cues are sitting at 0:00."
+            text: "No cues look accidental."
             color: Theme.textMuted
         }
     }
