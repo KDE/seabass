@@ -630,11 +630,12 @@ TestCase {
         const said = " tracks Seabass analysed have had their analysis replaced by a rekordbox Export since.";
         const at = intro.text.indexOf(said);
         verify(at > 0, "said: " + intro.text);
-        // The 17 tracks the fixture's rows bring into the sync, and since
-        // #368 the 12 its one genre question offers to write, each with an
-        // Engine grid the planted record says Seabass left there.
+        // The 17 tracks the fixture's rows bring into the sync, each with
+        // an Engine grid the planted record says Seabass left there. Not
+        // the 12 of its one genre question (#368): a genre brings no track
+        // in for the analysis.
         compare(intro.text.substring(intro.text.lastIndexOf(" ", at - 1) + 1, at + said.length),
-                "29" + said);
+                "17" + said);
         compare(intro.visible, true);
         const sentence = intro.text.substring(at - 3, at + said.length);
         verify(sentence.indexOf("-") < 0 && sentence.indexOf("\u2013") < 0 && sentence.indexOf("\u2014") < 0,

@@ -122,6 +122,10 @@
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
+#include "application/path_key.hpp"
+#include "application/ports/beat_grid_writer.hpp"
+#include "infrastructure/rekordbox/rekordbox_beat_grid_reader.hpp"
+#include "infrastructure/local/analysis_ledger_file.hpp"
 #include "infrastructure/local/rekordbox_baseline_more_file.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
@@ -4101,6 +4105,250 @@ void testGenreKeptEngine(const fs::path &fixture)
                  "and comes back once a genre changes) OK\n";
 }
 
+// An answer row of the one genre question (#368), by its edit.
+bool isGenreAnswer(const Row &row)
+{
+    const auto *m = row.edit ? std::get_if<seabass::domain::MetadataEdit>(&*row.edit) : nullptr;
+    return m && m->field == seabass::domain::MetadataEdit::Field::Genre;
+}
+
+// 23. Genre (#368) and Seabass's analysis (#236): a track the page brings in
+//     only through the genre question is not a track the save writes for
+//     analysis. Answered or not, its analysis is not compared, not asked
+//     about, not counted as replaced, and not written.
+void testGenreLeavesAnalysisAlone(const fs::path &fixture)
+{
+    namespace d = seabass::domain;
+    using seabass::application::SyncAnalysisPolicy;
+    SyncAnalysisPolicy::reset();
+    SyncAnalysisPolicy::set(true, true);
+    SyncAnalysisPolicy::setExperimentalEnabled(true);
+    const auto stick = testing::makeEngineChangeStick(fixture, "export_sync_genre_analysis");
+    testing::levelImportCounter(stick);
+    const fs::path root = stick.root;
+    const std::string engine = stick.engineUtf8();
+    const std::string pioneer = pathToUtf8(stick.pioneer);
+    // Every Engine track with a grid down as Seabass's, its analysis
+    // replaced by an export since (the QML page test's planted ledger).
+    {
+        const auto keyOf = [&](const std::string &filePath) {
+            return seabass::application::normalizedPathKey(
+                pathToUtf8(pathFromUtf8(filePath).lexically_normal().lexically_relative(root.lexically_normal())));
+        };
+        std::map<std::string, d::Track> rekordboxByName;
+        for (auto &track : seabass::infrastructure::rekordbox::KaitaiRekordboxReader(pioneer).readAll()) {
+            if (!track.filePath.empty()) {
+                rekordboxByName.emplace(pathToUtf8(pathFromUtf8(track.filePath).filename()), std::move(track));
+            }
+        }
+        seabass::infrastructure::local::AnalysisLedger ledger;
+        seabass::infrastructure::engine::LibdjinteropEngineCueWriter writer(engine);
+        for (const auto &track : seabass::infrastructure::engine::LibdjinteropEngineReader(engine).readAll()) {
+            if (track.filePath.empty()) {
+                continue;
+            }
+            const auto r = rekordboxByName.find(pathToUtf8(pathFromUtf8(track.filePath).filename()));
+            std::string grid = writer.gridFingerprintOf(track.sourceId);
+            if (grid.empty() && r != rekordboxByName.end()) {
+                const auto beats = seabass::infrastructure::rekordbox::readBeatGrid(pioneer, r->second.sourceId);
+                const double seconds = r->second.durationSeconds > 0 ? r->second.durationSeconds : track.durationSeconds;
+                if (beats.size() >= 2 && seconds > 0) {
+                    seabass::application::BeatGridWriteOptions write;
+                    write.unanalysed = seabass::application::UnanalysedRowGrid::Fill;
+                    write.fileSampleRateHz = 44100.0;
+                    write.fileDurationMs = seconds * 1000.0;
+                    const auto written = writer.writeBeatGrid(track.sourceId, beats, write);
+                    if (written.outcome == seabass::application::BeatGridWriteResult::Outcome::Written) {
+                        grid = written.gridFingerprint;
+                    }
+                }
+            }
+            if (grid.empty()) {
+                continue;
+            }
+            seabass::infrastructure::local::AnalysisLedgerEntry e;
+            e.pathKey = r != rekordboxByName.end() ? keyOf(r->second.filePath) : keyOf(track.filePath);
+            e.fileSize = 1000;
+            e.fileMtimeUnix = 1764160000;
+            e.libraryVersion = "0.4.0";
+            e.tempoMin = "70.00";
+            e.tempoMax = "180.00";
+            e.analysedAtUnix = 1764163600;
+            e.rekordboxGrid = std::string(64, 'a');
+            e.engineGrid = grid;
+            ledger[e.pathKey] = e;
+        }
+        std::string error;
+        const bool planted =
+            seabass::infrastructure::local::writeAnalysisLedger(root, ledger, [](const std::string &) {}, &error);
+        assert(planted && !ledger.empty());
+        (void)planted;
+    }
+
+    RekordboxExportSyncController controller;
+    analyze(controller, stick);
+    assert(controller.errorMessage().isEmpty());
+    const auto findRow = [&](const std::string &key) {
+        const auto &rows = rowsOf(controller);
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            if (rows[i].header.key == key) {
+                return static_cast<int>(i);
+            }
+        }
+        return -1;
+    };
+    const int question = findRow(d::UnrecordedGenresItemKey);
+    assert(question >= 0);
+    // The tracks the genre question names, and those of them nothing else
+    // on the page brings in (no other row, no other question).
+    std::map<std::string, std::string> genreTracks;  // pathKey -> Engine id
+    for (const auto &edit : rowsOf(controller)[static_cast<std::size_t>(question)].conflict->rekordboxChoice) {
+        const auto &m = std::get<d::MetadataEdit>(edit);
+        genreTracks[m.pathKey] = m.engine.sourceId;
+    }
+    std::set<std::string> otherwise;
+    const auto note = [&](const d::EngineUpdateEdit &edit) {
+        if (const auto *m = std::get_if<d::MetadataEdit>(&edit); m && m->field != d::MetadataEdit::Field::Genre) {
+            otherwise.insert(m->pathKey);
+        } else if (const auto *c = std::get_if<d::CueEdit>(&edit)) {
+            otherwise.insert(c->pathKey);
+        }
+    };
+    for (const auto &row : rowsOf(controller)) {
+        if (row.edit) {
+            note(*row.edit);
+        }
+        for (const auto *conflict : RekordboxExportSyncListModel::conflictsOf(row)) {
+            if (conflict->header.reason == d::EngineUpdateReason::AnalysisDiffers) {
+                continue;
+            }
+            for (const auto &edit : conflict->rekordboxChoice) {
+                note(edit);
+            }
+            for (const auto &edit : conflict->engineChoice) {
+                note(edit);
+            }
+        }
+    }
+    std::map<std::string, std::string> genreOnly;
+    for (const auto &[key, id] : genreTracks) {
+        if (!otherwise.count(key)) {
+            genreOnly.emplace(key, id);
+        }
+    }
+    assert(!genreOnly.empty() && "the fixture has tracks only the genre question brings in");
+    int analysisAsked = 0;
+    for (const auto &row : rowsOf(controller)) {
+        for (const auto *conflict : RekordboxExportSyncListModel::conflictsOf(row)) {
+            if (conflict->header.reason == d::EngineUpdateReason::AnalysisDiffers && genreOnly.count(conflict->pathKey)) {
+                ++analysisAsked;
+            }
+        }
+    }
+    const std::string intro = controller.introText().toStdString();
+    std::cout << "  genre question: " << genreTracks.size() << " tracks, " << genreOnly.size()
+              << " brought in by it alone; analysis questions on those: " << analysisAsked << "\n  intro: " << intro
+              << "\n";
+    assert(analysisAsked == 0 && "no analysis question raised by a genre question");
+    assert(intro.find("17 tracks Seabass analysed have had their analysis replaced") != std::string::npos
+           && "the genre question's tracks are not counted as replaced");
+
+    // rekordbox's side: the genres go in, the analysis stays.
+    std::map<std::string, std::string> gridsBefore;
+    const auto waveformOf = [&](const std::string &id) {
+        const auto rows = testing::sqlRows(stick.db, "SELECT hex(overviewWaveFormData) || ':' || hex(trackData) "
+                                                     "FROM PerformanceData WHERE "
+                                                     "trackId = " + id + ";");
+        return rows.empty() ? std::string() : rows[0][0];
+    };
+    std::map<std::string, std::string> waveformsBefore;
+    {
+        seabass::infrastructure::engine::LibdjinteropEngineCueWriter writer(engine);
+        for (const auto &[key, id] : genreOnly) {
+            gridsBefore[key] = writer.gridFingerprintOf(id);
+        }
+    }
+    for (const auto &[key, id] : genreOnly) {
+        waveformsBefore[key] = waveformOf(id);
+    }
+    for (const char *section : {"playlists", "tracksToAdd", "tracksToRemove", "membership", "metadataToEngine",
+                                "cuesToEngine", "restoresToRekordbox"}) {
+        controller.setSectionIncluded(QString::fromLatin1(section), false);
+    }
+    controller.resolveConflict(question, true);
+    for (std::size_t i = 0; i < rowsOf(controller).size(); ++i) {
+        const Row &row = rowsOf(controller)[i];
+        if (row.fromConflictUid >= 0 && isGenreAnswer(row) && !row.included) {
+            controller.setIncluded(static_cast<int>(i), true);
+        }
+    }
+    controller.stageSelected();
+    assert(controller.errorMessage().isEmpty());
+    LibraryEditSession *session = sessionOf(stick);
+    const QVariantMap summary = saveAndWait(session, controller, [](LibraryEditSession *s, RekordboxExportSyncController &) {
+        s->save();
+    });
+    assert(summary.value("error").toString().isEmpty());
+    int gridsChanged = 0;
+    int genresWritten = 0;
+    {
+        seabass::infrastructure::engine::LibdjinteropEngineCueWriter writer(engine);
+        for (const auto &[key, id] : genreOnly) {
+            gridsChanged += writer.gridFingerprintOf(id) != gridsBefore[key] ? 1 : 0;
+        }
+    }
+    int waveformsChanged = 0;
+    for (const auto &[key, id] : genreOnly) {
+        waveformsChanged += waveformOf(id) != waveformsBefore[key] ? 1 : 0;
+    }
+    for (const auto &[key, id] : genreOnly) {
+        const auto rows = testing::sqlRows(stick.db, "SELECT genre FROM Track WHERE id = " + id + ";");
+        genresWritten += rows.size() == 1 && rows[0][0] != "<null>" ? 1 : 0;
+    }
+    std::cout << "  rekordbox's side saved: " << genresWritten << " genres in, " << gridsChanged
+              << " grids and " << waveformsChanged << " waveforms of those tracks changed\n";
+    assert(genresWritten == static_cast<int>(genreOnly.size()));
+    assert(gridsChanged == 0 && "a genre written replaces no analysis");
+    assert(waveformsChanged == 0 && "nor a waveform");
+
+    // Copying switched off: the genres bring no track into "the analysis
+    // of N tracks was not copied" either.
+    SyncAnalysisPolicy::set(false, false);
+    {
+        const auto off = testing::makeEngineChangeStick(fixture, "export_sync_genre_analysis_off");
+        testing::levelImportCounter(off);
+        RekordboxExportSyncController page;
+        analyze(page, off);
+        assert(page.errorMessage().isEmpty());
+        int at = -1;
+        for (std::size_t i = 0; i < rowsOf(page).size(); ++i) {
+            if (rowsOf(page)[i].header.key == d::UnrecordedGenresItemKey) {
+                at = static_cast<int>(i);
+            }
+        }
+        assert(at >= 0);
+        for (const char *section : {"playlists", "tracksToAdd", "tracksToRemove", "membership", "metadataToEngine",
+                                    "cuesToEngine", "restoresToRekordbox"}) {
+            page.setSectionIncluded(QString::fromLatin1(section), false);
+        }
+        page.resolveConflict(at, true);
+        for (std::size_t i = 0; i < rowsOf(page).size(); ++i) {
+            const Row &row = rowsOf(page)[i];
+            if (row.fromConflictUid >= 0 && isGenreAnswer(row) && !row.included) {
+                page.setIncluded(static_cast<int>(i), true);
+            }
+        }
+        page.stageSelected();
+        assert(page.errorMessage().isEmpty());
+        std::cout << "  copying off: \"" << page.analysisOffNote().toStdString() << "\"\n";
+        assert(page.analysisOffNote().isEmpty() && "a genre is no analysis left uncopied");
+        sessionOf(off)->discard();
+    }
+    SyncAnalysisPolicy::reset();
+    std::cout << "case 23 (#368: tracks only the genre question brings in leave Seabass's analysis alone, answered "
+                 "or not) OK\n";
+}
+
 // Every case of a whole run, in its order. Each builds its own stick, so
 // they run apart as well: CTest runs them in parts, side by side.
 std::vector<std::pair<std::string, std::function<void()>>> allCases(const fs::path &fixture)
@@ -4141,6 +4389,7 @@ std::vector<std::pair<std::string, std::function<void()>>> allCases(const fs::pa
         {"testSlashNameCreate", [&] { testSlashNameCreate(fixture); }},
         {"testGenreSync", [&] { testGenreSync(fixture); }},
         {"testGenreKeptEngine", [&] { testGenreKeptEngine(fixture); }},
+        {"testGenreLeavesAnalysisAlone", [&] { testGenreLeavesAnalysisAlone(fixture); }},
     };
     for (const auto &[since, name] : ratingSinceNames()) {
         cases.emplace_back("rating " + name, [&fixture, since = since] { testOneLibraryRatingSinceRead(fixture, since); });
@@ -4218,6 +4467,10 @@ int main(int argc, char **argv)
             for (const auto &[since, name] : ratingSinceNames()) {
                 testOneLibraryRatingSinceRead(fixture, since);
             }
+            return 0;
+        }
+        if (which == "genreanalysis") {
+            testGenreLeavesAnalysisAlone(fixture);
             return 0;
         }
         if (which == "genre") {

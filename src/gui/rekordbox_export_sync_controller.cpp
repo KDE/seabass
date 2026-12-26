@@ -313,8 +313,11 @@ void raiseAnalysisConflicts(domain::EngineUpdateProposal &proposal, const QStrin
         ++perEngineRow[engine.sourceId];
         pairs.push_back({rekordbox, engine, pathKey});
     };
+    // #368: a genre is written alone. It brings no track in for the
+    // analysis copy, or a genre would put rekordbox's grid over Engine's.
     const auto addEdit = [&](const EngineUpdateEdit &edit) {
-        if (const auto *m = std::get_if<MetadataEdit>(&edit); m && m->direction == MetadataEdit::Direction::ToEngine) {
+        if (const auto *m = std::get_if<MetadataEdit>(&edit); m && m->direction == MetadataEdit::Direction::ToEngine
+            && m->field != MetadataEdit::Field::Genre) {
             add(m->rekordbox, m->engine, m->pathKey);
         } else if (const auto *c = std::get_if<CueEdit>(&edit); c && c->plan.direction == SyncPlan::Direction::ToB) {
             add(c->plan.match.trackA, c->plan.match.trackB, c->pathKey);
@@ -322,7 +325,7 @@ void raiseAnalysisConflicts(domain::EngineUpdateProposal &proposal, const QStrin
     };
     for (const auto &e : proposal.metadataToEngine) {
         addEdit(e);
-        if (e.direction == MetadataEdit::Direction::ToEngine) {
+        if (e.direction == MetadataEdit::Direction::ToEngine && e.field != MetadataEdit::Field::Genre) {
             rowKeys[e.rekordbox.sourceId].push_back(e.header.key);
         }
     }
@@ -1318,6 +1321,9 @@ std::vector<SyncAnalysisChange::Track> tracksForAnalysis(const std::vector<Row> 
     }
     for (std::size_t i : metadataToEngine) {
         const auto &e = std::get<MetadataEdit>(*rows[i].edit);
+        if (e.field == MetadataEdit::Field::Genre) {
+            continue;  // #368: a genre brings no track in (raiseAnalysisConflicts)
+        }
         add(i, e.rekordbox, &e.engine);
     }
     for (std::size_t i : cuesToEngine) {
