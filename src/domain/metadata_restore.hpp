@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <functional>
 #include <optional>
 #include <set>
 #include <string>
@@ -404,10 +405,21 @@ struct MetadataRestoreProposal
 // `everyMatch`: the pairs that offer nothing too, for a caller that has
 // something else to offer them (RestoreAnalysisOffer). Those whose cues are
 // the stick's carry them all the same (offerCuesWhereLost()).
+//
+// `pathKey` is application::normalizedPathKey (#474): a backed-up genre is
+// not offered to a stick track that another stick track took the same
+// backed-up track with under the same key (twin files, "Café" with é as
+// one character and as e plus an accent, which a backup that keeps no path
+// cannot tell apart), nor to one whose rows the stick could not tell from
+// another file's (spellingUnsure). A song on the stick twice under paths no
+// key folds into one is offered it on both. Unset, every second taker
+// counts as a twin: none of them is offered the genre.
+using PathKeyOf = std::function<std::string(const std::string &)>;
 std::vector<MetadataRestoreProposal> planMetadataRestore(const std::vector<Track> &stickTracks,
                                                           const std::vector<Track> &storedTracks,
                                                           std::int64_t stickModifiedAt, bool everyMatch = false,
-                                                          const GenreSame &sameGenre = {});
+                                                          const GenreSame &sameGenre = {},
+                                                          const PathKeyOf &pathKey = {});
 
 // ---- narrowing a restore to one stick's backup, or one playlist ------
 //

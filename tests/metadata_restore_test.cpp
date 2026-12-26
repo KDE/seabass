@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "application/path_key.hpp"
 #include "domain/junk_cue.hpp"
 #include "domain/metadata_merge.hpp"
 #include "domain/metadata_restore.hpp"
@@ -1745,9 +1746,20 @@ int main()
         Track decomposed = onStick("", "", "");
         decomposed.filePath = "/media/RV2/Contents/Cafe\xcc\x81.mp3";
         decomposed.sourceId = "43";
-        const auto twins = planMetadataRestore({composed, decomposed}, {stored}, StickWrittenRecently, false, same);
+        const auto twins = planMetadataRestore({composed, decomposed}, {stored}, StickWrittenRecently, false, same,
+                                               seabass::application::normalizedPathKey);
         assert(std::none_of(twins.begin(), twins.end(), [](const MetadataRestoreProposal &p) { return p.genreOffered; })
                && "one backed-up track for two files: neither gets its genre");
+        // Twins by letter case alike.
+        Track lower = onStick("", "", "");
+        lower.filePath = "/media/RV2/Contents/genre.mp3";
+        Track upper = onStick("", "", "");
+        upper.filePath = "/media/RV2/Contents/GENRE.mp3";
+        upper.sourceId = "45";
+        const auto byCase = planMetadataRestore({lower, upper}, {stored}, StickWrittenRecently, false, same,
+                                                seabass::application::normalizedPathKey);
+        assert(std::none_of(byCase.begin(), byCase.end(), [](const MetadataRestoreProposal &p) { return p.genreOffered; })
+               && "twins by letter case: neither gets the genre");
         // One song on the stick twice, in two folders, and one backed-up
         // track: an ordinary duplicate, two paths that no key folds into
         // one. Both take the backed-up genre, as before #474.
@@ -1756,7 +1768,8 @@ int main()
         Track inOther = onStick("", "", "");
         inOther.filePath = "/media/RV2/Contents/Compilations/Genre.mp3";
         inOther.sourceId = "44";
-        const auto duplicates = planMetadataRestore({inOne, inOther}, {stored}, StickWrittenRecently, false, same);
+        const auto duplicates = planMetadataRestore({inOne, inOther}, {stored}, StickWrittenRecently, false, same,
+                                                    seabass::application::normalizedPathKey);
         assert(duplicates.size() == 2
                && std::all_of(duplicates.begin(), duplicates.end(),
                               [](const MetadataRestoreProposal &p) { return p.genreOffered && p.genre == "House"; })

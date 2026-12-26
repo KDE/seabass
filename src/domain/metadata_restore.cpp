@@ -712,7 +712,7 @@ int MetadataRestoreProposal::startCuesReplaced() const
 std::vector<MetadataRestoreProposal> planMetadataRestore(const std::vector<Track> &stickTracks,
                                                           const std::vector<Track> &storedTracks,
                                                           std::int64_t stickModifiedAt, bool everyMatch,
-                                                          const GenreSame &sameGenre)
+                                                          const GenreSame &sameGenre, const PathKeyOf &pathKey)
 {
     std::vector<MetadataRestoreProposal> proposals;
 
@@ -726,14 +726,21 @@ std::vector<MetadataRestoreProposal> planMetadataRestore(const std::vector<Track
                  [](const Track &track) { return track.streamingSource.empty(); });
 
     const auto matched = matchTracks(restorable, storedTracks);
-    // How many of the stick's tracks took each backed-up one. Two files of
-    // one song side by side ("Café" with é as one character and as e plus
-    // an accent, #474) both take the one track a backup kept of them, as it
+    // The stick's tracks that took each backed-up one. Two files of one
+    // song side by side ("Café" with é as one character and as e plus an
+    // accent, #474) both take the one track a backup kept of them, as it
     // keeps no path: which file its genre was the genre of, nothing says.
-    std::map<const Track *, int> takenBy;
+    // A song on the stick twice in two folders is no such pair.
+    std::map<const Track *, std::vector<const Track *>> takenBy;
     for (const auto &[stick, stored] : matched) {
-        ++takenBy[stored];
+        takenBy[stored].push_back(stick);
     }
+    const auto twinTook = [&](const Track *stick, const Track *stored) {
+        const auto &takers = takenBy[stored];
+        return std::any_of(takers.begin(), takers.end(), [&](const Track *other) {
+            return other != stick && (!pathKey || pathKey(other->filePath) == pathKey(stick->filePath));
+        });
+    };
 
     for (const auto &[stick, stored] : matched) {
         MetadataRestoreProposal proposal;
@@ -888,9 +895,9 @@ std::vector<MetadataRestoreProposal> planMetadataRestore(const std::vector<Track
         // None backed up and none kept alike leave it: genreUnread has "".
         // Not for files nothing tells apart (#474): a track whose rows the
         // stick could not tell from another file's (spellingUnsure), nor
-        // one of two that took the same backed-up track. No genre and no
-        // tick.
-        if (!stored->genre.empty() && !stick->genreUnread && !stick->spellingUnsure && takenBy[stored] == 1) {
+        // one of two under one path key that took the same backed-up
+        // track. No genre and no tick.
+        if (!stored->genre.empty() && !stick->genreUnread && !stick->spellingUnsure && !twinTook(stick, stored)) {
             const auto same = [&](const std::string &a, const std::string &b) { return sameGenre ? sameGenre(a, b) : a == b; };
             bool engineRow = false;
             bool engineHasOne = false;

@@ -18,6 +18,7 @@
 #include <utility>
 
 #include "application/genre_spelling.hpp"
+#include "application/path_key.hpp"
 #include "application/phased_progress.hpp"
 #include "application/use_cases/collapse_catalog_rows.hpp"
 #include "domain/metadata_merge.hpp"
@@ -267,7 +268,8 @@ MetadataRestoreAnalysisResult runAnalysisTask(QString libraryPath, int stickTrac
         }
         const auto sources = store.stickSourcesByTrackId();
         auto matched = domain::planMetadataRestore(*stickTracks, store.readAll(),
-                                                   catalogsLastModified(libraryPath.toStdString()), true, sameGenre);
+                                                   catalogsLastModified(libraryPath.toStdString()), true, sameGenre,
+                                                   application::normalizedPathKey);
         infrastructure::local::AnalysisRestorePlanner planner(store, *stickTracks,
                                                               pathFromQString(libraryPath).parent_path(), from, saveWaits);
         result.sticks = store.analysisSticks();
@@ -411,7 +413,8 @@ MetadataRestoreTaskResult runScanTask(QString libraryPath, std::string stick, st
         // where it does the answer turns on it, so it is read from the
         // files rather than assumed.
         result.proposals =
-            domain::planMetadataRestore(stickTracks, storedTracks, catalogsLastModified(libraryPath.toStdString()), false, sameGenre);
+            domain::planMetadataRestore(stickTracks, storedTracks, catalogsLastModified(libraryPath.toStdString()), false, sameGenre,
+                                        application::normalizedPathKey);
 
         // Tracks whose cues genuinely differ from the stored ones,
         // whichever side the rule then chose. How many of those the stick
