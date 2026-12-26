@@ -22,7 +22,6 @@
 #include <filesystem>
 #include <map>
 #include <memory>
-#include <optional>
 #include <set>
 
 namespace seabass::gui
@@ -228,12 +227,13 @@ void AlignPlaylistChange::beforeSave(SaveContext &ctx)
             "align-playlist-held:" + m_pioneerRoot.toStdString() + "|" + m_enginePath.toStdString(),
             [this] { return std::make_unique<PairedPlaylists>(PairedPlaylists::read(m_pioneerRoot, m_enginePath)); });
         try {
-            std::optional<MovedPlaylistsNow> moved;
+            // Worked out once for the save, at the first row that asks, as
+            // `stick` is. Cancelled, nothing is kept.
             m_heldAtSave = heldBackFromFollowing(stick, m_playlist, [&]() -> const MovedPlaylistsNow & {
-                if (!moved) {
-                    moved = movedPlaylistsNow(m_pioneerRoot, m_enginePath, ctx.cancel());
-                }
-                return *moved;
+                return ctx.sharedForWholeSave<MovedPlaylistsNow>(
+                    "align-playlist-moved:" + m_pioneerRoot.toStdString() + "|" + m_enginePath.toStdString(), [&] {
+                        return std::make_unique<MovedPlaylistsNow>(movedPlaylistsNow(m_pioneerRoot, m_enginePath, ctx.cancel()));
+                    });
             });
         } catch (const application::OperationCancelled &) {
             // Kept in: out of here it would end the save as one that stopped
