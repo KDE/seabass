@@ -766,6 +766,52 @@ int main(int argc, char **argv)
         std::cout << "case 10 (a library unreadable: the written key unknown and forgotten, the rest carried) OK\n";
     }
 
+    // 10b. A Sync whose libraries cannot all be read back: every recorded
+    //      genre forgotten, none carried.
+    {
+        GenreStick s = genreStick(fixture, "genres_sync_unreadable");
+        plantGenres(s, {{s.u.genreTrack, "Kept"}});
+        const fs::path db = s.stick.pioneer / "rekordbox" / "exportLibrary.db";
+        auto caught = std::make_shared<Caught>();
+        domain::RekordboxBaseline next = *testing::readBaseline(s.stick);
+        next.pdbSequence = testing::FixtureSequence;
+        auto sync = std::shared_ptr<PendingChange>(ownedByRekordboxExportSync(testing::syncOntoEngine(s.stick)));
+        // OneLibrary unreadable once the Sync has listed its changes.
+        class BreakOneLibrary : public PendingChange
+        {
+        public:
+            explicit BreakOneLibrary(fs::path db) : m_db(std::move(db)) {}
+            QString id() const override { return QStringLiteral("test:break"); }
+            QString description() const override { return QStringLiteral("breaks OneLibrary"); }
+            QString unit() const override { return QStringLiteral("files"); }
+            QStringList formatsTouched() const override { return {}; }
+            std::vector<BackupTarget> filesToBackup(SaveContext &) const override { return {}; }
+            ChangeOutcome apply(SaveContext &) override
+            {
+                fs::remove(pathFromUtf8(pathToUtf8(m_db) + "-wal"));
+                fs::remove(pathFromUtf8(pathToUtf8(m_db) + "-shm"));
+                std::ofstream out(m_db, std::ios::binary | std::ios::trunc);
+                out << std::string(8192, 'x');
+                return ChangeOutcome::success();
+            }
+
+        private:
+            fs::path m_db;
+        };
+        const SaveLoopResult saved =
+            save(s, {std::make_shared<CatchGenres>(caught), sync, std::make_shared<BreakOneLibrary>(db),
+                     std::make_shared<RecordRekordboxBaselineChange>(root(s), next,
+                                                                     RecordRekordboxBaselineChange::AppliedBy{})});
+        report(saved, "sync, onelibrary unreadable");
+        assert(saved.error.isEmpty());
+        const GenresAfterCommit &g = caught->genres;
+        assert(caught->ran && g.agreed.empty());
+        std::cerr << "  forgetAll " << g.forgetAll << ", recorded " << recordedCount(s) << "\n";
+        assert(g.forgetAll && "a Sync not read back: nothing known to hold");
+        assert(!recorded(s, s.u) && recordedCount(s) == 0 && "every recorded genre forgotten");
+        std::cout << "case 10b (a Sync whose libraries cannot be read back: every recorded genre forgotten) OK\n";
+    }
+
     // 11. A written genre only Engine holds: in neither list, the old one
     // carried.
     {
@@ -934,6 +980,9 @@ int main(int argc, char **argv)
                && "nor counted as done: left alone");
         assert(saved.notes.join(QLatin1Char(' ')).contains(QStringLiteral("could not be written"))
                && "and the summary says so");
+        assert(saved.notes.join(QLatin1Char(' ')).contains(QStringLiteral("no genre here"))
+               && saved.notes.join(QLatin1Char(' ')).contains(QStringLiteral("Check the stick, then sync again."))
+               && "with the reason and what to do next");
         assert(recorded(s, s.t) == std::optional<std::string>("Old") && "the record keeps what Engine has");
         std::cout << "case 14c (a genre write that fails: not written, left alone, said) OK\n";
     }

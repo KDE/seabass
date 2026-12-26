@@ -1005,7 +1005,9 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                 // A change that could not say what it wrote may have written
                 // any file's genre: every recorded genre is forgotten, none
                 // carried as if it still held.
-                after.genres.forgetAll = !writtenKnown;
+                // After a Sync nothing it did not write is known to hold
+                // either: forgetting is the safe side.
+                after.genres.forgetAll = !writtenKnown || ctx.rekordboxBaselineRecordedBySave();
                 after.genres.changed = after.genres.changed || !genresWritten.empty() || !writtenKnown;
                 try {
                     ctx.log().record("save: genres not read back: " + why);
@@ -1055,10 +1057,14 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                     const GenreLibraries libraries = readGenreLibraries(stickRoot, ctx.rekordboxPath().toStdString(),
                                                                         ctx.enginePath().toStdString());
                     after.genres = genresFrom(libraries, genresWritten);
+                    // A Sync whose libraries could not all be read back:
+                    // every recorded genre forgotten, none carried (#368).
+                    after.genres.forgetAll = sync && !libraries.whole();
                     ctx.log().record("save: genres read back: " + std::to_string(after.genres.agreed.size())
                                      + " file(s) every library agrees on, "
                                      + std::to_string(after.genres.unknownKeys.size()) + " forgotten (written and not read back, or not compared)"
                                      + (after.genres.changed ? ", genres written" : "")
+                                     + (after.genres.forgetAll ? ", every recorded genre forgotten" : "")
                                      + (libraries.error.empty() ? std::string() : " (" + libraries.error + ")"));
                 }
             } catch (const std::exception &e) {

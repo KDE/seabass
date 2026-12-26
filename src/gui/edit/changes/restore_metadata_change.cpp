@@ -1030,9 +1030,9 @@ ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
     m_genreWritten = annotation.genreWritten;
     if (!annotation.genreFailed.empty()) {
         const std::string title = track.title.empty() ? track.filename : track.title;
-        ctx.addSummaryNote(QStringLiteral("The genre of \"%1\" could not be written into Engine DJ, and it keeps "
-                                          "its own.")
-                               .arg(QString::fromStdString(title)));
+        ctx.addSummaryNote(QStringLiteral("The genre of \"%1\" could not be written into Engine DJ (%2), and it "
+                                          "keeps its own. Check the stick, then sync again.")
+                               .arg(QString::fromStdString(title), QString::fromStdString(annotation.genreFailed)));
         // The genre was all it had to write: nothing written, left alone.
         if (!m_proposal.ratingOffered && !m_proposal.commentOffered && !m_proposal.cuesOffered) {
             if (wroteIntoWriteRoot) {
