@@ -1694,13 +1694,38 @@ int main()
         lost.analysis.kind = seabass::domain::RestoreAnalysisOffer::Kind::FillsAGap;
         lost.analysis.parts = {{.library = "rekordbox", .analyzePath = "/PIONEER/USBANLZ/P01/ANLZ0000.DAT", .cueFile = true}};
         assert(!lost.metadataGoes(false) && lost.metadataGoes(true));
+        // What one tick brings: the analysis only where it fills a gap and the
+        // cues need it. Each row without the genre as before it, where the
+        // tick brought the analysis while nothing went without it.
+        const auto beforeGenre = [](const MetadataRestoreProposal &row) {
+            return row.metadataCanBeTicked(false) && !row.metadataGoes(false);
+        };
+        assert(lost.analysisComesAlong(false) && beforeGenre(lost) && "lost cues and a gap grid: both");
+        assert(lost.analysisComesAlong(true) && "ticked stays ticked");
         lost.genreOffered = true;
         lost.genre = "House";
-        assert(lost.metadataGoes(false) && !lost.metadataGoesBesidesGenre(false) && lost.metadataGoesBesidesGenre(true)
-               && "the cues still bring the analysis along");
+        assert(lost.metadataGoes(false) && !lost.metadataGoesBesidesGenre(false) && lost.metadataGoesBesidesGenre(true));
+        assert(lost.analysisComesAlong(false) && "genre, lost cues and a gap grid: both");
+        // A grid that would replace the stick's: the genre alone.
+        MetadataRestoreProposal replacing = lost;
+        replacing.analysis.kind = seabass::domain::RestoreAnalysisOffer::Kind::Replaces;
+        assert(replacing.metadataCanBeTicked(false) && !replacing.analysisComesAlong(false) && "genre and a replacing grid: the genre alone");
+        assert(replacing.analysisComesAlong(true) && "a grid the DJ ticked stays ticked");
+        replacing.genreOffered = false;
+        assert(!replacing.analysisComesAlong(false) && !replacing.metadataCanBeTicked(false) && "without it: no metadata tick, as before");
+        // A gap grid and no cues: nobody asked for the grid.
+        MetadataRestoreProposal noCues = lost;
+        noCues.cuesOffered = false;
+        noCues.cues.clear();
+        assert(noCues.metadataCanBeTicked(false) && !noCues.analysisComesAlong(false) && "genre and a gap grid without cues: the genre alone");
+        noCues.genreOffered = false;
+        assert(!noCues.ticksMetadata() && "without it the row ticks its grid, as before");
+        // A rating beside lost cues keeps the analysis out, as before the genre.
         lost.ratingOffered = true;
         lost.rating = 2;
-        assert(lost.metadataGoesBesidesGenre(false) && "a rating as before the genre");
+        assert(lost.metadataGoesBesidesGenre(false) && !lost.analysisComesAlong(false));
+        lost.genreOffered = false;
+        assert(!lost.analysisComesAlong(false) && !beforeGenre(lost) && "a rating as before the genre");
         std::cout << "case genre (into Engine, and only into a gap) OK\n";
     }
 

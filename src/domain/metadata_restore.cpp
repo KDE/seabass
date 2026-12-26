@@ -508,6 +508,13 @@ MetadataRestoreProposal MetadataRestoreProposal::forRow(const CatalogRowRef &row
     return one;
 }
 
+bool MetadataRestoreProposal::analysisComesAlong(bool ticked) const
+{
+    return ticked
+        || (analysis.kind == RestoreAnalysisOffer::Kind::FillsAGap && !metadataGoesBesidesGenre(false)
+            && metadataGoesBesidesGenre(true));
+}
+
 bool MetadataRestoreProposal::metadataGoesBesidesGenre(bool withAnalysis) const
 {
     if (ratingOffered || commentOffered) {

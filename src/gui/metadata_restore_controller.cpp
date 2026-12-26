@@ -1104,7 +1104,7 @@ void MetadataRestoreController::stageIndex(int index)
     if (!proposal.ticksMetadata()) {
         stageAs({{index, false, true}}, 1);
     } else if (proposal.metadataCanBeTicked(ticked)) {
-        stageAs({{index, true, ticked || !proposal.metadataGoesBesidesGenre(false)}}, 1);
+        stageAs({{index, true, proposal.analysisComesAlong(ticked)}}, 1);
     }
 }
 

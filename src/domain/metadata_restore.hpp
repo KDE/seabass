@@ -329,10 +329,14 @@ struct MetadataRestoreProposal
     std::vector<CuePoint> cuesShown() const;
     int cuesWritten() const { return static_cast<int>(cuesShown().size()); }
     bool metadataGoes(bool withAnalysis) const;
-    // As metadataGoes(), leaving the genre out (#368): what one tick brings
-    // besides the genre is as it was without it. Where cues can only go with
-    // the analysis, a genre to restore does not leave them behind.
+    // As metadataGoes(), leaving the genre out (#368).
     bool metadataGoesBesidesGenre(bool withAnalysis) const;
+    // Whether one tick on the row brings its beat grid and waveforms along
+    // (`ticked`: they are ticked already): only where they fill a gap and
+    // the cues can go nowhere without them. A grid that replaces the
+    // stick's is the DJ's to tick, and one nobody's cues need is not asked
+    // for; a genre to restore changes neither (#368).
+    bool analysisComesAlong(bool ticked) const;
     // The proposal as staged on `row`: the cues only where they go to it,
     // the genre only on Engine's (#368). Nothing to stage where it then
     // offers nothing.
