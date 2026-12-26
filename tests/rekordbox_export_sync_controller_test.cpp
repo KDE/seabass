@@ -77,13 +77,16 @@
 // 20. And the next save does not record it as declined
 //     (testMarkedIsNotDeclined; argv[2] "marked" runs both alone).
 //
-// 21. #488: rekordbox's playlists "Peak", three of one path, hold a track
-//     whose file is there, the other track of almost its name, whose file
-//     is gone and whose row is Engine's only one of them, and a third
-//     track. Through the page and the save, the shared path's answer puts
-//     only the third into Engine's playlist; a row says why the two are
-//     left out, and is offered again after the save (testTwinRowAnswer;
-//     argv[2] "twinrow" runs it alone).
+// 21. #488: rekordbox's playlists "Peak", two of one path, hold a track
+//     whose file is there and a third track; rekordbox lists the other
+//     track of almost its name second, whose file is gone and whose row is
+//     Engine's only one of them, in no playlist. Through the page and the
+//     save, the shared path's answer puts only the third into Engine's
+//     playlist; a row says why the track is left out, and it is still on
+//     the page after the save. The record the save writes holds the other
+//     track, Engine's row's, not the one listed first: the page and the
+//     save's ledger both put it first (#490, settleEngineUpdateTwinRows)
+//     (testTwinRowAnswer; argv[2] "twinrow" runs it alone).
 //
 // argv[1]: tests/fixtures/anonymized_library.
 
@@ -145,6 +148,7 @@
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
 #include "application/use_cases/plan_engine_update.hpp"
 #include "gui/edit/rekordbox_baseline_ledger.hpp"
+#include "infrastructure/local/rekordbox_baseline_file.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "nothing_else_running.hpp"
 #include "progress_wait.hpp"
@@ -4627,8 +4631,6 @@ void testGenreQuestionTiming()
     std::cout << "case 25 (#368: the genre question with 5,000 tracks, timed) OK\n";
 }
 
-// Every case of a whole run, in its order. Each builds its own stick, so
-// they run apart as well: CTest runs them in parts, side by side.
 // 21: see the top of the file.
 void testTwinRowAnswer(const fs::path &fixture)
 {
@@ -4644,11 +4646,12 @@ void testTwinRowAnswer(const fs::path &fixture)
     const std::string third = "Contents/Twins/thirdtr\xC3\xA9.mp3";
     std::ofstream(stick.root / pathFromUtf8(third), std::ios::binary) << "the third one";
     fs::remove(stick.root / pathFromUtf8(twins->decomposed));
-    // Each in a playlist "Peak" of its own: three of one path. The writer
+    // Each in a playlist "Peak" of its own: two of one path. The writer
     // takes no second name, so each is made under a stand-in of its length
-    // and renamed in the file.
+    // and renamed in the file. The other track is in none: Engine's row of
+    // it belongs in no "Peak".
     testing::plantRekordboxRow(stick, twins->composed, "Chosen", "Zq81");
-    testing::plantRekordboxRow(stick, twins->decomposed, "Other", "Zq82");
+    testing::plantRekordboxRow(stick, twins->decomposed, "Other");
     testing::plantRekordboxRow(stick, third, "Third", "Zq83");
     {
         const fs::path exportPdb = stick.pioneer / "rekordbox" / "export.pdb";
@@ -4656,13 +4659,13 @@ void testTwinRowAnswer(const fs::path &fixture)
         std::string bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
         in.close();
         int renamed = 0;
-        for (const char *standIn : {"Zq81", "Zq82", "Zq83"}) {
+        for (const char *standIn : {"Zq81", "Zq83"}) {
             for (auto at = bytes.find(standIn); at != std::string::npos; at = bytes.find(standIn, at + 4)) {
                 bytes.replace(at, 4, "Peak");
                 ++renamed;
             }
         }
-        need(renamed >= 3, "the three stand-ins renamed: " + std::to_string(renamed));
+        need(renamed >= 2, "the two stand-ins renamed: " + std::to_string(renamed));
         std::ofstream(exportPdb, std::ios::binary | std::ios::trunc) << bytes;
     }
     testing::plantEngineRowFor(stick, twins->decomposed, "Other");
@@ -4696,7 +4699,7 @@ void testTwinRowAnswer(const fs::path &fixture)
                 && row.header.reasonText.find("Peak") != std::string::npos;
         });
     };
-    need(saysWhy(), "a row says why the two are left out of Engine's \"Peak\"");
+    need(saysWhy(), "a row says why the track is left out of Engine's \"Peak\"");
     int shared = -1;
     for (std::size_t i = 0; i < rowsOf(controller).size(); ++i) {
         const Row &row = rowsOf(controller)[i];
@@ -4705,7 +4708,7 @@ void testTwinRowAnswer(const fs::path &fixture)
             shared = static_cast<int>(i);
         }
     }
-    need(shared >= 0, "the three playlists of one path are asked about");
+    need(shared >= 0, "the two playlists of one path are asked about");
     controller.resolveConflict(shared, true);
     controller.stageSelected();
     need(controller.errorMessage().isEmpty(), "staged: " + controller.errorMessage().toStdString());
@@ -4734,8 +4737,19 @@ void testTwinRowAnswer(const fs::path &fixture)
                  && m->track.filePath.find("Twins/row") != std::string::npos;
          }),
          "and nothing of it is planned into Engine's \"Peak\"");
+    std::string error;
+    const auto record = seabass::infrastructure::local::readRekordboxBaseline(stick.root, &error);
+    need(record.has_value(), "a record is written: " + error);
+    // Both rows are kept, in order; what goes by the key takes the first.
+    const auto first = std::find_if(record->tracks.begin(), record->tracks.end(), [&](const auto &track) {
+        return track.stickRelativePath == twins->decomposed || track.stickRelativePath == twins->composed;
+    });
+    need(first != record->tracks.end() && first->stickRelativePath == twins->decomposed,
+         "the record's first row of the two is the one Engine's row is, not the one listed first");
 }
 
+// Every case of a whole run, in its order. Each builds its own stick, so
+// they run apart as well: CTest runs them in parts, side by side.
 std::vector<std::pair<std::string, std::function<void()>>> allCases(const fs::path &fixture)
 {
     std::vector<std::pair<std::string, std::function<void()>>> cases{

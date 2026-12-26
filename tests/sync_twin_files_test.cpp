@@ -589,17 +589,31 @@ int main()
             require(!pairs(p, "1", "10"), "nothing of the track with its file goes onto Engine's other row, or back" + at);
             require(pairs(p, "2", "10"), "Engine's row is the one spelled as it" + at);
         }
-        // rekordbox's two are spelled otherwise than Engine's row, the
-        // second in capitals with the accent stored unlike the first's: it
-        // may be either's, nothing is planned for it, and a row says why.
+        // rekordbox's second is spelled as Engine's row but in capitals: a
+        // difference in capitals alone is one file on a stick, so that is
+        // the track Engine's row is (round 3, N2).
+        const std::string otherSpelling = there == Composed ? "Contents/CAFE\xCC\x81.mp3" : Capitals;
         {
-            const std::string otherSpelling = there == Composed ? "Contents/CAFE\xCC\x81.mp3" : Capitals;
             Track engineRow = row("engine", "10", gone, 0);
             engineRow.comment.clear();
             engineRow.cues.clear();
             const auto p = EngineUpdatePlanner::plan(
                 inputOf({row("rekordbox", "1", there, 5), row("rekordbox", "2", otherSpelling, 2)}, {engineRow}));
-            require(!pairs(p, "1", "10") && !pairs(p, "2", "10"), "no rekordbox row is paired with Engine's" + way);
+            require(!pairs(p, "1", "10") && pairs(p, "2", "10"), "Engine's row is the one of its accents" + way);
+        }
+        // Two of rekordbox's rows have Engine's row's accents, in other
+        // capitals: it may be either's, nothing is planned for it, and a
+        // row says why.
+        {
+            const std::string inSmall = there == Composed ? "Contents/cafe\xCC\x81.mp3" : "Contents/caf\xC3\xA9.mp3";
+            Track engineRow = row("engine", "10", gone, 0);
+            engineRow.comment.clear();
+            engineRow.cues.clear();
+            const auto p = EngineUpdatePlanner::plan(inputOf(
+                {row("rekordbox", "1", there, 5), row("rekordbox", "2", otherSpelling, 2), row("rekordbox", "3", inSmall, 3)},
+                {engineRow}));
+            require(!pairs(p, "1", "10") && !pairs(p, "2", "10") && !pairs(p, "3", "10"),
+                    "no rekordbox row is paired with Engine's" + way);
             const auto said = std::find_if(p.conflicts.begin(), p.conflicts.end(), [](const EngineUpdateConflict &c) {
                 return c.header.reason == EngineUpdateReason::FilesNotTold && c.header.key.rfind("track:", 0) == 0;
             });
@@ -666,6 +680,92 @@ int main()
                         std::vector<EnginePlaylistInfo>{}));
             require(addsInto(p, "Set/Peak") == 1, "the new playlist's answer puts in only the track Engine's row is" + way);
             require(saysWhy(p, "member:7:"), "and says why the other is left out" + way);
+        }
+    }
+
+    // j. Engine has neither row (#488 round 3, M1): the track it gets is the
+    // one whose file is there, in either list order, and a playlist holding
+    // only the other is not given it, by the plain add or an answer. One
+    // entry spelled as Engine's row among two goes in (N1); a row differing
+    // in capitals alone is the track of its accents (N2); both playlists
+    // holding the key, rekordbox's by the one and Engine's by the other, the
+    // member is not recorded as in (S3).
+    for (const auto &[gone, there] : {std::pair(Composed, Decomposed), std::pair(Decomposed, Composed)}) {
+        const std::string way = gone == Composed ? " (the composed one is gone)" : " (the decomposed one is gone)";
+        putFiles({there, Alone});
+        const auto addsInto = [](const EngineUpdateProposal &p, const std::string &path) {
+            std::vector<EngineUpdateEdit> all(p.membership.begin(), p.membership.end());
+            for (const auto &c : p.conflicts) {
+                all.insert(all.end(), c.rekordboxChoice.begin(), c.rekordboxChoice.end());
+                all.insert(all.end(), c.engineChoice.begin(), c.engineChoice.end());
+            }
+            return std::count_if(all.begin(), all.end(), [&](const EngineUpdateEdit &edit) {
+                const auto *m = std::get_if<MembershipEdit>(&edit);
+                return m && m->kind == MembershipEdit::Kind::Add && m->playlistPath == path;
+            });
+        };
+        const auto saysWhy = [](const EngineUpdateProposal &p, const std::string &prefix) {
+            return std::any_of(p.conflicts.begin(), p.conflicts.end(), [&](const EngineUpdateConflict &c) {
+                return c.header.key.rfind(prefix, 0) == 0 && c.header.reason == EngineUpdateReason::FilesNotTold
+                    && c.header.reasonText.find("cannot tell which of them") != std::string::npos;
+            });
+        };
+        const auto addsTheOneThere = [&](const EngineUpdateProposal &p) {
+            const std::string file = pathToUtf8(stickRoot() / pathFromUtf8(there));
+            return p.tracksToAdd.size() == 1 && p.tracksToAdd.front().rekordbox.filePath == file;
+        };
+        for (const bool thereFirst : {true, false}) {
+            const std::string order = thereFirst ? ", the one with its file listed first" : ", the one without listed first";
+            const Track withFile = row("rekordbox", "1", there, 4);
+            const Track withoutFile = row("rekordbox", "2", gone, 2, {{"Peak", 1, 7}});
+            const std::vector<Track> rekordbox = thereFirst ? std::vector<Track>{withFile, withoutFile}
+                                                            : std::vector<Track>{withoutFile, withFile};
+            PlaylistInfo peak{"Peak", false, 7};
+            {
+                // Engine's "Peak" is there, empty: the plain add.
+                const auto p = EngineUpdatePlanner::plan(inputOf(rekordbox, {}, std::nullopt, {peak}));
+                require(addsTheOneThere(p), "Engine gets the track whose file is there" + way + order);
+                require(addsInto(p, "Peak") == 0, "and not in the playlist that holds only the other" + way + order);
+                require(saysWhy(p, "member:7:"), "and a row says why" + way + order);
+            }
+            {
+                // Engine has no "Peak": the answer that creates it.
+                const auto p = EngineUpdatePlanner::plan(
+                    inputOf(rekordbox, {}, std::nullopt, {peak}, std::vector<EnginePlaylistInfo>{}));
+                require(addsTheOneThere(p), "the answer: Engine gets the track whose file is there" + way + order);
+                require(addsInto(p, "Peak") == 0, "the answer puts it in no playlist holding only the other" + way + order);
+                require(saysWhy(p, "member:7:"), "the answer: a row says why" + way + order);
+            }
+        }
+        {
+            // N1: "Peak" holds both, Engine's row is the one with its file.
+            const auto p = EngineUpdatePlanner::plan(
+                inputOf({row("rekordbox", "1", there, 4, {{"Peak", 1, 7}}), row("rekordbox", "2", gone, 2, {{"Peak", 2, 7}})},
+                        {row("engine", "10", there, 4)}, std::nullopt, {PlaylistInfo{"Peak", false, 7}}));
+            require(addsInto(p, "Peak") == 1 && !saysWhy(p, "member:7:"),
+                    "both in the playlist, Engine's row the one of them: it goes in" + way);
+        }
+        {
+            // N2: Engine's row spelled as the one without its file, but in
+            // capitals: that track's, nothing of the other's goes onto it.
+            const std::string inCapitals = gone == Composed ? "Contents/CAF\xC3\x89.mp3" : "Contents/CAFE\xCC\x81.mp3";
+            const auto p = EngineUpdatePlanner::plan(
+                inputOf({row("rekordbox", "1", there, 4), row("rekordbox", "2", gone, 2)},
+                        {row("engine", "10", inCapitals, 2)}));
+            require(!saysWhy(p, "track:"), "a row in capitals alone is the track of its accents" + way);
+            require(std::none_of(p.metadataToEngine.begin(), p.metadataToEngine.end(),
+                                 [](const MetadataEdit &m) { return m.rekordbox.sourceId == "1"; }),
+                    "and nothing of the other goes onto it" + way);
+        }
+        {
+            // S3: rekordbox's "Peak" holds the one with its file, Engine's
+            // holds its only row, the other's.
+            const auto p = EngineUpdatePlanner::plan(
+                inputOf({row("rekordbox", "1", there, 2, {{"Peak", 1, 7}}), row("rekordbox", "2", gone, 2)},
+                        {row("engine", "10", gone, 2, {{"Peak", 1, 0}})}, std::nullopt, {PlaylistInfo{"Peak", false, 7}}));
+            const std::string member = memberItemKey(7, application::normalizedPathKey(there));
+            require(std::find(p.declinedSuppressed.begin(), p.declinedSuppressed.end(), member) != p.declinedSuppressed.end(),
+                    "both hold the key, by the two tracks: not recorded as in" + way);
         }
     }
 

@@ -876,6 +876,35 @@ void syncRemoveNotTold()
     check(listed(*twins, "List") == before, "sync, a remove not told: Engine's playlist stays as it was");
 }
 
+// A move of the entry Engine's "List" holds by its only row of almost the
+// track's name: a remove by Engine's own file, which finds the row, and an
+// add by rekordbox's, which the stick cannot tell. The entry stays where it
+// is; it is never taken out and left out (#488 S1).
+void syncMoveNotTold()
+{
+    auto twins = twinsOn("sync_move");
+    if (!twins) {
+        return;
+    }
+    twins->loseSecond("engine");
+    plantLists(*twins, "engine");
+    const std::string engineFile = pathToUtf8(twins->at.root / pathFromUtf8(twins->capitals));
+    const auto row = testing::sqlScalar(twins->at.db, "SELECT id FROM Track WHERE path = '../" + twins->capitals + "'");
+    EngineMembershipChange::Remove remove{std::to_string(row), engineFile, "Chosen"};
+    remove.itemKey = "member:9:chosen";
+    EngineMembershipChange::Add add{engineFile, std::nullopt, "Chosen"};
+    add.rekordboxFilePath = twins->file();
+    add.itemKey = "member:9:chosen";
+    const auto change = std::make_shared<EngineMembershipChange>(twins->engine(), "List",
+                                                                 std::vector<EngineMembershipChange::Add>{add},
+                                                                 std::vector<EngineMembershipChange::Remove>{remove}, 1);
+    const auto before = listed(*twins, "List");
+    const SaveLoopResult result = save(*twins, {change});
+    check(result.error.isEmpty(), "sync, a move not told: no failure: " + result.error.toStdString());
+    check(listed(*twins, "List") == before, "sync, a move not told: the entry is still in Engine's playlist");
+    saysWhy(result.notes.join(QLatin1Char(' ')), QStringLiteral("Engine DJ"), "sync, a move not told");
+}
+
 // --- Analyse again, and the two that put an analysis back ------------------
 
 // The stick path of some track's .DAT in the fixture.
@@ -1019,6 +1048,7 @@ int main(int argc, char **argv)
              {"sync, both files there as a Mac sees them", syncAsAMac},
              {"sync, one of two adds left out", syncPartly},
              {"sync, a remove not told", syncRemoveNotTold},
+             {"sync, a move not told", syncMoveNotTold},
              {"analyses, the row not told", [] { analysesNotTold(false); }},
              {"analyses, only the other track's row, its file gone", [] { analysesNotTold(true); }},
          }) {
