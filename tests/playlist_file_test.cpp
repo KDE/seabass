@@ -10,11 +10,14 @@
 #include "domain/playlist_file.hpp"
 
 #include <cassert>
+#include <chrono>
 #include <iostream>
 #include <map>
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <utility>
+#include <vector>
 
 using namespace seabass::domain;
 
@@ -163,13 +166,13 @@ void testM3u()
     }
     {
         const auto p = m3u("#EXTM3U\n#EXT-X-VERSION:3\nhttp://x/seg1.ts\n");
-        assert(p.refusal == "This playlist points to an internet stream, not to music files.");
+        assert(p.refusal == "This playlist points to an internet stream, not to music files. Pick a playlist of files on disk.");
         assert(p.entries.empty());
         assert(!m3u("#ext-x-targetduration:5\n/a.mp3\n").refusal.empty());
     }
     {
-        assert(m3u("").refusal == "This playlist file has no entries.");
-        assert(m3u("#EXTM3U\n# nothing\n\n").refusal == "This playlist file has no entries.");
+        assert(m3u("").refusal == "This playlist file has no entries. Pick another file, or export the playlist again.");
+        assert(m3u("#EXTM3U\n# nothing\n\n").refusal == "This playlist file has no entries. Pick another file, or export the playlist again.");
     }
 }
 
@@ -203,8 +206,8 @@ void testPls()
         const auto p = parsePls("File1=/x.mp3\n[playlist]\nFile1=/y.mp3\n[other]\nFile2=/z.mp3\n");
         assert(p.entries.size() == 1 && p.entries[0].location == "/y.mp3");
     }
-    assert(parsePls("File1=/x.mp3\n").refusal == "This file has no [playlist] section, so it is not a playlist.");
-    assert(parsePls("[playlist]\nNumberOfEntries=0\n").refusal == "This playlist file has no entries.");
+    assert(parsePls("File1=/x.mp3\n").refusal == "This file has no [playlist] section, so it is not a playlist. Pick another file.");
+    assert(parsePls("[playlist]\nNumberOfEntries=0\n").refusal == "This playlist file has no entries. Pick another file, or export the playlist again.");
 }
 
 void testClassify()
@@ -418,7 +421,7 @@ void testLimits()
         assert(m3u(ok).refusal.empty());
         const std::string bad = "/" + std::string(MaxPlaylistLineBytes, 'a') + "\n";
         const auto p = m3u(bad);
-        assert(p.refusal == "This playlist file has a line longer than 32 KiB, so it was not read.");
+        assert(p.refusal == "This playlist file has a line longer than 32 KiB, so it was not read. Export the playlist again, or pick another file.");
         assert(p.entries.empty());
         assert(!parsePls("[playlist]\nFile1=" + std::string(MaxPlaylistLineBytes, 'a') + "\n").refusal.empty());
     }
@@ -431,21 +434,21 @@ void testLimits()
         const auto ok = m3u(text);
         assert(ok.refusal.empty() && ok.entries.size() == MaxPlaylistEntries);
         const auto bad = m3u(text + "/a\n");
-        assert(bad.refusal == "This playlist file lists more than 100000 entries, so it was not read.");
+        assert(bad.refusal == "This playlist file lists more than 100000 entries, so it was not read. Split it into smaller playlists, or pick another file.");
         assert(bad.entries.empty());
     }
     // File size: through parsePlaylistBytes, before any decoding.
     {
         const std::string big(MaxPlaylistFileBytes + 1, '#');
         const auto p = parsePlaylistBytes(big, PlaylistFormat::M3u);
-        assert(p.refusal == "This playlist file is larger than 16 MiB, so it was not read.");
+        assert(p.refusal == "This playlist file is larger than 16 MiB, so it was not read. Export the playlist again, or pick another file.");
         assert(p.entries.empty());
         assert(!parsePlaylistBytes(big, PlaylistFormat::Pls).refusal.empty());
         std::string atLimit;
         while (atLimit.size() < MaxPlaylistFileBytes) {
             atLimit += "#\n";
         }
-        assert(parsePlaylistBytes(atLimit, PlaylistFormat::M3u).refusal == "This playlist file has no entries.");
+        assert(parsePlaylistBytes(atLimit, PlaylistFormat::M3u).refusal == "This playlist file has no entries. Pick another file, or export the playlist again.");
     }
 }
 
@@ -455,6 +458,91 @@ void testDispatch()
     assert(parsePlaylistBytes("[playlist]\nFile1=/a.mp3\n", PlaylistFormat::Pls).entries.size() == 1);
     const auto x = parsePlaylistBytes("<playlist/>", PlaylistFormat::Xspf);
     assert(x.refusal == "XSPF playlists are read by infrastructure, not by the parser.");
+}
+
+void testRebaseTies()
+{
+    // One entry, two roots that each hold the tail: nothing says which, so no rebase.
+    {
+        const auto r = resolvePlaylist("/lists/a.m3u", listOf({"/old/Rock/a.mp3"}),
+                                       baseFacts({"/mnt/m1/Rock/a.mp3", "/mnt/m2/Rock/a.mp3"}, {"/mnt/m1", "/mnt/m2"}));
+        assert(r.entries[0].match != EntryMatch::Rebased);
+        assert(r.entries[0].match == EntryMatch::Missing);
+    }
+    // Two against two: a tie at the top is no rebase either.
+    {
+        const auto r = resolvePlaylist("/lists/a.m3u",
+                                       listOf({"/old1/Rock/a.mp3", "/old1/Rock/b.mp3", "/old2/Pop/c.mp3", "/old2/Pop/d.mp3"}),
+                                       baseFacts({"/mnt/m1/Rock/a.mp3", "/mnt/m1/Rock/b.mp3", "/mnt/m2/Pop/c.mp3", "/mnt/m2/Pop/d.mp3"},
+                                                 {"/mnt/m1", "/mnt/m2"}));
+        for (const auto &e : r.entries) {
+            assert(e.match == EntryMatch::Missing);
+        }
+    }
+}
+
+void testRebaseDeepPaths()
+{
+    // 100 lines of a 1000 folder deep path: the work per line must not grow with the square of the depth.
+    std::string deep;
+    for (int i = 0; i < 1000; ++i) {
+        deep += "/a";
+    }
+    std::vector<std::string> lines;
+    for (int i = 0; i < 100; ++i) {
+        lines.push_back(deep + "/" + std::to_string(i) + ".mp3");
+    }
+    const auto started = std::chrono::steady_clock::now();
+    const auto r = resolvePlaylist("/lists/a.m3u", listOf(lines), baseFacts({"/mnt/music/a/0.mp3", "/mnt/music/a/1.mp3"}, {"/mnt/music"}));
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
+    assert(r.entries.size() == 100);
+    assert(ms < 1000);
+}
+
+void testLimitsWhileReading()
+{
+    // The entry cap holds for pls numbers too, not only for the entries that come out.
+    std::string text = "[playlist]\n";
+    for (std::size_t i = 1; i <= MaxPlaylistEntries + 1; ++i) {
+        text += "Title" + std::to_string(i) + "=x\n";
+    }
+    const auto p = parsePls(text);
+    assert(p.refusal == "This playlist file lists more than 100000 entries, so it was not read. Split it into smaller playlists, or pick another file.");
+    // Empty lines keep the numbering.
+    const auto m = m3u("\n\n\n/a.mp3\n\n/b.mp3\n");
+    assert(m.entries.size() == 2 && m.entries[0].line == 4 && m.entries[1].line == 6);
+}
+
+void testNulPaths()
+{
+    assert(classifyLocation("file:///mus/a%00b.mp3").kind == LocationKind::Empty);
+    assert(classifyLocation("file://host/share/a%00.mp3").kind == LocationKind::Empty);
+    // %2F is a separator after decoding.
+    const auto s = classifyLocation("file:///mus/a%2Fb.mp3");
+    assert(s.kind == LocationKind::PosixAbsolute && s.path == "/mus/a/b.mp3");
+}
+
+void testBomAndHints()
+{
+    // After a BOM the rest is checked too: bad bytes are text in 1252.
+    const auto p = parseM3u("\xEF\xBB\xBF/Mus\xEF" "c/a.mp3\n", PlaylistFormat::M3u8);
+    assert(p.refusal.empty() && p.entries.size() == 1);
+    assert(p.entries[0].location == "/Mus\xC3\xAF" "c/a.mp3");
+    assert(p.encoding == TextEncoding::Windows1252);
+    // UTF-16 without a BOM, either byte order, gets a hint, not "no entries".
+    const std::string le("/\0a\0.\0m\0p\0""3\0\n\0", 14);
+    const std::string be("\0/\0a\0.\0m\0p\0""3\0\n", 14);
+    for (const std::string &bytes : {le, be}) {
+        const auto m = parseM3u(bytes, PlaylistFormat::M3u8);
+        assert(m.refusal == "This file looks like UTF-16 text without a byte order mark, which Seabass cannot read. Save the playlist as UTF-8 and pick it again.");
+        assert(parsePls(bytes).refusal == m.refusal);
+    }
+}
+
+void testStreamLabel()
+{
+    // "AC:DC/x.mp3" is a folder called AC:DC, not a stream.
+    assert(classifyLocation("AC:DC/x.mp3").kind == LocationKind::Relative);
 }
 
 void testUniqueName()
@@ -470,24 +558,47 @@ void testUniqueName()
 
 }  // namespace
 
-int main()
+int main(int argc, char **argv)
 {
-    testFormats();
-    testDecode();
-    testM3u();
-    testPls();
-    testClassify();
-    testJoin();
-    testResolveBasics();
-    testNestedNeverFollowed();
-    testRelative();
-    testViaLinkAndOutside();
-    testRebase();
-    testDuplicateAcrossSteps();
-    testResolveThrows();
-    testLimits();
-    testDispatch();
-    testUniqueName();
+    // With a name as argument only that test runs (to look at one red line at a time).
+    const std::vector<std::pair<std::string, void (*)()>> all = {
+        {"testFormats", testFormats},
+        {"testDecode", testDecode},
+        {"testM3u", testM3u},
+        {"testPls", testPls},
+        {"testClassify", testClassify},
+        {"testJoin", testJoin},
+        {"testResolveBasics", testResolveBasics},
+        {"testNestedNeverFollowed", testNestedNeverFollowed},
+        {"testRelative", testRelative},
+        {"testViaLinkAndOutside", testViaLinkAndOutside},
+        {"testRebase", testRebase},
+        {"testDuplicateAcrossSteps", testDuplicateAcrossSteps},
+        {"testResolveThrows", testResolveThrows},
+        {"testLimits", testLimits},
+        {"testDispatch", testDispatch},
+        {"testUniqueName", testUniqueName},
+        {"testRebaseTies", testRebaseTies},
+        {"testRebaseDeepPaths", testRebaseDeepPaths},
+        {"testLimitsWhileReading", testLimitsWhileReading},
+        {"testNulPaths", testNulPaths},
+        {"testBomAndHints", testBomAndHints},
+        {"testStreamLabel", testStreamLabel},
+    };
+    if (argc > 1) {
+        bool found = false;
+        for (const auto &[name, fn] : all) {
+            if (name == argv[1]) {
+                fn();
+                found = true;
+            }
+        }
+        assert(found);
+    } else {
+        for (const auto &[name, fn] : all) {
+            fn();
+        }
+    }
     std::cout << "playlist_file_test: all passed\n";
     return 0;
 }
