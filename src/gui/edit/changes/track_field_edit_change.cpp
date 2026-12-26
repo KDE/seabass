@@ -426,7 +426,8 @@ struct StickAsFound
 constexpr const char *StickAsFoundKey = "track-edit:as-found:";
 
 // Whether a catalog that listed the file no longer does, or not by one
-// spelling (#425), or may mean another file now (#479): nothing to show the edit against, so it is only named.
+// spelling (#425), or may mean another file now (#479): nothing to show the
+// edit against, so it is only named.
 bool lost(const CatalogRows &then, const CatalogRows &now)
 {
     return now.state == CatalogRows::State::Ambiguous || now.state == CatalogRows::State::NotTold

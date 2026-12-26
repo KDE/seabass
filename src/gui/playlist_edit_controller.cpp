@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <set>
 #include <vector>
 
 #include "application/path_key.hpp"
@@ -20,6 +21,7 @@
 #include "application/use_cases/tracks_to_delete.hpp"
 #include "domain/playlist_choice.hpp"
 #include "domain/playlist_tracks_child.hpp"
+#include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/delete_tracks_change.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
 #include "gui/unsupported_schema.hpp"
@@ -63,6 +65,23 @@ QString displayNames(const QStringList &libraries)
                                                    : productName(domain::product_names::kRekordbox));
     }
     return names.join(QStringLiteral(", "));
+}
+
+// Why an add is refused where one of `libraries` has no other row for the
+// file than one that may mean another (#479); empty when none has.
+QString rowNotToldRefusal(const PlaylistWhereabouts &where, const QStringList &libraries, const QString &title,
+                          const QString &playlist)
+{
+    std::set<std::string> formats;
+    for (const QString &library : libraries) {
+        if (where.fileNotTold.contains(library)) {
+            formats.insert(library.toStdString());
+        }
+    }
+    return formats.empty() ? QString()
+                           : QStringLiteral("\"%1\" is not added to \"%2\": %3. %4")
+                                 .arg(title, playlist, rowNotToldWhy(formats),
+                                      rowNotToldAdvice(QStringLiteral("add the track again")));
 }
 
 // "rekordbox", "rekordbox and Engine", "rekordbox, OneLibrary and Engine".
@@ -2220,6 +2239,10 @@ bool PlaylistEditController::requestAddWhereMissing(const QString &rekordboxPath
             }
             // Every library on the stick has the playlist by the add's
             // turn; those without a row for the file are asked about.
+            if (const QString refusal = rowNotToldRefusal(where, where.onStick, title, playlist); !refusal.isEmpty()) {
+                setErrorMessage(refusal);
+                return;
+            }
             QStringList missing;
             QStringList reached;
             for (const QString &library : where.onStick) {
@@ -2379,6 +2402,10 @@ bool PlaylistEditController::requestAdd(const QString &rekordboxPath, const QStr
                 made && madeWhere != m_madeWhereMissing.end()) {
                 add.whereMissing = true;
                 add.having = madeWhere->second;
+            }
+            if (const QString refusal = rowNotToldRefusal(where, libraries, title, playlist); !refusal.isEmpty()) {
+                setErrorMessage(refusal);
+                return;
             }
             QStringList missing;
             QStringList reached;

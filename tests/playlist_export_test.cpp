@@ -2500,7 +2500,8 @@ int main(int argc, char **argv)
 
                 //    A second Engine row spelled like the file ("//" in
                 //    it), beside the first and the gone one: which one the
-                //    playlist should hold is not known. Engine is left
+                //    playlist should hold is not known; the gone one is
+                //    another track's (#479), and not counted. Engine is left
                 //    alone, and the save's summary says so, never the log
                 //    alone.
                 copyEngineRow(composed, composed, "replace(path, '/Contents/', '/Contents//')");
@@ -2517,9 +2518,10 @@ int main(int argc, char **argv)
                 const QString severalNotes = severalSaved.notes.join(QStringLiteral(" | "));
                 expect(severalSaved.error.isEmpty()
                            && severalNotes.contains(QStringLiteral("was not added to \"Spellings 435 twice\" in Engine DJ"))
-                           && severalNotes.contains(QStringLiteral("it has 3 rows for that file"))
+                           && severalNotes.contains(QStringLiteral("it has 2 rows for that file"))
                            && severalNotes.contains(QStringLiteral("Remove the extra one in Engine DJ, or look in Library "
                                                                    "Health if its file is missing, then add the track again."))
+                           && !severalNotes.contains(QStringLiteral("was changed"))
                            && !severalNotes.contains(QStringLiteral("Clean Up")),
                        "31h: Engine left alone over two rows spelled alike and a gone one, said in the summary: "
                            + severalNotes.toStdString() + severalSaved.error.toStdString());

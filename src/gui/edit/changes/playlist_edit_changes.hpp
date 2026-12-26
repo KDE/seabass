@@ -107,6 +107,10 @@ struct PlaylistWhereabouts
     // relative to the library). A library holding the playlist that is not
     // here would be left alone by an add, so Browse asks first.
     QStringList withFile;
+    // Those whose only rows for it may be those of another file of almost
+    // the same name (#479): not "no row", so an add is refused with the
+    // reason (rowNotToldWhy()), never asked about as one of the others.
+    QStringList fileNotTold;
     // Set by the asker that read them (see PlaylistTracksRead); null from
     // playlistWhereabouts() itself.
     std::shared_ptr<const PlaylistTracksRead> tracks;
@@ -747,7 +751,8 @@ public:
     QStringList targetPaths() const override { return {m_pioneerRoot, m_enginePath}; }
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
     ChangeOutcome apply(SaveContext &ctx) override;
-    bool notesWhyLeftAlone() const override { return m_importLeftOut; }
+    // Its import was left out, or a row may mean another file (#479).
+    bool notesWhyLeftAlone() const override { return true; }
     // export.pdb only through sharedPdbRows().
     bool sharesHeldWrites() const override { return true; }
     // The import stages its adds in one batch with what places them.
@@ -844,6 +849,7 @@ public:
     QStringList targetPaths() const override { return {m_pioneerRoot, m_enginePath}; }
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
     ChangeOutcome apply(SaveContext &ctx) override;
+    bool notesWhyLeftAlone() const override { return true; }  // a row that may mean another file (#479)
     // export.pdb only through sharedPdbRows().
     bool sharesHeldWrites() const override { return true; }
     bool restagedGoesLast() const override { return true; }
@@ -898,6 +904,7 @@ public:
     QStringList targetPaths() const override { return {m_pioneerRoot, m_enginePath}; }
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
     ChangeOutcome apply(SaveContext &ctx) override;
+    bool notesWhyLeftAlone() const override { return true; }  // a row that may mean another file (#479)
     // export.pdb only through sharedPdbRows().
     bool sharesHeldWrites() const override { return true; }
     bool restagedGoesLast() const override { return true; }
@@ -1109,6 +1116,7 @@ public:
     QStringList formatsTouched() const override;
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
     ChangeOutcome apply(SaveContext &ctx) override;
+    bool notesWhyLeftAlone() const override { return true; }  // a row that may mean another file (#479)
     // export.pdb only through sharedPdbRows().
     bool sharesHeldWrites() const override { return true; }
 

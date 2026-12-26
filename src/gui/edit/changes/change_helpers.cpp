@@ -1136,7 +1136,7 @@ void noteRowsNotTold(SaveContext &ctx, const QString &title, const std::set<std:
     if (formats.empty()) {
         return;
     }
-    const QString note = QStringLiteral("\"%1\" was changed. One more row was left as it was: %2 there.")
+    const QString note = QStringLiteral("\"%1\" was changed. Another row was left as it was: %2.")
                              .arg(title, rowNotToldWhy(formats));
     if (!ctx.summaryNotes().contains(note)) {
         ctx.addSummaryNote(note);

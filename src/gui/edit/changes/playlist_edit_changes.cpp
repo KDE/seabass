@@ -445,6 +445,76 @@ std::vector<TreeNode> treeNodesOf(const std::vector<Node> &tree)
     return nodes;
 }
 
+// Engine's rows that are certainly `file`'s (#479).
+std::vector<std::int64_t> engineIdsOf(SaveContext &ctx, infrastructure::engine::EngineTrackFileIndex &index,
+                                      const std::string &file)
+{
+    infrastructure::engine::EngineTrackFileIndex::Spellings spellings;
+    return index.idsForFile(file, spellings, &askWhoseRow(ctx));
+}
+
+// #479. For an edit of `files` in a playlist, by the libraries it writes:
+// those whose only rows for one of them may be another file's, and those
+// with such a row beside the file's own.
+struct RowsNotTold
+{
+    std::set<std::string> only;
+    std::set<std::string> beside;
+};
+RowsNotTold rowsNotTold(SaveContext &ctx, const QStringList &libraries, const QString &pioneerRoot, const QString &enginePath,
+                        const std::vector<std::string> &files, const char *label)
+{
+    RowsNotTold out;
+    const std::string pioneer = pioneerRoot.toStdString();
+    if (libraries.contains(QStringLiteral("rekordbox"))) {
+        FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, label);
+        for (const std::string &file : files) {
+            auto &ask = askWhoseRow(ctx);
+            const bool has = !sharedPdbRows(ctx, session).trackIdsForFile(pioneer, file, &ask).empty();
+            if (ask.unsure) {
+                (has ? out.beside : out.only).insert("rekordbox");
+            }
+        }
+    }
+    if (libraries.contains(QStringLiteral("onelibrary"))) {
+        ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), label);
+        for (const std::string &file : files) {
+            auto &ask = askWhoseRow(ctx);
+            try {
+                const bool has = !sharedOneLibraryWriter(ctx, pioneer).contentIdsForFile(file, ask).empty();
+                if (ask.unsure) {
+                    (has ? out.beside : out.only).insert("onelibrary");
+                }
+            } catch (const infrastructure::onelibrary::OneLibraryRowInTwoSpellings &) {
+                // Both are the file's: the edit says so itself.
+            }
+        }
+    }
+    if (libraries.contains(QStringLiteral("engine"))) {
+        FormatWriteSession &session = sharedFormatWriteSession(ctx, "engine", enginePath.toStdString(), 1, label);
+        for (const std::string &file : files) {
+            auto &index = sharedEngineTrackFiles(ctx, session);
+            auto &ask = askWhoseRow(ctx);
+            infrastructure::engine::EngineTrackFileIndex::Spellings spellings;
+            const bool has = !index.idsForFile(file, spellings, &ask).empty();
+            if (ask.unsure) {
+                (has ? out.beside : out.only).insert("engine");
+            }
+        }
+    }
+    return out;
+}
+
+// Such an edit left alone, before any library is written: `what` as "\"T\"
+// was not added to \"P\"", `then` for rowNotToldAdvice().
+ChangeOutcome leftAloneNotTold(SaveContext &ctx, const QString &changeId, const QString &what,
+                               const std::set<std::string> &formats, const QString &then)
+{
+    ctx.log().record("playlist-edit: " + what.toStdString() + ": the stick does not tell which file a row means");
+    noteLeftAlone(ctx, changeId, QStringLiteral("%1: %2. %3").arg(what, rowNotToldWhy(formats), rowNotToldAdvice(then)));
+    return ChangeOutcome::leaveAlone();
+}
+
 // Whether every one of `files` (absolute, on the stick) is a track of the
 // Engine playlist `engineId`: none is no. How a child Seabass paired is
 // told from another playlist that took its id after it was deleted
@@ -461,7 +531,7 @@ bool onlyEngineTracks(SaveContext &ctx, const QString &enginePath, std::int64_t 
     const std::set<std::int64_t> inList(members.begin(), members.end());
     auto &index = sharedEngineTrackFiles(ctx, session);
     for (const auto &file : files) {
-        const auto ids = index.idsForFile(file);
+        const auto ids = engineIdsOf(ctx, index, file);
         if (std::none_of(ids.begin(), ids.end(), [&](std::int64_t id) { return inList.count(id) > 0; })) {
             return false;
         }
@@ -488,7 +558,7 @@ bool onlyEngineTracksRead(SaveContext &ctx, const QString &enginePath, std::int6
     const std::set<std::int64_t> inList(members.begin(), members.end());
     infrastructure::engine::EngineTrackFileIndex index(engine, engine, infrastructure::ReadFor::Reading);
     return std::all_of(files.begin(), files.end(), [&](const std::string &file) {
-        const auto ids = file.empty() ? std::vector<std::int64_t>{} : index.idsForFile(file);
+        const auto ids = file.empty() ? std::vector<std::int64_t>{} : engineIdsOf(ctx, index, file);
         return std::any_of(ids.begin(), ids.end(), [&](std::int64_t id) { return inList.count(id) > 0; });
     });
 }
@@ -1371,7 +1441,7 @@ std::optional<JudgedTracksChild> judgeTracksChildOf(SaveContext &ctx, const std:
     for (const std::string &file : filesOf(child->id)) {
         const std::string key = application::normalizedPathKey(file);
         if (!byFile.contains(key)) {
-            byFile[key] = file.empty() ? std::vector<std::int64_t>{} : index.idsForFile(file);
+            byFile[key] = file.empty() ? std::vector<std::int64_t>{} : engineIdsOf(ctx, index, file);
         }
     }
     std::vector<std::vector<std::int64_t>> files;
@@ -2593,16 +2663,18 @@ PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QStrin
     if (!filePath.empty()) {
         for (const QString &library : where.onStick) {
             bool has = false;
+            infrastructure::paths::AskWhoseRow ask;
             try {
                 if (library == QLatin1String("rekordbox")) {
                     has = !infrastructure::rekordbox::PdbRowWriter(exportPdbOf(pioneer))
-                               .trackIdsForFile(pioneer, filePath)
+                               .trackIdsForFile(pioneer, filePath, &ask)
                                .empty();
                 } else if (library == QLatin1String("onelibrary")) {
-                    has = !infrastructure::onelibrary::OneLibraryCueWriter(pioneer).contentIdsForFile(filePath).empty();
+                    has = !infrastructure::onelibrary::OneLibraryCueWriter(pioneer).contentIdsForFile(filePath, ask).empty();
                 } else if (library == QLatin1String("engine")) {
+                    infrastructure::engine::EngineTrackFileIndex::Spellings spellings;
                     has = !infrastructure::engine::EngineTrackFileIndex(engine, engine, infrastructure::ReadFor::Reading)
-                               .idsForFile(filePath)
+                               .idsForFile(filePath, spellings, &ask)
                                .empty();
                 }
             } catch (const std::exception &) {
@@ -2611,6 +2683,8 @@ PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QStrin
             }
             if (has) {
                 where.withFile << library;
+            } else if (ask.unsure) {
+                where.fileNotTold << library;
             }
         }
     }
@@ -3914,7 +3988,7 @@ int followShownOrder(SaveContext &ctx, const QString &changeId, const QString &s
             auto &index = sharedEngineTrackFiles(ctx, *engineSession);
             for (const std::string &file : files) {
                 if (!file.empty()) {
-                    for (const std::int64_t id : index.idsForFile(file)) {
+                    for (const std::int64_t id : engineIdsOf(ctx, index, file)) {
                         fileOf.emplace(id, file);
                     }
                 }
@@ -3990,13 +4064,20 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
         return ChangeOutcome::leaveAlone();
     }
     QStringList libraries;
+    RowsNotTold notTold;
     try {
         // An import's add finds the playlist by its titles in each library.
         libraries = m_titles.empty() ? onlyWhereItIs(ctx, id(), m_libraries, m_pioneerRoot, m_enginePath, m_playlist,
                                                      m_only, AddLabel)
                                      : m_libraries;
+        notTold = rowsNotTold(ctx, libraries, m_pioneerRoot, m_enginePath, {m_filePath}, AddLabel);
     } catch (const std::exception &e) {
         return ChangeOutcome::failure(QString::fromStdString(e.what()));
+    }
+    if (!notTold.only.empty()) {
+        return leftAloneNotTold(ctx, id(),
+                                QStringLiteral("\"%1\" was not added to \"%2\"").arg(m_title, QString::fromStdString(m_playlist)),
+                                notTold.only, QStringLiteral("add the track again"));
     }
     const std::string pioneer = m_pioneerRoot.toStdString();
     int added = 0;
@@ -4118,7 +4199,7 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
             // the file: the entry goes to the first, which is a row in the
             // file's exact spelling where there is one (trackIdsForFile()),
             // the row OneLibrary's lookup takes too.
-            const auto ids = rows.trackIdsForFile(pioneer, m_filePath);
+            const auto ids = rows.trackIdsForFile(pioneer, m_filePath, &askWhoseRow(ctx));
             const auto notesBefore = childNotes.size();
             if (playlist && isFolder && !ids.empty()) {
                 const std::uint32_t folderId = *playlist;
@@ -4276,7 +4357,7 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
             const std::string engine = m_enginePath.toStdString();
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "engine", engine, 1, AddLabel);
             infrastructure::engine::EngineTrackFileIndex::Spellings spellings;
-            auto ids = sharedEngineTrackFiles(ctx, session).idsForFile(m_filePath, spellings);
+            auto ids = sharedEngineTrackFiles(ctx, session).idsForFile(m_filePath, spellings, &askWhoseRow(ctx));
             // #435: several rows of the file's key, one of them spelled as
             // the file: that one, as rekordbox and OneLibrary take it. A
             // row whose file is gone is not told from the file's own.
@@ -4317,6 +4398,9 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
                                       .arg(m_title, QString::fromStdString(m_playlist),
                                            productName(domain::product_names::kEngineDj))
                                       .arg(ids.size()));
+                    // That says all there is to say of Engine: nothing was
+                    // changed there.
+                    notTold.beside.erase("engine");
                 }
             } else if (heldByAnotherRow()
                        || !infrastructure::engine::insertIntoEnginePlaylistById(session.writeRoot(), *listId, ids.front(),
@@ -4387,6 +4471,7 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
     ctx.log().record("playlist-add: added \"" + m_filePath + "\" to \"" + m_playlist + "\""
                      + (m_toIndex ? " at position " + std::to_string(*m_toIndex + 1) : std::string()) + " in "
                      + std::to_string(added) + " libraries");
+    noteRowsNotTold(ctx, m_title, notTold.beside);
     return ChangeOutcome::success();
 }
 
@@ -4451,10 +4536,17 @@ std::vector<BackupTarget> RemoveFromPlaylistChange::filesToBackup(SaveContext &)
 ChangeOutcome RemoveFromPlaylistChange::apply(SaveContext &ctx)
 {
     QStringList libraries;
+    RowsNotTold notTold;
     try {
         libraries = onlyWhereItIs(ctx, id(), m_libraries, m_pioneerRoot, m_enginePath, m_playlist, m_only, RemoveLabel);
+        notTold = rowsNotTold(ctx, libraries, m_pioneerRoot, m_enginePath, {m_filePath}, RemoveLabel);
     } catch (const std::exception &e) {
         return ChangeOutcome::failure(QString::fromStdString(e.what()));
+    }
+    if (!notTold.only.empty()) {
+        return leftAloneNotTold(ctx, id(),
+                                QStringLiteral("\"%1\" was not taken out of \"%2\"").arg(m_title, QString::fromStdString(m_playlist)),
+                                notTold.only, QStringLiteral("take the track out again"));
     }
     const std::string pioneer = m_pioneerRoot.toStdString();
     size_t removed = 0;
@@ -4494,7 +4586,7 @@ ChangeOutcome RemoveFromPlaylistChange::apply(SaveContext &ctx)
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, RemoveLabel);
             infrastructure::rekordbox::PdbRowWriter &rows = sharedPdbRows(ctx, session);
             auto playlist = pdbPlaylistId(rows, m_playlist);
-            const auto ids = rows.trackIdsForFile(pioneer, m_filePath);
+            const auto ids = rows.trackIdsForFile(pioneer, m_filePath, &askWhoseRow(ctx));
             if (playlist && !ids.empty() && folderAt(rows.playlistTree(), m_playlist)) {
                 const std::uint32_t folderId = *playlist;
                 const auto child =
@@ -4551,7 +4643,7 @@ ChangeOutcome RemoveFromPlaylistChange::apply(SaveContext &ctx)
             const auto listId = engineListIdOf(session.writeRoot(), m_playlist);
             // Relative to the stick's library folder, not the write root:
             // a save may write Engine through a scratch copy elsewhere.
-            for (const std::int64_t id : sharedEngineTrackFiles(ctx, session).idsForFile(m_filePath)) {
+            for (const std::int64_t id : engineIdsOf(ctx, sharedEngineTrackFiles(ctx, session), m_filePath)) {
                 if (!listId) {
                     throw std::runtime_error("Engine has no playlist \"" + m_playlist + "\" to take the track out of");
                 }
@@ -4570,6 +4662,7 @@ ChangeOutcome RemoveFromPlaylistChange::apply(SaveContext &ctx)
         return ChangeOutcome::skip();
     }
     ctx.log().record("playlist-remove: took \"" + m_filePath + "\" out of \"" + m_playlist + "\"");
+    noteRowsNotTold(ctx, m_title, notTold.beside);
     return ChangeOutcome::success();
 }
 
@@ -4637,10 +4730,17 @@ std::vector<BackupTarget> MoveInPlaylistChange::filesToBackup(SaveContext &) con
 ChangeOutcome MoveInPlaylistChange::apply(SaveContext &ctx)
 {
     QStringList libraries;
+    RowsNotTold notTold;
     try {
         libraries = onlyWhereItIs(ctx, id(), m_libraries, m_pioneerRoot, m_enginePath, m_playlist, m_only, MoveLabel);
+        notTold = rowsNotTold(ctx, libraries, m_pioneerRoot, m_enginePath, {m_filePath}, MoveLabel);
     } catch (const std::exception &e) {
         return ChangeOutcome::failure(QString::fromStdString(e.what()));
+    }
+    if (!notTold.only.empty()) {
+        return leftAloneNotTold(ctx, id(),
+                                QStringLiteral("\"%1\" was not moved in \"%2\"").arg(m_title, QString::fromStdString(m_playlist)),
+                                notTold.only, QStringLiteral("move the track again"));
     }
     const std::string pioneer = m_pioneerRoot.toStdString();
     int moved = 0;
@@ -4651,7 +4751,7 @@ ChangeOutcome MoveInPlaylistChange::apply(SaveContext &ctx)
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, MoveLabel);
             infrastructure::rekordbox::PdbRowWriter &rows = sharedPdbRows(ctx, session);
             const auto playlist = pdbPlaylistId(rows, m_playlist);
-            const auto ids = rows.trackIdsForFile(pioneer, m_filePath);
+            const auto ids = rows.trackIdsForFile(pioneer, m_filePath, &askWhoseRow(ctx));
             std::string why;
             if (!playlist) {
                 leftAlone.push_back("rekordbox has no such playlist");
@@ -4706,7 +4806,7 @@ ChangeOutcome MoveInPlaylistChange::apply(SaveContext &ctx)
             if (!listId) {
                 leftAlone.push_back("Engine has no such playlist");
             } else {
-                const auto ids = sharedEngineTrackFiles(ctx, session).idsForFile(m_filePath);
+                const auto ids = engineIdsOf(ctx, sharedEngineTrackFiles(ctx, session), m_filePath);
                 const auto order = infrastructure::engine::engineTrackIdsInPlaylistById(session.writeRoot(), *listId);
                 std::string why;
                 if (const auto wanted =
@@ -4743,6 +4843,7 @@ ChangeOutcome MoveInPlaylistChange::apply(SaveContext &ctx)
     ctx.log().record("playlist-move: moved \"" + m_filePath + "\" to position " + std::to_string(m_toIndex + 1) + " in \""
                      + m_playlist + "\" in " + std::to_string(moved) + " libraries"
                      + (aligned > 0 ? ", and put " + std::to_string(aligned) + " in the order shown" : std::string()));
+    noteRowsNotTold(ctx, m_title, notTold.beside);
     return ChangeOutcome::success();
 }
 
@@ -4825,10 +4926,16 @@ std::vector<BackupTarget> PlaceInPlaylistChange::filesToBackup(SaveContext &) co
 ChangeOutcome PlaceInPlaylistChange::apply(SaveContext &ctx)
 {
     QStringList libraries;
+    RowsNotTold notTold;
     try {
         libraries = onlyWhereItIs(ctx, id(), m_libraries, m_pioneerRoot, m_enginePath, m_playlist, m_only, MoveLabel);
+        notTold = rowsNotTold(ctx, libraries, m_pioneerRoot, m_enginePath, m_files, MoveLabel);
     } catch (const std::exception &e) {
         return ChangeOutcome::failure(QString::fromStdString(e.what()));
+    }
+    if (!notTold.only.empty()) {
+        return leftAloneNotTold(ctx, id(), QStringLiteral("The tracks were not moved in \"%1\"").arg(QString::fromStdString(m_playlist)),
+                                notTold.only, QStringLiteral("move them again"));
     }
     const std::string pioneer = m_pioneerRoot.toStdString();
     int moved = 0;
@@ -4841,7 +4948,7 @@ ChangeOutcome PlaceInPlaylistChange::apply(SaveContext &ctx)
             const auto playlist = pdbPlaylistId(rows, m_playlist);
             std::vector<uint32_t> run;
             for (const std::string &file : m_files) {
-                const auto ids = rows.trackIdsForFile(pioneer, file);
+                const auto ids = rows.trackIdsForFile(pioneer, file, &askWhoseRow(ctx));
                 if (ids.size() == 1) {
                     run.push_back(ids.front());
                 }
@@ -4905,7 +5012,7 @@ ChangeOutcome PlaceInPlaylistChange::apply(SaveContext &ctx)
             } else {
                 std::vector<std::int64_t> run;
                 for (const std::string &file : m_files) {
-                    const auto ids = sharedEngineTrackFiles(ctx, session).idsForFile(file);
+                    const auto ids = engineIdsOf(ctx, sharedEngineTrackFiles(ctx, session), file);
                     if (ids.size() == 1) {
                         run.push_back(ids.front());
                     }
@@ -4950,6 +5057,7 @@ ChangeOutcome PlaceInPlaylistChange::apply(SaveContext &ctx)
     ctx.log().record("playlist-place: moved " + std::to_string(m_files.size()) + " tracks to position "
                      + std::to_string(m_toIndex + 1) + " in \"" + m_playlist + "\" in " + std::to_string(moved)
                      + " libraries");
+    noteRowsNotTold(ctx, QString::fromStdString(m_playlist), notTold.beside);
     return ChangeOutcome::success();
 }
 
