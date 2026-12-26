@@ -258,10 +258,9 @@ OtherSpelling otherSpellingOf(const std::set<std::string> &spellings, const std:
 // Rows in two or more other spellings are not chosen between: nothing
 // says which of them the player reads, so this answers "none", as it did
 // before it folded anything, and `other` says so when given; also of a row
-// the stick cannot tell, which is never taken (#479). With `besideExact`
-// such a row is looked for beside an exact spelling too.
+// the stick cannot tell, which is never taken (#479).
 std::vector<int64_t> contentIdsMatching(SqlCipherDb &db, const std::string &contentPath, const AskedStick *stick,
-                                        OtherSpelling *other = nullptr, bool besideExact = false)
+                                        OtherSpelling *other = nullptr)
 {
     std::vector<int64_t> ids;
     {
@@ -271,8 +270,7 @@ std::vector<int64_t> contentIdsMatching(SqlCipherDb &db, const std::string &cont
             ids.push_back(find.columnInt64(0));
         }
     }
-    const bool exact = !ids.empty();
-    if (exact && !besideExact) {
+    if (!ids.empty()) {
         return ids;
     }
     const std::string wanted = application::normalizedPathKey(contentPath);
@@ -287,7 +285,7 @@ std::vector<int64_t> contentIdsMatching(SqlCipherDb &db, const std::string &cont
         scan.bindText(1, likeAnyPathWithPart(lastPartOf(wanted)).value_or("%"));
         while (scan.step()) {
             std::string path = scan.columnText(1);
-            if (path != contentPath && application::normalizedPathKey(path) == wanted) {
+            if (application::normalizedPathKey(path) == wanted) {
                 spellings.insert(path);
                 rows.emplace_back(scan.columnInt64(0), std::move(path));
             }
@@ -296,9 +294,6 @@ std::vector<int64_t> contentIdsMatching(SqlCipherDb &db, const std::string &cont
     const OtherSpelling spelling = otherSpellingOf(spellings, contentPath, stick);
     if (other) {
         *other = spelling;
-    }
-    if (exact) {
-        return ids;
     }
     for (const auto &[id, path] : rows) {
         if (path == spelling.path) {
@@ -2157,6 +2152,7 @@ void OneLibraryCueWriter::removeTracksByContentIds(const std::vector<int64_t> &c
                 }
                 dropOtherReferences(db, contentId, std::nullopt);
                 {
+                    m_rowsByPathKey.reset();
                     SqlCipherStatement delContent(db, "DELETE FROM content WHERE content_id = ?");
                     delContent.bindInt64(1, contentId);
                     delContent.run();
@@ -3739,6 +3735,7 @@ int64_t OneLibraryCueWriter::addTrack(const NewTrack &track)
         const std::optional<int64_t> key = lookupRow(db, "key", "key_id", "name", track.key, made);
         const std::optional<int64_t> image = lookupRow(db, "image", "image_id", "path", track.imagePath, made);
         id = nextContentId(db);
+        m_rowsByPathKey.reset();
 
         SqlCipherStatement insert(
             db,
@@ -3849,6 +3846,7 @@ int64_t OneLibraryCueWriter::addTrack(const NewTrack &track)
         std::string undone = "; the row was taken out again";
         try {
             db.exec("BEGIN IMMEDIATE;");
+            m_rowsByPathKey.reset();
             SqlCipherStatement remove(db, "DELETE FROM content WHERE content_id = ?");
             remove.bindInt64(1, id);
             remove.run();
@@ -4351,14 +4349,57 @@ std::vector<int64_t> OneLibraryCueWriter::contentIdsForFile(const std::string &f
 std::vector<int64_t> OneLibraryCueWriter::contentIdsForFile(const std::string &filePath, paths::AskWhoseRow &ask)
 {
     const std::string contentPath = toContentPath(m_stickRoot, filePath);
-    const AskedStick stick{m_stickRoot, ask.folders};
-    OtherSpelling other;
-    std::vector<int64_t> ids = contentIdsMatching(verifyConnection(), contentPath, &stick, &other, /*besideExact=*/true);
-    if (ids.empty() && other.several) {
+    SqlCipherDb &db = verifyConnection();
+    if (!m_rowsByPathKey) {
+        RowsByPathKey byKey;
+        SqlCipherStatement scan(db, "SELECT content_id, path FROM content WHERE path IS NOT NULL ORDER BY content_id");
+        while (scan.step()) {
+            std::string path = scan.columnText(1);
+            if (const std::string key = application::normalizedPathKey(path); !key.empty()) {
+                byKey[key].emplace_back(scan.columnInt64(0), std::move(path));
+            }
+        }
+        m_rowsByPathKey = std::move(byKey);
+    }
+    const auto kept = m_rowsByPathKey->find(application::normalizedPathKey(contentPath));
+    if (kept == m_rowsByPathKey->end()) {
+        return {};
+    }
+    const auto onStick = [&](const std::string &path) { return rekordbox::trackFilePathOnStick(m_stickRoot, path); };
+    std::vector<int64_t> ids;
+    std::map<std::string, std::vector<int64_t>> otherwise;  // taken in another spelling
+    for (const auto &[id, path] : kept->second) {
+        if (path == contentPath) {
+            ids.push_back(id);
+        } else {
+            otherwise[path].push_back(id);
+        }
+    }
+    const bool exact = !ids.empty();
+    std::erase_if(otherwise, [&](const auto &row) {
+        const std::optional<bool> same = paths::isRowOfFile(onStick(row.first), onStick(contentPath), ask.folders);
+        ask.unsure = ask.unsure || !same;
+        return !same.value_or(false);
+    });
+    // Of those, the ones that may be another track's, which has lost its file.
+    std::vector<std::string> spelled;
+    for (const auto &[path, rows] : otherwise) {
+        spelled.push_back(onStick(path));
+    }
+    const std::vector<bool> anothers = paths::mayBeAnotherTracks(spelled, onStick(contentPath), exact, ask);
+    if (!exact && otherwise.size() > 1) {
         throw OneLibraryRowInTwoSpellings("onelibrary: content rows name " + contentPath + " in two spellings");
     }
-    ask.unsure = ask.unsure || other.unsure;
-    return ids;
+    std::size_t at = 0;
+    std::erase_if(otherwise, [&](const auto &) {
+        const bool another = anothers[at++];
+        ask.unsure = ask.unsure || another;
+        return another;
+    });
+    if (exact) {
+        return ids;
+    }
+    return otherwise.empty() ? ids : otherwise.begin()->second;
 }
 
 void OneLibraryCueWriter::writeAnnotationForPath(const std::string &filePath, const std::optional<int> &stars,
@@ -4941,6 +4982,7 @@ int OneLibraryCueWriter::setTrackPath(const std::string &filePath, const std::st
     db.exec("BEGIN IMMEDIATE;");
     try {
         for (int64_t contentId : contentIds) {
+            m_rowsByPathKey.reset();
             SqlCipherStatement set(db, "UPDATE content SET path = ?, fileName = ? WHERE content_id = ?");
             set.bindText(1, newContentPath);
             set.bindText(2, newFileName);

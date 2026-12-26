@@ -347,6 +347,32 @@ int rowsOfAnotherSpelling()
         }
         std::cout << "case #473 (" << setup.what << ": " << shown(found) << ") OK\n";
     }
+    // The rows' keys are kept between two questions (#479), but not over a
+    // row pointed elsewhere or taken out by the same writer.
+    {
+        const fs::path scratch = freshScratch();
+        const fs::path pioneerRoot = scratch / "PIONEER";
+        createTwinFixture(pioneerRoot);
+        execOn(pioneerRoot, "INSERT INTO content (title, path, rating) VALUES ('Row', '/" + twin + "', 3);");
+        const std::string first = pathToUtf8(scratch / pathFromUtf8(asked));
+        const std::string second = pathToUtf8(scratch / "Contents" / "Moved.mp3");
+        OneLibraryCueWriter writer(pathToUtf8(pioneerRoot));
+        seabass::infrastructure::paths::AskWhoseRow ask;
+        const Ids before = writer.contentIdsForFile(first, ask);
+        const Ids none = writer.contentIdsForFile(second, ask);
+        writer.setTrackPath(first, second);
+        const Ids left = writer.contentIdsForFile(first, ask);
+        const Ids moved = writer.contentIdsForFile(second, ask);
+        writer.removeTrackByPath(second);
+        const Ids removed = writer.contentIdsForFile(second, ask);
+        if (before != Ids{1} || !none.empty() || !left.empty() || moved != Ids{1} || !removed.empty()) {
+            std::cerr << "FAIL: rows asked for again after a change: " << shown(before) << shown(none) << shown(left)
+                      << shown(moved) << shown(removed) << "\n";
+            ++failures;
+        } else {
+            std::cout << "case #479 (rows asked for again after a change) OK\n";
+        }
+    }
     return failures;
 }
 

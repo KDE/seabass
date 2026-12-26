@@ -13,6 +13,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <unordered_map>
 #include <vector>
 
 #include "infrastructure/onelibrary/kept_row_in_plus.hpp"
@@ -906,6 +907,11 @@ public:
     // file's, with `ask` saying whether one may be. Still throws
     // OneLibraryRowInTwoSpellings for rows in two other spellings of the
     // one file.
+    //
+    // An edit asks this of every file, also of one with a row of its own
+    // spelling, so the rows' keys are kept while this writer adds no row,
+    // takes none out and moves none: a key costs tens of microseconds, and
+    // SQLite cannot look for one with an accent.
     std::vector<int64_t> contentIdsForFile(const std::string &filePath, paths::AskWhoseRow &ask);
 
     // Fills in a Clean Up survivor's missing bpm/key/artwork from
@@ -1088,6 +1094,12 @@ private:
     // Whether content has analysisDataFilePath; asked once per writer.
     bool hasAnalysisPathColumn(SqlCipherDb &db);
     std::optional<bool> m_hasAnalysisPathColumn;
+
+    // Every content row's id and path by the path's normalizedPathKey, for
+    // contentIdsForFile(file, ask); empty until asked, and again once a row
+    // is added, taken out or its path changed.
+    using RowsByPathKey = std::unordered_map<std::string, std::vector<std::pair<int64_t, std::string>>>;
+    std::optional<RowsByPathKey> m_rowsByPathKey;
 
     // Set once finishWriting() has folded and closed: the baseline this
     // writer holds no longer describes the file.
