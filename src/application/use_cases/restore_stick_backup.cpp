@@ -2274,15 +2274,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
             madeEc = madeEc ? madeEc : std::make_error_code(std::errc::no_such_device);
             return false;
         }
-        // A folder this Mac lists and cannot open is not there to the call
-        // below, which would make a second one beside it (#487).
-        std::error_code thereEc;
-        if (!fs::is_directory(longPathSafe(folder), thereEc)) {
-            if (const std::error_code doubt = infrastructure::doubtAboutName(folder)) {
-                madeEc = doubt;
-                return false;
-            }
-        }
+        // Not beside a folder this Mac lists and cannot open (#487).
         return infrastructure::paths::makeFolderOnStick(longPathSafe(folder),
                                                         options.targetIsStick ? options.targetRoot : fs::path(), madeEc);
     };

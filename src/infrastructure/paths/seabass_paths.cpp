@@ -10,6 +10,7 @@
 #endif
 #include "application/path_key.hpp"
 #include "domain/track_matching.hpp"
+#include "infrastructure/fs_remove.hpp"
 #include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/presence.hpp"
 #include "infrastructure/paths/twin_names.hpp"
@@ -669,6 +670,19 @@ bool makeFolderOnStick(const fs::path &folder, const fs::path &stickRoot, std::e
 {
     ec.clear();
     try {
+        // A folder this Mac lists and cannot open, or keeps as one with
+        // another, is not there to the calls below, which would make a
+        // second one beside it (#487).
+        for (fs::path at = folder; !at.empty() && at != at.root_path(); at = at.parent_path()) {
+            std::error_code thereEc;
+            if (fs::is_directory(infrastructure::longPathSafe(at), thereEc)) {
+                break;
+            }
+            if (const std::error_code doubt = infrastructure::doubtAboutName(withoutLongPathPrefix(at))) {
+                ec = doubt;
+                return false;
+            }
+        }
         if (stickRoot.empty()) {
             fs::create_directories(infrastructure::longPathSafe(folder), ec);
             return !ec && fs::is_directory(infrastructure::longPathSafe(folder), ec);

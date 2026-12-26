@@ -342,7 +342,7 @@ ChangeOutcome RelocateMovedFileChange::apply(SaveContext &ctx)
     // Making it again is part of putting the file back; Undo leaves it
     // standing, empty, which no catalog minds.
     if (!fs::is_directory(to.parent_path(), ec)) {
-        fs::create_directories(to.parent_path(), ec);
+        infrastructure::paths::makeFolderOnStick(to.parent_path(), {}, ec);
         if (ec) {
             return ChangeOutcome::failure(QStringLiteral("Could not make the folder %1: %2")
                                               .arg(pathToQString(to.parent_path()),

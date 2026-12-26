@@ -21,6 +21,7 @@
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/fs_remove.hpp"
 #include "infrastructure/paths/file_times.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/posix_archive_file.hpp"
@@ -155,7 +156,7 @@ FileCopyResult copy(const fs::path &source, const fs::path &destination, const F
     };
 
     try {
-        fs::create_directories(longPathSafe(destination.parent_path()), ec);
+        paths::makeFolderOnStick(destination.parent_path(), {}, ec);
         if (ec) {
             return fail("could not create the folder for " + name + ": " + ec.message());
         }
