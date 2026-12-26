@@ -7225,6 +7225,19 @@ endif()
     set_tests_properties(import_track_change_test PROPERTIES LABELS "integration"
         ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
 
+    # #494: a stick pulled while a track is taken where it is.
+    add_executable(import_in_place_pulled_test tests/import_in_place_pulled_test.cpp)
+    target_include_directories(import_in_place_pulled_test PRIVATE src tests)
+    target_link_libraries(import_in_place_pulled_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core
+        Qt6::Concurrent Qt6::Qml Qt6::Test ZLIB::ZLIB DjInterop SQLite::SQLite3)
+    if(NOT WIN32)
+        target_link_libraries(import_in_place_pulled_test PRIVATE ${CMAKE_DL_LIBS})
+    endif()
+    add_test(NAME import_in_place_pulled_test COMMAND import_in_place_pulled_test
+        ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
+    set_tests_properties(import_in_place_pulled_test PROPERTIES LABELS "integration"
+        ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
+
     # #494: the libraries get the names the stick stores, not the ones a Mac
     # lists. On a Mac also on disk images the script makes and removes.
     if(TARGET seabass_taglib)

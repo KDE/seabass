@@ -1925,6 +1925,46 @@ int main(int argc, char **argv)
         assert(!failed.error.isEmpty() && failed.error.contains(QStringLiteral("content table")) && failed.appliedIds.isEmpty());
         assert(countsOf(stick) == before && untouched() && "a failed save leaves the person's file");
         assert(testing::fileBytes(listFile) == listNow && "and the list of files waiting to be deleted");
+
+        // Engine, written last, refuses its row: the list was rewritten and
+        // both rekordbox libraries were written by then. Alone, and as the
+        // second of two tracks of one save, the first of which went in.
+        for (const bool second : {false, true}) {
+            const testing::EngineChangeStick last =
+                testing::makeEngineChangeStick(fixture, second ? "import_track_second_refused" : "import_track_engine_refused");
+            testing::levelImportCounter(last);
+            const fs::path own = makeSource(last.root / "My Music", pathToUtf8(pathFromUtf8("loose s\xc3\xb6ng.flac")));
+            const fs::path first = makeSource(last.root / "My Music", "first.flac");
+            const auto times = std::pair(fs::last_write_time(own), fs::last_write_time(first));
+            const fs::path list = infrastructure::paths::stickPendingDeletions(last.root);
+            infrastructure::cleanup::PendingDeletionManifest manifest(pathToUtf8(list), pathToUtf8(last.root));
+            for (const fs::path &each : {own, first}) {
+                infrastructure::cleanup::PendingDeletion entry;
+                entry.format = "rekordbox";
+                entry.filePath = pathToUtf8(each);
+                entry.backupId = "an earlier save";
+                manifest.append(entry);
+            }
+            const std::string asListed = testing::fileBytes(list);
+            const Counts rows = countsOf(last);
+            assert(testing::sqlExec(last.db, "CREATE TRIGGER seabass_test_refuse BEFORE INSERT ON Track WHEN NEW.path LIKE "
+                                             "'%loose%' BEGIN SELECT RAISE(ABORT, 'refused by the test'); END;"));
+            std::vector<std::shared_ptr<PendingChange>> changes;
+            if (second) {
+                changes.push_back(inPlace(last, "/My Music/first.flac"));
+            }
+            changes.push_back(inPlace(last, place));
+            const SaveLoopResult stopped = testing::saveChanges(changes, last.pioneerPath(), last.enginePath());
+            if (!stopped.error.contains(QStringLiteral("refused by the test"))) {
+                std::cerr << "save: " << stopped.error.toStdString() << "\n";
+            }
+            assert(stopped.error.contains(QStringLiteral("refused by the test")) && stopped.appliedIds.isEmpty());
+            assert(countsOf(last) == rows && "no library keeps a row of the save");
+            assert(testing::fileBytes(own) == sourceBytes && testing::fileBytes(first) == sourceBytes
+                   && times == std::pair(fs::last_write_time(own), fs::last_write_time(first)) && "both files as they were");
+            assert(testing::fileBytes(list) == asListed && "both wait to be deleted as before");
+        }
+        std::cout << "case 21b (Engine refuses last, alone and for the second of two: files and list as before) OK\n";
         std::cout << "case 21 (on the stick already: in every library where it is; a save, a failed save and Undo leave the "
                      "file alone) OK\n";
     }
