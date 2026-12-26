@@ -30,6 +30,7 @@
 #include "infrastructure/stick_backup/posix_archive_file.hpp"
 #include "infrastructure/stick_backup/stick_tree_walker.hpp"
 #include "infrastructure/stick_backup/zip64_reader.hpp"
+#include "domain/library_fingerprint.hpp"
 #include "scratch_path.hpp"
 #include "stick_fixture.hpp"
 
@@ -171,6 +172,29 @@ void withoutMark(const fs::path &archive)
     std::ofstream(archive, std::ios::binary | std::ios::trunc) << bytes;
 }
 
+// The library a backup reads off the stick, when a test gives one: it says
+// which stick a backup is of where the identifiers differ.
+std::function<std::string()> stickLibrary;
+
+std::string aLibrary()
+{
+    std::vector<seabass::domain::Track> tracks;
+    for (int i = 0; i < 300; ++i) {
+        seabass::domain::Track track;
+        track.title = "Track " + std::to_string(i);
+        track.artist = "Artist " + std::to_string(i % 7);
+        track.durationSeconds = 180.0 + i % 200;
+        seabass::domain::CuePoint cue;
+        cue.positionMs = 1000.0 * (1 + i % 5);
+        track.cues.push_back(cue);
+        tracks.push_back(track);
+    }
+    return seabass::domain::fingerprintLibrary(tracks).serialize();
+}
+
+// What a Mac names a FAT32 stick by (measured).
+const std::string MacUuid = "6C2A572C-1E19-3122-8FBC-0016B958DFA4";
+
 struct MacBackup
 {
     fs::path root;
@@ -178,14 +202,19 @@ struct MacBackup
     fs::path archive;
     fs::path target;
 
+    // The stick's identifier in the backup: a Mac's volume UUID unless a
+    // test says otherwise. Linux writes "ABCD-1234", Windows "ABCD1234".
+    std::string identifier;
+
     // `made`: the backup a Mac made before #489, one made on Linux of a
     // stick with the composed names, or one made today of a stick whose
     // accented names are all really decomposed. `more` adds to the stick
     // before it.
     enum class Made { OnMac, OnLinux, OfDecomposedStick };
-    explicit MacBackup(const std::string &name, Made made = Made::OnMac, const std::function<void(const fs::path &)> &more = {})
+    explicit MacBackup(const std::string &name, Made made = Made::OnMac, const std::function<void(const fs::path &)> &more = {},
+                       std::string stickIdentifier = MacUuid)
         : root(seabass::testing::scratchRoot() / ("seabass_backup_mac_spelling_" + name)), macListing(root / "listed"),
-          archive(root / "Seabass Backups" / "STICK.zip"), target(root / "stick")
+          archive(root / "Seabass Backups" / "STICK.zip"), target(root / "stick"), identifier(std::move(stickIdentifier))
     {
         fs::remove_all(root);
         writeStick(macListing, made != Made::OnLinux);
@@ -218,7 +247,8 @@ struct MacBackup
         BackupStickOptions backup;
         backup.stickRoot = stick;
         backup.archivePath = archive;
-        backup.stickIdentifier = "uuid";
+        backup.stickIdentifier = identifier;
+        backup.readLibraryFingerprint = stickLibrary;
         backup.stickLabel = "STICK";
         backup.chunkSize = 1'000;
         return backup;
@@ -239,10 +269,14 @@ struct MacBackup
 bool saysSpelling(const RestoreSummary &summary, std::size_t files)
 {
     const std::string line = spellingSentence(summary);
+    if (files == 0) {
+        return summary.filesUnderStickSpelling == 0 && line.empty();
+    }
     return summary.filesUnderStickSpelling == files
-        && line == std::to_string(files) + (files == 1 ? " file" : " files")
-               + " with accents in the name" + (files == 1 ? " was" : " were") + " written the way a stick normally stores "
-               + (files == 1 ? "it." : "them.");
+        && line == (files == 1 ? std::string("1 file has accents in the name. Its name is kept the way a stick normally stores it;")
+                               : std::to_string(files) + " files have accents in the name. Their names are kept the way a stick "
+                                                         "normally stores them;")
+                       + " there is nothing to do.";
 }
 
 const std::string KeptText = " stored differently. Leave both where they are: your library may use either one.";
@@ -314,7 +348,7 @@ int main()
         check(namesIn(f.target / "Contents" / Artist) == std::set<std::string>{Song, Plain},
               "(a) restore onto the stick: the stick's artist folder holds a second song");
         checkStickSpelling(f.target, "(a) restore onto the stick");
-        check(saysSpelling(summary, 4), "(a) restore onto the stick: no line says 4 files are under the stick's spelling");
+        check(saysSpelling(summary, 0), "(a) restore onto the stick: nothing was written, yet a line says " + spellingSentence(summary));
         std::cout << "(a) restore onto the stick done\n";
     }
 
@@ -693,6 +727,72 @@ int main()
         checkComposedThere(restored, "A-S1");
         check(readFile(restored / seabass::pathFromUtf8(fresh)) == "new song", "A-S1: the new song is not under its name");
         std::cout << "A-S1 done\n";
+    }
+
+    // A3-M1: a backup that 1.0 made complete on Linux or Windows, of a
+    // stick with composed names and an album really stored decomposed,
+    // has its names as stored: restored onto an empty stick, the album
+    // keeps its spelling. One a Mac made goes name by name.
+    const std::string album = decompose("Contents/Bj\xC3\xB6rk/J\xC3\xB3ga.mp3");
+    for (const std::string &identifier : {std::string("ABCD-1234"), std::string("ABCD1234"), MacUuid}) {
+        const bool byName = identifier == MacUuid;
+        const std::string what = "A3-M1 1.0's backup with the identifier " + identifier;
+        MacBackup f("ident-" + identifier, MacBackup::Made::OnLinux,
+                    [&](const fs::path &stick) { writeFile(stick / seabass::pathFromUtf8(album), "album", 1'600'000'000); }, identifier);
+        withoutMark(f.archive);
+        const RestoreSummary summary = RestoreStickBackup::execute(f.restore(false));
+        check(summary.status == RestoreSummary::Status::Restored, what + ": " + summary.message);
+        checkComposedThere(f.target, what);
+        const bool asStored = fs::exists(f.target / seabass::pathFromUtf8(album));
+        const bool composed = fs::exists(f.target / seabass::pathFromUtf8(composedPathSpelling(album)));
+        check(byName ? composed && !asStored : asStored && !composed,
+              what + (byName ? ": the album was not judged by its name" : ": the album was not written as stored"));
+        check(saysSpelling(summary, byName ? 1 : 0), what + ": the line says " + spellingSentence(summary));
+        std::cout << what << " done\n";
+    }
+
+    // A3-M2: an update of a marked backup that cannot look into one
+    // folder with a decomposed name keeps the mark: its rows are as stored.
+    {
+        MacBackup f("marked-unread-folder", MacBackup::Made::OfDecomposedStick);
+        const std::string folder = decompose("Contents/" + Artist);
+        writeFile(f.macListing / "Contents" / "a.mp3", pseudoRandom(5'000, 9), 1'800'000'000);
+        walkErrorForTesting = [&](WalkStep step, const std::string &path) {
+            return step == WalkStep::Look && path == folder ? std::make_error_code(std::errc::io_error) : std::error_code();
+        };
+        const BackupStickOutcome updated = BackupStick::execute(f.backupOf(f.macListing));
+        walkErrorForTesting = nullptr;
+        check(updated.status != BackupOutcomeStatus::Failed && manifestPaths(f.archive).count(decompose("Contents/" + Artist + "/" + Song)) == 1,
+              "A3-M2: setup: the update did not keep the folder's rows: " + updated.message);
+        RestoreStickBackup::execute(f.restore(false));
+        for (const auto &[path, bytes] : music()) {
+            check(decompose(path) == path || !fs::exists(f.target / seabass::pathFromUtf8(path)), "A3-M2: " + path + " was written composed");
+        }
+        std::cout << "A3-M2 done\n";
+    }
+
+    // A3-M1: A-S1's backup, made by a Mac before and updated on Linux
+    // without reading every file, still goes name by name.
+    {
+        stickLibrary = aLibrary;  // the same stick, as its library says
+        MacBackup f("half-and-half-linux");
+        writeStick(f.target, false);
+        f.identifier = "ABCD-1234";
+        BackupStickOptions onLinux = f.backupOf(f.target);
+        onLinux.legacyStickIdentifier = MacUuid;  // may be this stick's: the library decides
+        walkErrorForTesting = [](WalkStep step, const std::string &path) {
+            return step == WalkStep::Look && path == "Contents/" + Loose ? std::make_error_code(std::errc::io_error) : std::error_code();
+        };
+        const BackupStickOutcome outcome = BackupStick::execute(onLinux);
+        walkErrorForTesting = nullptr;
+        stickLibrary = nullptr;
+        check(outcome.status != BackupOutcomeStatus::Failed && manifestPaths(f.archive).count(decompose("Contents/" + Loose)) == 1,
+              "A3-M1 half and half on Linux: setup: the update did not keep the old copy: " + outcome.message);
+        const fs::path restored = f.root / "restored";
+        fs::create_directories(restored);
+        RestoreStickBackup::execute(f.restore(false, restored));
+        checkComposedThere(restored, "A3-M1 half and half on Linux");
+        std::cout << "A3-M1 half and half on Linux done\n";
     }
 
     std::cout << (failures == 0 ? "all OK\n" : std::to_string(failures) + " RED\n");
