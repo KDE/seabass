@@ -1277,6 +1277,9 @@ RecordPlan recordPlanOf(const std::vector<Row> &rows, const RekordboxExportSyncA
         if (!row.header.checkedByDefault && !row.touched) {
             continue;  // offered unticked and never touched: offered, not declined (#448)
         }
+        if (row.waits != Row::Waits::No) {
+            continue;  // unticked only with something else, ticked again since: no "no" either (#503)
+        }
         if (row.untickedByMark) {
             continue;  // changed on the stick since it was chosen: no "no" of the person's (#425)
         }

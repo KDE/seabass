@@ -1261,6 +1261,26 @@ void testDeclinedByDependency(const fs::path &fixture)
     for (int m : back) {
         assert(included(controller, m) && "ticked, as the create is");
     }
+
+    // The create off and on again: its members come back. Then off, and one
+    // member ticked, which brings the create alone: the others stay out,
+    // offered again and not declined (#503).
+    controller.setIncluded(again, false);
+    controller.setIncluded(again, true);
+    for (int m : back) {
+        assert(included(controller, m) && "back with the create");
+    }
+    controller.setIncluded(again, false);
+    controller.setIncluded(back.front(), true);
+    assert(included(controller, again) && !included(controller, back.back()));
+    controller.stageSelected();
+    assert(controller.errorMessage().isEmpty());
+    saveAndWait(session, controller, [](LibraryEditSession *s, RekordboxExportSyncController &) { s->save(); });
+    baseline = testing::readBaseline(stick);
+    assert(baseline && !baseline->declined.count(createKey));
+    for (const auto &key : memberItems) {
+        assert(!baseline->declined.count(key) && "nobody said no to this one");
+    }
     std::cout << "case 9 (a row unticked with its dependency is not declined: the create comes back with its "
                  "members) OK\n";
 }
@@ -2374,6 +2394,11 @@ void testPlacesFollowTheirTrack()
     tick("track:b", false);
     assert(ticked() == (Keys{"playlist:3", "playlist:7"}));
 
+    // A folder ticked by hand brings no playlist that would be empty.
+    fresh();
+    tick("playlist:3", true);
+    assert(ticked() == Keys{"playlist:3"});
+
     // One place ticked by hand brings the track and not its other places.
     fresh();
     tick("member:8:a", true);
@@ -2444,6 +2469,53 @@ void testPlacesFollowTheirTrack()
     tick("track:b", true);
     assert(leftOut("playlists") == 0);
     assert(ticked() == (Keys{"track:b", "member:7:b", "playlist:3", "playlist:7"}));
+
+    // The same for what was offered ticked (#503): off and on again, by hand
+    // or by the section's checkbox, brings back what went with it, and what
+    // the person unticked stays out.
+    for (auto &edit : proposal.tracksToAdd) {
+        edit.header = header(edit.header.key, {}, false);
+        edit.header.checkedByDefault = true;
+    }
+    for (auto &edit : proposal.playlistsToCreate) {
+        edit.header = header(edit.header.key, edit.header.dependsOn, false);
+        edit.header.checkedByDefault = true;
+    }
+    for (auto &edit : proposal.membership) {
+        edit.header = header(edit.header.key, edit.header.dependsOn, false);
+        edit.header.checkedByDefault = true;
+    }
+    fresh();
+    assert(ticked() == both);
+    for (const char *key : {"track:a", "playlist:7", "playlist:3"}) {
+        tick(key, false);
+        assert(ticked() != both);
+        tick(key, true);
+        assert(ticked() == both && "a folder brings its playlist, and that its places");
+    }
+    for (const Section section : {Section::TracksToAdd, Section::Playlists}) {
+        model.setSectionIncluded(section, false);
+        model.setSectionIncluded(section, true);
+        assert(ticked() == both);
+    }
+    // A section cleared is a no to all of it, also to what had gone out with
+    // the section cleared before.
+    for (const auto &order : {std::vector{Section::Playlists, Section::Membership}, {Section::Membership, Section::Playlists}}) {
+        for (const Section section : order) {
+            model.setSectionIncluded(section, false);
+        }
+        tick("playlist:7", true);
+        assert(!ticked().count("member:7:a") && ticked().count("playlist:7"));
+        model.setSectionIncluded(Section::Membership, true);
+        model.setSectionIncluded(Section::Playlists, true);
+        assert(ticked() == both);
+    }
+    tick("member:7:a", false);
+    for (const char *key : {"track:a", "playlist:7"}) {
+        tick(key, false);
+        tick(key, true);
+        assert(!ticked().count("member:7:a") && ticked().size() == both.size() - 1);
+    }
 
     // Thousands of them in one playlist: the rows looked at follow the
     // page's rows, not their square.

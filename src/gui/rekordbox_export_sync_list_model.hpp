@@ -178,6 +178,15 @@ public:
         // Ticked only because a ticked row needs it: unticked again with
         // the last one that does.
         bool brought = false;
+        // Unticked for no reason but something else: ticked again with it,
+        // and never a "no" of the person's to record.
+        enum class Waits
+        {
+            No,
+            ForTrack,  // offered so (header.untickedWithTrack)
+            ForWhatWent,  // it was ticked, and something it needs was unticked
+        };
+        Waits waits = Waits::No;
         // ChangedSinceChosenRole.
         bool changedSinceChosen = false;
         // Unticked by that mark, itself or with what it depends on, and
@@ -336,13 +345,12 @@ private:
     // changed) that would bring a row depending on an open conflict.
     // `byHand` false: a mark unticks them, not the person.
     bool setKeysIncluded(std::vector<std::string> keys, bool included, bool byHand = true);
-    // The places in playlists that were unticked only for the new tracks
-    // `keys`: ticked with them, playlist included, unless the person unticked
-    // one. A place ticked by hand brings its track, but not the track's other
+    // The rows that wait for one of `keys`, ticked by hand just now: ticked
+    // with it, and with what else they need if that waits too. A place in a
+    // playlist ticked by hand brings its track, but not the track's other
     // places: those stay offered.
-    void tickPlacesOf(const std::vector<std::string> &keys);
-    // Offered unticked with its track, and not decided by hand.
-    static bool comesWithItsTrack(const Row &row);
+    void tickWhatWaitsFor(const std::vector<std::string> &keys);
+    static bool comesBack(const Row &row);
 
     // The writable rows by their key and by what they need, as indexes into
     // m_rows. Made when a tick asks, dropped when rows come or go.
