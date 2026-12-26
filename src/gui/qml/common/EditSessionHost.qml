@@ -126,15 +126,28 @@ Item {
     readonly property var session: internal.session
     readonly property string editorOwner: internal.session !== null && internal.session.editorOwner !== undefined
         ? internal.session.editorOwner : ""
+    // Free Up Space's ticks stage beside another page's changes, and that
+    // page's beside them (#471): each saves and discards its own part.
+    readonly property string freeUpSpaceFeature: "free-up-space"
     readonly property bool blockedByOtherPage: host.feature.length > 0 && host.editorOwner.length > 0
-        && host.editorOwner !== host.feature
+        && host.editorOwner !== host.feature && host.feature !== host.freeUpSpaceFeature
+        && host.editorOwner !== host.freeUpSpaceFeature
+    readonly property var stagedOwners: internal.session !== null && internal.session.stagedOwners !== undefined
+        ? internal.session.stagedOwners : []
+    // This page's own part of what is staged: all of it but beside Free Up
+    // Space (LibraryEditSession::pendingCountOf).
+    readonly property int ownPendingCount: internal.session === null ? 0
+        : typeof internal.session.pendingCountOf === "function" && host.feature.length > 0
+          ? (internal.session.pendingCount, internal.session.pendingCountOf(host.feature))
+          : internal.session.pendingCount
     readonly property bool dirty: internal.session !== null && internal.session.dirty === true
     // Staged changes this page may discard. The session is one per library,
     // shared by every page that opens it, so "dirty" can be another page's
     // work -- a stick-pulled flow returns to Home past requestLeave(), and a
     // dirty session outlives its page. Those are not this page's to save or
     // discard; the app's own rule is "Save or discard them there".
-    readonly property bool ownsStagedChanges: host.dirty && host.editorOwner === host.feature
+    readonly property bool ownsStagedChanges: host.dirty && (host.editorOwner === host.feature
+        || (host.feature.length > 0 && host.stagedOwners.indexOf(host.feature) >= 0))
     readonly property bool writing: internal.session !== null && internal.session.writing === true
 
     // --- Room for the backups ----------------------------------------------
@@ -545,6 +558,7 @@ Item {
             label: host.shownSaveLabel
             savesInBackground: host.savesInBackground
             backgroundTag: host.backgroundTag
+            part: host.feature
             blockedText: host.saveBlockedText
             blockedToolTip: host.saveBlockedToolTip
             held: host.saveHeld
@@ -611,18 +625,33 @@ Item {
             return;
         }
         internal.afterDiscard = after;
-        if (host.session.pendingCount > 1) {
+        if (host.ownPendingCount > 1) {
             discardDialog.open();
             return;
         }
-        host.session.discard();
+        host.discardOwn();
         internal.runAfterDiscard();
+    }
+    // This page's part of what is staged, the other page's staying (#471).
+    function discardOwn() {
+        if (host.feature.length > 0 && typeof host.session.discardPart === "function") {
+            host.session.discardPart(host.feature);
+        } else {
+            host.session.discard();
+        }
+    }
+    // This page's part saved, as its Save button saves it.
+    function saveOwn() {
+        if (host.feature.length > 0 && "partToSave" in host.session) {
+            host.session.partToSave = host.feature;
+        }
+        host.session.save();
     }
 
     MessageDialog {
         id: discardDialog
         objectName: "discardDialog"
-        readonly property int count: host.session ? host.session.pendingCount : 0
+        readonly property int count: host.ownPendingCount
         severity: SeabassDialog.Warning
         destructive: true
         title: "Discard changes"
@@ -646,7 +675,7 @@ Item {
         rejectObjectName: "keepEditingButton"
         onAccepted: {
             if (host.session && host.ownsStagedChanges && !host.writing) {
-                host.session.discard();
+                host.discardOwn();
                 internal.runAfterDiscard();
             }
         }
@@ -656,7 +685,7 @@ Item {
     UnsavedChangesDialog {
         id: unsavedDialog
         objectName: "unsavedDialog"
-        pendingCount: host.session ? host.session.pendingCount : 0
+        pendingCount: host.ownPendingCount
         saveHeld: host.saveHeld
         // The wait can end with nothing staged: a question is open again.
         saveOffered: host.dirty || host.saveHeld || host.writing
@@ -670,10 +699,10 @@ Item {
                 saveConfirmDialog.open();
                 return;
             }
-            host.session.save();
+            host.saveOwn();
         }
         onDiscardRequested: {
-            host.session.discard();
+            host.discardOwn();
             internal.runPendingLeave();
         }
     }
@@ -737,7 +766,7 @@ Item {
                 host.session.confirmCarryOn();
             }
             if (saveConfirmDialog.leaving) {
-                host.session.save();
+                host.saveOwn();
             } else {
                 saveOverlayButton.saveNow();
             }
@@ -771,9 +800,8 @@ Item {
     MessageDialog {
         id: lowSpaceDialog
         objectName: "lowSpaceDialog"
-        // Free Up Space saves too, and one page at a time can have changes
-        // staged: the measurement can land after the first was.
-        readonly property bool offersFreeUp: host.canOpenFreeUpSpace && !host.dirty && !host.writing
+        // Free Up Space takes its ticks beside changes staged here (#471).
+        readonly property bool offersFreeUp: host.canOpenFreeUpSpace && !host.writing
         severity: SeabassDialog.Info
         title: "Little room on " + host.stickInWords
         headline: "Large changes may not fit on " + host.stickInWords + "."
@@ -791,15 +819,14 @@ Item {
     }
 
     // A save that was refused before it wrote anything, as it does not fit.
-    // Free Up Space cannot take ticks while this page has changes staged, so
-    // the way there discards them, and says how many: one goes without the
-    // question that several get (discardThen()).
+    // Free Up Space takes its ticks beside the changes staged here and saves
+    // them as a part of their own (#471): the way there keeps these.
     MessageDialog {
         id: noRoomDialog
         objectName: "noRoomDialog"
         // The save's own words, with the room it needs and the room there is.
         property string why: ""
-        readonly property int count: host.session ? host.session.pendingCount : 0
+        readonly property int count: host.ownPendingCount
         readonly property bool offersFreeUp: host.canOpenFreeUpSpace && host.ownsStagedChanges
         severity: SeabassDialog.Warning
         closePolicy: Popup.NoAutoClose
@@ -809,21 +836,20 @@ Item {
             : "Your " + noRoomDialog.count + " changes are not saved yet. They are still staged."
         detailText: noRoomDialog.why
             + (noRoomDialog.offersFreeUp
-               ? "\n\nFree Up Space shows what can go from the stick, but it cannot be used while changes are staged "
-                 + "here. To keep them, make room another way, for example by moving files that are not part of your "
-                 + "library off the stick. Or press Discard and free up space. "
-                 + (noRoomDialog.count === 1 ? "Your 1 unsaved change will be lost."
-                                             : "Your " + noRoomDialog.count + " unsaved changes will be lost.")
+               ? "\n\nFree Up Space shows what can go from the stick and saves that on its own. "
+                 + (noRoomDialog.count === 1 ? "Your change will stay staged here"
+                                             : "Your " + noRoomDialog.count + " changes will stay staged here")
+                 + ": once there is room, save again."
                : "")
         acceptText: "Keep editing"
         acceptObjectName: "noRoomKeepButton"
-        alternateText: noRoomDialog.offersFreeUp ? "Discard and free up space" : ""
+        alternateText: noRoomDialog.offersFreeUp ? "Free up space" : ""
         alternateObjectName: "noRoomFreeUpButton"
         showReject: false
         onAccepted: internal.afterSummary()
         onAlternateRequested: {
             internal.dropPendingLeave();
-            host.discardThen(() => host.openFreeUpSpace());
+            host.openFreeUpSpace();
         }
     }
 

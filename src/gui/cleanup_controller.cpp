@@ -2451,9 +2451,21 @@ QVariantList CleanupController::staleBackups() const
             {"sizeHuman", humanSize(backup.bytes)},
             {"bytes", static_cast<qulonglong>(backup.bytes)},
             {"included", m_staleIncluded.count(backup.id) > 0},
+            // Where it is, for whether a staged change reads it (#471).
+            {"path", staleBackupPath(backup.id)},
         };
     }
     return list;
+}
+
+QString CleanupController::staleBackupPath(const QString &id) const
+{
+    if (m_path.isEmpty()) {
+        return {};
+    }
+    const std::string backupDir = infrastructure::backup::backupDirForStickRoot(
+        infrastructure::paths::stickRootForCatalogPath(m_path.toStdString()));
+    return pathToQString(pathFromUtf8(backupDir) / pathFromUtf8(id.toStdString()));
 }
 
 QString CleanupController::staleBackupBytesHuman() const
@@ -2519,6 +2531,11 @@ bool CleanupController::restagePendingFiles()
         return false;
     }
     auto files = m_pendingModel.includedEntries();
+    // A file a change staged on another page reads stays (#471): its row
+    // says so and cannot be ticked.
+    std::erase_if(files, [session](const auto &file) {
+        return session->stagedChangeNeeds(QString::fromStdString(file.filePath));
+    });
     bool ok = true;
     if (files.empty()) {
         session->unstage(DeletePendingFilesChange::changeId());
@@ -2566,7 +2583,7 @@ bool CleanupController::restageStaleBackups()
     std::vector<std::string> ids;
     std::uint64_t bytes = 0;
     for (const auto &backup : m_staleBackups) {  // oldest first
-        if (m_staleIncluded.count(backup.id) > 0) {
+        if (m_staleIncluded.count(backup.id) > 0 && !session->stagedChangeNeeds(staleBackupPath(backup.id))) {
             ids.push_back(backup.id.toStdString());
             bytes += backup.bytes;
         }

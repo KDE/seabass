@@ -523,6 +523,9 @@ public:
     QVariantList staleBackups() const;
     int staleBackupCount() const { return static_cast<int>(m_staleBackups.size()); }
     QString staleBackupBytesHuman() const;
+    // The folder of an old backup on the stick, as a staged change would
+    // name it (#471).
+    QString staleBackupPath(const QString &id) const;
     int staleBackupsIncludedCount() const;
     bool listingStaleBackups() const { return m_listingStaleBackups; }
 

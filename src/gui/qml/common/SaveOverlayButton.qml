@@ -45,6 +45,11 @@ Item {
         root.saveNow();
     }
     function saveNow() {
+        // Free Up Space beside another page's changes: this page's part
+        // alone is saved (#471).
+        if (root.part.length > 0 && "partToSave" in root.session) {
+            root.session.partToSave = root.part;
+        }
         if (root.savesInBackground) {
             root.session.backgroundTag = root.backgroundTag;
             root.session.saveInBackground();
@@ -65,7 +70,12 @@ Item {
     signal blockedClicked()
 
     readonly property bool hasSession: root.session !== null && root.session !== undefined
-    readonly property int pendingCount: root.hasSession ? root.session.pendingCount : 0
+    // The page whose part of the staged changes this button saves (#471):
+    // EditSessionHost.feature.
+    property string part: ""
+    readonly property int pendingCount: !root.hasSession ? 0
+        : root.part.length > 0 && typeof root.session.pendingCountOf === "function"
+          ? (root.session.pendingCount, root.session.pendingCountOf(root.part)) : root.session.pendingCount
     // Not now: the page is working out anew what is staged, and a save
     // would write what was staged before.
     property bool held: false

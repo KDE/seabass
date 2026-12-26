@@ -56,6 +56,19 @@ Page {
     // Nothing can be ticked while a save writes, or while another page
     // holds this library's staged edits.
     readonly property bool canTick: !editHost.writing && !editHost.blockedByOtherPage
+    // What a row says when a change staged on another page reads its file
+    // when saved (#471): Free Up Space leaves it, and its box cannot be
+    // ticked.
+    readonly property string neededText: "A change you haven't saved yet needs this file. Save or discard that first."
+    function neededByStagedChange(path) {
+        const session = editHost.session;
+        if (!session || typeof session.stagedChangeNeeds !== "function" || !path) {
+            return false;
+        }
+        void session.pendingCount;
+        void session.pendingDescriptions;
+        return session.stagedChangeNeeds(path);
+    }
     readonly property int stagedCount: (root.cleanupController.pendingDeletionsIncludedCount ?? 0)
         + (root.cleanupController.staleBackupsIncludedCount ?? 0) + (root.keptController.includedCount ?? 0)
     readonly property int tickableCount: pendingListView.count + staleBackupsListView.count
@@ -264,6 +277,7 @@ Page {
                 required property string sizeHuman
                 required property bool included
                 required property string format
+                readonly property bool needed: root.neededByStagedChange(pendingDelegate.filePath)
 
                 contentItem: RowLayout {
                     spacing: 8
@@ -272,15 +286,16 @@ Page {
                         objectName: "includeTick"
                         Keys.onTabPressed: (event) => event.accepted = pendingListView.focusNextBox(pendingDelegate.index, 1)
                         Keys.onBacktabPressed: (event) => event.accepted = pendingListView.focusNextBox(pendingDelegate.index, -1)
-                        checked: pendingDelegate.included
-                        enabled: root.canTick
+                        checked: pendingDelegate.included && !pendingDelegate.needed
+                        enabled: root.canTick && !pendingDelegate.needed
                         onToggled: {
                             root.cleanupController.setPendingDeletionIncluded(pendingDelegate.index, checked);
                             // The session may have refused: the tick shows what is staged.
-                            checked = Qt.binding(() => pendingDelegate.included);
+                            checked = Qt.binding(() => pendingDelegate.included && !pendingDelegate.needed);
                         }
                         ToolTip.visible: hovered
-                        ToolTip.text: "Delete this file when you press Free Up Space"
+                        ToolTip.text: pendingDelegate.needed ? root.neededText
+                                                             : "Delete this file when you press Free Up Space"
                     }
                     Label {
                         text: pendingDelegate.title.length > 0 || pendingDelegate.artist.length > 0
@@ -289,9 +304,10 @@ Page {
                         Layout.preferredWidth: 260
                     }
                     Label {
-                        text: root.shown(pendingDelegate.filePath)
+                        objectName: "pendingPathLabel"
+                        text: pendingDelegate.needed ? root.neededText : root.shown(pendingDelegate.filePath)
                         elide: Text.ElideMiddle
-                        color: Theme.textMuted
+                        color: pendingDelegate.needed ? Theme.warnText : Theme.textMuted
                         Layout.fillWidth: true
                     }
                     // Which catalog's cleanup orphaned it; the save
@@ -369,20 +385,23 @@ Page {
 
                 required property var modelData
                 required property int index
+                readonly property bool needed: root.neededByStagedChange(backupDelegate.modelData.path)
 
                 contentItem: RowLayout {
                     spacing: 8
                     SeabassCheckBox {
                         objectName: "backupTick"
-                        checked: backupDelegate.modelData.included === true
-                        enabled: root.canTick
+                        checked: backupDelegate.modelData.included === true && !backupDelegate.needed
+                        enabled: root.canTick && !backupDelegate.needed
                         onToggled: {
                             root.cleanupController.setStaleBackupIncluded(backupDelegate.index, checked);
-                            checked = Qt.binding(() => backupDelegate.modelData.included === true);
+                            checked = Qt.binding(() => backupDelegate.modelData.included === true
+                                                       && !backupDelegate.needed);
                         }
                         HoverHandler { id: backupTickHover }
                         ToolTip.visible: backupTickHover.hovered
-                        ToolTip.text: "Delete this backup when you press Free Up Space"
+                        ToolTip.text: backupDelegate.needed ? root.neededText
+                                                            : "Delete this backup when you press Free Up Space"
                     }
                     Label {
                         text: root.shown(backupDelegate.modelData.when)
@@ -390,9 +409,9 @@ Page {
                         Layout.preferredWidth: 260
                     }
                     Label {
-                        text: root.shown(backupDelegate.modelData.label)
+                        text: backupDelegate.needed ? root.neededText : root.shown(backupDelegate.modelData.label)
                         elide: Text.ElideMiddle
-                        color: Theme.textMuted
+                        color: backupDelegate.needed ? Theme.warnText : Theme.textMuted
                         Layout.fillWidth: true
                     }
                     Label {

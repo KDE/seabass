@@ -974,6 +974,12 @@ bool KeptAnalysisSpaceController::restage()
             continue;
         }
         for (const auto &file : group.files) {
+            // One a change staged on another page restores from stays
+            // (#471); a group with nothing else is shown unticked.
+            if (m_session->stagedChangeNeeds(QString::fromStdString(file.file))
+                || (!file.record.empty() && m_session->stagedChangeNeeds(QString::fromStdString(file.record)))) {
+                continue;
+            }
             entries.push_back({group.kind, group.gone, file});
         }
     }
