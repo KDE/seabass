@@ -173,6 +173,9 @@ public:
     // Stop and close: every run is cancelled, and a backup cancelled so
     // keeps what it copied (no keep or discard to ask: the window goes).
     Q_INVOKABLE void stopAll();
+    // Says now what changed, not a turn later: the window that is closed
+    // asks about what runs at that moment, in its words.
+    Q_INVOKABLE void tellChanges();
     // Why a backup or a restore (`purpose`) of the stick at `root` may not
     // start now: an import writes to it (#342). The sentence
     // DirectWriteHold::acquire() refuses with; empty when none does.

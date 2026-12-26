@@ -584,11 +584,15 @@ void StickJobs::settle()
             ++it;
         }
     }
-    const bool runs = running();
-    if (m_stopping && !runs) {
+    if (m_stopping && !running()) {
         m_stopping = false;
     }
-    QString state = QString::number(runs) + QLatin1Char('|') + QString::number(m_stopping) + QLatin1Char('|')
+    tellChanges();
+}
+
+void StickJobs::tellChanges()
+{
+    QString state = QString::number(running()) + QLatin1Char('|') + QString::number(m_stopping) + QLatin1Char('|')
         + QString::number(m_closeWhenDone) + QLatin1Char('|') + m_closeNotice + QLatin1Char('|')
         + startRefusal() + QLatin1Char('|') + QString::number(infrastructure::track_import::StickImportMarks::instance().generation())
         + QLatin1Char('|') + runningKind() + QLatin1Char('|') + runningName();

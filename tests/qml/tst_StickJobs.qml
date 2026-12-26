@@ -57,7 +57,16 @@ TestCase {
         }
         heldJobRoots = [];
         controllerFixture.holdBackupRuns(false);
-        tryVerify(() => !StickJobs.running, 30000, "every backup has ended");
+        // A test that failed with a keep or discard still open leaves no
+        // backup that every test after it would wait for.
+        tryVerify(() => {
+            for (const job of StickJobs.jobs) {
+                if (job.pendingCancelDecision === true && !job.busy) {
+                    job.discardPartial();
+                }
+            }
+            return !StickJobs.running;
+        }, 30000, "every backup has ended");
         EditSessionRegistry.quitting = false;
         browseFixture.restore();
     }
@@ -403,6 +412,46 @@ TestCase {
         tryCompare(win, "visible", false, 30000);
         compare(opened.controller.errorMessage, "", "closed once the backup had finished well");
         compare(opened.controller.pendingCancelDecision, false);
+    }
+
+    // Closed in the same turn as the backup starts, and as its keep or
+    // discard question is answered: StickJobs tells its changes a turn
+    // later, so the window's question knew of no backup, and the close did
+    // nothing, or it asked in the words of what was before.
+    function test_e2_closeAsksAboutWhatRunsAtThatMoment() {
+        const win = makeWindow();
+        const opened = openBackupPage(win, "JOBE2");
+        const controller = opened.controller;
+        const dialog = findChild(win, "stickJobCloseDialog");
+        controllerFixture.holdBackupRuns(true, 1);
+        controller.backUp();
+        compare(controller.busy, true, "it runs");
+        win.close();
+        compare(win.visible, true);
+        compare(dialog.visible, true, "the close asks");
+        compare(dialog.title, "A backup is running");
+        findChild(dialog, "keepWorkingButton").clicked();
+        tryCompare(dialog, "visible", false, 5000);
+
+        tryVerify(() => controllerFixture.backupRunHeld(), 30000, "the backup runs");
+        controller.cancel();
+        tryCompare(controller, "pendingCancelDecision", true, 30000);
+        tryCompare(controller, "busy", false, 30000);
+        win.close();
+        compare(dialog.visible, true, "asked about the open question");
+        compare(dialog.title, "A backup waits for an answer");
+        findChild(dialog, "keepWorkingButton").clicked();
+        tryCompare(dialog, "visible", false, 5000);
+
+        tryCompare(StickJobs, "runningKind", "pending", 5000);
+        wait(100);
+        controller.discardPartial();
+        win.close();
+        compare(dialog.visible, true, "asked while the discard runs");
+        compare(dialog.headline, "Seabass is finishing the cancelled backup of JOBE2. Close the window when that is "
+                + "done, or stop it now?");
+        findChild(dialog, "keepWorkingButton").clicked();
+        tryCompare(StickJobs, "running", false, 30000);
     }
 
     function test_f_stopAndCloseStopsTheBackupThenCloses() {

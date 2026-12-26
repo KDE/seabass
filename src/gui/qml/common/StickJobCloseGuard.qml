@@ -95,6 +95,11 @@ Item {
     // Asked by the window's close handling: true when a job runs and the
     // window must stay open for now.
     function ask() {
+        // A backup that began or stopped in this same turn counts too: the
+        // close must not go by without a question, nor ask the wrong one.
+        if (guard.jobs !== null && typeof guard.jobs.tellChanges === "function") {
+            guard.jobs.tellChanges();
+        }
         if (!guard.jobsRunning) {
             return false;
         }
