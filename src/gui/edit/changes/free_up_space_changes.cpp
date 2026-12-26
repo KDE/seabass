@@ -381,7 +381,9 @@ ChangeOutcome DeletePendingFilesChange::apply(SaveContext &ctx)
     int removed = 0;
     int failed = 0;
     std::uint64_t freed = 0;
+    int unsure = 0;
     QString firstFailure;
+    QString firstUnsure;
     using Status = infrastructure::cleanup::PendingDeletionOutcome::Status;
     int pulledLeft = 0;
     for (size_t i = 0; i < outcomes.size(); ++i) {
@@ -406,6 +408,15 @@ ChangeOutcome DeletePendingFilesChange::apply(SaveContext &ctx)
                                  + " (no copy kept; backup " + outcome.entry.backupId
                                  + " holds the library edit that orphaned it, not the file)");
                 break;
+            case Status::Unsure:
+                ++unsure;
+                if (firstUnsure.isEmpty()) {
+                    firstUnsure = QString::fromStdString(outcome.otherForm);
+                }
+                ctx.log().record("cleanup: not there under the name on the list, but the stick has " + outcome.otherForm
+                                 + ", an accent stored another way; not certainly the same file, left alone -> "
+                                 + outcome.entry.filePath);
+                break;
             case Status::Failed:
                 ++failed;
                 if (firstFailure.isEmpty()) {
@@ -424,7 +435,7 @@ ChangeOutcome DeletePendingFilesChange::apply(SaveContext &ctx)
     }
     const int stillUsed = static_cast<int>(resolution.stillReferenced.size());
     const int elsewhere = static_cast<int>(resolution.notOnThisStick.size());
-    m_skipped = notListed + stillUsed + elsewhere + failed + notReached + pulledLeft;
+    m_skipped = notListed + stillUsed + elsewhere + unsure + failed + notReached + pulledLeft;
 
     if (removed > 0) {
         for (const QString &sentence : freeUpSpaceCannotBeUndone(removed, freed, 0, 0, 0, 0)) {
@@ -451,6 +462,13 @@ ChangeOutcome DeletePendingFilesChange::apply(SaveContext &ctx)
                                .arg(elsewhere == 1 ? QStringLiteral("1 file is") : QStringLiteral("%1 files are").arg(elsewhere),
                                     elsewhere == 1 ? QStringLiteral("it was") : QStringLiteral("they were"),
                                     elsewhere == 1 ? QStringLiteral("it") : QStringLiteral("them")));
+    }
+    if (unsure > 0) {
+        ctx.addSummaryNote(QStringLiteral("%1 left alone, because the stick stores an accent in the name another way than "
+                                          "the list does (%2), and that may be a different file. Still on the stick and "
+                                          "still listed. On a Mac, Free Up Space can delete %3.")
+                               .arg(count(unsure, "file was", "files were"), firstUnsure,
+                                    unsure == 1 ? QStringLiteral("it") : QStringLiteral("them")));
     }
     if (failed > 0) {
         ctx.addSummaryNote(QStringLiteral("%1 could not be deleted (%2) and %3 still on the stick and still listed. "

@@ -832,6 +832,7 @@ void RestoreBackupsChange::leaveOutWhatIsGone(SaveContext &ctx, const std::set<s
         std::vector<infrastructure::cleanup::PendingDeletion> entries;
         if (manifest.readAll(entries)) {
             std::set<std::string> gone;
+            infrastructure::paths::FolderNames folders;
             for (const auto &entry : entries) {
                 if (!infrastructure::cleanup::isUnderStickRoot(entry.filePath, stickRoot)) {
                     continue;
@@ -848,7 +849,13 @@ void RestoreBackupsChange::leaveOutWhatIsGone(SaveContext &ctx, const std::set<s
                 std::error_code ec;
                 const bool there = infrastructure::existsAsWindowsSaysIt(
                     infrastructure::longPathSafe(pathFromUtf8(entry.filePath)), ec);
-                if (!there && !ec) {
+                if (there || ec) {
+                    continue;
+                }
+                // Nor where the stick has the name with an accent stored
+                // another way: the save left it for that (#501).
+                const auto other = infrastructure::paths::otherAccentForms(entry.filePath, stickRoot, folders);
+                if (other.files.empty() && !other.cannotTell) {
                     gone.insert(entry.filePath);
                 }
             }

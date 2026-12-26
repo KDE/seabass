@@ -8,6 +8,7 @@
 #include "infrastructure/fs_remove.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/absence_check.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
 #include <filesystem>
@@ -27,6 +28,7 @@ std::vector<PendingDeletionOutcome> applyPendingDeletions(const std::vector<Pend
 {
     std::vector<PendingDeletionOutcome> outcomes;
     std::set<std::string> processed;
+    paths::FolderNames folders;
 
     for (const auto &entry : safeToDelete) {
         // Between two files, never inside one: a file is either still
@@ -83,8 +85,18 @@ std::vector<PendingDeletionOutcome> applyPendingDeletions(const std::vector<Pend
             outcome.status = PendingDeletionOutcome::Status::Failed;
             outcome.failureReason = doubt.message();
         } else if (!present) {
-            outcome.status = PendingDeletionOutcome::Status::AlreadyAbsent;
-            processed.insert(entry.filePath);
+            paths::OtherAccentForms other = paths::otherAccentForms(entry.filePath, stickRoot, folders);
+            if (!other.files.empty()) {
+                outcome.status = PendingDeletionOutcome::Status::Unsure;
+                outcome.otherForm = std::move(other.files.front());
+            } else if (other.cannotTell) {
+                outcome.status = PendingDeletionOutcome::Status::Failed;
+                outcome.failureReason = "could not tell whether the file is still there: a folder on the way could not "
+                                        "be read";
+            } else {
+                outcome.status = PendingDeletionOutcome::Status::AlreadyAbsent;
+                processed.insert(entry.filePath);
+            }
         } else if (const FoldersOnTheWay way = foldersOnTheWay(entry.filePath, stickRoot);
                    way != FoldersOnTheWay::SticksOwn) {
             // The spelling check above passes a path that leaves the

@@ -55,6 +55,8 @@
 //   still there with a file in it: nothing is deleted, and the note names
 //   the folder. With no such folder, only empty folders in it, or one of
 //   rekordbox's two databases, the file goes.
+// - case 18 (#501): a name listed with its accent stored another way than on
+//   the stick: left alone, kept on the list, said.
 
 #include <QCoreApplication>
 #include <cctype>
@@ -992,6 +994,50 @@ int main(int argc, char **argv)
                   && notes.contains(readable ? QStringLiteral("looped.mp3") : QStringLiteral("k1.tsv.gz")),
               what + "the summary names the file: " + notes.toStdString());
     }
+
+#if !defined(__APPLE__)
+    // Case 18 (#501): a list written on a Mac names the file with its accent
+    // stored as the Mac lists it; the stick has it as one letter. The file may
+    // be another song: left, still listed, said, and still listed after Undo.
+    {
+        const Stick stick = freshStick(scratch, "STICK18");
+        const std::string other = plantFile(stick.root / "Contents" / seabass::pathFromUtf8("Caf\xc3\xa9.mp3"));
+        const std::string onList = seabass::pathToUtf8(stick.root) + "/Contents/Cafe\xcc\x81.mp3";
+        const std::string plain = plantFile(stick.root / "Contents" / "plain.mp3");
+        PendingDeletionManifest manifest(seabass::pathToUtf8(stick.manifest), seabass::pathToUtf8(stick.root));
+        manifest.append(entryFor(onList));
+        manifest.append(entryFor(plain));
+
+        const QString pioneer = pathToQString(stick.pioneer);
+        const QString libraryId = registry->libraryIdForPath(pioneer);
+        LibraryEditSession *session = registry->openSession(libraryId, QStringLiteral("STICK18"), pioneer, QString());
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        check(session->stage(std::make_unique<DeletePendingFilesChange>(
+                  pioneer, std::vector<PendingDeletion>{entryFor(onList), entryFor(plain)})),
+              "18: staged");
+        session->save();
+        const QVariantMap summary = waitForSave(finished);
+        const QString notes = summary.value("notes").toString();
+        check(summary.value("error").toString().isEmpty(), "18: no error: " + summary.value("error").toString().toStdString());
+        check(fs::exists(seabass::pathFromUtf8(other)) && !fs::exists(seabass::pathFromUtf8(plain)),
+              "18: only the plain file is deleted");
+        check(listed(stick) == std::set<std::string>{onList}, "18: the other stays on the list");
+        check(summary.value("written").toInt() == 1 && summary.value("skipped").toInt() == 1,
+              "18: one done, one left alone: " + std::to_string(summary.value("written").toInt()) + " and "
+                  + std::to_string(summary.value("skipped").toInt()));
+        check(notes.contains(QStringLiteral("may be a different file")) && notes.contains(QString::fromStdString(other))
+                  && notes.contains(QStringLiteral("On a Mac, Free Up Space can delete it.")),
+              "18: the summary says why and names it: " + notes.toStdString());
+        check(!notes.contains(QStringLiteral("--")) && !notes.contains(QChar(0x2014)), "18: no dashes in the notes");
+
+        session->undoLastSave();
+        const QVariantMap undone = waitForSave(finished);
+        check(undone.value("error").toString().isEmpty(),
+              "18: the undo ran: " + undone.value("error").toString().toStdString());
+        check(listed(stick) == std::set<std::string>{onList}, "18: the list is back without the deleted file only");
+        registry->closeSession(libraryId);
+    }
+#endif
 
     // R2 of the Round 2 review: a kept file listed as damaged is read again
     // right before it is removed, which cannot be undone.

@@ -23,10 +23,16 @@ struct PendingDeletionOutcome
     {
         Deleted,        // removed from disk this call
         AlreadyAbsent,  // gone already (e.g. removed by hand since) -- still cleared from the manifest
+        // Not there under this name, but the stick has a file whose name only
+        // stores an accent another way (#501): a list written on a Mac names
+        // it as the Mac lists it. It may be another song (#473), and the list
+        // keeps nothing to tell by, so it is neither deleted nor cleared.
+        Unsure,
         Failed          // filesystem::remove() failed; left in the manifest for a future retry
     };
     Status status = Status::Failed;
     std::string failureReason;  // only set when status == Failed
+    std::string otherForm;      // only set when status == Unsure: that file
 };
 
 // The one place in the app that permanently destroys real audio file
