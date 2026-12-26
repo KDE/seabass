@@ -338,10 +338,10 @@ bool writeRekordboxBaselineMoreKind(const std::filesystem::path &stickRoot, std:
                                     BaselineMoreWriteNote *note)
 {
     if (error == nullptr) {
-        throw std::invalid_argument("writeRekordboxBaselineMoreKind: the error out-parameter is required");
+        throw std::invalid_argument("the record companion writer: the error out-parameter is required");
     }
     if (!beforeWrite) {
-        throw std::invalid_argument("writeRekordboxBaselineMoreKind: the beforeWrite hook is required");
+        throw std::invalid_argument("the record companion writer: the beforeWrite hook is required");
     }
     error->clear();
     BaselineMoreWriteNote ignored;
