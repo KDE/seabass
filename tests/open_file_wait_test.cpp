@@ -733,7 +733,10 @@ int main(int argc, char **argv)
         check(waitsFor("export.pdb"), "export.pdb held while the files are looked up");
         pdbHeld = false;
         check(waitsFor("ANLZ0000.DAT"), "let go, its analysis files are found and waited for");
+        // Its content could not be read before: only its time tells, moved on
+        // by more than a stick's step.
         write(anlz, "theirs");
+        fs::last_write_time(anlz, fs::last_write_time(anlz) + 3s);
         anlzHeld = false;
         ended([&] { return stopped() && !ran && read(anlz) == "theirs"; }, "and one changed meanwhile stops the save");
         infrastructure::fileIsOpenForTesting() = nullptr;

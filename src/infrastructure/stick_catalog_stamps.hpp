@@ -11,10 +11,12 @@
 #include <map>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/hashing/sha256.hpp"
+#include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/unreadable_for_testing.hpp"
 
@@ -106,12 +108,35 @@ inline StickDatabaseStamp stampWholeFile(const std::filesystem::path &file, bool
     return stamp;
 }
 
+// A database stamped as StickDatabaseStamp::of() does, and by all of its
+// content where its time may hide a write (timeMayHideAWrite(), #493). For a
+// comparison, `as` was: a hash against first bytes would always differ.
+inline StickDatabaseStamp stampCatalog(const std::filesystem::path &file, const StickDatabaseStamp *as = nullptr)
+{
+    static const std::string Whole = "whole:";
+    StickDatabaseStamp stamp = StickDatabaseStamp::of(file);
+    for (const auto &[member, suffix] : {std::pair{&StickDatabaseStamp::db, ""}, std::pair{&StickDatabaseStamp::wal, "-wal"},
+                                         std::pair{&StickDatabaseStamp::journal, "-journal"}}) {
+        StickDatabaseStamp::File &is = stamp.*member;
+        if (!is.looked || !is.present || !(as ? (as->*member).head.starts_with(Whole) : timeMayHideAWrite(is.modified))) {
+            continue;
+        }
+        std::filesystem::path path = file;
+        path += suffix;
+        is = stampWholeFile(path, true).db;
+        if (is.headRead) {
+            is.head = Whole + is.head;
+        }
+    }
+    return stamp;
+}
+
 inline StickCatalogStamps stampStickCatalogs(const std::string &rekordboxPath, const std::string &enginePath,
                                              const std::vector<std::string> &files = {})
 {
     StickCatalogStamps stamps;
     for (const auto &file : stickCatalogFiles(rekordboxPath, enginePath)) {
-        stamps.emplace(pathToUtf8(file), StickDatabaseStamp::of(file));
+        stamps.emplace(pathToUtf8(file), stampCatalog(file));
     }
     std::uintmax_t bytes = 0;
     for (const std::string &file : files) {
@@ -144,7 +169,11 @@ inline std::vector<std::string> stickCatalogsChangedSince(const StickCatalogStam
                                                           const std::vector<std::string> &files = {},
                                                           Unread unread = Unread::Changed)
 {
-    StickCatalogStamps now = stampStickCatalogs(rekordboxPath, enginePath);
+    StickCatalogStamps now;
+    for (const auto &file : stickCatalogFiles(rekordboxPath, enginePath)) {
+        const auto then = before.find(pathToUtf8(file));
+        now.emplace(pathToUtf8(file), stampCatalog(file, then == before.end() ? nullptr : &then->second));
+    }
     // Each file stamped the way it was before: hashed when it was.
     for (const std::string &file : files) {
         const auto then = before.find(file);

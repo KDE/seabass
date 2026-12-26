@@ -35,6 +35,7 @@
 #include "infrastructure/sqlite_pending_journal.hpp"
 #include "infrastructure/stick_catalog_stamps.hpp"
 #include "infrastructure/unreadable_for_testing.hpp"
+#include "one_time_step.hpp"
 #include "scratch_path.hpp"
 #include "unlookable.hpp"
 
@@ -341,6 +342,32 @@ int main()
                && "what was read is still compared");
         fs::remove(anlz);
         std::cout << "case 5 (a file that could not be read is compared by size and time only when asked) OK\n";
+    }
+
+    // Case 5b: a commit in the step of the stick's time in which the database
+    // was looked at leaves its size, time and first bytes (#493). Seen all
+    // the same, in the database and in its log; and no change is none.
+    {
+        const fs::path engine = root / "one step";
+        fs::create_directories(engine / "Database2");
+        const fs::path m = engine / "Database2" / "m.db";
+        const std::string was(5000, 'a');
+        const auto put = [](const fs::path &file, const std::string &bytes) { std::ofstream(file, std::ios::binary) << bytes; };
+        for (const std::string suffix : {"", "-wal"}) {
+            put(m, was);
+            put(pathToUtf8(m) + "-wal", was);
+            const seabass::testing::OneTimeStep step(std::chrono::seconds(1));
+            const StickCatalogStamps before = stampStickCatalogs({}, pathToUtf8(engine));
+            for (const Unread unread : {Unread::Changed, Unread::BySizeAndTime}) {
+                assert(stickCatalogsChangedSince(before, {}, pathToUtf8(engine), {}, unread).empty() && "nothing written");
+            }
+            put(pathToUtf8(m) + suffix, was.substr(0, 4999) + "b");
+            for (const Unread unread : {Unread::Changed, Unread::BySizeAndTime}) {
+                assert(stickCatalogsChangedSince(before, {}, pathToUtf8(engine), {}, unread) == std::vector<std::string>{"m.db"});
+            }
+        }
+        fs::remove_all(engine);
+        std::cout << "case 5b (a database written again in the same step of the stick's time) OK\n";
     }
 
     // Case 6: a database written to during every try says so, not that the
