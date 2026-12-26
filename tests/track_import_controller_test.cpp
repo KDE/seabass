@@ -72,6 +72,7 @@
 #include "gui/damaged_audio_view.hpp"
 #include "gui/edit/changes/analysis_ledger_record.hpp"
 #include "gui/edit/changes/delete_tracks_change.hpp"
+#include "gui/edit/changes/free_up_space_changes.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "gui/async_request.hpp"
@@ -120,6 +121,7 @@
 #include "infrastructure/local/analysis_ledger_file.hpp"
 #include "infrastructure/local/empty_libraries.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/cleanup/pending_deletion_manifest.hpp"
 #include "infrastructure/rekordbox/anlz_analysis_merge.hpp"
 #include "infrastructure/rekordbox/anlz_file.hpp"
 #include "infrastructure/stick_backup/stick_tree_walker.hpp"
@@ -7636,6 +7638,160 @@ int main(int argc, char **argv)
             }));
             assert(finished.isEmpty() && session->pendingCount() == 0);
             assert(!onStickNamed("back one.wav") && !onStickNamed("back two.wav"));
+            // 33j2. Free Up Space's ticks staged beside the import while it
+            //       waits for the answer (#471): whose Save is pressed
+            //       decides what is saved. Each import change is applied
+            //       once, by the import's Save; Free Up Space's Save saves
+            //       its own part, says why the copies were taken off, and
+            //       leaves the import staged.
+            int freeUpMark = 0;
+            const auto tickFreeUp = [&]() {
+                const fs::path file = stick.root / "Contents" / ("free up " + std::to_string(++freeUpMark) + ".mp3");
+                fs::create_directories(file.parent_path());
+                std::ofstream(file, std::ios::binary) << std::string(1 << 20, 'a');
+                infrastructure::cleanup::PendingDeletion entry;
+                entry.format = "rekordbox";
+                entry.filePath = pathToUtf8(file);
+                entry.title = "Left Behind";
+                entry.fileSizeBytes = 1 << 20;
+                infrastructure::cleanup::PendingDeletionManifest(
+                    pathToUtf8(infrastructure::paths::stickPendingDeletions(stick.root)), pathToUtf8(stick.root))
+                    .append(entry);
+                assert(session->stage(std::make_unique<DeletePendingFilesChange>(
+                    pioneer, std::vector<infrastructure::cleanup::PendingDeletion>{entry})));
+                return file;
+            };
+            std::map<QString, int> applied;
+            const QMetaObject::Connection countApplied = QObject::connect(
+                session, &LibraryEditSession::changeApplied, [&applied](const QString &id) { ++applied[id]; });
+            const auto importIds = [&]() {
+                std::set<QString> ids;
+                for (const auto &change : session->pendingChanges()) {
+                    if (std::dynamic_pointer_cast<ImportTrackChange>(change)) {
+                        ids.insert(change->id());
+                    }
+                }
+                return ids;
+            };
+            // Every change in `ids` applied exactly once.
+            const auto appliedOnce = [&](const std::set<QString> &ids) {
+                for (const QString &id : ids) {
+                    if (applied[id] != 1) {
+                        std::cerr << "  33j2 " << id.toStdString() << " applied " << applied[id] << " times\n";
+                        return false;
+                    }
+                }
+                return true;
+            };
+            const auto ended = [&]() {
+                assert(waitUntil([&] {
+                    return !finished.isEmpty() && !session->writing() && !controller.copyingAhead() && lockFree();
+                }));
+                // Time for a second save to start, if one would.
+                const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
+                while (std::chrono::steady_clock::now() < until) {
+                    QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+                }
+                std::cout << "  33j2 saves " << finished.size() << ", error: "
+                          << session->lastSummary().value("error").toString().toStdString() << "\n";
+                assert(finished.size() == 1 && "one save");
+                assert(session->lastSummary().value("error").toString().isEmpty());
+                assert(waitingFiles().empty() && "no copy ahead left");
+                assert(!session->saveOwed() && !registry->anySaveOwed());
+            };
+
+            // (a) Free Up Space's Save: its files go, the import waits on,
+            //     staged, its copies taken off, and says why.
+            {
+                offerWithDuplicate("freeup", 82);
+                const fs::path gone = tickFreeUp();
+                const std::set<QString> imports = importIds();
+                assert(!imports.empty());
+                applied.clear();
+                session->save(FreeUpSpaceOwner);
+                ended();
+                assert(!fs::exists(gone) && "Free Up Space's file is gone");
+                assert(importIds() == imports && "every import change still staged");
+                assert(session->pendingCountOf(FreeUpSpaceOwner) == 0);
+                for (const QString &id : imports) {
+                    assert(applied[id] == 0 && "no import change applied");
+                }
+                std::cout << "  33j2 (a) said: " << controller.errorMessage().toStdString() << "\n";
+                assert(controller.errorMessage().contains(QLatin1String("Free Up Space's Save ran")));
+                // The import's own Save then saves it, from the computer.
+                finished.clear();
+                session->save(ImportTrackChange::importOwner());
+                ended();
+                assert(appliedOnce(imports) && session->pendingCount() == 0);
+                assert(onStickNamed("freeup one.wav") && onStickNamed("freeup two.wav"));
+                controller.resultClosed();
+            }
+
+            // (b) The import page's Save: the import saved, once, Free Up
+            //     Space's ticks staged.
+            {
+                offerWithDuplicate("ownsave", 85);
+                const fs::path kept = tickFreeUp();
+                const std::set<QString> imports = importIds();
+                applied.clear();
+                session->save(ImportTrackChange::importOwner());
+                ended();
+                assert(appliedOnce(imports) && importIds().empty());
+                assert(onStickNamed("ownsave one.wav") && onStickNamed("ownsave two.wav"));
+                assert(fs::exists(kept) && session->pendingCountOf(FreeUpSpaceOwner) > 0
+                       && session->pendingCount() == session->pendingCountOf(FreeUpSpaceOwner));
+                session->discard();
+                controller.resultClosed();
+            }
+
+            // (c) Both pages' Saves, and Save All as on quit: one save of
+            //     everything, each change once.
+            for (const bool both : {true, false}) {
+                const std::string folder = both ? "bothsaves" : "quitsave";
+                offerWithDuplicate(folder, static_cast<std::int16_t>(both ? 88 : 91));
+                const fs::path gone = tickFreeUp();
+                const std::set<QString> imports = importIds();
+                applied.clear();
+                if (both) {
+                    session->save(FreeUpSpaceOwner);
+                    session->save(ImportTrackChange::importOwner());
+                } else {
+                    registry->saveAll();
+                }
+                ended();
+                assert(appliedOnce(imports) && applied[DeletePendingFilesChange::changeId()] == 1);
+                assert(session->pendingCount() == 0 && !fs::exists(gone));
+                assert(onStickNamed(folder + " one.wav") && onStickNamed(folder + " two.wav"));
+                controller.resultClosed();
+            }
+
+            // (d) Free Up Space's part discarded after the import's Save was
+            //     pressed: the import's Save still runs.
+            {
+                offerWithDuplicate("discarded", 94);
+                const fs::path kept = tickFreeUp();
+                const std::set<QString> imports = importIds();
+                applied.clear();
+                const int staged = controller.stagedCount();
+                session->save(ImportTrackChange::importOwner());
+                assert(session->discardPart(FreeUpSpaceOwner));
+                // The import's page keeps what it staged and its copies
+                // ahead: only Free Up Space's part went.
+                std::cout << "  33j2 (d) staged " << staged << " then " << controller.stagedCount() << ", awaiting "
+                          << controller.aheadAwaitingAnswer() << ", owed " << session->saveOwed() << "\n";
+                assert(controller.stagedCount() == staged && staged > 0);
+                assert(controller.aheadAwaitingAnswer() && session->saveOwed()
+                       && session->owedSaveDropped().isEmpty());
+                ended();
+                assert(appliedOnce(imports) && session->pendingCount() == 0);
+                assert(onStickNamed("discarded one.wav") && onStickNamed("discarded two.wav"));
+                assert(fs::exists(kept) && "Free Up Space's discarded tick deleted nothing");
+                controller.resultClosed();
+            }
+            QObject::disconnect(countApplied);
+            finished.clear();
+            std::cout << "case 33j2 (Free Up Space beside an import waiting for the answer: whose Save runs) OK\n";
+
             std::cout << "case 33j (possible duplicates: the copies ahead wait for the answer) OK\n";
         }
 

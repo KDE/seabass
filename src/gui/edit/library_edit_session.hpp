@@ -446,6 +446,9 @@ signals:
     void changeApplied(const QString &changeId);
     void saveFinished(const QVariantMap &summary);
     void changesDiscarded();
+    // One page's part went (discardPart): Free Up Space's, or the other
+    // page's, named by `owner`.
+    void partDiscarded(const QString &owner);
     // holder: {instanceId, hostname, pid, stickLabel, startedAtUtc}
     void lockRefused(const QVariantMap &holder);
     // A second page tried to stage into a library another page is already

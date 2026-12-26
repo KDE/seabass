@@ -5634,6 +5634,7 @@ if(TARGET seabass_edit)
             src/gui/stick_catalogs.cpp
             src/gui/damaged_audio_view.hpp
             src/gui/damaged_audio_view.cpp
+            src/gui/edit/changes/free_up_space_changes.cpp
             tests/track_import_controller_test.cpp
         )
         target_include_directories(track_import_controller_test PRIVATE src tests)

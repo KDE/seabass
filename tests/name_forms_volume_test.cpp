@@ -223,7 +223,7 @@ void movedFileCases(const fs::path &volume)
         finding.expectedPath = expected;
         finding.rows = {row};
         finding.candidates.push_back({file, domain::MovedFileCandidate::Confidence::High, "the same"});
-        auto change = std::make_shared<RelocateMovedFileChange>(finding, file);
+        auto change = std::make_shared<RelocateMovedFileChange>(finding, file, pathToQString(pioneer));
 
         const auto run = [&](const std::shared_ptr<PendingChange> &one) {
             application::CancellationToken token;

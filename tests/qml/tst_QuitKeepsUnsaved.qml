@@ -91,6 +91,28 @@ QuitTestCase {
         dialog.close();
     }
 
+    // One page's part discarded while the save waited, the other page's
+    // changes still staged (#471): said as part of them discarded and the
+    // rest staged, not as all discarded, nor as a cancelled save.
+    function test_partDiscardedWhileTheSaveWaited() {
+        const a = stick("STICKA", "ok");
+        const id = EditSessionRegistry.libraryIdForPath(a + "/PIONEER");
+        const w = openWindow();
+        EditSessionRegistry.quitAfterSave = true;
+        verify(sessionOf(a).dirty, "the other page's change is still staged");
+        EditSessionRegistry.saveFinished(id, {written: 0, total: 1, cancelled: true, discardedPart: true, error: ""});
+        const dialog = findChild(w, "quitNotSavedDialog");
+        tryVerify(() => dialog.opened, 5000, "the window says it");
+        compare(dialog.headline, "Seabass is still open: the changes to USB Stick STICKA were not saved.");
+        verify(dialog.detailText.indexOf("USB Stick STICKA: some of its changes were discarded, as you chose while "
+                                         + "the save waited for the stick. The rest are still staged.") >= 0,
+               dialog.detailText);
+        verify(!/cancelled/.test(dialog.detailText), "not called cancelled: " + dialog.detailText);
+        verify(/close the window and choose Save/.test(dialog.detailText), "the rest can be saved: " + dialog.detailText);
+        verify(!w.quitting);
+        dialog.close();
+    }
+
     // A stick without a label is "The stick" at the start of its line.
     function test_aStickWithoutALabel() {
         stick("", "fail");

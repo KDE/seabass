@@ -392,7 +392,7 @@ int main(int argc, char **argv)
         finding.candidates.push_back({fileAt(moved), domain::MovedFileCandidate::Confidence::High, "the same"});
         assert(finding.oneClick());
 
-        auto change = std::make_shared<RelocateMovedFileChange>(finding, finding.candidates[0].file);
+        auto change = std::make_shared<RelocateMovedFileChange>(finding, finding.candidates[0].file, pathToQString(pioneer));
         assert(change->id() == movedFileChangeId(pathToUtf8(expected)));
         assert(change->formatsTouched().isEmpty() && "no catalog is written");
         const auto result = save({change}, pathToQString(pioneer), {});
@@ -449,7 +449,7 @@ int main(int argc, char **argv)
         finding.candidates.push_back({fileAt(moved), domain::MovedFileCandidate::Confidence::High, "the same"});
         bool movedWhenTheNextChangeRan = false;
         const auto result =
-            save({std::make_shared<RelocateMovedFileChange>(finding, finding.candidates[0].file),
+            save({std::make_shared<RelocateMovedFileChange>(finding, finding.candidates[0].file, pathToQString(pioneer)),
                   std::make_shared<ScriptedChange>("b", [&](SaveContext &) {
                       movedWhenTheNextChangeRan = fs::is_regular_file(expected);
                       return ChangeOutcome::failure("the next change refused");
@@ -479,12 +479,12 @@ int main(int argc, char **argv)
         const domain::Track file = finding.candidates[0].file;
 
         write(moved, "audio bytes, and more");
-        auto result = save({std::make_shared<RelocateMovedFileChange>(finding, file)}, pathToQString(pioneer), {});
+        auto result = save({std::make_shared<RelocateMovedFileChange>(finding, file, pathToQString(pioneer))}, pathToQString(pioneer), {});
         assert(!result.error.isEmpty() && result.error.contains("changed since the scan"));
         assert(fs::is_regular_file(moved) && !fs::exists(expected));
 
         fs::remove(moved);
-        result = save({std::make_shared<RelocateMovedFileChange>(finding, file)}, pathToQString(pioneer), {});
+        result = save({std::make_shared<RelocateMovedFileChange>(finding, file, pathToQString(pioneer))}, pathToQString(pioneer), {});
         assert(result.error.isEmpty() && result.skippedIds.size() == 1);
         std::cout << "case 3 (a file changed since the scan is refused; one gone is a skip) OK\n";
     }
@@ -856,7 +856,7 @@ int main(int argc, char **argv)
             finding.rows = {row("rekordbox", std::to_string(i + 1), finding.expectedPath, name)};
             finding.candidates.push_back(
                 {fileAt(t.moved.back()), domain::MovedFileCandidate::Confidence::High, "the same"});
-            changes.push_back(std::make_shared<RelocateMovedFileChange>(finding, finding.candidates[0].file));
+            changes.push_back(std::make_shared<RelocateMovedFileChange>(finding, finding.candidates[0].file, pathToQString(t.pioneer)));
         }
         t.result = save(changes, pathToQString(t.pioneer), {});
         assert(t.result.error.isEmpty() && t.result.appliedIds.size() == 10);
@@ -982,7 +982,7 @@ int main(int argc, char **argv)
         finding.rows = {row("rekordbox", "7", pathToUtf8(expected), "Track")};
         finding.candidates.push_back({fileAt(moved), domain::MovedFileCandidate::Confidence::High, "the same"});
         const auto result =
-            save({std::make_shared<RelocateMovedFileChange>(finding, finding.candidates[0].file),
+            save({std::make_shared<RelocateMovedFileChange>(finding, finding.candidates[0].file, pathToQString(pioneer)),
                   std::make_shared<ScriptedChange>("b", [&](SaveContext &) {
                       write(expected, "replaced by something else meanwhile");
                       return ChangeOutcome::failure("the next change refused");
@@ -1017,7 +1017,7 @@ int main(int argc, char **argv)
             finding.rows = {row("rekordbox", std::to_string(i + 1), finding.expectedPath, name)};
             finding.candidates.push_back(
                 {fileAt(moved.back()), domain::MovedFileCandidate::Confidence::High, "the same"});
-            const auto result = save({std::make_shared<RelocateMovedFileChange>(finding, finding.candidates[0].file)},
+            const auto result = save({std::make_shared<RelocateMovedFileChange>(finding, finding.candidates[0].file, pathToQString(pioneer))},
                                      pathToQString(pioneer), {});
             assert(result.error.isEmpty() && result.backups.size() == 1);
             backups.push_back(result.backups[0]);
@@ -1256,7 +1256,7 @@ int main(int argc, char **argv)
             finding.expectedPath = pathToUtf8(expected);
             finding.rows = {row("rekordbox", "7", pathToUtf8(expected), "Track")};
             finding.candidates.push_back({fileAt(moved), domain::MovedFileCandidate::Confidence::High, "the same"});
-            return save({std::make_shared<RelocateMovedFileChange>(finding, finding.candidates[0].file)},
+            return save({std::make_shared<RelocateMovedFileChange>(finding, finding.candidates[0].file, pathToQString(pioneer))},
                         pathToQString(pioneer), {});
         };
 

@@ -1228,7 +1228,7 @@ void freeUpSparesStagedReference()
     finding.expectedPath = pathToUtf8(stick.root / "Contents" / "where it was.mp3");
     domain::Track file;
     file.filePath = needed.filePath;
-    auto repair = std::make_unique<RelocateMovedFileChange>(finding, file);
+    auto repair = std::make_unique<RelocateMovedFileChange>(finding, file, stick.pioneerQ());
     const QString repairId = repair->id();
     check(editing.session->stage(std::move(repair)), name + ": the repair is staged");
     bool asked = false;
@@ -1653,6 +1653,22 @@ void freeUpSparesStagedAnalyses()
     needsOnly(std::make_unique<SyncAnalysisChange>(QStringLiteral("sync"), stick.pioneerQ(), stick.engineQ(), root,
                                                    synced, application::AnalysisCopyOptions{}, nullptr, 1, true),
               "the sync's analysis", {kept.engine});
+    {
+        domain::SyncPlan plan;
+        plan.kind = domain::SyncPlan::Kind::AOnly;
+        plan.direction = domain::SyncPlan::Direction::ToB;
+        plan.match.trackA = stick.rekordboxTrack;
+        plan.match.trackB.format = "engine";
+        plan.match.trackB.sourceId = "1";
+        plan.match.trackB.filePath = stick.file;
+        auto sync = std::make_unique<SyncPlanChange>(stick.pioneerQ(), stick.engineQ(), plan, 1);
+        auto rider = std::make_unique<SyncAnalysisChange>(QStringLiteral("sync"), stick.pioneerQ(), stick.engineQ(),
+                                                          root, synced, application::AnalysisCopyOptions{}, nullptr, 1,
+                                                          true);
+        rider->rideIn(sync->id());
+        sync->setAnalysisRider(std::move(rider));
+        needsOnly(std::move(sync), "Sync Cue Points' row with the analysis", {kept.engine});
+    }
 
     const infrastructure::cleanup::PendingDeletion stray = orphan(stick, "best copy.mp3");
     domain::DuplicateCleanupPlan plan;
@@ -1727,6 +1743,9 @@ void freeUpDiscardWhileWaiting(bool ownPart)
             check(isThere(files.front()), name + ": the stopped save deleted nothing");
             check(stagedIds(editing) == std::set<QString>{ratingId}, name + ": Free Up Space's part is discarded, "
                                                                            "the rating still staged");
+            const QVariantMap said = editing.session->lastSummary();
+            check(said.value(QStringLiteral("discardedPart")).toBool() && !said.value(QStringLiteral("discarded")).toBool(),
+                  name + ": the save's end says a part was discarded, not the changes");
         } else {
             check(error.empty() && !isThere(files.front()), name + ": Free Up Space's part saves: " + error);
             check(editing.session->pendingCount() == 0, name + ": nothing is staged");
@@ -1791,12 +1810,79 @@ void freeUpPartThroughHeldSave()
     if (!started) {
         return;
     }
-    // As the import runs it once its copy is ahead: naming no part.
-    editing.session->saveInBackground();
+    check(editing.session->owedPart() == FreeUpSpaceOwner, name + ": owed for Free Up Space's part");
+    // As the import runs it once its copy is ahead: naming the owed part.
+    editing.session->saveInBackground(editing.session->owedPart());
     const std::string error = editing.ended();
     check(error.empty() && !isThere(files.front()), name + ": Free Up Space's part saved: " + error);
     check(stagedIds(editing) == std::set<QString>{ratingId}, name + ": the rating still staged");
     same(before, stick.contents(), name + ": and not written");
+}
+
+// A save naming no part while a Save is owed for one (Undo Last Save, Save on
+// quit, before the import runs the owed Save) is a save of everything, not
+// of the owed part (#471).
+void unnamedSaveDuringOwed()
+{
+    const std::string name = "unnamed-save-owed";
+    Stick stick(name);
+    const Orphans files{orphan(stick, "orphan.mp3")};
+    const auto before = stick.contents();
+    Editing editing(stick, name);
+    check(editing.session->stage(rating(stick)), name + ": the rating is staged");
+    check(editing.session->stage(std::make_unique<DeletePendingFilesChange>(stick.pioneerQ(), files)),
+          name + ": Free Up Space takes ticks beside it");
+    editing.session->setSaveHandledBy([] {});
+    const bool started = startPart(editing, FreeUpSpaceOwner);
+    editing.session->setSaveHandledBy({});
+    check(started && editing.session->saveOwed() && editing.session->owedPart() == FreeUpSpaceOwner,
+          name + ": a Save owed for Free Up Space's part");
+    if (!started) {
+        return;
+    }
+    editing.session->save();
+    const std::string error = editing.ended();
+    check(error.empty() && editing.session->pendingCount() == 0, name + ": both parts saved: " + error);
+    check(!isThere(files.front()) && stick.contents() != before, name + ": the file gone, the rating written");
+    check(!editing.session->saveOwed(), name + ": nothing owed");
+}
+
+// A part discarded is no discard of the other page's changes (#471): the
+// pages that keep their own list of what they staged forget it only when
+// their own changes went (changesDiscarded), and a page's Discard with
+// nothing of its own staged leaves the other page's alone.
+void partDiscardTellsItsOwnPage()
+{
+    const std::string name = "part-discard-signal";
+    Stick stick(name);
+    const Orphans files{orphan(stick, "orphan.mp3")};
+    Editing editing(stick, name);
+    auto edit = rating(stick);
+    const QString ratingId = edit->id();
+    const QString ratingOwner = edit->owner();
+    check(editing.session->stage(std::move(edit)), name + ": the rating is staged");
+    bool done = discardPart(editing, FreeUpSpaceOwner);
+    check(done && stagedIds(editing) == std::set<QString>{ratingId},
+          name + ": Free Up Space's Discard with nothing of its own leaves the rating");
+    check(editing.session->stage(std::make_unique<DeletePendingFilesChange>(stick.pioneerQ(), files)),
+          name + ": Free Up Space takes ticks beside it");
+    int whole = 0;
+    QStringList parts;
+    QObject::connect(editing.session, &LibraryEditSession::changesDiscarded, [&whole] { ++whole; });
+    QObject::connect(editing.session, &LibraryEditSession::partDiscarded,
+                     [&parts](const QString &owner) { parts << owner; });
+    done = discardPart(editing, FreeUpSpaceOwner);
+    check(done && stagedIds(editing) == std::set<QString>{ratingId}, name + ": Free Up Space's part goes");
+    check(whole == 0, name + ": the rating's page is not told its changes went");
+    check(parts == QStringList{FreeUpSpaceOwner}, name + ": the part discarded is named");
+    auto deletes = std::make_unique<DeletePendingFilesChange>(stick.pioneerQ(), files);
+    const QString deletesId = deletes->id();
+    check(editing.session->stage(std::move(deletes)), name + ": ticked again");
+    done = discardPart(editing, ratingOwner);
+    check(done && stagedIds(editing) == std::set<QString>{deletesId},
+          name + ": the rating's part goes");
+    check(whole == 1, name + ": and its page is told");
+    editing.session->discard();
 }
 
 // Carry On, answered on Free Up Space's Save after a save that was cut off
@@ -2782,6 +2868,8 @@ int main(int argc, char **argv)
              {"other-discard-waiting", [] { freeUpDiscardWhileWaiting(false); }},
              {"part-not-kept", partNotKeptPastABusySave},
              {"free-up-held-save", freeUpPartThroughHeldSave},
+             {"unnamed-save-owed", unnamedSaveDuringOwed},
+             {"part-discard-signal", partDiscardTellsItsOwnPage},
              {"carry-on-part", carryOnSavesThePart},
              {"refused-part", refusedPartSummary},
              {"free-up-own-count", freeUpCountsItsOwn},
