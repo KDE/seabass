@@ -4318,6 +4318,12 @@ target_include_directories(backup_restore_test PRIVATE src)
 target_link_libraries(backup_restore_test PRIVATE ZLIB::ZLIB SQLite::SQLite3)
 add_test(NAME backup_restore_test COMMAND backup_restore_test)
 
+add_executable(restore_over_old_log_test tests/restore_over_old_log_test.cpp)
+target_link_libraries(restore_over_old_log_test PRIVATE seabass_core_testing)
+target_include_directories(restore_over_old_log_test PRIVATE src tests)
+target_link_libraries(restore_over_old_log_test PRIVATE ZLIB::ZLIB SQLite::SQLite3 ${CMAKE_DL_LIBS})
+add_test(NAME restore_over_old_log_test COMMAND restore_over_old_log_test)
+
 add_executable(archive_write_lock_test tests/archive_write_lock_test.cpp)
 target_link_libraries(archive_write_lock_test PRIVATE seabass_core_testing)
 target_include_directories(archive_write_lock_test PRIVATE src)
