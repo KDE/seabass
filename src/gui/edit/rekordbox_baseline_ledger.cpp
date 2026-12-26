@@ -172,6 +172,22 @@ domain::EngineAfterSave engineAfterSave(const RekordboxSide &side, const std::ve
             it->second.count = std::max(it->second.count + 1, node.countAtPath);
         }
     }
+    // Keys under which rekordbox lists two tracks of almost one name: the
+    // planner gives Engine's one row there to no playlist entry and no
+    // value it cannot pair for certain (#488 round 4, S2 and M1), and the
+    // record follows it only through the next sync, never by agreement.
+    std::set<std::string> twoRekordboxRows;
+    {
+        std::map<std::string, int> rowsOfKey;
+        for (const auto &track : side.tracks) {
+            if (track.streamingSource.empty()) {
+                const std::string key = keyOfFile(side, track.filePath);
+                if (side.facts.twoTracksKeys.contains(key) && ++rowsOfKey[key] > 1) {
+                    twoRekordboxRows.insert(key);
+                }
+            }
+        }
+    }
     std::map<std::string, std::vector<domain::MemberEntry>> entries;
     std::size_t seen = 0;
     for (const auto &row : engine) {
@@ -184,8 +200,11 @@ domain::EngineAfterSave engineAfterSave(const RekordboxSide &side, const std::ve
         }
         // More than one, too, where the stick cannot tell whose the row is.
         // And where its one row is none of rekordbox's tracks for certain
-        // (#488, settleEngineUpdateTwinRows).
-        const int rows = side.facts.trackKeys->unsure().contains(key) || side.facts.notToldKeys.contains(key) ? 2 : 1;
+        // (#488, settleEngineUpdateTwinRows), or rekordbox has two there.
+        const int rows = side.facts.trackKeys->unsure().contains(key) || side.facts.notToldKeys.contains(key)
+                || twoRekordboxRows.contains(key)
+            ? 2
+            : 1;
         const auto [it, first] = out.tracks.try_emplace(key, domain::EngineAfterSave::Track{row.rating, row.comment, rows});
         if (!first) {
             ++it->second.rows;
