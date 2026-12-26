@@ -778,6 +778,15 @@ void RekordboxExportSyncListModel::setProposal(const domain::EngineUpdateProposa
         }
         Row row = makeRow(Section::Conflicts, QStringLiteral("conflict"), c.header);
         row.conflict = c;
+        // #368: the one genre question is no one track's: its own title,
+        // and its tracks named in its details.
+        if (c.header.key == domain::UnrecordedGenresItemKey) {
+            const std::size_t n = c.rekordboxChoice.size();
+            row.title = n == 1 ? QStringLiteral("Genre of 1 track") : QStringLiteral("Genres of %1 tracks").arg(n);
+            assignPlanKey(row);
+            m_rows.push_back(std::move(row));
+            continue;
+        }
         std::optional<Track> track = trackOfChoice(c.rekordboxChoice);
         if (!track) {
             track = trackOfChoice(c.engineChoice);
@@ -1860,6 +1869,17 @@ QStringList RekordboxExportSyncListModel::detailsOf(const Row &row) const
                     + QLatin1Char(':');
             if (choice.empty()) {
                 lines << QStringLiteral("  writes nothing; Engine keeps what it has");
+            }
+            // The one genre question (#368): one line a track, naming it.
+            if (c.header.key == domain::UnrecordedGenresItemKey) {
+                for (const auto &edit : choice) {
+                    const auto &m = std::get<MetadataEdit>(edit);
+                    const Track &t = m.rekordbox;
+                    const QString title = q(t.title.empty() ? t.filename : t.title);
+                    lines << QStringLiteral("  ") + (t.artist.empty() ? title : q(t.artist) + QStringLiteral(", ") + title)
+                            + QStringLiteral(": was %1, now %2").arg(commentText(m.engine.genre), commentText(m.genre));
+                }
+                return;
             }
             for (const auto &edit : choice) {
                 for (const QString &line : editLines(edit)) {

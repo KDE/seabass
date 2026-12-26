@@ -4083,6 +4083,24 @@ void testGenreKeptEngine(const fs::path &fixture)
     for (const auto &edit : rowsOf(controller)[static_cast<std::size_t>(question)].conflict->rekordboxChoice) {
         engineId = std::get<d::MetadataEdit>(edit).engine.sourceId;
     }
+    // The question's row is no one track's: its own title, no track, and
+    // one line a track in its details, naming it.
+    {
+        const QModelIndex at = controller.rows()->index(question);
+        const QString title = at.data(RekordboxExportSyncListModel::TitleRole).toString();
+        const QStringList lines = at.data(RekordboxExportSyncListModel::DetailsRole).toStringList();
+        std::cout << "  question row: \"" << title.toStdString() << "\", " << lines.size() << " detail lines, e.g. \""
+                  << (lines.size() > 3 ? lines[3].toStdString() : std::string()) << "\"\n";
+        assert(title == QStringLiteral("Genres of 12 tracks"));
+        assert(!at.data(RekordboxExportSyncListModel::HasTrackRole).toBool());
+        assert(at.data(RekordboxExportSyncListModel::ArtistRole).toString().isEmpty());
+        int trackLines = 0;
+        for (const QString &line : lines) {
+            assert(!line.contains(QStringLiteral("Sets Engine's genre")) && "no field list repeated per track");
+            trackLines += line.startsWith(QStringLiteral("  ")) && line.contains(QStringLiteral(": was ")) ? 1 : 0;
+        }
+        assert(trackLines == 12 && "one line a track");
+    }
     for (const char *section : {"playlists", "tracksToAdd", "tracksToRemove", "membership", "metadataToEngine",
                                 "cuesToEngine", "restoresToRekordbox"}) {
         controller.setSectionIncluded(QString::fromLatin1(section), false);
