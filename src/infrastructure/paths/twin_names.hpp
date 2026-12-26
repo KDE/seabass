@@ -41,8 +41,9 @@ inline const std::error_category &nameTroubleCategory()
         {
             return trouble == static_cast<int>(NameTrouble::Twins)
                 ? "two names here differ only in how an accent is stored, and this Mac cannot tell them apart. "
-                  "Rename one of them on a Windows or Linux computer"
-                : "this Mac cannot open it, although its folder lists it. Rename it on a Windows or Linux computer";
+                  "Rename one of them on a Windows or Linux computer, then run Library Health if a library lists it"
+                : "this Mac cannot open it, although its folder lists it. Rename it on a Windows or Linux computer, "
+                  "then run Library Health if a library lists it";
         }
     };
     static const Category category;
@@ -126,14 +127,22 @@ inline std::error_code troubleWithNames(const std::filesystem::path &path, NameL
             std::error_code sameEc;
             return fs::equivalent(longPathSafe(a), longPathSafe(b), sameEc) || sameEc;
         };
+        const auto missing = [](const fs::path &entry) {
+            std::error_code statusEc;
+            return fs::symlink_status(longPathSafe(entry), statusEc).type() == fs::file_type::not_found;
+        };
+        const bool here = !missing(walked);
+        const std::string folded = application::foldedText(name);
         // Listed twice byte for byte: needs no folding, so this also holds for
-        // names foldedText() does not compose.
+        // names foldedText() does not compose. A compare that fails says
+        // nothing about a name that is not there and is another one.
         for (const fs::path &entry : folder.twice) {
-            if (same(walked, parent / entry)) {
+            std::error_code sameEc;
+            if (fs::equivalent(longPathSafe(walked), longPathSafe(parent / entry), sameEc)
+                || (sameEc && (here || application::foldedText(NameListings::bytes(entry)) == folded))) {
                 return nameTroubleCode(NameTrouble::Twins);
             }
         }
-        const std::string folded = application::foldedText(name);
         std::vector<fs::path> alike;
         for (const auto &[entryFolded, entry] : folder.entries) {
             if (entryFolded == folded) {
@@ -149,13 +158,12 @@ inline std::error_code troubleWithNames(const std::filesystem::path &path, NameL
             }
         }
         if (alike.empty()) {
-            return {};  // not there, and nothing below it either
+            if (!here) {
+                return {};  // not there, and nothing below it either
+            }
+            continue;  // there under a name foldedText() does not join: look below it
         }
-        const auto missing = [](const fs::path &entry) {
-            std::error_code statusEc;
-            return fs::symlink_status(longPathSafe(entry), statusEc).type() == fs::file_type::not_found;
-        };
-        if (missing(walked) && std::any_of(alike.begin(), alike.end(), missing)) {
+        if (!here && std::any_of(alike.begin(), alike.end(), missing)) {
             return nameTroubleCode(NameTrouble::Unopenable);
         }
     }

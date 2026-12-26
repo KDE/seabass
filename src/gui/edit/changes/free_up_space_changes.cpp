@@ -397,7 +397,8 @@ ChangeOutcome DeletePendingFilesChange::apply(SaveContext &ctx)
             case Status::Failed:
                 ++failed;
                 if (firstFailure.isEmpty()) {
-                    firstFailure = QString::fromStdString(outcome.failureReason);
+                    // Named: the reason may ask for that very file to be renamed.
+                    firstFailure = QString::fromStdString(outcome.entry.filePath + ": " + outcome.failureReason);
                 }
                 ctx.log().record("cleanup: failed to delete orphaned duplicate file -> " + outcome.entry.filePath
                                  + " (" + outcome.failureReason + ")");

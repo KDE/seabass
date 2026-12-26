@@ -48,12 +48,19 @@ const std::string PlaceholderB = "Cafex.mp3";
 // A in capitals: "CAF\xc3\x89.mp3", beside the lowercase B.
 const std::string Capitals = "CAF\xc3\x89.mp3";
 const std::string PlaceholderCapitals = "Cazx.mp3";
+// An accented name that no folder holds: "\xc3\x9c" "ber.mp3".
+const std::string Missing = "\xc3\x9c" "ber.mp3";
 
 enum class Act {
     Remove,
     Move,   // renamed away
     Onto,   // another file renamed over it
     FreeUpSpace,
+    // The same four for Missing, beside the two.
+    RemoveMissing,
+    MoveMissing,
+    OntoMissing,
+    FreeUpSpaceMissing,
 };
 
 struct Case
@@ -90,6 +97,12 @@ const Case Cases[] = {
     {"only_b_free_a", false, true, true, true, Act::FreeUpSpace},
     {"only_b_folder", false, true, true, false, Act::Remove, true},
     {"only_a_rm_b", true, false, true, false, Act::Remove},
+    {"missing_rm", true, true, true, true, Act::RemoveMissing},
+    {"missing_from", true, true, true, true, Act::MoveMissing},
+    {"missing_to", true, true, true, true, Act::OntoMissing},
+    {"missing_free", true, true, true, true, Act::FreeUpSpaceMissing},
+    // Below a Korean folder, which is listed decomposed.
+    {"\xed\x95\x9c/rm_b", true, true, true, false, Act::Remove},
 };
 
 void write(const fs::path &file, const std::string &bytes)
@@ -124,7 +137,7 @@ void prepare(const fs::path &volume)
 {
     for (const Case &c : Cases) {
         const fs::path folder = volume / c.folder;
-        fs::create_directory(folder);
+        fs::create_directories(folder);
         for (const bool a : {c.aFirst, !c.aFirst}) {
             if (a ? !c.hasA : !c.hasB) {
                 continue;
@@ -133,7 +146,7 @@ void prepare(const fs::path &volume)
             fs::create_directories(file.parent_path());
             write(file, a ? "A's bytes" : "B's bytes");
         }
-        if (c.act == Act::Onto) {
+        if (c.act == Act::Onto || c.act == Act::OntoMissing) {
             write(folder / "plain.mp3", "plain");
         }
     }
@@ -177,6 +190,7 @@ void restoreOverTwins(const fs::path &volume, std::ofstream &results)
     fs::create_directories(source / "PIONEER" / "rekordbox");
     write(source / "PIONEER" / "rekordbox" / "export.pdb", "pdb");
     write(source / "Contents" / pathFromUtf8(Decomposed), "from the backup");
+    write(source / "Contents" / pathFromUtf8(Missing), "new on the stick");
     application::BackupStickOptions backup;
     backup.stickRoot = source;
     backup.archivePath = archive;
@@ -229,6 +243,19 @@ void run(const fs::path &volume)
             said = ec ? "failed: " + ec.message() : "done";
         } else if (c.act == Act::FreeUpSpace) {
             said = freeUpSpace(c, folder, asked);
+        } else if (c.act == Act::FreeUpSpaceMissing) {
+            said = freeUpSpace(c, folder, folder / pathFromUtf8(Missing));
+        } else if (c.act == Act::MoveMissing || c.act == Act::OntoMissing) {
+            std::error_code ec;
+            if (c.act == Act::MoveMissing) {
+                infrastructure::renameEntry(folder / pathFromUtf8(Missing), folder / "moved.mp3", ec);
+            } else {
+                infrastructure::renameEntry(folder / "plain.mp3", folder / pathFromUtf8(Missing), ec);
+            }
+            said = ec ? "failed: " + ec.message() : "done";
+        } else if (c.act == Act::RemoveMissing) {
+            std::string failure;
+            said = infrastructure::removeEntry(folder / pathFromUtf8(Missing), failure) ? "done" : "failed: " + failure;
         } else {
             std::string failure;
             said = infrastructure::removeEntry(asked, failure) ? "done" : "failed: " + failure;
@@ -259,6 +286,15 @@ void verify(const fs::path &volume)
         const std::string what = std::string(c.folder) + " (" + seen + "): said \"" + said + "\"; A " + a + ", B " + b
             + (c.act == Act::Move ? ", moved " + moved : "");
         const bool refused = said.rfind("failed: ", 0) == 0;
+        if (c.act >= Act::RemoveMissing) {
+            const std::string wanted = c.act == Act::FreeUpSpaceMissing ? "already gone" : "done";
+            const bool answered = c.act == Act::MoveMissing
+                ? refused && said.find("differ only") == std::string::npos
+                : said == wanted;
+            const bool placed = c.act != Act::OntoMissing || read(folder / pathFromUtf8(Missing)) == "plain";
+            expect(answered && placed && a == "A's bytes" && b == "B's bytes", what);
+            continue;
+        }
         if (!c.hasB) {
             // One file only, under its other spelling: it is that file.
             expect(said == "done" && a == "gone", what);
@@ -276,6 +312,8 @@ void verify(const fs::path &volume)
     const fs::path music = volume / "restore" / "Contents";
     const std::string a = read(music / PlaceholderA);
     const std::string b = read(music / PlaceholderB);
+    const std::string added = read(music / pathFromUtf8(Missing));
+    expect(added == "new on the stick", "restore beside the two: a new accented file is written: " + added);
     expect(name == "restore" && errors != "0 write errors" && removed == "0" && a == "A's bytes" && b == "B's bytes",
            "restore over the two: " + errors + ", " + removed + " removed; A " + a + ", B " + b);
 }

@@ -785,6 +785,27 @@ int main(int argc, char **argv)
         check(!notes.contains(QStringLiteral("could not be deleted")), "11: not counted as failed: " + notes.toStdString());
     }
 
+    // The file that could not be deleted is named (#478): the reason may ask
+    // for that very file to be renamed.
+    {
+        const Stick stick = freshStick(scratch, "STICKNAMED");
+        // A folder with something in it, where the list names a file.
+        const fs::path held = stick.root / "Contents" / "held.mp3";
+        plantFile(held / "inside.dat");
+        const PendingDeletion entry = entryFor(seabass::pathToUtf8(held));
+        PendingDeletionManifest(seabass::pathToUtf8(stick.manifest), seabass::pathToUtf8(stick.root)).append(entry);
+        const QString pioneer = pathToQString(stick.pioneer);
+        auto change = std::make_shared<DeletePendingFilesChange>(pioneer, std::vector<PendingDeletion>{entry});
+        seabass::application::CancellationToken token;
+        seabass::application::NullProgressReporter quiet;
+        seabass::gui::SaveContext ctx(token, quiet, [](const QString &) {}, pioneer, QString());
+        const auto result = seabass::gui::runSaveLoop({change}, ctx);
+        const QString notes = result.notes.join(QLatin1Char('\n'));
+        check(fs::exists(held / "inside.dat") && notes.contains(QStringLiteral("could not be deleted")),
+              "named: it is not deleted and that is said: " + notes.toStdString());
+        check(notes.contains(QStringLiteral("Contents/held.mp3")), "named: the file is named: " + notes.toStdString());
+    }
+
     // Case 13: a library that cannot be looked at may still need the files.
     const std::pair<const char *, fs::path> unseen[] = {
         {"m.db", fs::path("Engine Library") / "Database2" / "m.db"},
