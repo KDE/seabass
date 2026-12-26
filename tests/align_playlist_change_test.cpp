@@ -1363,6 +1363,54 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
         check(!pioneerHasPlaylist({folder, sub, {"Crate/Old/Mine", {"Crate", "Old", "Mine"}, false, 2}}, pairs, "rekordbox", "Crate"),
               "o2: not one folder further down");
     }
+    // o3. #443: a follow made ready while the stick could be followed, and
+    //     the tracks playlist moved one folder further down before Save, as
+    //     another program does it. The check would hold Crate back now, so
+    //     the save does: that row is left alone, saying why, nothing written
+    //     for it, and the other row of the save is written.
+    {
+        const std::string tag = "o3: ";
+        CrateStick stick(pdbFixtures, olFixture, "held_at_save", Has::Folder);
+        stick.makeBoth("Crate", "Inner", false);
+        (void)stick.save(stick.follow(crate));
+        {
+            auto db = djinterop::engine::load_database(pathToUtf8(stick.engine));
+            auto tracks = db.tracks_by_relative_path(std::string("../Contents/") + A03);  // narrow-ok: ASCII fixture name, as Engine stores it
+            assert(!tracks.empty());
+            db.root_playlist_by_name("Crate")->add_track_back(tracks.front());
+        }
+        const auto crateFollow = stick.follow(crate);
+        const auto innerFollow = stick.follow(inner);
+        check(crateFollow != nullptr && innerFollow != nullptr, tag + "both there to follow");
+        stick.makeBoth("Crate", "Old", true);
+        {
+            infrastructure::rekordbox::PdbRowWriter rows(pathToUtf8(stick.pdbFile()));
+            const auto tree = rows.playlistTree();
+            const auto folder = CrateStick::idIn(tree, 0, "Crate");
+            assert(rows.movePlaylist(CrateStick::idIn(tree, folder, "Crate tracks"), CrateStick::idIn(tree, folder, "Old")));
+            assert(rows.commit());
+            infrastructure::onelibrary::OneLibraryCueWriter w(pathToUtf8(stick.pioneer));
+            const auto olTree = w.playlistTree();
+            const auto olFolder = CrateStick::idIn(olTree, 0, "Crate");
+            assert(w.movePlaylistUnder(CrateStick::idIn(olTree, olFolder, "Crate tracks"),
+                                       CrateStick::idIn(olTree, olFolder, "Old")));
+        }
+        const auto held = tracksChildrenFurtherDown(PairedPlaylists::read(pathToQString(stick.pioneer), pathToQString(stick.engine)));
+        check(held.contains("Crate"), tag + "a check now holds Crate back");
+        if (crateFollow && innerFollow) {
+            const auto result = stick.saveAll({crateFollow, innerFollow});
+            check(result.error.isEmpty(), tag + "the save goes on: " + result.error.toStdString());
+            check(result.skippedIds == QStringList{crateFollow->id()}, tag + "Crate's row is left alone");
+            check(result.appliedIds.contains(innerFollow->id()) && !result.skippedIds.contains(innerFollow->id()),
+                  tag + "Inner's row is written");
+            check(result.notes.join(QLatin1Char('\n')).contains(QStringLiteral("further down now")),
+                  tag + "the summary says why: " + result.notes.join(QLatin1Char('|')).toStdString());
+        }
+        check(pdbMembers(stick.pioneer, "Crate/Crate tracks").empty(), tag + "no second Crate tracks in rekordbox");
+        check(pdbMembers(stick.pioneer, "Crate/Old/Crate tracks").size() == 2, tag + "the moved one as it was");
+        check(pdbMembers(stick.pioneer, "Crate/Inner").size() == 1, tag + "Inner followed in rekordbox");
+        fs::remove_all(stick.root);
+    }
     // p. #411: a renamed child Seabass can show is its own, followed by a
     //    change from before the pairing was known: not made in Engine.
     {
