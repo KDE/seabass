@@ -41,6 +41,7 @@
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 
 #include "fixture_copy.hpp"
@@ -139,6 +140,61 @@ struct Stick
         for (const char *folder : {"folderA", "folderB", "folderC"}) {
             testing::writeFileAtRate(root / folder / "Duplicate Song.mp3", 44100);
         }
+    }
+
+    // Two copies of one song in rekordbox, of the same bytes too; the first
+    // has cues, the second none and a row in OneLibrary.
+    void rekordboxCopies()
+    {
+        namespace rb = infrastructure::rekordbox;
+        std::error_code ec;
+        for (const char *folder : {"PIONEER", "Contents"}) {
+            fs::copy(fixtures / "cue-offsets" / "stick" / folder, root / folder, fs::copy_options::recursive, ec);
+            check(!ec, std::string(folder) + " copies: " + ec.message());
+        }
+        const std::string stick = pathToUtf8(root);
+        const auto song = testing::deviceLibraryRowWithCues(stick, "102");
+        if (!song || song->cues.empty() || song->analysisFile.empty()) {
+            return check(false, "the fixture's row 102 has cues");
+        }
+        std::string oneLibraryRow;
+        for (const domain::Track &row :
+             infrastructure::onelibrary::OneLibraryReader(stick + "/PIONEER", infrastructure::ReadFor::Writing).readTracks()) {
+            if (application::normalizedPathKey(row.filePath) == application::normalizedPathKey(song->filePath)) {
+                oneLibraryRow = row.sourceId;
+            }
+        }
+        const fs::path audio = pathFromUtf8(song->filePath);
+        const fs::path analysis = (root / pathFromUtf8(song->analysisFile.substr(1))).parent_path();
+        std::string path;
+        std::string analysisFile;
+        rb::PdbRowWriter rows(pathToUtf8(pioneer / "rekordbox" / "export.pdb"));
+        for (const std::string number : {"1", "2"}) {
+            const fs::path copy = audio.parent_path() / ("copy " + number) / audio.filename();
+            const fs::path analysisOfCopy = pioneer / "USBANLZ" / "P0DP" / ("0000D0P" + number);
+            fs::create_directories(copy.parent_path());
+            fs::copy_file(audio, copy);
+            fs::create_directories(analysisOfCopy);
+            fs::copy(analysis, analysisOfCopy, ec);
+            check(!ec, "the analysis files of 102 copy: " + ec.message());
+            path = "/" + pathToGenericUtf8(copy.lexically_relative(root));
+            analysisFile = "/" + pathToGenericUtf8((analysisOfCopy / "ANLZ0000.DAT").lexically_relative(root));
+            rb::PdbRowWriter::NewTrack row;
+            row.pathOnStick = path;
+            row.title = "A Copied Song";
+            row.artist = "An Artist";
+            row.analyzePath = analysisFile;
+            row.durationSeconds = 60;
+            row.sampleRateHz = 44100;
+            row.date = "2026-12-26";
+            rows.addTrack(row);
+        }
+        check(rows.commit(), "rekordbox takes the two copies");
+        rb::RekordboxCueWriter(pathToUtf8(pioneer)).writeCuesToAnalysisFile(analysisFile, {});
+        const std::string copied = testing::copyOneLibraryRow(stick, oneLibraryRow);
+        testing::execOnOneLibrary(stick, "UPDATE content SET path = '" + path + "', analysisDataFilePath = '" + analysisFile
+                                             + "' WHERE content_id = " + copied);
+        testing::execOnOneLibrary(stick, "DELETE FROM cue WHERE content_id = " + copied);
     }
 
     void engineSql(const std::string &sql) const
@@ -566,6 +622,58 @@ void consolidateNoRoom()
     refusedForRoom(stick, before, runCli(stick, Consolidate, false));
 }
 
+// rekordbox and OneLibrary had their cues, and keep them, when Engine's write
+// failed or was refused: said so, and not that nothing was changed.
+void engineAloneWentBack(const Stick &stick, const std::map<std::string, std::string> &before, const Run &run)
+{
+    check(run.exitCode == 1, "it fails, by its exit code too");
+    check(run.said.find("The cues copied in rekordbox and OneLibrary before that stay.") != std::string::npos,
+          "it says what stays");
+    check(run.said.find("everything was put back") == std::string::npos
+              && run.said.find("Nothing was changed.") == std::string::npos,
+          "and does not say that nothing was changed");
+    const auto after = stick.contents();
+    bool rekordboxChanged = false;
+    for (const auto &[file, bytes] : before) {
+        const auto now = after.find(file);
+        const bool same = now != after.end() && now->second == bytes;
+        if (file.starts_with("Engine Library/")) {
+            check(same, file + " is what it was");
+        }
+        rekordboxChanged = rekordboxChanged || (file.starts_with("PIONEER/USBANLZ/") && !same);
+    }
+    check(rekordboxChanged, "rekordbox has the cues");
+    check(stick.records().size() == 1, "the backup of what stays is there, and Engine's is not");
+    check(!fs::exists(backup::interruptedSaveNote(stick.backups())), "the app is not told of an unfinished save");
+}
+
+void consolidateEngineFailsAfterRekordbox()
+{
+    Stick stick;
+    stick.threeCopies();
+    stick.rekordboxCopies();
+    stick.engineRefusesTrack(3);
+    const auto before = stick.contents();
+    const Run run = runCli(stick, Consolidate);
+    engineAloneWentBack(stick, before, run);
+    check(run.said.find("What was written to Engine DJ was put back.") != std::string::npos, "it says what went back");
+}
+
+void consolidateEngineRefusedAfterRekordbox()
+{
+    Stick stick;
+    stick.threeCopies();
+    stick.rekordboxCopies();
+    const auto before = stick.contents();
+    // Full once rekordbox is written.
+    infrastructure::rekordbox::RekordboxCueWriter::setAfterWriteForTesting([&](const std::string &) { stick.leave(600 * Kib); });
+    const Run run = runCli(stick, Consolidate);
+    engineAloneWentBack(stick, before, run);
+    check(run.said.find("there is not enough room on the stick") != std::string::npos
+              && run.said.find("Nothing was changed in Engine DJ.") != std::string::npos,
+          "it says why, and where nothing was changed");
+}
+
 // All grids are in m.db when their record cannot be written: a folder is
 // where its temporary file goes.
 void copyGridsRecordFails()
@@ -622,6 +730,8 @@ int main(int argc, char **argv)
         {"sync_forced", syncForced},
         {"consolidate_fails", consolidateFails},
         {"consolidate_no_room", consolidateNoRoom},
+        {"consolidate_engine_fails_after_rekordbox", consolidateEngineFailsAfterRekordbox},
+        {"consolidate_engine_refused_after_rekordbox", consolidateEngineRefusedAfterRekordbox},
         {"copy_grids_record_fails", copyGridsRecordFails},
         {"copy_grids_row_fails", copyGridsRowFails},
         {"copy_grids_no_room", copyGridsNoRoom},
