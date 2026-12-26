@@ -4316,7 +4316,7 @@ seabass_cli_test(cli_sync_after_export EXIT 1
     EXPECT "rekordbox tracks:  1161\\n" "engine tracks:     1564 \\(95 streaming, left out\\)\\n"
            "rekordbox playlists and folders: 24\\n" "engine playlists and folders:    33\\n"
            "rekordbox export now: 15132\\n"
-           "\\nNo earlier record of this stick\\. What rekordbox has and Engine DJ lacks is taken as added in rekordbox and is selected; what Engine DJ has and rekordbox lacks is left for you to decide\\. Anything you leave undecided counts as Engine DJ's own from now on and is not asked again\\.\\n"
+           "\\nNo earlier record of this stick\\. What rekordbox has and Engine DJ lacks is taken as added in rekordbox and is selected; what Engine DJ has and rekordbox lacks is left for you to decide\\. Anything you leave undecided counts as Engine DJ's own from now on and is not asked again, except genres, which are asked again\\.\\n"
            "\\nPlaylists to create, rename, delete \\(1\\)\\n" "\\nPlaylist membership \\(925\\)\\n"
            "\\nConflicts \\(1246\\)\\n" "\\nEngine DJ's own, kept \\(1177\\)\\n"
            "total: 952 change\\(s\\), 952 checked. 1246 conflict\\(s\\). 1177 of Engine DJ's own kept. 0 not added\\n"

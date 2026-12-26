@@ -227,7 +227,8 @@ TestCase {
         tryVerify(() => intro.visible, 2000, "the header unfolds at the top");
         compare(intro.text, "No earlier record of this stick. What rekordbox has and Engine DJ lacks is taken as added "
                 + "in rekordbox and is selected; what Engine DJ has and rekordbox lacks is left for you to decide. "
-                + "Anything you leave undecided counts as Engine DJ's own from now on and is not asked again.");
+                + "Anything you leave undecided counts as Engine DJ's own from now on and is not asked again, "
+                + "except genres, which are asked again.");
         verify(intro.visible);
         compare(findChild(page.header, "conflictFigure").value, "960");
         compare(findChild(page.header, "checkedFigure").value, "952");

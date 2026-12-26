@@ -162,10 +162,16 @@ std::string engineUpdateIntroText(const domain::EngineUpdateProposal &proposal)
                         "cannot tell who changed something, it asks."
                       : "");
     }
+    // #368: a genre left undecided is asked again (no record says whose it
+    // is), unlike the rest.
+    const bool genresAsked = std::any_of(proposal.conflicts.begin(), proposal.conflicts.end(), [](const auto &c) {
+        return c.header.key == domain::UnrecordedGenresItemKey || domain::isGenreItemKey(c.header.key);
+    });
     return "No earlier record of this stick. What rekordbox has and " + std::string(domain::product_names::kEngineDj)
            + " lacks is taken as added in rekordbox "
            "and is selected; what " + std::string(domain::product_names::kEngineDj) + " has and rekordbox lacks is left for you to decide. Anything you leave "
-           "undecided counts as " + std::string(domain::product_names::kEngineDj) + "'s own from now on and is not asked again.";
+           "undecided counts as " + std::string(domain::product_names::kEngineDj) + "'s own from now on and is not asked again"
+           + (genresAsked ? ", except genres, which are asked again." : ".");
 }
 
 }  // namespace seabass::application
