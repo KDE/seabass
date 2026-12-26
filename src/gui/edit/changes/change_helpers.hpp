@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -227,7 +228,8 @@ struct RowOfAnotherFile
 // where there is one) is still the track's own when its path, joined as
 // the readers join it, has the file's normalizedPathKey and the stick's
 // folders do not say two files: trackIdsForFile()'s rule, and the
-// restore's prepare's. Such a row shows the grid written, and its tempo
+// restore's prepare's; one the stick cannot tell is another's (#479).
+// Such a row shows the grid written, and its tempo
 // and key are not written by the changes, as before #162. A row storing
 // no audio path, or one these rules call another file, is another
 // file's. Either writer may be
@@ -269,8 +271,8 @@ RowsByAnalysisFile rowsByAnalysisFile(const std::optional<std::vector<domain::Tr
 // name where it has no title). "Another audio file" is the rule
 // PdbRowWriter::trackIdsForFile() finds a file's rows by: another
 // normalizedPathKey, or the same where the stick's folders (`folders`,
-// kept for the request) say two files; a row naming no audio file is
-// another's. `doing` says what would change that track ("restoring it",
+// kept for the request) say two files or cannot tell (#479); a row naming
+// no audio file is another's. `doing` says what would change that track ("restoring it",
 // "analysing it again").
 std::string sharedWithAnotherTrack(const std::vector<std::string> &datPaths, const std::string &filePath,
                                    const RowsByAnalysisFile &rows, infrastructure::paths::FolderNames &folders,
@@ -480,5 +482,22 @@ infrastructure::rekordbox::PdbRowWriter &sharedPdbRows(SaveContext &ctx, const F
 // a change earlier in the save added is found. Closed with the save's
 // other shared() resources when a change goes back.
 infrastructure::engine::EngineTrackFileIndex &sharedEngineTrackFiles(SaveContext &ctx, const FormatWriteSession &session);
+
+// What an edit hands those lookups, and the ones in OneLibrary, so a row
+// the stick cannot tell to be its file's is never written (#479): cleared
+// at each call, with the folders one change of the save listed kept for the
+// next. A wrong answer from a listing that went stale can be undone; a
+// delete, which cannot, lists its own.
+infrastructure::paths::AskWhoseRow &askWhoseRow(SaveContext &ctx);
+// Why such a row is left alone, and with it an edit in which some library
+// has no other row for the file: "the stick may have two files of almost
+// the same name, and Seabass cannot tell which of them rekordbox means".
+// `formats` as "rekordbox", "onelibrary", "engine", in any order.
+QString rowNotToldWhy(const std::set<std::string> &formats);
+// What to do about it, two sentences; `then` ends the second: "make the
+// change again".
+QString rowNotToldAdvice(const QString &then);
+// For an edit that was made, in the file's own rows, beside such a row.
+void noteRowsNotTold(SaveContext &ctx, const QString &title, const std::set<std::string> &formats);
 
 }  // namespace seabass::gui

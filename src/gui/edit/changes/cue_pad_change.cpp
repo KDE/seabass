@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <set>
 #include <stdexcept>
 #include <tuple>
 #include <utility>
@@ -107,6 +108,17 @@ QString rowsRefusal(const TrackRows &rows)
                     .arg(formatLabel(format))
                 + onceIn(format);
         }
+    }
+    std::set<std::string> notTold;
+    for (const auto &[format, row] : {std::pair<const char *, const CatalogRows *>{"rekordbox", &rows.rekordbox},
+                                      std::pair<const char *, const CatalogRows *>{"onelibrary", &rows.oneLibrary},
+                                      std::pair<const char *, const CatalogRows *>{"engine", &rows.engine}}) {
+        if (row->state == State::NotTold) {
+            notTold.insert(format);
+        }
+    }
+    if (!notTold.empty()) {
+        return rowNotToldWhy(notTold) + QStringLiteral(". ") + rowNotToldAdvice(QStringLiteral("make the change again"));
     }
     if (!rows.listedAnywhere()) {
         return QStringLiteral("no library on the stick lists its file. Add it to the stick with rekordbox or Engine DJ and "
@@ -413,6 +425,7 @@ struct CuePadChange::Plan
     FormatWriteSession *engineSession = nullptr;
     std::unique_ptr<infrastructure::engine::LibdjinteropEngineCueWriter> engineWriter;
     QStringList without;  // libraries on the stick that do not list the track
+    std::set<std::string> besideNotTold;  // TrackRows::besideNotTold()
 };
 
 CuePadChange::CuePadChange(QString pioneerRoot, QString enginePath, std::string filePath, std::string title, PadEdit edit,
@@ -644,7 +657,7 @@ QString CuePadChange::plan(SaveContext &ctx, Plan &plan) const
     if (hasPdb(pioneer)) {
         const FormatWriteSession *existing = existingFormatWriteSession(ctx, "rekordbox", pioneer);
         pdb = std::make_unique<rb::PdbRowWriter>(exportPdbOf(existing ? existing->writeRoot() : pioneer));
-        now.rekordbox = pdbRows(*pdb, pioneer, m_filePath);
+        now.rekordbox = pdbRows(*pdb, pioneer, m_filePath, askWhoseRow(ctx).folders);
     }
     if (hasOneLibrary(pioneer)) {
         // Asked as well when it does not list the track: another row of it
@@ -662,6 +675,9 @@ QString CuePadChange::plan(SaveContext &ctx, Plan &plan) const
          {std::tuple<const char *, const CatalogRows *, const CatalogRows *>{"rekordbox", &m_rows.rekordbox, &now.rekordbox},
           std::tuple<const char *, const CatalogRows *, const CatalogRows *>{"onelibrary", &m_rows.oneLibrary, &now.oneLibrary},
           std::tuple<const char *, const CatalogRows *, const CatalogRows *>{"engine", &m_rows.engine, &now.engine}}) {
+        if (row->state == State::NotTold) {
+            return rowsRefusal(now);
+        }
         const bool wasListed = then->state == State::Listed;
         if (row->state == State::Ambiguous || wasListed != (row->state == State::Listed)
             || (wasListed && (row->spelling != then->spelling || row->ids.size() != then->ids.size()))) {
@@ -673,6 +689,8 @@ QString CuePadChange::plan(SaveContext &ctx, Plan &plan) const
             plan.without << formatLabel(format);
         }
     }
+
+    plan.besideNotTold = now.besideNotTold();
 
     if (now.rekordbox.state == State::Listed) {
         Library library{rowOf("rekordbox", now.rekordbox), pioneer};
@@ -916,6 +934,7 @@ ChangeOutcome CuePadChange::apply(SaveContext &ctx)
                                .arg(name, title, QString::number(m_edit.pad)),
                            QStringLiteral("%1 does not list the track").arg(name));
     }
+    noteRowsNotTold(ctx, title, plan.besideNotTold);
     ctx.log().record(std::string(Label) + ": " + description().toStdString());
     return ChangeOutcome::success();
 }

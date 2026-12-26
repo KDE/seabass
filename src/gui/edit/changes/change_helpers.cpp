@@ -22,6 +22,7 @@
 #include <stdexcept>
 
 #include "application/path_key.hpp"
+#include "domain/sync_planning.hpp"
 #include "application/use_cases/plan_engine_update.hpp"
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/track_metadata_probe.hpp"
@@ -399,7 +400,7 @@ std::optional<RowOfAnotherFile> rowOfAnotherFileNaming(const std::vector<std::st
         // is the track's own by the rule export.pdb's rows are found by
         // (PdbRowWriter::trackIdsForFile(), and the restore's prepare): the
         // stored path joined as the readers join it has the audio file's
-        // normalizedPathKey, and the stick's folders do not say two files.
+        // normalizedPathKey, and the stick's folders say it is that file.
         const std::string stickRoot = infrastructure::paths::normalStickRootForCatalogPath(pioneerRoot);
         infrastructure::paths::FolderNames folders;
         const auto ofTheFile = [&](const std::optional<std::string> &stored) {
@@ -415,11 +416,7 @@ std::optional<RowOfAnotherFile> rowOfAnotherFileNaming(const std::vector<std::st
             } catch (const std::exception &) {
                 return false;
             }
-            if (infrastructure::paths::spelledAlike(joined, audioFile)) {
-                return true;
-            }
-            const std::optional<bool> same = infrastructure::paths::sameFileOnStick(joined, audioFile, folders);
-            return !same || *same;
+            return infrastructure::paths::isRowOfFile(joined, audioFile, folders) == std::optional<bool>(true);
         };
         for (const std::string &dat : datPaths) {
             // By the set's keys, as export.pdb's rows are found: a row
@@ -476,7 +473,7 @@ namespace
 // Whether a row naming `rowFile` is a row of the audio file `file`, by the
 // rule PdbRowWriter::trackIdsForFile() finds a file's rows by (#152): the
 // same normalizedPathKey, unless the stick's folders say the two spellings
-// are two files. A row naming no audio file is another's: what it shows
+// are two files, or cannot tell. A row naming no audio file is another's: what it shows
 // is not known to be this track's.
 bool rowOfFile(const std::string &rowFile, const std::string &file, infrastructure::paths::FolderNames &folders)
 {
@@ -484,11 +481,7 @@ bool rowOfFile(const std::string &rowFile, const std::string &file, infrastructu
         || application::normalizedPathKey(rowFile) != application::normalizedPathKey(file)) {
         return false;
     }
-    if (infrastructure::paths::spelledAlike(rowFile, file)) {
-        return true;
-    }
-    const std::optional<bool> same = infrastructure::paths::sameFileOnStick(rowFile, file, folders);
-    return !same || *same;
+    return infrastructure::paths::isRowOfFile(rowFile, file, folders) == std::optional<bool>(true);
 }
 
 // A track as the page names one: "\"Title, Artist\"", the file's name
@@ -1098,6 +1091,56 @@ infrastructure::engine::EngineTrackFileIndex &sharedEngineTrackFiles(SaveContext
         [&]() {
             return std::make_unique<infrastructure::engine::EngineTrackFileIndex>(session.writeRoot(), session.realRoot());
         });
+}
+
+infrastructure::paths::AskWhoseRow &askWhoseRow(SaveContext &ctx)
+{
+    auto &ask = ctx.sharedForWholeSave<infrastructure::paths::AskWhoseRow>(
+        "whose-row", [] { return std::make_unique<infrastructure::paths::AskWhoseRow>(); });
+    ask.unsure = false;
+    return ask;
+}
+
+namespace
+{
+// "rekordbox", "rekordbox and OneLibrary", "rekordbox, OneLibrary and
+// Engine DJ".
+QString spokenLibraries(const std::set<std::string> &formats)
+{
+    QStringList names;
+    for (const char *format : {"rekordbox", "onelibrary", "engine"}) {
+        if (formats.contains(format)) {
+            names << QString::fromStdString(domain::catalogDisplayName(format));
+        }
+    }
+    const QString last = names.isEmpty() ? QString() : names.takeLast();
+    return names.isEmpty() ? last : names.join(QStringLiteral(", ")) + QStringLiteral(" and ") + last;
+}
+}  // namespace
+
+QString rowNotToldWhy(const std::set<std::string> &formats)
+{
+    return QStringLiteral("the stick may have two files of almost the same name, and Seabass cannot tell which of them %1 %2")
+        .arg(spokenLibraries(formats), formats.size() > 1 ? QStringLiteral("mean") : QStringLiteral("means"));
+}
+
+QString rowNotToldAdvice(const QString &then)
+{
+    return QStringLiteral("Rename or remove one of them on your computer. Then check the stick again, settle what Library "
+                          "Health lists as missing, Save, and %1.")
+        .arg(then);
+}
+
+void noteRowsNotTold(SaveContext &ctx, const QString &title, const std::set<std::string> &formats)
+{
+    if (formats.empty()) {
+        return;
+    }
+    const QString note = QStringLiteral("\"%1\" was changed. One more row was left as it was: %2 there.")
+                             .arg(title, rowNotToldWhy(formats));
+    if (!ctx.summaryNotes().contains(note)) {
+        ctx.addSummaryNote(note);
+    }
 }
 
 infrastructure::rekordbox::PdbRowWriter &sharedPdbRows(SaveContext &ctx, const FormatWriteSession &session)

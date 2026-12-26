@@ -14,6 +14,8 @@
 #include <utility>
 #include <vector>
 
+#include "infrastructure/paths/seabass_paths.hpp"
+
 namespace seabass::infrastructure::rekordbox
 {
 class PdbRowWriter;
@@ -28,7 +30,8 @@ class SaveContext;
 // Where one catalog lists a track's file: found by its path with letter
 // case and Unicode composition folded the way FAT and exFAT fold them
 // (application::normalizedPathKey), since another catalog, or the disk,
-// may spell a folder in another case (#103). Every row found must be in
+// may spell a folder in another case (#103), unless the stick says that row
+// is another file's (paths::isRowOfFile(), #479). Every row found must be in
 // ONE spelling: rows in two spellings are two rows the player may tell
 // apart, and which of them is "the track" is not something Seabass can
 // know, so that is Ambiguous and the edit is refused.
@@ -40,6 +43,9 @@ struct CatalogRows
         NotListed,  // the catalog does not list the file
         Listed,
         Ambiguous,
+        // Its only rows for the file are spelled otherwise, and the stick
+        // cannot tell which of two files they mean (#479).
+        NotTold,
         // The catalog is there in a form Seabass does not write (an Engine
         // 1.x library, m.db at the library's top level): the edit is
         // refused rather than written to the others alone.
@@ -50,6 +56,9 @@ struct CatalogRows
     std::string spelling;
     // Its rows for the file, in that spelling (Listed).
     std::vector<std::int64_t> ids;
+    // It has a row beside those that may mean the file or another of
+    // almost the same name: never written (Listed).
+    bool besideNotTold = false;
     // The spellings found (Ambiguous).
     std::vector<std::string> spellings;
     // Each listed row's comment, as the catalog holds it (Listed, when
@@ -73,6 +82,9 @@ struct TrackRows
     // blanks at either end aside: choosing any one of them is then an
     // edit, though it is the one shown (#108).
     bool commentsDisagree() const;
+    // The libraries with a row beside the file's that may be another's
+    // (CatalogRows::besideNotTold), for noteRowsNotTold().
+    std::set<std::string> besideNotTold() const;
     // Why an edit of this track cannot be staged, one plain sentence; empty
     // when it can.
     std::string refusal() const;
@@ -100,18 +112,26 @@ std::string trackPathKey(const std::string &path);
 std::function<std::string(const std::string &)> rekordboxJoin(const std::string &pioneer);
 std::function<std::string(const std::string &)> engineJoin(const std::string &engine);
 
-// A catalog's rows for the file whose key is `wanted`: `stored` are its
-// (id, path as stored) pairs and `onStick` joins a stored path onto the
-// stick the way that catalog's reader does.
+// A catalog's rows for the file `filePath`: `stored` are its (id, path as
+// stored) pairs and `onStick` joins a stored path onto the stick the way
+// that catalog's reader does. `folders`: the stick's, as listed so far.
 template <typename Id>
-CatalogRows matchRows(const std::vector<std::pair<Id, std::string>> &stored, const std::string &wanted,
-                      const std::function<std::string(const std::string &)> &onStick)
+CatalogRows matchRows(const std::vector<std::pair<Id, std::string>> &stored, const std::string &filePath,
+                      const std::function<std::string(const std::string &)> &onStick, infrastructure::paths::FolderNames &folders)
 {
     CatalogRows rows;
     rows.state = CatalogRows::State::NotListed;
+    const std::string wanted = trackPathKey(filePath);
     std::set<std::string> spellings;
+    bool notTold = false;
     for (const auto &[id, path] : stored) {
-        if (path.empty() || trackPathKey(onStick(path)) != wanted) {
+        const std::string joined = path.empty() ? std::string() : onStick(path);
+        if (path.empty() || trackPathKey(joined) != wanted) {
+            continue;
+        }
+        if (const std::optional<bool> same = infrastructure::paths::isRowOfFile(joined, filePath, folders);
+            same != std::optional<bool>(true)) {
+            notTold = notTold || !same;
             continue;
         }
         spellings.insert(path);
@@ -125,6 +145,9 @@ CatalogRows matchRows(const std::vector<std::pair<Id, std::string>> &stored, con
         rows.spelling.clear();
     } else if (!spellings.empty()) {
         rows.state = CatalogRows::State::Listed;
+        rows.besideNotTold = notTold;
+    } else if (notTold) {
+        rows.state = CatalogRows::State::NotTold;
     }
     return rows;
 }
@@ -137,6 +160,6 @@ CatalogRows oneLibraryRowsNow(SaveContext &ctx, const std::string &pioneer, cons
 CatalogRows engineRowsNow(SaveContext &ctx, const std::string &engine, const std::string &filePath,
                           const FormatWriteSession *writing);
 CatalogRows pdbRows(const infrastructure::rekordbox::PdbRowWriter &pdb, const std::string &pioneer,
-                    const std::string &filePath);
+                    const std::string &filePath, infrastructure::paths::FolderNames &folders);
 
 }  // namespace seabass::gui

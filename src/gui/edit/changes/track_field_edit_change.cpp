@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <set>
 #include <unordered_map>
@@ -21,6 +22,7 @@
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 
@@ -45,11 +47,28 @@ std::vector<infrastructure::engine::EngineTrackRow> engineRowsUntouched(const st
     return infrastructure::engine::engineTrackRows(read.rootUtf8());
 }
 
+// A path on the stick, in the one form two of them are compared in.
+std::string onStickSpelling(const std::string &path)
+{
+    return pathToUtf8(pathFromUtf8(path).lexically_normal());
+}
+
+// Two spellings under one path key that are not one file: false where the
+// stick says so, nullopt where it cannot tell (#479). Asked when the index
+// is built, so a track shown needs no look at the stick; the pairs that are
+// one file, nearly all, are not kept.
+using WhoseRows = std::map<std::pair<std::string, std::string>, std::optional<bool>>;
+std::pair<std::string, std::string> inOrder(const std::string &a, const std::string &b)
+{
+    return a < b ? std::pair(a, b) : std::pair(b, a);
+}
+
 // Every row of one catalog, with its path's key, and the rows by key.
 struct IndexedCatalog
 {
     bool present = false;
     std::vector<std::pair<std::int64_t, std::string>> rows;
+    std::vector<std::string> onStick;  // each row's path, as onStickSpelling() has it
     std::vector<std::string> comments;
     std::vector<std::optional<int>> ratings;
     std::vector<bool> ratingsReadable;
@@ -61,26 +80,32 @@ struct IndexedCatalog
         if (stored.empty()) {
             return;
         }
-        byKey[trackPathKey(join(stored))].push_back(rows.size());
+        onStick.push_back(onStickSpelling(join(stored)));
+        byKey[application::normalizedPathKey(onStick.back())].push_back(rows.size());
         rows.emplace_back(id, stored);
         comments.push_back(comment);
         ratings.push_back(rating);
         ratingsReadable.push_back(ratingReadable);
     }
 
-    CatalogRows find(const std::string &wanted) const
+    CatalogRows find(const std::string &file, const WhoseRows &whose) const
     {
         if (!present) {
             return {};
         }
         CatalogRows out;
         out.state = CatalogRows::State::NotListed;
-        const auto it = byKey.find(wanted);
+        const auto it = byKey.find(application::normalizedPathKey(file));
         if (it == byKey.end()) {
             return out;
         }
         std::set<std::string> spellings;
+        bool notTold = false;
         for (const std::size_t i : it->second) {
+            if (const auto other = whose.find(inOrder(onStick[i], file)); other != whose.end()) {
+                notTold = notTold || !other->second;
+                continue;
+            }
             spellings.insert(rows[i].second);
             out.ids.push_back(rows[i].first);
             out.comments.push_back(comments[i]);
@@ -95,8 +120,11 @@ struct IndexedCatalog
             out.comments.clear();
             out.ratings.clear();
             out.spelling.clear();
-        } else {
+        } else if (!spellings.empty()) {
             out.state = CatalogRows::State::Listed;
+            out.besideNotTold = notTold;
+        } else if (notTold) {
+            out.state = CatalogRows::State::NotTold;
         }
         return out;
     }
@@ -109,6 +137,7 @@ struct StickPathIndex::Data
     IndexedCatalog oneLibrary;
     IndexedCatalog engine;
     bool engineUnwritable = false;
+    WhoseRows whose;
     std::map<std::int64_t, std::optional<infrastructure::rekordbox::PdbRowWriter::TrackCommentCapacity>> comments;
 };
 
@@ -168,6 +197,26 @@ StickPathIndex buildStickPathIndex(const QString &pioneerRoot, const QString &en
         });
     }
     reading("Engine library", [&] { data.engineUnwritable = hasEngine1x(pioneer, engine); });
+    // Only where a key has more than one spelling is there anything to ask.
+    std::unordered_map<std::string, std::set<std::string>> spellings;
+    for (const IndexedCatalog *catalog : {&data.rekordbox, &data.oneLibrary, &data.engine}) {
+        for (const auto &[key, rows] : catalog->byKey) {
+            for (const std::size_t i : rows) {
+                spellings[key].insert(catalog->onStick[i]);
+            }
+        }
+    }
+    infrastructure::paths::FolderNames folders;
+    for (const auto &[key, spelled] : spellings) {
+        for (auto one = spelled.begin(); one != spelled.end(); ++one) {
+            for (auto other = std::next(one); other != spelled.end(); ++other) {
+                if (const std::optional<bool> same = infrastructure::paths::isRowOfFile(*one, *other, folders);
+                    same != std::optional<bool>(true)) {
+                    data.whose.emplace(inOrder(*one, *other), same);
+                }
+            }
+        }
+    }
     index.m_data = std::move(built);
     return index;
 }
@@ -178,10 +227,10 @@ TrackRows StickPathIndex::rowsFor(const std::string &filePath) const
     if (!m_data) {
         return rows;
     }
-    const std::string wanted = trackPathKey(filePath);
-    rows.rekordbox = m_data->rekordbox.find(wanted);
-    rows.oneLibrary = m_data->oneLibrary.find(wanted);
-    rows.engine = m_data->engine.find(wanted);
+    const std::string file = onStickSpelling(filePath);
+    rows.rekordbox = m_data->rekordbox.find(file, m_data->whose);
+    rows.oneLibrary = m_data->oneLibrary.find(file, m_data->whose);
+    rows.engine = m_data->engine.find(file, m_data->whose);
     if (m_data->engineUnwritable) {
         rows.engine = {};
         rows.engine.state = CatalogRows::State::Unwritable;
@@ -377,10 +426,10 @@ struct StickAsFound
 constexpr const char *StickAsFoundKey = "track-edit:as-found:";
 
 // Whether a catalog that listed the file no longer does, or not by one
-// spelling (#425): nothing to show the edit against, so it is only named.
+// spelling (#425), or may mean another file now (#479): nothing to show the edit against, so it is only named.
 bool lost(const CatalogRows &then, const CatalogRows &now)
 {
-    return now.state == CatalogRows::State::Ambiguous
+    return now.state == CatalogRows::State::Ambiguous || now.state == CatalogRows::State::NotTold
         || (then.state == CatalogRows::State::Listed && now.state == CatalogRows::State::NotListed);
 }
 
@@ -447,6 +496,12 @@ bool TrackFieldEditChange::listedOtherwise(const TrackRows &now)
     for (const Listing &at : listings) {
         if (lost(at.then, at.now)) {
             m_sinceStaged = 3;
+            if (at.now.state == CatalogRows::State::NotTold) {
+                m_listingNote = QStringLiteral("%1 was left alone: %2. %3")
+                                    .arg(subject(), rowNotToldWhy({at.format}),
+                                         rowNotToldAdvice(QStringLiteral("make the change again")));
+                return true;
+            }
             m_listingNote = (at.now.state == CatalogRows::State::Ambiguous
                                  ? QStringLiteral("%1 was left alone: %2 lists it under more than one spelling of its "
                                                   "path, so Seabass cannot tell which one is the track. Open Browse "
@@ -569,6 +624,7 @@ ChangeOutcome TrackFieldEditChange::apply(SaveContext &ctx)
         return leftAlone();
     }
     QStringList written;
+    std::set<std::string> besideNotTold;
     try {
         if (hasEngine1x(pioneer, engine)) {
             return ChangeOutcome::failure(
@@ -622,15 +678,16 @@ ChangeOutcome TrackFieldEditChange::apply(SaveContext &ctx)
             }
             pdbSession = &sharedFormatWriteSession(ctx, "rekordbox", pioneer, hint, Label);
             pdb = std::make_unique<infrastructure::rekordbox::PdbRowWriter>(exportPdbOf(pdbSession->writeRoot()));
-            now.rekordbox = pdbRows(*pdb, pioneer, m_filePath);
+            now.rekordbox = pdbRows(*pdb, pioneer, m_filePath, askWhoseRow(ctx).folders);
         } else if (hasPdb(pioneer)) {
             const FormatWriteSession *existing = existingFormatWriteSession(ctx, "rekordbox", pioneer);
             const infrastructure::rekordbox::PdbRowWriter found(exportPdbOf(existing ? existing->writeRoot() : pioneer));
-            now.rekordbox = pdbRows(found, pioneer, m_filePath);
+            now.rekordbox = pdbRows(found, pioneer, m_filePath, askWhoseRow(ctx).folders);
         }
         if (listedOtherwise(now)) {
             return leftAlone();
         }
+        besideNotTold = now.besideNotTold();
         if (pdb && !rating
             && commentHasNoRoom(limitOf(now.rekordbox.ids, [&](std::int64_t id) {
                    return pdb->trackCommentCapacity(static_cast<uint32_t>(id));
@@ -706,6 +763,7 @@ ChangeOutcome TrackFieldEditChange::apply(SaveContext &ctx)
         return ChangeOutcome::failure(
             QStringLiteral("No catalog on the stick lists \"%1\" any more, so nothing was written.").arg(title));
     }
+    noteRowsNotTold(ctx, title, besideNotTold);
     ctx.log().record(std::string(Label) + ": " + description().toStdString() + " in "
                      + written.join(QStringLiteral(", ")).toStdString());
     return ChangeOutcome::success();

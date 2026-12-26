@@ -138,9 +138,9 @@ std::function<std::string(const std::string &)> engineJoin(const std::string &en
 }
 
 CatalogRows pdbRows(const infrastructure::rekordbox::PdbRowWriter &pdb, const std::string &pioneer,
-                    const std::string &filePath)
+                    const std::string &filePath, infrastructure::paths::FolderNames &folders)
 {
-    return matchRows(pdbPaths(pdb), trackPathKey(filePath), rekordboxJoin(pioneer));
+    return matchRows(pdbPaths(pdb), filePath, rekordboxJoin(pioneer), folders);
 }
 
 // An Engine 1.x library on the stick: m.db at the library folder's top
@@ -167,12 +167,12 @@ bool hasEngine1x(const std::string &pioneer, const std::string &engine)
 CatalogRows oneLibraryRowsNow(SaveContext &ctx, const std::string &pioneer, const std::string &filePath, bool writing)
 {
     if (writing) {
-        return matchRows(sharedOneLibraryWriter(ctx, pioneer).contentPaths(), trackPathKey(filePath), rekordboxJoin(pioneer));
+        return matchRows(sharedOneLibraryWriter(ctx, pioneer).contentPaths(), filePath, rekordboxJoin(pioneer), askWhoseRow(ctx).folders);
     }
     // Once a change of this save writes OneLibrary, what its writer has by
     // now: an earlier change may have given the file a row (#425).
     if (auto *writer = existingOneLibraryWriter(ctx, pioneer)) {
-        return matchRows(writer->contentPaths(), trackPathKey(filePath), rekordboxJoin(pioneer));
+        return matchRows(writer->contentPaths(), filePath, rekordboxJoin(pioneer), askWhoseRow(ctx).folders);
     }
     // Else read once for the whole save, however many tracks it edits: each
     // read is a copy of the database (see oneLibraryContentPaths).
@@ -181,29 +181,29 @@ CatalogRows oneLibraryRowsNow(SaveContext &ctx, const std::string &pioneer, cons
         read->rows = infrastructure::onelibrary::oneLibraryContentPaths(pioneer);
         return read;
     });
-    return matchRows(paths.rows, trackPathKey(filePath), rekordboxJoin(pioneer));
+    return matchRows(paths.rows, filePath, rekordboxJoin(pioneer), askWhoseRow(ctx).folders);
 }
 
 CatalogRows engineRowsNow(SaveContext &ctx, const std::string &engine, const std::string &filePath,
                           const FormatWriteSession *writing)
 {
     if (writing) {
-        return matchRows(infrastructure::engine::engineTrackPaths(writing->writeRoot()), trackPathKey(filePath),
-                         engineJoin(engine));
+        return matchRows(infrastructure::engine::engineTrackPaths(writing->writeRoot()), filePath,
+                         engineJoin(engine), askWhoseRow(ctx).folders);
     }
     // Engine untouched by this save so far is read once for the whole save,
     // as OneLibrary is above: a WAL-mode m.db is copied for each read
     // (#108). Once a change of this save writes Engine, its session's copy
     // is what is read, afresh.
     if (const FormatWriteSession *existing = existingFormatWriteSession(ctx, "engine", engine)) {
-        return matchRows(enginePathsUntouched(existing->writeRoot()), trackPathKey(filePath), engineJoin(engine));
+        return matchRows(enginePathsUntouched(existing->writeRoot()), filePath, engineJoin(engine), askWhoseRow(ctx).folders);
     }
     const auto &paths = ctx.sharedForWholeSave<EnginePathsRead>(std::string(EnginePathsKey) + engine, [&] {
         auto read = std::make_unique<EnginePathsRead>();
         read->rows = enginePathsUntouched(engine);
         return read;
     });
-    return matchRows(paths.rows, trackPathKey(filePath), engineJoin(engine));
+    return matchRows(paths.rows, filePath, engineJoin(engine), askWhoseRow(ctx).folders);
 }
 
 bool TrackRows::listedAnywhere() const
@@ -229,6 +229,19 @@ bool TrackRows::commentsDisagree() const
     return held.size() > 1;
 }
 
+std::set<std::string> TrackRows::besideNotTold() const
+{
+    std::set<std::string> formats;
+    for (const auto &[format, rows] : {std::pair<const char *, const CatalogRows *>{"rekordbox", &rekordbox},
+                                       std::pair<const char *, const CatalogRows *>{"onelibrary", &oneLibrary},
+                                       std::pair<const char *, const CatalogRows *>{"engine", &engine}}) {
+        if (rows->besideNotTold) {
+            formats.insert(format);
+        }
+    }
+    return formats;
+}
+
 std::string TrackRows::refusal() const
 {
     using State = CatalogRows::State;
@@ -247,6 +260,20 @@ std::string TrackRows::refusal() const
             return catalogName(name).toStdString() + " lists this file under more than one spelling of its path (" + spelled
                    + "), so Seabass cannot tell which row is the track and does not edit it";
         }
+    }
+    std::set<std::string> notTold;
+    for (const auto &[format, rows] : {std::pair<const char *, const CatalogRows *>{"rekordbox", &rekordbox},
+                                       std::pair<const char *, const CatalogRows *>{"onelibrary", &oneLibrary},
+                                       std::pair<const char *, const CatalogRows *>{"engine", &engine}}) {
+        if (rows->state == State::NotTold) {
+            notTold.insert(format);
+        }
+    }
+    if (!notTold.empty()) {
+        // Its last full stop is the caller's, as everywhere here.
+        QString advice = rowNotToldAdvice(QStringLiteral("make the change again"));
+        advice.chop(1);
+        return (rowNotToldWhy(notTold) + QStringLiteral(". ") + advice).toStdString();
     }
     if (!listedAnywhere()) {
         return "no catalog on the stick lists this file";
