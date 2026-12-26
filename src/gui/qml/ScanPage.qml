@@ -2267,7 +2267,8 @@ Page {
                             Label {
                                 Layout.fillWidth: true
                                 wrapMode: Text.WordWrap
-                                text: "Conserved: cues (merged, never lost) and playlist membership on both formats. "
+                                text: "Conserved: cues, merged onto the kept copy, and playlist membership on both formats. "
+                                    + "A pad holds one hot cue: where both copies have one, the kept copy's own stays. "
                                     + "Every playlist the removed copy was in now points at the kept copy instead. "
                                     + "Not conserved yet: rating, color tag, genre and other tag fields."
                                 color: Theme.textMuted
