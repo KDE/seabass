@@ -26,13 +26,17 @@ namespace seabass::infrastructure
 // was written a moment ago then, so it mostly comes from the system's
 // memory.
 //
-// Left open: a write in the same step while the question's own read runs, or
-// between that and the replace; and one by a program that had the file open
-// with no sharing at the first look, where only size and time tell.
+// Left open: a write in the same step while the question's own read runs, if
+// the step isn't over by its end, or between that and the replace; and one
+// by a program that had the file open with no sharing at the first look,
+// where only size and time tell.
 class ContentStamp
 {
 public:
-    enum class Since { Same, Changed, CannotTell };
+    // Held: another program has it open with no sharing, so what it holds
+    // cannot be told yet. To ask again, and not to replace it now: that
+    // program may write and close it before the replace.
+    enum class Since { Same, Changed, CannotTell, Held };
 
     ContentStamp() = default;
     static ContentStamp of(const std::filesystem::path &file)
@@ -72,10 +76,16 @@ public:
             return Since::Same;
         }
         // Asked before the read: a write while it runs then has a later time.
-        const bool stillHidden = timeMayHideAWrite(now.modified);
-        const auto whole = undoWholeHashOfFile(file);
+        bool stillHidden = timeMayHideAWrite(now.modified);
+        auto whole = undoWholeHashOfFile(file);
         if (!whole && fileIsHeldOpen(pathToUtf8(file))) {
-            return Since::Same;  // nor can it be replaced: asked again at the next try
+            return Since::Held;
+        }
+        if (whole && stillHidden && !timeMayHideAWrite(now.modified)) {
+            // A long read outlasted the step: read again, a write during the
+            // first one shows now, and one from here on moves the time.
+            stillHidden = false;
+            whole = undoWholeHashOfFile(file);
         }
         const auto after = StickDatabaseStamp::fileStamp(file, 100);
         if (whole && m_held && after.sameAsFarAsRead(now)) {

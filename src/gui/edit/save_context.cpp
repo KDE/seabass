@@ -2614,6 +2614,9 @@ infrastructure::MayReplace SaveContext::mayReplace(const std::string &path)
         if (since == Since::Same) {
             return MayReplace::Yes;
         }
+        if (since == Since::Held) {
+            return MayReplace::NotNow;
+        }
         if (since == Since::CannotTell) {
             return settled() ? MayReplace::CannotTell : MayReplace::NotNow;
         }

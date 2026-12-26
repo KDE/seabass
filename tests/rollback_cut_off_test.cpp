@@ -60,6 +60,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <cstdint>
@@ -994,6 +995,65 @@ int main(int argc, char **argv)
             } else {
                 check(ran.result.rolledBack && stateNow(library) == AsBefore, what + ": rolled back");
                 check(readBytes == 0, what + ": not read for the last look");
+            }
+            std::cout << what << " done\n";
+        }
+        // 16. At the last look another program has the database open with no
+        //     sharing; it writes it in the same step and closes it before the
+        //     replace. And one that only had it open.
+        for (const bool writes : {true, false}) {
+            const std::string what = "case 16 " + kind(encrypted) + (writes ? ", held and written" : ", held");
+            const Library library = makeLibrary(scratch / ("sixteen-" + kind(encrypted)), encrypted);
+            const testing::OneTimeStep step(std::chrono::seconds(1));
+            Cuts cuts(library);
+            const std::string temp = pathToUtf8(library.db.filename()) + ".tmp-seabass-write";
+            std::atomic<bool> holds{false};
+            bool let = false;
+            std::string theirs;
+            infrastructure::fileIsUnreadableForTesting() = [&](const std::string &file) {
+                return holds && pathFromUtf8(file) == library.db;
+            };
+            infrastructure::fileIsOpenForTesting() = [&](const std::string &file) {
+                if (!holds || pathFromUtf8(file) != library.db) {
+                    return false;
+                }
+                holds = false;
+                let = true;
+                if (writes) {
+                    std::fstream db(library.db, std::ios::in | std::ios::out | std::ios::binary);
+                    db.seekp(-1, std::ios::end);
+                    db.put('!');
+                    db.close();
+                    theirs = read(library.db);
+                }
+                return true;
+            };
+            const Ran ran = save(library, {change("two", library, [&](SaveContext &) {
+                                     {
+                                         Connection connection(library.db, encrypted);
+                                         connection.db.exec(Two);
+                                     }
+                                     infrastructure::setDurableStepFailureForTests(
+                                         [&](const std::string &path, infrastructure::DurableStep at) {
+                                             if (!let && at == infrastructure::DurableStep::Flush
+                                                 && pathToUtf8(pathFromUtf8(path).filename()) == temp) {
+                                                 holds = true;
+                                             }
+                                             return 0;
+                                         });
+                                     return refused();
+                                 })});
+            infrastructure::fileIsUnreadableForTesting() = nullptr;
+            infrastructure::fileIsOpenForTesting() = nullptr;
+            infrastructure::setDurableStepFailureForTests(nullptr);
+            const std::string said = ran.result.error.toStdString();
+            std::cout << "  " << what << ": rolled back " << ran.result.rolledBack << ", said: " << said << "\n";
+            check(let, what + ": held at the last look");
+            if (writes) {
+                check(read(library.db) == theirs, what + ": what it wrote stays");
+                check(said.find("another program") != std::string::npos, what + ": and that is said: " + said);
+            } else {
+                check(ran.result.rolledBack && stateNow(library) == AsBefore, what + ": let go, it is put back: " + said);
             }
             std::cout << what << " done\n";
         }

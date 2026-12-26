@@ -747,11 +747,29 @@ int main()
         infrastructure::fileIsUnreadableForTesting() = infrastructure::fileIsOpenForTesting();
         ContentStamp stamp = ContentStamp::of(stick.db);
         check(stamp.wasHeld() && !stamp.whole(), "the precondition: held, so not read");
-        check(stamp.contentSince(stick.db, now()) == ContentStamp::Since::Same, "still held: not said to be changed");
+        check(stamp.contentSince(stick.db, now()) == ContentStamp::Since::Held, "still held: to ask again, not said to be changed");
         letGo();
         check(stamp.contentSince(stick.db, now()) == ContentStamp::Since::Same, "let go: the same as far as anything tells");
         write(stick.db, stick.dbBefore.substr(0, stick.dbBefore.size() - 1) + "!");
         check(stamp.contentSince(stick.db, now()) == ContentStamp::Since::Changed, "written after that: seen");
+    }
+    {
+        // A read that outlasts the step, with a write while it runs.
+        const Stick stick("step_ends_in_the_read");
+        const testing::OneTimeStep step(0s);
+        using infrastructure::ContentStamp;
+        ContentStamp stamp = ContentStamp::of(stick.db);
+        const std::string theirs = stick.dbBefore.substr(0, stick.dbBefore.size() - 1) + "!";
+        auto &clock = infrastructure::fileTimeHooksForTesting().clock;
+        int asked = 0;
+        clock = [&, was = clock()] {
+            if (++asked == 2) {
+                write(stick.db, theirs);
+            }
+            return was + (asked < 2 ? 0s : 10s);
+        };
+        const auto since = stamp.contentSince(stick.db, infrastructure::StickDatabaseStamp::fileStamp(stick.db, 100));
+        check(since == ContentStamp::Since::Changed && read(stick.db) == theirs, "written during a read that outlasts the step: seen");
     }
     {
         // Nobody writes: the same wait in one step ends in a save.

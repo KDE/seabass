@@ -86,7 +86,11 @@ public:
         }
         return since;
     }
-    bool changedMeanwhile() { return ask() != Since::Same; }
+    // Asked right before a step: whether it may be taken.
+    bool mayGoOn() { return ask() == Since::Same; }
+    // As last asked, nothing may be put over it any more. Held is no such
+    // answer: the step is tried again.
+    bool refuses() const { return since == Since::Changed || since == Since::CannotTell; }
     bool stickGone() const { return m_stickGone(); }
     // It went while ask() looked, so its Same says nothing.
     bool wentMeanwhile() const { return m_wentMeanwhile; }
@@ -156,6 +160,9 @@ private:
             if (one == Since::Changed) {
                 return one;
             }
+            if (one == Since::Held && found == Since::Same) {
+                found = one;
+            }
             if (one == Since::CannotTell) {
                 found = one;
                 m_notLookedAt = beside(m_database, suffixOf(i));
@@ -172,6 +179,12 @@ private:
 };
 
 using Since = SinceLooked::Since;
+
+// Why a step was not taken while another program has a file open.
+std::error_code heldOpen()
+{
+    return std::make_error_code(std::errc::device_or_resource_busy);
+}
 
 }  // namespace
 
@@ -215,6 +228,8 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
             case Since::CannotTell:
                 failure = since->notLookedAt();
                 return MayReplace::CannotTell;
+            case Since::Held:
+                return MayReplace::NotNow;
             case Since::Same:
                 if (since->wentMeanwhile()) {
                     return MayReplace::NotNow;
@@ -260,7 +275,7 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
         const auto since = ready();
         if (observingDurableWrites() && !puttingBackOnThisThread()) {
             const auto whole = since->wholeDatabase() ? since->wholeDatabase() : undoWholeHashOfFile(target);
-            if (whole && !since->changedMeanwhile()) {
+            if (whole && since->mayGoOn()) {
                 noteSettledInPlace(pathToUtf8(target), *whole);
             }
         }
@@ -343,8 +358,9 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
             // read whole.
             const auto its = ContentStamp::of(restored);
             bool ended = retryWhileOpen(pathToUtf8(target), [&] {
-                if (since.changedMeanwhile()) {
-                    return true;
+                if (!since.mayGoOn()) {
+                    ec = heldOpen();
+                    return since.refuses();
                 }
                 fs::rename(longPathSafe(restored), longPathSafe(target), ec);
                 if (!ec) {
@@ -352,16 +368,20 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
                 }
                 return !ec;
             });
-            if (since.since != Since::Same) {
+            if (since.refuses()) {
                 return leftAsItIs();
             }
             if (ended) {
                 fsyncDirectoryContaining(pathToUtf8(target));
                 for (const fs::path &side : sidecarsWithContent(target)) {
                     ended = ended && retryWhileOpen(pathToUtf8(side), [&] {
-                        return since.changedMeanwhile() || removeEntry(side, copyWhy);
+                        if (!since.mayGoOn()) {
+                            copyWhy = heldOpen().message();
+                            return since.refuses();
+                        }
+                        return removeEntry(side, copyWhy);
                     });
-                    if (since.since != Since::Same) {
+                    if (since.refuses()) {
                         return leftAsItIs();
                     }
                 }
@@ -388,7 +408,8 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
         fs::remove(longPathSafe(restored), ec);
         return PutBackPrepared::Failed;
     }
-    if (since.changedMeanwhile()) {
+    since.ask();
+    if (since.refuses()) {
         return leftAsItIs();
     }
     // Looked at again: SQLite's attempt may have removed one already.
@@ -396,13 +417,14 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
         const fs::path aside = beside(side, SetAsideSuffix);
         std::error_code ec;
         const bool ended = retryWhileOpen(pathToUtf8(side), [&] {
-            if (since.changedMeanwhile()) {
-                return true;
+            if (!since.mayGoOn()) {
+                ec = heldOpen();
+                return since.refuses();
             }
             fs::rename(longPathSafe(side), longPathSafe(aside), ec);
             return !ec;
         });
-        if (since.since != Since::Same) {
+        if (since.refuses()) {
             return leftAsItIs();
         }
         if (!ended) {
@@ -418,13 +440,14 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
     fsyncDirectoryContaining(pathToUtf8(target));
     std::error_code ec;
     const bool ended = retryWhileOpen(pathToUtf8(target), [&] {
-        if (since.changedMeanwhile()) {
-            return true;
+        if (!since.mayGoOn()) {
+            ec = heldOpen();
+            return since.refuses();
         }
         fs::rename(longPathSafe(restored), longPathSafe(target), ec);
         return !ec;
     });
-    if (since.since != Since::Same) {
+    if (since.refuses()) {
         return leftAsItIs();
     }
     if (!ended) {
