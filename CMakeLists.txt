@@ -4418,6 +4418,14 @@ target_include_directories(backup_restore_test PRIVATE src)
 target_link_libraries(backup_restore_test PRIVATE ZLIB::ZLIB SQLite::SQLite3)
 add_test(NAME backup_restore_test COMMAND backup_restore_test)
 
+# #489: a stick backup made on a Mac holds its accented names decomposed;
+# restored onto the stick it was made of, which has them composed.
+add_executable(backup_mac_spelling_test tests/backup_mac_spelling_test.cpp)
+target_link_libraries(backup_mac_spelling_test PRIVATE seabass_core_testing)
+target_include_directories(backup_mac_spelling_test PRIVATE src)
+target_link_libraries(backup_mac_spelling_test PRIVATE ZLIB::ZLIB SQLite::SQLite3)
+add_test(NAME backup_mac_spelling_test COMMAND backup_mac_spelling_test)
+
 add_executable(restore_over_old_log_test src/application/use_cases/clone_stick.cpp tests/restore_over_old_log_test.cpp)
 target_link_libraries(restore_over_old_log_test PRIVATE seabass_core_testing)
 target_include_directories(restore_over_old_log_test PRIVATE src tests)
