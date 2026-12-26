@@ -311,6 +311,45 @@ void testRoundTripKeepsEveryField()
     assert(gunzip(readBytes(paths::stickRekordboxBaseline(again))) == text);
 }
 
+// #370: the mark of a genre Seabass wrote is a declined entry like any
+// other, under genreItemKey, which parseItemKey does not parse (the rule of
+// today's builds, and of Seabass 1.0, which skips such an entry): the
+// record reads without complaint, every other entry intact, and
+// recordSeabassWrites leaves no mark for a track the record does not list.
+void testGenreMarkerIsADeclinedEntry()
+{
+    const fs::path stick = freshStick("genre marker");
+    RekordboxBaseline written = everything();
+    const auto declinedBefore = written.declined;
+    const std::string t2 = written.tracks[1].pathKey;
+    const auto unlisted = seabass::domain::recordSeabassWrites(
+        written, {{t2, std::nullopt, std::nullopt, std::nullopt, std::string("Deep House")},
+                  {"contents/x/none.mp3", std::nullopt, std::nullopt, std::nullopt, std::string("Techno")}});
+    assert(unlisted == std::vector<std::string>{"contents/x/none.mp3"});
+    const std::string key = seabass::domain::genreItemKey(t2);
+    assert(key == "genre:" + t2);
+    assert(written.declined.size() == declinedBefore.size() + 1 && written.declined.at(key) == seabass::domain::seabassGenreMarker("Deep House")
+           && "the mark, and no other entry");
+    assert(!written.declined.count(seabass::domain::genreItemKey("contents/x/none.mp3")));
+    assert(seabass::domain::seabassGenreMarker("Deep House").rfind("written ", 0) == 0
+           && seabass::domain::seabassGenreMarker("Deep House") != seabass::domain::seabassGenreMarker("deep house"));
+    assert(written.tracks[1].comment.empty() && "a genre is not a comment");
+    std::string error;
+    assert(writeRekordboxBaseline(stick, written, NoHook, &error));
+    const auto read = readRekordboxBaseline(stick, &error);
+    if (!read) {
+        std::cerr << "refused: " << error << "\n";
+    }
+    assert(read && error.empty());
+    assertSameBaseline(written, *read);
+    assert(!seabass::domain::parseItemKey(key) && "outside the grammar: a reader that parses keys skips it");
+    for (const auto &[k, state] : declinedBefore) {
+        assert(read->declined.at(k) == state && "every other entry intact");
+        assert(seabass::domain::parseItemKey(k) && "and parsed as before");
+    }
+    std::cout << "a genre mark is a declined entry the record reads, outside parseItemKey OK\n";
+}
+
 // Whether the record has every change Seabass made: said in the writer
 // field, which an older Seabass reads as text and replaces with its own.
 void testInStepIsKeptAndLostWithAnOlderWriter()
@@ -748,6 +787,7 @@ int main()
     testPathIsBesideTheCachesNotInThem();
     testMissingFileIsNoBaselineAndNoError();
     testRoundTripKeepsEveryField();
+    testGenreMarkerIsADeclinedEntry();
     testInStepIsKeptAndLostWithAnOlderWriter();
     testSequenceReadAgreesAndReadsOnlyTheHeader();
     testHashMismatchIsRefusedNamingTheFile();

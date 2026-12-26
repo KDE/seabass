@@ -55,7 +55,7 @@ std::vector<domain::SeabassWrite> seabassWritesFor(const std::string &stickRoot,
     for (const auto &write : writes) {
         const std::string key = pathKeyOf(baselineStickRelativePath(stickRoot, write.filePath));
         if (!key.empty()) {
-            out.push_back({key, write.cues, write.rating, write.comment});
+            out.push_back({key, write.cues, write.rating, write.comment, write.genre});
         }
     }
     return out;
@@ -360,9 +360,10 @@ void readRekordboxBeforeSave(const SaveContext &ctx, BaselineAtSaveStart &start)
 // once it is written).
 //
 // So do a rating kept as Engine's (keptRatingAnswer) and the mark of a
-// comment Seabass wrote (seabassCommentMarker), #108, but only while
-// rekordbox still holds the value they stand for: the stars written
-// back, the comment written. A track this save did not offer has
+// comment Seabass wrote (seabassCommentMarker), #108, and of a genre it
+// wrote (seabassGenreMarker), #370, but only while rekordbox still holds
+// the value they stand for: the stars written back, the comment or genre
+// written. A track this save did not offer has
 // rekordbox and Engine level, so a rekordbox value that moved on means
 // both did; the entry would only hold the record at the old value
 // (nextBaseline keeps a declined item's recorded value), and a later
@@ -387,6 +388,13 @@ void carryRememberedAnswers(const std::string &stickRoot, const std::vector<doma
         const auto it = parsed ? rekordboxNow.find(parsed->pathKey) : rekordboxNow.end();
         return it == rekordboxNow.end() ? nullptr : it->second;
     };
+    // A genre's key is outside parseItemKey's grammar (#368).
+    const std::string genreHead = domain::genreItemKey({});
+    const auto rekordboxGenreTrack = [&](const std::string &itemKey) -> const domain::Track * {
+        (void)rekordboxTrack(itemKey);  // builds rekordboxNow
+        const auto it = rekordboxNow.find(itemKey.substr(genreHead.size()));
+        return it == rekordboxNow.end() ? nullptr : it->second;
+    };
     if (baseline) {
         for (const auto &[key, state] : baseline->declined) {
             bool remembered = key.rfind("analysis:", 0) == 0;
@@ -395,6 +403,9 @@ void carryRememberedAnswers(const std::string &stickRoot, const std::vector<doma
                 const auto stars = now ? domain::effectiveRating(now->rating) : std::nullopt;
                 const std::string held = stars ? std::to_string(*stars) : std::string("none");
                 remembered = now && state.rfind("kept " + held + " over ", 0) == 0;
+            } else if (state.rfind("written ", 0) == 0 && key.rfind(genreHead, 0) == 0) {
+                const domain::Track *now = rekordboxGenreTrack(key);
+                remembered = now && !now->genreUnread && domain::seabassGenreMarker(now->genre) == state;
             } else if (state.rfind("written ", 0) == 0) {
                 const domain::Track *now = rekordboxTrack(key);
                 remembered = now && domain::seabassCommentMarker(now->comment) == state;

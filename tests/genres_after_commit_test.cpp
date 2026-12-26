@@ -106,6 +106,7 @@
 #include "gui/edit/changes/owned_change.hpp"
 #include "gui/edit/changes/restore_metadata_change.hpp"
 #include "gui/edit/changes/track_field_edit_change.hpp"
+#include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "gui/edit/changes/record_rekordbox_baseline_change.hpp"
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/progress_reporter.hpp"
@@ -1646,6 +1647,65 @@ int main(int argc, char **argv)
         const Planned after = plannedFor(planOf(s), itemKey);
         assert(!after.ticked && !after.asked && !after.kept && "the next Sync has nothing for it");
         std::cout << "case 24 (a genre edited in Browse is recorded, and the next Sync plans nothing) OK\n";
+    }
+
+    // 25. Then an export brings rekordbox's old genre back into export.pdb.
+    //     It reads as rekordbox changing it, but the record's mark says
+    //     Seabass wrote the recorded genre: the Sync asks, never ticks. A
+    //     save about another track keeps the mark while export.pdb holds
+    //     the genre written, and one after the export leaves the question
+    //     open.
+    {
+        GenreStick s = genreStick(fixture, "genres_browse_edit_export");
+        setEngineGenre(s, s.t, s.t.genre);
+        pointEngineRowAtStick(s, s.t);
+        pointEngineRowAtStick(s, s.u);
+        plantGenres(s, {{s.t.genreTrack, s.t.genre}, {s.u.genreTrack, ""}});
+        const std::string itemKey = domain::genreItemKey(s.t.genreTrack.first);
+        const std::string edited = "Edited In Browse";
+        const auto genreEdit = [&](const Track &track, const std::string &genre) {
+            return std::make_shared<TrackFieldEditChange>(
+                s.stick.pioneerPath(), s.stick.enginePath(), track.filePath, "T",
+                TrackFieldValue{TrackField::Genre, std::nullopt, genre},
+                findTrackRows(s.stick.pioneerPath(), s.stick.enginePath(), track.filePath));
+        };
+        const auto mark = [&]() -> std::optional<std::string> {
+            std::string error;
+            const auto record = infrastructure::local::readRekordboxBaseline(pathFromUtf8(root(s)), &error);
+            assert(record && error.empty());
+            const auto at = record->declined.find(itemKey);
+            return at == record->declined.end() ? std::nullopt : std::optional<std::string>(at->second);
+        };
+        const SaveLoopResult saved = save(s, {genreEdit(s.t, edited)});
+        report(saved, "browse edit");
+        assert(saved.error.isEmpty() && saved.appliedIds.size() == 1);
+        assert(mark() == std::optional<std::string>(domain::seabassGenreMarker(edited)) && "the record says Seabass wrote it");
+        const SaveLoopResult other = save(s, {genreEdit(s.u, "Another")});
+        report(other, "another track");
+        assert(other.error.isEmpty() && mark() == std::optional<std::string>(domain::seabassGenreMarker(edited))
+               && "a save about another track keeps the mark");
+        // The export: export.pdb's row has the old genre again.
+        uint32_t pdbId = 0;
+        for (const auto &track :
+             infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(s.stick.pioneer)).readTracks()) {
+            if (track.filePath == s.t.filePath) {
+                pdbId = static_cast<uint32_t>(std::stoul(track.sourceId));
+            }
+        }
+        {
+            infrastructure::rekordbox::PdbRowWriter pdb(pathToUtf8(s.stick.pioneer / "rekordbox" / "export.pdb"));
+            assert(pdbId != 0 && pdb.setTrackGenre(pdbId, s.t.genre) && pdb.commit());
+        }
+        const Planned exported = plannedFor(planOf(s), itemKey);
+        assert(exported.asked && !exported.ticked && "the old genre back is asked about, never ticked over the edit");
+        // A Browse save about another track answers nothing: the question
+        // stays open, asked again, never ticked.
+        const SaveLoopResult third = save(s, {genreEdit(s.u, "Third")});
+        report(third, "another track again");
+        assert(third.error.isEmpty());
+        const Planned still = plannedFor(planOf(s), itemKey);
+        assert(still.asked && !still.ticked && "still asked after a save that did not answer it");
+        std::cout << "case 25 (an export that brings the old genre back asks; the mark lasts while it holds) OK\n";
     }
 
     std::cout << "genres_after_commit_test: all passed\n";

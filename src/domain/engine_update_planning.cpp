@@ -4058,10 +4058,16 @@ private:
             return;
         }
         std::optional<std::string> recorded;
+        bool seabassWroteIt = false;  // #370: the record's genre is one Seabass wrote
         if (in.genresRecorded) {
             const auto at = in.recordedGenres.find({key, relativeOf(r.filePath)});
             if (at != in.recordedGenres.end()) {
                 recorded = foldedGenre(at->second);
+                if (base) {
+                    const auto marker = base->declined.find(genreItemKey(key));
+                    seabassWroteIt =
+                        marker != base->declined.end() && marker->second == seabassGenreMarker(at->second);
+                }
             }
         }
         // Engine without the genre both libraries had: as likely a new Engine
@@ -4091,6 +4097,18 @@ private:
         } else if (bf == ef && rf.empty()) {
             ask(EngineUpdateReason::OriginUnknown,
                 "rekordbox no longer has the genre " + engineName + " has, and nothing says it was removed there");
+        } else if (bf == ef && seabassWroteIt) {
+            // #370: Seabass wrote the recorded genre into every library (a
+            // Browse edit), so an export that brought rekordbox's old genre
+            // back reads exactly like rekordbox changing it: ask, as the
+            // comment does (#108). The limit, the comment marker's too: a
+            // save by Seabass 1.0 drops the marker it cannot parse, and the
+            // record and Engine still agree, so after the next export the
+            // branch below ticks "rekordbox changed the genre" and the edit
+            // goes unless the DJ unticks the row.
+            ask(EngineUpdateReason::OriginUnknown,
+                "rekordbox's genre is not the one Seabass wrote, which " + engineName
+                    + " still has: rekordbox may have changed it, or an export brought back the old one");
         } else if (bf == ef) {
             out.metadataToEngine.push_back(genreToEngine(key, r, e, true, EngineUpdateReason::RekordboxChanged,
                                                          "rekordbox changed the genre" + since()));
@@ -5379,11 +5397,6 @@ std::string cueGridMoveItemKey(const std::string &pathKey)
 std::string analysisItemKey(AnalysisEdit::Part part, const std::string &pathKey)
 {
     return std::string(part == AnalysisEdit::Part::Grid ? "analysis:grid:" : "analysis:waveform:") + pathKey;
-}
-
-std::string genreItemKey(const std::string &pathKey)
-{
-    return "genre:" + pathKey;
 }
 
 bool isGenreItemKey(const std::string &key)

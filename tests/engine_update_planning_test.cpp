@@ -4422,6 +4422,70 @@ int main()
     }
 
 
+    // #370: a genre Seabass wrote into every library (a Browse edit) leaves
+    // its mark in the record (seabassGenreMarker under the genre's key). An
+    // export that brings rekordbox's old genre back then reads like
+    // rekordbox changing it: with the mark the sync asks, unticked; without
+    // it (a Seabass 1.0 save dropped it) the row is ticked, and shown.
+    {
+        using GenreKey = std::pair<std::string, std::string>;
+        World w;
+        w.rekordbox.push_back(rb("1", "Music/A.mp3"));
+        w.engine.push_back(en("e1", "Music/A.mp3"));
+        w.rekordbox.push_back(rb("2", "Music/B.mp3"));
+        w.engine.push_back(en("e2", "Music/B.mp3"));
+        // A: written "Deep House" in Seabass, the export brought "House"
+        // back. B: rekordbox changed it after Seabass wrote "Disco" long ago
+        // and the mark went stale (it names another genre).
+        w.rekordbox[0].genre = "House";
+        w.engine[0].genre = "Deep House";
+        w.rekordbox[1].genre = "Techno";
+        w.engine[1].genre = "Disco";
+        const std::map<GenreKey, std::string> recorded = {{{"music/a.mp3", "Music/A.mp3"}, "Deep House"},
+                                                          {{"music/b.mp3", "Music/B.mp3"}, "Disco"}};
+        auto base = baselineOf(w);
+        base.declined[genreItemKey("music/a.mp3")] = seabass::domain::seabassGenreMarker("Deep House");
+        base.declined[genreItemKey("music/b.mp3")] = seabass::domain::seabassGenreMarker("Funk");
+        const auto p = planGenres(w, base, true, recorded);
+        const auto conflictOf = [](const EngineUpdateProposal &plan, const std::string &key) {
+            const auto it = std::find_if(plan.conflicts.begin(), plan.conflicts.end(),
+                                         [&](const EngineUpdateConflict &c) { return c.header.key == key; });
+            return it == plan.conflicts.end() ? nullptr : &*it;
+        };
+        const auto tickedOf = [](const EngineUpdateProposal &plan, const std::string &key) {
+            const auto it = std::find_if(plan.metadataToEngine.begin(), plan.metadataToEngine.end(),
+                                         [&](const MetadataEdit &m) { return m.header.key == key; });
+            return it == plan.metadataToEngine.end() ? nullptr : &*it;
+        };
+        // (a) Asks, unticked, rekordbox's genre one answer, Engine's the other.
+        const auto *a = conflictOf(p, genreItemKey("music/a.mp3"));
+        assert(a && !tickedOf(p, genreItemKey("music/a.mp3")) && "the export's genre is asked about, not ticked");
+        assert(a->header.reason == EngineUpdateReason::OriginUnknown && !a->header.checkedByDefault);
+        assert(a->header.reasonText
+               == "rekordbox's genre is not the one Seabass wrote, which Engine DJ still has: rekordbox may have "
+                  "changed it, or an export brought back the old one");
+        assert(a->rekordboxSide == "Set the genre in Engine DJ to \"House\" (rekordbox's)");
+        assert(a->engineSide == "Keep Engine DJ's genre \"Deep House\"");
+        assert(std::get<MetadataEdit>(a->rekordboxChoice[0]).genre == "House" && a->engineChoice.empty());
+        // A mark of another genre is stale: rekordbox changed it, ticked.
+        const auto *b = tickedOf(p, genreItemKey("music/b.mp3"));
+        assert(b && b->header.checkedByDefault && b->header.reason == EngineUpdateReason::RekordboxChanged
+               && b->genre == "Techno" && !conflictOf(p, genreItemKey("music/b.mp3")));
+        // (b) Without the mark (dropped by a Seabass 1.0 save): ticked, and
+        // a row of the plan the DJ sees and can untick, never applied
+        // silently.
+        auto dropped = base;
+        dropped.declined.erase(genreItemKey("music/a.mp3"));
+        const auto q = planGenres(w, dropped, true, recorded);
+        const auto *ticked = tickedOf(q, genreItemKey("music/a.mp3"));
+        assert(ticked && ticked->header.checkedByDefault && !ticked->header.conflict
+               && ticked->header.reason == EngineUpdateReason::RekordboxChanged && ticked->genre == "House"
+               && ticked->header.reasonText == "rekordbox changed the genre" + Since);
+        assert(!conflictOf(q, genreItemKey("music/a.mp3")));
+        assert(q.engineOwnKept.empty() && "nothing else is planned for it");
+        std::cout << "a genre Seabass wrote asks when rekordbox's differs; without the mark it is ticked OK\n";
+    }
+
     // Genre (#368, §2 of the plan): compared folded, written onto Engine
     // alone, the record's genre the companion's for the exact path.
     {

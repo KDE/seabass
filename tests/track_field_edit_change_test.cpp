@@ -1648,8 +1648,8 @@ int main(int argc, char **argv)
 
     // 26. A genre (#370) set, set again in other capitals, cleared and set
     //     anew lands in all three catalogs and every reader reads it back;
-    //     the change says it wrote the file's genre (for the record), and
-    //     nothing for the rating and comment ledger.
+    //     the change says it wrote the file's genre (for the record's
+    //     companion), and the genre alone for the record's mark.
     if (runs(26)) {
         FixtureStick s(fixture, "seabass_track_edit_genre");
         const std::string file = s.threeCatalogTrack().filePath;
@@ -1665,7 +1665,9 @@ int main(int argc, char **argv)
             assert(result.error.isEmpty() && result.appliedIds == QStringList{change->id()});
             expectGenreEverywhere(s, file, genre);
             assert(change->genresWritten() == std::vector<std::string>{file});
-            assert(change->rekordboxWrites().empty() && "a genre is no rating or comment for the ledger");
+            const auto writes = change->rekordboxWrites();
+            assert(writes.size() == 1 && writes[0].filePath == file && writes[0].genre == genre && !writes[0].rating
+                   && !writes[0].comment && "the genre for the record's mark, and no rating or comment");
         }
         assert(genreChange(s, file, "x")->description() == QStringLiteral("Set the genre of \"T\" to \"x\""));
         assert(genreChange(s, file, "")->description() == QStringLiteral("Clear the genre of \"T\""));

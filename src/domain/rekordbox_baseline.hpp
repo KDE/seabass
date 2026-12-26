@@ -323,6 +323,10 @@ struct SeabassWrite
     std::optional<int> rating;
     // The comment written; nullopt when none was, "" when one was cleared.
     std::optional<std::string> comment;
+    // The genre written (#370); nullopt when none was, "" when one was
+    // cleared. The genre itself goes into the record's companion; the
+    // record keeps only seabassGenreMarker(genre) as a declined entry.
+    std::optional<std::string> genre;
 };
 
 // The origin ledger: each written track's cues become the written set,
@@ -331,7 +335,8 @@ struct SeabassWrite
 // comment the written one, with seabassCommentMarker(comment) as the
 // record's declined entry under the comment's key: the record's tracks
 // have no place for a comment's origin, its declined entries take any
-// text (#108). Every
+// text (#108). A genre written leaves seabassGenreMarker(genre) under
+// genreItemKey(pathKey) the same way (#370). Every
 // row of the track's pathKey is updated. The written values are what the
 // rekordbox side holds for those items now, so they are a valid base for
 // them whether or not the baseline is current. Returns the pathKeys of
@@ -345,6 +350,20 @@ std::vector<std::string> recordSeabassWrites(RekordboxBaseline &baseline, const 
 // Never equal to a state hash, so no decline is taken for it; a Seabass
 // build without it reads it as a decline that never matches.
 std::string seabassCommentMarker(const std::string &comment);
+
+// A track's genre (#368): "genre:<pathKey>". Outside the record's grammar
+// (parseItemKey gives nullopt): the record's companion keeps the genres
+// (rekordbox_baseline_more_file.hpp), and the record keeps only a decline
+// of the item, under this key, with rekordbox's genre folded as its state,
+// or the mark of a genre Seabass wrote.
+std::string genreItemKey(const std::string &pathKey);
+
+// The declined entry that says Seabass wrote `genre` into export.pdb
+// (#370), built as seabassCommentMarker is, and as stale and harmless once
+// rekordbox's genre moves on. Seabass 1.0 skips a declined entry it cannot
+// parse the key of, so it reads the record and drops the entry when it
+// writes it again.
+std::string seabassGenreMarker(const std::string &genre);
 
 // Puts back, in `next`, the value `previous` had for each item in `keys`
 // (itemKey grammar; anything else is ignored), so the item comes up again

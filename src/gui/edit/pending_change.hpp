@@ -60,6 +60,9 @@ struct RekordboxWrite
     // The comment written into export.pdb; nullopt when none was. An
     // empty string is a comment cleared.
     std::optional<std::string> comment;
+    // The genre written into export.pdb (#370); nullopt when none was, ""
+    // when one was cleared.
+    std::optional<std::string> genre;
 };
 
 // Why a change was skipped or left alone, as far as the page it was chosen

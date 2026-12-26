@@ -425,13 +425,15 @@ std::vector<BackupTarget> TrackFieldEditChange::filesToBackup(SaveContext &ctx) 
 // from it and Sync asks rather than copying it over the edit (#108).
 std::vector<RekordboxWrite> TrackFieldEditChange::rekordboxWrites() const
 {
-    if (!m_wroteRekordboxSide || m_value.field == TrackField::Genre) {
+    if (!m_wroteRekordboxSide) {
         return {};
     }
     RekordboxWrite write;
     write.filePath = m_filePath;
     if (m_value.field == TrackField::Rating) {
         write.rating = m_value.rating.value_or(0);
+    } else if (m_value.field == TrackField::Genre) {
+        write.genre = m_value.text;
     } else {
         write.comment = m_value.text;
     }

@@ -735,6 +735,9 @@ std::vector<std::string> recordSeabassWrites(RekordboxBaseline &baseline, const 
         if (found && write.comment) {
             baseline.declined[commentItemKey(write.pathKey)] = seabassCommentMarker(*write.comment);
         }
+        if (found && write.genre) {
+            baseline.declined[genreItemKey(write.pathKey)] = seabassGenreMarker(*write.genre);
+        }
         if (!found) {
             unlisted.push_back(write.pathKey);
         }
@@ -752,6 +755,16 @@ std::string seabassCommentMarker(const std::string &comment)
     char text[17];
     std::snprintf(text, sizeof text, "%016llx", static_cast<unsigned long long>(hash));
     return std::string("written ") + text;
+}
+
+std::string genreItemKey(const std::string &pathKey)
+{
+    return "genre:" + pathKey;
+}
+
+std::string seabassGenreMarker(const std::string &genre)
+{
+    return seabassCommentMarker(genre);
 }
 
 void keepPreviousItems(RekordboxBaseline &next, const RekordboxBaseline *previous, const std::set<std::string> &keys)

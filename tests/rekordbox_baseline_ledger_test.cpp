@@ -25,6 +25,8 @@
 //    (seabassCommentMarker), so Sync after Rekordbox Export asks when an
 //    export brings rekordbox's old one back. The rating and the cues are
 //    left as they were.
+// 5b. The mark of a genre Seabass wrote (#370) is carried by a save that
+//    did not offer its track while rekordbox holds that genre exactly.
 // 6. A playlist made on the rekordbox side over a current baseline
 //    (#404): no cue, rating or comment written, but export.pdb's sequence
 //    moves, and the baseline follows it, or the record is behind
@@ -384,6 +386,44 @@ int main(int argc, char **argv)
         assert(!b->declined.count("comment:" + p.k2) && "no mark for a track not edited");
         secondTrackAsPlanted(*b, p.k2);
         std::cout << "case 5 (a comment edit is recorded with Seabass's mark) OK\n";
+    }
+
+    // 5b. The mark of a genre Seabass wrote (#370) is carried by a save
+    //     that did not offer its track while rekordbox still holds the
+    //     genre it stands for, exactly, and read; not once rekordbox holds
+    //     another, nor where its genre could not be read. A genre's
+    //     ordinary decline is left to nextBaseline, as before.
+    {
+        const std::string stick = "/media/STICK";
+        const auto track = [&](const std::string &name, const std::string &genre, bool unread = false) {
+            domain::Track t;
+            t.filePath = stick + "/Contents/" + name;
+            t.genre = genre;
+            t.genreUnread = unread;
+            return t;
+        };
+        const std::vector<domain::Track> rekordbox = {track("a.mp3", "Deep House"), track("b.mp3", "Techno"),
+                                                      track("c.mp3", "house"), track("d.mp3", "", true)};
+        domain::RekordboxBaseline record;
+        const auto key = [](const std::string &name) { return domain::genreItemKey("contents/" + name); };
+        record.declined = {{key("a.mp3"), domain::seabassGenreMarker("Deep House")},
+                           {key("b.mp3"), domain::seabassGenreMarker("Disco")},
+                           {key("c.mp3"), domain::seabassGenreMarker("House")},
+                           {key("d.mp3"), domain::seabassGenreMarker("")},
+                           {key("e.mp3"), domain::seabassGenreMarker("Gone")},
+                           {domain::genreItemKey("contents/a.mp3x"), "genre:techno"}};
+        std::map<std::string, std::string> declined;
+        carryRememberedAnswers(stick, rekordbox, &record, {}, declined);
+        assert(declined.size() == 1 && declined.count(key("a.mp3"))
+               && declined.at(key("a.mp3")) == domain::seabassGenreMarker("Deep House")
+               && "only the mark of the genre rekordbox still holds, spelled the same, is carried");
+        std::map<std::string, std::string> answered = {{key("a.mp3"), "genre:house"}};
+        carryRememberedAnswers(stick, rekordbox, &record, {}, answered);
+        assert(answered.at(key("a.mp3")) == "genre:house" && "an answer this save gave stays");
+        std::map<std::string, std::string> applied;
+        carryRememberedAnswers(stick, rekordbox, &record, {key("a.mp3")}, applied);
+        assert(applied.empty() && "nor over an item this save applied");
+        std::cout << "case 5b (a genre's mark is carried while rekordbox holds the genre written) OK\n";
     }
 
     // 6. A playlist made on the rekordbox side over a current baseline.

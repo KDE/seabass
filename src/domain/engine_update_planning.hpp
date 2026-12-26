@@ -467,11 +467,7 @@ struct AnalysisEdit
 
 std::string analysisItemKey(AnalysisEdit::Part part, const std::string &pathKey);
 
-// A track's genre (#368): "genre:<pathKey>". Outside the record's grammar
-// (parseItemKey gives nullopt): the record's companion keeps the genres
-// (rekordbox_baseline_more_file.hpp), and the record keeps only a decline
-// of the item, under this key, with rekordbox's genre folded as its state.
-std::string genreItemKey(const std::string &pathKey);
+// genreItemKey(pathKey), a track's genre (#368): rekordbox_baseline.hpp.
 // The ONE question about every track whose genres differ and whose genre
 // nothing recorded (the first Sync, a track new to the record, a genre
 // Engine lacks where both had one, as a new Engine library beside an old
