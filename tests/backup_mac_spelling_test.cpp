@@ -38,6 +38,36 @@ void check(bool ok, const std::string &what)
     }
 }
 
+// What the disk the fake sticks are on keeps apart. APFS, a Mac's own disk,
+// stores and lists a name as it was written but opens it by either spelling
+// of an accent, and in either case: there a stick or a backup with a name in
+// both spellings, or in two cases, cannot be made. Those checks run on Linux
+// and Windows; on a Mac the test says each one it does not check.
+bool spellingsApart = true;  // a name written composed is not there decomposed
+bool casesApart = true;      // nor in another case
+const std::string OneFile = "this disk keeps one file under both spellings of an accent";
+const std::string OneCase = "this disk keeps one file under two names that differ in case and accent storage";
+
+// False, and says what is not checked and why, where it cannot be.
+bool runsHere(bool runs, const std::string &what, const std::string &why)
+{
+    if (!runs) {
+        std::cout << "not checked here: " << what << ": " << why << "\n";
+    }
+    return runs;
+}
+
+// Whether a disk keeps two names apart: one written, the other not there.
+bool keepsApart(const std::string &one, const std::string &other)
+{
+    const fs::path folder = seabass::testing::scratchRoot() / "seabass_backup_mac_spelling_probe";
+    fs::remove_all(folder);
+    writeFile(folder / seabass::pathFromUtf8(one), "probe", 1'700'000'000);
+    const bool apart = !fs::exists(folder / seabass::pathFromUtf8(other));
+    fs::remove_all(folder);
+    return apart;
+}
+
 const std::string Artist = "Beyonc\xC3\xA9";
 const std::string Song = "Caf\xC3\xA9.mp3";
 
@@ -131,6 +161,10 @@ struct MacBackup
 
 int main()
 {
+    spellingsApart = keepsApart(Song, decompose(Song));
+    casesApart = keepsApart("a.mp3", "A.mp3");
+    std::cout << "the scratch disk keeps two spellings apart: " << spellingsApart << ", two cases: " << casesApart << "\n";
+
     // Onto the stick it was made of: every file where it was, and no
     // second copy beside it.
     for (const bool exact : {false, true}) {
@@ -151,7 +185,7 @@ int main()
     // A stick with both spellings, the second as a restore without Exact
     // left it: an exact restore writes the backup's own spelling, removes
     // neither, and names the one it kept.
-    {
+    if (runsHere(spellingsApart, "both on the stick", OneFile)) {
         MacBackup f("both-on-stick");
         writeStick(f.target, false);
         const std::string song = "Contents/" + Artist + "/" + Song;
@@ -184,7 +218,7 @@ int main()
 
     // A backup that holds both spellings, onto a stick with the composed
     // one: each file under its own name, neither over the other.
-    {
+    if (runsHere(spellingsApart, "twins", OneFile)) {
         const std::string song = "Contents/" + Artist + "/" + Song;
         MacBackup f("twins", {{song, "the composed twin"}});
         writeStick(f.target, false);
@@ -200,7 +234,7 @@ int main()
     // spelling of the second opens the first, which a file of that name
     // stands in for here. The second song goes under its own name, and
     // never over the first.
-    {
+    if (runsHere(spellingsApart && casesApart, "case and accent", OneCase)) {
         const std::string upper = "Contents/CAF\xC3\x89.mp3";
         const std::string lower = "Contents/caf\xC3\xA9.mp3";
         MacBackup f("case-and-accent", {{upper, "upper"}, {decompose(lower), "lower"}});
@@ -219,7 +253,7 @@ int main()
     // An exact restore keeps a file that differs from one of the backup in
     // accent storage and case. (A stick cannot hold it beside the song's
     // composed spelling: exFAT and FAT32 take the two for one name.)
-    {
+    if (runsHere(casesApart, "case extra", OneCase)) {
         MacBackup f("case-extra");
         writeStick(f.target, false);
         const fs::path folder = f.target / seabass::pathFromUtf8("Contents/" + Artist);
@@ -236,6 +270,9 @@ int main()
     // never writes one over the other.
     for (const bool withFirst : {false, true}) {
         const std::string what = std::string("both in the backup, on a Mac, onto ") + (withFirst ? "the first" : "an empty stick");
+        if (!runsHere(spellingsApart, what, OneFile)) {
+            continue;
+        }
         const std::string song = "Contents/" + Artist + "/" + Song;
         MacBackup f(withFirst ? "twins-mac-first" : "twins-mac-empty", {{song, "the composed twin"}});
         if (withFirst) {
@@ -260,7 +297,7 @@ int main()
     // accented song and folder twice. On a Mac, the same song twice is
     // written once; only two files of one name whose content differs are
     // refused. Folders never are.
-    {
+    if (runsHere(spellingsApart, "B3-M1", OneFile)) {
         const std::string differs = "Contents/" + Artist + "/" + Song;
         std::map<std::string, std::string> composedToo;
         for (const auto &[path, bytes] : music()) {
