@@ -4730,7 +4730,12 @@ void testTwinRowAnswer(const fs::path &fixture)
     };
     const auto stick = testing::makeEngineChangeStick(fixture, "export_sync_twin_row");
     const auto twins = testing::makeTwinFiles(stick.root, "row");
+#if defined(__linux__)
     need(twins.has_value(), "the two files are made");
+#endif
+    if (!twins) {
+        return;  // makeTwinFiles() has said so: on a Mac's own disk the two are one file
+    }
     const std::string third = "Contents/Twins/thirdtr\xC3\xA9.mp3";
     std::ofstream(stick.root / pathFromUtf8(third), std::ios::binary) << "the third one";
     fs::remove(stick.root / pathFromUtf8(twins->decomposed));
