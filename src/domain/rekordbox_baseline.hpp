@@ -360,9 +360,9 @@ std::string genreItemKey(const std::string &pathKey);
 
 // The declined entry that says Seabass wrote `genre` into export.pdb
 // (#370), built as seabassCommentMarker is, and as stale and harmless once
-// rekordbox's genre moves on. Seabass 1.0 skips a declined entry it cannot
-// parse the key of, so it reads the record and drops the entry when it
-// writes it again.
+// rekordbox's genre moves on. Seabass 1.0 reads it as any declined entry;
+// its other saves keep it, and its Sync drops it, as it keeps only the
+// declines of items it offered (engine_update_planning.cpp, planGenre).
 std::string seabassGenreMarker(const std::string &genre);
 
 // Puts back, in `next`, the value `previous` had for each item in `keys`

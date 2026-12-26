@@ -4101,11 +4101,15 @@ private:
             // #370: Seabass wrote the recorded genre into every library (a
             // Browse edit), so an export that brought rekordbox's old genre
             // back reads exactly like rekordbox changing it: ask, as the
-            // comment does (#108). The limit, the comment marker's too: a
-            // save by Seabass 1.0 drops the marker it cannot parse, and the
-            // record and Engine still agree, so after the next export the
-            // branch below ticks "rekordbox changed the genre" and the edit
-            // goes unless the DJ unticks the row.
+            // comment does (#108). The limit: a Sync by Seabass 1.0 drops
+            // the mark (it keeps only the declines of items it offered, and
+            // it offers no genre). Any 1.0 save also leaves the record of an
+            // unknown author and the companion unbound, so the next Sync
+            // here still asks. Once a Sync here has recorded the genre
+            // again without the mark, an export that brings the old one
+            // back is ticked by the branch below as "rekordbox changed the
+            // genre": a row the DJ sees and can untick, never applied
+            // silently.
             ask(EngineUpdateReason::OriginUnknown,
                 "rekordbox's genre is not the one Seabass wrote, which " + engineName
                     + " still has: rekordbox may have changed it, or an export brought back the old one");

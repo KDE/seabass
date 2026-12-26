@@ -4425,8 +4425,8 @@ int main()
     // #370: a genre Seabass wrote into every library (a Browse edit) leaves
     // its mark in the record (seabassGenreMarker under the genre's key). An
     // export that brings rekordbox's old genre back then reads like
-    // rekordbox changing it: with the mark the sync asks, unticked; without
-    // it (a Seabass 1.0 save dropped it) the row is ticked, and shown.
+    // rekordbox changing it: with the mark the sync asks, unticked; with the
+    // mark gone the row is ticked, and shown.
     {
         using GenreKey = std::pair<std::string, std::string>;
         World w;
@@ -4471,9 +4471,11 @@ int main()
         const auto *b = tickedOf(p, genreItemKey("music/b.mp3"));
         assert(b && b->header.checkedByDefault && b->header.reason == EngineUpdateReason::RekordboxChanged
                && b->genre == "Techno" && !conflictOf(p, genreItemKey("music/b.mp3")));
-        // (b) Without the mark (dropped by a Seabass 1.0 save): ticked, and
-        // a row of the plan the DJ sees and can untick, never applied
-        // silently.
+        // (b) The mark gone, the record in step and the genre recorded: the
+        // state after a Seabass 1.0 Sync dropped the mark and a later Sync
+        // here recorded the genre again (any 1.0 save alone leaves the
+        // record of an unknown author, and that asks). Ticked, and a row of
+        // the plan the DJ sees and can untick, never applied silently.
         auto dropped = base;
         dropped.declined.erase(genreItemKey("music/a.mp3"));
         const auto q = planGenres(w, dropped, true, recorded);
