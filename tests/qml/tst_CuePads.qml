@@ -86,7 +86,7 @@ TestCase {
              {state: "loop", name: "Round", positionMs: 80050, canEdit: false, refusal: "Pad 2 is a loop. Loops cannot be changed here."},
              {state: "elsewhere", name: "Bass", positionMs: 30050, libraries: ["DeviceLibrary: no cue", "Engine DJ: 0:30.050"],
               differs: true},
-             {state: "taken", name: "", positionMs: 90050, unsaved: true, change: "Hot cue 4 set at 1:30"},
+             {state: "taken", name: "", positionMs: 90050, unsaved: true, isNew: true, change: "Hot cue 4 set at 1:30"},
              {state: "cleared", unsaved: true, change: "Hot cue 5 cleared"}][i] || {}));
     }
     Component {
@@ -203,37 +203,25 @@ TestCase {
             mouseClick(pad);
         }
     }
-    // The menu of a pad, open.
+    // The panel of a pad, open.
     function menuOf(bar, pad) {
-        const menu = findChild(bar, "cuePadMenu");
-        verify(menu !== null);
-        tryCompare(menu, "visible", false);
+        const panel = findChild(bar, "cuePadPanel");
+        verify(panel !== null);
+        tryCompare(panel, "visible", false);
         mouseClick(pad, pad.width / 2, pad.height / 2, Qt.RightButton);
-        tryCompare(menu, "opened", true);
+        tryCompare(panel, "opened", true);
         waitForPolish(pad.Window.window);
-        return menu;
+        return panel;
     }
-    function entry(menu, name) {
-        for (let i = 0; i < menu.count; ++i) {
-            if (menu.itemAt(i).objectName === name) {
-                return menu.itemAt(i);
-            }
-        }
-        fail("no entry " + name);
-        return null;
-    }
-    // An entry chosen. The keys are the pads' again once the menu has faded.
-    function choose(menu, name) {
-        mouseClick(entry(menu, name));
-        tryCompare(menu, "visible", false);
+    // One of its actions chosen. The keys are the pads' again once it is gone.
+    function choose(panel, name) {
+        mouseClick(part(panel, name));
+        tryCompare(panel, "visible", false);
     }
     // The panel of a pad, open with the keyboard in the name.
     function panelOf(bar, pad) {
-        choose(menuOf(bar, pad), "cuePadLabel");
-        const panel = findChild(bar, "cuePadPanel");
-        tryCompare(panel, "opened", true);
+        const panel = menuOf(bar, pad);
         tryCompare(part(panel, "cuePadNameField"), "activeFocus", true);
-        waitForPolish(pad.Window.window);
         return panel;
     }
     function ways() {
@@ -249,7 +237,7 @@ TestCase {
         // Cleared and not saved: free again.
         press(t, data.tag, 5);
         compare(t.pads.sets, [[6, 60120], [5, 60120]]);
-        compare(findChild(t.bar, "cuePadMenu").visible, false, "nor a menu");
+        compare(findChild(t.bar, "cuePadPanel").visible, false, "nor a menu");
         compare(t.player.jumps, []);
         compare(t.player.seeks, [], "and the player stays where it is");
     }
@@ -381,12 +369,12 @@ TestCase {
         // The menu says it too, where a cue cannot be changed at all.
         const menu = menuOf(t.bar, t.pad(1));
         const never = data.tag !== "thrown by hand";
-        compare(entry(menu, "cuePadRefusal").text, never ? data.text : "");
-        for (const name of ["cuePadMove", "cuePadClear", "cuePadLabel"]) {
-            compare(entry(menu, name).enabled, !never, name);
+        compare(part(menu, "cuePadRefusal").text, never ? data.text : "");
+        for (const name of ["cuePadNameField", "cuePadColors", "cuePadMove", "cuePadClear"]) {
+            compare(part(menu, name).enabled, !never, name);
         }
         if (!never) {
-            compare(entry(menu, "cuePadMove").text, "Move Here", "no place yet");
+            compare(part(menu, "cuePadMove").text, "Move Here", "no place yet");
         }
         menu.close();
         tryCompare(menu, "visible", false);
@@ -408,8 +396,8 @@ TestCase {
         compare(t.status.text, "Hot cue 6 was not set: the stick is not here.");
         press(t, "click", 1);
         compare(t.status.text, "");
-        t.pads.unsavedText = "2 unsaved changes. Save them in Browse Library.";
-        compare(t.status.text, "2 unsaved changes. Save them in Browse Library.");
+        t.pads.unsavedText = "2 unsaved changes.";
+        compare(t.status.text, "2 unsaved changes.");
         t.pads.message = "Hot cue 6 was not set: the stick is not here.";
         t.popup.close();
         tryCompare(t.popup, "visible", false);
@@ -457,22 +445,29 @@ TestCase {
             compare(t.status.text, "");
             change();
             compare(t.status.text, "Open this track in Browse Library to set hot cues.");
-            compare(findChild(t.bar, "cuePadMenu").visible, false);
+            compare(findChild(t.bar, "cuePadPanel").visible, false);
         }
     }
 
     // ---- A pad's menu ---------------------------------------------------------
 
     function test_takeBack_data() {
-        return [{tag: "right click"}, {tag: "long press"}, {tag: "touch and hold"}, {tag: "menu key"}];
+        return [{tag: "menu button"}, {tag: "tap on the menu button"}, {tag: "right click"}, {tag: "long press"},
+                {tag: "touch and hold"}, {tag: "menu key"}];
     }
     function test_takeBack(data) {
         const t = open();
-        const menu = findChild(t.bar, "cuePadMenu");
+        const menu = findChild(t.bar, "cuePadPanel");
         verify(menu !== null);
         const ask = (number) => {
             const pad = t.pad(number);
-            if (data.tag === "right click") {
+            const button = findChild(pad, "cuePadMenuButton");
+            if (data.tag === "menu button") {
+                mouseClick(button);
+            } else if (data.tag === "tap on the menu button") {
+                touchEvent(button).press(0, button).commit();
+                touchEvent(button).release(0, button).commit();
+            } else if (data.tag === "right click") {
                 mouseClick(pad, pad.width / 2, pad.height / 2, Qt.RightButton);
             } else if (data.tag === "long press") {
                 mousePress(pad);
@@ -489,10 +484,11 @@ TestCase {
         };
         ask(4);
         tryCompare(menu, "opened", true);
+        waitForPolish(testCase.Window.window);
         compare(t.player.jumps.length + t.player.seeks.length + t.pads.sets.length, 0, "the pad itself was not pressed");
         keyClick(Qt.Key_6);
         compare(t.pads.sets, [], "a digit is not a pad while the menu is open");
-        compare(entry(menu, "cuePadTakeBack").text, "Take Back");
+        compare(part(menu, "cuePadTakeBack").text, "Take Back New Cue", "all of it goes");
         choose(menu, "cuePadTakeBack");
         compare(t.pads.taken, [4]);
         tryCompare(menu, "visible", false);
@@ -501,16 +497,19 @@ TestCase {
             wait(50);
             compare(menu.visible, false, "nothing to change on a free pad");
         }
+        // Saved before and changed since: back to what is on the stick.
+        t.pads.pads = t.pads.pads.map((pad) => pad.pad === 1 ? Object.assign({}, pad, {unsaved: true}) : pad);
+        compare(part(menuOf(t.bar, t.pad(1)), "cuePadTakeBack").text, "Take Back");
     }
 
     // What each pad's menu offers, and the lines above.
     function test_theMenuOfEachPad_data() {
-        const all = ["cuePadMove", "cuePadClear", "cuePadLabel"];
+        const all = ["cuePadNameField", "cuePadColors", "cuePadMove", "cuePadClear"];
         return [
             {tag: "taken", pad: 1, offers: all, usable: true, about: "", refusal: ""},
             {tag: "loop", pad: 2, offers: all, usable: false, about: "",
              refusal: "Pad 2 is a loop. Loops cannot be changed here."},
-            {tag: "libraries differ", pad: 3, offers: ["cuePadMove", "cuePadClear", "cuePadEverywhere", "cuePadLabel"], usable: true,
+            {tag: "libraries differ", pad: 3, offers: all.concat("cuePadEverywhere"), usable: true,
              about: "DeviceLibrary: no cue\nEngine DJ: 0:30.050", refusal: ""},
             {tag: "not saved", pad: 4, offers: all.concat("cuePadTakeBack"), usable: true,
              about: "Not saved yet: Hot cue 4 set at 1:30", refusal: ""},
@@ -522,28 +521,23 @@ TestCase {
         const t = open();
         const menu = menuOf(t.bar, t.pad(data.pad));
         const offered = [];
-        for (let i = 0; i < menu.count; ++i) {
-            const item = menu.itemAt(i);
-            if (item.objectName === "cuePadLibraries" || item.objectName === "cuePadRefusal") {
-                compare(item.enabled, false, "to read, not to choose");
-                compare(item.visible, item.text.length > 0);
-            } else if (item.visible) {
-                offered.push(item.objectName);
-                compare(item.enabled, data.usable, item.text);
-            } else {
-                verify(!item.enabled && item.height === 0, item.text + " is out of the way");
+        for (const name of ["cuePadNameField", "cuePadColors", "cuePadMove", "cuePadClear", "cuePadEverywhere", "cuePadTakeBack"]) {
+            const item = part(menu, name);
+            if (item.visible) {
+                offered.push(name);
+                compare(item.enabled, data.usable, name);
             }
         }
         compare(offered, data.offers);
-        compare(entry(menu, "cuePadLibraries").text, data.about);
-        compare(entry(menu, "cuePadRefusal").text, data.refusal);
+        compare(part(menu, "cuePadLibraries").text, data.about);
+        compare(part(menu, "cuePadRefusal").text, data.refusal);
     }
 
     // Move Here goes where the line was when the pad went down, and says where.
     function test_moveHere() {
         const t = open();
         let menu = menuOf(t.bar, t.pad(1));
-        compare(entry(menu, "cuePadMove").text, "Move Here (1:00.170)", "as the libraries will have it");
+        compare(part(menu, "cuePadMove").text, "Move Here (1:00.170)", "as the libraries will have it");
         choose(menu, "cuePadMove");
         compare(t.pads.moves, [[1, 60120]]);
         compare(t.player.jumps, []);
@@ -609,7 +603,8 @@ TestCase {
             {tag: "no name", name: "", choice: -1, labels: [[1, "", undefined]]},
             {tag: "the colour", name: "Drop", choice: 2, labels: [[1, undefined, "#f4d338"]]},
             {tag: "default colour", name: "Drop", choice: 0, labels: [[1, undefined, ""]]},
-            {tag: "both", name: "Break", choice: 9, labels: [[1, "Break", "#1571e2"]]},
+            // Each with its own click or key.
+            {tag: "both", name: "Break", choice: 9, labels: [[1, "Break", undefined], [1, undefined, "#1571e2"]]},
         ];
     }
     function test_nameAndColour(data) {
@@ -629,6 +624,9 @@ TestCase {
             mouseClick(part(panel, "cuePadColor" + data.choice));
             compare(part(panel, "cuePadColor" + data.choice).chosen, true);
             compare(part(panel, "cuePadColor1").chosen, false);
+            compare(t.pads.labels, data.labels, "with the click");
+            compare(panel.opened, true, "and the panel stays");
+            field.forceActiveFocus();
         }
         keyClick(Qt.Key_Return);
         compare(t.pads.labels, data.labels);
@@ -648,8 +646,9 @@ TestCase {
         keyClick(Qt.Key_Tab);
         keyClick(Qt.Key_Right);
         keyClick(Qt.Key_Right);
-        compare(part(panel, "cuePadColor2").chosen, true);
+        compare(t.pads.labels, [], "the arrows only go along");
         keyClick(Qt.Key_Return);
+        compare(part(panel, "cuePadColor2").chosen, true);
         compare(t.pads.labels, [[1, undefined, "#ef8130"]]);
     }
 
@@ -687,8 +686,8 @@ TestCase {
         let field = part(panel, "cuePadNameField");
         compare(field.text, long, "shown whole");
         mouseClick(part(panel, "cuePadColor0"));
-        mouseClick(part(panel, "cuePadPanelKeep"));
         compare(t.pads.labels, [[1, undefined, ""]], "and kept");
+        keyClick(Qt.Key_Escape);
         tryCompare(panel, "visible", false);
 
         panel = panelOf(t.bar, t.pad(4));
@@ -696,9 +695,107 @@ TestCase {
             keyClick("a");
         }
         compare(field.text.length, 60);
-        mouseClick(part(panel, "cuePadPanelCancel"));
+        keyClick(Qt.Key_Escape);
         tryCompare(panel, "visible", false);
-        compare(t.pads.labels.length, 1, "Cancel keeps nothing");
+        compare(t.pads.labels.length, 1, "Escape keeps nothing");
+    }
+
+    // A click beside the panel keeps the name, closes the panel and nothing
+    // else: the waveform stays, and nothing is pressed.
+    function test_aClickBesideThePanelKeepsTheName() {
+        const t = open();
+        for (const beside of ["the waveform", "the window"]) {
+            const panel = panelOf(t.bar, t.pad(1));
+            keyClick("x");
+            if (beside === "the window") {
+                mouseClick(testCase, 3, 3);
+            } else {
+                mouseClick(part(t.popup, "zoomArea"), 20, 20);
+            }
+            tryCompare(panel, "visible", false);
+            compare(t.popup.opened, true, beside);
+        }
+        compare(t.pads.labels, [[1, "x", undefined], [1, "x", undefined]]);
+        compare(t.player.seeks, []);
+        // As before, with nothing over it.
+        mouseClick(testCase, 3, 3);
+        tryCompare(t.popup, "visible", false);
+    }
+
+    // ---- The name, on the pad ---------------------------------------------------
+
+    function nameEditOf(t, number) {
+        const area = findChild(t.pad(number), "cuePadNameArea");
+        mouseClick(area);
+        const edit = findChild(t.bar, "cuePadNameEdit");
+        tryCompare(edit, "opened", true);
+        const field = edit.contentItem;
+        tryCompare(field, "activeFocus", true);
+        return {edit: edit, field: field, area: area};
+    }
+    function test_aClickOnTheNameEditsIt_data() {
+        return [{tag: "enter", kept: true}, {tag: "a click on another pad", kept: true}, {tag: "a click on the waveform", kept: true},
+                {tag: "escape", kept: false}];
+    }
+    function test_aClickOnTheNameEditsIt(data) {
+        const t = open();
+        const e = nameEditOf(t, 1);
+        compare(e.area.cursorShape, Qt.IBeamCursor);
+        compare(t.player.jumps, [], "the pad was not pressed");
+        compare(e.field.selectedText, "Drop", "all of it");
+        const playing = t.player.playing;
+        keyClick("7");
+        keyClick(Qt.Key_Space);
+        keyClick("1");
+        keyClick("x");
+        keyClick(Qt.Key_Left);
+        keyClick(Qt.Key_Delete);
+        compare(e.field.text, "7 1", "the keys are the field's");
+        compare([t.player.jumps, t.pads.sets, t.pads.cleared, t.player.playing], [[], [], [], playing]);
+        if (data.tag === "enter") {
+            keyClick(Qt.Key_Return);
+        } else if (data.tag === "escape") {
+            keyClick(Qt.Key_Escape);
+        } else {
+            mouseClick(data.tag === "a click on another pad" ? t.pad(6) : part(t.popup, "zoomArea"), 30, 5);
+        }
+        tryCompare(e.edit, "visible", false);
+        compare(t.pads.labels, data.kept ? [[1, "7 1", undefined]] : []);
+        compare([t.player.seeks, t.pads.sets], [[], []], "a click elsewhere only keeps");
+        compare(t.popup.opened, true);
+        keyClick(Qt.Key_1);
+        compare(t.player.jumps, [1], "the digits are the pads' again");
+    }
+    // The number and the pad beside the name jump, however long the name.
+    function test_onlyTheNameIsEdited() {
+        const pads = testCase.padMaps();
+        pads[0].name = "A name far too long for any pad, whatever the window is";
+        const t = open({pads: {pads: pads}});
+        const edit = findChild(t.bar, "cuePadNameEdit");
+        const pad = t.pad(1);
+        const area = findChild(pad, "cuePadNameArea");
+        const at = area.mapToItem(pad, 0, 0).x;
+        const button = findChild(pad, "cuePadMenuButton");
+        const end = button.mapToItem(pad, 0, 0).x;
+        verify(end - at - area.width >= Theme.scaled(5), "room beside it: " + (end - at - area.width));
+        mouseClick(pad, at / 2, pad.height / 2);
+        mouseClick(pad, (at + area.width + end) / 2, pad.height / 2);
+        compare(t.player.jumps, [1, 1]);
+        compare(edit.visible, false);
+        // No name, and one that cannot be changed: all of the pad jumps.
+        for (const number of [4, 2]) {
+            const its = findChild(t.pad(number), "cuePadName");
+            mouseClick(t.pad(number), its.mapToItem(t.pad(number), 4, 0).x, t.pad(number).height / 2);
+            compare(edit.visible, false);
+        }
+        compare(t.player.jumps.concat(t.player.seeks).length, 4);
+        // Another track: what was typed is not this one's name.
+        const e = nameEditOf(t, 1);
+        keyClick("x");
+        t.player.changeTrack();
+        tryCompare(e.edit, "visible", false);
+        compare(t.pads.labels, []);
+        compare(t.status.text, "Another track is loaded now, so the name was not kept.");
     }
 
     // Refused, the panel stays with what was typed; with another track it goes.
@@ -716,7 +813,7 @@ TestCase {
         compare(part(panel, "cuePadNameField").text, "x");
         t.player.changeTrack();
         tryCompare(panel, "visible", false);
-        compare(t.status.text, "Another track is loaded now, so the name and colour were not kept.");
+        compare(t.status.text, "Another track is loaded now, so the name was not kept.");
         compare(t.pads.labels.length, 1);
     }
 
@@ -835,7 +932,7 @@ TestCase {
                                              + ".png");
             }
         };
-        pads.unsavedText = "2 unsaved changes. Save them in Browse Library.";
+        pads.unsavedText = "2 unsaved changes.";
         shot("unsaved");
         const bar = part(popup, "cuePadBar");
         const inside = (over, name) => {
@@ -858,9 +955,11 @@ TestCase {
             const menu = menuOf(bar, part(popup, "cuePad" + number));
             inside(menu, "the menu of pad " + number);
             for (const note of ["cuePadLibraries", "cuePadRefusal"]) {
-                const item = entry(menu, note);
+                const item = part(menu, note);
+                const itsEnd = item.mapToItem(menu.contentItem, 0, item.height).y;
+                verify(!item.visible || itsEnd <= menu.availableHeight + 0.5, note + " in the panel");
                 verify(note !== "cuePadLibraries" || number !== 1 || item.text.split("\n").length === 4, "a line for each library");
-                verify(!item.visible || item.contentItem.contentHeight <= item.contentItem.height + 0.5, note + " is whole");
+                verify(!item.visible || item.contentHeight <= item.height + 0.5, note + " is whole");
             }
             if (what.length > 0) {
                 shot(what);
@@ -871,7 +970,7 @@ TestCase {
         for (const number of [1, 8]) {
             const panel = panelOf(bar, part(popup, "cuePad" + number));
             inside(panel, "the panel of pad " + number);
-            for (const name of ["cuePadNameField", "cuePadColor0", "cuePadColor" + (panel.choices.length - 1), "cuePadPanelKeep"]) {
+            for (const name of ["cuePadNameField", "cuePadColor0", "cuePadColor" + (panel.choices.length - 1), "cuePadMove", "cuePadClear"]) {
                 const item = part(panel, name);
                 const at = item.mapToItem(panel.contentItem, 0, 0);
                 verify(at.x >= -0.5 && at.x + item.width <= panel.availableWidth + 0.5
@@ -882,6 +981,17 @@ TestCase {
             }
             panel.close();
             tryCompare(panel, "visible", false);
+        }
+        // The name being edited on the pad at the edge.
+        for (const number of [1, 8]) {
+            const edit = findChild(bar, "cuePadNameEdit");
+            mouseClick(findChild(part(popup, "cuePad" + number), "cuePadNameArea"));
+            tryCompare(edit, "opened", true);
+            inside(edit, "the name of pad " + number);
+            verify(edit.width >= Theme.scaled(130), "room to type: " + edit.width);
+            shot("name-edited-" + number);
+            keyClick(Qt.Key_Escape);
+            tryCompare(edit, "visible", false);
         }
         // Refused by the controller, each as it says it.
         for (const [what, text] of [["no-place", bar.roomFor],
@@ -904,7 +1014,7 @@ TestCase {
         const areaAt = place(area).y;
         const areaHeight = area.height;
         const popupHeight = popup.height;
-        for (const text of ["3 unsaved changes. Save them in Browse Library.", part(popup, "cuePadBar").roomFor]) {
+        for (const text of ["3 unsaved changes.", part(popup, "cuePadBar").roomFor]) {
             pads.message = text;
             waitForPolish(w);
             const status = part(popup, "cuePadStatus");

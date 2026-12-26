@@ -87,7 +87,7 @@ class CuePadController : public QObject
     Q_PROPERTY(QVariantList pads READ pads NOTIFY padsChanged)
 
     // Pads edited and not saved, of every track of the stick, and as the
-    // status line says it ("3 unsaved changes. Save them in Browse Library.").
+    // status line says it ("3 unsaved changes.").
     Q_PROPERTY(int unsavedCount READ unsavedCount NOTIFY padsChanged)
     Q_PROPERTY(QString unsavedText READ unsavedText NOTIFY padsChanged)
     // Goes up whenever the edits not saved change: for a binding on

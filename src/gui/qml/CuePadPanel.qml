@@ -7,9 +7,12 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import SeabassGui
 
-// The name and the colour of one hot cue pad (#102), over the pad. Enter or
-// Keep stages what was changed in it, and only that; Escape or Cancel closes
-// it and nothing else.
+// All that can be done with one hot cue pad (#102, #498), over the pad: its
+// name to type in, its colours, one click each, and Move Here, Clear, Set in
+// Every Library and Take Back, each only where it applies.
+//
+// A colour is staged with its click. The name is with Enter, with a click
+// elsewhere, in the panel or beside it; Escape leaves the name as it was.
 PanelPopup {
     id: root
     objectName: "cuePadPanel"
@@ -17,56 +20,84 @@ PanelPopup {
     // CuePadController.
     property var cuePads: null
     property int number: 0
+    // The pad as the bar shows it.
+    property var pad: null
+    property bool holds: false
+    // Why its cue cannot be changed now, empty where it can.
+    property string refusal: ""
+    property string moveText: "Move Here"
 
-    // As the pad was when the panel opened. No colour is the default.
-    property string nameBefore: ""
-    property string colorBefore: ""
+    signal moveAsked()
+    signal clearAsked()
+    signal everywhereAsked()
+    signal takeBackAsked()
+
+    readonly property bool usable: root.holds && root.refusal.length === 0
+    readonly property bool nameChanged: nameField.changed
     property string color: ""
+    // The colour the arrows are at, which Enter takes.
+    property int colorAt: 0
     // Default, the colour the cue has if it is none of Engine's eight, and
     // those.
     property var choices: []
     property string refusedText: ""
 
-    readonly property int nameLimit: 60
     readonly property var colorNames: ["Yellow", "Orange", "Purple", "Red", "Lime", "Green", "Teal", "Blue"]
 
     function same(a, b) {
         return a.toUpperCase() === b.toUpperCase();
     }
-    function openFor(item, number, name, color) {
+    // `number` and with it `pad` are set.
+    function openOver(item) {
+        const color = root.pad.chosenColor;
         const eight = root.cuePads.pads.map((pad, i) => ({color: pad.defaultColor, name: root.colorNames[i]}));
         const other = color.length > 0 && !eight.some((choice) => root.same(choice.color, color));
         root.choices = [{color: "", name: "Default"}]
             .concat(other ? [{color: color, name: "The colour it has"}] : [], eight);
         root.parent = item;
-        root.number = number;
-        root.nameBefore = name;
-        root.colorBefore = color;
         root.color = color;
+        root.colorAt = Math.max(0, root.choices.findIndex((choice) => root.same(choice.color, color)));
         root.refusedText = "";
-        // Room first: a longer name on the stick would be cut.
-        nameField.maximumLength = Math.max(root.nameLimit, name.length);
-        nameField.text = name;
-        nameField.selectAll();
+        nameField.begin(root.pad.name);
         root.open();
     }
-    function keep() {
-        // Half of a character cut in two at the limit is left out.
-        const name = nameField.text.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/g, "");
-        const named = name !== root.nameBefore;
-        const coloured = !root.same(root.color, root.colorBefore);
-        const kept = named && coloured ? root.cuePads.label(root.number, name, root.color)
-            : named ? root.cuePads.rename(root.number, name)
-            : coloured ? root.cuePads.recolor(root.number, root.color) : true;
+    // Closes with nothing kept: the track is another one.
+    function leave() {
+        nameField.text = nameField.before;
+        root.close();
+    }
+    function keepName() {
+        if (!root.usable || !nameField.changed) {
+            return true;
+        }
+        const kept = root.cuePads.rename(root.number, nameField.name);
+        root.refusedText = kept ? "" : root.cuePads.message;
         if (kept) {
-            root.close();
-        } else {
-            root.refusedText = root.cuePads.message;
+            nameField.before = nameField.name;
+        }
+        return kept;
+    }
+    function pick(at) {
+        root.colorAt = at;
+        const color = root.choices[at].color;
+        if (!root.usable || root.same(color, root.color)) {
+            return;
+        }
+        const kept = root.cuePads.recolor(root.number, color);
+        root.refusedText = kept ? "" : root.cuePads.message;
+        if (kept) {
+            root.color = color;
         }
     }
     function step(by) {
-        const at = root.choices.findIndex((choice) => root.same(choice.color, root.color));
-        root.color = root.choices[Math.max(0, Math.min(at + by, root.choices.length - 1))].color;
+        root.colorAt = Math.max(0, Math.min(root.colorAt + by, root.choices.length - 1));
+    }
+    // An action goes with the panel; a name typed before it is kept first.
+    function act(asked) {
+        if (root.keepName()) {
+            root.close();
+            asked();
+        }
     }
 
     // Over the pad, and inside the window.
@@ -77,13 +108,36 @@ PanelPopup {
         const wanted = Theme.scaled(500) + leftPadding + rightPadding;
         return Overlay.overlay ? Math.min(wanted, Overlay.overlay.width - 2 * margins) : wanted;
     }
-    // The waveform behind it stays bright, and a click there does not lose
-    // what was typed.
+    // The waveform behind it stays bright, and a click there closes the panel
+    // alone. Not on a release: the one that ends a long press comes after it
+    // opened.
     modal: true
     dim: false
-    closePolicy: Popup.CloseOnEscape
+    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
     focus: true
-    onOpened: nameField.forceActiveFocus()
+    // No opening animation (Fluent's clips it).
+    enter: Transition {}
+    onOpened: (root.usable ? nameField : root.pad && root.pad.unsaved ? takeBackButton : root.contentItem).forceActiveFocus()
+    onAboutToHide: root.keepName()
+
+    component Action: Button {
+        id: action
+        // One that cannot be used is greyed, and the line above says why.
+        property bool offered: root.holds
+        visible: action.offered
+        enabled: action.offered && root.usable
+        signal chosen()
+        onClicked: root.act(() => action.chosen())
+        Keys.onReturnPressed: action.clicked()
+        Keys.onEnterPressed: action.clicked()
+    }
+    component Note: Label {
+        Layout.fillWidth: true
+        visible: text.length > 0
+        textFormat: Text.PlainText
+        wrapMode: Text.Wrap
+        color: Theme.textMuted
+    }
 
     contentItem: ColumnLayout {
         spacing: Theme.rowSpacing
@@ -95,30 +149,52 @@ PanelPopup {
             font.bold: true
             color: Theme.text
         }
-        TextField {
+        Note {
+            objectName: "cuePadLibraries"
+            text: !root.pad ? "" : (root.pad.unsaved
+                ? ["Not saved yet: " + root.pad.change].concat(root.pad.libraries.length > 0 ? ["On the stick:"] : [])
+                : []).concat(root.pad.libraries).join("\n")
+        }
+        Note {
+            objectName: "cuePadRefusal"
+            text: root.refusal
+        }
+        CuePadNameField {
             id: nameField
             objectName: "cuePadNameField"
             Layout.fillWidth: true
+            visible: root.holds
+            enabled: root.usable
             focus: true
-            placeholderText: "Name"
             Accessible.name: "Name of hot cue " + root.number
-            // A longer name can be made shorter, not longer.
-            onTextEdited: nameField.maximumLength = Math.max(root.nameLimit, nameField.text.length)
-            onAccepted: root.keep()
+            onKeepAsked: {
+                if (root.keepName()) {
+                    root.close();
+                }
+            }
+            onGivenUp: root.close()
+            onActiveFocusChanged: {
+                if (!nameField.activeFocus && root.opened) {
+                    root.keepName();
+                }
+            }
         }
-        // One stop of the Tab key; the arrows choose.
+        // One stop of the Tab key; the arrows go along, Enter or Space takes.
         Flow {
             id: colorRow
             objectName: "cuePadColors"
             Layout.fillWidth: true
+            visible: root.holds
+            enabled: root.usable
+            opacity: root.usable ? 1 : 0.45
             spacing: Theme.tightSpacing
             activeFocusOnTab: true
             Accessible.role: Accessible.Grouping
             Accessible.name: "Colour"
             Keys.onLeftPressed: root.step(-1)
             Keys.onRightPressed: root.step(1)
-            Keys.onReturnPressed: root.keep()
-            Keys.onEnterPressed: root.keep()
+            Keys.onReturnPressed: root.pick(root.colorAt)
+            Keys.onEnterPressed: root.pick(root.colorAt)
 
             Repeater {
                 model: root.choices
@@ -140,7 +216,12 @@ PanelPopup {
                     Accessible.name: choice.text
                     Accessible.checkable: true
                     Accessible.checked: choice.chosen
-                    onClicked: root.color = choice.modelData.color
+                    onClicked: {
+                        // A name typed goes with it, as with every click.
+                        if (root.keepName()) {
+                            root.pick(choice.index);
+                        }
+                    }
                     contentItem: Item {
                         Label {
                             id: defaultLabel
@@ -166,7 +247,7 @@ PanelPopup {
                     }
                     // The keyboard's ring, as a pad's.
                     Rectangle {
-                        visible: choice.chosen && colorRow.activeFocus
+                        visible: choice.index === root.colorAt && colorRow.activeFocus
                         anchors.fill: parent
                         anchors.margins: -Theme.snap(2)
                         color: "transparent"
@@ -181,32 +262,44 @@ PanelPopup {
                 }
             }
         }
-        Label {
+        Note {
             objectName: "cuePadPanelRefused"
-            Layout.fillWidth: true
-            visible: root.refusedText.length > 0
             text: root.refusedText
-            textFormat: Text.PlainText
-            wrapMode: Text.Wrap
             color: Theme.text
         }
-        RowLayout {
-            Layout.alignment: Qt.AlignRight
-            spacing: Theme.rowSpacing
-            Button {
-                objectName: "cuePadPanelCancel"
-                text: "Cancel"
-                onClicked: root.close()
-                Keys.onReturnPressed: root.close()
-                Keys.onEnterPressed: root.close()
+        Flow {
+            objectName: "cuePadActions"
+            Layout.fillWidth: true
+            spacing: Theme.tightSpacing
+            Action {
+                objectName: "cuePadMove"
+                text: root.moveText
+                onChosen: root.moveAsked()
+            }
+            Action {
+                objectName: "cuePadClear"
+                text: "Clear"
+                onChosen: root.clearAsked()
+            }
+            Action {
+                objectName: "cuePadEverywhere"
+                offered: root.holds && !!root.pad && root.pad.differs
+                text: "Set in Every Library"
+                onChosen: root.everywhereAsked()
             }
             Button {
-                objectName: "cuePadPanelKeep"
-                text: "Keep"
-                highlighted: true
-                onClicked: root.keep()
-                Keys.onReturnPressed: root.keep()
-                Keys.onEnterPressed: root.keep()
+                id: takeBackButton
+                objectName: "cuePadTakeBack"
+                visible: !!root.pad && root.pad.unsaved
+                // With a cue that is not on the stick, the whole cue goes (#497).
+                text: root.pad && root.pad.isNew ? "Take Back New Cue" : "Take Back"
+                // A name typed goes with the rest.
+                onClicked: {
+                    root.leave();
+                    root.takeBackAsked();
+                }
+                Keys.onReturnPressed: takeBackButton.clicked()
+                Keys.onEnterPressed: takeBackButton.clicked()
             }
         }
     }

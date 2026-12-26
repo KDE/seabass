@@ -32,9 +32,13 @@ AbstractButton {
     property string toolTipText: ""
     // The cue's place, for a screen reader: "1:02.500".
     property string placeText: ""
-    // There is a menu for this pad: a long press opens it, and does not press
-    // the pad as well.
+    // There is a menu for this pad, with a button at its right. A long press
+    // opens it too, and does not press the pad as well.
     property bool hasMenu: false
+    // A click on the name's own text edits it.
+    property bool nameEditable: false
+    // The name's place on the pad, for the field over it.
+    readonly property Item nameItem: nameLabel
     // The pad last used, which Delete and the Menu key are for.
     property bool ringed: false
 
@@ -42,8 +46,9 @@ AbstractButton {
     signal pressBegan()
     // Clicked, tapped, or Return on it.
     signal activated()
-    // Right click or long press.
+    // The menu button, a right click or a long press.
     signal menuRequested()
+    signal nameEditRequested()
 
     readonly property bool filled: root.padState === "taken" || root.padState === "loop"
     readonly property bool holdsCue: root.filled || root.padState === "elsewhere"
@@ -129,17 +134,74 @@ AbstractButton {
             color: root.ink
         }
         Label {
+            id: nameLabel
             objectName: "cuePadName"
             visible: root.holdsCue
             anchors.left: loopMark.visible ? loopMark.right : numberLabel.right
-            anchors.right: parent.right
+            anchors.right: root.hasMenu ? menuButton.left : parent.right
             anchors.leftMargin: Theme.tightSpacing
+            // However long the name, there is pad left beside it to press.
+            anchors.rightMargin: root.nameEditable ? Theme.scaled(6) : 0
             anchors.verticalCenter: parent.verticalCenter
             text: root.name
             textFormat: Text.PlainText
             font.pointSize: Theme.fontSmall
             elide: Text.ElideRight
             color: root.ink
+
+            MouseArea {
+                id: nameArea
+                objectName: "cuePadNameArea"
+                enabled: root.nameEditable && root.name.length > 0
+                width: Math.min(nameLabel.implicitWidth, nameLabel.width)
+                height: parent.height
+                hoverEnabled: true
+                cursorShape: nameArea.enabled ? Qt.IBeamCursor : Qt.ArrowCursor
+                property bool held: false
+                onPressed: nameArea.held = false
+                onPressAndHold: {
+                    nameArea.held = true;
+                    root.menuRequested();
+                }
+                onClicked: {
+                    if (!nameArea.held) {
+                        root.nameEditRequested();
+                    }
+                }
+            }
+        }
+        // Takes its own clicks: none of them is a press of the pad.
+        AbstractButton {
+            id: menuButton
+            objectName: "cuePadMenuButton"
+            visible: root.hasMenu
+            anchors.right: parent.right
+            anchors.rightMargin: -root.rightPadding
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            width: Theme.scaled(18)
+            hoverEnabled: true
+            // The Menu key opens it for the pad with the keyboard.
+            focusPolicy: Qt.NoFocus
+            text: "Change hot cue " + root.number
+            onClicked: root.menuRequested()
+            contentItem: Item {
+                SeabassIcon {
+                    anchors.centerIn: parent
+                    iconName: "application-menu"
+                    size: Theme.iconSizeSmall * 0.7
+                    color: root.ink
+                }
+            }
+            background: Rectangle {
+                radius: Theme.scaled(4)
+                color: root.ink
+                opacity: menuButton.down ? 0.35 : menuButton.hovered ? 0.2 : 0
+            }
+            HoverHandler { id: menuHover }
+            ToolTip.visible: menuHover.hovered && !menuButton.down
+            ToolTip.delay: 600
+            ToolTip.text: menuButton.text
         }
     }
 
@@ -172,8 +234,10 @@ AbstractButton {
         objectName: "cuePadUnsavedDot"
         visible: root.unsaved
         anchors.right: parent.right
+        // Left of the menu button.
+        anchors.rightMargin: root.hasMenu ? menuButton.width : Theme.scaled(3)
         anchors.top: parent.top
-        anchors.margins: Theme.scaled(3)
+        anchors.topMargin: Theme.scaled(3)
         width: Theme.scaled(10)
         height: width
         radius: width / 2
@@ -183,7 +247,7 @@ AbstractButton {
     }
 
     HoverHandler { id: padHover }
-    ToolTip.visible: padHover.hovered && !root.pressed && root.toolTipText.length > 0
+    ToolTip.visible: padHover.hovered && !root.pressed && !menuHover.hovered && root.toolTipText.length > 0
     ToolTip.delay: 600
     ToolTip.text: root.toolTipText
 }

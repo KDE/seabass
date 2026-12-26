@@ -345,10 +345,11 @@ void testStagedThenSaved()
     checkAt(page.pad(6).value("positionMs").toDouble(), LameMs, 0.0, "at the sound pressed");
     check(page.pads.label(6, QStringLiteral("Voice"), QStringLiteral("#28E214")), "named");
     check(page.session->pendingCount() == 1 && page.pads.unsavedCount() == 1, "still one change");
-    checkIs(page.pads.unsavedText(), QStringLiteral("1 unsaved change. Save it in Browse Library."), "one");
+    checkIs(page.pads.unsavedText(), QStringLiteral("1 unsaved change."), "one");
     check(page.pads.clear(1), "another pad cleared");
-    checkIs(page.pads.unsavedText(), QStringLiteral("2 unsaved changes. Save them in Browse Library."), "two");
+    checkIs(page.pads.unsavedText(), QStringLiteral("2 unsaved changes."), "two");
     checkIs(page.state(1), QStringLiteral("cleared"), "pad 1");
+    check(page.pad(6).value("isNew").toBool() && !page.pad(1).value("isNew").toBool(), "pad 6 alone is a new cue");
     check(page.pads.hasUnsaved(rowOf(stick, Engine, Lame).file), "the track has unsaved pads, whichever library lists it");
     checkStored(stick, Lame, 6, {}, 0, {}, "nothing written yet");
 
@@ -357,6 +358,7 @@ void testStagedThenSaved()
     checkStored(stick, Lame, 6, LameMs, LameLeadInSamples, "Voice", "pad 6 saved");
     checkStored(stick, Lame, 1, {}, 0, {}, "pad 1 saved");
     check(page.pads.unsavedCount() == 0 && page.pads.unsavedText().isEmpty() && !page.unsaved(6), "nothing unsaved any more");
+    check(!page.pad(6).value("isNew").toBool(), "saved, it is new no more");
     checkIs(page.pad(6).value("name").toString(), QStringLiteral("Voice"), "read back");
     checkIs(page.state(1), QStringLiteral("free"), "pad 1 read back");
     const QStringList libraries = page.pad(6).value("libraries").toStringList();
@@ -394,6 +396,7 @@ void testMerged()
 
     check(page.pads.moveTo(3, PressedMs), "moved: " + page.pads.message().toStdString());
     checkAt(page.pad(3).value("positionMs").toDouble(), LavcMs, 0.0, "pad 3");
+    check(!page.pad(3).value("isNew").toBool(), "moved, not new: the stick has it");
     checkIs(page.pad(3).value("name").toString(), QStringLiteral("Bass"), "its name kept");
     check(page.pads.setInEveryLibrary(3), "in every library: " + page.pads.message().toStdString());
     check(page.session->pendingCount() == 1 && !page.pad(3).value("differs").toBool(), "one change");

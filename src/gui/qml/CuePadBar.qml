@@ -14,10 +14,10 @@ import SeabassGui
 // overwritten. The keys 1 to 8 do what a click does. With Q on the cue goes to
 // the nearest beat of the grid drawn, which `snapMs` says beforehand.
 //
-// The rest is in a pad's menu (right click, long press, Menu key): Move Here,
-// Clear, Set in Every Library, Name and Colour, Take Back. Ctrl+1 to 8 moves
-// a cue as Move Here does, and Delete clears the pad last used, which has a
-// ring.
+// The rest is in a pad's panel (its menu button, right click, long press, Menu
+// key): name and colour, Move Here, Clear, Set in Every Library, Take Back. A
+// click on a pad's name edits it in place. Ctrl+1 to 8 moves a cue as Move
+// Here does, and Delete clears the pad last used, which has a ring.
 //
 // `cuePads` (CuePadController) holds the pads and the edits not saved. Without
 // one, on every page but Browse Library, the pads show the player's cues and
@@ -80,11 +80,12 @@ RowLayout {
             root.fileShown = file;
             root.note = "";
             root.currentPad = root.focusedPad();
-            padMenu.close();
-            if (padPanel.visible) {
-                padPanel.close();
-                root.note = root.active ? "Another track is loaded now, so the name and colour were not kept." : "";
+            if (root.active && ((padPanel.visible && padPanel.nameChanged) || (nameEdit.visible && nameField.changed))) {
+                root.note = "Another track is loaded now, so the name was not kept.";
             }
+            padPanel.leave();
+            nameField.text = nameField.before;
+            nameEdit.close();
         }
         if (root.active && root.cuePads && p && p.hasTrack === true) {
             root.cuePads.showTrack(p.currentFormat || "", p.currentLibraryPath || "", p.currentSourceId || "",
@@ -131,7 +132,7 @@ RowLayout {
     function shownPad(held, cue, state) {
         // The colour of the cue's flag in the waveform: `color` as Theme has it.
         const pad = {state: "free", name: "", color: Theme.cueColor(null), positionMs: -1,
-                     chosenColor: "", known: false, canEdit: false, differs: false, unsaved: !!held && held.unsaved === true,
+                     chosenColor: "", known: false, isNew: !!held && held.isNew === true, canEdit: false, differs: false, unsaved: !!held && held.unsaved === true,
                      change: (held && held.change) || "", libraries: [], refusal: "",
                      leftAlone: (held && held.leftAlone) || "", inPlayer: cue !== undefined,
                      // The pads are of cues; Engine keeps loops beside them.
@@ -309,7 +310,7 @@ RowLayout {
         return true;
     }
 
-    readonly property bool keysActive: root.active && !padMenu.visible && !padPanel.visible
+    readonly property bool keysActive: root.active && !nameEdit.visible && !padPanel.visible
         && !(root.Window.activeFocusItem && root.Window.activeFocusItem.hasOwnProperty("cursorPosition"))
     HotCueShortcuts {
         playbackController: root.player
@@ -389,7 +390,7 @@ RowLayout {
         Layout.fillWidth: true
         // One row, or two of four where the pads would be too narrow for a
         // name.
-        columns: root.width - snapButton.implicitWidth - 8 * Theme.tightSpacing >= 8 * Theme.scaled(64) ? 8 : 4
+        columns: root.width - snapButton.implicitWidth - 8 * Theme.tightSpacing >= 8 * Theme.scaled(72) ? 8 : 4
         columnSpacing: Theme.tightSpacing
         rowSpacing: Theme.tightSpacing
 
@@ -415,6 +416,8 @@ RowLayout {
                 placeText: padButton.pad.positionMs >= 0 ? Theme.trackTime(padButton.pad.positionMs) : ""
                 toolTipText: root.toolTipOf(padButton.number, padButton.pad)
                 hasMenu: root.hasMenu(padButton.pad)
+                nameEditable: !!root.cuePads && root.holdsCue(padButton.pad) && padButton.pad.canEdit
+                    && root.refusalOf(padButton.pad).length === 0
                 ringed: root.currentPad === padButton.number
                 onActiveFocusChanged: {
                     if (padButton.activeFocus) {
@@ -433,11 +436,12 @@ RowLayout {
                     padButton.place = null;
                     root.openMenu(padButton.number, place);
                 }
+                onNameEditRequested: root.editName(padButton.number)
             }
         }
     }
 
-    // ---- The menu -----------------------------------------------------------
+    // ---- The panel ----------------------------------------------------------
 
     // A free pad has nothing to change.
     function hasMenu(pad) {
@@ -452,10 +456,9 @@ RowLayout {
         }
         root.cuePads.clearMessage();
         root.use(number);
-        padMenu.number = number;
-        padMenu.place = place;
-        const item = padRepeater.itemAt(number - 1);
-        padMenu.popup(item, 0, item.height);
+        padPanel.number = number;
+        padPanel.place = place;
+        padPanel.openOver(padRepeater.itemAt(number - 1));
     }
     // "1:02.500", as the lines of the libraries.
     function exactTime(ms) {
@@ -470,101 +473,90 @@ RowLayout {
         return at === undefined || at === null ? "Move Here" : "Move Here (" + root.exactTime(at) + ")";
     }
 
-    // Lines to read, not an entry to choose.
-    component MenuNote: MenuItem {
-        id: menuNote
-        enabled: false
-        visible: menuNote.text.length > 0
-        height: menuNote.visible ? menuNote.implicitHeight : 0
-        implicitWidth: Theme.scaled(320)
-        contentItem: Label {
-            text: menuNote.text
-            textFormat: Text.PlainText
-            wrapMode: Text.Wrap
-            color: Theme.textMuted
-        }
-    }
-    component PadEntry: MenuItem {
-        id: padEntry
-        property bool offered: true
-        // An entry that cannot be used is greyed, and the note above says why.
-        enabled: padEntry.offered && padMenu.refusal.length === 0
-        visible: padEntry.offered
-        height: padEntry.visible ? padEntry.implicitHeight : 0
-    }
-    Menu {
-        id: padMenu
-        objectName: "cuePadMenu"
-        property int number: 0
-        property var place: null
-        readonly property var pad: padMenu.number > 0 ? root.shownPads[padMenu.number - 1] : null
-        readonly property bool holds: !!padMenu.pad && root.holdsCue(padMenu.pad)
-        readonly property string refusal: !padMenu.holds ? ""
-            : !root.ready ? root.loadingText
-            : root.standingText.length > 0 ? root.standingText : padMenu.pad.refusal
-        // Not on a release: the one that ends a long press comes after it opened.
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-        // No opening animation, as Browse's menus (Fluent's clips it).
-        enter: Transition {}
-        MenuNote {
-            objectName: "cuePadLibraries"
-            text: !padMenu.pad ? "" : (padMenu.pad.unsaved
-                ? ["Not saved yet: " + padMenu.pad.change].concat(padMenu.pad.libraries.length > 0 ? ["On the stick:"] : [])
-                : []).concat(padMenu.pad.libraries).join("\n")
-        }
-        MenuNote {
-            objectName: "cuePadRefusal"
-            text: padMenu.refusal
-        }
-        PadEntry {
-            objectName: "cuePadMove"
-            offered: padMenu.holds
-            text: root.moveText(padMenu.place)
-            onTriggered: root.move(padMenu.number, padMenu.place)
-        }
-        PadEntry {
-            objectName: "cuePadClear"
-            offered: padMenu.holds
-            text: "Clear"
-            onTriggered: root.clear(padMenu.number)
-        }
-        PadEntry {
-            objectName: "cuePadEverywhere"
-            offered: padMenu.holds && padMenu.pad.differs
-            text: "Set in Every Library"
-            onTriggered: {
-                if (root.begin(padMenu.number, root.placeNow()) && root.editable(false)) {
-                    root.cuePads.setInEveryLibrary(padMenu.number);
-                }
-            }
-        }
-        PadEntry {
-            objectName: "cuePadLabel"
-            offered: padMenu.holds
-            text: "Name and Colour..."
-            onTriggered: {
-                if (root.begin(padMenu.number, root.placeNow()) && root.editable(false)) {
-                    padPanel.openFor(padRepeater.itemAt(padMenu.number - 1), padMenu.number, padMenu.pad.name,
-                                     padMenu.pad.chosenColor);
-                }
-            }
-        }
-        MenuItem {
-            objectName: "cuePadTakeBack"
-            readonly property bool offered: !!padMenu.pad && padMenu.pad.unsaved
-            enabled: offered
-            visible: offered
-            height: visible ? implicitHeight : 0
-            text: "Take Back"
-            onTriggered: {
-                root.note = "";
-                root.cuePads.takeBack(padMenu.number);
-            }
-        }
+    // Why the cue of a pad cannot be changed now.
+    function refusalOf(pad) {
+        return !root.ready ? root.loadingText : root.standingText.length > 0 ? root.standingText : pad.refusal;
     }
 
     CuePadPanel {
         id: padPanel
+        // Where Move Here goes, as it was when the panel was asked for.
+        property var place: null
         cuePads: root.cuePads
+        pad: padPanel.number > 0 ? root.shownPads[padPanel.number - 1] : null
+        holds: !!padPanel.pad && root.holdsCue(padPanel.pad)
+        refusal: padPanel.holds ? root.refusalOf(padPanel.pad) : ""
+        moveText: root.moveText(padPanel.place)
+        onMoveAsked: root.move(padPanel.number, padPanel.place)
+        onClearAsked: root.clear(padPanel.number)
+        onEverywhereAsked: {
+            if (root.begin(padPanel.number, root.placeNow()) && root.editable(false)) {
+                root.cuePads.setInEveryLibrary(padPanel.number);
+            }
+        }
+        onTakeBackAsked: {
+            root.note = "";
+            root.cuePads.takeBack(padPanel.number);
+        }
+    }
+
+    // ---- The name, on the pad itself -----------------------------------------
+
+    function editName(number) {
+        const item = padRepeater.itemAt(number - 1);
+        if (!root.begin(number, root.placeNow()) || !root.editable(false)) {
+            return;
+        }
+        nameEdit.number = number;
+        nameEdit.parent = item.nameItem;
+        nameField.begin(root.shownPads[number - 1].name);
+        nameEdit.open();
+    }
+    Popup {
+        id: nameEdit
+        objectName: "cuePadNameEdit"
+        property int number: 0
+        function keep() {
+            if (!nameField.changed) {
+                return true;
+            }
+            // Refused, the status line says why.
+            const kept = root.cuePads.rename(nameEdit.number, nameField.name);
+            if (kept) {
+                nameField.before = nameField.name;
+            }
+            return kept;
+        }
+        // Over the name, with room to type also where the pad has little.
+        x: -nameField.leftPadding
+        y: parent ? (parent.height - height) / 2 : 0
+        width: Math.max(Theme.scaled(140), parent ? parent.width + 2 * nameField.leftPadding : 0)
+        padding: 0
+        topPadding: 0
+        bottomPadding: 0
+        leftPadding: 0
+        rightPadding: 0
+        margins: Theme.tightSpacing
+        background: null
+        enter: Transition {}
+        exit: Transition {}
+        // A click elsewhere keeps the name and does nothing else.
+        modal: true
+        dim: false
+        focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        onOpened: nameField.forceActiveFocus()
+        onAboutToHide: nameEdit.keep()
+        contentItem: CuePadNameField {
+            id: nameField
+            objectName: "cuePadNameEditField"
+            Accessible.name: "Name of hot cue " + nameEdit.number
+            onKeepAsked: {
+                if (nameEdit.keep()) {
+                    nameEdit.close();
+                }
+            }
+            onGivenUp: nameEdit.close()
+        }
     }
 }

@@ -224,8 +224,8 @@ QString CuePadController::unsavedText() const
 {
     const int count = unsavedCount();
     return count == 0 ? QString()
-        : count == 1  ? QStringLiteral("1 unsaved change. Save it in Browse Library.")
-                      : QStringLiteral("%1 unsaved changes. Save them in Browse Library.").arg(count);
+        : count == 1  ? QStringLiteral("1 unsaved change.")
+                      : QStringLiteral("%1 unsaved changes.").arg(count);
 }
 
 void CuePadController::openStick(const QString &rekordboxPath, const QString &enginePath)
@@ -734,6 +734,10 @@ QVariantMap CuePadController::padMap(int pad) const
         differs = first && (differs || lacking) && is.state != QLatin1String("loop")
             && (!change || change->staged().edit.kind == PadEdit::Kind::Label || change->staged().edit.kind == PadEdit::Kind::Move);
     }
+    // A cue only staged: taking it back leaves none.
+    const QString id = CuePadChange::idFor(pad, m_file.toStdString());
+    const bool isNew = change && change->staged().edit.kind == PadEdit::Kind::Set && m_held
+        && !(*m_held)[static_cast<std::size_t>(pad - 1)].any() && editOf(m_saved, id, m_file.toStdString()) == m_saved.end();
     return {{QStringLiteral("pad"), pad},
             {QStringLiteral("state"), is.state},
             {QStringLiteral("name"), is.cue ? QString::fromStdString(cuePadName(pad, is.cue->comment)) : QString()},
@@ -744,6 +748,7 @@ QVariantMap CuePadController::padMap(int pad) const
             {QStringLiteral("positionMs"), is.cue ? is.cue->positionMs : -1.0},
             {QStringLiteral("unsaved"), change != nullptr},
             {QStringLiteral("change"), change ? change->description() : QString()},
+            {QStringLiteral("isNew"), isNew},
             {QStringLiteral("libraries"), libraries},
             {QStringLiteral("differs"), differs},
             {QStringLiteral("canEdit"), canEdit() && refusal.isEmpty()},
