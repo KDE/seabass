@@ -1369,6 +1369,7 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
             bool waitedForFile = false;
             bool lookUpAgain = false;
             QString goneFile;  // deleted while the save waited
+            std::string heldPath;  // for the log: every analysis file has the same few names
             application::PrefetchRegistry::WaitOptions wait;
             wait.cancel = cancel;
             wait.stickIdentity = stickIdentity;
@@ -1396,7 +1397,7 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
             // Another program that has a file open the save will write:
             // waited for now, with nothing written, rather than halfway
             // (#271).
-            const auto heldOf = [&waitedForFile, &lookUpAgain, &goneFile](const std::vector<std::string> &files) {
+            const auto heldOf = [&waitedForFile, &lookUpAgain, &goneFile, &heldPath](const std::vector<std::string> &files) {
                 for (const std::string &file : files) {
                     const std::filesystem::path path = pathFromUtf8(file);
                     std::error_code ec;
@@ -1417,6 +1418,7 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                     if (held) {
                         waitedForFile = true;
                         lookUpAgain = true;
+                        heldPath = file;
                         return pathToUtf8(path.filename());
                     }
                 }
@@ -1439,7 +1441,16 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                 }
                 return held;
             };
-            wait.onFileHeld = [notice, stickName, undoing, secondHalf](const std::string &file) {
+            wait.onFileHeld = [notice, stickName, undoing, secondHalf, &heldPath](const std::string &file) {
+                if (file.empty()) {
+                    save_activity::stage(QStringLiteral("worker: carrying on after the wait"));
+                    qCInfo(lcSave) << "worker: no longer waiting for a file another program holds";
+                } else {
+                    save_activity::stage(QStringLiteral("waiting: for %1, which another program holds")
+                                             .arg(QString::fromStdString(heldPath)));
+                    qCInfo(lcSave) << "worker: waiting for" << QString::fromStdString(heldPath)
+                                   << "which another program holds";
+                }
                 notice(file.empty() ? QString()
                        : undoing    ? QStringLiteral("Another program has %1 on %2 open. Undo carries on as soon as that "
                                                      "program lets go. Nothing has been written yet.")
@@ -1657,7 +1668,8 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
             bool said = false;
             const infrastructure::WaitForOpenFiles openFiles(
                 [&](const std::string &file) {
-                    save_activity::stage(QStringLiteral("waiting: for a file another program holds"));
+                    save_activity::stage(QStringLiteral("waiting: for %1, which another program holds")
+                                             .arg(QString::fromStdString(file)));
                     const auto now = std::chrono::steady_clock::now();
                     since = since.value_or(now);
                     const bool puttingBack = infrastructure::puttingBackOnThisThread();
@@ -1666,6 +1678,8 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                     }
                     if (!said && now - *since > std::chrono::seconds(1)) {
                         said = true;
+                        qCInfo(lcSave) << "worker: waiting for" << QString::fromStdString(file)
+                                       << "which another program holds";
                         const QString name = QString::fromStdString(pathToUtf8(pathFromUtf8(file).filename()));
                         notice(puttingBack
                                    ? QStringLiteral("Another program has %1 open. Seabass is putting %2 back as it was "

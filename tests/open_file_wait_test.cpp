@@ -40,6 +40,7 @@
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/edit/pending_change.hpp"
+#include "gui/edit/save_activity.hpp"
 #include "gui/qt_path.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
@@ -679,6 +680,10 @@ int main(int argc, char **argv)
         anlzHeld = true;
         start(saved(db), saved(anlz));
         check(waitsFor("ANLZ0000.DAT") && read(db) == "m.db before", "an analysis file is waited for before the save");
+        // With its folder: they all have the same few names.
+        const QString log = save_activity::snapshot();
+        check(log.contains("waiting: for ") && log.contains("00000001") && log.contains("ANLZ0000.DAT"),
+              "and the log says which one: " + log.toStdString());
         anlzHeld = false;
         ended([&] { return error().empty() && read(db) == "after" && read(anlz) == "after"; }, "let go, the save carries on");
         finished.clear();
