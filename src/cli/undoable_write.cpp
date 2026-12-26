@@ -84,16 +84,15 @@ application::BackupRecord UndoableWrite::begin(const std::vector<std::string> &f
             }
         }
     }
-    const std::uint64_t needed = backup::roomToSave(toWrite);
+    const std::uint64_t needed = backup::roomToPutBack(toWrite);
     application::BackupRecord record;
     try {
         record = m_store.backup(present, m_label, absent);
     } catch (const std::exception &e) {
         throw std::runtime_error(nothingChanged() + ": the backup that comes first could not be made. " + e.what());
     }
+    requireRoom(needed, record.id);
     try {
-        // With the backup there, as the app asks it.
-        requireRoom(needed);
         std::vector<std::string> ids = m_earlier;
         ids.push_back(record.id);
         if (!backup::noteSaveInProgress(m_backupDir, ids)) {
@@ -115,15 +114,21 @@ application::BackupRecord UndoableWrite::begin(const std::vector<std::string> &f
     return record;
 }
 
-void UndoableWrite::requireRoom(std::uint64_t needed) const
+void UndoableWrite::requireRoom(std::uint64_t needed, const std::string &backupId)
 {
     // A stick that cannot be measured is not short: a write that fails says so.
     const auto available = needed == 0 ? std::nullopt : backup::availableBytes(pathFromUtf8(m_stickRoot));
-    if (available && *available < needed) {
-        m_log.record(m_label + ": refused before anything was written: needs " + std::to_string(needed) + " bytes free, "
-                     + std::to_string(*available) + " are");
-        throw std::runtime_error(backup::shortOfRoomMessage(needed, *available, "run the command again", nothingChanged()));
+    if (!available || *available >= needed) {
+        return;
     }
+    // The backup goes, so what it took is free again and part of what is needed.
+    m_store.remove(backupId);
+    const std::uint64_t free =
+        std::max(backup::availableBytes(pathFromUtf8(m_stickRoot)).value_or(*available), *available);
+    m_log.record(m_label + ": refused before anything was written: putting it back could need " + std::to_string(needed)
+                 + " bytes, the stick has " + std::to_string(*available));
+    throw std::runtime_error(backup::shortOfRoomMessage(needed + (free - *available), free, "run the command again",
+                                                        nothingChanged()));
 }
 
 void UndoableWrite::coverLate(const std::string &file)

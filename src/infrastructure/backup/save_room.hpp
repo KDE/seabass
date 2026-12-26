@@ -53,8 +53,7 @@ struct FileToWrite
 // only deletes files is how a full stick gets room.
 std::uint64_t roomToPutBack(const std::vector<FileToWrite> &toWrite);
 
-// That and a copy of the files at their own size: a backup still to be made,
-// or, with that made, the copy an undo later keeps of what it replaces.
+// That and a copy of the files at their own size: a backup still to be made.
 std::uint64_t roomToSave(const std::vector<FileToWrite> &toWrite);
 
 // Beside the copy of a file backed up later: for the log, the backup's own

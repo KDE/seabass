@@ -63,7 +63,9 @@ public:
 
 private:
     std::string nothingChanged() const { return "Nothing was changed" + m_where.in(); }
-    void requireRoom(std::uint64_t needed) const;
+    // With the backup on the stick: `needed` is for putting it back, and the
+    // backup goes when that is not there.
+    void requireRoom(std::uint64_t needed, const std::string &backupId);
     void noteAsBefore();
     void putBack();
 
