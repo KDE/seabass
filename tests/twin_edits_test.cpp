@@ -794,6 +794,88 @@ void syncAsAMac()
     infrastructure::paths::setFolderListingRuleForTesting({});
 }
 
+// The change as the page stages it, telling what the record is told after
+// the commit: the items left alone (#488 S1).
+class TellsLeftAlone final : public PendingChange
+{
+public:
+    explicit TellsLeftAlone(std::shared_ptr<PendingChange> inner) : m_inner(std::move(inner)) {}
+    QString id() const override { return m_inner->id(); }
+    QString description() const override { return m_inner->description(); }
+    QString subject() const override { return m_inner->subject(); }
+    QString unit() const override { return m_inner->unit(); }
+    QString verb() const override { return m_inner->verb(); }
+    QStringList formatsTouched() const override { return m_inner->formatsTouched(); }
+    QStringList targetPaths() const override { return m_inner->targetPaths(); }
+    QString owner() const override { return m_inner->owner(); }
+    bool notesWhyLeftAlone() const override { return m_inner->notesWhyLeftAlone(); }
+    std::vector<std::string> itemKeysLeftAlone() const override { return m_inner->itemKeysLeftAlone(); }
+    std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override { return m_inner->filesToBackup(ctx); }
+    void beforeSave(SaveContext &ctx) override
+    {
+        m_inner->beforeSave(ctx);
+        ctx.onAfterCommit([this](const SaveContext::AfterCommit &after) { told = after.itemKeysLeftAlone; });
+    }
+    ChangeOutcome apply(SaveContext &ctx) override { return m_inner->apply(ctx); }
+
+    std::set<std::string> told;
+
+private:
+    std::shared_ptr<PendingChange> m_inner;
+};
+
+// Two adds into "Empty": the filler goes in, the track whose only Engine row
+// may be the other's is left out. The change landed, and the record is told
+// that one item as not done, so it is offered again (#488 S1).
+void syncPartly()
+{
+    auto twins = twinsOn("sync_partly");
+    if (!twins) {
+        return;
+    }
+    twins->loseSecond("engine");
+    plantLists(*twins, "engine");
+    EngineMembershipChange::Add filler{pathToUtf8(twins->at.root / pathFromUtf8(Filler)), std::nullopt, "Filler"};
+    filler.itemKey = "member:9:filler";
+    EngineMembershipChange::Add chosen{twins->file(), std::nullopt, "Chosen"};
+    chosen.itemKey = "member:9:chosen";
+    const auto inner = std::make_shared<EngineMembershipChange>(twins->engine(), "Empty",
+                                                                std::vector<EngineMembershipChange::Add>{filler, chosen},
+                                                                std::vector<EngineMembershipChange::Remove>{}, 1);
+    const auto change = std::make_shared<TellsLeftAlone>(inner);
+    const SaveLoopResult result = save(*twins, {change});
+    check(result.error.isEmpty() && landed(result) && result.leftAloneIds.isEmpty(),
+          "sync, one of two left out: the change lands: " + result.error.toStdString());
+    saysWhy(result.notes.join(QLatin1Char(' ')), QStringLiteral("Engine DJ"), "sync, one of two left out");
+    const auto fillerRow = testing::sqlScalar(twins->at.db, "SELECT id FROM Track WHERE path = '../" + Filler + "'");
+    check(listed(*twins, "Empty").at("engine") == std::vector<std::int64_t>{fillerRow},
+          "sync, one of two left out: only the filler is in Engine's playlist");
+    check(change->told == std::set<std::string>{"member:9:chosen"},
+          "sync, one of two left out: the record is told it is not done");
+}
+
+// rekordbox took the track out of "List", Engine's "List" holds the only row
+// of almost its name, which may be the other track's: it stays, and the
+// summary says so; never "nothing to take out" (#488 S3).
+void syncRemoveNotTold()
+{
+    auto twins = twinsOn("sync_remove");
+    if (!twins) {
+        return;
+    }
+    twins->loseSecond("engine");
+    plantLists(*twins, "engine");
+    const auto row = testing::sqlScalar(twins->at.db, "SELECT id FROM Track WHERE path = '../" + twins->capitals + "'");
+    EngineMembershipChange::Remove remove{std::to_string(row), twins->file(), "Chosen"};
+    remove.itemKey = "member:9:chosen";
+    const auto change = std::make_shared<EngineMembershipChange>(twins->engine(), "List",
+                                                                 std::vector<EngineMembershipChange::Add>{},
+                                                                 std::vector<EngineMembershipChange::Remove>{remove}, 1);
+    const auto before = listed(*twins, "List");
+    leftAlone(save(*twins, {change}), change, QStringLiteral("Engine DJ"), "sync, a remove not told");
+    check(listed(*twins, "List") == before, "sync, a remove not told: Engine's playlist stays as it was");
+}
+
 // --- Analyse again, and the two that put an analysis back ------------------
 
 // The stick path of some track's .DAT in the fixture.
@@ -935,6 +1017,8 @@ int main(int argc, char **argv)
              {"a playlist holding a track without its file", playlistsOfOneMissing},
              {"sync, only the other track's row in Engine, its file gone", syncOfTheOtherAlone},
              {"sync, both files there as a Mac sees them", syncAsAMac},
+             {"sync, one of two adds left out", syncPartly},
+             {"sync, a remove not told", syncRemoveNotTold},
              {"analyses, the row not told", [] { analysesNotTold(false); }},
              {"analyses, only the other track's row, its file gone", [] { analysesNotTold(true); }},
          }) {

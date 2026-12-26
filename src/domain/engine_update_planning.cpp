@@ -402,6 +402,8 @@ private:
     // folder: left out because the refusal they depend on is, so the
     // record keeps them as they were (declinedSuppressed's second kind).
     std::set<std::string> heldBack;
+    // The member items refused by refuseRowNotTold(), each said once.
+    std::set<std::string> refusedNotTold;
     // Cue items left out of their rows because the user declined them.
     std::set<std::string> cueSuppressed;
     // Tracks left out of the one genre question because the user declined
@@ -1503,6 +1505,77 @@ private:
         out.conflicts.push_back(std::move(conflict));
     }
 
+    // #488: whether Engine's one row of `key` may be another track's than
+    // the one rekordbox's playlists `ids` hold: one library lists two tracks
+    // of the key (EngineUpdateInput::twoTracksKeys), and a rekordbox row of
+    // the key in one of them is not spelled as Engine's row. One the reader
+    // gives no playlist id may be in any. A row this plan's add makes is the
+    // file's own. Every add into an Engine playlist asks it: the plain rows
+    // and every answer's.
+    bool rowNotTold(const std::string &key, const std::set<std::uint32_t> &ids) const
+    {
+        const Track *row = engineRow(key);
+        const auto rows = rRowsByKey.find(key);
+        if (!row || addedKeys.count(key) || !in.twoTracksKeys.count(key) || rows == rRowsByKey.end()) {
+            return false;
+        }
+        const std::string rowPath = relativeOf(row->filePath);
+        return std::any_of(rows->second.begin(), rows->second.end(), [&](const Track *track) {
+            const bool member = std::any_of(track->playlists.begin(), track->playlists.end(),
+                                            [&](const PlaylistMembership &m) {
+                                                return m.playlistId == 0 || ids.count(m.playlistId);
+                                            });
+            return member && relativeOf(track->filePath) != rowPath;
+        });
+    }
+
+    // Whether Engine's one row of `key` may be another track's than the
+    // one rekordbox took out of a playlist (#488 S2): one library lists two
+    // tracks of the key, and rekordbox has a row of it not spelled as
+    // Engine's. Asked before a remove that is ticked or an answer's.
+    bool removeNotTold(const std::string &key) const
+    {
+        const Track *row = engineRow(key);
+        const auto rows = rRowsByKey.find(key);
+        if (!row || !in.twoTracksKeys.count(key) || rows == rRowsByKey.end()) {
+            return false;
+        }
+        const std::string rowPath = relativeOf(row->filePath);
+        return std::any_of(rows->second.begin(), rows->second.end(),
+                           [&](const Track *track) { return relativeOf(track->filePath) != rowPath; });
+    }
+
+    // The refusal of that add, or of that remove, once per member item: no
+    // buttons, the reason says what to do, and the record keeps the member
+    // as it was.
+    void refuseRowNotTold(std::uint32_t id, const std::string &path, const std::string &key, const std::string &state,
+                          const std::vector<std::string> &deps, bool remove = false)
+    {
+        const std::string itemKeyText = memberItemKey(id, key);
+        heldBack.insert(itemKeyText);
+        if (!refusedNotTold.insert(itemKeyText).second) {
+            return;
+        }
+        const std::string engineName = catalogDisplayName("engine");
+        EngineUpdateConflict conflict;
+        const std::string what = remove
+            ? "rekordbox took this track out of " + quoted(path) + " and " + engineName
+                  + "'s still holds it. rekordbox lists two tracks with almost this file name, and Seabass cannot "
+                    "tell whether "
+                  + engineName + "'s entry is the one taken out, so it stays."
+            : "rekordbox's " + quoted(path) + " holds this track and " + engineName
+                  + "'s does not. rekordbox lists two tracks with almost this file name, and Seabass cannot tell "
+                    "which of them "
+                  + engineName + "'s only entry is, so it is not put in.";
+        conflict.header = makeHeader(itemKeyText, false, true, EngineUpdateReason::FilesNotTold,
+                                     what
+                                         + " Copy a missing file back to its folder, or remove that track in "
+                                           "rekordbox. Then export again from rekordbox and sync",
+                                     state, deps);
+        conflict.pathKey = key;
+        out.conflicts.push_back(std::move(conflict));
+    }
+
     // The adds of rekordbox's members of `r` into Engine's `path`, in
     // rekordbox's order, each after the one before it, for a conflict's
     // answer; the members in `skip` (Engine's playlist holds them) stay
@@ -1512,13 +1585,17 @@ private:
     std::vector<EngineUpdateEdit> addsInto(const BaselinePlaylist &r, const std::string &path,
                                            const std::set<std::string> &skip,
                                            const std::vector<std::string> &deps,
-                                           const std::set<std::string> &leftOut = {}) const
+                                           const std::set<std::string> &leftOut = {})
     {
         std::vector<EngineUpdateEdit> edits;
         std::string after;
         for (const auto &member : firstOccurrences(r.members)) {
             if (!rByKey.count(member) || duplicateKeys.count(member)
                 || (!engineRow(member) && !addedKeys.count(member)) || leftOut.count(member)) {
+                continue;
+            }
+            if (!skip.count(member) && rowNotTold(member, {r.id})) {
+                refuseRowNotTold(r.id, path, member, "member:in", deps);
                 continue;
             }
             if (!skip.count(member)) {
@@ -1790,6 +1867,10 @@ private:
                     || duplicateKeys.count(member)) {
                     continue;  // kept, Engine's own, or one the plan cannot place
                 }
+                if (removeNotTold(member)) {
+                    refuseRowNotTold(r.id, r.path, member, "member:out", parentDeps, true);
+                    continue;
+                }
                 MembershipEdit edit;
                 edit.kind = MembershipEdit::Kind::Remove;
                 edit.pdbId = r.id;
@@ -1977,6 +2058,10 @@ private:
             sequence.insert(sequence.end(), p->members.begin(), p->members.end());
         }
         sequence = firstOccurrences(sequence);
+        std::set<std::uint32_t> groupIds;
+        for (const BaselinePlaylist *p : group) {
+            groupIds.insert(p->id);
+        }
 
         const std::string count = std::to_string(group.size());
         std::vector<EngineUpdateEdit> choice;
@@ -1997,6 +2082,10 @@ private:
                 continue;
             }
             if (!rByKey.count(member) || duplicateKeys.count(member) || (!engineRow(member) && !addedKeys.count(member))) {
+                continue;
+            }
+            if (rowNotTold(member, groupIds)) {
+                refuseRowNotTold(first.id, path, member, "member:in:after:" + anchor, parentDeps);
                 continue;
             }
             MembershipEdit add;
@@ -3152,26 +3241,6 @@ private:
             const std::string notKnownText = "Seabass cannot tell which of the files with nearly the same name was in "
                 + quoted(path) + " at the last sync";
 
-            // #488: one library lists two tracks of this key, one without its
-            // file, and Engine's one row of it is not spelled as each of
-            // rekordbox's rows of the key in this playlist: it may be the
-            // other track's. A row the add makes is the file's own.
-            const auto rowNotTold = [&](const std::string &key) {
-                const Track *row = engineRow(key);
-                if (!row || addedKeys.count(key) || !in.twoTracksKeys.count(key)) {
-                    return false;
-                }
-                const std::string rowPath = relativeOf(row->filePath);
-                return std::any_of(in.rekordbox.begin(), in.rekordbox.end(), [&](const Track &track) {
-                    // By id; one the reader does not know may be this one.
-                    const bool member = std::any_of(track.playlists.begin(), track.playlists.end(),
-                                                    [&](const PlaylistMembership &m) {
-                                                        return m.playlistId == 0 || m.playlistId == r.id;
-                                                    });
-                    return member && keyOf(track) == key && relativeOf(track.filePath) != rowPath;
-                });
-            };
-
             // rekordbox's state of a member: in or out, and after which.
             const auto memberState = [&](const std::string &key) {
                 const auto it = std::find(r.members.begin(), r.members.end(), key);
@@ -3236,7 +3305,9 @@ private:
                     continue;
                 }
                 const std::string itemKeyText = memberItemKey(r.id, key);
-                if (bp && bSet.count(key)) {
+                if (bp && bSet.count(key) && removeNotTold(key)) {
+                    refuseRowNotTold(r.id, path, key, memberState(key), st.deps, true);
+                } else if (bp && bSet.count(key)) {
                     auto edit = removeEdit(key, itemKeyText);
                     finish(edit, true, EngineUpdateReason::RekordboxRemoved,
                            changer() + " took this track out of " + quoted(path) + since(), key);
@@ -3303,33 +3374,18 @@ private:
             }
 
             // Engine's one row may be another track's (#488): never put in.
-            // A refusal, no buttons, the reason says what to do; the record
-            // keeps the member as it was.
             for (const auto &key : rm) {
-                if (!addSet.count(key) || !rowNotTold(key)) {
-                    continue;
+                if (addSet.count(key) && rowNotTold(key, {r.id})) {
+                    addSet.erase(key);
+                    refuseRowNotTold(r.id, path, key, memberState(key), st.deps);
                 }
-                addSet.erase(key);
-                const std::string itemKeyText = memberItemKey(r.id, key);
-                heldBack.insert(itemKeyText);
-                EngineUpdateConflict conflict;
-                conflict.header = makeHeader(
-                    itemKeyText, false, true, EngineUpdateReason::FilesNotTold,
-                    "rekordbox's " + quoted(path) + " holds this track and " + engineName
-                        + "'s does not. rekordbox lists two tracks with almost this file name, one of them missing its "
-                          "file, and Seabass cannot tell which of them "
-                        + engineName
-                        + "'s only entry is. The playlist stays as it is. If one of the two files is missing, copy it "
-                          "back to its folder, export again from rekordbox and sync then",
-                    memberState(key), st.deps);
-                conflict.pathKey = key;
-                out.conflicts.push_back(std::move(conflict));
             }
 
             // The order of the members both keep.
             std::set<std::string> common;
             for (const auto &key : rm) {
-                if (eSet.count(key) && !duplicateKeys.count(key)) {
+                // Not moved where Engine's entry may be another track's (#488).
+                if (eSet.count(key) && !duplicateKeys.count(key) && !rowNotTold(key, {r.id})) {
                     common.insert(key);
                 }
             }

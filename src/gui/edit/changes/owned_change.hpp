@@ -82,6 +82,7 @@ public:
     // The summary's count of tracks left alone with a note saying why
     // (#424) is asked of the change the page staged.
     bool notesWhyLeftAlone() const override { return m_inner->notesWhyLeftAlone(); }
+    std::vector<std::string> itemKeysLeftAlone() const override { return m_inner->itemKeysLeftAlone(); }
     ChangeOutcome apply(SaveContext &ctx) override;
 
 private:

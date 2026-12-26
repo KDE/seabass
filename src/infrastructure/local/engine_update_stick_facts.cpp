@@ -12,8 +12,10 @@
 #include "infrastructure/local/rekordbox_baseline_file.hpp"
 #include "infrastructure/local/rekordbox_baseline_more_file.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "infrastructure/rekordbox/pdb_lookup.hpp"
 
 namespace seabass::infrastructure::local
 {
@@ -77,6 +79,20 @@ application::EngineUpdateStickFacts readEngineUpdateStickFacts(const std::string
     for (const auto &pair : *pairs) {
         if (pair.format == "rekordbox") {
             facts.tracksChildren.push_back(pair);
+        }
+    }
+    // #488: the files OneLibrary lists, for two tracks of almost one name
+    // only it may show. Unread, the planner goes without them; each save
+    // still reads it before it writes such a row (learnTwoTracks()).
+    if (onelibrary::OneLibraryCueWriter::existsFor(pioneerRoot)) {
+        try {
+            for (const auto &[id, stored] : onelibrary::oneLibraryContentPaths(pioneerRoot)) {
+                if (!stored.empty()) {
+                    facts.oneLibraryFiles.push_back(rekordbox::trackFilePathOnStick(facts.stickRoot, stored));
+                }
+            }
+        } catch (const std::exception &) {
+            facts.oneLibraryFiles.clear();
         }
     }
     facts.fileExists = application::fileExistsUnder(facts.stickRoot);

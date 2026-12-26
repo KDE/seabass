@@ -133,6 +133,13 @@ domain::EngineUpdateInput buildEngineUpdateInput(std::vector<domain::Track> reko
             }
         }
     }
+    {
+        // Two tracks only OneLibrary lists count too (#488).
+        auto &library = libraries.emplace_back();
+        for (const auto &file : facts.oneLibraryFiles) {
+            library.push_back(stickRelativePathOf(file, facts.stickRoot));
+        }
+    }
     in.twoTracksKeys = keysOfTwoTracks(facts.stickRoot, libraries, *facts.trackKeys);
     in.tracksChildrenGone = std::move(facts.tracksChildrenGone);
     in.tracksChildrenRenamed = std::move(facts.tracksChildrenRenamed);

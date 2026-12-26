@@ -26,13 +26,15 @@ namespace seabass::gui
 // in its write root), never by an id from the scan, so an add staged
 // after an AddEngineTrackChange of the same save finds the row that
 // change made. Each lookup asks (askWhoseRow(), #488), with what every
-// library of the save's stick shows of two tracks of almost one name, one of
-// them without its file, learnt first (learnTwoTracks()): a row is taken only
-// where the stick says it is the file's. An add whose file has no row but
+// library of the save's stick shows of two tracks of almost one name
+// learnt first (learnTwoTracks()): a row is taken only where the stick says
+// it is the file's. An add asks with rekordbox's own file of the track
+// (Add::rekordboxFilePath). An add or a remove whose file has no row but
 // one the stick cannot tell is left alone, the others going on, with a
-// summary note saying why (rowNotToldReason()); the change is left alone
-// when nothing else was written. An anchor so left out is missing. The plan refuses such an add before it
-// gets here (EngineUpdateInput::twoTracksKeys).
+// summary note saying why (rowNotToldReason()) and its item key reported
+// (itemKeysLeftAlone()); the change is left alone when nothing else was
+// written. An anchor so left out is missing. The plan refuses such an add
+// or remove before it gets here (EngineUpdateInput::twoTracksKeys).
 //
 // An add goes right after its anchor, the member before it in rekordbox's
 // playlist that Engine holds (insertIntoEnginePlaylistById), or first when it
@@ -52,9 +54,9 @@ namespace seabass::gui
 // remove's id is not one of its file's rows. The two-row refusal cannot
 // fire on a schema with UNIQUE(Track.path), 3.x's, since rows are found by
 // the exact path; it stays for one without, and two spellings of one file
-// are the planner's DuplicateEngineRows, which stages nothing. A remove whose file has no
-// row any more is left out (gone since the scan). Nothing to do at all is
-// a skip.
+// are the planner's DuplicateEngineRows, which stages nothing. A remove
+// whose file has no row any more, and none the stick cannot tell, is left
+// out (gone since the scan). Nothing to do at all is a skip.
 //
 // Unit "playlists", verb "updated"; the description counts the entries.
 // Writes the save's one Engine write session, m.db declared, Engine 1.x
@@ -64,12 +66,22 @@ class EngineMembershipChange : public PendingChange
 public:
     struct Add
     {
-        // Absolute, on the stick as it is mounted now.
+        // Absolute, on the stick as it is mounted now: the file of the
+        // Engine row the plan paired with the track.
         std::string filePath;
         // The member to put it after, by its file; nullopt: first in the
         // playlist.
         std::optional<std::string> afterFilePath;
         std::string title;  // for the log
+        // rekordbox's own file of the track, absolute, when known. Where it
+        // spells the key of `filePath` otherwise (normalizedPathKey), the
+        // row is looked up for this file, so the stick is asked whether
+        // Engine's row is rekordbox's track's (#488). A pair matched by name
+        // (#337) keeps `filePath`.
+        std::string rekordboxFilePath;
+        // The record's key of this entry (memberItemKey), when known: one
+        // left alone is reported by it (itemKeysLeftAlone()).
+        std::string itemKey;
     };
     struct Remove
     {
@@ -77,6 +89,7 @@ public:
         // What the id was read with, to confirm it by at apply time.
         std::string filePath;
         std::string title;  // for the log
+        std::string itemKey;  // as Add's
     };
 
     // playlistTitles, when given, must be Engine's own titles of the
@@ -106,10 +119,12 @@ public:
     // Adds already in the playlist and removes already out of it (or of
     // the library): nothing to write for them.
     int entriesAlreadyDone() const { return m_alreadyDone; }
-    // Adds left out because the stick cannot tell which file their only
-    // Engine row means (#488); each with a summary note.
+    // Adds and removes left out because the stick cannot tell which file
+    // their only Engine row means (#488); each with a summary note.
     int entriesLeftAlone() const { return m_leftAlone; }
     bool notesWhyLeftAlone() const override { return true; }
+    // Their item keys, when the change wrote others and returned success.
+    std::vector<std::string> itemKeysLeftAlone() const override { return m_itemKeysLeftAlone; }
 
 private:
     QString m_enginePath;
@@ -123,6 +138,7 @@ private:
     int m_removed = 0;
     int m_alreadyDone = 0;
     int m_leftAlone = 0;
+    std::vector<std::string> m_itemKeysLeftAlone;
 };
 
 }  // namespace seabass::gui

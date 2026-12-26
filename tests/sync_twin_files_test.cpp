@@ -669,6 +669,40 @@ int main()
         }
     }
 
+    // i. Two tracks only OneLibrary lists count (#488): rekordbox's one row
+    // is not paired with Engine's row of the other, nothing crosses, and a
+    // row says so.
+    for (const auto &[gone, there] : {std::pair(Composed, Decomposed), std::pair(Decomposed, Composed)}) {
+        const std::string way = gone == Composed ? " (the composed one is gone)" : " (the decomposed one is gone)";
+        putFiles({there, Alone});
+        const auto factsOf = [](const std::vector<Track> &engine) {
+            application::EngineUpdateStickFacts facts;
+            facts.stickRoot = pathToUtf8(stickRoot());
+            facts.currentSequence = 6;
+            for (const Track &track : engine) {
+                facts.enginePdbImportKey[track.sourceId] = 0;
+            }
+            facts.fileExists = application::fileExistsUnder(facts.stickRoot);
+            return facts;
+        };
+        {
+            const std::vector<Track> engine{row("engine", "10", gone, 0)};
+            application::EngineUpdateStickFacts facts = factsOf(engine);
+            facts.oneLibraryFiles = {pathToUtf8(stickRoot() / pathFromUtf8(there)), pathToUtf8(stickRoot() / pathFromUtf8(gone))};
+            const auto p = EngineUpdatePlanner::plan(
+                application::buildEngineUpdateInput({row("rekordbox", "1", there, 5)}, engine, std::move(facts)));
+            require(p.metadataToEngine.empty() && p.cuesToEngine.empty() && p.restoresToRekordbox.empty()
+                        && p.cuesToRekordbox.empty(),
+                    "two tracks only OneLibrary lists: nothing crosses" + way);
+            require(std::any_of(p.conflicts.begin(), p.conflicts.end(),
+                                [](const EngineUpdateConflict &c) {
+                                    return c.header.reason == EngineUpdateReason::FilesNotTold
+                                        && c.header.key.rfind("track:", 0) == 0;
+                                }),
+                    "and a row says so" + way);
+        }
+    }
+
     // A path spelled the same everywhere costs no look at the stick, also
     // beside another file of its key.
     putFiles({Composed, Decomposed, Alone});

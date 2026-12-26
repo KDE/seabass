@@ -283,7 +283,9 @@ std::set<std::string> keysOfTwoTracks(const std::string &stickRoot, const std::v
     for (const std::vector<std::string> &library : libraries) {
         std::vector<std::string> files;
         for (const std::string &path : library) {
-            if (path.empty()) {
+            // Plain names first: only an accent makes two of one (N1).
+            if (path.empty() || std::none_of(path.begin(), path.end(),
+                                             [](char c) { return static_cast<unsigned char>(c) >= 0x80; })) {
                 continue;
             }
             try {

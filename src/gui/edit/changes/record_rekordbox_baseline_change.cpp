@@ -127,6 +127,12 @@ void RecordRekordboxBaselineChange::beforeSave(SaveContext &ctx)
                 landed.insert(keys.begin(), keys.end());
             }
         }
+        // The items a change that landed left alone (#488): not done.
+        for (const auto &key : after.itemKeysLeftAlone) {
+            if (landed.erase(key) > 0) {
+                notLanded.insert(key);
+            }
+        }
         std::set<std::string> keys = notLanded;
         for (const auto &reusedKey : m_reusedIds) {
             const auto reused = domain::parseReusedPlaylistItemKey(reusedKey);

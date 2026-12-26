@@ -73,6 +73,11 @@ struct EngineUpdateStickFacts
     // Set by settleEngineUpdateTrackKeys: the keys of the stick's tracks,
     // which `baseline` and `recordedGenres` then go by too.
     std::shared_ptr<const StickTrackKeys> trackKeys;
+    // The files the stick's OneLibrary lists, absolute as Track::filePath
+    // (#488): two tracks of almost one name only it shows count for
+    // EngineUpdateInput::twoTracksKeys too. Empty without one, or when it
+    // could not be read.
+    std::vector<std::string> oneLibraryFiles;
 };
 
 // domain::foldTracksChildren over `rekordbox` and the facts' playlists and

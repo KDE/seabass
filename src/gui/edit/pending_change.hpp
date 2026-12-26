@@ -159,6 +159,12 @@ public:
     // it (its "leftAloneNoted" count) instead of the cue points reason it
     // gives the other left-alone skips.
     virtual bool notesWhyLeftAlone() const { return false; }
+    // The items (the record's keys, RecordRekordboxBaselineChange) the last
+    // apply() left alone while it did the rest and returned success: not
+    // done, so the record keeps them as before and they are offered again
+    // (SaveContext::AfterCommit::itemKeysLeftAlone). A change left alone as
+    // a whole need not list them.
+    virtual std::vector<std::string> itemKeysLeftAlone() const { return {}; }
     // The last apply() skipped because what the change was for was there
     // already (#410: a track the playlist holds in every library it
     // reaches). Nothing went wrong and nothing was written: the summary

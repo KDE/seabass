@@ -2285,13 +2285,17 @@ void RekordboxExportSyncController::stageSelected()
             for (std::size_t i : group) {
                 const auto &e = std::get<MembershipEdit>(*rows[i].edit);
                 if (e.kind == MembershipEdit::Kind::Remove) {
-                    removeList.push_back({e.track.sourceId, e.track.filePath, e.track.title});
+                    removeList.push_back({e.track.sourceId, e.track.filePath, e.track.title, rows[i].header.key});
                     continue;
                 }
                 EngineMembershipChange::Add add;
                 const auto own = analysis.engineFileByKey.find(e.pathKey);
                 add.filePath = own != analysis.engineFileByKey.end() ? own->second : e.track.filePath;
                 add.title = e.track.title;
+                // rekordbox's own file too: the save asks whether the
+                // paired row is that track's (#488).
+                add.rekordboxFilePath = e.track.filePath;
+                add.itemKey = rows[i].header.key;
                 if (!e.afterPathKey.empty()) {
                     // The anchor by its file. A key no file is known for
                     // still goes as a path (a non-empty one that names

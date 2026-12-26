@@ -756,6 +756,9 @@ public:
         // The skips left alone as still to do (ChangeOutcome::leaveAlone):
         // not done, whatever appliedIds says.
         QStringList leftAloneIds;
+        // PendingChange::itemKeysLeftAlone() of every applied change that
+        // was not skipped: items not done in a change that did the rest.
+        std::set<std::string> itemKeysLeftAlone;
         // No change failed, the save was not cancelled, and the commit
         // landed.
         bool succeeded = false;

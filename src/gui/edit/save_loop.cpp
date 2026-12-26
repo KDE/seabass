@@ -980,6 +980,9 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                 for (auto &write : change->rekordboxWrites()) {
                     after.rekordboxWrites.push_back(std::move(write));
                 }
+                for (auto &key : change->itemKeysLeftAlone()) {
+                    after.itemKeysLeftAlone.insert(std::move(key));
+                }
             }
         }
         // The genres for the record (#368 S3), from the stick as the save
