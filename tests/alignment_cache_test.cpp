@@ -185,7 +185,11 @@ int main()
         assert(text.find("\"result\":\"same\"") != std::string::npos);
         assert(text.find("Contents/d/") == std::string::npos && text.find("Contents/e/") == std::string::npos
                && "no line for a pair with no opinion");
-        assert(text.find(seabass::pathToUtf8(root)) == std::string::npos && "paths are relative to the stick");
+        // The cache writes every path with forward slashes, on Windows too:
+        // with backslashes the root would not be found there if it stood in
+        // every line.
+        assert(text.find("\"Contents/a/Song.mp3\"") != std::string::npos
+               && text.find(seabass::pathToGenericUtf8(root)) == std::string::npos && "paths are relative to the stick");
     }
 
     // Stale: either file's size or mtime moved, and the pair is measured
