@@ -182,6 +182,24 @@ TestCase {
         compare(t.session.calls, ["save", "save", "save", "save"], "one button and one key");
     }
 
+    // One change is discarded with the first click, and the buttons are gone.
+    function test_twoClicksOnCancelLeaveTheWaveform() {
+        const t = open();
+        t.session.pendingCount = 1;
+        waitForPolish(testCase.Window.window);
+        const cancel = findChild(t.popup.savePlace, "cancelOverlayButton");
+        const at = cancel.mapToItem(testCase, cancel.width / 2, cancel.height / 2);
+        mouseClick(testCase, at.x, at.y);
+        compare(t.session.calls, ["discard"]);
+        compare(t.overlay.visible, false);
+        mouseClick(testCase, at.x, at.y);
+        compare(t.popup.opened, true, "the second is not one beside the waveform");
+        // Later it is.
+        tryCompare(findChild(t.popup.savePlace, "saveCornerGuard"), "visible", false);
+        mouseClick(testCase, at.x, at.y);
+        tryCompare(t.popup, "visible", false);
+    }
+
     // Every state of the button is the page's.
     function test_itIsThePagesButton() {
         const t = open();
@@ -232,6 +250,6 @@ TestCase {
         t.page.visible = true;
         // The page goes while the waveform is open, and so does the waveform.
         t.page.destroy();
-        wait(50);
+        tryVerify(() => OpenWaveform.popup === null);
     }
 }

@@ -224,8 +224,8 @@ QString CuePadController::unsavedText() const
 {
     const int count = unsavedCount();
     return count == 0 ? QString()
-        : count == 1  ? QStringLiteral("1 unsaved change.")
-                      : QStringLiteral("%1 unsaved changes.").arg(count);
+        : count == 1  ? QStringLiteral("1 unsaved hot cue change.")
+                      : QStringLiteral("%1 unsaved hot cue changes.").arg(count);
 }
 
 void CuePadController::openStick(const QString &rekordboxPath, const QString &enginePath)

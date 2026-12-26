@@ -345,9 +345,9 @@ void testStagedThenSaved()
     checkAt(page.pad(6).value("positionMs").toDouble(), LameMs, 0.0, "at the sound pressed");
     check(page.pads.label(6, QStringLiteral("Voice"), QStringLiteral("#28E214")), "named");
     check(page.session->pendingCount() == 1 && page.pads.unsavedCount() == 1, "still one change");
-    checkIs(page.pads.unsavedText(), QStringLiteral("1 unsaved change."), "one");
+    checkIs(page.pads.unsavedText(), QStringLiteral("1 unsaved hot cue change."), "one");
     check(page.pads.clear(1), "another pad cleared");
-    checkIs(page.pads.unsavedText(), QStringLiteral("2 unsaved changes."), "two");
+    checkIs(page.pads.unsavedText(), QStringLiteral("2 unsaved hot cue changes."), "two");
     checkIs(page.state(1), QStringLiteral("cleared"), "pad 1");
     check(page.pad(6).value("isNew").toBool() && !page.pad(1).value("isNew").toBool(), "pad 6 alone is a new cue");
     check(page.pads.hasUnsaved(rowOf(stick, Engine, Lame).file), "the track has unsaved pads, whichever library lists it");

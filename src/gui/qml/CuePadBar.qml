@@ -494,6 +494,11 @@ RowLayout {
                 root.cuePads.setInEveryLibrary(padPanel.number);
             }
         }
+        onNameLost: {
+            if (root.note.length === 0 && (root.cuePads.message || "").length === 0) {
+                root.note = "The name was not kept. " + padPanel.refusal;
+            }
+        }
         onTakeBackAsked: {
             root.note = "";
             root.cuePads.takeBack(padPanel.number);
@@ -516,7 +521,9 @@ RowLayout {
         id: nameEdit
         objectName: "cuePadNameEdit"
         property int number: 0
-        function keep() {
+        // Where the page's Save button is while this is open.
+        readonly property Item savePlace: SavePlace { popup: nameEdit }
+        function keepName() {
             if (!nameField.changed) {
                 return true;
             }
@@ -546,17 +553,24 @@ RowLayout {
         focus: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         onOpened: nameField.forceActiveFocus()
-        onAboutToHide: nameEdit.keep()
+        onAboutToShow: OpenWaveform.editor = nameEdit
+        onAboutToHide: {
+            OpenWaveform.leave(nameEdit);
+            nameEdit.keepName();
+        }
+        Component.onDestruction: OpenWaveform.leave(nameEdit)
         contentItem: CuePadNameField {
             id: nameField
             objectName: "cuePadNameEditField"
             Accessible.name: "Name of hot cue " + nameEdit.number
             onKeepAsked: {
-                if (nameEdit.keep()) {
+                if (nameEdit.keepName()) {
                     nameEdit.close();
                 }
             }
             onGivenUp: nameEdit.close()
+            popupItem: nameEdit.contentItem ? nameEdit.contentItem.parent : null
+            onMovedOn: nameEdit.keepName()
         }
     }
 }

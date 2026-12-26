@@ -250,6 +250,7 @@ set(SEABASS_GUI_QML_FILES
     qml/CuePadNameField.qml
     qml/CuePadPanel.qml
     qml/OpenWaveform.qml
+    qml/SavePlace.qml
     qml/TrackTimeLabel.qml
     qml/SettingsPage.qml
     qml/AppSettingsPage.qml

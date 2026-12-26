@@ -158,7 +158,10 @@ AbstractButton {
                 hoverEnabled: true
                 cursorShape: nameArea.enabled ? Qt.IBeamCursor : Qt.ArrowCursor
                 property bool held: false
-                onPressed: nameArea.held = false
+                onPressed: {
+                    nameArea.held = false;
+                    root.pressBegan();
+                }
                 onPressAndHold: {
                     nameArea.held = true;
                     root.menuRequested();
@@ -184,6 +187,7 @@ AbstractButton {
             // The Menu key opens it for the pad with the keyboard.
             focusPolicy: Qt.NoFocus
             text: "Change hot cue " + root.number
+            onPressed: root.pressBegan()
             onClicked: root.menuRequested()
             contentItem: Item {
                 SeabassIcon {

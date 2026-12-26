@@ -422,11 +422,10 @@ QuitTestCase {
                     w.height = size[2];
                     tryCompare(page, "width", size[1]);
                     waitForPolish(w);
-                    wait(50);
                     const grid = findChild(popup.contentItem, "cuePadGrid");
-                    const under = grid.mapToItem(null, 0, 0).y + grid.height;
-                    const top = overlay.mapToItem(null, 0, 0).y;
-                    verify(top >= under, "Save from " + top + ", the pads to " + under + " at " + size[1] + "x" + size[2]);
+                    tryVerify(() => popup.savePlace.width === size[1] && popup.savePlace.height === w.height
+                                  && overlay.mapToItem(null, 0, 0).y >= grid.mapToItem(null, 0, 0).y + grid.height,
+                              5000, "Save is under the pads at " + size[1] + "x" + size[2]);
                     if (screenshotDir && screenshotDir.length > 0) {
                         grabImage(popup.parent).save(screenshotDir + "/cue-pads-save" + size[0] + ".png");
                     }
@@ -469,5 +468,79 @@ QuitTestCase {
             popup.close();
             tryCompare(popup, "visible", false);
         }
+
+        // A name still being typed is one of the changes: the window asks
+        // although nothing else is staged, and one click on Save, or Ctrl+S,
+        // keeps it and saves.
+        popup.openLoaded();
+        tryCompare(popup, "opened", true, 5000);
+        tryCompare(pads, "state", "ready", 60000);
+        w.requestActivate();
+        tryCompare(w, "active", true);
+        const pad = findChild(popup.contentItem, "cuePad" + number);
+        const padBar = findChild(popup.contentItem, "cuePadBar");
+        const menu = findChild(padBar, "cuePadPanel");
+        const onPad = findChild(padBar, "cuePadNameEdit");
+        verify(menu !== null && onPad !== null);
+        const nameOnStick = () => stickFixture.cuesOnStick(root, page.format, track.sourceId)
+            .filter((cue) => cue.hot && cue.number === number)[0].comment;
+        const typeInPanel = (key) => {
+            waitForPolish(w);
+            mouseClick(findChild(pad, "cuePadMenuButton"));
+            tryCompare(menu, "opened", true);
+            tryCompare(findChild(menu.contentItem, "cuePadNameField"), "activeFocus", true);
+            keyClick(key);
+        };
+        const typeOnPad = (key) => {
+            waitForPolish(w);
+            mouseClick(findChild(pad, "cuePadNameArea"));
+            tryCompare(onPad, "opened", true);
+            tryCompare(onPad.contentItem, "activeFocus", true);
+            keyClick(key);
+        };
+        const isSaved = (name) => {
+            tryCompare(saved, "count", 1, 60000);
+            tryCompare(sessionOf(root), "writing", false, 60000);
+            tryCompare(findChild(page, "writeProgressDialog"), "visible", false, 5000);
+            compare(nameOnStick(), name);
+            compare(popup.opened, true);
+            verify(!menu.visible && !onPad.visible);
+            tryVerify(() => pads.state === "ready" && pads.pads[number - 1].name === name, 60000);
+            saved.clear();
+        };
+        saved.clear();
+        verify(!sessionOf(root).dirty);
+        typeInPanel("q");
+        w.close();
+        tryVerify(() => question.opened, 5000, "the window asks for the name alone");
+        compare(pads.unsavedCount, 1);
+        verify(!w.quitting);
+        question.close();
+        tryVerify(() => !question.visible, 5000);
+        const save = findChild(findChild(popup.savePlace, "saveOverlay"), "saveButton");
+        typeInPanel("r");
+        mouseClick(save);
+        isSaved("r");
+        typeInPanel("s");
+        keySequence(StandardKey.Save);
+        isSaved("s");
+        typeOnPad("t");
+        keySequence(StandardKey.Save);
+        isSaved("t");
+        typeOnPad("u");
+        w.close();
+        tryVerify(() => question.opened, 5000, "and for one typed on the pad");
+        question.close();
+        tryVerify(() => !question.visible, 5000);
+        typeOnPad("v");
+        mouseClick(save);
+        isSaved("v");
+        // Something else staged, and Save not from here.
+        verify(pads.recolor(number, "#CE3239"), pads.message);
+        typeOnPad("w");
+        sessionOf(root).save();
+        isSaved("w");
+        popup.close();
+        tryCompare(popup, "visible", false);
     }
 }

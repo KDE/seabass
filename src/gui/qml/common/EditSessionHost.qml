@@ -513,7 +513,7 @@ Item {
             return widths.length > 0 ? host.mapToItem(null, 0, 0).x : 0;
         }
         // Where it is now; null for a moment as the page goes.
-        readonly property Item place: saveCorner.raised ? OpenWaveform.popup.savePlace : host
+        readonly property Item place: saveCorner.raised ? OpenWaveform.savePlace : host
         readonly property size room: {
             const place = saveCorner.place;
             return place ? Qt.size(saveCorner.raised ? host.width : place.width, place.height) : Qt.size(0, 0);
@@ -524,12 +524,18 @@ Item {
         height: saveCorner.room.height
         enabled: !saveCorner.raised || host.enabled
 
-        // Save takes no click while it is held or while it saves. Over the
+        // Save takes no click while it is held or while it saves, and both
+        // buttons are gone after the first click of two on Cancel. Over the
         // waveform that would be a click beside it, which closes it.
         MouseArea {
             objectName: "saveCornerGuard"
             anchors.fill: saveOverlayButton
-            visible: saveCorner.raised && saveOverlayButton.visible
+            anchors.leftMargin: -(cancelOverlayButton.width + Theme.rowSpacing)
+            visible: saveCorner.raised && (saveOverlayButton.visible || guardStays.running)
+        }
+        Timer {
+            id: guardStays
+            interval: Qt.styleHints.mouseDoubleClickInterval
         }
 
         SaveOverlayButton {
@@ -584,7 +590,13 @@ Item {
                 border.color: Theme.border
                 border.width: 1
             }
-            onClicked: host.requestDiscard()
+            onClicked: {
+                // A name being typed is one of the changes.
+                if (OpenWaveform.finishTyping()) {
+                    guardStays.restart();
+                    host.requestDiscard();
+                }
+            }
         }
     }
 
@@ -848,6 +860,7 @@ Item {
     Connections {
         target: host.session
         ignoreUnknownSignals: true
+        function onAboutToSave() { OpenWaveform.finishTyping(); }
         function onWriteRefused(message) {
             if (internal.anotherPageSaysIt()) {
                 return;

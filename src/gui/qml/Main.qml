@@ -175,6 +175,12 @@ ApplicationWindow {
             }
             return;
         }
+        // A hot cue's name still being typed is a change not saved too.
+        // Refused, it is still there with the reason.
+        if (!OpenWaveform.finishTyping()) {
+            close.accepted = false;
+            return;
+        }
         if (EditSessionRegistry.anyDirty) {
             close.accepted = false;
             quitDialog.open();

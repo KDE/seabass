@@ -31,6 +31,11 @@ PanelPopup {
     signal clearAsked()
     signal everywhereAsked()
     signal takeBackAsked()
+    // It closed with a name typed that could not be kept.
+    signal nameLost()
+
+    // Where the page's Save button is while this is open.
+    readonly property Item savePlace: SavePlace { popup: root }
 
     readonly property bool usable: root.holds && root.refusal.length === 0
     readonly property bool nameChanged: nameField.changed
@@ -67,8 +72,12 @@ PanelPopup {
         root.close();
     }
     function keepName() {
-        if (!root.usable || !nameField.changed) {
+        if (!nameField.changed) {
             return true;
+        }
+        if (!root.usable) {
+            root.refusedText = "The name was not kept.";
+            return false;
         }
         const kept = root.cuePads.rename(root.number, nameField.name);
         root.refusedText = kept ? "" : root.cuePads.message;
@@ -118,7 +127,14 @@ PanelPopup {
     // No opening animation (Fluent's clips it).
     enter: Transition {}
     onOpened: (root.usable ? nameField : root.pad && root.pad.unsaved ? takeBackButton : root.contentItem).forceActiveFocus()
-    onAboutToHide: root.keepName()
+    onAboutToShow: OpenWaveform.editor = root
+    onAboutToHide: {
+        OpenWaveform.leave(root);
+        if (!root.keepName()) {
+            root.nameLost();
+        }
+    }
+    Component.onDestruction: OpenWaveform.leave(root)
 
     component Action: Button {
         id: action
@@ -173,13 +189,10 @@ PanelPopup {
                 }
             }
             onGivenUp: root.close()
-            onActiveFocusChanged: {
-                if (!nameField.activeFocus && root.opened) {
-                    root.keepName();
-                }
-            }
+            popupItem: root.contentItem.parent
+            onMovedOn: root.keepName()
         }
-        // One stop of the Tab key; the arrows go along, Enter or Space takes.
+        // One stop of the Tab key; the arrows go along, Enter takes.
         Flow {
             id: colorRow
             objectName: "cuePadColors"

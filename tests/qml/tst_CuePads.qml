@@ -798,6 +798,43 @@ TestCase {
         compare(t.status.text, "Another track is loaded now, so the name was not kept.");
     }
 
+    // Another window for a moment: typing goes on, and Escape still leaves
+    // the name as it was.
+    function test_anotherWindowWhileTyping_data() {
+        return [{tag: "in the panel", panel: true}, {tag: "on the pad", panel: false}];
+    }
+    Component { id: otherWindowComponent; Window { width: 100; height: 100; visible: true } }
+    function test_anotherWindowWhileTyping(data) {
+        const t = open();
+        const popup = data.panel ? panelOf(t.bar, t.pad(1)) : nameEditOf(t, 1).edit;
+        const field = data.panel ? part(popup, "cuePadNameField") : popup.contentItem;
+        keyClick("b");
+        const other = createTemporaryObject(otherWindowComponent, null);
+        other.requestActivate();
+        tryCompare(other, "active", true);
+        tryCompare(field, "activeFocus", false);
+        compare(t.pads.labels, []);
+        other.close();
+        testCase.Window.window.requestActivate();
+        tryCompare(field, "activeFocus", true);
+        compare(field.text, "b");
+        keyClick(Qt.Key_Escape);
+        tryCompare(popup, "visible", false);
+        compare(t.pads.labels, []);
+    }
+
+    // Its cue cannot be changed any more while a name is typed: said.
+    function test_aNameLostIsSaid() {
+        const t = open();
+        const panel = panelOf(t.bar, t.pad(1));
+        keyClick("x");
+        t.pads.statusText = "The stick is not here.";
+        mouseClick(part(t.popup, "zoomArea"), 20, 20);
+        tryCompare(panel, "visible", false);
+        compare(t.pads.labels, []);
+        compare(t.status.text, "The name was not kept. The stick is not here.");
+    }
+
     // Refused, the panel stays with what was typed; with another track it goes.
     function test_theNameCannotBeKept() {
         const t = open();

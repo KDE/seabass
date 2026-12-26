@@ -12,6 +12,8 @@ import SeabassGui
 TextField {
     id: root
 
+    // The item of the popup it is typed in.
+    required property Item popupItem
     // As it was when typing began, or as last kept.
     property string before: ""
     readonly property int nameLimit: 60
@@ -21,6 +23,23 @@ TextField {
 
     signal keepAsked()
     signal givenUp()
+    // The keyboard went to something else of the popup. Not when it went to
+    // another window, or to a dialog: typing goes on after that.
+    signal movedOn()
+
+    onActiveFocusChanged: {
+        if (root.activeFocus || !root.Window.window) {
+            return;
+        }
+        let item = root.Window.window.activeFocusItem;
+        const popup = root.popupItem;
+        while (item && item !== popup) {
+            item = item.parent;
+        }
+        if (item) {
+            root.movedOn();
+        }
+    }
 
     function begin(name) {
         root.before = name;
@@ -36,7 +55,14 @@ TextField {
     onAccepted: root.keepAsked()
     // Taken before the popup's own Escape, which would close it with the name
     // kept.
-    Keys.onShortcutOverride: (event) => { event.accepted = event.key === Qt.Key_Escape; }
+    // Ctrl+S saves the name with the rest, so it is kept before the shortcut
+    // is looked for: with nothing else to save there is none.
+    Keys.onShortcutOverride: (event) => {
+        if (event.matches(StandardKey.Save)) {
+            root.movedOn();
+        }
+        event.accepted = event.key === Qt.Key_Escape;
+    }
     Keys.onEscapePressed: {
         root.text = root.before;
         root.givenUp();

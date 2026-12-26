@@ -133,18 +133,8 @@ SeabassDialog {
             OpenWaveform.popup = null;
         }
     }
-    // The whole window, in this popup: what the page puts here (its Save
-    // button) lies above the waveform and beside it, and is clicked and has
-    // its keys as a part of the popup. It takes nothing itself.
-    readonly property Item savePlace: Item {
-        objectName: "zoomSavePlace"
-        parent: root.contentItem ? root.contentItem.parent : null
-        z: 10
-        x: -root.x
-        y: -root.y
-        width: root.parent ? root.parent.width : 0
-        height: root.parent ? root.parent.height : 0
-    }
+    // Where the page's Save button is while this is open.
+    readonly property Item savePlace: SavePlace { popup: root }
     // Closed while the other side's copy loads: the player still goes on
     // from the place it was at, playing if it played (#397). It keeps
     // both until that copy has loaded; only the view is not restored.
