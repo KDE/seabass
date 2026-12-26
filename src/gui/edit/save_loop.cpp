@@ -1122,7 +1122,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         }
     }
     // Last, after every backup of this save, its hooks' own included.
-    logRecordInStep(ctx, baselineAtStart, !rollbackError);
+    logRecordInStep(ctx, baselineAtStart, !rollbackError, nothingRun);
     // Everything this save left for the kernel to write later (the backup
     // archive, the log) is written now, while the dialog still says the
     // stick is being committed, and not at eject. See flushFilesystemOf().

@@ -120,8 +120,10 @@ void noteRecordAfterUndo(SaveContext &ctx, bool before);
 // The last line of a save in the stick's log (RecordInStepLogLine), once its
 // record and everything else is written: when the save left the record in
 // step, or failed and went back to where it was. After Undo Last Save always
-// one line, the other one if the record is not in step.
-void logRecordInStep(SaveContext &ctx, const BaselineAtSaveStart &start, bool wentBack);
+// one line, the other one if the record is not in step. `nothingRun`: the
+// save was cancelled before its first change, and counts as one that went
+// back (#504).
+void logRecordInStep(SaveContext &ctx, const BaselineAtSaveStart &start, bool wentBack, bool nothingRun = false);
 
 // The remembered answers of `baseline` that stay in a record made from
 // `rekordbox` although their item was not offered: the analysis answers

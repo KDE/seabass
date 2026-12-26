@@ -684,20 +684,24 @@ void noteRecordAfterUndo(SaveContext &ctx, bool before)
                          && (before || (pdb.hasRekordboxLibrary && pdb.librarySequence == record->pdbSequence)));
 }
 
-void logRecordInStep(SaveContext &ctx, const BaselineAtSaveStart &start, bool wentBack)
+void logRecordInStep(SaveContext &ctx, const BaselineAtSaveStart &start, bool wentBack, bool nothingRun)
 {
     const std::string stickRoot = ctx.stickRoot();
     if (stickRoot.empty()) {
         return;
     }
-    const bool inStep = ctx.saveFailed() ? wentBack && start.inStep : ctx.recordInStep();
+    // Cancelled before its first change, the save wrote nothing and its
+    // record step never ran: the record is as the save found it, as after a
+    // save that went back. Not what an undo that never landed noted either.
+    const bool asFound = ctx.saveFailed() || nothingRun;
+    const bool inStep = asFound ? wentBack && start.inStep : ctx.recordInStep();
     if (!inStep || !infrastructure::local::savedSinceRecordInStep(pathFromUtf8(stickRoot))) {
         return;  // the last also for a save that took no backup, which nothing needs to be said of
     }
     std::string line = infrastructure::local::RecordInStepLogLine;
     // Of a click saved in two halves, an undo takes back both: what counts
     // is how the first found the record, and its line says that.
-    if (ctx.saveFailed() || ctx.undoneWithTheSaveBefore() ? start.inStepBefore : start.inStep) {
+    if (asFound || ctx.undoneWithTheSaveBefore() ? start.inStepBefore : start.inStep) {
         line += infrastructure::local::RecordInStepBefore;
     }
     ctx.log().record(line);
