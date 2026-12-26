@@ -231,6 +231,31 @@ int main()
         std::cout << "case extra done\n";
     }
 
+    // #478 on a Mac: a backup that holds both files of almost one name,
+    // onto an empty stick and onto one with the first, refuses both, and
+    // never writes one over the other.
+    for (const bool withFirst : {false, true}) {
+        const std::string what = std::string("both in the backup, on a Mac, onto ") + (withFirst ? "the first" : "an empty stick");
+        const std::string song = "Contents/" + Artist + "/" + Song;
+        MacBackup f(withFirst ? "twins-mac-first" : "twins-mac-empty", {{song, "the composed twin"}});
+        if (withFirst) {
+            writeFile(f.target / seabass::pathFromUtf8(song), "the stick's own", 1'600'000'000);
+        }
+        keepsTwoSpellingsAsOneForTesting = true;
+        const RestoreSummary summary = f.restore(false);
+        keepsTwoSpellingsAsOneForTesting = false;
+        std::size_t refused = 0;
+        for (const auto &[name, reason] : summary.rejected) {
+            refused += (name == song || name == decompose(song)) && reason.find("this Mac cannot tell them apart") != std::string::npos;
+        }
+        check(refused == 2, what + ": " + std::to_string(refused) + " of the two refused, and said why");
+        check(summary.status != RestoreSummary::Status::Restored, what + ": says Restored");
+        check(!fs::exists(f.target / seabass::pathFromUtf8(decompose(song))), what + ": the decomposed one was written");
+        check(withFirst ? readFile(f.target / seabass::pathFromUtf8(song)) == "the stick's own" : !fs::exists(f.target / seabass::pathFromUtf8(song)),
+              what + ": the stick's file was written over");
+        std::cout << what << " done\n";
+    }
+
     std::cout << (failures == 0 ? "all OK\n" : std::to_string(failures) + " RED\n");
     return failures == 0 ? 0 : 1;
 }

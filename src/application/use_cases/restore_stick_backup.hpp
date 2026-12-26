@@ -257,4 +257,8 @@ inline std::function<void(const std::filesystem::path &)> restoreBeforePlacingMa
 // there, and after each old log is removed.
 inline std::function<void(const std::filesystem::path &)> restoreDatabaseStepHookForTesting;
 
+// Test seam: restore as on a Mac, whose FAT32 and exFAT keep two names that
+// differ only in how an accent is stored as one (#478). Off a Mac only.
+inline bool keepsTwoSpellingsAsOneForTesting = false;
+
 }  // namespace seabass::application
