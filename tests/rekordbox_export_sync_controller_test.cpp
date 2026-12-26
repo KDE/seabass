@@ -2470,6 +2470,44 @@ void testPlacesFollowTheirTrack()
     assert(leftOut("playlists") == 0);
     assert(ticked() == (Keys{"track:b", "member:7:b", "playlist:3", "playlist:7"}));
 
+    // A place that waits for its track and for an answer comes with the last
+    // of the two, whichever that is (#503).
+    {
+        const auto before = proposal;
+        d::EngineUpdateConflict conflict;
+        conflict.header = header("playlist:9", {}, false);
+        conflict.header.conflict = true;
+        conflict.rekordboxSide = "Create";
+        conflict.engineSide = "Leave";
+        d::PlaylistCreate create;
+        create.header = header("playlist:9", {}, false);
+        create.path = "Asked";
+        conflict.rekordboxChoice.emplace_back(create);
+        proposal.conflicts.push_back(conflict);
+        d::MembershipEdit place;
+        place.header = header("member:9:a", {"track:a", "playlist:9"}, true);
+        place.pathKey = "a";
+        proposal.membership.push_back(place);
+        // The conflicts are the page's first rows.
+        for (const bool answerFirst : {true, false}) {
+            fresh();
+            if (answerFirst) {
+                assert(model.resolveConflict(0, true));
+                assert(ticked() == (Keys{"playlist:9"}) && "the track is still not wanted");
+                tick("track:a", true);
+            } else {
+                tick("track:a", true);
+                assert(!ticked().count("member:9:a") && "not while its playlist is a question");
+                assert(model.resolveConflict(0, true));
+            }
+            assert(ticked().count("member:9:a") && ticked().count("playlist:9"));
+            assert(model.setIncluded(0, false) && !ticked().count("member:9:a") && ticked().count("track:a"));
+            assert(model.resolveConflict(0, false) && !ticked().count("member:9:a"));
+            assert(model.resolveConflict(0, true) && ticked().count("member:9:a"));
+        }
+        proposal = before;
+    }
+
     // The same for what was offered ticked (#503): off and on again, by hand
     // or by the section's checkbox, brings back what went with it, and what
     // the person unticked stays out.

@@ -345,8 +345,8 @@ private:
     // changed) that would bring a row depending on an open conflict.
     // `byHand` false: a mark unticks them, not the person.
     bool setKeysIncluded(std::vector<std::string> keys, bool included, bool byHand = true);
-    // The rows that wait for one of `keys`, ticked by hand just now: ticked
-    // with it, and with what else they need if that waits too. A place in a
+    // The rows that wait for one of `keys`, ticked or answered just now:
+    // ticked with it, and with what else they need if that waits too. A place in a
     // playlist ticked by hand brings its track, but not the track's other
     // places: those stay offered.
     void tickWhatWaitsFor(const std::vector<std::string> &keys);
@@ -378,14 +378,6 @@ private:
     // `deletedToo`: also the unticked tracks known to be deleted, what would
     // bring one, and the playlists only they are in.
     std::set<std::string> keysLeftOut(bool deletedToo) const;
-    // The rows held back for an answer to the conflict row `conflictUid`
-    // (its `keys`): writable, ticked by default, depending on one of them,
-    // not the answer's own (#128).
-    std::vector<int> dependentsOfAnswer(int conflictUid, const std::vector<std::string> &keys) const;
-    // Before an answer that writes something is taken back or switched:
-    // which of its dependents the DJ unticked, so the next answer leaves
-    // them out (m_leftOutByHand).
-    void rememberLeftOutByHand(int conflictUid, const std::vector<std::string> &keys);
     // The conflict row an answered conflict's rows wait on: the answer
     // writes something, none of its rows is ticked, and what it depends on
     // leads to a conflict still open (#128). Null when it waits on none.
@@ -405,10 +397,6 @@ private:
     int m_nextUid = 1;
     // Rows so far per planKey prefix, for the ordinal that ends a key.
     std::map<QString, int> m_ordinals;
-    // Per conflict row uid: the uids of rows that waited on its answer and
-    // that the DJ unticked while an answer writing something stood. A
-    // later answer gives every other one its default tick, not these.
-    std::map<int, std::set<int>> m_leftOutByHand;
 };
 
 }  // namespace seabass::gui
