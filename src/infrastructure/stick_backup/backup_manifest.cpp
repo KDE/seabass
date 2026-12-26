@@ -73,7 +73,8 @@ bool namesAreAsStored(std::string_view endComment, const BackupManifest &manifes
     };
     const bool linux = id.size() == 9 && id[4] == '-' && hex(0, 4) && hex(5, 9);
     const bool windows = id.size() == 8 && hex(0, 8);
-    return manifest.status == BackupStatus::Complete && (linux || windows);
+    // One run only: no Mac ran before it, whatever this one could read.
+    return (linux || windows) && (manifest.status == BackupStatus::Complete || manifest.generations.size() == 1);
 }
 
 std::string_view toString(BackupStatus status)

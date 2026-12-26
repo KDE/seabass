@@ -241,10 +241,11 @@ struct BackupManifest
 
 // Whether a backup's names are as the stick stores them (#489), for the
 // restore and for the update of it: the archive ends with NamesAsStoredMark
-// (`endComment`), or its last run was complete and on Linux or Windows. Those
-// name a FAT32 or exFAT stick "ABCD-1234" and "ABCD1234", a Mac by a long
-// UUID and any of them, without a serial, by "<label>-<size>", and a
-// complete run saw every name as the stick stores it. A backup a Mac made
+// (`endComment`), or its last run was on Linux or Windows and was complete
+// or the archive's only run. Those name a FAT32 or exFAT stick "ABCD-1234"
+// and "ABCD1234", a Mac by a long UUID and any of them, without a serial, by
+// "<label>-<size>"; a complete run saw every name as the stick stores it,
+// and an only run had no Mac's rows to carry forward. A backup a Mac made
 // before #489 holds every accented name decomposed, whatever the stick had.
 bool namesAreAsStored(std::string_view endComment, const BackupManifest &manifest);
 
