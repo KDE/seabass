@@ -8355,6 +8355,7 @@ endif()
 foreach(_case sync_onelibrary_fails sync_analysis_file_fails sync_damaged_tracks sync_damaged_engine_rows
         sync_put_back_fails sync_no_room
         sync_after_unfinished_save sync_forced consolidate_fails consolidate_no_room
+        consolidate_room_to_the_byte consolidate_one_byte_short
         consolidate_engine_fails_after_rekordbox consolidate_engine_refused_after_rekordbox
         copy_grids_record_fails copy_grids_row_fails copy_grids_no_room let_player_analyse_fails)
     add_test(NAME cli_put_back_${_case} COMMAND cli_put_back_test ${CMAKE_SOURCE_DIR}/tests/fixtures ${_case})

@@ -33,6 +33,7 @@
 #include "application/path_key.hpp"
 #include "infrastructure/backup/filesystem_backup_store.hpp"
 #include "infrastructure/backup/interrupted_save.hpp"
+#include "infrastructure/backup/save_room.hpp"
 #include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/backup/stick_space.hpp"
 #include "infrastructure/durable_file_write.hpp"
@@ -216,7 +217,24 @@ struct Stick
     void leave(std::uint64_t bytes)
     {
         capacity = usedBytes(root) + bytes;
-        backup::spaceMeterForTesting() = [this](const fs::path &path, std::error_code &) {
+        useMeter();
+    }
+    // `bytes` with the backup of the command there, whatever that takes, and
+    // before anything is written.
+    void leaveBesideBackup(std::uint64_t bytes)
+    {
+        useMeter([this, bytes] {
+            if (!records().empty() && !fs::exists(backup::interruptedSaveNote(backups()))) {
+                capacity = usedBytes(root) + bytes;
+            }
+        });
+    }
+    void useMeter(const std::function<void()> &first = {})
+    {
+        backup::spaceMeterForTesting() = [this, first](const fs::path &path, std::error_code &) {
+            if (first) {
+                first();
+            }
             const std::uint64_t used = usedBytes(root);
             backup::SpaceFigures figures;
             figures.filesystemBytes = !isUnder(path, root) ? std::uint64_t{1} << 40
@@ -622,6 +640,34 @@ void consolidateNoRoom()
     refusedForRoom(stick, before, runCli(stick, Consolidate, false));
 }
 
+// With its backup on the stick, a command needs the room to put back, and not
+// that of another backup.
+void consolidateRoomToTheByte()
+{
+    Stick stick;
+    stick.threeCopies();
+    stick.leaveBesideBackup(backup::roomToPutBack({{stick.mdb, false}}));
+    const Run run = runCli(stick, Consolidate, false);
+    check(run.exitCode == 0 && run.said.find("total onto 2 track(s)") != std::string::npos,
+          "it goes through with just the room to put back");
+    check(stick.records().size() == 1, "its backup stays, for Undo Last Save");
+}
+
+void consolidateOneByteShort()
+{
+    Stick stick;
+    stick.threeCopies();
+    const auto before = stick.contents();
+    stick.leaveBesideBackup(backup::roomToPutBack({{stick.mdb, false}}) - 1);
+    const Run run = runCli(stick, Consolidate, false);
+    refusedForRoom(stick, before, run);
+    // The backup is gone: its room is free again, and needed again.
+    const std::uint64_t log = fs::file_size(infrastructure::paths::stickOperationLog(stick.root));
+    const std::uint64_t free = stick.capacity - (usedBytes(stick.root) - log);
+    check(run.said.find(backup::roomNeededSentence(free + 1, free)) != std::string::npos,
+          "it counts the room of its backup on both sides: " + backup::roomNeededSentence(free + 1, free));
+}
+
 // rekordbox and OneLibrary had their cues, and keep them, when Engine's write
 // failed or was refused: said so, and not that nothing was changed.
 void engineAloneWentBack(const Stick &stick, const std::map<std::string, std::string> &before, const Run &run)
@@ -730,6 +776,8 @@ int main(int argc, char **argv)
         {"sync_forced", syncForced},
         {"consolidate_fails", consolidateFails},
         {"consolidate_no_room", consolidateNoRoom},
+        {"consolidate_room_to_the_byte", consolidateRoomToTheByte},
+        {"consolidate_one_byte_short", consolidateOneByteShort},
         {"consolidate_engine_fails_after_rekordbox", consolidateEngineFailsAfterRekordbox},
         {"consolidate_engine_refused_after_rekordbox", consolidateEngineRefusedAfterRekordbox},
         {"copy_grids_record_fails", copyGridsRecordFails},
