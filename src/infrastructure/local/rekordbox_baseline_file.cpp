@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
+#include "application/path_key.hpp"
 #include "infrastructure/local/rekordbox_baseline_file.hpp"
 
 #include <charconv>
@@ -513,6 +514,17 @@ std::optional<RekordboxBaseline> readWhole(const fs::path &stickRoot, std::strin
         *error = pathToUtf8(file) + ": " + problem;
         return std::nullopt;
     }
+    // A key stored before 2fc51b528 composed Korean names (#487). Two rows
+    // of one file are both kept, as ever.
+    for (domain::BaselineTrack &track : baseline->tracks) {
+        track.pathKey = application::refoldedPathKey(track.pathKey);
+    }
+    for (domain::BaselinePlaylist &playlist : baseline->playlists) {
+        for (std::string &member : playlist.members) {
+            member = application::refoldedPathKey(member);
+        }
+    }
+    baseline->trackIndex.invalidate();
     if (trailerHex != nullptr) {
         // parseText found the line and its digest well formed: the text
         // ends "#sha256\t<hex>\n". In one spelling, lowercase, whichever

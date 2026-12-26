@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
+#include "application/path_key.hpp"
 #include "infrastructure/local/beat_grid_ledger_file.hpp"
 
 #include <cstdint>
@@ -148,7 +149,7 @@ BeatGridLedger readBeatGridLedger(const fs::path &stickRoot, std::string *error)
     if (lineNumber == 0) {
         return refuse("no header");
     }
-    return ledger;
+    return application::refoldedPathKeys(std::move(ledger));  // a key stored before 2fc51b528 (#487)
 }
 
 bool writeBeatGridLedger(const fs::path &stickRoot, const BeatGridLedger &ledger, std::string *error)

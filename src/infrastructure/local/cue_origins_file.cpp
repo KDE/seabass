@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
+#include "application/path_key.hpp"
 #include "infrastructure/local/cue_origins_file.hpp"
 
 #include <charconv>
@@ -398,15 +399,26 @@ CueOriginsLookup StickCueOriginsStore::find(const std::string &pathKey) const
 {
     const fs::path file = cueOriginsFile(m_stickRoot, pathKey);
     const File loaded = load(file);
+    CueOriginsLookup out;
     if (loaded.status != CueOriginsLookup::Status::Found) {
-        CueOriginsLookup out;
         out.status = loaded.status;
         out.error = loaded.error;
-        return out;
+    } else {
+        out = lookupCueOrigins(loaded.content, pathKey);
+        if (!out.error.empty()) {
+            out.error = pathToUtf8(file) + ": " + out.error;
+        }
     }
-    CueOriginsLookup out = lookupCueOrigins(loaded.content, pathKey);
-    if (!out.error.empty()) {
-        out.error = pathToUtf8(file) + ": " + out.error;
+    // A record a Seabass before 2fc51b528 kept of a Korean name given in
+    // jamo: under that key, and in that key's file (#487).
+    if (out.status == CueOriginsLookup::Status::None) {
+        if (const std::string old = application::jamoSpelledPathKey(pathKey); old != pathKey) {
+            CueOriginsLookup before = find(old);
+            if (before.status == CueOriginsLookup::Status::Found) {
+                before.record.pathKey = pathKey;
+                return before;
+            }
+        }
     }
     return out;
 }

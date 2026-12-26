@@ -4,7 +4,9 @@
 
 #pragma once
 
+#include <map>
 #include <string>
+#include <utility>
 
 namespace seabass::application
 {
@@ -77,6 +79,24 @@ std::string composedPathSpelling(const std::string &path);
 // a search that ignores case ("ahmed" finds "Ahmed", "ö" finds "Ö").
 std::string foldedText(const std::string &text);
 
+// The key a Seabass before 2fc51b528 stored for a name that is `key`
+// today, where that name was given in jamo: its Korean syllables spelled in
+// jamo again. `key` itself where it has none. For a record found by its key
+// (#487).
+std::string jamoSpelledPathKey(const std::string &key);
+
+// A stored path key as normalizedPathKey makes it today: the path key
+// composes Korean names given in jamo since 2fc51b528, and an entry stored
+// under its old key would no longer be found (#487). A key without jamo is
+// returned as it is.
+std::string refoldedPathKey(const std::string &stored);
+
+// A record's entries by path key, `stored`, each key through
+// refoldedPathKey. Where two keys then are one, the entry already under it
+// is kept: a Seabass of today wrote it.
+template<typename Value>
+std::map<std::string, Value> refoldedPathKeys(std::map<std::string, Value> stored);
+
 // Whether two path strings name the same place, by normalizedPathKey.
 //
 // For every check in the app that holds one path and is handed another:
@@ -97,5 +117,20 @@ bool samePath(const std::string &a, const std::string &b);
 // the keys, so "E:/PIONEER/rekordbox" is under "E:\" and
 // "/media/RV22" is still not under "/media/RV2".
 bool pathIsAtOrUnder(const std::string &path, const std::string &root);
+
+template<typename Value>
+std::map<std::string, Value> refoldedPathKeys(std::map<std::string, Value> stored)
+{
+    std::map<std::string, Value> folded;
+    for (auto &[key, value] : stored) {
+        std::string now = refoldedPathKey(key);
+        if (now == key) {
+            folded.insert_or_assign(std::move(now), std::move(value));
+        } else {
+            folded.emplace(std::move(now), std::move(value));
+        }
+    }
+    return folded;
+}
 
 }  // namespace seabass::application

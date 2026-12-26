@@ -357,6 +357,44 @@ std::string normalizedPathKey(const std::string &path)
     return lowerUtf8(composeUtf8(lexicallyNormalizedPath(slashed)));
 }
 
+std::string refoldedPathKey(const std::string &stored)
+{
+    // Hangul jamo, U+1100 to U+11FF: E1 84 80 to E1 87 BF.
+    for (std::size_t i = 0; i + 2 < stored.size(); ++i) {
+        const auto lead = static_cast<unsigned char>(stored[i]);
+        const auto second = static_cast<unsigned char>(stored[i + 1]);
+        if (lead == 0xE1 && second >= 0x84 && second <= 0x87) {
+            return normalizedPathKey(stored);
+        }
+    }
+    return stored;
+}
+
+std::string jamoSpelledPathKey(const std::string &key)
+{
+    std::string spelled;
+    spelled.reserve(key.size());
+    for (std::size_t i = 0; i < key.size();) {
+        const auto byte = static_cast<unsigned char>(key[i]);
+        if ((byte & 0xF0) == 0xE0 && i + 2 < key.size()) {
+            const std::uint32_t cp = ((byte & 0x0Fu) << 12) | ((static_cast<unsigned char>(key[i + 1]) & 0x3Fu) << 6)
+                                     | (static_cast<unsigned char>(key[i + 2]) & 0x3Fu);
+            if (cp >= 0xAC00 && cp <= 0xD7A3) {
+                const std::uint32_t index = cp - 0xAC00;
+                encodeUtf8(0x1100 + index / 588, spelled);
+                encodeUtf8(0x1161 + (index % 588) / 28, spelled);
+                if (index % 28 != 0) {
+                    encodeUtf8(0x11A7 + index % 28, spelled);
+                }
+                i += 3;
+                continue;
+            }
+        }
+        spelled.push_back(key[i++]);
+    }
+    return spelled;
+}
+
 std::string composedPathSpelling(const std::string &path)
 {
     return composeUtf8(path);

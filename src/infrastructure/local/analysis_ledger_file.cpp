@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
+#include "application/path_key.hpp"
 #include "infrastructure/local/analysis_ledger_file.hpp"
 
 #include <algorithm>
@@ -394,6 +395,11 @@ std::optional<AnalysisLedger> parseText(std::string_view text, std::string *prob
     if (lineNumber == 0) {
         *problem = "it has no header";
         return std::nullopt;
+    }
+    // A key stored before 2fc51b528 composed Korean names (#487).
+    ledger = application::refoldedPathKeys(std::move(ledger));
+    for (auto &[pathKey, entry] : ledger) {
+        entry.pathKey = pathKey;
     }
     return ledger;
 }
