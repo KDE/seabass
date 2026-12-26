@@ -88,6 +88,14 @@ QString phaseName(BackupProgress::Phase phase)
     return {};
 }
 
+// "1 warning" / "N warnings". The singular is a string of its own so the
+// untranslated app says "1 warning" and not "1 warnings"; the plural
+// carries %n, so a translation can give both forms (as
+// track_import_controller does for "Import %n more tracks").
+QString warningCountText(int count)
+{
+    return count == 1 ? StickBackupController::tr("1 warning") : StickBackupController::tr("%n warnings", "", count);
+}
 
 }  // namespace
 
@@ -855,6 +863,21 @@ void StickBackupController::finishOutcome(const BackupStickOutcome &outcome)
             emit actionFeedback(m_statusMessage, true);
             break;
         }
+        // Warnings that are neither unread nor kept-old (a skipped link, a
+        // file that could not be opened, a fingerprint that could not be
+        // taken): the run completed, but "done" alone would hide them (#403).
+        if (!outcome.warnings.empty()) {
+            const int warningCount = static_cast<int>(outcome.warnings.size());
+            setStatusMessage(tr("Backup finished with %1: %2 added, %3 changed, %4 removed (%5 read from the stick). "
+                                "Some files were skipped or could not be checked. See Full Stick Backup for details.")
+                                 .arg(warningCountText(warningCount))
+                                 .arg(outcome.added)
+                                 .arg(outcome.changed)
+                                 .arg(outcome.removed)
+                                 .arg(bytes));
+            emit actionFeedback(m_statusMessage, true);
+            break;
+        }
         setStatusMessage(QStringLiteral("Backup complete and verified: %1 added, %2 changed, %3 removed (%4 read from the stick).")
                              .arg(outcome.added)
                              .arg(outcome.changed)
@@ -863,6 +886,17 @@ void StickBackupController::finishOutcome(const BackupStickOutcome &outcome)
         emit actionFeedback(m_statusMessage, false);
         break;
     case BackupOutcomeStatus::NothingToDo:
+        // The walk still raised its warnings (a skipped link, an entry it
+        // could not look at), and "nothing changed" alone would hide them
+        // (#403).
+        if (!outcome.warnings.empty()) {
+            const int warningCount = static_cast<int>(outcome.warnings.size());
+            setStatusMessage(tr("Nothing changed since the last backup, but the run finished with %1. "
+                                "Some files were skipped or could not be checked. See Full Stick Backup for details.")
+                                 .arg(warningCountText(warningCount)));
+            emit actionFeedback(m_statusMessage, true);
+            break;
+        }
         setStatusMessage(QStringLiteral("Nothing changed since the last backup."));
         emit actionFeedback(m_statusMessage, false);
         break;
