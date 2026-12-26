@@ -96,8 +96,11 @@ struct RestorePreview
     bool sourceReadOnly = false;
     std::size_t filesToWrite = 0;   // missing on the target or different size/mtime
     std::size_t filesUnchanged = 0; // present with the same size and mtime: skipped
+    std::size_t filesHeldBack = 0;  // left out on purpose: see RestoreSummary::filesHeldBack
     std::uint64_t bytesToWrite = 0;
-    std::size_t extras = 0;    // on the target, not in the backup (removed only in exact mode)
+    // On the target, not in the backup (removed only in exact mode). Without
+    // the databases that are held back, which no restore removes.
+    std::size_t extras = 0;
     std::vector<std::pair<std::string, std::string>> rejected;  // entry name, reason
     bool targetHasEngineLibrary = false;
     std::uint64_t freeBytesAtTarget = 0;
@@ -177,7 +180,9 @@ struct RestoreSummary
     // Files this restore deliberately did not write because their
     // database set was held back: a sibling could only be read in part
     // and the drive's own copy of that sibling is whole, so writing any
-    // of the set would assemble one database out of two moments.
+    // of the set would assemble one database out of two moments. Or a log
+    // has no database in the backup, or the drive has a log the backup may
+    // have missed.
     //
     // Its own count because it is not "unchanged". filesUnchanged means
     // "present with the same size and mtime", and the UI reads it aloud

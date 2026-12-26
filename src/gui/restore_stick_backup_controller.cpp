@@ -383,6 +383,7 @@ void RestoreStickBackupController::onAnalyzeFinished(const std::shared_ptr<Analy
         if (result->targetGiven && p.error.empty()) {
             preview["filesToWrite"] = static_cast<qlonglong>(p.filesToWrite);
             preview["filesUnchanged"] = static_cast<qlonglong>(p.filesUnchanged);
+            preview["filesHeldBack"] = static_cast<qlonglong>(p.filesHeldBack);
             preview["bytesToWrite"] = static_cast<qlonglong>(p.bytesToWrite);
             preview["extras"] = static_cast<qlonglong>(p.extras);
             preview["targetHasEngineLibrary"] = p.targetHasEngineLibrary;

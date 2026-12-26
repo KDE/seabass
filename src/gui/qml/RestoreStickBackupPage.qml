@@ -738,6 +738,7 @@ Page {
                             text: root.preview.filesToWrite !== undefined
                                 ? root.preview.filesToWrite + " file(s) to write (" + Theme.humanBytes(root.preview.bytesToWrite) + "), "
                                   + root.preview.filesUnchanged + " already up to date"
+                                  + (root.preview.filesHeldBack > 0 ? ", " + root.preview.filesHeldBack + " held back" : "")
                                 : "Analyzing…"
                         }
                         Label { text: "On the drive"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
