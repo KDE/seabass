@@ -77,6 +77,12 @@ void theForms(const fs::path &scratch)
     check(!forms.cannotTell && forms.files.size() == 1 && forms.files.front() == pathToUtf8(one / pathFromUtf8(Stored)),
           "the file under the stored name, folder and all");
     check(formsOf(one, Stored).files.empty(), "a file is no other form of itself");
+#if !defined(__APPLE__)
+    // On a Mac the disk opens it as it is, and nobody asks.
+    check(formsOf(one, "BJ\xc3\x96RK/Plain/J\xc3\x93GA.mp3").files
+              == std::vector<std::string>{pathToUtf8(one / pathFromUtf8(Stored))},
+          "a capital of an accented letter is another way to write it");
+#endif
     check(formsOf(one, "Plain/Jo\xcc\x81ga.mp3").files.empty(), "a name without the accent is another name");
     check(formsOf(one, "Nowhere/Jo\xcc\x81ga.mp3").files.empty() && !formsOf(one, "Nowhere/Jo\xcc\x81ga.mp3").cannotTell,
           "a folder that is not there holds nothing");

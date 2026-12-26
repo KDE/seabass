@@ -462,7 +462,7 @@ OtherAccentForms otherAccentForms(const std::string &file, const std::string &st
         for (const fs::path &place : places) {
             const std::string spelled = pathToUtf8(place);
             const std::optional<std::string> its = spellingBelowStickRoot(stickRoot, spelled);
-            if (!its || !domain::accentsWrittenOtherwise(*its, *below)) {
+            if (!its || *its == *below) {
                 continue;
             }
             const Looked looked = lookAt(place);

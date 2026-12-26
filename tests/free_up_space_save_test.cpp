@@ -1079,13 +1079,15 @@ int main(int argc, char **argv)
         const Stick stick = freshStick(scratch, "STICK19");
         plantFile(stick.root / "Contents" / seabass::pathFromUtf8("Caf\xc3\xa9.mp3"));
         const fs::path keptDir = seabass::infrastructure::paths::stickKeptRekordboxAnalysisDir(stick.root);
-        for (const char *name : {"k1", "k2"}) {
+        for (const char *name : {"k1", "k2", "k3"}) {
             writeText(keptDir / (std::string(name) + ".tsv.gz"), "entry");
             writeText(keptDir / (std::string(name) + ".seabass.tsv"), "record");
         }
         std::vector<seabass::gui::KeptAnalysisToRemove> entries;
         for (const auto &[name, track] : {std::pair<std::string, std::string>{"k1", "/Contents/Cafe\xcc\x81.mp3"},
-                                          std::pair<std::string, std::string>{"k2", "/Contents/The\xcc\x81.mp3"}}) {
+                                          std::pair<std::string, std::string>{"k2", "/Contents/The\xcc\x81.mp3"},
+                                          // Only a capital: Linux may open neither for the other.
+                                          std::pair<std::string, std::string>{"k3", "/Contents/CAF\xc3\x89.mp3"}}) {
             seabass::gui::KeptAnalysisToRemove remove;
             remove.kind = QStringLiteral("rekordbox");
             remove.gone = true;
@@ -1112,7 +1114,9 @@ int main(int argc, char **argv)
         check(fs::exists(keptDir / "k1.tsv.gz") && fs::exists(keptDir / "k1.seabass.tsv"),
               "19: the kept analysis of a track that is there stays");
         check(!fs::exists(keptDir / "k2.tsv.gz"), "19: that of a track that is gone goes");
-        check(change->unitsSkipped() == 1, "19: one counted skipped");
+        check(fs::exists(keptDir / "k3.tsv.gz") && fs::exists(keptDir / "k3.seabass.tsv"),
+              "19: nor does that of one whose accented letter is a capital");
+        check(change->unitsSkipped() == 2, "19: two counted skipped");
     }
 #endif
 

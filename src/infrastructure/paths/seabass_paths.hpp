@@ -213,11 +213,15 @@ std::optional<bool> sameFileOnStick(const std::string &a, const std::string &b, 
 // without a look. Never throws.
 std::optional<bool> isRowOfFile(const std::string &rowFile, const std::string &file, FolderNames &folders);
 
-// The files on the stick whose path is `file`'s but for how an accent is
-// stored (#501): "Café.mp3" beside the same name with the "é" as an "e" and
-// an accent. FAT32 and exFAT keep the two apart except on a Mac, which lists
-// the second form where the first is stored, so a path that came from a Mac
-// may name no file elsewhere while its file is there. Only what the folders
+// The files on the stick whose path is `file`'s but for how an accented
+// letter is written (#501), in one of two ways. Its accent is stored
+// otherwise: "Café.mp3" beside the same name with the "é" as an "e" and an
+// accent. FAT32 and exFAT keep the two apart except on a Mac, which lists the
+// second form where the first is stored, so a path that came from a Mac may
+// name no file elsewhere while its file is there. Or it is a capital: Linux
+// may open "cafe.mp3" as "CAFE.mp3" on such a stick, and not "café.mp3" as
+// "CAFÉ.mp3". So any other path of the same application::normalizedPathKey,
+// where the key holds a letter outside ASCII. Only what the folders
 // below `stickRoot` list, folders on the way included; `file` itself is never
 // one of them. It may be another file all the same (#473): a caller that
 // writes or removes has to know more than this. Never throws.

@@ -263,8 +263,8 @@ Page {
     // not read: neither there nor missing.
     readonly property var uncheckedFiles: healthController.uncheckedFiles
     readonly property var unreadEntries: healthController.unreadEntries
-    // Files that are there, under a name with an accent stored another way
-    // than in the library (#501).
+    // Files that may be there, under a name with an accented letter written
+    // another way than in the library (#501).
     readonly property var otherAccentForm: healthController.otherAccentForm
     readonly property string uncheckedText: {
         const parts = [];
@@ -293,10 +293,10 @@ Page {
     // A function of the files, so a test can read the wording (#501).
     function otherAccentSentence(files) {
         return (files.length === 1
-                ? "One track isn't missing, but the library stores an accent in its file's name another way than the "
-                  + "stick does, so a player may not find it: " + files[0]
-                : files.length + " tracks aren't missing, but the library stores an accent in their files' names another "
-                  + "way than the stick does, so a player may not find them; the first is " + files[0])
+                ? "One track may not be missing: the stick has a file whose name spells an accented letter differently, "
+                  + "so a player may not find it: " + files[0]
+                : files.length + " tracks may not be missing: the stick has files whose names spell an accented letter "
+                  + "differently, so a player may not find them; the first is " + files[0])
             + ". Seabass can't put this right yet, so don't delete " + (files.length === 1 ? "it." : "them.");
     }
 

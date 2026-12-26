@@ -371,7 +371,7 @@ struct LibraryConsistencyScanResult
     // Track files that could not be looked at, each with why.
     std::vector<std::pair<std::string, std::string>> uncheckedFiles;
     // Paths no file answers to while the stick has one that differs only in
-    // how an accent is stored (#501): not missing.
+    // how an accented letter is written (#501): not called missing.
     std::vector<std::string> otherAccentForm;
     // Rows whose path could not be read: "<format>/<row id>" and what to
     // say of it.
@@ -602,9 +602,9 @@ private:
     // Track files the scan could not look at, one "<path> (<why>)" each.
     // Their rows are in no finding: whether the file is there is unknown.
     Q_PROPERTY(QStringList uncheckedFiles READ uncheckedFiles NOTIFY uncheckedFilesChanged)
-    // Paths a library spells with an accent stored another way than the
-    // stick does (#501), one per file. Their rows are in no finding: the
-    // file is there, so nothing may offer to remove them.
+    // Paths a library spells with an accented letter written another way
+    // than the stick does (#501), one per file. Their rows are in no finding:
+    // the file may well be there, so nothing may offer to remove them.
     Q_PROPERTY(QStringList otherAccentForm READ otherAccentForm NOTIFY uncheckedFilesChanged)
     // Rows whose path could not be read: neither there nor missing.
     Q_PROPERTY(QStringList unreadEntries READ unreadEntries NOTIFY uncheckedFilesChanged)
