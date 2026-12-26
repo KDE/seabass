@@ -147,6 +147,10 @@ struct RestoreOptions
     // the links that cannot be copied have no name to be renamed to and
     // are reported.
     bool targetIsStick = false;
+    // Every name as the backup holds it, never respelled to match the
+    // target (#489): Clone, whose backup was read from the source a moment
+    // ago, so its names are as the source stores them.
+    bool namesAsStored = false;
     std::size_t chunkSize = 1u << 20;
     // The written files go out to the drive in groups of this many bytes or files while the restore runs (the
     // bar counts what has reached it); the rest at the end (#386).
@@ -392,8 +396,8 @@ std::string extrasStayReason(const infrastructure::stick_backup::BackupManifest 
 // when both are 0.
 std::string repairedSentence(const RestoreSummary &summary);
 
-// "4 files with accents in the name went under the spelling the drive and
-// its libraries use.", or empty when filesUnderStickSpelling is 0.
+// "4 files with accents in the name are under the spelling the stick uses.",
+// or empty when filesUnderStickSpelling is 0.
 std::string spellingSentence(const RestoreSummary &summary);
 
 // Streams entries out of the archive onto the target -- one seek and one

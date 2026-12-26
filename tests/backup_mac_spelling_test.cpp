@@ -466,7 +466,10 @@ int main()
         clone.backup = f.backupOf(f.macListing);
         clone.targetRoot = f.target;
         const CloneStickOutcome cloned = CloneStick::execute(clone);
-        check(cloned.status == CloneStickOutcome::Status::Cloned, "M1 clone: " + cloned.message);
+        // Its little library has no covers table, which the clone says.
+        check((cloned.status == CloneStickOutcome::Status::Cloned || cloned.status == CloneStickOutcome::Status::ClonedWithProblems)
+                  && cloned.restore.writeErrors.empty() && cloned.restore.rejected.empty(),
+              "M1 clone: status " + std::to_string(static_cast<int>(cloned.status)) + " " + cloned.restore.message);
         for (const auto &[path, bytes] : music()) {
             const fs::path stored = f.target / seabass::pathFromUtf8(decompose(path));
             check(fs::exists(stored) && readFile(stored) == bytes, "M1 clone: " + path + " is not on the clone as the source stores it");

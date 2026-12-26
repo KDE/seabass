@@ -411,11 +411,12 @@ struct RestorePlan
     // that there was none. By main file, the names of the logs.
     std::map<std::string, std::string> setsLeftWithLog;
     std::size_t heldBack = 0;  // files neither written nor known to be the target's: see isHeldBack()
-    // Files the backup holds decomposed that go under the target's spelling,
-    // or composed (spellingOnTarget()), and those of them where the target
-    // has more than one spelling and the backup's is kept.
+    // Files the backup holds decomposed that go under another spelling
+    // (respellings()), the names they go under, files and folders, and the
+    // target's other spellings of those, kept and named.
     std::size_t filesUnderStickSpelling = 0;
-    std::vector<std::string> spellingsUnsure;
+    std::set<std::string> respelledPaths;
+    std::set<std::string> keptSpellings;
     // Asking the target about a file failed (not "it is not there"): a
     // reason to read every file that looks unchanged (#407).
     bool targetStatFailed = false;
@@ -569,7 +570,8 @@ bool atOrBelowOneOf(const std::set<std::string> &places, const std::string &name
 
 // A backup made on a Mac holds every accented name decomposed, though the
 // stick has it composed (#489). The composed spellings of the backup's names
-// it holds in more than one spelling: two files, each restored as it is (#478).
+// it holds in more than one spelling, folded: two files, each restored as it
+// is (#478).
 std::set<std::string> spelledTwice(const Zip64Reader &reader)
 {
     std::map<std::string, std::string> seen;
@@ -579,7 +581,7 @@ std::set<std::string> spelledTwice(const Zip64Reader &reader)
         while (name.ends_with('/')) {
             name.pop_back();
         }
-        const auto [first, fresh] = seen.emplace(composedPathSpelling(name), name);
+        const auto [first, fresh] = seen.emplace(foldedText(name), name);
         if (!fresh && first->second != name) {
             twice.insert(first->first);
         }
@@ -587,40 +589,72 @@ std::set<std::string> spelledTwice(const Zip64Reader &reader)
     return twice;
 }
 
-// Where a name the backup holds decomposed goes on the target: each part of
-// it under the spelling the target already has, composed where it has none.
-// `unsure`: the target holds more than one other spelling of a part, and the
-// backup's is kept. `listings` keeps the target's folders as read.
-std::string spellingOnTarget(const fs::path &targetRoot, const std::string &path,
-                             std::map<std::string, std::vector<std::string>> &listings, bool &unsure)
+// A backup a Mac made before #489 on FAT32 or exFAT: it has decomposed names
+// and not one composed accented letter, which that Mac could not list. Any
+// other backup holds a decomposed name because the stick stored it so.
+bool madeOnMacBeforeStoredNames(const Zip64Reader &reader)
+{
+    bool decomposed = false;
+    for (const CentralEntry &entry : reader.entries()) {
+        if (holdsComposedLetter(entry.name)) {
+            return false;
+        }
+        decomposed = decomposed || composedPathSpelling(entry.name) != entry.name;
+    }
+    return decomposed;
+}
+
+// The names in a folder of the target; empty when it is not there, nothing
+// when it could not be read.
+std::optional<std::vector<std::string>> namesInFolder(const fs::path &folder)
+{
+    std::vector<std::string> names;
+    std::error_code ec;
+    infrastructure::DirectoryReader reader(folder, ec);
+    if (ec) {
+        return ec == std::errc::no_such_file_or_directory ? std::optional<std::vector<std::string>>(names) : std::nullopt;
+    }
+    fs::path child;
+    while (reader.next(child, ec)) {
+        names.push_back(pathToUtf8(child.filename()));
+    }
+    return ec ? std::nullopt : std::optional<std::vector<std::string>>(std::move(names));
+}
+
+// Where a name the backup holds decomposed goes on the target, part by part.
+// From a backup a Mac made before #489 (`oldMac`): composed, the name the
+// stick stores, and the target's other spellings of it go into `kept`. From
+// any other: as the backup has it, unless the target has that part composed
+// and in no other spelling. `listings` keeps the target's folders as read.
+std::string spellingOnTarget(const fs::path &targetRoot, const std::string &path, bool oldMac,
+                             std::map<std::string, std::optional<std::vector<std::string>>> &listings, std::set<std::string> &kept)
 {
     std::string spelled;
     for (std::size_t start = 0;;) {
         const std::size_t slash = path.find('/', start);  // path-ok: a stick-relative path
         const std::string part = path.substr(start, slash == std::string::npos ? std::string::npos : slash - start);
-        std::string chosen = composedPathSpelling(part);
-        if (chosen != part) {
+        const std::string composed = composedPathSpelling(part);
+        std::string chosen = part;
+        if (composed != part) {
             auto listing = listings.find(spelled);
             if (listing == listings.end()) {
-                std::vector<std::string> names;
-                std::error_code ec;
-                for (fs::directory_iterator it(longPathSafe(targetRoot / seabass::pathFromUtf8(spelled)), ec), end;
-                     !ec && it != end; it.increment(ec)) {
-                    names.push_back(pathToUtf8(it->path().filename()));
-                }
-                listing = listings.emplace(spelled, std::move(names)).first;
+                listing = listings.emplace(spelled, namesInFolder(targetRoot / seabass::pathFromUtf8(spelled))).first;
             }
             std::vector<std::string> same;
-            for (const std::string &name : listing->second) {
-                if (composedPathSpelling(name) == chosen) {
+            for (const std::string &name : listing->second.value_or(std::vector<std::string>{})) {
+                if (composedPathSpelling(name) == composed) {
                     same.push_back(name);
                 }
             }
-            if (same.size() == 1) {
-                chosen = same.front();
-            } else if (same.size() > 1) {
-                unsure = unsure || std::find(same.begin(), same.end(), part) == same.end();
-                chosen = part;
+            if (oldMac) {
+                chosen = composed;
+                for (const std::string &name : same) {
+                    if (name != composed) {
+                        kept.insert(spelled + name);
+                    }
+                }
+            } else if (same.size() == 1 && same.front() == composed) {
+                chosen = composed;
             }
         }
         spelled += chosen;
@@ -630,6 +664,76 @@ std::string spellingOnTarget(const fs::path &targetRoot, const std::string &path
         spelled += '/';
         start = slash + 1;
     }
+}
+
+// One warning for the files and folders kept beside a backup file that has
+// the same name with its accents stored otherwise (#489): the first three by
+// name, what is below a kept folder not again.
+std::string keptSpellingsWarning(const std::set<std::string> &kept)
+{
+    std::vector<std::string> names;
+    for (const std::string &path : kept) {
+        const auto below = [&path](const std::string &folder) {
+            return path.starts_with(folder + "/");  // path-ok: stick-relative paths
+        };
+        if (std::none_of(names.begin(), names.end(), below)) {
+            names.push_back(path);
+        }
+    }
+    if (names.empty()) {
+        return {};
+    }
+    std::string said = names.front();
+    for (std::size_t i = 1; i < std::min<std::size_t>(names.size(), 3); ++i) {
+        said += (i + 1 == names.size() ? " and " : ", ") + names[i];
+    }
+    if (names.size() > 3) {
+        said += " and " + std::to_string(names.size() - 3) + " more";
+    }
+    return said + (names.size() == 1 ? " was kept: another file here has" : " were kept: for each, another file here has")
+           + " the same name with its accents stored differently. Listen to both and delete the one you do not need.";
+}
+
+// The entries of the backup that go under another name than the archive's,
+// by index (spellingOnTarget()). Not one where the backup holds the name in
+// two spellings, nor one that would then share its name with another entry.
+std::map<std::size_t, std::string> respellings(const Zip64Reader &reader, const fs::path &targetRoot, std::set<std::string> &kept)
+{
+    std::map<std::size_t, std::string> respelled;
+    const bool oldMac = madeOnMacBeforeStoredNames(reader);
+    const std::set<std::string> twice = spelledTwice(reader);
+    std::map<std::string, std::optional<std::vector<std::string>>> listings;
+    std::map<std::string, int> uses;  // folded name on the target -> entries
+    for (std::size_t i = 0; i < reader.entries().size(); ++i) {
+        const CentralEntry &entry = reader.entries()[i];
+        if (infrastructure::stick_backup::isArchiveMetadataEntry(entry.name)) {
+            continue;
+        }
+        std::string reason;
+        bool isDirectory = false;
+        const std::optional<fs::path> relative = sanitizeEntryName(entry.name, hostTargetOs(), &reason, &isDirectory);
+        if (!relative) {
+            continue;
+        }
+        const std::string asStored = pathToGenericUtf8(*relative);
+        std::string onTarget = asStored;
+        if (composedPathSpelling(asStored) != asStored) {
+            bool twin = false;
+            for (std::size_t at = 0; !twin && at != std::string::npos;) {
+                at = asStored.find('/', at + 1);  // path-ok: a stick-relative path
+                twin = twice.count(foldedText(asStored.substr(0, at))) != 0;
+            }
+            if (!twin) {
+                onTarget = spellingOnTarget(targetRoot, asStored, oldMac, listings, kept);
+            }
+            if (onTarget != asStored) {
+                respelled.emplace(i, onTarget);
+            }
+        }
+        ++uses[foldedText(onTarget)];
+    }
+    std::erase_if(respelled, [&uses](const auto &entry) { return uses[foldedText(entry.second)] > 1; });
+    return respelled;
 }
 
 // Only when this restore makes the covers label-proof
@@ -655,8 +759,8 @@ RestorePlan planRestore(const Zip64Reader &reader, const BackupManifest &manifes
     const std::set<std::string> keptAsOne = namesKeptAsOne(reader);
     // A Mac writes the composed spelling itself.
 #if !defined(__APPLE__)
-    const std::set<std::string> twice = spelledTwice(reader);
-    std::map<std::string, std::vector<std::string>> listings;
+    const std::map<std::size_t, std::string> respelled =
+        options.namesAsStored ? std::map<std::size_t, std::string>{} : respellings(reader, targetRoot, plan.keptSpellings);
 #endif
     for (std::size_t i = 0; i < reader.entries().size(); ++i) {
         const CentralEntry &entry = reader.entries()[i];
@@ -682,21 +786,10 @@ RestorePlan planRestore(const Zip64Reader &reader, const BackupManifest &manifes
         planned.name = entry.name;
         planned.isDirectory = isDirectory || entry.isDirectory;
 #if !defined(__APPLE__)
-        if (const std::string asStored = pathToGenericUtf8(*relative); composedPathSpelling(asStored) != asStored) {
-            bool twin = false;
-            for (std::size_t at = 0; !twin && at != std::string::npos;) {
-                at = asStored.find('/', at + 1);  // path-ok: a stick-relative path
-                twin = twice.count(composedPathSpelling(asStored.substr(0, at))) != 0;
-            }
-            bool unsure = false;
-            const std::string spelled = twin ? asStored : spellingOnTarget(targetRoot, asStored, listings, unsure);
-            if (unsure && !planned.isDirectory) {
-                plan.spellingsUnsure.push_back(spelled);
-            }
-            if (spelled != asStored) {
-                relative = seabass::pathFromUtf8(spelled);
-                plan.filesUnderStickSpelling += planned.isDirectory ? 0 : 1;
-            }
+        if (const auto spelled = respelled.find(i); spelled != respelled.end()) {
+            relative = seabass::pathFromUtf8(spelled->second);
+            plan.respelledPaths.insert(spelled->second);
+            plan.filesUnderStickSpelling += planned.isDirectory ? 0 : 1;
         }
 #endif
         planned.relative = *relative;
@@ -975,9 +1068,12 @@ std::optional<bool> sameFileOnTarget(const fs::path &a, const fs::path &b)
 
 // `undecided`: what matched a backup file only after folding and could not
 // be compared with it; kept, as it may be the restored file itself.
+// `keptSpellings`: what matched one with its accents stored otherwise; kept,
+// it may be the library's file or another (#489).
 std::vector<std::string> extrasOnTarget(const fs::path &targetRoot, const RestorePlan &plan,
                                         std::vector<std::string> *restoreLeftovers = nullptr,
-                                        std::vector<std::string> *undecided = nullptr)
+                                        std::vector<std::string> *undecided = nullptr,
+                                        std::set<std::string> *keptSpellings = nullptr)
 {
     // Key -> the backup's own spelling, so a match that is only a match
     // after folding can be put to the filesystem (below).
@@ -999,6 +1095,9 @@ std::vector<std::string> extrasOnTarget(const fs::path &targetRoot, const Restor
     }
     for (const TreeEntry &entry : walk.entries) {
         const std::string &path = entry.relativePath;
+        if (plan.backupPaths.count(path) != 0 && (plan.backupDirectories.count(path) != 0) == entry.isDirectory) {
+            continue;  // the backup's own name, also where it holds another spelling of it
+        }
         const std::map<std::string, std::string> &keys = entry.isDirectory ? directoryKeys : fileKeys;
         if (const auto match = keys.find(normalizedPathKey(path)); match != keys.end()) {
             // The backup's spelling, or another the filesystem resolves to
@@ -1011,16 +1110,22 @@ std::vector<std::string> extrasOnTarget(const fs::path &targetRoot, const Restor
             }
             const std::optional<bool> same = sameFileOnTarget(targetRoot / seabass::pathFromUtf8(path),
                                                               targetRoot / seabass::pathFromUtf8(match->second));
-            // The same name with its accents stored the other way: the
-            // stick's own spelling of a backup file, as a Mac's backup holds
-            // it, or a second file. Kept either way (#489).
-            if (!same || (!*same && composedPathSpelling(path) == composedPathSpelling(match->second))) {
+            if (!same) {
                 if (undecided != nullptr) {
                     undecided->push_back(path);
                 }
                 continue;
             }
             if (*same) {
+                continue;
+            }
+            // The same name with its accents stored the other way, also in
+            // another case: the library's file, or a second one. Kept (#489).
+            if (composedPathSpelling(path) != path || composedPathSpelling(match->second) != match->second
+                || plan.respelledPaths.count(match->second) != 0) {
+                if (keptSpellings != nullptr) {
+                    keptSpellings->insert(path);
+                }
                 continue;
             }
         }
@@ -1622,8 +1727,9 @@ std::string spellingSentence(const RestoreSummary &summary)
     if (summary.filesUnderStickSpelling == 0) {
         return {};
     }
-    return std::to_string(summary.filesUnderStickSpelling) + (summary.filesUnderStickSpelling == 1 ? " file" : " files")
-           + " with accents in the name went under the spelling the drive and its libraries use.";
+    return summary.filesUnderStickSpelling == 1
+               ? "1 file with accents in the name is under the spelling the stick uses."
+               : std::to_string(summary.filesUnderStickSpelling) + " files with accents in the name are under the spelling the stick uses.";
 }
 
 std::string repairedSentence(const RestoreSummary &summary)
@@ -2122,17 +2228,14 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     summary.rejected = plan.rejected;
     summary.filesUnchanged = plan.unchanged;
     summary.filesUnderStickSpelling = plan.filesUnderStickSpelling;
-    for (const std::string &file : plan.spellingsUnsure) {
-        summary.warnings.push_back(file + " was restored under the backup's spelling: the drive holds this name with "
-                                          "its accents stored in more than one way, and each of those files was kept");
-    }
     // The exact mode's walk also finds what an earlier, stopped restore
     // left; an overlay walks for those after its writes (below).
     std::vector<std::string> leftoversOnTarget;
     std::vector<std::string> undecidedOnTarget;
-    std::vector<std::string> extras = options.exact
-                                          ? extrasOnTarget(options.targetRoot, plan, &leftoversOnTarget, &undecidedOnTarget)
-                                          : std::vector<std::string>{};
+    std::set<std::string> keptSpellings = plan.keptSpellings;
+    std::vector<std::string> extras =
+        options.exact ? extrasOnTarget(options.targetRoot, plan, &leftoversOnTarget, &undecidedOnTarget, &keptSpellings)
+                      : std::vector<std::string>{};
     // A backup that did not read the whole stick leaves out what it could
     // not read, and the stick may well hold it: nothing is extra then, in
     // a Carry On of such a restore as well (extrasFound stays empty).
@@ -2610,7 +2713,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         if (replaceSidecars) {
             for (const PlannedEntry &member : plan.files) {
                 if (member.databaseMember && member.setMainPath == file.name && member.name != file.name) {
-                    logMark = options.targetRoot / seabass::pathFromUtf8(member.name);
+                    logMark = options.targetRoot / member.relative;
                     logMark += std::string(TempSuffix);
                     break;
                 }
@@ -2940,6 +3043,9 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     for (const std::string &kept : undecidedOnTarget) {
         summary.warnings.push_back(kept + " was kept: Seabass could not tell whether it is a file of the backup");
     }
+    if (const std::string kept = keptSpellingsWarning(keptSpellings); !kept.empty()) {
+        summary.warnings.push_back(kept);
+    }
     if (options.exact && !extras.empty() && (!summary.writeErrors.empty() || !summary.rejected.empty())) {
         // Removal is only safe once everything the backup holds has arrived.
         // An extra can be the stick's own copy of a file whose backup copy
@@ -2954,6 +3060,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         std::sort(extras.begin(), extras.end(), [](const std::string &a, const std::string &b) { return a.size() > b.size(); });
         // Their folders stay without a warning of their own.
         std::vector<std::string> keptUnsure = undecidedOnTarget;
+        keptUnsure.insert(keptUnsure.end(), keptSpellings.begin(), keptSpellings.end());
         for (const std::string &extra : extras) {
             fs::path target = options.targetRoot / seabass::pathFromUtf8(extra);
             const bool isDirectory = fs::is_directory(longPathSafe(target), ec);

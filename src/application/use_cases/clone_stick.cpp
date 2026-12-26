@@ -62,6 +62,7 @@ RestoreOptions restoreOptionsFor(const CloneStickOptions &options)
     restore.targetLabel = options.targetLabel;
     // A clone's target is always a stick, labelled or not.
     restore.targetIsStick = true;
+    restore.namesAsStored = true;
     restore.freeSpaceMarginBytes = options.freeSpaceMarginBytes;
     if (options.onProgress) {
         restore.onProgress = [&options](const RestoreProgress &progress) {

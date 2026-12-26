@@ -362,6 +362,35 @@ std::string composedPathSpelling(const std::string &path)
     return composeUtf8(path);
 }
 
+bool holdsComposedLetter(const std::string &text)
+{
+    static const std::vector<std::uint32_t> composed = [] {
+        std::vector<std::uint32_t> all;
+        for (const NfcComposition &row : NfcCompositions) {
+            all.push_back(row.composed);
+        }
+        std::sort(all.begin(), all.end());
+        return all;
+    }();
+    for (std::size_t i = 0; i < text.size();) {
+        const auto byte = static_cast<unsigned char>(text[i]);
+        const std::size_t length = byte < 0x80 ? 1 : (byte & 0xE0) == 0xC0 ? 2 : (byte & 0xF0) == 0xE0 ? 3 : (byte & 0xF8) == 0xF0 ? 4 : 1;
+        std::uint32_t cp = length == 1 ? byte : length == 2 ? (byte & 0x1Fu) : length == 3 ? (byte & 0x0Fu) : (byte & 0x07u);
+        bool valid = i + length <= text.size();
+        for (std::size_t k = 1; valid && k < length; ++k) {
+            const auto cont = static_cast<unsigned char>(text[i + k]);
+            valid = (cont & 0xC0) == 0x80;
+            cp = (cp << 6) | (cont & 0x3Fu);
+        }
+        i += valid ? length : 1;
+        if (valid && length > 1
+            && ((cp >= 0xAC00 && cp <= 0xD7A3) || std::binary_search(composed.begin(), composed.end(), cp))) {
+            return true;
+        }
+    }
+    return false;
+}
+
 std::string foldedText(const std::string &text)
 {
     return lowerUtf8(composeUtf8(text));
