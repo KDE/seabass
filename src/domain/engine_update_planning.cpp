@@ -4920,8 +4920,14 @@ private:
         }
         for (bool grew = !unticked.empty(); grew;) {
             grew = false;
-            // Per playlist to create: whether anything in it stays.
-            std::map<std::string, std::pair<bool, bool>> inside;  // any, any not deleted
+            // Per playlist to create: what is in it.
+            struct Inside
+            {
+                bool any = false;
+                bool anyTicked = false;
+                bool anyNotDeleted = false;
+            };
+            std::map<std::string, Inside> inside;
             for (const auto &create : out.playlistsToCreate) {
                 inside[create.header.key];
             }
@@ -4947,15 +4953,19 @@ private:
                     }
                     for (const std::string &dep : header.dependsOn) {
                         if (const auto playlist = inside.find(dep); playlist != inside.end() && dep != header.key) {
-                            playlist->second.first = true;
-                            playlist->second.second = playlist->second.second || !header.forDeletedTrack;
+                            Inside &holds = playlist->second;
+                            holds.any = true;
+                            holds.anyTicked = holds.anyTicked || unticked.count(header.key) == 0;
+                            holds.anyNotDeleted = holds.anyNotDeleted || !header.forDeletedTrack;
                         }
                     }
                 }
             });
             for (const auto &[key, holds] : inside) {
-                if (holds.first && !holds.second) {
-                    unticked.insert(key);
+                if (holds.any && !holds.anyTicked) {
+                    grew = unticked.insert(key).second || grew;
+                }
+                if (holds.any && !holds.anyNotDeleted) {
                     grew = deleted.insert(key).second || grew;
                 }
             }

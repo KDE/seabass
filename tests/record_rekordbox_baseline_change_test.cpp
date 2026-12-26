@@ -838,9 +838,12 @@ int main(int argc, char **argv)
         const auto noted = infrastructure::local::deletedTracks(root);
         if (stopped) {
             assert(lost() == 1 && noted.empty() && "stopped halfway: not settled");
+            assert(saved.notes.filter(QStringLiteral("lost its note")).isEmpty());
             continue;
         }
         assert(lost() == 0 && noted.size() == 1 && noted[0].date.empty() && noted[0].title == "Left Out");
+        assert(saved.notes.filter(QStringLiteral("lost its note")).size() == 1
+               && "it says what this cannot bring back");
         const SaveLoopResult undone = testing::undoSave(saved, stick.pioneerPath(), stick.enginePath());
         reportError(undone, "undo");
         assert(undone.error.isEmpty() && lost() == 1 && infrastructure::local::deletedTracks(root).empty());

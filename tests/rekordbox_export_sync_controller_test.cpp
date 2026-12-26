@@ -141,6 +141,7 @@
 #include "application/ports/beat_grid_writer.hpp"
 #include "infrastructure/rekordbox/rekordbox_beat_grid_reader.hpp"
 #include "infrastructure/local/analysis_ledger_file.hpp"
+#include "infrastructure/local/deleted_tracks_record.hpp"
 #include "infrastructure/local/rekordbox_baseline_more_file.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
@@ -2086,6 +2087,46 @@ void testCancelUnits(const fs::path &fixture)
             analyze(next, stick);
             assert(!addRow(next).included
                    && addRow(next).header.reasonText.rfind("You deleted this track or left it out in an earlier Sync.", 0) == 0);
+            const auto lostLines = [&] {
+                return seabass::infrastructure::local::readRekordboxBaselineMore(pathFromUtf8(testing::stickRootOf(stick)))
+                    .countedLines(seabass::infrastructure::local::DeletionsLostKind)
+                    .size();
+            };
+            assert(lostLines() == 0);
+
+            // The cues are left out too (the fixture has no audio to write
+            // them by), so nothing but the track is left to say.
+            untickAll(next);
+            const auto rest = testing::saveChanges(stagedChanges(next, stick), stick.pioneerPath(), stick.enginePath());
+            assert(rest.error.isEmpty());
+            sessionOf(stick)->unstageAll(sessionOf(stick)->pendingIds());
+
+            // Lost again, and nothing the person wants: left out as it is
+            // offered, with a record on the stick. That can be saved, writes
+            // the record alone, and settles it. Undo takes it back.
+            const auto before = seabass::infrastructure::local::deletedTracks(pathFromUtf8(testing::stickRootOf(stick)));
+            assert(before.size() == 1);
+            std::ofstream(companion, std::ios::binary | std::ios::trunc) << "damaged";
+            RekordboxExportSyncController alone;
+            analyze(alone, stick);
+            assert(!addRow(alone).included
+                   && addRow(alone).header.reason == seabass::domain::EngineUpdateReason::DeletionsUnread);
+            assert(std::none_of(rowsOf(alone).begin(), rowsOf(alone).end(), [](const Row &row) { return row.included; }));
+            assert(alone.canStage() && "leaving it out is worth a save");
+            const auto recordAlone = stagedChanges(alone, stick);
+            assert(recordAlone.size() == 1 && "the record, and nothing else");
+            const auto savedAlone = testing::saveChanges(recordAlone, stick.pioneerPath(), stick.enginePath());
+            assert(savedAlone.error.isEmpty() && savedAlone.warning.isEmpty());
+            sessionOf(stick)->unstageAll(sessionOf(stick)->pendingIds());
+            const auto noted = seabass::infrastructure::local::deletedTracks(pathFromUtf8(testing::stickRootOf(stick)));
+            assert(lostLines() == 0 && noted.size() == 1 && noted[0].stickRelativePath == before[0].stickRelativePath);
+            RekordboxExportSyncController settled;
+            analyze(settled, stick);
+            assert(!addRow(settled).included && !settled.canStage() && "said once, not asked again");
+            const auto undone = testing::undoSave(savedAlone, stick.pioneerPath(), stick.enginePath());
+            assert(undone.error.isEmpty());
+            std::ifstream companionNow(companion, std::ios::binary);
+            assert(std::string(std::istreambuf_iterator<char>(companionNow), {}) == "damaged" && "Undo takes it back");
         }
     }
 

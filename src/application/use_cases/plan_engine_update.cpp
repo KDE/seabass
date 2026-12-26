@@ -405,8 +405,8 @@ std::string deletionsUnreadText(const domain::EngineUpdateProposal &proposal)
     return proposal.deletionNotes == domain::DeletionNotes::NewerSeabass
         ? " A newer Seabass noted which tracks you deleted on this stick, and this one cannot read that, so no new track is "
           "selected. Update Seabass, or look through the new tracks before you save."
-        : " Seabass could not read which tracks you deleted on this stick, so no new track is selected. Look through the new "
-          "tracks before you save.";
+        : " Seabass could not read which tracks you deleted on this stick, so no new track is selected. Tick the ones you want, "
+          "then save. Those you leave out stay unticked from then on.";
 }
 
 }  // namespace

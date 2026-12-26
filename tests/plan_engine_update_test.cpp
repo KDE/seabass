@@ -465,9 +465,19 @@ void testDeletionsUnread()
         assert(!header.checkedByDefault && header.reason == EngineUpdateReason::DeletionsUnread && !header.forDeletedTrack);
         assert(header.reasonText.find(said) != std::string::npos);
         assert(p.membership.size() == 1 && !p.membership[0].header.checkedByDefault && !p.membership[0].header.forDeletedTrack);
+        assert(p.playlistsToCreate.size() == 1 && !p.playlistsToCreate[0].header.checkedByDefault
+               && !p.playlistsToCreate[0].header.forDeletedTrack && "nor is the playlist, which would be made empty");
         const std::string intro = application::engineUpdateIntroText(p);
         assert(intro.find(said) != std::string::npos);
         assert(intro.find("and is selected") == std::string::npos && "it does not say the opposite as well");
+    }
+    // With a track Engine has in it, the playlist is wanted all the same.
+    {
+        const std::vector<Track> both = {rekordbox[0], track("rekordbox", "2", root + "/Contents/A/b.mp3", {{"List", 1}})};
+        const auto p = EngineUpdatePlanner::plan(
+            buildEngineUpdateInput(both, {track("engine", "9", root + "/Contents/A/b.mp3")}, facts));
+        assert(p.tracksToAdd.size() == 1 && !p.tracksToAdd[0].header.checkedByDefault);
+        assert(p.playlistsToCreate.size() == 1 && p.playlistsToCreate[0].header.checkedByDefault);
     }
     facts.deletionNotes = domain::DeletionNotes::NewerSeabass;
     const auto later = EngineUpdatePlanner::plan(buildEngineUpdateInput(rekordbox, {}, facts));

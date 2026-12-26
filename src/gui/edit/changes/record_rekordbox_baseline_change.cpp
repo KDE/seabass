@@ -243,12 +243,19 @@ void RecordRekordboxBaselineChange::beforeSave(SaveContext &ctx)
         // Not after a save that stopped halfway: the page comes back. A
         // change that left its track alone stopped nothing.
         std::string lostError;
-        if (m_leftOut && !stoppedHalfway
-            && !infrastructure::local::settleLostDeletions(
-                pathFromUtf8(m_stickRoot), *m_leftOut,
-                [&](const std::string &path) { ctx.backupOnceRemovable(path, label); }, &lostError)) {
-            // Nothing is lost by it: new tracks stay unticked once more.
-            ctx.log().record("rekordbox baseline: the new tracks left out were not noted: " + lostError);
+        if (m_leftOut && !stoppedHalfway) {
+            if (infrastructure::local::settleLostDeletions(
+                    pathFromUtf8(m_stickRoot), *m_leftOut,
+                    [&](const std::string &path) { ctx.backupOnceRemovable(path, label); }, &lostError)) {
+                // One that this export does not have was not on the page.
+                ctx.addSummaryNote(QStringLiteral(
+                    "Seabass lost its note of the tracks you deleted from this stick before. If a later rekordbox "
+                    "export has one of them again, Sync after rekordbox Export selects it as a new track. Untick it "
+                    "there to keep it off the stick."));
+            } else {
+                // Nothing is lost by it: new tracks stay unticked once more.
+                ctx.log().record("rekordbox baseline: the new tracks left out were not noted: " + lostError);
+            }
         }
         if (!genresRecorded) {
             ctx.log().record("rekordbox baseline: genres not recorded: " + genresError);

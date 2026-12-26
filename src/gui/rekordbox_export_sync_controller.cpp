@@ -1118,6 +1118,14 @@ struct RecordPlan
     // A conflict on a stick with a record answered with a side that writes
     // nothing: decided all the same, and only the record says so.
     bool answeredWithoutAWrite = false;
+    // Set where the page lists new tracks it could not tell from deleted
+    // ones: those left out, which the save notes as such
+    // (RecordRekordboxBaselineChange::settlesLostDeletions). To leave them
+    // all out is a choice too, and only a save can keep it.
+    std::optional<std::vector<domain::DeletedTrack>> leftOut;
+
+    // Whether a stick that has a record has anything to save.
+    bool worthSaving() const { return anyTicked || !declined.empty() || answeredWithoutAWrite || leftOut; }
 };
 
 RecordPlan recordPlanOf(const std::vector<Row> &rows, const RekordboxExportSyncAnalysis &analysis)
@@ -1133,6 +1141,21 @@ RecordPlan recordPlanOf(const std::vector<Row> &rows, const RekordboxExportSyncA
     }
     for (const auto &key : analysis.proposal.declinedSuppressed) {
         offered.insert(key);
+    }
+    if (analysis.proposal.deletionNotes == domain::DeletionNotes::Unreadable) {
+        for (const Row &row : rows) {
+            const auto *add = row.edit ? std::get_if<domain::TrackToAdd>(&*row.edit) : nullptr;
+            if (!add || row.header.reason != domain::EngineUpdateReason::DeletionsUnread) {
+                continue;
+            }
+            if (!record.leftOut) {
+                record.leftOut.emplace();
+            }
+            if (!row.included) {
+                const domain::Track &track = add->rekordbox;
+                record.leftOut->push_back({{}, track.artist, track.title, track.durationSeconds, add->stickRelativePath});
+            }
+        }
     }
     std::set<int> answeredByARow;
     for (const Row &row : rows) {
@@ -1676,7 +1699,8 @@ bool RekordboxExportSyncController::proposalEmpty() const
 }
 
 // The same test stageSelected() answers "nothing to stage" with: no
-// change, nothing declined, and a record already on the stick.
+// change, nothing declined or left out for good, and a record already on
+// the stick.
 bool RekordboxExportSyncController::canStage() const
 {
     if (!m_analysis) {
@@ -1686,7 +1710,7 @@ bool RekordboxExportSyncController::canStage() const
         return true;  // the first record is worth staging on its own
     }
     const RecordPlan record = recordPlanOf(m_model.rows(), *m_analysis);
-    return record.anyTicked || !record.declined.empty() || record.answeredWithoutAWrite;
+    return record.worthSaving();
 }
 
 // Nothing to write or decide, and the stick has no record yet. One that is
@@ -2570,7 +2594,7 @@ void RekordboxExportSyncController::stageSelected()
         }
     }
 
-    if (changes.empty() && declined.empty() && !record.answeredWithoutAWrite && analysis.proposal.hasBaseline) {
+    if (changes.empty() && !record.worthSaving() && analysis.proposal.hasBaseline) {
         setStatusMessage(QStringLiteral("Nothing is selected, so there is nothing to stage."));
         return;
     }
@@ -2696,23 +2720,8 @@ void RekordboxExportSyncController::stageSelected()
     if (analysis.baseline && analysis.baseline->authorUnknown) {
         ownRecord->replacesRecordNotInStep();
     }
-    if (analysis.proposal.deletionNotes == domain::DeletionNotes::Unreadable) {
-        bool shown = false;
-        std::vector<domain::DeletedTrack> leftOut;
-        for (const Row &row : rows) {
-            const auto *add = row.edit ? std::get_if<domain::TrackToAdd>(&*row.edit) : nullptr;
-            if (!add || row.header.reason != domain::EngineUpdateReason::DeletionsUnread) {
-                continue;
-            }
-            shown = true;
-            if (!row.included) {
-                const domain::Track &track = add->rekordbox;
-                leftOut.push_back({{}, track.artist, track.title, track.durationSeconds, add->stickRelativePath});
-            }
-        }
-        if (shown) {
-            ownRecord->settlesLostDeletions(std::move(leftOut));
-        }
+    if (record.leftOut) {
+        ownRecord->settlesLostDeletions(std::move(*record.leftOut));
     }
     std::unique_ptr<PendingChange> recordChange = std::move(ownRecord);
     std::vector<QStringList> leftOutForPage = analysisLeftOut;
