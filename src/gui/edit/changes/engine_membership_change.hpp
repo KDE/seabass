@@ -7,6 +7,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -104,6 +105,15 @@ public:
                            std::vector<std::string> playlistTitles = {});
 
     static QString idFor(const std::string &playlistPath);
+
+    // For each remove, whether it is of the entry of an add left out
+    // (`addLeftOut`), by their item key or their file's key (`keyOf`,
+    // normalizedPathKey): it stays undone with the add, and that add is
+    // marked in `addMoved`. With nothing left out `keyOf` is never asked,
+    // and else once a remove and once an add left out.
+    static std::vector<bool> removesOfLeftOutAdds(const std::vector<Add> &adds, const std::vector<bool> &addLeftOut,
+                                                  const std::vector<Remove> &removes, std::vector<bool> &addMoved,
+                                                  const std::function<std::string(const std::string &)> &keyOf);
 
     QString id() const override;
     QString owner() const override;

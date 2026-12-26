@@ -85,6 +85,36 @@ std::vector<BackupTarget> EngineMembershipChange::filesToBackup(SaveContext &) c
              rekordboxExportSyncOwner().toStdString()}};
 }
 
+std::vector<bool> EngineMembershipChange::removesOfLeftOutAdds(
+    const std::vector<Add> &adds, const std::vector<bool> &addLeftOut, const std::vector<Remove> &removes,
+    std::vector<bool> &addMoved, const std::function<std::string(const std::string &)> &keyOf)
+{
+    addMoved.assign(adds.size(), false);
+    std::vector<bool> kept(removes.size(), false);
+    // The adds left out, each with its file's key: usually none, and then
+    // no key is asked (a reorder of thousands asked millions).
+    std::vector<std::pair<std::size_t, std::string>> leftOut;
+    for (std::size_t i = 0; i < adds.size() && i < addLeftOut.size(); ++i) {
+        if (addLeftOut[i]) {
+            leftOut.emplace_back(i, keyOf(adds[i].filePath));
+        }
+    }
+    if (leftOut.empty()) {
+        return kept;
+    }
+    for (std::size_t k = 0; k < removes.size(); ++k) {
+        const Remove &r = removes[k];
+        const std::string fileKey = keyOf(r.filePath);
+        for (const auto &[i, addKey] : leftOut) {
+            if ((!r.itemKey.empty() && r.itemKey == adds[i].itemKey) || fileKey == addKey) {
+                addMoved[i] = true;
+                kept[k] = true;
+            }
+        }
+    }
+    return kept;
+}
+
 ChangeOutcome EngineMembershipChange::apply(SaveContext &ctx)
 {
     m_added = 0;
@@ -195,25 +225,15 @@ ChangeOutcome EngineMembershipChange::apply(SaveContext &ctx)
             }
             addLeftOut.push_back(!addRows.back() && notTold);
         }
-        addMoved.assign(m_adds.size(), false);
-        // A remove of the entry of an add left out, by their item key or
-        // their file: both stay undone, and the add is said as a move.
-        const auto entryOfLeftOut = [&](const Remove &r) {
-            bool found = false;
-            for (std::size_t i = 0; i < m_adds.size(); ++i) {
-                const Add &a = m_adds[i];
-                const bool same = (!r.itemKey.empty() && r.itemKey == a.itemKey)
-                    || application::normalizedPathKey(r.filePath) == application::normalizedPathKey(a.filePath);
-                if (addLeftOut[i] && same) {
-                    addMoved[i] = true;
-                    found = true;
-                }
-            }
-            return found;
-        };
+        // A remove of the entry of an add left out stays undone with it,
+        // and the add is said as a move.
+        const std::vector<bool> removeKept = removesOfLeftOutAdds(
+            m_adds, addLeftOut, m_removes, addMoved,
+            [](const std::string &path) { return application::normalizedPathKey(path); });
 
-        for (const Remove &r : m_removes) {
-            if (entryOfLeftOut(r)) {
+        for (std::size_t k = 0; k < m_removes.size(); ++k) {
+            const Remove &r = m_removes[k];
+            if (removeKept[k]) {
                 ctx.log().record(label + ": \"" + r.title + "\" stays in \"" + m_playlist
                                  + "\": the entry that was to take its place is left out");
                 continue;

@@ -21,6 +21,7 @@
 //    file with two rows (the second in another spelling, since Track.path
 //    is UNIQUE here).
 
+#include <algorithm>
 #include <cassert>
 #include <filesystem>
 #include <iostream>
@@ -305,6 +306,49 @@ int main(int argc, char **argv)
         assert(run("MbB/Same", {"MbB", "Same"}, notMember).error.isEmpty());
         assert((listed({"MbB", "Same"}) == std::vector<std::int64_t>{notMember}) && listed({"MbA", "Same"}).empty());
         std::cout << "case 4 (by id: a title holding a slash, same-named playlists in two folders) OK\n";
+    }
+
+    // The removes kept for an add left out (#488 round 4 review): a reorder
+    // of 2,000 entries with nothing left out asks no file key at all, and
+    // with one left out once a remove and once for that add; the one
+    // remove of its entry, by item key or by file, is kept, and its add
+    // marked moved.
+    {
+        using Change = gui::EngineMembershipChange;
+        constexpr std::size_t n = 2000;
+        std::vector<Change::Add> adds;
+        std::vector<Change::Remove> removes;
+        for (std::size_t i = 0; i < n; ++i) {
+            const std::string file = "/stick/Contents/Track " + std::to_string(i) + ".mp3";
+            adds.push_back({file, std::nullopt, "t", {}, "member:1:" + std::to_string(i)});
+            removes.push_back({std::to_string(i), file, "t", "member:1:" + std::to_string(i)});
+        }
+        removes[7].itemKey.clear();  // found by its file alone
+        std::size_t asked = 0;
+        const auto keyOf = [&asked](const std::string &path) {
+            ++asked;
+            return path;
+        };
+        std::vector<bool> moved;
+        auto kept = Change::removesOfLeftOutAdds(adds, std::vector<bool>(n, false), removes, moved, keyOf);
+        std::cout << "file keys asked, nothing left out: " << asked << "\n";
+        if (asked != 0 || std::count(kept.begin(), kept.end(), true) != 0 || std::count(moved.begin(), moved.end(), true) != 0) {
+            std::cerr << "FAIL: a reorder with nothing left out asks " << asked << " file keys and keeps nothing\n";
+            return 1;
+        }
+        for (const std::size_t out : {std::size_t{3}, std::size_t{7}}) {
+            std::vector<bool> leftOut(n, false);
+            leftOut[out] = true;
+            asked = 0;
+            kept = Change::removesOfLeftOutAdds(adds, leftOut, removes, moved, keyOf);
+            std::cout << "file keys asked, one left out: " << asked << "\n";
+            if (asked > n + 1 || std::count(kept.begin(), kept.end(), true) != 1 || !kept[out] || !moved[out]
+                || std::count(moved.begin(), moved.end(), true) != 1) {
+                std::cerr << "FAIL: one left out: its remove alone is kept, with " << asked << " file keys asked\n";
+                return 1;
+            }
+        }
+        std::cout << "case removes kept for an add left out OK\n";
     }
 
     std::cout << "engine_membership_change_test: all cases passed\n";
