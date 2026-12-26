@@ -579,5 +579,19 @@ int main()
         std::cout << "case 5e (keepExistingColours: a loop is its in and out point) OK\n";
     }
 
+    // The two forms of an accent, and which name of a path has which (#474).
+    {
+        const std::string composed = "\xC3\xA9";     // é
+        const std::string decomposed = "e\xCC\x81";  // e and the accent
+        const std::string capital = "\xC3\x89";      // É
+        assert(accentsWrittenOtherwise("Caf" + composed + ".mp3", "Caf" + decomposed + ".mp3"));
+        assert(!accentsWrittenOtherwise("Caf" + composed + ".mp3", "CAF" + capital + ".mp3") && "only capitals");
+        assert(!accentsWrittenOtherwise("Caf" + decomposed + ".mp3", "CAFE\xCC\x81.mp3") && "only capitals");
+        assert(accentsWrittenOtherwise("Beyonc" + composed + "/Caf" + decomposed + ".mp3",
+                                       "Beyonc" + decomposed + "/Caf" + composed + ".mp3")
+               && "the folder's in one form and the file's in the other, and the reverse");
+        std::cout << "case 7 (accentsWrittenOtherwise) OK\n";
+    }
+
     return 0;
 }

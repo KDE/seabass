@@ -25,8 +25,8 @@ namespace seabass::domain
 std::string normalizeFilename(const std::string &filename);
 
 // Whether two spellings of one application::normalizedPathKey differ in how
-// an accent is written: folding a letter's case keeps the number of
-// characters, composing an accent does not.
+// an accent is written: folding a letter's case leaves the characters and
+// the combining accents where they are, composing an accent does not.
 bool accentsWrittenOtherwise(const std::string &a, const std::string &b);
 
 // Tracks under different filenames are still the same song if title+artist

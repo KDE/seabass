@@ -60,11 +60,22 @@ std::string normalizeFilename(const std::string &filename)
 
 bool accentsWrittenOtherwise(const std::string &a, const std::string &b)
 {
-    const auto characters = [](const std::string &text) {
-        return std::count_if(text.begin(), text.end(),
-                             [](char c) { return (static_cast<unsigned char>(c) & 0xC0) != 0x80; });
+    // One sign per character, another one for a combining accent (U+0300 to
+    // U+036F, "\xCC\x80" to "\xCD\xAF").
+    const auto accents = [](const std::string &text) {
+        std::string signs;
+        for (std::size_t i = 0; i < text.size(); ++i) {
+            const auto c = static_cast<unsigned char>(text[i]);
+            if ((c & 0xC0) == 0x80) {
+                continue;
+            }
+            const bool combining =
+                c == 0xCC || (c == 0xCD && i + 1 < text.size() && static_cast<unsigned char>(text[i + 1]) < 0xB0);
+            signs.push_back(combining ? '^' : '.');
+        }
+        return signs;
     };
-    return characters(a) != characters(b);
+    return accents(a) != accents(b);
 }
 
 std::optional<std::string> titleArtistKey(const Track &track)
