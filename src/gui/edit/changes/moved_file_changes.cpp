@@ -264,6 +264,7 @@ RelocateMovedFileChange::RelocateMovedFileChange(domain::MovedFileFinding findin
                                                  QString libraryPath)
     : m_finding(std::move(finding)), m_file(std::move(file)), m_libraryPath(std::move(libraryPath))
 {
+    Q_ASSERT_X(!m_libraryPath.isEmpty(), "RelocateMovedFileChange", "made without the library it repairs");
 }
 
 QStringList RelocateMovedFileChange::stickPlacesNeeded() const

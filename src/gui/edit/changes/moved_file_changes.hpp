@@ -33,9 +33,10 @@ class RelocateMovedFileChange : public PendingChange
 {
 public:
     // `libraryPath`: the stick's PIONEER or Engine Library folder, where the
-    // track's kept analyses are found (stickPlacesNeeded()); empty, none is
-    // named.
-    RelocateMovedFileChange(domain::MovedFileFinding finding, domain::Track file, QString libraryPath = QString());
+    // track's kept analyses are found (stickPlacesNeeded()). Required: a
+    // repair made without it would leave Free Up Space free to remove them
+    // (#471).
+    RelocateMovedFileChange(domain::MovedFileFinding finding, domain::Track file, QString libraryPath);
 
     QString id() const override;
     QString owner() const override;
