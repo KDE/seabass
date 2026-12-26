@@ -213,6 +213,9 @@ ParsedPlaylist refused(PlaylistFormat format, std::string reason)
     return out;
 }
 
+// How many trailing components of an entry path a rebase compares.
+constexpr std::size_t MaxRebaseTail = 8;
+
 const char *const TooBigText = "This playlist file is larger than 16 MiB, so it was not read.";
 const char *const LineTooLongText = "This playlist file has a line longer than 32 KiB, so it was not read.";
 const char *const TooManyText = "This playlist file lists more than 100000 entries, so it was not read.";
@@ -838,7 +841,9 @@ ResolvedPlaylist resolvePlaylist(const std::string &playlistFile, const ParsedPl
         const std::vector<std::string> &comps = split[i].comps;
         for (const std::string &root : facts.roots) {
             const std::string r = normalizedAbsolute(root);
-            for (std::size_t k = comps.size(); k >= 2; --k) {
+            // Only the last MaxRebaseTail components are compared: the cost
+            // stays linear in the path depth.
+            for (std::size_t k = std::min(comps.size(), MaxRebaseTail); k >= 2; --k) {
                 const std::string target = joinPath(r, comps, comps.size() - k, comps.size());
                 if (resolver.uniqueCandidate(target) != nullptr) {
                     const std::size_t pc = comps.size() - k;
@@ -848,16 +853,22 @@ ResolvedPlaylist resolvePlaylist(const std::string &playlistFile, const ParsedPl
             }
         }
     }
+    // A tie at the top means the entries disagree about where they came from:
+    // no rebase, the entries stay Missing.
     const Key *winner = nullptr;
     std::size_t best = 0;
+    bool tie = false;
     for (const auto &[key, n] : votes) {
         if (n > best) {
             best = n;
             winner = &key;
+            tie = false;
+        } else if (n == best) {
+            tie = true;
         }
     }
     const bool lone = parsed.entries.size() == 1;
-    if (winner != nullptr && (best >= 2 || (lone && best >= 1))) {
+    if (winner != nullptr && !tie && (best >= 2 || (lone && best >= 1))) {
         const auto &[prefixKey, root, pc] = *winner;
         for (std::size_t i = 0; i < parsed.entries.size(); ++i) {
             if (!unresolved[i] || !absolute[i] || split[i].comps.size() < pc) {
