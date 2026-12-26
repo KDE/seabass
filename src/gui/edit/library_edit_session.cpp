@@ -1247,13 +1247,18 @@ std::vector<std::string> LibraryEditSession::placesStagedChangesNeed() const
 
 bool LibraryEditSession::stagedChangeNeeds(const QString &place) const
 {
-    if (place.isEmpty()) {
-        return false;
+    // A page asks this of every row: the places are gathered and folded
+    // once for the changes staged now, not once a row.
+    // Weak: an unstaged change is not kept alive for this, and one gone is
+    // never taken for another at its address.
+    const bool same = m_neededFor.size() == m_changes.size()
+        && std::equal(m_changes.begin(), m_changes.end(), m_neededFor.begin(),
+                      [](const auto &change, const auto &seen) { return seen.lock() == change; });
+    if (!same) {
+        m_needed = application::PathsAtOrUnder(placesStagedChangesNeed());
+        m_neededFor.assign(m_changes.begin(), m_changes.end());
     }
-    const std::vector<std::string> needed = placesStagedChangesNeed();
-    return std::any_of(needed.begin(), needed.end(), [&](const std::string &path) {
-        return application::pathIsAtOrUnder(path, place.toStdString());
-    });
+    return m_needed.anyAtOrUnder(place.toStdString());
 }
 
 int LibraryEditSession::pendingCountOf(const QString &owner) const

@@ -21,6 +21,7 @@
 #include <memory>
 #include <vector>
 
+#include "application/path_key.hpp"
 #include "application/ports/cancellation_token.hpp"
 #include "infrastructure/backup/stick_space.hpp"
 #include "infrastructure/backup/stick_write_lock.hpp"
@@ -660,6 +661,10 @@ private:
     // for a save of everything. The halves above split within the part.
     QString m_partToSave;
     QString m_savingPart;
+    // placesStagedChangesNeed() folded, and the changes it was gathered from
+    // (stagedChangeNeeds()).
+    mutable application::PathsAtOrUnder m_needed;
+    mutable std::vector<std::weak_ptr<PendingChange>> m_neededFor;
     // A save of this click replaced an earlier unfinished save's note that
     // could not be read: the click's next one deletes no backup either.
     bool m_replacedUnreadableNote = false;

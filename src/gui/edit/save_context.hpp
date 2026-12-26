@@ -10,6 +10,7 @@
 #include <stdexcept>
 #include <set>
 
+#include "application/path_key.hpp"
 #include "infrastructure/scratch_dir_guard.hpp"
 
 #include <chrono>
@@ -269,7 +270,10 @@ public:
     // The places on the stick a change staged beside Free Up Space reads
     // when it is saved (PendingChange::stickPlacesNeeded), read when Save
     // is pressed: Free Up Space removes nothing at or under one (#471).
-    void setPlacesStagedChangesNeed(std::vector<std::string> places) { m_stagedNeed = std::move(places); }
+    void setPlacesStagedChangesNeed(const std::vector<std::string> &places)
+    {
+        m_stagedNeed = application::PathsAtOrUnder(places);
+    }
     bool stagedChangeNeeds(const std::string &place) const;
     // Whether the stick went away since the save began to write (#232):
     // what is still to be done on it is not done, and a change that may
@@ -1134,7 +1138,7 @@ private:
     UndoAsked m_undoAsk;
     bool m_wentOverAYes = false;
     std::vector<std::string> m_undoMayNeed;       // setBackupsUndoMayNeed()
-    std::vector<std::string> m_stagedNeed;        // setPlacesStagedChangesNeed()
+    application::PathsAtOrUnder m_stagedNeed;     // setPlacesStagedChangesNeed()
     std::function<bool()> m_stickWentAway;        // setStickWentAway()
     std::function<std::optional<QString>(const QString &)> m_stickIdentityLookup;
     std::function<bool()> m_unitBegun;

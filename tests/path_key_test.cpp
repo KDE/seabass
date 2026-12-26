@@ -13,9 +13,11 @@
 // unreferenced and offered for deletion, and a file still in the catalog
 // is deleted from the pending queue. Every case here is therefore a pair
 // that must agree.
+#include <algorithm>
 #include <cassert>
 #include <iostream>
 #include <string>
+#include <vector>
 
 #include "application/path_key.hpp"
 
@@ -204,6 +206,26 @@ int main()
         assert(!pathIsAtOrUnder("", "E:\\"));
         assert(!pathIsAtOrUnder("E:/PIONEER", ""));
         std::cout << "  (native and forward-slash spellings of one path agree)\n";
+
+        // Asked of a set folded once (#471), the same answers: a path at or
+        // under the place, never a sibling that only starts like it.
+        const std::vector<std::string> paths{"E:/PIONEER/rekordbox/export.pdb", "/media/dj/RV2/PIONEER",
+                                             "/media/dj/RV2-x/a", "C:\\Music\\Set/Engine Library", "Ü/Café.mp3"};
+        const seabass::application::PathsAtOrUnder set(paths);
+        for (const std::string place :
+             {"E:\\", "E:/PIONEER", "E:/PIONEER/rekordbox/export.pdb", "E:/PIONEER/rekordbox/export", "/media/dj/RV2",
+              "/media/dj/RV2/", "/media/dj/RV", "/media/dj/RV2-x", "/", "C:/Music/Set", "c:\\music", "ü/CAFÉ.MP3",
+              "F:/", ""}) {
+            const bool any = std::any_of(paths.begin(), paths.end(),
+                                         [&](const std::string &path) { return pathIsAtOrUnder(path, place); });
+            if (set.anyAtOrUnder(place) != any) {
+                std::cerr << "PathsAtOrUnder disagrees with pathIsAtOrUnder on \"" << place << "\"\n";
+                return 1;
+            }
+        }
+        assert(set.anyAtOrUnder("/media/dj/RV2") && !set.anyAtOrUnder("/media/dj/RV"));
+        assert(!seabass::application::PathsAtOrUnder().anyAtOrUnder("/"));
+        std::cout << "  (a folded set answers as pathIsAtOrUnder does)\n";
     }
 
     // macOS lists a Korean name in jamo; a catalog and a Linux backup hold

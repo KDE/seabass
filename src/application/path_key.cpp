@@ -421,4 +421,32 @@ bool pathIsAtOrUnder(const std::string &path, const std::string &root)
     return pathIsUnder(normalizedPathKey(path), normalizedPathKey(root));
 }
 
+PathsAtOrUnder::PathsAtOrUnder(const std::vector<std::string> &paths)
+{
+    for (const std::string &path : paths) {
+        if (std::string key = path.empty() ? std::string() : normalizedPathKey(path); !key.empty()) {
+            m_keys.insert(std::move(key));
+        }
+    }
+}
+
+bool PathsAtOrUnder::anyAtOrUnder(const std::string &place) const
+{
+    if (place.empty() || m_keys.empty()) {
+        return false;
+    }
+    const std::string root = normalizedPathKey(place);
+    if (root.empty()) {
+        return false;
+    }
+    // Every key at or under `root` begins with it, and those sort together
+    // from `root` on.
+    for (auto it = m_keys.lower_bound(root); it != m_keys.end() && it->compare(0, root.size(), root) == 0; ++it) {
+        if (pathIsUnder(*it, root)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 }  // namespace seabass::application

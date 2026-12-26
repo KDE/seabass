@@ -5,7 +5,9 @@
 #pragma once
 
 #include <map>
+#include <set>
 #include <string>
+#include <vector>
 #include <utility>
 
 namespace seabass::application
@@ -117,6 +119,23 @@ bool samePath(const std::string &a, const std::string &b);
 // the keys, so "E:/PIONEER/rekordbox" is under "E:\" and
 // "/media/RV22" is still not under "/media/RV2".
 bool pathIsAtOrUnder(const std::string &path, const std::string &root);
+
+// Paths kept by their normalizedPathKey, for many questions of whether one
+// of them is at or under a place (pathIsAtOrUnder): each path is folded
+// once, not once per question (#471: Free Up Space asks it of every file
+// on its list, and its save of every file it removes).
+class PathsAtOrUnder
+{
+public:
+    PathsAtOrUnder() = default;
+    explicit PathsAtOrUnder(const std::vector<std::string> &paths);
+    // Whether one of the paths is `place` itself or inside it.
+    bool anyAtOrUnder(const std::string &place) const;
+    bool empty() const { return m_keys.empty(); }
+
+private:
+    std::set<std::string> m_keys;
+};
 
 template<typename Value>
 std::map<std::string, Value> refoldedPathKeys(std::map<std::string, Value> stored)
