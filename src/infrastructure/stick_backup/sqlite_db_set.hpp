@@ -53,6 +53,10 @@ struct DbSetFingerprint
 std::vector<std::filesystem::path> dbSetMembers(const std::filesystem::path &mainDb,
                                                 bool *presenceKnown = nullptr);
 
+// Whether a -wal or -journal is at `log`, or its absence could not be made
+// sure of.
+bool databaseLogMayBeThere(const std::filesystem::path &log);
+
 // nullopt when `mainDb` is not a SQLite file (wrong magic) or cannot be
 // read -- callers then treat it as an ordinary file.
 std::optional<DbSetFingerprint> fingerprintDbSet(const std::filesystem::path &mainDb);

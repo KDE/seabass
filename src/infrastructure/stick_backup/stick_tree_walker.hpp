@@ -44,11 +44,37 @@ struct TreeWalk
     std::vector<std::string> unreadable;
     // Whether `relativePath` is in one of those places.
     bool couldNotLookAt(std::string_view relativePath) const;
+    // A restore's leftover transient files (isRestoreLeftover): never in
+    // `entries`, so no backup stores one, but listed here so a restore
+    // can remove the ones a stopped run left behind.
+    std::vector<std::string> restoreLeftovers;
 };
+
+// What a restore names its own transient files on the target: a file
+// being written, and a database's old -wal, -journal or -shm moved aside
+// while the restored main file is put in place. Either is left behind
+// only by a run that stopped there, and is never part of the library.
+inline constexpr std::string_view RestoreTempSuffix = ".seabass-restore-tmp";
+inline constexpr std::string_view RestoreAsideSuffix = ".seabass-restore-aside";
+// Beside a -wal or -journal moved aside: what the main file it belongs to
+// was when it was moved (size, mtime, SHA-256 of the whole file), so the
+// log is only ever put back beside that same main file.
+inline constexpr std::string_view RestoreAsideMainSuffix = ".seabass-restore-aside.main";
+// A second aside of the same log: the live one, moved while one an
+// earlier, stopped restore left still holds the first name. When both
+// are there, this one is the newer.
+inline constexpr std::string_view RestoreSecondAsideSuffix = ".seabass-restore-aside.2";
+
+// A file a restore names one of those: `relativePath` ends in the temp
+// suffix, or has ".seabass-restore-aside" in its name (an aside, a second
+// aside, a record, or the temporary file a record is written through).
+// Never part of the library; a restore decides what to do with each.
+bool isRestoreLeftover(std::string_view relativePath);
 
 // Names that are never part of a stick's library and are often not even
 // readable: OS metadata directories at the root, SQLite's regenerable
-// -shm files anywhere, and Seabass's own write lock.
+// -shm files anywhere, a restore's own transient files (above), and
+// Seabass's own write lock.
 bool isExcludedFromBackup(std::string_view relativePath, bool isDirectory);
 
 // Whether not being able to read `place` (a TreeWalk::unreadable entry) takes

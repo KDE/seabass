@@ -158,6 +158,12 @@ std::vector<fs::path> dbSetMembers(const fs::path &mainDb, bool *presenceKnown)
     return members;
 }
 
+bool databaseLogMayBeThere(const fs::path &log)
+{
+    std::error_code ec;
+    return fs::is_regular_file(log, ec) || !absenceIsCertain(ec);
+}
+
 std::optional<DbSetFingerprint> fingerprintDbSet(const fs::path &mainDb)
 {
     unsigned char header[100];

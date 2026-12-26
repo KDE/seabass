@@ -14,6 +14,7 @@
 #include <cctype>
 #include <string>
 #include <fstream>
+#include <iterator>
 #include <chrono>
 #include <cstdlib>
 #include <map>
@@ -22,12 +23,14 @@
 #include <set>
 #include <span>
 #include <system_error>
+#include <vector>
 
 #include "application/path_key.hpp"
 #include "infrastructure/backup/stick_write_lock.hpp"
 #include "infrastructure/engine/engine_artwork.hpp"
 #include "infrastructure/engine/engine_library_layout.hpp"
 #include "infrastructure/hashing/sha256.hpp"
+#include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/archive_journal.hpp"
@@ -51,7 +54,93 @@ namespace engine = infrastructure::engine;
 namespace
 {
 
-constexpr std::string_view TempSuffix = ".seabass-restore-tmp";
+// Both left out of every stick walk (stick_tree_walker.hpp): the next
+// backup never stores one a stopped restore left behind.
+constexpr std::string_view TempSuffix = infrastructure::stick_backup::RestoreTempSuffix;
+// What a database's old -wal, -journal or -shm is renamed to while the
+// restored main file is put in its place: a name SQLite never opens.
+constexpr std::string_view SidecarAsideSuffix = infrastructure::stick_backup::RestoreAsideSuffix;
+constexpr std::string_view AsideMainSuffix = infrastructure::stick_backup::RestoreAsideMainSuffix;
+
+// The record kept beside a -wal or -journal moved aside (`aside`).
+fs::path asideRecordPath(const fs::path &aside)
+{
+    fs::path record = aside;
+    record += std::string(AsideMainSuffix.substr(SidecarAsideSuffix.size()));
+    return record;
+}
+
+// What a main file is, as far as its log is concerned: size, mtime and
+// the SHA-256 of the whole file. Not only the header: in WAL mode page 1
+// does not change on a commit, and FAT keeps mtimes to 2 seconds, so a
+// header and a time can match a different main file. Read once, and only
+// when a log is there. Empty when it cannot be read. A log is put back only
+// beside a main file that still answers the same: put back beside any
+// other, SQLite would replay its frames, or roll its pages back, over a
+// different database.
+std::string mainFileRecord(const fs::path &main)
+{
+    std::error_code ec;
+    const std::uintmax_t size = fs::file_size(longPathSafe(main), ec);
+    if (ec) {
+        return {};
+    }
+    const fs::file_time_type mtime = fs::last_write_time(longPathSafe(main), ec);
+    if (ec) {
+        return {};
+    }
+    std::ifstream in(longPathSafe(main), std::ios::binary);
+    if (!in) {
+        return {};
+    }
+    infrastructure::hashing::Sha256 hasher;
+    std::string chunk(1u << 20, '\0');
+    std::uintmax_t read = 0;
+    while (in) {
+        in.read(chunk.data(), static_cast<std::streamsize>(chunk.size()));
+        const std::size_t got = static_cast<std::size_t>(in.gcount());
+        hasher.update(std::string_view(chunk.data(), got));
+        read += got;
+    }
+    if (in.bad() || read != size) {
+        return {};
+    }
+    // The mtime as Unix seconds, not the file clock's raw count: the
+    // record is a file on the stick, and each standard library counts
+    // file times from an epoch of its own (2174 with libstdc++, on Linux
+    // as well as MinGW, 1601 with MSVC, 1970 only with libc++ on macOS),
+    // so the raw count never matches across systems.
+    return "seabass-restore-aside-main\t2\n" + std::to_string(size) + "\n"
+           + std::to_string(toUnixSeconds(mtime)) + "\n"
+           + infrastructure::hashing::toHex(hasher.finish()) + "\n";
+}
+
+// Whether `aside` has its record and `main` is still the file it names.
+bool mainMatchesAsideRecord(const fs::path &main, const fs::path &aside)
+{
+    const std::string now = mainFileRecord(main);
+    if (now.empty()) {
+        return false;
+    }
+    std::ifstream in(longPathSafe(asideRecordPath(aside)), std::ios::binary);
+    if (!in) {
+        return false;
+    }
+    const std::string recorded((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    return recorded == now;
+}
+
+// Removes an aside and its record. A record left behind on its own is
+// removed by the next sweep.
+bool removeAsideAndRecord(const fs::path &aside, std::string &failure)
+{
+    if (!infrastructure::removeEntry(aside, failure)) {
+        return false;
+    }
+    std::string recordFailure;
+    infrastructure::removeEntry(asideRecordPath(aside), recordFailure);
+    return true;
+}
 
 // A corrupted archive can still parse a perfectly plausible central
 // directory -- names, sizes and mtimes are metadata the writer commits
@@ -257,6 +346,26 @@ struct RestorePlan
     std::multimap<std::uint64_t, fs::path> backupFilesBySize;
 };
 
+// Whether `member` is a database's main file with a -wal or -journal
+// beside it on the target that the backup does not hold. The main file may
+// then be the backup's to the byte, and the database is another one all the
+// same: SQLite plays the log into it. A fingerprint knows, but Device
+// Library Plus's database is encrypted and has none.
+bool hasLogTheBackupLacks(const fs::path &targetRoot, const PlannedEntry &member, const std::set<std::string> &backupPaths)
+{
+    if (member.setMainPath != member.name) {
+        return false;
+    }
+    for (const char *suffix : {"-wal", "-journal"}) {
+        fs::path log = member.relative;
+        log += suffix;
+        if (backupPaths.count(pathToGenericUtf8(log)) == 0 && databaseLogMayBeThere(targetRoot / log)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 RestorePlan planRestore(const Zip64Reader &reader, const BackupManifest &manifest, const fs::path &targetRoot)
 {
     RestorePlan plan;
@@ -324,7 +433,7 @@ RestorePlan planRestore(const Zip64Reader &reader, const BackupManifest &manifes
     // siblings with it.
     std::set<std::string> setsToWrite;
     for (const PlannedEntry &member : databaseFiles) {
-        if (!member.unchanged) {
+        if (!member.unchanged || hasLogTheBackupLacks(targetRoot, member, plan.backupPaths)) {
             setsToWrite.insert(member.setMainPath);
         }
     }
@@ -430,7 +539,8 @@ using infrastructure::backup::availableBytes;
 // restoring the mtime. Returns an error message or empty.
 std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, const ManifestRow *row,
                        const fs::path &destination, std::size_t chunkSize,
-                       const std::function<void(std::uint64_t)> &progress, std::set<fs::path> *placedIn)
+                       const std::function<void(std::uint64_t)> &progress, std::set<fs::path> *placedIn,
+                       bool replaceSidecars, std::vector<std::string> *warnings)
 {
     const CentralEntry &entry = reader.entries()[planned.index];
     if (row == nullptr) {
@@ -481,11 +591,227 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
             }
             out.barrier();
         }
+        // A database main file never lands beside the destination's own
+        // -wal, -journal or -shm: they belong to the database being
+        // replaced, and SQLite would replay the old log's pages over the
+        // restored file on its next open (the restore undone, or, when the
+        // page layout differs, a malformed database). Moved aside under a
+        // name SQLite never looks at, and that move flushed to the
+        // directory before the rename below: FAT and exFAT can otherwise
+        // persist the rename without it. A crash in between leaves the old
+        // main file without its log (consistent as of its last
+        // checkpoint, with the log still there under the aside name), never
+        // the new one with it.
+        //
+        // Before a -wal or -journal is moved, a record of the main file it
+        // belongs to is written beside it and flushed: the log goes back
+        // under its name only beside that same main file (see
+        // mainMatchesAsideRecord), never beside one placed since.
+        //
+        // A log an earlier, stopped restore left aside is taken along: it
+        // goes once the main file is placed. A live log beside it is moved
+        // under a second aside name (with its own record), so neither is
+        // overwritten and the database can still be restored.
+        struct MovedAside
+        {
+            fs::path side;
+            fs::path aside;
+            bool movedNow = false;   // moved by this run: it is the live log, and goes back first
+            bool mayPutBack = true;  // false: its main file is not the one its record names
+        };
+        std::vector<MovedAside> movedAside;
+        // Puts back what may go back: this run's own first, then one an
+        // earlier run left whose record names the main file here, the
+        // second aside (the newer) before the first, and never over a
+        // name already taken. Names in `kept` the ones that stay aside.
+        auto putBack = [&](std::string *kept) {
+            bool allBack = true;
+            for (const bool now : {true, false}) {
+                for (const MovedAside &moved : movedAside) {
+                    if (moved.movedNow != now) {
+                        continue;
+                    }
+                    std::error_code backEc;
+                    const bool taken = fs::exists(fs::symlink_status(longPathSafe(moved.side), backEc));
+                    if (moved.mayPutBack && !taken) {
+                        fs::rename(longPathSafe(moved.aside), longPathSafe(moved.side), backEc);
+                        if (!backEc) {
+                            std::string recordFailure;
+                            infrastructure::removeEntry(asideRecordPath(moved.aside), recordFailure);
+                            continue;
+                        }
+                    }
+                    if (now) {
+                        allBack = false;
+                    }
+                    if (kept != nullptr) {
+                        // Each with its own reason: a log whose record
+                        // matched is kept only because its name is taken.
+                        const std::string why = !moved.mayPutBack ? "nothing says it belongs to the database here"
+                                                : taken           ? pathToUtf8(moved.side.filename()) + " is there again"
+                                                                  : "it could not be renamed back (" + backEc.message() + ")";
+                        *kept += (kept->empty() ? "" : ", ") + pathToUtf8(moved.aside.filename()) + " (" + why + ")";
+                    }
+                }
+            }
+            if (!movedAside.empty()) {
+                infrastructure::fsyncDirectoryContaining(pathToUtf8(destination));
+            }
+            return allBack;
+        };
+        auto sidecarNames = [&]() {
+            std::string names;
+            for (const MovedAside &moved : movedAside) {
+                if (moved.movedNow) {
+                    names += (names.empty() ? "" : ", ") + pathToUtf8(moved.side.filename());
+                }
+            }
+            return names;
+        };
+        auto refuse = [&](const std::string &why) {
+            const bool back = putBack(nullptr);
+            fs::remove(longPathSafe(temp), ec);
+            return "could not restore " + entry.name + ": " + why + "; not restored"
+                   + (back ? std::string() : ", and the files moved aside could not all be put back");
+        };
+        const auto step = [&destination]() {
+            if (restoreDatabaseStepHookForTesting) {
+                restoreDatabaseStepHookForTesting(destination);
+            }
+        };
+        step();
+        if (replaceSidecars) {
+            for (const char *suffix : {"-wal", "-journal", "-shm"}) {
+                const bool isLog = std::string_view(suffix) != "-shm";
+                fs::path side = destination;
+                side += suffix;
+                fs::path aside = side;
+                aside += std::string(SidecarAsideSuffix);
+                fs::path secondAside = side;
+                secondAside += std::string(infrastructure::stick_backup::RestoreSecondAsideSuffix);
+                std::error_code existsEc;
+                // One the drive will not tell about counts as there: moving
+                // it then fails, and the database is not restored beside it.
+                const fs::file_type sideType = fs::symlink_status(longPathSafe(side), existsEc).type();
+                const bool sideThere = sideType != fs::file_type::not_found;
+                const bool asideThere = fs::exists(fs::symlink_status(longPathSafe(aside), existsEc));
+                const bool secondThere = fs::exists(fs::symlink_status(longPathSafe(secondAside), existsEc));
+                if (!isLog) {
+                    // An index SQLite rebuilds: nothing in it to keep.
+                    for (const fs::path &stale : {aside, secondAside}) {
+                        std::string staleFailure;
+                        if (!removeAsideAndRecord(stale, staleFailure) && warnings != nullptr) {
+                            warnings->push_back(entry.name + ": " + pathToUtf8(stale.filename())
+                                                + ", left by an earlier restore, could not be removed: " + staleFailure);
+                        }
+                    }
+                } else {
+                    if (asideThere && secondThere && sideThere) {
+                        // Three logs of one database: a live one and two an
+                        // earlier restore left. There is no free name to
+                        // move the live one to.
+                        return refuse(pathToUtf8(side.filename()) + ", " + pathToUtf8(aside.filename()) + " and "
+                                      + pathToUtf8(secondAside.filename())
+                                      + " are beside it, left by earlier restores that stopped, and any could hold "
+                                        "the database's latest changes; all kept");
+                    }
+                    if (secondThere && !asideThere && sideThere) {
+                        // A second aside alone beside a live log: it moves to
+                        // the first name, record first, so the live log can
+                        // take the second and the second stays the newer.
+                        // Stopped in between, each is still under a name
+                        // the sweep reads, and one without its record is
+                        // kept, never put back.
+                        std::error_code shiftEc;
+                        fs::rename(longPathSafe(asideRecordPath(secondAside)), longPathSafe(asideRecordPath(aside)), shiftEc);
+                        shiftEc.clear();
+                        fs::rename(longPathSafe(secondAside), longPathSafe(aside), shiftEc);
+                        if (shiftEc) {
+                            // The log stays where it was: its record goes
+                            // back beside it.
+                            std::error_code recordEc;
+                            fs::rename(longPathSafe(asideRecordPath(aside)), longPathSafe(asideRecordPath(secondAside)), recordEc);
+                            return refuse(pathToUtf8(secondAside.filename()) + ", left by an earlier restore that stopped, "
+                                          "could not be renamed to make room for " + pathToUtf8(side.filename())
+                                          + " (" + shiftEc.message() + "); both kept");
+                        }
+                        infrastructure::fsyncDirectoryContaining(pathToUtf8(destination));
+                        movedAside.push_back({side, aside, false, mainMatchesAsideRecord(destination, aside)});
+                    }
+                    // The second aside, when there, is the newer: taken
+                    // first, so it is the one put back first.
+                    if (secondThere && (asideThere || !sideThere)) {
+                        movedAside.push_back({side, secondAside, false, mainMatchesAsideRecord(destination, secondAside)});
+                    }
+                    if (asideThere) {
+                        movedAside.push_back({side, aside, false, mainMatchesAsideRecord(destination, aside)});
+                    }
+                }
+                if (!sideThere) {
+                    continue;
+                }
+                // The first name is taken now if either aside was there.
+                const fs::path to = (isLog && (asideThere || secondThere)) ? secondAside : aside;
+                if (isLog && !infrastructure::writeFileDurablyAtomic(pathToUtf8(asideRecordPath(to)),
+                                                                     mainFileRecord(destination))) {
+                    return refuse("what " + pathToUtf8(side.filename())
+                                  + " beside it belongs to could not be noted before moving it aside");
+                }
+                step();
+                std::error_code moveEc;
+                fs::rename(longPathSafe(side), longPathSafe(to), moveEc);
+                if (moveEc) {
+                    std::string recordFailure;
+                    infrastructure::removeEntry(asideRecordPath(to), recordFailure);
+                    return refuse(pathToUtf8(side.filename()) + " beside it could not be moved aside ("
+                                  + moveEc.message() + "), and its contents would be replayed over the restored database");
+                }
+                movedAside.push_back({side, to, true, true});
+                step();
+            }
+            if (!movedAside.empty()) {
+                infrastructure::fsyncDirectoryContaining(pathToUtf8(destination));
+            }
+        }
+        if (replaceSidecars && restoreBeforePlacingMainHookForTesting) {
+            restoreBeforePlacingMainHookForTesting(destination);
+        }
         fs::last_write_time(longPathSafe(temp), fromUnixSeconds(entry.mtimeUnix), ec);
         fs::rename(longPathSafe(temp), longPathSafe(destination), ec);
         if (ec) {
+            const std::string message = ec.message();
             fs::remove(longPathSafe(temp), ec);
-            return "could not place " + entry.name + ": " + ec.message();
+            if (movedAside.empty()) {
+                return "could not place " + entry.name + ": " + message;
+            }
+            const std::string names = sidecarNames();
+            std::string kept;
+            const bool back = putBack(&kept);
+            std::string result = "could not place " + entry.name + ": " + message;
+            if (!names.empty()) {
+                result += back ? "; " + names + " beside it put back" : "; " + names + " beside it could not all be put back";
+            }
+            if (!kept.empty()) {
+                result += "; kept aside: " + kept;
+            }
+            return result;
+        }
+        if (!movedAside.empty()) {
+            // The new main file is on the drive before the old log goes:
+            // pulled in between, the drive could otherwise hold the old one
+            // with its latest changes gone.
+            infrastructure::fsyncDirectoryContaining(pathToUtf8(destination));
+        }
+        step();
+        for (const MovedAside &moved : movedAside) {
+            std::string failure;
+            if (!removeAsideAndRecord(moved.aside, failure) && warnings != nullptr) {
+                // Harmless to the database (SQLite never opens that name),
+                // but not what the stick had: said, not hidden.
+                warnings->push_back(entry.name + ": the old " + pathToUtf8(moved.side.filename()) + " moved aside as "
+                                    + pathToUtf8(moved.aside.filename()) + " could not be removed: " + failure);
+            }
+            step();
         }
         if (placedIn != nullptr) {
             placedIn->insert(destination.parent_path());
@@ -901,6 +1227,17 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
     // it: one written, one that failed, and one deliberately left alone
     // are each a file the restore is past. Counting only the written ones
     // left the bar short of its total on any run with a problem in it.
+    // Database sets this run did not put on the target: a member held
+    // back or not written.
+    std::set<std::string> setsNotPlaced;
+    // The main files among them that failed: the drive has the old one.
+    std::set<std::string> mainsNotWritten;
+    std::set<std::string> mainsInBackup;
+    for (const PlannedEntry &file : plan.files) {
+        if (file.databaseMember && file.setMainPath == file.name) {
+            mainsInBackup.insert(file.name);
+        }
+    }
     std::size_t filesPassed = progress.filesAlreadyPresent;
     std::uint64_t bytesPassed = progress.bytesAlreadyPresent;
     auto passFile = [&](const PlannedEntry &file) {
@@ -962,14 +1299,35 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
             // number the page reads aloud as "already up to date" is
             // only ever about files that really are.
             ++summary.filesHeldBack;
+            setsNotPlaced.insert(file.setMainPath);
             passFile(file);
             continue;
+        }
+        // A log goes only beside its own database. Beside the one the drive
+        // has, SQLite would play it into that.
+        if (file.databaseMember && file.setMainPath != file.name) {
+            const bool mainFailed = mainsNotWritten.count(file.setMainPath) != 0;
+            const fs::path main = destination.parent_path() / seabass::pathFromUtf8(file.setMainPath).filename();
+            std::error_code mainEc;
+            if (mainFailed
+                || (mainsInBackup.count(file.setMainPath) == 0
+                    && fs::symlink_status(longPathSafe(main), mainEc).type() != fs::file_type::not_found)) {
+                summary.warnings.push_back(file.name + ": not restored, because its database "
+                                           + (mainFailed ? "could not be restored."
+                                                         : "is not in the backup, and the one on this drive is another."));
+                ++summary.filesHeldBack;
+                passFile(file);
+                continue;
+            }
         }
         if (row != nullptr && row->salvagedFromSize != 0) {
             std::error_code existsEc;
             const std::uint64_t onTarget = fs::file_size(longPathSafe(destination), existsEc);
             const bool wholeCopyIsThere = !existsEc && onTarget >= row->salvagedFromSize;
             summary.partial.push_back({file.name, row->size, row->salvagedFromSize, !wholeCopyIsThere});
+            if (file.databaseMember) {
+                setsNotPlaced.insert(file.setMainPath);
+            }
             if (wholeCopyIsThere) {
                 // Counted as unchanged rather than written: nothing was
                 // put on the target for this entry, and the file that is
@@ -979,16 +1337,28 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
                 continue;
             }
         }
+        // A database main file replaces the target's -wal, -journal and
+        // -shm with it (see writeEntry), overlay mode included: an overlay
+        // keeps files the backup does not hold, never a log of another
+        // database. The set's own -wal or -journal from the backup, if it
+        // has one, is written right after the main file.
+        const bool replaceSidecars = file.databaseMember && file.setMainPath == file.name;
         std::string error = writeEntry(
             *opened.reader, file, row, destination, options.chunkSize,
             [&](std::uint64_t bytes) {
                 progress.bytesDone = bytesBefore + bytes;
                 report(RestoreProgress::Phase::Writing);
             },
-            &placedIn);
+            &placedIn, replaceSidecars, &summary.warnings);
         if (!error.empty()) {
             summary.writeErrors.push_back(error);
             progress.bytesDone = bytesBefore;
+            if (file.databaseMember) {
+                setsNotPlaced.insert(file.setMainPath);
+                if (replaceSidecars) {
+                    mainsNotWritten.insert(file.name);
+                }
+            }
             // A yanked stick would otherwise produce one error per
             // remaining file: stop at the first error whose target is gone.
             if (!fs::is_directory(options.targetRoot, ec)) {
@@ -1012,6 +1382,166 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
     // renames above are not durable until their directories are.
     flushDirectories();
 
+    // What an earlier restore that stopped part-way left behind: a
+    // partly written file (it can be most of a track), a database's old
+    // sidecars moved aside, and their records. No backup stores them and
+    // no stick view shows them, so this is where they are dealt with, in
+    // both modes and whatever else went wrong. This run's own asides are
+    // here only when it could not remove or put them back (writeEntry
+    // said so), and the rules below never delete one of an unplaced set.
+    //
+    // A partly written file, an -shm aside and a record's own temporary
+    // file go: nothing in them is the library. A -wal or -journal aside
+    // can be the only copy of a database's latest commits, or the only way
+    // to roll a torn main file back: it goes only beside a main file that
+    // is the backup's now (placed by this run, or held unchanged). It goes
+    // back under its own name only when the main file beside it is the one
+    // its record names (the restore that moved it stopped before placing a
+    // new one), which is how the stick was before; put back beside any
+    // other main file, its frames would be replayed over a different
+    // database. A second aside is the newer of two and is looked at
+    // first. Otherwise, and beside a live log of the same name, it stays,
+    // and is named. The aside of a main file an exact restore is about to
+    // remove as an extra is left to that removal (below), which takes it
+    // only once the main file is really gone. A record whose aside is gone
+    // goes too.
+    {
+        std::set<std::string> settledMains;
+        for (const PlannedEntry &file : plan.files) {
+            if (file.databaseMember && file.setMainPath == file.name && setsNotPlaced.count(file.name) == 0) {
+                settledMains.insert(normalizedPathKey(file.name));
+            }
+        }
+        std::set<std::string> leftToExtrasRemoval;
+        if (options.exact && summary.writeErrors.empty() && summary.rejected.empty()) {
+            for (const std::string &extra : extras) {
+                leftToExtrasRemoval.insert(normalizedPathKey(extra));
+            }
+        }
+        const std::vector<std::string> leftovers = walkStickTree(options.targetRoot, CancellationToken::none()).restoreLeftovers;
+        // What a leftover's name says it is.
+        enum class Kind
+        {
+            Temp,
+            SecondAside,
+            Aside,
+            Record,
+            Other,  // a record's temporary file, or a name a restore never makes
+        };
+        struct Leftover
+        {
+            std::string path;
+            Kind kind = Kind::Other;
+            std::string sidePath;  // the log's own name, for an aside or a record
+        };
+        std::vector<Leftover> sorted;
+        for (const std::string &leftover : leftovers) {
+            Leftover item{leftover, Kind::Other, {}};
+            const std::size_t slash = leftover.rfind('/');  // path-ok: a file path
+            const std::size_t at = leftover.rfind(SidecarAsideSuffix);
+            if (engine::endsWith(leftover, TempSuffix)) {
+                item.kind = Kind::Temp;
+            } else if (at != std::string::npos && (slash == std::string::npos || at > slash)) {
+                item.sidePath = leftover.substr(0, at);
+                const std::string_view rest = std::string_view(leftover).substr(at + SidecarAsideSuffix.size());
+                item.kind = rest.empty() ? Kind::Aside
+                    : rest == ".2"       ? Kind::SecondAside
+                    : (rest == ".main" || rest == ".2.main") ? Kind::Record
+                                                              : Kind::Other;
+            }
+            sorted.push_back(std::move(item));
+        }
+        // Second asides before first ones, records last: a record goes
+        // only once what its aside became is known.
+        std::stable_sort(sorted.begin(), sorted.end(), [](const Leftover &l, const Leftover &r) {
+            return static_cast<int>(l.kind == Kind::Record) * 2 + static_cast<int>(l.kind == Kind::Aside)
+                 < static_cast<int>(r.kind == Kind::Record) * 2 + static_cast<int>(r.kind == Kind::Aside);
+        });
+        for (const Leftover &item : sorted) {
+            const std::string &leftover = item.path;
+            const fs::path path = options.targetRoot / seabass::pathFromUtf8(leftover);
+            std::string failure;
+            auto couldNotRemove = [&]() {
+                summary.warnings.push_back(leftover + ", left by an earlier restore, could not be removed: " + failure);
+            };
+            if (item.kind == Kind::Temp || item.kind == Kind::Other) {
+                // A record caught being written goes; any other name is
+                // none a restore makes, and not ours to judge.
+                if (item.kind == Kind::Other && !engine::endsWith(leftover, ".tmp-seabass-write")) {
+                    continue;
+                }
+                if (!infrastructure::removeEntry(path, failure)) {
+                    couldNotRemove();
+                }
+                continue;
+            }
+            if (item.kind == Kind::Record) {
+                const std::string asideName = leftover.substr(0, leftover.size() - (AsideMainSuffix.size() - SidecarAsideSuffix.size()));
+                std::error_code existsEc;
+                if (!fs::exists(fs::symlink_status(longPathSafe(path), existsEc))
+                    || fs::exists(fs::symlink_status(longPathSafe(options.targetRoot / seabass::pathFromUtf8(asideName)), existsEc))) {
+                    continue;
+                }
+                if (!infrastructure::removeEntry(path, failure)) {
+                    couldNotRemove();
+                }
+                continue;
+            }
+            const std::string &sidePath = item.sidePath;
+            std::string logSuffix;
+            for (const char *suffix : {"-wal", "-journal", "-shm"}) {
+                if (engine::endsWith(sidePath, suffix)) {
+                    logSuffix = suffix;
+                }
+            }
+            if (logSuffix.empty()) {
+                continue;  // not a name a restore moves aside: not ours to judge
+            }
+            const std::string mainPath = sidePath.substr(0, sidePath.size() - logSuffix.size());
+            if (logSuffix != "-shm" && leftToExtrasRemoval.count(normalizedPathKey(mainPath)) != 0) {
+                continue;
+            }
+            if (logSuffix == "-shm" || settledMains.count(normalizedPathKey(mainPath)) != 0) {
+                if (!removeAsideAndRecord(path, failure)) {
+                    couldNotRemove();
+                }
+                continue;
+            }
+            const fs::path side = options.targetRoot / seabass::pathFromUtf8(sidePath);
+            const fs::path main = options.targetRoot / seabass::pathFromUtf8(mainPath);
+            std::error_code sideEc;
+            if (fs::exists(fs::symlink_status(longPathSafe(side), sideEc))) {
+                summary.warnings.push_back(leftover + " was kept: an earlier restore that stopped moved it aside, and "
+                                           + sidePath + " is there now, so it cannot go back under that name, and it "
+                                             "may hold the latest changes of " + mainPath);
+                continue;
+            }
+            if (!mainMatchesAsideRecord(main, path)) {
+                std::error_code recordEc;
+                const bool hasRecord = fs::exists(fs::symlink_status(longPathSafe(asideRecordPath(path)), recordEc));
+                summary.warnings.push_back(leftover + " was kept: an earlier restore that stopped moved it aside, and "
+                                           + (hasRecord ? mainPath + " is not the database it was moved from"
+                                                        : "it has no record of its database")
+                                           + ", so it cannot go back beside " + mainPath
+                                           + "; it may hold changes of an older database");
+                continue;
+            }
+            std::error_code backEc;
+            fs::rename(longPathSafe(path), longPathSafe(side), backEc);
+            if (backEc) {
+                summary.warnings.push_back(leftover + " could not be put back as " + sidePath + ": " + backEc.message()
+                                           + ". It may hold the latest changes of " + mainPath);
+                continue;
+            }
+            infrastructure::fsyncDirectoryContaining(pathToUtf8(side));
+            std::string recordFailure;
+            infrastructure::removeEntry(asideRecordPath(path), recordFailure);
+            summary.warnings.push_back(sidePath + " was put back under its own name from " + leftover
+                                       + ", where an earlier restore that stopped had moved it; " + mainPath
+                                       + " is as it was before that restore");
+        }
+    }
+
     if (options.exact && !extras.empty() && (!summary.writeErrors.empty() || !summary.rejected.empty())) {
         // Removal is only safe once everything the backup holds has arrived.
         // An extra can be the stick's own copy of a file whose backup copy
@@ -1034,10 +1564,33 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
             // A directory goes only if it is empty by now, which the
             // deepest-first order above has seen to.
             std::string failure;
-            if (infrastructure::removeEntry(target, failure)) {
+            const bool removed = infrastructure::removeEntry(target, failure);
+            if (removed) {
                 ++summary.extrasRemoved;
             } else {
                 summary.warnings.push_back(extra + ": could not remove: " + failure);
+            }
+            // A log an earlier, stopped restore moved aside from this
+            // file (the sweep above left it here): it goes with its
+            // database, and only once that is really gone.
+            for (const char *log : {"-wal", "-journal"}) {
+                for (const std::string_view asideSuffix :
+                     {SidecarAsideSuffix, infrastructure::stick_backup::RestoreSecondAsideSuffix}) {
+                    fs::path aside = target;
+                    aside += std::string(log) + std::string(asideSuffix);
+                    std::error_code asideEc;
+                    if (!fs::exists(fs::symlink_status(longPathSafe(aside), asideEc))) {
+                        continue;
+                    }
+                    std::string asideFailure;
+                    if (!removed) {
+                        summary.warnings.push_back(extra + std::string(log) + std::string(asideSuffix)
+                                                   + " was kept, as " + extra + " beside it could not be removed");
+                    } else if (!removeAsideAndRecord(aside, asideFailure)) {
+                        summary.warnings.push_back(extra + std::string(log) + std::string(asideSuffix)
+                                                   + ", left by an earlier restore, could not be removed: " + asideFailure);
+                    }
+                }
             }
         }
     }
@@ -1055,7 +1608,8 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
     const fs::path targetDatabase = engine::engineMainDatabasePath(options.targetRoot);
     if (!options.targetLabel.empty() && !opened.manifest->stickLabel.empty()
         && !infrastructure::engine::sameStickLabel(options.targetLabel, opened.manifest->stickLabel)
-        && fs::is_regular_file(longPathSafe(targetDatabase), ec)) {
+        && fs::is_regular_file(longPathSafe(targetDatabase), ec)
+        && setsNotPlaced.count(pathToGenericUtf8(targetDatabase.lexically_relative(options.targetRoot))) == 0) {
         // Still writing, as far as the steps a page shows go: a write,
         // and one that only some restores make.
         report(RestoreProgress::Phase::Writing);

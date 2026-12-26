@@ -241,4 +241,15 @@ public:
     static RestoreSummary execute(const RestoreOptions &options, ProgressReporter &reporter = NullProgressReporter::instance());
 };
 
+// Test hook: called with a database main file's destination right before
+// the restored main file is renamed into place, its old logs moved aside
+// and their records written. A test copies the folder there: what a
+// stick pulled at that moment holds.
+inline std::function<void(const std::filesystem::path &)> restoreBeforePlacingMainHookForTesting;
+
+// Test hook: the same at every step of putting a database file in place:
+// before it, before and after each old log is moved, once the file is
+// there, and after each old log is removed.
+inline std::function<void(const std::filesystem::path &)> restoreDatabaseStepHookForTesting;
+
 }  // namespace seabass::application
