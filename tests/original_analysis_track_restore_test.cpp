@@ -2482,10 +2482,14 @@ int main(int argc, char **argv)
         RestoreAnalysisChange::idFor("/Contents/UnknownArtist/original_analysis_track_restore_computer/t four.wav");
     {
         const std::string fourEngineId = engineRow("t four.wav").sourceId;
-        infrastructure::engine::LibdjinteropEngineCueWriter reader(stick.engineUtf8());
-        const std::vector<double> played = reader.playedBeatsMs(fourEngineId);
-        require(played.size() > 20, "18: t four has Engine's grid of today");
-        const double todaysBeat = std::round(played[10] + reader.cueTimelineShiftMs(fourEngineId));
+        // Closed again before the save: it keeps m.db open, and on Windows a
+        // save waits for as long as anything does.
+        const double todaysBeat = [&] {
+            infrastructure::engine::LibdjinteropEngineCueWriter reader(stick.engineUtf8());
+            const std::vector<double> played = reader.playedBeatsMs(fourEngineId);
+            require(played.size() > 20, "18: t four has Engine's grid of today");
+            return std::round(played[10] + reader.cueTimelineShiftMs(fourEngineId));
+        }();
         require(session->stage(std::make_unique<AddCueChange>(QStringLiteral("engine"), engine,
                                                               QString::fromStdString(fourEngineId), todaysBeat,
                                                               QStringLiteral("hot"), 2, QStringLiteral("#00FF00"),
