@@ -146,6 +146,11 @@ struct ImportPlanTools
     // Whether two files hold the same bytes. Asked only for two files of
     // one size. False when it cannot tell.
     std::function<bool(const std::string &, const std::string &)> sameBytes;
+    // application::composedPathSpelling: how a name Seabass chooses for a
+    // copy is spelled. A Mac stores every name on FAT32 and exFAT composed
+    // whatever it is asked for, so any other spelling in a library names no
+    // file there (#494).
+    std::function<std::string(const std::string &)> composed;
 };
 
 struct ImportChoices

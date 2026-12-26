@@ -30,6 +30,7 @@ ImportPlanTools tools()
 {
     ImportPlanTools t;
     t.pathKey = [](const std::string &path) { return seabass::application::normalizedPathKey(path); };
+    t.composed = [](const std::string &path) { return seabass::application::composedPathSpelling(path); };
     t.sameBytes = [](const std::string &a, const std::string &b) {
         ++g_byteComparisons;
         const auto bytesOf = [](const std::string &path) {
@@ -498,8 +499,43 @@ int main()
         ImportPlanTools noBytes = tools();
         noBytes.sameBytes = nullptr;
         assert(refused(stick(), noBytes));
+        ImportPlanTools noComposed = tools();
+        noComposed.composed = nullptr;
+        assert(refused(stick(), noComposed));
         assert(!refused(stick(), tools()));
         std::cout << "case 13 (no plan without a stick and its tools) OK\n";
+    }
+
+    // 13b. The name of a copy is composed, its folders from the tags too,
+    //      and the source keeps the path it is read by. A folder or a file
+    //      the stick has decomposed is the same name: the folder keeps its
+    //      spelling, the file is not written over.
+    {
+        const std::string e = "e\xcc\x81";     // decomposed
+        const std::string E = "\xc3\xa9";      // composed
+        const std::string source = "/home/dj/in/Caf" + e + ".mp3";
+        const auto song = offer(source, 4001, "T", "Ren" + e, "Alb" + e);
+        ImportStick s = stick();
+        s.files.clear();
+        s.libraryTracks.clear();
+        auto plan = planTrackImport({song}, s, tools(), {});
+        assert(plan.entries[0].verdict == ImportVerdict::Import);
+        assert(plan.entries[0].destination == "Contents/Ren" + E + "/Alb" + E + "/Caf" + E + ".mp3");
+        assert(plan.entries[0].offered.file.filePath == source && "read by its own path");
+
+        const std::string there = "Contents/Ren" + e + "/Alb" + e + "/Caf" + e + ".mp3";
+        s.files = {{"/media/STICK/" + there, 4002}};
+        plan = planTrackImport({song}, s, tools(), {});
+        assert(plan.entries[0].verdict == ImportVerdict::Import);
+        assert(plan.entries[0].destination == "Contents/Ren" + e + "/Alb" + e + "/Caf" + E + " (2).mp3");
+
+        // The very same bytes: on the stick already, no second copy.
+        s.files = {{"/media/STICK/" + there, 4001}};
+        g_bytes = {{source, "cafe"}, {"/media/STICK/" + there, "cafe"}};
+        plan = planTrackImport({song}, s, tools(), {});
+        assert(plan.entries[0].verdict == ImportVerdict::AlreadyOnStick && plan.entries[0].existingPath == "/media/STICK/" + there);
+        g_bytes.clear();
+        std::cout << "case 13b (a copy's name is composed; one stored decomposed is the same name) OK\n";
     }
 
     // 14. One song in three libraries is one song: its rows do not make

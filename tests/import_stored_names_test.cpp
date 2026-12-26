@@ -171,6 +171,31 @@ void run(const fs::path &root, bool onVolume)
         check(imports[0]->track().stickPath == "/Contents/UnknownArtist/" + FolderComposed + "/new.wav",
               "the copy's folder by its stored name: " + imports[0]->track().stickPath);
     }
+
+    // The computer has the name decomposed: read by that, copied and listed
+    // composed.
+    const fs::path decomposed = testing::scratchRoot() / "import_stored_names_computer" / "plain" / pathFromUtf8(NameDecomposed);
+    writeWav(decomposed, 70000, 4);
+    prepared = offer(root, decomposed);
+    imports = importsOf(prepared);
+    check(imports.size() == 1 && imports[0]->sourceFile() == pathToUtf8(decomposed), "read by its own name " + prepared.refusal);
+    if (imports.size() == 1) {
+        const SaveLoopResult saved =
+            testing::saveChanges({imports[0]}, pathToQString(root / "PIONEER"), pathToQString(root / "Engine Library"));
+        const std::string whole = pathToGenericUtf8(root) + "/Contents/UnknownArtist/plain/" + NameComposed;
+        check(saved.error.isEmpty() && testing::fileBytes(pathFromUtf8(whole)) == testing::fileBytes(decomposed),
+              "copied under the composed name " + saved.error.toStdString());
+        int listed = 0;
+        for (const auto &tracks :
+             {infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(root / "PIONEER")).readAll(),
+              infrastructure::onelibrary::OneLibraryReader(pathToUtf8(root / "PIONEER")).readAll(),
+              infrastructure::engine::LibdjinteropEngineReader(pathToUtf8(root / "Engine Library")).readAll()}) {
+            for (const auto &track : tracks) {
+                listed += track.filePath == whole ? 1 : 0;
+            }
+        }
+        check(listed == 3, "and listed under it in every library");
+    }
 }
 
 }  // namespace

@@ -569,6 +569,7 @@ PreparedImport prepareTrackImportOn(const ImportRequest &request, const applicat
     domain::ImportPlanTools tools;
     tools.pathKey = [](const std::string &path) { return application::normalizedPathKey(path); };
     tools.sameBytes = [&cancel](const std::string &a, const std::string &b) { return sameBytes(a, b, cancel); };
+    tools.composed = [](const std::string &path) { return application::composedPathSpelling(path); };
     domain::ImportChoices choices;
     choices.importAnyway = request.importAnyway;
     const domain::ImportPlan plan = planTrackImport(files, stick, tools, choices);

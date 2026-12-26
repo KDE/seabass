@@ -1476,6 +1476,7 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
     domain::ImportPlanTools tools;
     tools.pathKey = pathKey;
     tools.sameBytes = [&cancel](const std::string &a, const std::string &b) { return sameBytes(a, b, cancel); };
+    tools.composed = [](const std::string &path) { return application::composedPathSpelling(path); };
     domain::ImportChoices importChoices;
     // The matching decided these are not on B, or the copy was asked for:
     // a title alike is not asked about a second time.

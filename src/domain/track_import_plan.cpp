@@ -437,8 +437,8 @@ ImportPlan planTrackImport(const std::vector<ImportFile> &offered, const ImportS
     // A plan made without these would not be a cautious plan, it would be
     // a wrong one: with no root every path on the computer reads as "on
     // the stick". The caller's mistake, said at once.
-    if (!tools.pathKey || !tools.sameBytes) {
-        throw std::invalid_argument("planTrackImport: pathKey and sameBytes are both required");
+    if (!tools.pathKey || !tools.sameBytes || !tools.composed) {
+        throw std::invalid_argument("planTrackImport: pathKey, sameBytes and composed are all required");
     }
     std::string rootKey = tools.pathKey(stick.root);
     while (!rootKey.empty() && rootKey.back() == '/') {
@@ -741,8 +741,9 @@ ImportPlan planTrackImport(const std::vector<ImportFile> &offered, const ImportS
 
             // The folders as the stick spells them, then a name nothing
             // else has: no file on the stick, no row of a library, no
-            // file planned before.
-            std::string wanted = importDestination(file);
+            // file planned before. Composed, but for a folder that is there:
+            // that keeps the spelling the stick has.
+            std::string wanted = tools.composed(importDestination(file));
             size_t nameAt = wanted.find_last_of('/');
             {
                 const std::string folderKey = tools.pathKey(wanted.substr(0, nameAt));
