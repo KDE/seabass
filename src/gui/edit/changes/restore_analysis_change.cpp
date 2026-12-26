@@ -681,6 +681,7 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
     auto &catalogs = LibraryCatalogCache::instance();
 
     try {
+        learnTwoTracks(ctx, m_pioneerRoot.toStdString(), m_enginePath.toStdString(), m_audioFile);
         // rekordbox's side: what is kept, checked against the stick now.
         std::optional<infrastructure::local::KeptRekordboxAnalysis> kept;
         infrastructure::local::KeptRekordboxRecord record;

@@ -231,7 +231,20 @@ struct AskWhoseRow
 {
     FolderNames folders;
     bool unsure = false;
+    // The paths found so far, in any library, to be one of two tracks of
+    // which one has lost its file (mayBeAnotherTracks()), "/" between
+    // their parts.
+    std::set<std::string> ofTwoTracks;
 };
+
+// The same, with what other libraries showed (`ask.ofTwoTracks`), which it
+// adds to: one library listing both tracks tells what a row that is
+// another's only one of the two is (#479).
+std::vector<bool> mayBeAnotherTracks(const std::vector<std::string> &rows, const std::string &file, bool listed,
+                                     AskWhoseRow &ask);
+// Adds the two tracks of each such pair among `paths`, all the files ONE
+// library lists, to `ask.ofTwoTracks`.
+void learnTwoTracks(const std::vector<std::string> &paths, AskWhoseRow &ask);
 
 // For tests: `rule` may change every listing FolderNames reads, as a
 // filesystem folding case lists one name where the test's disk has

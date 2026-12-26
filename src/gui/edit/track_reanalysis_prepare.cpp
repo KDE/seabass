@@ -368,7 +368,7 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
     std::map<std::string, PlaylistFile> files;
     // For telling two spellings of a path apart.
     RowOwners whose;
-    infrastructure::paths::FolderNames &folders = whose.folders;
+    infrastructure::paths::FolderNames &folders = whose.ask.folders;
     // Listed too, but of almost the same name as one of `files` (#479).
     std::set<std::string> twins;
     // One track asked for: decided by the request, never by its key, so a
@@ -379,7 +379,7 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
     domain::PlaylistChoice choice(request.playlist, request.playlistTitles);
     for (const auto &[library, catalog] : byLibrary) {
         if (*catalog) {
-            whose.read(library, **catalog);
+            whose.read(**catalog);
             for (const domain::Track &row : **catalog) {
                 std::for_each(row.playlists.begin(), row.playlists.end(), [&](const auto &m) { choice.see(m); });
             }
@@ -398,7 +398,7 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
         for (const domain::Track &row : **catalog) {
             if (oneTrack) {
                 if (!oneFile.empty() && !row.filePath.empty() && application::normalizedPathKey(row.filePath) == oneFile
-                    && whose.isRowOf(library, row.filePath, request.filePath).value_or(false)) {
+                    && whose.isRowOf(row.filePath, request.filePath).value_or(false)) {
                     listed.emplace(0, &row);
                 }
                 continue;
@@ -419,7 +419,7 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
             const std::string key = application::normalizedPathKey(row->filePath);
             if (files.emplace(key, PlaylistFile{row->filePath, row->title, row->artist, {}, false}).second) {
                 order.push_back(key);
-            } else if (!whose.isRowOf(library, row->filePath, files.at(key).filePath).value_or(false)) {
+            } else if (!whose.isRowOf(row->filePath, files.at(key).filePath).value_or(false)) {
                 twins.insert(row->filePath);
             }
         }
@@ -472,7 +472,7 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
                 continue;
             }
             // Not another file's of almost the same name (#479).
-            const auto itsRow = whose.isRowOf(library, row.filePath, file->second.filePath);
+            const auto itsRow = whose.isRowOf(row.filePath, file->second.filePath);
             if (!itsRow.value_or(false)) {
                 if (!itsRow) {
                     file->second.notTold.insert(library);

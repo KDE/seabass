@@ -1101,34 +1101,22 @@ infrastructure::paths::AskWhoseRow &askWhoseRow(SaveContext &ctx)
     return ask;
 }
 
-void RowOwners::read(const std::string &library, const std::vector<domain::Track> &rows)
+void RowOwners::read(const std::vector<domain::Track> &rows)
 {
-    std::map<std::string, std::set<std::string>> byKey;
+    std::vector<std::string> paths;
     for (const domain::Track &row : rows) {
         if (!row.filePath.empty()) {
-            byKey[application::normalizedPathKey(row.filePath)].insert(row.filePath);
+            paths.push_back(row.filePath);
         }
     }
-    std::set<std::string> &ofTwo = m_ofTwoTracks[library];
-    for (const auto &[key, spelled] : byKey) {
-        if (spelled.size() < 2) {
-            continue;
-        }
-        const std::vector<std::string> paths(spelled.begin(), spelled.end());
-        const std::vector<bool> two = infrastructure::paths::mayBeAnotherTracks(paths, {}, false, folders);
-        for (std::size_t i = 0; i < paths.size(); ++i) {
-            if (two[i]) {
-                ofTwo.insert(paths[i]);
-            }
-        }
-    }
+    infrastructure::paths::learnTwoTracks(paths, ask);
 }
 
-std::optional<bool> RowOwners::isRowOf(const std::string &library, const std::string &rowFile, const std::string &file)
+std::optional<bool> RowOwners::isRowOf(const std::string &rowFile, const std::string &file)
 {
-    const std::optional<bool> told = infrastructure::paths::isRowOfFile(rowFile, file, folders);
-    if (told == std::optional<bool>(true) && m_ofTwoTracks[library].contains(rowFile)
-        && !infrastructure::paths::spelledAlike(rowFile, file)) {
+    const std::optional<bool> told = infrastructure::paths::isRowOfFile(rowFile, file, ask.folders);
+    if (told == std::optional<bool>(true) && !infrastructure::paths::spelledAlike(rowFile, file)
+        && infrastructure::paths::mayBeAnotherTracks({rowFile}, file, false, ask).front()) {
         return std::nullopt;
     }
     return told;

@@ -4,7 +4,9 @@
 
 #include "gui/edit/changes/track_rows.hpp"
 
+#include <algorithm>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <stdexcept>
 #include <string_view>
@@ -159,6 +161,18 @@ bool hasEngine1x(const std::string &pioneer, const std::string &engine)
     return false;
 }
 
+namespace
+{
+const std::vector<std::pair<std::int64_t, std::string>> &oneLibraryPathsOf(SaveContext &ctx, const std::string &pioneer)
+{
+    return ctx.sharedForWholeSave<OneLibraryPathsRead>(OneLibraryPathsKey, [&] {
+        auto read = std::make_unique<OneLibraryPathsRead>();
+        read->rows = infrastructure::onelibrary::oneLibraryContentPaths(pioneer);
+        return read;
+    }).rows;
+}
+}  // namespace
+
 CatalogRows oneLibraryRowsNow(SaveContext &ctx, const std::string &pioneer, const std::string &filePath, bool writing)
 {
     if (writing) {
@@ -171,12 +185,7 @@ CatalogRows oneLibraryRowsNow(SaveContext &ctx, const std::string &pioneer, cons
     }
     // Else read once for the whole save, however many tracks it edits: each
     // read is a copy of the database (see oneLibraryContentPaths).
-    const auto &paths = ctx.sharedForWholeSave<OneLibraryPathsRead>(OneLibraryPathsKey, [&] {
-        auto read = std::make_unique<OneLibraryPathsRead>();
-        read->rows = infrastructure::onelibrary::oneLibraryContentPaths(pioneer);
-        return read;
-    });
-    return matchRows(paths.rows, filePath, rekordboxJoin(pioneer), askWhoseRow(ctx).folders);
+    return matchRows(oneLibraryPathsOf(ctx, pioneer), filePath, rekordboxJoin(pioneer), askWhoseRow(ctx).folders);
 }
 
 CatalogRows engineRowsNow(SaveContext &ctx, const std::string &engine, const std::string &filePath,
@@ -199,6 +208,60 @@ CatalogRows engineRowsNow(SaveContext &ctx, const std::string &engine, const std
         return read;
     });
     return matchRows(paths.rows, filePath, engineJoin(engine), askWhoseRow(ctx).folders);
+}
+
+void learnTwoTracks(SaveContext &ctx, const std::string &pioneer, const std::string &engine, const std::string &file)
+{
+    if (std::none_of(file.begin(), file.end(), [](char c) { return static_cast<unsigned char>(c) >= 0x80; })) {
+        return;
+    }
+    struct Learnt
+    {
+    };
+    ctx.sharedForWholeSave<Learnt>("two-tracks:" + pioneer + "\n" + engine, [&] {
+        auto &ask = askWhoseRow(ctx);
+        const auto learn = [&](const auto &rows, const std::function<std::string(const std::string &)> &join) {
+            std::vector<std::string> paths;
+            for (const auto &[id, path] : rows) {
+                try {
+                    if (!path.empty()) {
+                        paths.push_back(join(path));
+                    }
+                } catch (const std::exception &) {
+                    // Not UTF-8: no accent to tell apart.
+                }
+            }
+            infrastructure::paths::learnTwoTracks(paths, ask);
+        };
+        const auto each = [&](const std::function<void()> &library) {
+            try {
+                library();
+            } catch (const std::exception &e) {
+                ctx.log().record(std::string("two tracks of almost one name: a library was not read: ") + e.what());
+            }
+        };
+        each([&] {
+            if (hasPdb(pioneer)) {
+                const FormatWriteSession *existing = existingFormatWriteSession(ctx, "rekordbox", pioneer);
+                learn(pdbPaths(infrastructure::rekordbox::PdbRowWriter(exportPdbOf(existing ? existing->writeRoot() : pioneer))),
+                      rekordboxJoin(pioneer));
+            }
+        });
+        each([&] {
+            if (auto *writer = hasOneLibrary(pioneer) ? existingOneLibraryWriter(ctx, pioneer) : nullptr) {
+                learn(writer->contentPaths(), rekordboxJoin(pioneer));
+            } else if (hasOneLibrary(pioneer)) {
+                learn(oneLibraryPathsOf(ctx, pioneer), rekordboxJoin(pioneer));
+            }
+        });
+        each([&] {
+            if (hasEngine(engine)) {
+                const FormatWriteSession *existing = existingFormatWriteSession(ctx, "engine", engine);
+                learn(enginePathsUntouched(existing ? existing->writeRoot() : engine), engineJoin(engine));
+            }
+        });
+        return std::make_unique<Learnt>();
+    });
 }
 
 bool TrackRows::listedAnywhere() const

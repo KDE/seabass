@@ -466,6 +466,9 @@ RowsNotTold rowsNotTold(SaveContext &ctx, const QStringList &libraries, const QS
 {
     RowsNotTold out;
     const std::string pioneer = pioneerRoot.toStdString();
+    for (const std::string &file : files) {
+        learnTwoTracks(ctx, pioneer, enginePath.toStdString(), file);
+    }
     if (libraries.contains(QStringLiteral("rekordbox"))) {
         FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, label);
         for (const std::string &file : files) {
@@ -2661,9 +2664,10 @@ PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QStrin
         }
     }
     if (!filePath.empty()) {
-        for (const QString &library : where.onStick) {
+        infrastructure::paths::AskWhoseRow ask;
+        const auto look = [&](const QString &library) {
             bool has = false;
-            infrastructure::paths::AskWhoseRow ask;
+            ask.unsure = false;
             try {
                 if (library == QLatin1String("rekordbox")) {
                     has = !infrastructure::rekordbox::PdbRowWriter(exportPdbOf(pioneer))
@@ -2686,6 +2690,14 @@ PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QStrin
             } else if (ask.unsure) {
                 where.fileNotTold << library;
             }
+        };
+        std::for_each(where.onStick.begin(), where.onStick.end(), look);
+        if (!ask.ofTwoTracks.empty()) {
+            // Two tracks in one library: asked again, now that the others'
+            // rows are looked at with that known (#479).
+            where.withFile.clear();
+            where.fileNotTold.clear();
+            std::for_each(where.onStick.begin(), where.onStick.end(), look);
         }
     }
     return where;

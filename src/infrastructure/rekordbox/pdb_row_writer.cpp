@@ -4201,7 +4201,7 @@ std::vector<uint32_t> PdbRowWriter::trackIdsForFile(const std::string &pioneerRo
         for (const auto &[id, path] : otherwise) {
             spelled.push_back(path);
         }
-        const std::vector<bool> anothers = paths::mayBeAnotherTracks(spelled, file, listed, ask->folders);
+        const std::vector<bool> anothers = paths::mayBeAnotherTracks(spelled, file, listed, *ask);
         for (std::size_t i = 0; i < otherwise.size(); ++i) {
             if (anothers[i]) {
                 ask->unsure = true;

@@ -419,7 +419,7 @@ std::vector<std::int64_t> EngineTrackFileIndex::idsForFile(const std::string &fi
         for (const auto &[id, path] : otherwise) {
             spelled.push_back(path);
         }
-        const std::vector<bool> anothers = paths::mayBeAnotherTracks(spelled, filePath, !alike.empty(), ask->folders);
+        const std::vector<bool> anothers = paths::mayBeAnotherTracks(spelled, filePath, !alike.empty(), *ask);
         for (std::size_t i = 0; i < otherwise.size(); ++i) {
             if (anothers[i]) {
                 const std::int64_t id = otherwise[i].first;

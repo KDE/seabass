@@ -1286,6 +1286,7 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
         FormatWriteSession *engineSession = nullptr;
         const std::string stickRoot = ledgerStickRoot();
         const std::string key = ledgerKey();
+        learnTwoTracks(ctx, m_pioneerRoot.toStdString(), m_enginePath.toStdString(), m_audioFile);
         if (hasEngine) {
             engineSession = &sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), m_itemCountHint, Label);
             infrastructure::engine::LibdjinteropEngineReader reader(engineSession->writeRoot());

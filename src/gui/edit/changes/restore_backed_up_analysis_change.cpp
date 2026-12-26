@@ -459,7 +459,14 @@ ChangeOutcome RestoreBackedUpAnalysisChange::apply(SaveContext &ctx)
         }
 
         // The rows: export.pdb's and exportLibrary.db's for the file, and
-        // the tempo each gets back (C).
+        // the tempo each gets back (C). A library nothing goes back into is
+        // not named here, and can still tell two tracks apart.
+        {
+            const auto below = [&](const QString &named, const char *folder) {
+                return named.isEmpty() ? pathToUtf8(pathFromUtf8(stickRoot) / folder) : named.toStdString();
+            };
+            learnTwoTracks(ctx, below(m_pioneerRoot, "PIONEER"), below(m_enginePath, "Engine Library"), m_audioFile);
+        }
         FormatWriteSession *rekordboxSession = nullptr;
         std::optional<rekordbox::PdbRowWriter> pdbRows;
         std::vector<std::uint32_t> pdbTempoRows;

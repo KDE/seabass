@@ -434,6 +434,53 @@ std::vector<bool> mayBeAnotherTracks(const std::vector<std::string> &rows, const
     return anothers;
 }
 
+std::vector<bool> mayBeAnotherTracks(const std::vector<std::string> &rows, const std::string &file, bool listed,
+                                     AskWhoseRow &ask)
+{
+    const auto plain = [](const std::string &path) {
+        try {
+            return pathToGenericUtf8(storedPath(path).lexically_normal());
+        } catch (const std::exception &) {
+            return path;
+        }
+    };
+    std::vector<bool> anothers = mayBeAnotherTracks(rows, file, listed, ask.folders);
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        if (anothers[i]) {
+            ask.ofTwoTracks.insert(plain(rows[i]));
+            if (listed) {
+                ask.ofTwoTracks.insert(plain(file));
+            }
+        }
+    }
+    if (ask.ofTwoTracks.empty()) {
+        return anothers;
+    }
+    const bool fileOfTwo = ask.ofTwoTracks.contains(plain(file));
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        anothers[i] = anothers[i] || ask.ofTwoTracks.contains(plain(rows[i]))
+            || (fileOfTwo && domain::accentsWrittenOtherwise(rows[i], file)
+                && sameFileOnStick(rows[i], file, ask.folders) != std::optional<bool>(true));
+    }
+    return anothers;
+}
+
+void learnTwoTracks(const std::vector<std::string> &paths, AskWhoseRow &ask)
+{
+    std::map<std::string, std::set<std::string>> byKey;
+    for (const std::string &path : paths) {
+        // An accent, in either form, is not ASCII.
+        if (std::any_of(path.begin(), path.end(), [](char c) { return static_cast<unsigned char>(c) >= 0x80; })) {
+            byKey[application::normalizedPathKey(path)].insert(path);
+        }
+    }
+    for (const auto &[key, spelled] : byKey) {
+        if (spelled.size() > 1) {
+            (void)mayBeAnotherTracks(std::vector<std::string>(spelled.begin(), spelled.end()), {}, false, ask);
+        }
+    }
+}
+
 std::optional<bool> isRowOfFile(const std::string &rowFile, const std::string &file, FolderNames &folders)
 {
     if (spelledAlike(rowFile, file)) {
