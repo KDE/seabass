@@ -5734,6 +5734,43 @@ void testCutOff()
         assert(!failed.error.isEmpty() && "precondition: the save failed");
         assert(authorKnown(stick) && beforeIt() == known);
     }
+    // #504: a save cancelled before its first change (Cancel while Seabass
+    // checks the staged tracks again) took its undo copy and wrote nothing.
+    // The log says so of the record: in step as before, so the next Sync
+    // after a rekordbox export asks nothing on its account.
+    {
+        class CancelsInLook : public PendingChange
+        {
+        public:
+            QString id() const override { return QStringLiteral("test:cancels-in-look"); }
+            QString description() const override { return QStringLiteral("cancels while it looks"); }
+            QString unit() const override { return QStringLiteral("things"); }
+            QStringList formatsTouched() const override { return {}; }
+            bool looksAtStickBeforeSave() const override { return true; }
+            void beforeSave(SaveContext &ctx) override { const_cast<seabass::application::CancellationToken &>(ctx.cancel()).cancel(); }
+            ChangeOutcome apply(SaveContext &) override { return ChangeOutcome::success(); }
+        };
+        const auto stick = makeStick("t73_cancelled_first", "m-after-R3d.db", "rekordbox-baseline-export128.tsv.gz");
+        own(stick, std::make_unique<CreatePlaylistChange>(stick.pioneerPath(), stick.enginePath(), "Ours", both));
+        assert(authorKnown(stick) && !seabass::infrastructure::local::savedSinceRecordInStep(stick.root));
+        const std::string pdbBefore = fileBytes(stick.pioneer / "rekordbox" / "export.pdb");
+        const std::string dbBefore = fileBytes(pathFromUtf8(stick.db));
+        const auto cancelled = testing::saveChanges(
+            {std::make_shared<CancelsInLook>(),
+             std::make_shared<CreatePlaylistChange>(stick.pioneerPath(), stick.enginePath(), "Not made", both)},
+            stick.pioneerPath(), stick.enginePath());
+        assert(cancelled.cancelled && cancelled.error.isEmpty() && cancelled.appliedIds.isEmpty()
+               && "precondition: cancelled before its first change");
+        assert(pdbBefore == fileBytes(stick.pioneer / "rekordbox" / "export.pdb")
+               && dbBefore == fileBytes(pathFromUtf8(stick.db)) && "precondition: nothing written");
+        bool before = false;
+        const bool since = seabass::infrastructure::local::savedSinceRecordInStep(stick.root, &before);
+        std::cout << "cancelled before its first change: saved since the record was in step " << since
+                  << ", in step before " << before << "\n";
+        assert(!since && "the log says the record is still in step");
+        assert(authorKnown(stick) && look(stick, "cancelled before its first change").empty()
+               && "and Sync asks nothing on its account");
+    }
     // What tells the two apart later is on the stick before either library
     // is written: the line of the save's backup, and the undo's own.
     {
