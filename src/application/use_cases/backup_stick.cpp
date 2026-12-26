@@ -485,6 +485,27 @@ struct RunPlan
     // In the backup, and where the walk could not look on the stick: kept
     // as they are, not taken for deleted.
     std::vector<const ManifestRow *> keptUnseen;
+    // The earlier row of a stick path under another spelling, and back (#489):
+    // a backup a Mac made before names were stored as the stick has them
+    // holds every accented name decomposed. Only where it is the one row of
+    // that composed spelling, and its own name is not on the stick.
+    std::map<std::string, const ManifestRow *> earlierUnderOtherSpelling;
+    std::map<std::string, std::string> stickPathOfRow;
+    // The backup's row for a file or folder on the stick, or none.
+    const ManifestRow *earlierRow(const OpenedArchive &opened, const std::string &stickPath) const
+    {
+        if (const auto row = opened.rowsByPath.find(stickPath); row != opened.rowsByPath.end()) {
+            return row->second;
+        }
+        const auto other = earlierUnderOtherSpelling.find(stickPath);
+        return other == earlierUnderOtherSpelling.end() ? nullptr : other->second;
+    }
+    // The stick's name for a row of the backup.
+    const std::string &stickPath(const std::string &rowPath) const
+    {
+        const auto other = stickPathOfRow.find(rowPath);
+        return other == stickPathOfRow.end() ? rowPath : other->second;
+    }
     // Databases that stand without their -wal or -journal because a restore
     // stopped (#481), by main file. Not read: the backup keeps what it had
     // of them, a first backup none. Off a read-only stick, where nothing can
@@ -583,6 +604,35 @@ RunPlan planRun(const BackupStickOptions &options, const OpenedArchive &opened)
         return plan;
     }
     plan.diff = diffTreeAgainstManifest(plan.walk, opened.manifest ? &*opened.manifest : nullptr);
+    if (opened.manifest) {
+        std::set<std::string_view> walked;
+        for (const TreeEntry &entry : plan.walk.entries) {
+            walked.insert(entry.relativePath);
+        }
+        std::map<std::string, std::vector<const ManifestRow *>> rowsByComposed;
+        for (const ManifestRow &row : opened.manifest->rows) {
+            if (walked.count(row.path) == 0
+                && std::any_of(row.path.begin(), row.path.end(), [](char c) { return static_cast<unsigned char>(c) >= 0x80; })) {
+                rowsByComposed[composedPathSpelling(row.path)].push_back(&row);
+            }
+        }
+        std::map<const ManifestRow *, int> claimed;
+        for (const TreeEntry &entry : plan.walk.entries) {
+            if (rowsByComposed.empty() || opened.rowsByPath.count(entry.relativePath) != 0) {
+                continue;
+            }
+            const auto rows = rowsByComposed.find(composedPathSpelling(entry.relativePath));
+            if (rows != rowsByComposed.end() && rows->second.size() == 1
+                && (rows->second.front()->kind == ManifestRow::Kind::Directory) == entry.isDirectory) {
+                plan.earlierUnderOtherSpelling.emplace(entry.relativePath, rows->second.front());
+                ++claimed[rows->second.front()];
+            }
+        }
+        std::erase_if(plan.earlierUnderOtherSpelling, [&claimed](const auto &entry) { return claimed[entry.second] > 1; });
+        for (const auto &[path, row] : plan.earlierUnderOtherSpelling) {
+            plan.stickPathOfRow.emplace(row->path, path);
+        }
+    }
 
     // A database and its -wal and -journal are kept together or not at
     // all: an old log beside a new main file, or the other way round, is a
@@ -643,17 +693,18 @@ RunPlan planRun(const BackupStickOptions &options, const OpenedArchive &opened)
         RunPlan::WithoutLog set{side, leftover, recordless, beingWritten, false};
         // Off a read-only stick a restore cannot be finished: the database
         // is read as it stands, unless the backup has a copy of the set.
-        set.keptOld = opened.rowsByPath.count(*mainDb) != 0;
+        set.keptOld = plan.earlierRow(opened, *mainDb) != nullptr;
         if (set.keptOld) {
             // Known whole only when the earlier backup was complete or its
             // note did not name the set, and holds no part of it (R3).
             const std::array<std::string, 3> members{*mainDb, *mainDb + "-wal", *mainDb + "-journal"};
             const bool noPart = std::none_of(members.begin(), members.end(), [&](const std::string &member) {
-                const auto row = opened.rowsByPath.find(member);
-                return row != opened.rowsByPath.end() && row->second->salvagedFromSize != 0;
+                const ManifestRow *row = plan.earlierRow(opened, member);
+                return row != nullptr && row->salvagedFromSize != 0;
             });
             const bool notNamed = earlierNote && std::none_of(members.begin(), members.end(), [&](const std::string &member) {
-                return earlierNote->names(member);
+                const ManifestRow *row = plan.earlierRow(opened, member);
+                return earlierNote->names(row != nullptr ? row->path : member);
             });
             set.oldWhole = noPart && (earlierComplete || notNamed);
         }
@@ -669,13 +720,14 @@ RunPlan planRun(const BackupStickOptions &options, const OpenedArchive &opened)
         }
     }
     // Not seen, rather than gone. A path that was seen as the other kind,
-    // or is below one that is a file now, is gone.
+    // or is below one that is a file now, is gone. Seen under another
+    // spelling too (#489).
     const auto unseen = [&plan, &seenIsDirectory](const std::string &path) {
-        if (!plan.walk.couldNotLookAt(path) || seenIsDirectory.count(path) != 0) {
+        if (!plan.walk.couldNotLookAt(path) || seenIsDirectory.count(plan.stickPath(path)) != 0) {
             return false;
         }
         for (std::size_t slash = path.find('/'); slash != std::string::npos; slash = path.find('/', slash + 1)) {
-            const auto parent = seenIsDirectory.find(std::string_view(path).substr(0, slash));
+            const auto parent = seenIsDirectory.find(plan.stickPath(path.substr(0, slash)));
             if (parent != seenIsDirectory.end() && !parent->second) {
                 return false;
             }
@@ -708,7 +760,7 @@ RunPlan planRun(const BackupStickOptions &options, const OpenedArchive &opened)
             }
         }
         for (const auto &[path, row] : opened.rowsByPath) {
-            if (const std::optional<std::string> set = row->kind == ManifestRow::Kind::File ? dbSetOf(path) : std::nullopt) {
+            if (const std::optional<std::string> set = row->kind == ManifestRow::Kind::File ? dbSetOf(plan.stickPath(path)) : std::nullopt) {
                 mains.insert(*set);
             }
         }
@@ -716,13 +768,13 @@ RunPlan planRun(const BackupStickOptions &options, const OpenedArchive &opened)
             // Off a read-only stick a database is read without its log,
             // better than nothing, but a log never without its database.
             if ((unseen(mainDb) || unseen(mainDb + "-wal") || unseen(mainDb + "-journal"))
-                && (!options.sourceReadOnly || opened.rowsByPath.count(mainDb) != 0 || unseen(mainDb))) {
+                && (!options.sourceReadOnly || plan.earlierRow(opened, mainDb) != nullptr || unseen(mainDb))) {
                 keptDbSetMembers.insert({mainDb, mainDb + "-wal", mainDb + "-journal"});
             }
         }
     }
-    const auto keptUnseen = [&unseen, &keptDbSetMembers](const std::string &path) {
-        return unseen(path) || keptDbSetMembers.count(path) != 0;
+    const auto keptUnseen = [&plan, &unseen, &keptDbSetMembers](const std::string &path) {
+        return unseen(path) || keptDbSetMembers.count(plan.stickPath(path)) != 0;
     };
     for (const std::string &path : plan.diff.removed) {
         if (keptUnseen(path)) {
@@ -735,6 +787,7 @@ RunPlan planRun(const BackupStickOptions &options, const OpenedArchive &opened)
             if (keptDbSetMembers.count(entry->relativePath) == 0) {
                 return false;
             }
+            // A row under another spelling is in diff.removed, and kept there.
             if (const auto row = opened.rowsByPath.find(entry->relativePath); row != opened.rowsByPath.end()) {
                 plan.keptUnseen.push_back(row->second);
             }
@@ -1173,10 +1226,9 @@ struct PendingBackup::Impl
             have.emplace(row.path, row.salvagedFromSize);
         }
         const std::set<std::string> captured(plan.dbSetsToCapture.begin(), plan.dbSetsToCapture.end());
-        const auto oldWhole = [this](const std::string &path) {
-            const auto row = opened.rowsByPath.find(path);
-            return row != opened.rowsByPath.end() && row->second->kind == ManifestRow::Kind::File
-                && row->second->salvagedFromSize == 0;
+        const auto oldWhole = [this, &plan](const std::string &path) {
+            const ManifestRow *row = plan.earlierRow(opened, path);
+            return row != nullptr && row->kind == ManifestRow::Kind::File && row->salvagedFromSize == 0;
         };
         std::set<std::string> again;       // ordinary files
         std::set<std::string> failedSets;  // by main file
@@ -1218,9 +1270,16 @@ struct PendingBackup::Impl
             carried.insert(row->path);
         }
         const auto ofFailedSet = [&](const std::string &path) {
-            const std::optional<std::string> set = dbSetOf(path);
+            const std::optional<std::string> set = dbSetOf(plan.stickPath(path));
             return set && failedSets.count(*set) != 0 && carried.count(path) == 0;
         };
+        // The earlier rows of the files read again, under the backup's name.
+        std::set<std::string> againRows;
+        for (const std::string &path : again) {
+            if (const ManifestRow *row = plan.earlierRow(opened, path)) {
+                againRows.insert(row->path);
+            }
+        }
         std::set<std::string> forgotten;
         std::erase_if(manifest.rows, [&](const ManifestRow &row) {
             return row.kind == ManifestRow::Kind::File && ofFailedSet(row.path) && forgotten.insert(row.path).second;
@@ -1230,14 +1289,14 @@ struct PendingBackup::Impl
 
         std::vector<CentralEntry> old;
         for (const ManifestRow &row : opened.manifest->rows) {
-            if (row.kind == ManifestRow::Kind::File && (again.count(row.path) != 0 || ofFailedSet(row.path))) {
+            if (row.kind == ManifestRow::Kind::File && (againRows.count(row.path) != 0 || ofFailedSet(row.path))) {
                 old.push_back(*opened.entriesByName.at(row.path));
                 manifest.rows.push_back(row);
-                outcome.keptOld += again.count(row.path);
+                outcome.keptOld += againRows.count(row.path);
             }
         }
         for (const std::string &set : failedSets) {
-            outcome.keptOld += opened.rowsByPath.count(set);
+            outcome.keptOld += plan.earlierRow(opened, set) != nullptr ? 1 : 0;
         }
         updater->returnTo(updater->mark(), old);
     }
@@ -1869,9 +1928,9 @@ BackupStickOutcome BackupStick::executeRun(const BackupStickOptions &options, Pr
     reporter.start("Reading stick", plan.filesToRead.size());
 
     // A copy the backup has whole, for a file that cannot be read whole now.
-    const auto hasWholeCopy = [&opened](const std::string &path) {
-        const auto row = opened.rowsByPath.find(path);
-        return row != opened.rowsByPath.end() && row->second->kind == ManifestRow::Kind::File && row->second->salvagedFromSize == 0;
+    const auto hasWholeCopy = [&opened, &plan](const std::string &path) {
+        const ManifestRow *row = plan.earlierRow(opened, path);
+        return row != nullptr && row->kind == ManifestRow::Kind::File && row->salvagedFromSize == 0;
     };
     const auto appendDirectories = [&](const std::vector<const TreeEntry *> &directories) {
         for (const TreeEntry *dir : directories) {
