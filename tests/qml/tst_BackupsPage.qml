@@ -114,6 +114,17 @@ TestCase {
         verify(status.text.indexOf("The last update was not finished. This backup holds your library from 30 ") === 0, status.text);
     }
 
+    function test_anUnreadLibraryNamesWhatTheBackupHolds() {
+        const controller = makeController();
+        const backups = controller.backups;
+        backups[1].status = "partial-conflict";
+        backups[1].libraries = ["Engine DJ library", "DeviceLibrary"];
+        controller.backups = backups;
+        compare(findChild(row(makePage(controller, {}), 1), "backupStatus").text,
+                "Incomplete. A library could not be read: it was in use, kept changing or gave an error. "
+                + "This backup still holds: Engine DJ library and DeviceLibrary. One of them may be from an earlier backup.");
+    }
+
     function test_rowsSayWhatEachBackupIs() {
         // The page holds its own copy of a plain-object controller, so
         // what it did is read back from page.controller.

@@ -419,7 +419,7 @@ void RestoreStickBackupController::refreshKnownBackups()
             map["error"] = QString::fromStdString(d.error);
             map["label"] = QString::fromStdString(d.stickLabel);
             map["identifier"] = QString::fromStdString(d.stickIdentifier);
-            setBackupStatus(map, d.status, d.wholeLibraryFrom);
+            setBackupStatus(map, d.status, d.wholeLibraryFrom, d.librariesHeld);
             map["createdAt"] = QDateTime::fromSecsSinceEpoch(d.createdAtUnix).toString(Qt::ISODate);
             map["entries"] = static_cast<qlonglong>(d.entries);
             map["bytes"] = static_cast<qlonglong>(d.archiveBytes);
@@ -555,7 +555,7 @@ void RestoreStickBackupController::onAnalyzeFinished(const std::shared_ptr<Analy
         info["error"] = QString::fromStdString(p.error);
         info["label"] = QString::fromStdString(p.stickLabel);
         info["identifier"] = QString::fromStdString(p.stickIdentifier);
-        setBackupStatus(info, p.status, p.wholeLibraryFrom);
+        setBackupStatus(info, p.status, p.wholeLibraryFrom, p.librariesHeld);
         info["createdAt"] = QDateTime::fromSecsSinceEpoch(p.createdAtUnix).toString(Qt::ISODate);
         info["entries"] = static_cast<qlonglong>(p.entries);
         info["bytes"] = static_cast<qlonglong>(p.bytes);

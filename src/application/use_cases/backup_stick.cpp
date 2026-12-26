@@ -1302,6 +1302,7 @@ BackupPreview BackupStick::preview(const BackupStickOptions &options, ProgressRe
     if (opened.manifest) {
         preview.previousStatus = opened.manifest->status;
         preview.previousWholeLibraryFrom = opened.manifest->wholeLibraryFrom();
+        preview.previousLibrariesHeld = opened.manifest->librariesHeld();
         preview.previousCreatedAtUnix = opened.manifest->createdAtUnix;
         preview.previousIdentifier = opened.manifest->stickIdentifier;
         preview.previousLabel = opened.manifest->stickLabel;

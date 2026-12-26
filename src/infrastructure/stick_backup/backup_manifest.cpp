@@ -7,7 +7,10 @@
 #include <charconv>
 #include <concepts>
 #include <string>
+#include <utility>
 #include <vector>
+
+#include "domain/product_names.hpp"
 
 namespace seabass::infrastructure::stick_backup
 {
@@ -406,6 +409,19 @@ std::optional<std::int64_t> BackupManifest::wholeLibraryFrom() const
         }
     }
     return 0;
+}
+
+std::vector<std::string> BackupManifest::librariesHeld() const
+{
+    std::vector<std::string> held;
+    for (const auto &[path, name] : {std::pair{"Engine Library/Database2/m.db", domain::product_names::kEngineDjLibrary},
+                                     std::pair{"PIONEER/rekordbox/export.pdb", std::string_view("DeviceLibrary")},
+                                     std::pair{"PIONEER/rekordbox/exportLibrary.db", std::string_view("OneLibrary")}}) {
+        if (const ManifestRow *row = findRow(path); row != nullptr && row->salvagedFromSize == 0) {
+            held.emplace_back(name);
+        }
+    }
+    return held;
 }
 
 const ManifestRow *BackupManifest::findRow(std::string_view path) const

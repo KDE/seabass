@@ -227,6 +227,10 @@ struct BackupManifest
     // PartialCancelled. Nothing else writes the two apart, and Seabass 1.0.x
     // reads it as an incomplete backup.
     std::optional<std::int64_t> wholeLibraryFrom() const;
+    // The libraries whose database is whole in this backup, as the pages name
+    // them. Of a backup that is not complete one may be older than the rest:
+    // what an update could not read keeps the copy it had.
+    std::vector<std::string> librariesHeld() const;
     void markWholeLibrary() { status = BackupStatus::PartialSkipped; }  // after its generation is recorded
 };
 

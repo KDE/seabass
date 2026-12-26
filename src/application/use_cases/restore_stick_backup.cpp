@@ -1526,7 +1526,9 @@ std::string extrasStayReason(const BackupManifest &manifest)
     switch (manifest.status) {
     case BackupStatus::PartialCancelled: return "the backup was stopped before it had read the whole stick";
     case BackupStatus::PartialConflict:
-        return "the backup left the libraries out, because Engine DJ or rekordbox started while it ran";
+        // DJ software started, the database kept changing, or reading it
+        // failed: the status does not tell them apart.
+        return "the backup could not read every library";
     case BackupStatus::PartialDbTooLarge: return "the backup left out a library that was too large";
     case BackupStatus::PartialSkipped:
     case BackupStatus::Complete: break;
@@ -1572,6 +1574,7 @@ StickBackupDescription RestoreStickBackup::describe(const fs::path &archivePath,
     description.stickIdentifier = opened.manifest->stickIdentifier;
     description.status = opened.manifest->status;
     description.wholeLibraryFrom = opened.manifest->wholeLibraryFrom();
+    description.librariesHeld = opened.manifest->librariesHeld();
     description.createdAtUnix = opened.manifest->createdAtUnix;
     description.entries = opened.manifest->rows.size();
     // The settled size for an unfinished update: what a restore would read.
@@ -1652,6 +1655,7 @@ RestorePreview RestoreStickBackup::preview(const RestoreOptions &options)
     preview.stickIdentifier = opened.manifest->stickIdentifier;
     preview.status = opened.manifest->status;
     preview.wholeLibraryFrom = opened.manifest->wholeLibraryFrom();
+    preview.librariesHeld = opened.manifest->librariesHeld();
     preview.sourceReadOnly = opened.manifest->sourceReadOnly;
     preview.createdAtUnix = opened.manifest->createdAtUnix;
     preview.unreadableEntries = opened.unreadableEntries;

@@ -131,10 +131,15 @@ Page {
 
     readonly property var statusNames: ({
         "partial-cancelled": "Incomplete: cancelled and kept; the next backup continues from there",
-        "partial-conflict": "Incomplete: the DJ software was running, so the databases were skipped",
-        "partial-db-too-large": "Incomplete: the databases were too large to include",
         "partial-skipped": "Incomplete: some files could not be read",
     })
+
+    function incompleteText(backup) {
+        if (backup.status === "partial-conflict" || backup.status === "partial-db-too-large") {
+            return "Incomplete. " + Theme.libraryNotReadText(backup.status, backup.libraries);
+        }
+        return root.statusNames[backup.status] || "Incomplete";
+    }
 
     // "today", "yesterday", "5 days ago", "3 weeks ago", "4 months ago".
     function age(iso) {
@@ -395,7 +400,7 @@ Page {
                             visible: backupRow.readable && backupRow.modelData.status !== "complete"
                             readonly property bool libraryWhole: backupRow.modelData.status === "update-unfinished"
                             text: libraryWhole ? Theme.unfinishedUpdateText(backupRow.modelData.libraryFrom)
-                                               : root.statusNames[backupRow.modelData.status] || "Incomplete"
+                                               : root.incompleteText(backupRow.modelData)
                             color: libraryWhole ? Theme.textMuted : Theme.warnIcon
                             wrapMode: Text.WordWrap
                             Layout.fillWidth: true

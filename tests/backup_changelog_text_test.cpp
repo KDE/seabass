@@ -105,6 +105,21 @@ void testNewestFirstWithTheNamesInForceAtTheTime()
     fs::remove_all(root);
 }
 
+// The status does not say whether DJ software started, the database kept
+// changing or reading it failed, so the history names none of them.
+void testALibraryThatCouldNotBeReadIsNotBlamedOnDjSoftware()
+{
+    const fs::path root = seabass::testing::scratchRoot() / "seabass_changelog_text_conflict_test";
+    fs::remove_all(root);
+    GenerationRow row = generation(1'700'000'000, 7);
+    row.status = BackupStatus::PartialConflict;
+    QString error;
+    const QString text = readAll(writeChangelogFile(writeArchive(root / "BUSY.zip", manifestWith({row})), &error));
+    assert(text.contains(QStringLiteral("incomplete: a library could not be read")));
+    assert(!text.contains(QStringLiteral("DJ app")));
+    fs::remove_all(root);
+}
+
 void testAnArchiveWithNoHistoryIsNotReportedAsDamaged()
 {
     const fs::path root = seabass::testing::scratchRoot() / "seabass_changelog_text_empty_test";
@@ -146,6 +161,7 @@ int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
     testNewestFirstWithTheNamesInForceAtTheTime();
+    testALibraryThatCouldNotBeReadIsNotBlamedOnDjSoftware();
     testAnArchiveWithNoHistoryIsNotReportedAsDamaged();
     testAnArchiveThatWillNotOpenSaysSo();
     std::cout << "backup_changelog_text_test passed\n";

@@ -479,7 +479,7 @@ void StickBackupController::onPreviewFinished(const std::shared_ptr<PreviewResul
                                       : QFileInfo(result->keptArchivePath).fileName();
         last["keptMayBeAnotherSticks"] = result->keptMayBeAnotherSticks;
         if (p.previousStatus) {
-            setBackupStatus(last, *p.previousStatus, p.previousWholeLibraryFrom);
+            setBackupStatus(last, *p.previousStatus, p.previousWholeLibraryFrom, p.previousLibrariesHeld);
             last["createdAt"] = QDateTime::fromSecsSinceEpoch(p.previousCreatedAtUnix).toString(Qt::ISODate);
             last["label"] = QString::fromStdString(p.previousLabel);
             last["identifierMismatch"] = p.identifierMismatch;

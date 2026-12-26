@@ -17,6 +17,7 @@
 #include <iostream>
 #include <map>
 #include <string>
+#include <vector>
 
 #include "application/use_cases/backup_stick.hpp"
 #include "application/use_cases/clone_stick.hpp"
@@ -760,6 +761,41 @@ void writingFails()
     }
 }
 
+// A database that cannot be read keeps the copy it had, so the backup says
+// which libraries are in it; one that never had any says none. And no run
+// claims to know why: DJ software, a database that kept changing and a read
+// error all end in the same status.
+void saysWhichLibrariesItHolds()
+{
+    const std::string db = "Engine Library/Database2/m.db";
+    using Names = std::vector<std::string>;
+    for (const bool first : {false, true}) {
+        Fixture f;
+        if (!first) {
+            f.backUp();
+            f.change();
+        }
+        f.options.readLimitForTesting = [&db](const std::string &file) {
+            return file == db ? std::optional<std::uint64_t>(0) : std::nullopt;
+        };
+        BackupStick::execute(f.options);
+        f.options.readLimitForTesting = {};
+        const std::string what = first ? "a first backup without its database: " : "an update that could not read the database: ";
+        expect(manifestOf(f.archive).status == BackupStatus::PartialConflict, what + "the status");
+        const Names expected = first ? Names{"DeviceLibrary"} : Names{"Engine DJ library", "DeviceLibrary"};
+        expect(RestoreStickBackup::describe(f.archive).librariesHeld == expected, what + "the list of backups names what is in it");
+        expect(BackupStick::preview(f.options).previousLibrariesHeld == expected, what + "the backup page too");
+        RestoreOptions restore;
+        restore.archivePath = f.archive;
+        restore.targetRoot = f.root / "target";
+        restore.exact = true;
+        fs::create_directories(restore.targetRoot);
+        const RestorePreview preview = RestoreStickBackup::preview(restore);
+        expect(preview.librariesHeld == expected, what + "the restore page too");
+        expect(preview.extrasStay == "the backup could not read every library", what + "exact: " + preview.extrasStay);
+    }
+}
+
 }  // namespace
 
 int main()
@@ -777,6 +813,7 @@ int main()
     firstBackupHasNoLogAlone();
     cloneSaysWhy();
     writingFails();
+    saysWhichLibrariesItHolds();
     if (failures > 0) {
         return 1;
     }

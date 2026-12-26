@@ -198,6 +198,21 @@ TestCase {
         compare(page.statusBadge("partial-cancelled").label, "INCOMPLETE");
     }
 
+    // Somebody with a broken stick has to see that the old library is in it.
+    function test_anUnreadLibraryNamesWhatTheBackupHolds() {
+        const tip = (status, libraries) => makePage({lastBackup: {exists: true, status: status, createdAt: "2026-12-03T21:14:00",
+            libraries: libraries, archiveBytes: 1, entries: 1}}).statusBadge(status).tip;
+        const why = "A library could not be read: it was in use, kept changing or gave an error. ";
+        compare(tip("partial-conflict", ["Engine DJ library", "DeviceLibrary"]),
+                why + "This backup still holds: Engine DJ library and DeviceLibrary. One of them may be from an earlier backup.");
+        compare(tip("partial-conflict", ["Engine DJ library"]),
+                why + "This backup still holds: Engine DJ library. It may be from an earlier backup.");
+        compare(tip("partial-conflict", []), why + "There is no whole library in this backup.");
+        compare(tip("partial-db-too-large", ["Engine DJ library", "DeviceLibrary", "OneLibrary"]),
+                "A library's database was too large to back up safely; back it up by hand. "
+                + "This backup still holds: Engine DJ library, DeviceLibrary and OneLibrary. One of them may be from an earlier backup.");
+    }
+
     function calls(page) {
         return page.controller.calls.join(",");
     }

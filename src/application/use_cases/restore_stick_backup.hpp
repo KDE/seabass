@@ -167,6 +167,7 @@ struct RestorePreview
     std::string stickIdentifier;
     infrastructure::stick_backup::BackupStatus status = infrastructure::stick_backup::BackupStatus::Complete;
     std::optional<std::int64_t> wholeLibraryFrom;  // BackupManifest::wholeLibraryFrom()
+    std::vector<std::string> librariesHeld;        // BackupManifest::librariesHeld()
     std::int64_t createdAtUnix = 0;
     std::size_t entries = 0;   // files + directories in the backup
     std::uint64_t bytes = 0;   // total file bytes in the backup
@@ -218,6 +219,7 @@ struct StickBackupDescription
     std::string stickIdentifier;
     infrastructure::stick_backup::BackupStatus status = infrastructure::stick_backup::BackupStatus::Complete;
     std::optional<std::int64_t> wholeLibraryFrom;  // BackupManifest::wholeLibraryFrom()
+    std::vector<std::string> librariesHeld;        // BackupManifest::librariesHeld()
     std::int64_t createdAtUnix = 0;
     std::size_t entries = 0;      // files + directories in the backup
     std::uint64_t archiveBytes = 0;  // size of the .zip on disk

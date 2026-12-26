@@ -174,7 +174,7 @@ void FullBackupsController::refresh()
             map["newerVersion"] = d.newerVersion;
             map["label"] = QString::fromStdString(d.stickLabel);
             map["identifier"] = QString::fromStdString(d.stickIdentifier);
-            setBackupStatus(map, d.status, d.wholeLibraryFrom);
+            setBackupStatus(map, d.status, d.wholeLibraryFrom, d.librariesHeld);
             map["createdAt"] = d.createdAtUnix > 0 ? QDateTime::fromSecsSinceEpoch(d.createdAtUnix).toString(Qt::ISODate)
                                                    : QString();
             map["bytes"] = static_cast<qlonglong>(d.archiveBytes);

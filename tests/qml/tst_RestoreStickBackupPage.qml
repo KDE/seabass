@@ -1118,6 +1118,20 @@ TestCase {
         compare(findChild(complete, "previewArchiveLabel").text, "STICK.zip  ·  " + page.friendlyTimestamp("2026-12-08T21:14:00"));
     }
 
+    // In the list and for a file chosen by hand.
+    function test_anUnreadLibraryNamesWhatTheBackupHolds() {
+        const said = "A library could not be read: it was in use, kept changing or gave an error. "
+            + "This backup still holds: Engine DJ library and DeviceLibrary. One of them may be from an earlier backup.";
+        const status = {status: "partial-conflict", libraries: ["Engine DJ library", "DeviceLibrary"]};
+        const listed = makePage([makeDisk({})], {knownBackups: [makeBackup(status), makeBackup({status: "partial-skipped", archivePath: "/b/B.zip"})]});
+        const tips = findChildren(listed, "backupStatusBadge").map((badge) => badge.tooltipText);
+        compare(tips.length, 2);
+        verify(tips.indexOf(said) >= 0, tips.join("|"));
+        verify(tips.indexOf("This backup is not complete; restoring gives you what it holds.") >= 0, tips.join("|"));
+        const chosen = makePage([makeDisk({})], Object.assign({archivePath: "/elsewhere/OLD.zip"}, infoWith(status)));
+        compare(findChild(chosen, "customBackupStatusBadge").tooltipText, said);
+    }
+
     // A file from outside the backup folder (chosen by hand, or handed
     // over by the per-stick page) is shown as its own selected row.
     function test_archiveOutsideTheFolderShowsAsCustomRow() {

@@ -281,6 +281,15 @@ Page {
     function statusLabel(status) {
         return status === "complete" ? "VERIFIED" : status === "update-unfinished" ? "NOT UP TO DATE" : "INCOMPLETE";
     }
+    function statusTip(backup) {
+        switch (backup.status) {
+        case "complete": return "Every entry was verified when this backup was written.";
+        case "update-unfinished": return Theme.unfinishedUpdateText(backup.libraryFrom);
+        case "partial-conflict":
+        case "partial-db-too-large": return Theme.libraryNotReadText(backup.status, backup.libraries);
+        default: return "This backup is not complete; restoring gives you what it holds.";
+        }
+    }
     function statusColor(status) {
         return status === "complete" ? Theme.good : status === "update-unfinished" ? Theme.textMuted : Theme.warnIcon;
     }
@@ -875,12 +884,7 @@ Page {
                                     objectName: "backupStatusBadge"
                                     label: backupRadio.unreadable ? "UNREADABLE" : root.statusLabel(backupRadio.modelData.status)
                                     badgeColor: backupRadio.unreadable ? Theme.danger : root.statusColor(backupRadio.modelData.status)
-                                    tooltipText: backupRadio.unreadable ? backupRadio.modelData.error
-                                        : backupRadio.modelData.status === "update-unfinished"
-                                        ? Theme.unfinishedUpdateText(backupRadio.modelData.libraryFrom)
-                                        : (backupRadio.modelData.status === "complete"
-                                           ? "Every entry was verified when this backup was written."
-                                           : "This backup was interrupted or its database was not captured; restoring gives you what it holds.")
+                                    tooltipText: backupRadio.unreadable ? backupRadio.modelData.error : root.statusTip(backupRadio.modelData)
                                 }
                                 Label { font.family: Theme.dataFamily; color: Theme.textMuted; text: Theme.humanBytes(backupRadio.modelData.bytes) }
                             }
@@ -925,11 +929,11 @@ Page {
                                     + "still be read; restore it only as a last resort."
                             }
                             StatusBadge {
+                                objectName: "customBackupStatusBadge"
                                 visible: root.archiveReady
                                 label: root.statusLabel(root.info.status)
                                 badgeColor: root.statusColor(root.info.status)
-                                tooltipText: root.info.status === "update-unfinished"
-                                    ? Theme.unfinishedUpdateText(root.info.libraryFrom) : ""
+                                tooltipText: root.archiveReady ? root.statusTip(root.info) : ""
                             }
                             Label { visible: root.archiveReady; font.family: Theme.dataFamily; color: Theme.textMuted; text: Theme.humanBytes(root.info.bytes) }
                         }

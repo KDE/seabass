@@ -223,6 +223,25 @@ QtObject {
                            : "as it was before that.");
     }
 
+    // A backup whose last run could not read a library ("partial-conflict",
+    // "partial-db-too-large"). An update then keeps the copy it had, so the
+    // libraries that are in it are named: it may be the only good backup.
+    function libraryNotReadText(status, libraries) {
+        const why = status === "partial-db-too-large"
+            ? "A library's database was too large to back up safely; back it up by hand."
+            : "A library could not be read: it was in use, kept changing or gave an error.";
+        if (!libraries) {
+            return why;
+        }
+        if (libraries.length === 0) {
+            return why + " There is no whole library in this backup.";
+        }
+        const names = libraries.length === 1 ? libraries[0]
+            : libraries.slice(0, -1).join(", ") + " and " + libraries[libraries.length - 1];
+        return why + " This backup still holds: " + names
+            + (libraries.length === 1 ? ". It may be from an earlier backup." : ". One of them may be from an earlier backup.");
+    }
+
     // A full stick backup is picked by its file, so that is what a list
     // calls it: "SHAKEDOWN_8.zip" reads "SHAKEDOWN_8". The stick label in
     // its manifest is shown beside it only when it differs -- a copy

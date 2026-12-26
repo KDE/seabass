@@ -157,6 +157,7 @@ struct BackupPreview
     bool archiveExists = false;
     std::optional<infrastructure::stick_backup::BackupStatus> previousStatus;
     std::optional<std::int64_t> previousWholeLibraryFrom;  // BackupManifest::wholeLibraryFrom()
+    std::vector<std::string> previousLibrariesHeld;        // BackupManifest::librariesHeld()
     std::int64_t previousCreatedAtUnix = 0;
     std::string previousIdentifier;
     std::string previousLabel;

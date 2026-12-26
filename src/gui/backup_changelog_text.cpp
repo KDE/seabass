@@ -43,7 +43,7 @@ QString describeStatus(BackupStatus status)
     switch (status) {
     case BackupStatus::Complete: return QStringLiteral("complete");
     case BackupStatus::PartialCancelled: return QStringLiteral("stopped, kept what was copied");
-    case BackupStatus::PartialConflict: return QStringLiteral("incomplete: a DJ app started mid-run");
+    case BackupStatus::PartialConflict: return QStringLiteral("incomplete: a library could not be read");
     case BackupStatus::PartialDbTooLarge: return QStringLiteral("incomplete: the database was too large");
     case BackupStatus::PartialSkipped: return QStringLiteral("incomplete: some files could not be read");
     }
