@@ -44,10 +44,13 @@
 #include "gui/edit/save_context.hpp"
 #include "gui/edit/save_loop.hpp"
 #include "gui/track_edit_controller.hpp"
+#include "application/use_cases/plan_engine_update.hpp"
 #include "infrastructure/local/analysis_backup.hpp"
+#include "infrastructure/local/engine_update_stick_facts.hpp"
 #include "infrastructure/local/kept_rekordbox_analysis_file.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "engine_change_fixture.hpp"
+#include "rekordbox_baseline_fixture.hpp"
 #include "nothing_else_running.hpp"
 #include "progress_wait.hpp"
 #include "scratch_path.hpp"
@@ -905,6 +908,108 @@ void syncMoveNotTold()
     saysWhy(result.notes.join(QLatin1Char(' ')), QStringLiteral("Engine DJ"), "sync, a move not told");
 }
 
+// The record of the stick as rekordbox has it now, as a save makes it, but
+// that `list` there lacks the track at `path`, and that it has no row of
+// `unrecorded`: rekordbox listed only the one track then, so the two count
+// as one track of one key, not as two the record told apart. Returns the
+// key of that member, empty where it went wrong.
+std::string plantRecordWithout(const Twins &twins, const std::string &list, const std::string &path,
+                               const std::string &unrecorded)
+{
+    const std::string pioneer = pathToUtf8(twins.at.pioneer);
+    application::EngineUpdateStickFacts facts = infrastructure::local::readEngineUpdateStickFacts(pioneer, twins.at.engineUtf8());
+    std::vector<domain::Track> tracks = infrastructure::rekordbox::KaitaiRekordboxReader(pioneer).readTracks();
+    application::foldEngineUpdateTracksChildren(tracks, facts);
+    application::settleEngineUpdateTrackKeys(tracks, {}, facts);
+    domain::RekordboxBaseline record = domain::baselineFrom(
+        tracks, facts.rekordboxPlaylists, facts.currentSequence,
+        [&](const std::string &file) { return baselineStickRelativePath(facts.stickRoot, file); },
+        application::trackKeyFunction(facts.trackKeys));
+    std::erase_if(record.tracks, [&](const domain::BaselineTrack &track) { return track.stickRelativePath == unrecorded; });
+    std::string key;
+    for (const auto &track : record.tracks) {
+        if (track.stickRelativePath == path) {
+            key = track.pathKey;
+        }
+    }
+    bool cut = false;
+    for (auto &playlist : record.playlists) {
+        if (playlist.path == list) {
+            cut = std::erase(playlist.members, key) == 1;
+        }
+    }
+    check(!key.empty() && cut, "the record is planted without the member");
+    std::string error;
+    check(infrastructure::local::writeRekordboxBaseline(twins.at.root, record, [](const std::string &) {}, &error),
+          "the record is written: " + error);
+    return cut ? key : std::string();
+}
+
+// Whether the record's `list` holds `key`.
+bool recordHolds(const Twins &twins, const std::string &list, const std::string &key)
+{
+    std::string error;
+    const auto record = infrastructure::local::readRekordboxBaseline(twins.at.root, &error);
+    check(record.has_value() && error.empty(), "the record reads: " + error);
+    if (!record) {
+        return false;
+    }
+    for (const auto &playlist : record->playlists) {
+        if (playlist.path == list) {
+            return std::find(playlist.members.begin(), playlist.members.end(), key) != playlist.members.end();
+        }
+    }
+    return false;
+}
+
+// An ordinary save beside a pair the planner holds back: rekordbox's "List"
+// holds the track whose file is there, Engine's its only row of almost that
+// name. The save takes nothing of it into the record, which goes by what
+// both libraries have, so the next sync still asks (#488 round 4, S2). Once
+// where rekordbox lists both tracks and Engine's row is the other's, by its
+// spelling; once where only OneLibrary lists the other, and Engine's row is
+// spelled as that (notToldKeys). The pair counts as two tracks only once the
+// ledger has asked the stick (settleEngineUpdateTwinRows).
+void syncLedgerHolds()
+{
+    for (const bool rekordboxListsBoth : {true, false}) {
+        const std::string what = rekordboxListsBoth ? "the ledger, rekordbox lists both tracks"
+                                                    : "the ledger, only OneLibrary lists the other track";
+        auto twins = twinsOn(rekordboxListsBoth ? "ledger_both" : "ledger_onelibrary");
+        if (!twins) {
+            check(false, what + ": the disk takes both names");
+            continue;
+        }
+        twins->hideSecond();
+        std::ofstream(twins->at.root / pathFromUtf8(Filler), std::ios::binary) << "filler";
+        std::map<std::string, std::string> filler;
+        std::map<std::string, std::string> chosen;
+        for (const auto &[library, spoken] : Libraries) {
+            twins->plant(library, Filler, "Filler");
+            filler[library] = Filler;
+            chosen[library] = library == "engine" ? twins->decomposed : twins->composed;
+        }
+        // The one with its file first.
+        twins->plant("rekordbox", twins->composed, "Chosen");
+        twins->plant("onelibrary", twins->composed, "Chosen");
+        if (rekordboxListsBoth) {
+            twins->plant("rekordbox", twins->decomposed, "Other");
+        }
+        twins->plant("onelibrary", twins->decomposed, "Other");
+        twins->plant("engine", twins->decomposed, "Other");
+        list(*twins, "List", {filler, chosen});
+        twins->level();
+        const std::string key = plantRecordWithout(*twins, "List", twins->composed, twins->decomposed);
+        if (key.empty()) {
+            continue;
+        }
+        const SaveLoopResult result = testing::saveChanges({std::shared_ptr<PendingChange>(testing::syncOntoEngine(twins->at))},
+                                                           twins->pioneer(), twins->engine());
+        check(result.error.isEmpty() && landed(result), what + ": the save lands: " + result.error.toStdString());
+        check(!recordHolds(*twins, "List", key), what + ": the record does not take the member in");
+    }
+}
+
 // --- Analyse again, and the two that put an analysis back ------------------
 
 // The stick path of some track's .DAT in the fixture.
@@ -1049,6 +1154,7 @@ int main(int argc, char **argv)
              {"sync, one of two adds left out", syncPartly},
              {"sync, a remove not told", syncRemoveNotTold},
              {"sync, a move not told", syncMoveNotTold},
+             {"sync, the ledger beside a pair held back", syncLedgerHolds},
              {"analyses, the row not told", [] { analysesNotTold(false); }},
              {"analyses, only the other track's row, its file gone", [] { analysesNotTold(true); }},
          }) {
