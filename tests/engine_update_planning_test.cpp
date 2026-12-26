@@ -3764,6 +3764,63 @@ int main()
         std::cout << "two rekordbox playlists at one path, one conflict OK\n";
     }
 
+    // A track left out at an earlier sync is no place to go after: the next
+    // one goes where that would have gone (#503).
+    {
+        World w;
+        w.rekordboxPlaylists = {{"P", false, 4}};
+        w.enginePlaylists = {{"P", false, 1}};
+        w.rekordbox = {rb("1", "Music/X.mp3", {{"P", 0}}), rb("2", "Music/Y.mp3", {{"P", 1}}), rb("3", "Music/D.mp3"),
+                       rb("4", "Music/E.mp3"), rb("5", "Music/N.mp3"), rb("6", "Music/M.mp3")};
+        w.engine = {en("e1", "Music/X.mp3", {{"P", 0}}), en("e2", "Music/Y.mp3", {{"P", 1}}), en("e3", "Music/D.mp3"),
+                    en("e4", "Music/E.mp3"), en("e5", "Music/N.mp3"), en("e6", "Music/M.mp3")};
+        auto base = baselineOf(w);
+        // rekordbox now: D, E, N, X, Y, M.
+        const std::vector<std::size_t> order = {2, 3, 4, 0, 1, 5};
+        for (std::size_t i = 0; i < order.size(); ++i) {
+            w.rekordbox[order[i]].playlists = {{"P", static_cast<int>(i)}};
+        }
+        const auto all = plan(w, base);
+        assert(all.membership.size() == 4);
+        for (const auto &edit : all.membership) {
+            if (edit.pathKey == "music/d.mp3" || edit.pathKey == "music/e.mp3") {
+                base.declined[edit.header.key] = edit.header.rekordboxState;
+            }
+        }
+        const auto p = plan(w, base);
+        assert(p.membership.size() == 2);
+        assert(p.membership[0].pathKey == "music/n.mp3" && p.membership[0].afterPathKey.empty());
+        assert(p.membership[1].pathKey == "music/m.mp3" && p.membership[1].afterPathKey == "music/y.mp3");
+        World after = w;
+        apply(after, p, true);
+        assert(engineOrder(after, "P") == (Deps{"music/n.mp3", "music/x.mp3", "music/y.mp3", "music/m.mp3"}));
+
+        // The steps by themselves: a move left out leaves its track where it
+        // is, and two that name each other end.
+        PlacesLeftOut leftOut;
+        MembershipEdit a, b, c;
+        a.playlistPath = b.playlistPath = c.playlistPath = "P";
+        a.pathKey = "a";
+        b.pathKey = "b";
+        c.pathKey = "c";
+        b.afterPathKey = "a";
+        c.afterPathKey = "b";
+        leftOut.leaveOut(b);
+        assert(leftOut.placeAfter(c) == "a");
+        leftOut.leaveOut(a);
+        assert(leftOut.placeAfter(c).empty());
+        leftOut.keep(b);
+        assert(leftOut.placeAfter(c) == "b" && "b stays in Engine's playlist");
+        PlacesLeftOut round;
+        a.afterPathKey = "b";
+        round.leaveOut(a);
+        round.leaveOut(b);
+        (void)round.placeAfter(c);
+        c.playlistPath = "Q";
+        assert(leftOut.placeAfter(c) == "b" && round.placeAfter(c) == "b" && "another playlist's do not count");
+        std::cout << "a track left out is no place to go after OK\n";
+    }
+
     // The same with an Engine "Playlist" (E, B): still one conflict, no
     // adds planned for it; the choice adds the union around what Engine
     // holds.

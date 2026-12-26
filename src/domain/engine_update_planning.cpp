@@ -5093,6 +5093,19 @@ private:
             }
         }
         record(recorded);
+        PlacesLeftOut leftOut;
+        for (const MembershipEdit &edit : out.membership) {
+            if (edit.kind == MembershipEdit::Kind::Remove || !suppressed.count(edit.header.key)) {
+                leftOut.keep(edit);
+            } else {
+                leftOut.leaveOut(edit);
+            }
+        }
+        for (MembershipEdit &edit : out.membership) {
+            if (edit.kind == MembershipEdit::Kind::Add && !suppressed.count(edit.header.key)) {
+                edit.afterPathKey = leftOut.placeAfter(edit);
+            }
+        }
         eachDecidable(out, [&](auto &rows) {
             rows.erase(std::remove_if(rows.begin(), rows.end(),
                                       [&](const auto &row) { return suppressed.count(row.header.key) > 0; }),
@@ -5105,6 +5118,31 @@ private:
 };
 
 }  // namespace
+
+void PlacesLeftOut::leaveOut(const MembershipEdit &add)
+{
+    m_after.emplace(Member{add.playlistPath, add.pathKey}, add.afterPathKey);
+}
+
+void PlacesLeftOut::keep(const MembershipEdit &edit)
+{
+    m_kept.insert({edit.playlistPath, edit.pathKey});
+}
+
+std::string PlacesLeftOut::placeAfter(const MembershipEdit &add) const
+{
+    std::string after = add.afterPathKey;
+    // As many steps as there are places: two that name each other end too.
+    for (std::size_t steps = 0; steps < m_after.size() && !after.empty(); ++steps) {
+        const Member member{add.playlistPath, after};
+        const auto at = m_after.find(member);
+        if (at == m_after.end() || m_kept.count(member)) {
+            break;
+        }
+        after = at->second;
+    }
+    return after;
+}
 
 bool EngineUpdateProposal::empty() const
 {

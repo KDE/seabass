@@ -2306,6 +2306,38 @@ void RekordboxExportSyncController::stageSelected()
             }
             byPlaylist[e.playlistPath].push_back(i);
         }
+        // The ones that stay out, also those an answer would have put in.
+        domain::PlacesLeftOut leftOut;
+        const auto stays = [&leftOut](const EngineUpdateEdit &edit) {
+            const auto *e = std::get_if<MembershipEdit>(&edit);
+            if (e && e->kind == MembershipEdit::Kind::Remove) {
+                leftOut.keep(*e);
+            } else if (e) {
+                leftOut.leaveOut(*e);
+            }
+        };
+        for (const Row &row : rows) {
+            if (row.included && row.edit) {
+                if (const auto *e = std::get_if<MembershipEdit>(&*row.edit); e && e->kind == MembershipEdit::Kind::Add) {
+                    leftOut.keep(*e);
+                }
+            } else if (row.edit) {
+                stays(*row.edit);
+            }
+            for (const auto *conflict : RekordboxExportSyncListModel::conflictsOf(row)) {
+                for (const auto *choice : {&conflict->rekordboxChoice, &conflict->engineChoice}) {
+                    // One that makes, renames or deletes a playlist fills it
+                    // from the start: its places say nothing of the playlist
+                    // the other answer leaves.
+                    if (std::none_of(choice->begin(), choice->end(), [](const EngineUpdateEdit &edit) {
+                            return std::holds_alternative<PlaylistCreate>(edit) || std::holds_alternative<PlaylistRename>(edit)
+                                || std::holds_alternative<PlaylistDelete>(edit);
+                        })) {
+                        std::for_each(choice->begin(), choice->end(), stays);
+                    }
+                }
+            }
+        }
         for (const std::string &playlist : order) {
             std::vector<std::size_t> group = byPlaylist[playlist];
             std::stable_partition(group.begin(), group.end(), [&](std::size_t i) {
@@ -2331,13 +2363,13 @@ void RekordboxExportSyncController::stageSelected()
                 // paired row is that track's (#488).
                 add.rekordboxFilePath = e.track.filePath;
                 add.itemKey = itemKey;
-                if (!e.afterPathKey.empty()) {
+                if (const std::string after = leftOut.placeAfter(e); !after.empty()) {
                     // The anchor by its file. A key no file is known for
                     // still goes as a path (a non-empty one that names
                     // nothing), so the writer appends rather than putting
                     // the track first.
-                    const auto file = analysis.engineFileByKey.find(e.afterPathKey);
-                    add.afterFilePath = file != analysis.engineFileByKey.end() ? file->second : e.afterPathKey;
+                    const auto file = analysis.engineFileByKey.find(after);
+                    add.afterFilePath = file != analysis.engineFileByKey.end() ? file->second : after;
                 }
                 addList.push_back(std::move(add));
             }

@@ -349,9 +349,29 @@ struct MembershipEdit
     // Add only: the member to insert after, by pathKey; empty for the
     // start of the playlist. The member before this one in rekordbox's
     // playlist that Engine holds or that an earlier add of this proposal
-    // puts there. When that earlier add is left unticked the anchor is
-    // missing at apply time; the writer then appends.
+    // puts there. When that earlier add stays out, its own place counts
+    // (PlacesLeftOut).
     std::string afterPathKey;
+};
+
+// The adds that stay out of their playlists (unticked, or left out at an
+// earlier sync), each with the member it would have gone after: what goes
+// after one of them goes after that instead, back to one Engine has or gets,
+// or first. Without it the track would go last, and rekordbox's order be
+// recorded as Engine's.
+class PlacesLeftOut
+{
+public:
+    void leaveOut(const MembershipEdit &add);
+    // A copy of the track that Engine's playlist keeps, or gets: a move
+    // left out leaves it where it is.
+    void keep(const MembershipEdit &edit);
+    std::string placeAfter(const MembershipEdit &add) const;
+
+private:
+    using Member = std::pair<std::string, std::string>;  // playlist path, path key
+    std::map<Member, std::string> m_after;
+    std::set<Member> m_kept;
 };
 
 // A rating, a comment or a genre, either direction. Toward rekordbox only

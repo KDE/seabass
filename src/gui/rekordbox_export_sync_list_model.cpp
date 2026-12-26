@@ -1886,7 +1886,7 @@ QStringList RekordboxExportSyncListModel::editLines(const EngineUpdateEdit &edit
             lines << (e->afterPathKey.empty() ? QStringLiteral("Goes first in the playlist")
                                               : QStringLiteral("Goes after ") + titleByPathKey(e->afterPathKey));
             if (!e->afterPathKey.empty()) {
-                lines << QStringLiteral("If that track is left out, it goes at the end");
+                lines << QStringLiteral("If that track is left out, it goes where that track would have gone");
             }
         } else {
             lines << QStringLiteral("Takes %1 out of %2 on Engine").arg(title, quotedText(e->playlistPath));

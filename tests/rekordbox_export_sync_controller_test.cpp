@@ -1019,7 +1019,7 @@ void testOrderAndDetails()
     expect(rowOf(QStringLiteral("addMember"), 1),
            {QStringLiteral("Puts Second Song into \"Warm Up\" on Engine"),
             QStringLiteral("Position in rekordbox: #2"), QStringLiteral("Goes after Night Drive by Ana Example"),
-            QStringLiteral("If that track is left out, it goes at the end"),
+            QStringLiteral("If that track is left out, it goes where that track would have gone"),
             QStringLiteral("File: Contents/second.mp3")});
     expect(rowOf(QStringLiteral("cues")),
            {QStringLiteral("Writes Engine's cues:"), QStringLiteral("Pad 1: was 0:01.500, now 0:01.000"),
@@ -1271,8 +1271,12 @@ void testDeclinedByDependency(const fs::path &fixture)
         assert(included(controller, m) && "back with the create");
     }
     controller.setIncluded(again, false);
-    controller.setIncluded(back.front(), true);
-    assert(included(controller, again) && !included(controller, back.back()));
+    controller.setIncluded(back.back(), true);
+    assert(included(controller, again) && !included(controller, back.front()));
+    const auto memberAt = [&](int row) {
+        return std::get<seabass::domain::MembershipEdit>(*rowsOf(controller)[static_cast<std::size_t>(row)].edit);
+    };
+    const seabass::domain::MembershipEdit lastMember = memberAt(back.back());
     controller.stageSelected();
     assert(controller.errorMessage().isEmpty());
     saveAndWait(session, controller, [](LibraryEditSession *s, RekordboxExportSyncController &) { s->save(); });
@@ -1280,6 +1284,36 @@ void testDeclinedByDependency(const fs::path &fixture)
     assert(baseline && !baseline->declined.count(createKey));
     for (const auto &key : memberItems) {
         assert(!baseline->declined.count(key) && "nobody said no to this one");
+    }
+
+    // Engine's playlist holds its last track now. The first left out, the
+    // second one goes first and not behind the last (#503).
+    analyze(controller, stick);
+    for (const char *section : {"playlists", "tracksToAdd", "tracksToRemove", "membership", "metadataToEngine",
+                                "cuesToEngine", "restoresToRekordbox"}) {
+        controller.setSectionIncluded(QString::fromLatin1(section), false);
+    }
+    std::vector<int> left;
+    for (std::size_t i = 0; i < rowsOf(controller).size(); ++i) {
+        const auto &key = rowsOf(controller)[i].header.key;
+        if (std::find(memberItems.begin(), memberItems.end(), key) != memberItems.end()) {
+            left.push_back(static_cast<int>(i));
+        }
+    }
+    assert(left.size() + 1 == memberItems.size());
+    const seabass::domain::MembershipEdit second = memberAt(left[1]);
+    assert(second.afterPathKey == memberAt(left[0]).pathKey && memberAt(left[0]).afterPathKey.empty());
+    controller.setIncluded(left[1], true);
+    controller.stageSelected();
+    assert(controller.errorMessage().isEmpty());
+    saveAndWait(session, controller, [](LibraryEditSession *s, RekordboxExportSyncController &) { s->save(); });
+    const auto tracks = testing::rootPlaylistTracks(stick.db, second.playlistPath);
+    assert(tracks.size() == 2);
+    for (std::size_t i = 0; i < 2; ++i) {
+        const auto path = testing::sqlRows(stick.db, "SELECT path FROM Track WHERE id = " + std::to_string(tracks[i]) + ";");
+        const std::string file = pathToUtf8(pathFromUtf8((i == 0 ? second : lastMember).track.filePath).filename());
+        assert(path.size() == 1 && path[0][0].size() >= file.size()
+               && path[0][0].compare(path[0][0].size() - file.size(), file.size(), file) == 0);
     }
     std::cout << "case 9 (a row unticked with its dependency is not declined: the create comes back with its "
                  "members) OK\n";
