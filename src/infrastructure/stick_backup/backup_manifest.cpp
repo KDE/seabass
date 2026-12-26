@@ -56,6 +56,26 @@ bool fail(std::string *error, std::string message)
 
 }  // namespace
 
+bool namesAreAsStored(std::string_view endComment, const BackupManifest &manifest)
+{
+    if (endComment == NamesAsStoredMark) {
+        return true;
+    }
+    const std::string &id = manifest.stickIdentifier;
+    const auto hex = [&id](std::size_t from, std::size_t to) {
+        for (std::size_t i = from; i < to; ++i) {
+            const char c = id[i];
+            if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f'))) {
+                return false;
+            }
+        }
+        return true;
+    };
+    const bool linux = id.size() == 9 && id[4] == '-' && hex(0, 4) && hex(5, 9);
+    const bool windows = id.size() == 8 && hex(0, 8);
+    return manifest.status == BackupStatus::Complete && (linux || windows);
+}
+
 std::string_view toString(BackupStatus status)
 {
     switch (status) {

@@ -239,6 +239,15 @@ struct BackupManifest
     void markWholeLibrary() { status = BackupStatus::PartialSkipped; }  // after its generation is recorded
 };
 
+// Whether a backup's names are as the stick stores them (#489), for the
+// restore and for the update of it: the archive ends with NamesAsStoredMark
+// (`endComment`), or its last run was complete and on Linux or Windows. Those
+// name a FAT32 or exFAT stick "ABCD-1234" and "ABCD1234", a Mac by a long
+// UUID and any of them, without a serial, by "<label>-<size>", and a
+// complete run saw every name as the stick stores it. A backup a Mac made
+// before #489 holds every accented name decomposed, whatever the stick had.
+bool namesAreAsStored(std::string_view endComment, const BackupManifest &manifest);
+
 std::string escapeManifestField(std::string_view raw);
 std::optional<std::string> unescapeManifestField(std::string_view escaped);
 

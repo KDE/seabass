@@ -411,10 +411,9 @@ struct RestorePlan
     // that there was none. By main file, the names of the logs.
     std::map<std::string, std::string> setsLeftWithLog;
     std::size_t heldBack = 0;  // files neither written nor known to be the target's: see isHeldBack()
-    // Files the backup holds decomposed that go under another spelling
-    // (respellings()), the names they go under, files and folders, and the
+    // Of the names the backup holds decomposed, those that go under another
+    // spelling (respellings()), files and folders, and the
     // target's other spellings of those, kept and named.
-    std::size_t filesUnderStickSpelling = 0;
     std::set<std::string> respelledPaths;
     std::set<std::string> keptSpellings;
     // Asking the target about a file failed (not "it is not there"): a
@@ -589,14 +588,6 @@ std::set<std::string> spelledTwice(const Zip64Reader &reader)
     return twice;
 }
 
-// A backup that says its names are as the stick stores them (#489). One
-// without the mark may be one a Mac made before, which holds every accented
-// name decomposed, whatever the stick had.
-bool namesAsStored(const Zip64Reader &reader)
-{
-    return reader.endComment() == infrastructure::stick_backup::NamesAsStoredMark;
-}
-
 // The names in a folder of the target; empty when it is not there, nothing
 // when it could not be read.
 std::optional<std::vector<std::string>> namesInFolder(const fs::path &folder)
@@ -690,9 +681,6 @@ std::string keptSpellingsWarning(const std::set<std::string> &kept)
 std::map<std::size_t, std::string> respellings(const Zip64Reader &reader, const fs::path &targetRoot, std::set<std::string> &kept)
 {
     std::map<std::size_t, std::string> respelled;
-    if (namesAsStored(reader)) {
-        return respelled;
-    }
     const std::set<std::string> twice = spelledTwice(reader);
     std::map<std::string, std::optional<std::vector<std::string>>> listings;
     std::map<std::string, int> uses;  // folded name on the target -> entries
@@ -752,7 +740,9 @@ RestorePlan planRestore(const Zip64Reader &reader, const BackupManifest &manifes
     // A Mac writes the composed spelling itself.
 #if !defined(__APPLE__)
     const std::map<std::size_t, std::string> respelled =
-        options.namesAsStored ? std::map<std::size_t, std::string>{} : respellings(reader, targetRoot, plan.keptSpellings);
+        options.namesAsStored || infrastructure::stick_backup::namesAreAsStored(reader.endComment(), manifest)
+            ? std::map<std::size_t, std::string>{}
+            : respellings(reader, targetRoot, plan.keptSpellings);
 #endif
     for (std::size_t i = 0; i < reader.entries().size(); ++i) {
         const CentralEntry &entry = reader.entries()[i];
@@ -781,7 +771,6 @@ RestorePlan planRestore(const Zip64Reader &reader, const BackupManifest &manifes
         if (const auto spelled = respelled.find(i); spelled != respelled.end()) {
             relative = seabass::pathFromUtf8(spelled->second);
             plan.respelledPaths.insert(spelled->second);
-            plan.filesUnderStickSpelling += planned.isDirectory ? 0 : 1;
         }
 #endif
         planned.relative = *relative;
@@ -1720,9 +1709,10 @@ std::string spellingSentence(const RestoreSummary &summary)
         return {};
     }
     return summary.filesUnderStickSpelling == 1
-               ? "1 file with accents in the name was written the way a stick normally stores it."
+               ? "1 file has accents in the name. Its name is kept the way a stick normally stores it; there is nothing to do."
                : std::to_string(summary.filesUnderStickSpelling)
-                     + " files with accents in the name were written the way a stick normally stores them.";
+                     + " files have accents in the name. Their names are kept the way a stick normally stores them; there is "
+                       "nothing to do.";
 }
 
 std::string repairedSentence(const RestoreSummary &summary)
@@ -2220,7 +2210,6 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     }
     summary.rejected = plan.rejected;
     summary.filesUnchanged = plan.unchanged;
-    summary.filesUnderStickSpelling = plan.filesUnderStickSpelling;
     // The exact mode's walk also finds what an earlier, stopped restore
     // left; an overlay walks for those after its writes (below).
     std::vector<std::string> leftoversOnTarget;
@@ -2770,6 +2759,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                 mainsPlaced.insert(file.name);
             }
             ++summary.filesWritten;
+            summary.filesUnderStickSpelling += plan.respelledPaths.count(pathToGenericUtf8(file.relative)) != 0 ? 1 : 0;
             written.push_back(pathToUtf8(destination));
             summary.filesRepaired += file.content == OnTarget::Differs ? 1 : 0;
             summary.filesUnreadable += file.content == OnTarget::Unreadable ? 1 : 0;

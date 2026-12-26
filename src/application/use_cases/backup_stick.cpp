@@ -1099,12 +1099,20 @@ struct PendingBackup::Impl
     // What the walk found on the stick, by the name it stores.
     std::set<std::string> walked;
 
+    // Whether the backup this run updates had its names as the stick
+    // stores them (namesAreAsStored()).
+    bool earlierAsStored = false;
+
     // The comment the archive ends with: the mark that its names are as the
-    // stick stores them (#489), unless a row keeps a decomposed name this
-    // run did not find on the stick by that very name. Such a row may be
-    // one a Mac before #489 backed up, and a restore then judges it itself.
+    // stick stores them (#489). Rows of a backup whose names were as stored
+    // stay so. Of another, unless a row keeps a decomposed name this run
+    // did not find on the stick by that very name. Such a row may be one a
+    // Mac before #489 backed up, and a restore then judges it itself.
     std::string_view endComment() const
     {
+        if (earlierAsStored) {
+            return infrastructure::stick_backup::NamesAsStoredMark;
+        }
         for (const ManifestRow &row : manifest.rows) {
             if (composedPathSpelling(row.path) != row.path && walked.count(row.path) == 0) {
                 return {};
@@ -1832,6 +1840,8 @@ BackupStickOutcome BackupStick::executeRun(const BackupStickOptions &options, Pr
     for (const auto &entry : plan.walk.entries) {
         impl->walked.insert(entry.relativePath);
     }
+    impl->earlierAsStored = opened.reader && opened.manifest
+                            && infrastructure::stick_backup::namesAreAsStored(opened.reader->endComment(), *opened.manifest);
 
     // Carried entries and their manifest rows come straight from the
     // previous generation.

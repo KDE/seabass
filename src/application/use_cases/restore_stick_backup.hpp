@@ -315,9 +315,9 @@ struct RestoreSummary
     // there, which says something about the drive.
     std::size_t filesRepaired = 0;
     std::size_t filesUnreadable = 0;
-    // Of the files the plan wrote or found in place: accented names the
-    // backup holds decomposed, as a Mac makes it, put under the spelling the
-    // drive already has, or composed (#489).
+    // Of the files this restore wrote: accented names the backup holds
+    // decomposed, as a Mac makes it, written composed, the spelling a stick
+    // normally stores (#489).
     std::size_t filesUnderStickSpelling = 0;
     // Files found damaged or unreadable on the target whose rewrite then
     // failed: not in filesWritten, but just as much a sign of the drive.
@@ -396,9 +396,9 @@ std::string extrasStayReason(const infrastructure::stick_backup::BackupManifest 
 // when both are 0.
 std::string repairedSentence(const RestoreSummary &summary);
 
-// "4 files with accents in the name were written the way a stick normally
-// stores them.",
-// or empty when filesUnderStickSpelling is 0.
+// "4 files have accents in the name. Their names are kept the way a stick
+// normally stores them; there is nothing to do.", or empty when
+// filesUnderStickSpelling is 0.
 std::string spellingSentence(const RestoreSummary &summary);
 
 // Streams entries out of the archive onto the target -- one seek and one
