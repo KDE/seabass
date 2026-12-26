@@ -14,6 +14,7 @@
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "application/path_key.hpp"
+#include "application/ports/cancellation_token.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/restore_backups_change.hpp"
 #include "gui/edit/changes/staged_track_check.hpp"
@@ -573,6 +574,8 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                     [](const auto &change) { return change->looksAtStickBeforeSave(); })) {
         ctx.status(QStringLiteral("Checking what changed on the stick since you chose this"));
     }
+    // A look that threw: no change is applied.
+    bool stoppedLooking = false;
     for (const auto &change : changes) {
         // Cancelled while the changes look at the stick again (#424, a
         // read per staged track): no change has landed yet, so the loop
@@ -580,7 +583,26 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         if (ctx.cancel().cancelled()) {
             break;
         }
-        change->beforeSave(ctx);
+        // Nothing has landed yet: a look that throws ends the save as one
+        // that wrote nothing, gone back by the same way as a first change
+        // that fails (below), not as one stopped nobody knows where.
+        try {
+            change->beforeSave(ctx);
+        } catch (const application::OperationCancelled &) {
+            result.cancelled = true;
+            stoppedLooking = true;
+            break;
+        } catch (const std::exception &e) {
+            result.failedId = change->id();
+            result.error = QString::fromUtf8(e.what());
+            if (!ctx.rekordboxPath().isEmpty() || !ctx.enginePath().isEmpty()) {
+                ctx.log().record("save: stopped before anything was written, at \"" + change->description().toStdString()
+                                 + "\" looking at the stick: " + e.what());
+            }
+            ctx.markSaveFailed();
+            stoppedLooking = true;
+            break;
+        }
     }
     // The readers those looks shared, closed before anything writes the
     // catalogs they read.
@@ -588,7 +610,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     // export.pdb as it is before the first write, for the record of what
     // this save changed there (#457). After the beforeSave calls: Undo Last
     // Save and the page's own save say in theirs that the record is theirs.
-    if (baselineAtStart.exists && !ctx.rekordboxBaselineRecordedBySave() && mayWriteExportPdb) {
+    if (baselineAtStart.exists && !ctx.rekordboxBaselineRecordedBySave() && mayWriteExportPdb && !stoppedLooking) {
         save_activity::stage(QStringLiteral("loop: reading the rekordbox library for the record"));
         readRekordboxBeforeSave(ctx, baselineAtStart);
     }
@@ -658,7 +680,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         })) {
         ctx.countedForRoom(mayWrite);
     }
-    for (size_t index = 0; index < changes.size(); ++index) {
+    for (size_t index = 0; index < changes.size() && !stoppedLooking; ++index) {
         const auto &change = changes[index];
         // Between units only: the rest of a unit a cancel arrived inside
         // still lands, wherever it is staged (PendingChange::unitKeys()),
