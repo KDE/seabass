@@ -1371,6 +1371,58 @@ int main()
         std::cout << "case 11 (a save that leaves the pdb alone leaves Engine alone) OK\n";
     }
 
+    // 11b. The same save on a WAL-mode m.db. The import level is checked
+    //      twice, before the finish hooks (keepImportLevel, here without an
+    //      Engine session, so on the stick) and after them
+    //      (settleImportLevel). Neither may open the live m.db: even a
+    //      read-only open of a WAL-mode database leaves -shm and -wal
+    //      beside it, on a stick whose Engine side this save did not
+    //      write. Nothing new may appear in Database2.
+    {
+        const TwoCatalogs stick = makeTwoCatalogStick(root / "import-still-wal", 500, 500);
+        const fs::path mdb = stick.engine / "Database2" / "m.db";
+        {
+            // SQLCipher without a key opens a plain SQLite file.
+            seabass::infrastructure::onelibrary::SqlCipherLibrary lib;
+            seabass::infrastructure::onelibrary::SqlCipherDb db(lib, pathToUtf8(mdb), /*readOnly=*/false);
+            db.exec("PRAGMA journal_mode=WAL;");
+        }
+        const auto namesIn = [](const fs::path &dir) {
+            std::vector<std::string> names;
+            for (const auto &entry : fs::directory_iterator(dir)) {
+                names.push_back(pathToUtf8(entry.path().filename()));
+            }
+            std::sort(names.begin(), names.end());
+            return names;
+        };
+        const std::vector<std::string> before = namesIn(mdb.parent_path());
+        assert(before == std::vector<std::string>{"m.db"} && "the last connection's close took -wal and -shm away");
+        std::ifstream header(mdb, std::ios::binary);
+        char bytes[20] = {};
+        header.read(bytes, sizeof bytes);
+        assert(bytes[18] == 2 && "m.db is in WAL mode");
+        const auto bytesOf = [](const fs::path &file) {
+            std::ifstream in(file, std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        };
+        const std::string mdbBefore = bytesOf(mdb);
+        Log log;
+        CancellationToken token;
+        SaveContext ctx(token, noProgress, nullptr, pathToQString(stick.pioneer), pathToQString(stick.engine));
+        auto result = runSaveLoop({std::make_shared<FakeChange>("addcue:a", Behavior::Ok, log)}, ctx);
+        assert(result.error.isEmpty() && result.warning.isEmpty() && result.backups.empty());
+        const std::vector<std::string> after = namesIn(mdb.parent_path());
+        for (const std::string &name : after) {
+            if (std::find(before.begin(), before.end(), name) == before.end()) {
+                std::cerr << "new beside m.db: " << name << "\n";
+            }
+        }
+        assert(after == before && "checking the import level leaves nothing beside a WAL-mode m.db");
+        assert(bytesOf(mdb) == mdbBefore);
+        assert(engineCounter(stick.engine) == 500);
+        std::cout << "case 11b (checking the import level leaves a WAL-mode m.db alone) OK\n";
+    }
+
     // Engine's own libraries number the Information row 1, a library
     // libdjinterop created numbers it 2. Neither is assumed.
     {

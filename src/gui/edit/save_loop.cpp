@@ -98,11 +98,16 @@ QString keepImportLevel(SaveContext &ctx, bool wanted, bool roomCounted)
     const std::string enginePath = ctx.enginePath().toStdString();
     const FormatWriteSession *rekordbox = existingFormatWriteSession(ctx, "rekordbox", rekordboxPath);
     const FormatWriteSession *engine = existingFormatWriteSession(ctx, "engine", enginePath);
-    // Live: what this save has written (#110).
+    // What this save has written. Read as any reader does, from a copy
+    // where a read-only open would write beside m.db (a WAL-mode one gets
+    // -shm and -wal): without an Engine session this is the stick itself,
+    // whose Engine side the save may not touch at all. The copy is fresh:
+    // it is used only while its stamp matches the file, and its read hold
+    // lets this save's own thread by (#110).
     const auto after = infrastructure::engine::readRekordboxImportState(engine ? engine->writeRoot() : enginePath,
                                                                          rekordbox ? rekordbox->writeRoot()
                                                                                    : rekordboxPath,
-                                                                         infrastructure::ReadFor::Writing);
+                                                                         infrastructure::ReadFor::Reading);
     // Not read: settleImportLevel() looks again at the end, and says so if
     // it still cannot.
     if (!after.hasEngineLibrary || !after.hasRekordboxLibrary || !after.error.empty() || importLevel(after)) {
@@ -144,9 +149,11 @@ QString keepImportLevel(SaveContext &ctx, bool wanted, bool roomCounted)
 // row of it.
 QString settleImportLevel(SaveContext &ctx)
 {
+    // From a copy where a read-only open would write beside m.db, as in
+    // keepImportLevel(): only markRekordboxLibraryImported() below writes.
     const auto now = infrastructure::engine::readRekordboxImportState(ctx.enginePath().toStdString(),
                                                                        ctx.rekordboxPath().toStdString(),
-                                                                       infrastructure::ReadFor::Writing);
+                                                                       infrastructure::ReadFor::Reading);
     // A library that is there and cannot be read is said, never taken for
     // none: the player may then offer an import over the Engine side. One
     // truly absent has no prompt to keep quiet.
