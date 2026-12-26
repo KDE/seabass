@@ -1748,6 +1748,19 @@ int main()
         const auto twins = planMetadataRestore({composed, decomposed}, {stored}, StickWrittenRecently, false, same);
         assert(std::none_of(twins.begin(), twins.end(), [](const MetadataRestoreProposal &p) { return p.genreOffered; })
                && "one backed-up track for two files: neither gets its genre");
+        // One song on the stick twice, in two folders, and one backed-up
+        // track: an ordinary duplicate, two paths that no key folds into
+        // one. Both take the backed-up genre, as before #474.
+        Track inOne = onStick("", "", "");
+        inOne.filePath = "/media/RV2/Contents/Kalte Nacht/Genre.mp3";
+        Track inOther = onStick("", "", "");
+        inOther.filePath = "/media/RV2/Contents/Compilations/Genre.mp3";
+        inOther.sourceId = "44";
+        const auto duplicates = planMetadataRestore({inOne, inOther}, {stored}, StickWrittenRecently, false, same);
+        assert(duplicates.size() == 2
+               && std::all_of(duplicates.begin(), duplicates.end(),
+                              [](const MetadataRestoreProposal &p) { return p.genreOffered && p.genre == "House"; })
+               && "one song in two folders: both are offered the backed-up genre");
         std::cout << "case genre twins (#474: no genre for files nothing tells apart) OK\n";
     }
 
