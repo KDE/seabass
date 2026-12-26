@@ -77,6 +77,31 @@ namespace fs = std::filesystem;
 namespace
 {
 
+// A library's name as the app says it.
+QString libraryName(const std::string &format)
+{
+    return format == "engine"  ? QStringLiteral("Engine DJ")
+        : format == "rekordbox" ? QStringLiteral("rekordbox")
+                                : QStringLiteral("OneLibrary");
+}
+
+// "The Engine DJ library on this stick could not be read", or empty.
+QString unreadLibrariesText(const std::vector<std::string> &formats)
+{
+    if (formats.empty()) {
+        return {};
+    }
+    QStringList names;
+    for (const auto &format : formats) {
+        names << libraryName(format);
+    }
+    const bool one = names.size() == 1;
+    const QString last = names.takeLast();
+    return QStringLiteral("The %1 %2 on this stick could not be read")
+        .arg(names.isEmpty() ? last : names.join(QStringLiteral(", ")) + QStringLiteral(" and ") + last,
+             one ? QStringLiteral("library") : QStringLiteral("libraries"));
+}
+
 // Mirrors cli/main.cpp's humanSize() exactly, see duplicates_controller
 // .cpp's identical copy for why this is duplicated per composition root
 // rather than shared.
@@ -636,14 +661,6 @@ namespace
 // confirms is genuinely orphaned, and clears exactly those from the
 // pending-deletions manifest. Entries still referenced are left
 // untouched on disk and in the manifest either way.
-// A library's name as the app says it.
-QString libraryName(const std::string &format)
-{
-    return format == "engine"  ? QStringLiteral("Engine DJ")
-        : format == "rekordbox" ? QStringLiteral("rekordbox")
-                                : QStringLiteral("OneLibrary");
-}
-
 // librariesSeen: the formats on the stick when the page read it.
 PendingDeletionApplyResult runDeletePendingTask(QString format, QString path,
                                                  std::vector<infrastructure::cleanup::PendingDeletion> selected,
@@ -994,6 +1011,8 @@ CleanupTaskResult runRescanTask(QString format, QString path, QString playlistNa
                                                                  std::move(tracks));
             tracks = std::move(scanRows.rows);
             result.collapsedAcrossCatalogs = scanRows.collapsedAcrossCatalogs;
+            // An unread library may hold copies the list then lacks.
+            result.catalogsUnread = stickCatalogs.failed;
         }
 
         auto strays = infrastructure::cleanup::scanStrayFiles(
@@ -1500,6 +1519,16 @@ void CleanupController::onRescanFinished(CleanupTaskResult &&result)
             }
             m_audioComparisonNote += keptFileHeldText(held, missing);
         }
+    }
+    // A library the scan could not read: named first, as everything after it
+    // was found without it.
+    m_librariesUnread = unreadLibrariesText(result.catalogsUnread);
+    if (!m_librariesUnread.isEmpty()) {
+        const QString unread = m_librariesUnread
+            + QStringLiteral(", so some duplicate copies may be missing from this list, and files no library lists were "
+                             "not looked for. Check the stick, then scan again.");
+        m_audioComparisonNote =
+            m_audioComparisonNote.isEmpty() ? unread : unread + QLatin1Char(' ') + m_audioComparisonNote;
     }
     m_model.setPlans(std::move(result.plans));
     // Groups staged before this rescan keep their mark if they are still

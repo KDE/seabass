@@ -574,6 +574,7 @@ Page {
         }
 
         Label {
+            objectName: "cleanupError"
             visible: cleanupController.errorMessage.length > 0
             text: cleanupController.errorMessage
             color: Theme.danger
@@ -915,10 +916,17 @@ Page {
             }
 
             EmptyState {
+                objectName: "nothingToCleanUp"
+                // A library the scan could not read: copies may be missing.
+                readonly property bool allClear: cleanupController.librariesUnread.length === 0
                 visible: plansListView.count === 0 && !cleanupController.busy
-                tone: "good"
-                iconName: "checkmark"
-                text: "No duplicate tracks with a removable copy found."
+                    && cleanupController.errorMessage.length === 0
+                tone: allClear ? "good" : "info"
+                iconName: allClear ? "checkmark" : "help-about"
+                text: allClear
+                    ? "No duplicate tracks with a removable copy found."
+                    : cleanupController.librariesUnread + ", so some duplicate copies may be missing from this list. "
+                        + "Check the stick, then scan again."
             }
         }
     }

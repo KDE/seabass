@@ -210,6 +210,8 @@ struct CleanupTaskResult
 {
     std::vector<domain::DuplicateCleanupPlan> plans;
     StrayFileSummary strays;
+    // The libraries that could not be read, by format.
+    std::vector<std::string> catalogsUnread;
     // Gathered before scoping, so the picker never shrinks its own
     // choices once a playlist is selected -- same rule as
     // SyncController's playlistNames.
@@ -352,6 +354,10 @@ class CleanupController : public QObject
     // either be overwritten by the next save or colour this as a
     // success it is not.
     Q_PROPERTY(QString audioComparisonNote READ audioComparisonNote NOTIFY plansChanged)
+    // "The Engine DJ library on this stick could not be read", when the scan
+    // could not read a library: copies may be missing from the list, so an
+    // empty one is no all clear. Empty when every library was read.
+    Q_PROPERTY(QString librariesUnread READ librariesUnread NOTIFY plansChanged)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY canUndoChanged)
     Q_PROPERTY(QString totalWastedBytesHuman READ totalWastedBytesHuman NOTIFY plansChanged)
     Q_PROPERTY(QStringList playlistNames READ playlistNames NOTIFY plansChanged)
@@ -411,6 +417,7 @@ public:
     QString errorMessage() const { return m_errorMessage; }
     QString statusMessage() const { return m_statusMessage; }
     QString audioComparisonNote() const { return m_audioComparisonNote; }
+    QString librariesUnread() const { return m_librariesUnread; }
     bool canUndo() const;
     QString totalWastedBytesHuman() const;
     QStringList playlistNames() const { return m_playlistNames; }
@@ -621,6 +628,7 @@ private:
     QString m_errorMessage;
     QString m_statusMessage;
     QString m_audioComparisonNote;
+    QString m_librariesUnread;
     bool m_statusIsAboutStaging = false;
 
     // Last, so it is destroyed first: it cancels a scan and lets it go.

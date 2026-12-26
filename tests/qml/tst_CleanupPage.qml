@@ -174,6 +174,59 @@ TestCase {
         return findWhere(page, (item) => item.visible && item.text !== undefined && String(item.text) === text);
     }
 
+    readonly property string twoLibrariesRoot: {
+        const url = Qt.resolvedUrl("../fixtures/one_stick_two_catalogs").toString();
+        return decodeURIComponent(url.replace(/^file:\/\//, "").replace(/^\/([A-Za-z]:)/, "$1"));
+    }
+
+    // A library the scan could not read: an empty list is no all clear. No
+    // tick; the library is named, and copies may be missing. When it is the
+    // library the page reads, the error says so and nothing contradicts it.
+    function test_anUnreadLibraryIsNoAllClear_data() {
+        return [
+            {tag: "all read", broken: "", engine: false, named: ""},
+            {tag: "Engine DJ", broken: "Engine Library/Database2/m.db", engine: false, named: "Engine DJ"},
+            {tag: "OneLibrary", broken: "PIONEER/rekordbox/exportLibrary.db", engine: false, named: "OneLibrary"},
+            {tag: "rekordbox", broken: "PIONEER/rekordbox/export.pdb", engine: true, named: "rekordbox"},
+            {tag: "its own", broken: "Engine Library/Database2/m.db", engine: true, named: ""},
+        ];
+    }
+    function test_anUnreadLibraryIsNoAllClear(data) {
+        const stick = stickFixture.stickCopy(testCase.twoLibrariesRoot);
+        verify(stick.length > 0, "the stick copy must be made");
+        if (data.broken.length > 0) {
+            verify(stickFixture.replaceFileInCopy(stick + "/" + data.broken, "x".repeat(8192)));
+        }
+        const page = createTemporaryObject(enginePageComponent, testCase, {
+            width: 1000, height: 700,
+            rekordboxPath: data.engine ? "" : stick + "/PIONEER", enginePath: stick + "/Engine Library"});
+        verify(page, "page did not instantiate");
+        const empty = findByObjectName(page, "nothingToCleanUp");
+        const note = findByObjectName(page, "audioComparisonNote");
+        verify(empty && note);
+        if (data.tag === "its own") {
+            const error = findByObjectName(page, "cleanupError");
+            verify(error);
+            tryVerify(() => error.visible && !empty.visible, 60000, "no error, or a tick beside it");
+            wait(200);
+            verify(!empty.visible, "no answer beside the error: " + empty.text);
+            return;
+        }
+        tryVerify(() => empty.visible, 60000, "the scan never came to an empty list");
+        if (data.named.length === 0) {
+            compare(empty.iconName, "checkmark");
+            compare(empty.text, "No duplicate tracks with a removable copy found.");
+            return;
+        }
+        const unread = "The " + data.named + " library on this stick could not be read";
+        compare(empty.tone, "info");
+        compare(empty.iconName, "help-about");
+        verify(empty.text.indexOf(unread) === 0, empty.text);
+        verify(empty.text.indexOf("may be missing from this list") > 0, empty.text);
+        verify(note.visible && note.text.indexOf(unread) === 0, note.text);
+        verify(note.text.indexOf("files no library lists were not looked for") > 0, note.text);
+    }
+
     function test_aGroupNamesTheCopyItKeepsAndWhy() {
         const engineCopy = artworkFixture.libraryCopy(testCase.fixtureEngineRoot);
         verify(engineCopy.length > 0, "the fixture copy must be made");
