@@ -74,6 +74,8 @@
 //     read back is forgotten, a genre agreed for its exact path recorded.
 // 19. #474 on real twin files: no genre agreed across two files of one
 //     key, nor where the stick cannot tell them apart.
+// 20. #474 both twins in both libraries, one agreeing and one not: the
+//     other's recorded genre is carried, not forgotten.
 // 21. #474 a twin whose partner is gone: its genre, counted under its own
 //     key, is carried to the record's plain key.
 
@@ -1316,6 +1318,64 @@ int main(int argc, char **argv)
         assert(cannotTell.unknownKeys == std::set<std::string>{key(composed)} && "and are forgotten");
         fs::remove_all(twinRoot);
         std::cout << "case 19 (no genre agreed across two files of one key, nor where the stick cannot tell) OK\n";
+    }
+
+    // 20. #474: both twins in both libraries. A's export.pdb and Engine
+    //     rows agree, B's differ. A's genre is recorded anew; B's, counted
+    //     before, is carried (the difference is Sync's question, and the
+    //     recorded genre is what it is asked against), never forgotten
+    //     because the plain key A shares with it was agreed.
+    {
+        const fs::path twinRoot = testing::scratchRoot() / "genres_twin_both";
+        fs::remove_all(twinRoot);
+        fs::create_directories(twinRoot / "Contents");
+        const std::string composed = "Contents/Caf\xc3\xa9.mp3";
+        const std::string decomposed = "Contents/Cafe\xcc\x81.mp3";
+        for (const std::string &file : {composed, decomposed}) {
+            std::ofstream(twinRoot / pathFromUtf8(file), std::ios::binary) << file;
+        }
+        if (std::distance(fs::directory_iterator(twinRoot / "Contents"), fs::directory_iterator()) != 2) {
+            std::cerr << "FAIL: case 20 needs a disk that keeps both forms of an accent apart\n";
+            return 1;
+        }
+        const std::string stickRoot = pathToUtf8(twinRoot);
+        const auto at = [&](const std::string &format, const std::string &relative, const std::string &genre,
+                            const std::string &id) {
+            domain::Track t = row(format, relative, genre, id);
+            t.filePath = stickRoot + "/" + relative;
+            t.fileSizeBytes = relative.size();
+            return t;
+        };
+        GenreLibraries both;
+        both.stickRoot = stickRoot;
+        both.rekordbox = std::vector<domain::Track>{at("rekordbox", composed, "House", "1"),
+                                                    at("rekordbox", decomposed, "Techno", "2")};
+        both.engine = std::vector<domain::Track>{at("engine", composed, "House", "201"),
+                                                 at("engine", decomposed, "Deep", "202")};
+        const GenresAfterCommit after = genresFrom(both, {});
+        // The record keys each twin as the planner does.
+        const application::StickTrackKeys keys(stickRoot, {composed, decomposed}, {composed, decomposed});
+        const GenreTrack a{keys.keyOf(composed), composed};
+        const GenreTrack b{keys.keyOf(decomposed), decomposed};
+        assert(a.first != b.first && "precondition: the record keeps the twins apart");
+        const auto recorded = infrastructure::local::genresToRecord({a, b}, {{a, "Garage"}, {b, "Deep"}}, after);
+        if (recorded != std::map<GenreTrack, std::string>{{a, "House"}, {b, "Deep"}}) {
+            for (const auto &[track, genre] : recorded) {
+                std::cerr << "case 20: recorded " << track.second << " = " << genre << "\n";
+            }
+        }
+        assert(recorded.count(a) != 0 && recorded.at(a) == "House" && "the agreeing twin: its genre anew");
+        assert(recorded.count(b) != 0 && recorded.at(b) == "Deep" && "the other twin: its recorded genre carried");
+        // A's Engine genre unread: A is forgotten, B still carried.
+        GenreLibraries unread = both;
+        unread.engine->at(0).genreUnread = true;
+        unread.engine->at(0).genre.clear();
+        const auto afterUnread =
+            infrastructure::local::genresToRecord({a, b}, {{a, "Garage"}, {b, "Deep"}}, genresFrom(unread, {}));
+        assert(afterUnread == (std::map<GenreTrack, std::string>{{b, "Deep"}})
+               && "one twin unknown: it is forgotten, the other's genre carried");
+        fs::remove_all(twinRoot);
+        std::cout << "case 20 (both twins in both libraries: one agrees, the other's genre is carried) OK\n";
     }
 
     // 21. #474: of a twin pair one file is gone. The other goes back to the
