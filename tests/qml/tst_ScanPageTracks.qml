@@ -2196,10 +2196,13 @@ TestCase {
     // left out or smaller than it is. With words half as long again, as a
     // translation may have them, it all still fits.
     function test_theHeaderFitsItsWindow(data) {
-        const w = createTemporaryObject(headerWindow, testCase, {width: data.width});
+        // The wide window grows with the font as the header does: 1100 is
+        // room for everything at the font the sizes were drawn for only.
+        const wide = data.width === 1100 ? Math.max(1100, Theme.scaled(1100)) : data.width;
+        const w = createTemporaryObject(headerWindow, testCase, {width: wide});
         verify(waitForRendering(w.contentItem));
         const page = createTemporaryObject(pageComponent, w.contentItem, {
-            width: data.width, height: 600, stickLabel: "TESTSTICK",
+            width: wide, height: 600, stickLabel: "TESTSTICK",
             rekordboxPath: "/nonexistent/TESTSTICK/PIONEER", enginePath: "/nonexistent/TESTSTICK/Engine Library",
             playbackController: realPlayback, appSettingsController: realAppSettings});
         page.playlistSidebarOpen = data.sidebar;
