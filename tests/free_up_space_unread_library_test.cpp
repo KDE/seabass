@@ -9,6 +9,9 @@
 // - whole: all read, and the file goes. Every other case keeps it, says
 //   which library is why, and leaves it in the list.
 // - gone: a library the page saw is not there any more at the delete.
+// - no database: it was gone before the page opened, its folder is there.
+//   With a file left in it at any depth nothing goes; with only empty
+//   folders left, the file goes.
 // - unlookable: its database cannot be looked at. A link to itself, which
 //   is an error and not "not there".
 // - unread path: a row names a file and the path could not be read.
@@ -147,6 +150,44 @@ int main(int argc, char **argv)
         fs::rename(stick.engineDb(), stick.root / "aside");
         deleteAll(controller);
         expectKept(controller, stick, "gone", QStringLiteral("Engine DJ library"));
+    }
+    // Gone before the page opened, its folder still there: with one file
+    // left in it, and with none.
+    for (const bool engine : {true, false}) {
+        for (const bool leftover : {true, false}) {
+            const std::string what = std::string(engine ? "no Engine database" : "no rekordbox database")
+                + (leftover ? ", a file left" : ", empty");
+            const Stick stick = freshStick(scratch, fixture, std::string(engine ? "BARE-E" : "BARE-R") + (leftover ? "1" : "0"));
+            const fs::path folder = engine ? stick.root / "Engine Library" : stick.root / "PIONEER" / "rekordbox";
+            fs::remove_all(folder);
+            fs::create_directories(folder / "Database2");
+            if (leftover) {
+                std::ofstream(folder / "Database2" / "left.txt") << "x";
+            }
+            CleanupController controller;
+            load(controller, stick);
+            deleteAll(controller);
+            if (leftover) {
+                expectKept(controller, stick, what,
+                           engine ? QStringLiteral("Engine Library") : QStringLiteral("PIONEER/rekordbox"));
+                check(controller.errorMessage().contains(QStringLiteral("remove the folder"))
+                          && controller.errorMessage().contains(QStringLiteral("Engine Library/Music")) == engine,
+                      what + ": the way out: " + controller.errorMessage().toStdString());
+            } else {
+                check(!fs::exists(stick.file), what + ": the file is deleted: " + controller.errorMessage().toStdString());
+            }
+        }
+    }
+    // A stick without the other library's folder, or with one of
+    // rekordbox's two databases, is a common one: the file goes.
+    {
+        const Stick stick = freshStick(scratch, fixture, "ONE");
+        fs::remove_all(stick.root / "Engine Library");
+        fs::remove(stick.oneLibraryDb());
+        CleanupController controller;
+        load(controller, stick);
+        deleteAll(controller);
+        check(!fs::exists(stick.file), "one library: the file is deleted: " + controller.errorMessage().toStdString());
     }
 #ifndef _WIN32
     for (const bool engine : {true, false}) {

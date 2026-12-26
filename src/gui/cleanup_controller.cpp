@@ -726,6 +726,18 @@ PendingDeletionApplyResult runDeletePendingTask(QString format, QString path,
                 return result;
             }
         }
+        if (const std::string folder = libraryFolderWithoutDatabase(path.toStdString()); !folder.empty()) {
+            result.errorMessage =
+                QString("Can't safely delete: the folder %1 on this stick has files but no library database in it, so "
+                        "there is no way to tell whether that library still needs these files. Nothing was deleted. "
+                        "Put the library back, for example from a backup of the stick, then try again. If that "
+                        "library is no longer used, remove the folder %1, then try again.")
+                    .arg(QString::fromStdString(folder));
+            if (folder == "Engine Library") {
+                result.errorMessage += QString(" Look inside first: Engine Library/Music may hold music.");
+            }
+            return result;
+        }
 
         const std::string deletionRoot = infrastructure::paths::stickRootForCatalogPath(path.toStdString());
         auto resolution = infrastructure::cleanup::resolvePendingDeletions(selected, stickCatalogs.catalogs, deletionRoot);
