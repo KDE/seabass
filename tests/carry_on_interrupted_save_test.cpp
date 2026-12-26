@@ -148,6 +148,9 @@ fs::path awayOf(const fs::path &folder)
     away += ".away";
     return away;
 }
+// With SEABASS_TEST_STICKS_IN (pulled_stick.hpp), cases 10, 14, 18j and 21
+// have only the folder they pull on the other disk, the rest of the stick
+// stays with the scratch folder; the others have the whole stick there.
 void makePullable(const fs::path &folder)
 {
     const std::string why = seabass::testing::makePullable(folder);

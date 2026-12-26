@@ -20,12 +20,26 @@
 // before the pull (canonical(), weakly_canonical()) names the folder
 // behind the junction and still works after it.
 //
+// SEABASS_TEST_STICKS_IN, on Windows, names a folder where makePullable()
+// puts what is behind the junctions, on a FAT32 or exFAT disk for one: no
+// junction can be made on such a disk, but one can lead to it. What the
+// stick holds, its files' times in that disk's steps included, is then
+// really there, and the pull stays a rename on the disk of the scratch
+// folder. With a folder of the stick made pullable, only that folder is
+// there. Unset (ctest never sets it), all is as described above.
+//
 // Each function returns why it failed, or nothing. A pull that did not
 // happen is a failed check, never something to go on after in silence.
 
 #include <filesystem>
 #include <string>
 #include <system_error>
+#include <utility>
+#include <vector>
+
+#if defined(_WIN32)
+#include <cstdlib>
+#endif
 
 #include "../src/infrastructure/paths/utf8_path.hpp"
 #include "folder_link.hpp"
@@ -59,26 +73,98 @@ inline std::string moveName(const std::filesystem::path &from, const std::filesy
     return {};
 }
 
+#if defined(_WIN32)
+// The mount points made with SEABASS_TEST_STICKS_IN, each with its folder
+// there, for removeWithSticks().
+inline std::vector<std::pair<std::filesystem::path, std::filesystem::path>> &sticksElsewhere()
+{
+    static std::vector<std::pair<std::filesystem::path, std::filesystem::path>> all;
+    return all;
+}
+
+// Whether `path` is `folder` or below it, by name.
+inline bool isWithin(const std::filesystem::path &path, const std::filesystem::path &folder)
+{
+    const std::filesystem::path from =
+        std::filesystem::absolute(path).lexically_normal().lexically_relative(std::filesystem::absolute(folder).lexically_normal());
+    return !from.empty() && *from.begin() != "..";
+}
+
+// The folder behind the junction at `mount`; `why` says what is wrong with
+// SEABASS_TEST_STICKS_IN, if anything. A setting that cannot be followed is
+// a failure: the test would say it ran on a disk it did not run on.
+inline std::filesystem::path behind(const std::filesystem::path &mount, std::string &why)
+{
+    namespace fs = std::filesystem;
+    const wchar_t *const set = ::_wgetenv(L"SEABASS_TEST_STICKS_IN");
+    if (!set || !*set) {
+        fs::path real = mount;
+        real += ".real";
+        return real;
+    }
+    const fs::path in(set);
+    std::error_code ec;
+    if (!in.is_absolute() || !fs::is_directory(in, ec)) {
+        why = "SEABASS_TEST_STICKS_IN is no folder: " + pathToUtf8(in);
+        return {};
+    }
+    fs::path real = in / ("seabass-stick-" + std::to_string(::GetCurrentProcessId()) + "-"
+                          + std::to_string(sticksElsewhere().size()));
+    sticksElsewhere().emplace_back(mount, real);
+    return real;
+}
+
+// Moves the folder `from` to `to`, on another disk too, where a rename
+// cannot: its files are then copied, times included.
+inline void moveFolder(const std::filesystem::path &from, const std::filesystem::path &to, std::error_code &ec)
+{
+    namespace fs = std::filesystem;
+    // Not fs::rename(): MSVC's lets Windows copy to another disk, which it
+    // does for a file only and says of a folder as access denied.
+    const auto named = [](const fs::path &path) { return L"\\\\?\\" + fs::absolute(path).lexically_normal().native(); };
+    ec.clear();
+    if (::MoveFileExW(named(from).c_str(), named(to).c_str(), 0)) {
+        return;
+    }
+    if (const DWORD code = ::GetLastError(); code != ERROR_NOT_SAME_DEVICE) {
+        ec = std::error_code(static_cast<int>(code), std::system_category());
+        return;
+    }
+    fs::copy(from, to, fs::copy_options::recursive, ec);
+    if (!ec) {
+        fs::remove_all(from, ec);
+    }
+}
+#endif
+
 }  // namespace pulled_stick_detail
 
 // Makes the folder `mount` one that pullStick() can take away, with what
 // it holds; an absent one is made, empty. On Windows its contents move to
-// "<mount>.real" beside it. Nothing below it may be open yet.
+// "<mount>.real" beside it, or to SEABASS_TEST_STICKS_IN (above). Nothing
+// below it may be open yet.
 inline std::string makePullable(const std::filesystem::path &mount)
 {
     namespace fs = std::filesystem;
     const std::string what = "making " + pathToUtf8(mount) + " pullable: ";
     std::error_code ec;
 #if defined(_WIN32)
-    fs::path real = mount;
-    real += ".real";
+    std::string wrong;
+    const fs::path real = pulled_stick_detail::behind(mount, wrong);
+    if (!wrong.empty()) {
+        return what + wrong;
+    }
     if (fs::exists(real, ec)) {
         return what + pathToUtf8(real) + " is there already";
     }
     if (fs::exists(mount, ec)) {
-        fs::rename(mount, real, ec);
+        pulled_stick_detail::moveFolder(mount, real, ec);
     } else {
         fs::create_directories(real, ec);
+    }
+    // On another disk, nothing above has made the junction's parent folder.
+    if (!ec && mount.has_parent_path()) {
+        fs::create_directories(mount.parent_path(), ec);
     }
     if (ec) {
         return what + ec.message();
@@ -104,14 +190,25 @@ inline std::string putStickBack(const std::filesystem::path &away, const std::fi
 }
 
 // Removes a scratch folder with pullable sticks in it. Not remove_all():
-// on MinGW that goes through a junction.
+// on MinGW that goes through a junction. What those sticks hold on another
+// disk (SEABASS_TEST_STICKS_IN) goes too.
 inline std::string removeWithSticks(const std::filesystem::path &folder)
 {
     namespace fs = std::filesystem;
     std::error_code ec;
 #if defined(_WIN32)
-    detail::removeTreeWindows(L"\\\\?\\" + fs::absolute(folder).lexically_normal().native());
-    return fs::exists(folder, ec) ? "could not remove " + pathToUtf8(folder) : std::string();
+    const auto removed = [&ec](const fs::path &tree) {
+        detail::removeTreeWindows(L"\\\\?\\" + fs::absolute(tree).lexically_normal().native());
+        return fs::exists(tree, ec) ? "could not remove " + pathToUtf8(tree) : std::string();
+    };
+    std::string why = removed(folder);
+    // The links first: a name may stay in the list, its number is not used again.
+    for (const auto &[mount, real] : pulled_stick_detail::sticksElsewhere()) {
+        if (why.empty() && fs::exists(real, ec) && pulled_stick_detail::isWithin(mount, folder)) {
+            why = removed(real);
+        }
+    }
+    return why;
 #else
     fs::remove_all(folder, ec);
     return ec ? "could not remove " + pathToUtf8(folder) + ": " + ec.message() : std::string();
