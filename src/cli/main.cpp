@@ -384,6 +384,10 @@ void printUsage()
     Console::info("  command does not write to it, unless told to with --force. A single track");
     Console::info("  whose own analysis file or Engine row is damaged stops nothing: it is left");
     Console::info("  as it is and named, and the others are written.");
+    Console::info("  \"scan\" finishes one library before it begins the next: the ones finished");
+    Console::info("  before a failure stay as written, and are named. \"copy-beatgrids\" also exits");
+    Console::info("  with 1 when the look after the write finds a row that is not as it should be.");
+    Console::info("  That row is named; the other rows are written and stay.");
     Console::info("  Every write is also appended to a plain-text log at");
     Console::info("  \"<stick root>/Seabass/seabass.log\" (what was copied, to/from which track id,");
     Console::info("  and which backup covers it), kept forever, since it's just text.");
