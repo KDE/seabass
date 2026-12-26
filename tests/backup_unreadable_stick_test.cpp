@@ -502,6 +502,114 @@ void aHealthySticksOwnFoldersDoNotCount()
     }
 }
 
+// Only the first time: the target's walk asks the same hook afterwards.
+void failOnce(WalkStep step, const std::string &path)
+{
+    walkErrorForTesting = [step, path, done = false](WalkStep s, const std::string &p) mutable {
+        if (done || s != step || p != path) {
+            return std::error_code();
+        }
+        done = true;
+        return std::make_error_code(std::errc::io_error);
+    };
+}
+
+// An exact clone removes what the source does not have. What the source
+// could not show, it may well have.
+void anExactCloneRemovesNothingItCouldNotCompare()
+{
+    enum class What { Folder, Root, File };
+    for (const What what : {What::Folder, What::Root, What::File}) {
+        Fixture f;
+        CloneStickOptions options;
+        options.backup = f.options;
+        options.targetRoot = f.root / "target";
+        options.exact = true;
+        writeFile(options.targetRoot / "Contents" / "Album" / "a.mp3", "the target's own copy");
+        writeFile(options.targetRoot / "Contents" / "extra.mp3", "only here");
+        int listed = 0;
+        if (what == What::Folder) {
+            failOnce(WalkStep::Open, "Contents/Album");
+        } else if (what == What::Root) {
+            walkErrorForTesting = [&listed](WalkStep step, const std::string &path) {
+                return step == WalkStep::List && path.empty() && ++listed == 2 ? std::make_error_code(std::errc::io_error)
+                                                                             : std::error_code();
+            };
+        } else {
+            options.backup.readLimitForTesting = [](const std::string &path) {
+                return path == "Contents/Album/a.mp3" ? std::optional<std::uint64_t>(100) : std::nullopt;
+            };
+        }
+        const CloneStickOutcome outcome = CloneStick::execute(options);
+        walkErrorForTesting = nullptr;
+        const std::string name = what == What::Folder ? "a folder" : what == What::Root ? "part of the root" : "a file";
+        expect(fs::exists(options.targetRoot / "Contents" / "extra.mp3"),
+               name + " was not read: the exact clone removes nothing");
+        // Listed in part, the root may have shown the folder or not.
+        expect(fs::exists(options.targetRoot / "Contents" / "Album" / "a.mp3"),
+               name + " was not read: the target keeps its copy");
+        expect(outcome.status == CloneStickOutcome::Status::ClonedWithProblems && !outcome.restore.warnings.empty(),
+               name + " was not read: the clone says so");
+    }
+}
+
+// A backup that could not read a folder holds none of its files, and an
+// exact restore then cannot tell them from extras: it removes nothing,
+// and says so before the start and in the report.
+void anExactRestoreFromAPartialBackup()
+{
+    Fixture f;
+    failAt(WalkStep::Open, "Contents/Album");
+    BackupStick::execute(f.options);
+    walkErrorForTesting = nullptr;  // the restore walks the target with it too
+    assert(manifestOf(f.archive).status == BackupStatus::PartialSkipped);
+    assert(f.paths().count("Contents/Album/a.mp3") == 0);
+
+    const fs::path target = f.root / "target";
+    const fs::path album = target / "Contents" / "Album" / "a.mp3";
+    {
+        const std::string what = "an exact restore from a partial backup: ";
+        fs::remove_all(target);
+        fs::copy(f.stick, target, fs::copy_options::recursive);
+        writeFile(target / "Contents" / "Other" / "extra.mp3", "extra");
+        RestoreOptions restore;
+        restore.archivePath = f.archive;
+        restore.targetRoot = target;
+        restore.exact = true;
+        const RestorePreview preview = RestoreStickBackup::preview(restore);
+        expect(preview.extrasStay == "the backup could not read the whole stick",
+               what + "the page says so before the start");
+        const RestoreSummary restored = RestoreStickBackup::execute(restore);
+        // Not exact as asked: restored, with the reason as a problem.
+        expect(restored.status == RestoreSummary::Status::RestoredWithProblems, what + "restored, and not exact");
+        expect(fs::exists(album) && fs::exists(target / "Contents" / "Album" / "b.mp3")
+                   && fs::exists(target / "Contents" / "Other" / "extra.mp3"),
+               what + "nothing is removed");
+        bool said = false;
+        for (const std::string &warning : restored.warnings) {
+            said = said
+                || warning.find("Nothing was removed from the drive, because the backup could not read the whole stick")
+                       != std::string::npos;
+        }
+        expect(said && restored.extrasRemoved == 0, what + "the report says why");
+    }
+
+    // Read in full, the same backup is the whole stick: an extra goes.
+    BackupStick::execute(f.options);
+    assert(manifestOf(f.archive).status == BackupStatus::Complete);
+    fs::remove_all(target);
+    fs::copy(f.stick, target, fs::copy_options::recursive);
+    writeFile(target / "Contents" / "Other" / "extra.mp3", "extra");
+    RestoreOptions restore;
+    restore.archivePath = f.archive;
+    restore.targetRoot = target;
+    restore.exact = true;
+    expect(RestoreStickBackup::preview(restore).extrasStay.empty(), "a complete backup: exact removes extras");
+    RestoreStickBackup::execute(restore);
+    expect(!fs::exists(target / "Contents" / "Other" / "extra.mp3") && fs::exists(album),
+           "a complete backup: the extra is removed, the rest stays");
+}
+
 }  // namespace
 
 int main()
@@ -518,6 +626,8 @@ int main()
     aCloneSaysSo();
     whatWasNotReadIsNotComplete();
     aHealthySticksOwnFoldersDoNotCount();
+    anExactCloneRemovesNothingItCouldNotCompare();
+    anExactRestoreFromAPartialBackup();
     assert(failures == 0);
     std::cout << "backup_unreadable_stick_test: ok\n";
     return failures == 0 ? 0 : 1;

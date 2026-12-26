@@ -526,6 +526,20 @@ std::string coverLinksSentence(const RestoreSummary &summary)
            + std::to_string(summary.coverLinksRenamed) + " renamed to " + summary.coverLinksLabel + ".";
 }
 
+std::string extrasStayReason(const BackupManifest &manifest)
+{
+    using infrastructure::stick_backup::BackupStatus;
+    switch (manifest.status) {
+    case BackupStatus::Complete: return {};
+    case BackupStatus::PartialCancelled: return "the backup was stopped before it had read the whole stick";
+    case BackupStatus::PartialConflict:
+        return "the backup left the libraries out, because Engine DJ or rekordbox started while it ran";
+    case BackupStatus::PartialDbTooLarge: return "the backup left out a library that was too large";
+    case BackupStatus::PartialSkipped: break;
+    }
+    return "the backup could not read the whole stick";
+}
+
 StickBackupDescription RestoreStickBackup::describe(const fs::path &archivePath)
 {
     StickBackupDescription description;
@@ -615,6 +629,7 @@ RestorePreview RestoreStickBackup::preview(const RestoreOptions &options)
     std::error_code ec;
     if (fs::is_directory(options.targetRoot, ec)) {
         preview.extras = extrasOnTarget(options.targetRoot, plan).size();
+        preview.extrasStay = extrasStayReason(*opened.manifest);
         preview.targetHasEngineLibrary = fs::exists(engine::engineMainDatabasePath(options.targetRoot), ec);
         preview.freeBytesAtTarget = availableBytes(options.targetRoot);
         preview.enoughFreeSpace = preview.freeBytesAtTarget >= plan.bytesToWrite + options.freeSpaceMarginBytes;
@@ -757,6 +772,13 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
     summary.rejected = plan.rejected;
     summary.filesUnchanged = plan.unchanged;
     std::vector<std::string> extras = options.exact ? extrasOnTarget(options.targetRoot, plan) : std::vector<std::string>{};
+    // A backup that did not read the whole stick leaves out what it could
+    // not read, and the stick may well hold it: nothing is extra then.
+    if (const std::string reason = extrasStayReason(*opened.manifest); !extras.empty() && !reason.empty()) {
+        summary.warnings.push_back("Nothing was removed from the drive, because " + reason
+                                   + ", so Seabass cannot tell which files are extra.");
+        extras.clear();
+    }
 
     const auto freeBytesAtTarget = [&options]() {
         return options.freeBytesForTesting ? options.freeBytesForTesting(options.targetRoot)

@@ -38,6 +38,10 @@ Page {
     readonly property bool targetHoldsLibrary: root.preview.targetHasEngineLibrary === true || root.targetHasLibrary
     readonly property string targetName: root.targetLabel.length > 0 ? root.targetLabel : "(untitled)"
     readonly property bool isUpdate: root.targetHoldsLibrary
+    // Whether an exact clone removes anything is decided only once its
+    // backup has run: one that could not read the whole stick removes
+    // nothing (extrasStayReason()).
+    readonly property string ifBackupComplete: ", if the backup reads all of " + root.sourceLabel
     readonly property bool needsTypedConfirmation: root.targetHoldsLibrary || exactCheckBox.checked || (root.preview.restoreExtras || 0) > 0
     readonly property bool canStart: root.preview.ready === true && root.controller.busy !== true && root.blockedBy.length === 0
         && root.preview.enoughTargetSpace !== false && root.preview.enoughBackupSpace !== false
@@ -123,13 +127,14 @@ Page {
         acceptText: root.isUpdate ? "Update Stick" : "Create Backup Stick"
         acceptObjectName: "cloneAcceptButton"
         warningTitle: exactCheckBox.checked
-            ? "This overwrites files on " + root.targetName + " and removes everything " + root.sourceLabel + " doesn't have."
+            ? "This overwrites files on " + root.targetName + " and removes everything " + root.sourceLabel + " doesn't have" + root.ifBackupComplete + "."
             : "This overwrites files on a drive that already holds a DJ library."
         warningText: (root.preview.restoreKnown === true
                 ? (root.preview.restoreFilesToWrite || 0) + " file(s) will be written"
                 : "Everything " + root.sourceLabel + " holds will be written")
             + (exactCheckBox.checked && (root.preview.restoreExtras || 0) > 0
-                ? " and " + root.preview.restoreExtras + " file(s) or folder(s) not on " + root.sourceLabel + " removed." : ".")
+                ? " and " + root.preview.restoreExtras + " file(s) or folder(s) not on " + root.sourceLabel + " removed"
+                    + root.ifBackupComplete + "." : ".")
             + " Files on " + root.targetName + " are not backed up first."
         onAccepted: root.controller.start(exactCheckBox.checked)
 

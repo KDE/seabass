@@ -389,6 +389,7 @@ void RestoreStickBackupController::onAnalyzeFinished(const std::shared_ptr<Analy
             preview["freeBytes"] = static_cast<qlonglong>(p.freeBytesAtTarget);
             preview["enoughFreeSpace"] = p.enoughFreeSpace;
             preview["rollsBackUnfinishedUpdate"] = p.rollsBackUnfinishedUpdate;
+            preview["extrasStay"] = QString::fromStdString(p.extrasStay);
         }
         m_preview = preview;
         if (result->targetGiven) {

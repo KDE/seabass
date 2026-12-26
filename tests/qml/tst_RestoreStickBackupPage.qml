@@ -443,6 +443,23 @@ TestCase {
         compare(page.controller.lastRestore.exact, true);
     }
 
+    // An exact restore from a backup that did not read the whole stick
+    // removes nothing, and the page says so before the start.
+    function test_exactFromAPartialBackupRemovesNothing() {
+        const whole = makePage([makeDisk({})]);
+        whole.exact = true;
+        verify(findChild(whole, "confirmDialog").warningTitle.indexOf("removes everything") > 0);
+        compare(findChild(whole, "extrasStayNote").visible, false);
+        const preview = Object.assign({}, whole.controller.preview,
+                                      {extras: 3, extrasStay: "the backup could not read the whole stick"});
+        const partial = makePage([makeDisk({})], {preview: preview});
+        partial.exact = true;
+        const dialog = findChild(partial, "confirmDialog");
+        compare(dialog.warningTitle.indexOf("removes everything"), -1);
+        verify(dialog.warningText.indexOf("Nothing is removed.") > 0, dialog.warningText);
+        verify(findChild(partial, "extrasStayNote").text.indexOf("because the backup could not read the whole stick") > 0);
+    }
+
     function test_busyControllerDisablesRestore() {
         var page = makePage([makeDisk({})], {busy: true, restoring: true, phase: "writing", filesDone: 3, filesTotal: 14,
                                              bytesDone: 100, bytesTotal: 1000});

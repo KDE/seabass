@@ -162,6 +162,17 @@ TestCase {
         compare(page.controller.calls.indexOf("start:true") >= 0, true);
     }
 
+    // An exact clone removes nothing when its backup could not read the
+    // whole stick, which is known only during the run.
+    function test_exactCloneRemovesOnlyIfTheBackupReadsAll() {
+        const page = makePage({preview: makePreview({targetHasEngineLibrary: true, archiveExists: true, restoreKnown: true,
+                                                     restoreFilesToWrite: 14, restoreExtras: 2})},
+                              {targetHasLibrary: true});
+        const dialog = findChild(page, "confirmDialog");
+        verify(dialog.warningTitle.indexOf("removes everything MAIN doesn't have, if the backup reads all of MAIN.") > 0);
+        verify(dialog.warningText.indexOf("not on MAIN removed, if the backup reads all of MAIN.") > 0);
+    }
+
     function test_uncheckingExactOnAnUpdateStillRequiresTyping() {
         var page = makePage({preview: makePreview({targetHasEngineLibrary: true})}, {targetHasLibrary: true});
         findChild(page, "exactCheckBox").checked = false;
