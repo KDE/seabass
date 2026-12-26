@@ -851,6 +851,13 @@ bool TrackEditController::setGenre(const QString &rekordboxPath, const QString &
         setErrorMessage(m_lastRefusal);
         return false;
     }
+    // A genre Seabass cannot read is not written over, by any caller: it is
+    // not known what the edit would replace (#370).
+    if (!rows.rekordbox.genresReadable || !rows.oneLibrary.genresReadable) {
+        m_lastRefusal = unreadableGenreRefusal(rows);
+        setErrorMessage(m_lastRefusal);
+        return false;
+    }
     if (!attachSession(rekordboxPath, enginePath, true)) {
         return false;
     }

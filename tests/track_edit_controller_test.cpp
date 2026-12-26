@@ -60,6 +60,7 @@
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "infrastructure/rekordbox/pdb_row_writer.hpp"
 
 #include "fixture_copy.hpp"
 #include "nothing_else_running.hpp"
@@ -425,6 +426,75 @@ int main(int argc, char **argv)
         registry->discardAll();
         QThreadPool::globalInstance()->waitForDone();
         std::cout << "case 8b (a genre staged, staged again, taken back, saved everywhere) OK\n";
+    }
+
+    // 8c. A genre Seabass cannot read (#370 R2-S2), on a stick of its own:
+    //     export.pdb's track row names a genre_id no genres row has.
+    //     setGenre refuses it, for every caller, saying why and what to do.
+    {
+        registry->discardAll();
+        const fs::path unread = scratch / "stick-genre-unread";
+        testing::copyPioneerFixture(fixture / "rekordbox", unread / "PIONEER", ec);
+        assert(!ec);
+        fs::copy(fixture / "engine", unread / "Engine Library", fs::copy_options::recursive, ec);
+        assert(!ec);
+        const QString unreadPioneer = pathToQString(unread / "PIONEER");
+        const QString unreadEngine = pathToQString(unread / "Engine Library");
+        const fs::path pdb = unread / "PIONEER" / "rekordbox" / "export.pdb";
+        const auto id = static_cast<uint32_t>(std::stoul(track.sourceId));
+        const QString unreadFile = QString::fromStdString(
+            std::string(track.filePath).replace(0, pathToUtf8(stick).size(), pathToUtf8(unread)));
+        {
+            infrastructure::rekordbox::PdbRowWriter writer(pathToUtf8(pdb));
+            assert(writer.setTrackGenre(id, "Doomed"));
+            assert(writer.commit());
+        }
+        // The track row (subtype 0x24, id at 72) given genre_id 9999 at 60.
+        std::string bytes;
+        {
+            std::ifstream in(pdb, std::ios::binary);
+            bytes.assign(std::istreambuf_iterator<char>(in), {});
+        }
+        const auto u4 = [&](std::size_t at) {
+            std::uint32_t v = 0;
+            for (int i = 3; i >= 0; --i) {
+                v = (v << 8) | static_cast<unsigned char>(bytes[at + static_cast<std::size_t>(i)]);
+            }
+            return v;
+        };
+        std::size_t row = std::string::npos;
+        for (std::size_t at = 0; at + 76 <= bytes.size(); ++at) {
+            if (bytes[at] == '\x24' && bytes[at + 1] == '\0' && u4(at + 72) == id && u4(at + 60) != 0) {
+                assert(row == std::string::npos && "one row matches");
+                row = at;
+            }
+        }
+        assert(row != std::string::npos);
+        bytes[row + 60] = '\x0f';
+        bytes[row + 61] = '\x27';
+        bytes[row + 62] = '\0';
+        bytes[row + 63] = '\0';
+        {
+            std::ofstream out(pdb, std::ios::binary | std::ios::trunc);
+            out << bytes;
+        }
+        TrackEditController unreadable;
+        unreadable.lookUpTrack(unreadPioneer, unreadEngine, unreadFile);
+        assert(waitFor(&unreadable, &TrackEditController::commentLimitChanged,
+                       [&] { return unreadable.commentLimit().value(QStringLiteral("known")).toBool(); }));
+        assert(!buildStickPathIndex(unreadPioneer, unreadEngine).rowsFor(unreadFile.toStdString()).rekordbox.genresReadable);
+        LibraryEditSession *unreadSession = registry->sessionFor(registry->libraryIdForPath(unreadPioneer));
+        assert(unreadSession);
+        assert(!unreadable.setGenre(unreadPioneer, unreadEngine, unreadFile, QStringLiteral("T"), QString(),
+                                    QStringLiteral("Ours")));
+        assert(unreadable.errorMessage().contains(QStringLiteral("export.pdb cannot be read"))
+               && unreadable.errorMessage().contains(QStringLiteral("set the genre in rekordbox")));
+        assert(unreadSession->pendingCount() == 0 && !unreadable.hasStagedGenre(unreadFile));
+        // The rating stays editable.
+        assert(unreadable.setRating(unreadPioneer, unreadEngine, unreadFile, QStringLiteral("T"), original, stars));
+        registry->discardAll();
+        QThreadPool::globalInstance()->waitForDone();
+        std::cout << "case 8c (a genre that cannot be read is refused at staging) OK\n";
     }
 
     // 9. A save or an unplugged stick (invalidate()) while the read of the

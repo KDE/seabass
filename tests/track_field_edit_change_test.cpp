@@ -1777,6 +1777,13 @@ int main(int argc, char **argv)
                             QStringLiteral("T was left alone: a library names a genre for it that Seabass cannot read."));
             assert(change->genresWritten().empty());
             assert(s.copiesOf(file).at("engine").genre != "Ours");
+            // Built after the genre became unreadable (R2-S2): left alone
+            // the same, never written over.
+            const auto late = genreChange(s, file, "Ours");
+            const auto lateResult = saveChanges({late}, s.pioneerQ(), s.engineQ());
+            expectLeftAlone(lateResult, late->id(), false,
+                            QStringLiteral("T was left alone: a library names a genre for it that Seabass cannot read."));
+            assert(late->genresWritten().empty() && s.copiesOf(file).at("engine").genre != "Ours");
         }
         std::cout << "case 28 (a genre a library cannot read leaves the edit alone) OK\n";
     }

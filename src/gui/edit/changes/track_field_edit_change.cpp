@@ -309,6 +309,19 @@ QString unreadableGenreNote(const QString &name)
         + chooseAnewAdvice();
 }
 
+QString unreadableGenreRefusal(const TrackRows &rows)
+{
+    QStringList where;
+    if (!rows.rekordbox.genresReadable) {
+        where << QStringLiteral("its genre in export.pdb cannot be read (a genre row there may be damaged)");
+    }
+    if (!rows.oneLibrary.genresReadable) {
+        where << QStringLiteral("OneLibrary names a genre for it that is not in its list of genres");
+    }
+    return QStringLiteral("This genre cannot be changed: ") + where.join(QStringLiteral(", and "))
+        + QStringLiteral(". Leave it as it is, or set the genre in rekordbox and export the stick again.");
+}
+
 bool genreTooLong(const std::string &genre)
 {
     return QString::fromStdString(genre).size() > MaxGenreLength;

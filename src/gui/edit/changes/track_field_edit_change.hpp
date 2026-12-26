@@ -98,6 +98,9 @@ TrackRows findTrackRows(const QString &pioneerRoot, const QString &enginePath, c
 QString unreadableRatingNote(const QString &name);
 // The same for a genre a library names and holds no name for (#370).
 QString unreadableGenreNote(const QString &name);
+// Why a genre edit of a track whose genre Seabass cannot read is refused,
+// and what to do: which library, as `rows` say (#370).
+QString unreadableGenreRefusal(const TrackRows &rows);
 
 // The longest genre Seabass writes, in UTF-16 code units (#370). A cap,
 // rather than the room a genres row has on an export.pdb page: rekordbox's
