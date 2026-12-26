@@ -5233,6 +5233,18 @@ public:
         return true;
     }
 
+    // The pulled stick is back: the same signal the rerun of a pulled task
+    // gives (#232), which makes the controller back the stick up again.
+    Q_INVOKABLE bool rerunBackup(QObject *controller)
+    {
+        auto *backup = qobject_cast<seabass::gui::StickBackupController *>(controller);
+        if (backup == nullptr) {
+            return false;
+        }
+        Q_EMIT backup->rerunForTesting().rerunNow();
+        return true;
+    }
+
     // Hands a RestoreStickBackupController the summary of a restore that
     // just finished, without running one: `kind` is "missingTracksOnly"
     // ("oneFileMissingTracksOnly" for a single file written,

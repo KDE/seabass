@@ -327,6 +327,21 @@ TestCase {
         tryVerify(() => rowGone(win, opened.controller), 5000, "Close removes it");
     }
 
+    // #495: the message about the pulled stick closes by itself when the
+    // backup goes on again, as the other messages about a pulled stick do.
+    function test_g1_theMessageAboutAPulledStickClosesWhenTheBackupGoesOn() {
+        const win = makeWindow();
+        const opened = openBackupPage(win, "BARG");
+        verify(controllerFixture.finishBackupWith(opened.controller, "removed"));
+        const popup = findChild(opened.page, "messagePopup");
+        tryVerify(() => popup.opened, 5000, "the message about the pulled stick is up");
+        controllerFixture.holdBackupRuns(true, 0);
+        verify(controllerFixture.rerunBackup(opened.controller));
+        tryVerify(() => controllerFixture.backupRunHeld(), 30000, "the backup goes on by itself");
+        tryVerify(() => !popup.opened, 5000, "and the message is gone");
+        controllerFixture.holdBackupRuns(false);
+    }
+
     function test_g2_aStickRemovedDuringAnUpdateLeavesTheBackup() {
         const win = makeWindow();
         const opened = openBackupPage(win, "BARU");
