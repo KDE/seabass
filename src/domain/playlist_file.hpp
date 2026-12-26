@@ -41,11 +41,15 @@ struct DecodedText {
     // True when the bytes were not valid UTF-8 although the format says
     // they should be (an .m3u8 or .xspf written in a legacy code page).
     bool guessed = false;
+    // True when the bytes look like UTF-16 text without a byte order mark.
+    // The text is not usable then; the parsers refuse with a hint.
+    bool looksLikeUtf16 = false;
 };
 
-// Bytes to UTF-8. A byte order mark wins. Without one, .m3u8 and .xspf are
-// UTF-8; .m3u and .pls are UTF-8 when the bytes are valid UTF-8 and
-// Windows-1252 otherwise. A NUL ends the text.
+// Bytes to UTF-8. A byte order mark wins, but UTF-8 after a mark is still
+// checked: invalid bytes there are read as Windows-1252. Without a mark,
+// .m3u8 and .xspf are UTF-8; .m3u and .pls are UTF-8 when the bytes are valid
+// UTF-8 and Windows-1252 otherwise. A NUL ends the text.
 DecodedText decodePlaylistText(std::string_view bytes, PlaylistFormat format);
 
 struct PlaylistEntryText {

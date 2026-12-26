@@ -222,6 +222,8 @@ const char *const TooBigText = "This playlist file is larger than 16 MiB, so it 
 const char *const LineTooLongText = "This playlist file has a line longer than 32 KiB, so it was not read. Export the playlist again, or pick another file.";
 const char *const TooManyText = "This playlist file lists more than 100000 entries, so it was not read. Split it into smaller playlists, or pick another file.";
 const char *const NoEntriesText = "This playlist file has no entries. Pick another file, or export the playlist again.";
+const char *const Utf16Text =
+    "This file looks like UTF-16 text without a byte order mark, which Seabass cannot read. Save the playlist as UTF-8 and pick it again.";
 const char *const StreamText = "This playlist points to an internet stream, not to music files. Pick a playlist of files on disk.";
 
 std::string fileStem(std::string_view path)
@@ -351,8 +353,15 @@ DecodedText decodePlaylistText(std::string_view bytes, PlaylistFormat format)
     DecodedText out;
     if (bytes.size() >= 3 && static_cast<unsigned char>(bytes[0]) == 0xEF && static_cast<unsigned char>(bytes[1]) == 0xBB
         && static_cast<unsigned char>(bytes[2]) == 0xBF) {
-        out.utf8 = std::string(bytes.substr(3));
-        out.encoding = TextEncoding::Utf8Bom;
+        const std::string_view rest = bytes.substr(3);
+        if (isValidUtf8(rest)) {
+            out.utf8 = std::string(rest);
+            out.encoding = TextEncoding::Utf8Bom;
+        } else {
+            out.utf8 = decodeWindows1252(rest);
+            out.encoding = TextEncoding::Windows1252;
+            out.guessed = true;
+        }
     } else if (bytes.size() >= 2 && static_cast<unsigned char>(bytes[0]) == 0xFF && static_cast<unsigned char>(bytes[1]) == 0xFE) {
         out.utf8 = decodeUtf16(bytes.substr(2), true);
         out.encoding = TextEncoding::Utf16Le;
@@ -368,6 +377,12 @@ DecodedText decodePlaylistText(std::string_view bytes, PlaylistFormat format)
         // .m3u8 and .xspf promise UTF-8, so a legacy code page there is a guess.
         out.guessed = format == PlaylistFormat::M3u8 || format == PlaylistFormat::Xspf;
     }
+    // UTF-16 text without a mark starts with a character and a NUL (or the
+    // reverse). Cut at the first NUL it would read as an empty file.
+    if (out.encoding != TextEncoding::Utf16Le && out.encoding != TextEncoding::Utf16Be && bytes.size() >= 4
+        && ((bytes[0] != '\0' && bytes[1] == '\0' && bytes[2] != '\0') || (bytes[0] == '\0' && bytes[1] != '\0' && bytes[2] == '\0'))) {
+        out.looksLikeUtf16 = true;
+    }
     // A NUL ends the text (a file padded or truncated by a careless tool).
     const std::size_t nul = out.utf8.find('\0');
     if (nul != std::string::npos) {
@@ -382,6 +397,9 @@ ParsedPlaylist parseM3u(std::string_view bytes, PlaylistFormat format)
         return refused(format, TooBigText);
     }
     const DecodedText text = decodePlaylistText(bytes, format);
+    if (text.looksLikeUtf16) {
+        return refused(format, Utf16Text);
+    }
     ParsedPlaylist out;
     out.format = format;
     out.encoding = text.encoding;
@@ -441,6 +459,9 @@ ParsedPlaylist parsePls(std::string_view bytes)
         return refused(PlaylistFormat::Pls, TooBigText);
     }
     const DecodedText text = decodePlaylistText(bytes, PlaylistFormat::Pls);
+    if (text.looksLikeUtf16) {
+        return refused(PlaylistFormat::Pls, Utf16Text);
+    }
     ParsedPlaylist out;
     out.format = PlaylistFormat::Pls;
     out.encoding = text.encoding;
