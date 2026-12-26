@@ -60,6 +60,14 @@ struct Stopped
 {
 };
 
+// Qt never learned of the new default (setDefaultUntilQtKnows()): nothing
+// is said about the follower. A Qt that missed one change may miss all that
+// follow, so another process has to try: the script runs it once more.
+struct QtNeverKnew
+{
+};
+constexpr int QtNeverKnewExitCode = 75;
+
 void await(const std::function<bool()> &condition, const char *what)
 {
     const bool came = waitFor(condition);
@@ -103,7 +111,8 @@ void setDefault(const char *sink, const char *what)
 // backend can miss a change (1 of 400 runs on a busy machine): the server
 // has the new default, no signal comes, and QMediaDevices names the old one
 // for good. Playback then stays on the old output, and the follower cannot
-// know. That case alone is let through, by making the change again.
+// know. That case alone is let through, by making the change again, and
+// when Qt misses that as well, by ending here.
 void setDefaultUntilQtKnows(const char *sink, const char *old, const char *what)
 {
     for (int i = 0; i < 3; ++i) {
@@ -117,6 +126,7 @@ void setDefaultUntilQtKnows(const char *sink, const char *old, const char *what)
         std::cout << "known Qt fault: the server's default is " << sink << ", Qt still names " << old << std::endl;
         setDefault(old, "the default goes back, to be changed again");
     }
+    throw QtNeverKnew{};
 }
 
 // The sink PipeWire itself has the playing stream on, not what Qt says. A
@@ -280,6 +290,11 @@ int main(int argc, char **argv)
         run();
     } catch (const Stopped &) {
         std::cout << "stopped there" << std::endl;
+    } catch (const QtNeverKnew &) {
+        std::cout << "stopped there: Qt never named the new default, so nothing can be said about following it" << std::endl;
+        if (failures == 0) {
+            return QtNeverKnewExitCode;
+        }
     }
     std::cout << failures << " failures" << std::endl;
     return failures == 0 ? 0 : 1;
