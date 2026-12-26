@@ -157,6 +157,18 @@ std::string pendingDeletionBytes(const fs::path &pioneerRoot)
     return std::string(std::istreambuf_iterator<char>(in), {});
 }
 
+// Whether that list names the file. It is JSON, where a Windows path has
+// each backslash twice: searched for as it is, the path is never found, and
+// a check that it is not there could not fail.
+bool waitsForDeletion(const fs::path &pioneerRoot, const std::string &filePath)
+{
+    std::string asListed;
+    for (const char c : filePath) {
+        asListed += c == '\\' ? std::string(2, c) : std::string(1, c);
+    }
+    return pendingDeletionBytes(pioneerRoot).find("\"" + asListed + "\"") != std::string::npos;
+}
+
 // One group to clean up, built by hand rather than through the planner:
 // which two copies the fixture happens to offer is not the point here,
 // only that both halves of the library list them. withAnExtraCue picks
@@ -515,7 +527,7 @@ int main()
         assert(result.error.isEmpty() && "a copy the mirror does not list is nothing to mirror, not a refusal");
         assert(result.appliedIds.size() == 1);
         assert(snapshot(root) != before && "and the clean-up must really have run");
-        assert(pendingDeletionBytes(root).find(stray.filePath) != std::string::npos
+        assert(waitsForDeletion(root, stray.filePath)
                && "the removed copy is recorded as waiting for deletion");
         std::error_code ec;
         fs::remove_all(root.parent_path(), ec);
@@ -788,8 +800,7 @@ int main()
         assert(rows.count(four[2].sourceId) == 1 && "the held group's copy stays");
         assert(sameCueCount(rows.at(four[3].sourceId), four[3]) && !hasCueAt(rows.at(four[3].sourceId), 13579.0)
                && "and no cue reached the copy it keeps");
-        const std::string pending = pendingDeletionBytes(root);
-        assert(pending.find(four[1].filePath) != std::string::npos && pending.find(four[2].filePath) == std::string::npos
+        assert(waitsForDeletion(root, four[1].filePath) && !waitsForDeletion(root, four[2].filePath)
                && "only the ordinary group's copy waits for deletion");
         assert(seabass::infrastructure::onelibrary::OneLibraryCueWriter(seabass::pathToUtf8(root))
                    .hasTrackAtPath(four[2].filePath)
@@ -862,7 +873,7 @@ int main()
         // Files page, where it would sit for good: the resolver will not
         // delete a file the library still references, and never clears
         // an entry it will not act on.
-        assert(pendingDeletionBytes(root).find(pair[0].filePath) == std::string::npos
+        assert(!waitsForDeletion(root, pair[0].filePath)
                && "the file being kept is not scheduled for deletion");
         std::error_code ec;
         fs::remove_all(root.parent_path(), ec);
@@ -888,10 +899,9 @@ int main()
         const SaveLoopResult result = runOne(root, cleanupChange(root, pair[0], {doomed}, false));
         assert(result.error.isEmpty());
         assert(result.appliedIds.size() == 1);
-        const std::string pending = pendingDeletionBytes(root);
-        assert(pending.find(pair[0].filePath) == std::string::npos
+        assert(!waitsForDeletion(root, pair[0].filePath)
                && "the kept file is not scheduled under its own spelling");
-        assert(pending.find(doomed.filePath) == std::string::npos
+        assert(!waitsForDeletion(root, doomed.filePath)
                && "nor under the other spelling of the same file");
         std::error_code ec;
         fs::remove_all(root.parent_path(), ec);
