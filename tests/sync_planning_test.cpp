@@ -1127,7 +1127,7 @@ int main()
         assert(pad2.needsChoice && pad2.reason == SyncPlan::Reason::EngineMemoryOrHotCue);
         assert(pad2.reasonText
                == "Engine pad 2 sits where rekordbox has a memory cue (0:09.904); a translated memory cue or a new "
-                  "hot cue?");
+                  "hot cue? If Engine wins, rekordbox's pad 2 goes.");
         // Either answer settles it: rekordbox's puts the memory cue on the
         // import's pad and pad 2 back; Engine's makes pad 2 a hot cue on
         // rekordbox too, and the next sync is a plain copy.
@@ -1684,6 +1684,26 @@ int main()
             assert(keepsEnginePads(plan.cuesToApply) && "the write onto Engine keeps its pads 2 and 4");
         }
         std::cout << "case (Engine's pads stay where rekordbox holds none, whoever wins, no tempo, #332) OK\n";
+    }
+
+    // #333: rekordbox holds pads 1 and 2 at one place and a memory cue
+    // 300 ms later; Engine holds pad 1 there and a loop on pad 4, without a
+    // tempo. Engine winning takes rekordbox's pad 2 off: the question names
+    // it, and only that pad.
+    {
+        CuePoint loop4{CuePoint::Kind::Hot, 4, 10300.0, "", ""};
+        loop4.isLoop = true;
+        loop4.loopEndMs = 14300.0;
+        Track r = side("rekordbox", 0.0, {hot(1, 10000.0), hot(2, 10000.0), memory(10300.0)});
+        Track e = side("engine", 0.0, {hot(1, 10300.0), loop4});
+        const SyncPlan plan = SyncPlanner::plan(SyncMatch{r, e}, now, now);
+        assert(plan.needsChoice && plan.reason == SyncPlan::Reason::TempoUnsure);
+        assert(std::none_of(plan.cuesIfBWins.begin(), plan.cuesIfBWins.end(),
+                            [](const CuePoint &c) { return c.kind == CuePoint::Kind::Hot && c.hotCueNumber == 2; })
+               && "Engine winning takes rekordbox's pad 2 off");
+        assert(plan.reasonText.find("If Engine wins, rekordbox's pad 2 goes.") != std::string::npos
+               && "the question names the pad Engine's answer takes off");
+        std::cout << "case (the pad Engine's answer takes off rekordbox: said, no tempo) OK\n";
     }
 
     std::cout << "all cases passed\n";
