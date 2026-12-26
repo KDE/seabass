@@ -1323,6 +1323,16 @@ void StickBackupController::finishOutcome(const BackupStickOutcome &outcome)
             emit actionFeedback(m_statusMessage, true);
             break;
         }
+        if (outcome.partOfStickNotRead && outcome.onlyNamesNotRead) {
+            setStatusMessage(QStringLiteral("This Mac cannot read some names on the stick (%1). The rest is backed up%2 "
+                                            "Make the backup on a Windows or Linux computer, or rename them there.")
+                                 .arg(QString::fromStdString(application::namedPlaces(outcome.placesNotRead)),
+                                      outcome.keptUnseen > 0
+                                          ? QStringLiteral(", and the copies the backup already had of them are kept.")
+                                          : QStringLiteral(".")));
+            emit actionFeedback(m_statusMessage, true);
+            break;
+        }
         if (outcome.partOfStickNotRead) {
             const QString places = QString::fromStdString(application::namedPlaces(outcome.placesNotRead));
             const QString couldNot = QStringLiteral("Part of the stick could not be read")

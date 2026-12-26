@@ -4,6 +4,8 @@
 
 #include "infrastructure/stick_backup/stick_tree_walker.hpp"
 
+#include "application/path_key.hpp"
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -68,6 +70,60 @@ void notRead(TreeWalk &walk, const std::string &place, const std::error_code &ec
     }
 }
 
+// A Mac lists an accented name stored the other way round and then does not
+// find it (#487): such a name is there, and was not read.
+bool isListedButNotFoundOnThisSystem(const std::string &name, const std::error_code &ec)
+{
+#if defined(__APPLE__)
+    return ec == std::errc::no_such_file_or_directory
+        && std::any_of(name.begin(), name.end(), [](char c) { return static_cast<unsigned char>(c) >= 0x80; });
+#else
+    (void)name;
+    (void)ec;
+    return false;
+#endif
+}
+
+// Two names a Mac cannot tell apart are listed as one spelling, twice, and
+// both open the same one (#486): neither has been read, nor anything below.
+void dropNamesListedTwice(TreeWalk &walk)
+{
+    std::vector<std::string> twice;
+    for (std::size_t i = 1; i < walk.entries.size(); ++i) {
+        const std::string &path = walk.entries[i].relativePath;
+        if (path == walk.entries[i - 1].relativePath && (twice.empty() || twice.back() != path)) {
+            twice.push_back(path);
+        }
+    }
+    const auto atOrBelow = [](const std::string &path, const std::string &place) {
+        return path.starts_with(place) && (path.size() == place.size() || path[place.size()] == '/');
+    };
+    std::vector<std::string> outermost;  // a folder sorts before what is in it
+    for (const std::string &path : twice) {
+        if (std::none_of(outermost.begin(), outermost.end(), [&](const std::string &place) { return atOrBelow(path, place); })) {
+            outermost.push_back(path);
+        }
+    }
+    for (const std::string &place : outermost) {
+        notRead(walk, place, std::make_error_code(std::errc::operation_not_supported));
+        walk.unreadableNames.insert(place);
+        walk.skipped.push_back(place + ": two names here differ only in how an accent is stored, and this Mac cannot tell "
+                                       "them apart. Make the backup on a Windows or Linux computer, or rename one of the "
+                                       "two there");
+    }
+    const auto below = [&](const std::string &path) {
+        return std::any_of(outermost.begin(), outermost.end(), [&](const std::string &place) { return atOrBelow(path, place); });
+    };
+    std::erase_if(walk.entries, [&](const TreeEntry &entry) {
+        if (!below(entry.relativePath)) {
+            return false;
+        }
+        walk.totalFileBytes -= entry.isDirectory ? 0 : entry.size;
+        return true;
+    });
+    std::erase_if(walk.restoreLeftovers, below);
+}
+
 void meetTestError(WalkStep step, const std::string &relativePath, std::error_code &ec)
 {
     if (!ec && walkErrorForTesting) {
@@ -81,10 +137,25 @@ std::function<std::error_code(WalkStep, const std::string &)> walkErrorForTestin
 
 bool TreeWalk::couldNotLookAt(std::string_view relativePath) const
 {
-    return std::any_of(unreadable.begin(), unreadable.end(), [relativePath](const std::string &place) {
-        return relativePath.substr(0, place.size()) == place
-            && (place.back() == '/' || relativePath.size() == place.size() || relativePath[place.size()] == '/');
-    });
+    const auto covers = [](std::string_view place, std::string_view path) {
+        return path.substr(0, place.size()) == place
+            && (place.back() == '/' || path.size() == place.size() || path[place.size()] == '/');
+    };
+    if (std::any_of(unreadable.begin(), unreadable.end(),
+                    [&](const std::string &place) { return covers(place, relativePath); })) {
+        return true;
+    }
+#if defined(__APPLE__)
+    // A Mac lists a composed name decomposed, and a backup made elsewhere
+    // holds it as stored (#487).
+    if (!unreadable.empty()) {
+        const std::string composed = application::composedPathSpelling(std::string(relativePath));
+        return std::any_of(unreadable.begin(), unreadable.end(), [&](const std::string &place) {
+            return covers(application::composedPathSpelling(place), composed);
+        });
+    }
+#endif
+    return false;
 }
 
 bool isRestoreLeftover(std::string_view relativePath)
@@ -258,17 +329,25 @@ TreeWalk walkStickTree(const fs::path &root, application::CancellationToken canc
         std::error_code statusEc;
         fs::file_status linkStatus = fs::symlink_status(full, statusEc);
         meetTestError(WalkStep::Look, relative, statusEc);
-        const auto couldNotLook = [&walk, &relative, &statusEc] {
+        const std::string name = archiveNameOf(childPath.filename());
+        const auto couldNotLook = [&walk, &relative, &name, &statusEc] {
             // Windows lists a name ending in a dot or a space and then does
             // not find it.
             const bool oddName = relative.ends_with('.') || relative.ends_with(' ');
-            if (statusEc != std::errc::no_such_file_or_directory || oddName) {
+            const bool macName = isListedButNotFoundOnThisSystem(name, statusEc);
+            if (statusEc != std::errc::no_such_file_or_directory || oddName || macName) {
                 notRead(walk, relative, statusEc);
             }
+            if (macName) {
+                walk.unreadableNames.insert(relative);
+            }
+            walk.skipped.push_back(relative + ": "
+                                   + (macName ? std::string("this Mac cannot open it, although its folder lists it. Make "
+                                                            "the backup on a Windows or Linux computer, or rename it there")
+                                              : statusEc.message()));
         };
         if (statusEc) {
             couldNotLook();
-            walk.skipped.push_back(relative + ": " + statusEc.message());
             continue;
         }
         if (fs::is_symlink(linkStatus)) {
@@ -293,7 +372,6 @@ TreeWalk walkStickTree(const fs::path &root, application::CancellationToken canc
         fs::file_time_type mtime = fs::last_write_time(full, statusEc);
         if (statusEc) {
             couldNotLook();
-            walk.skipped.push_back(relative + ": " + statusEc.message());
             continue;
         }
         treeEntry.mtimeUnix = toUnixSeconds(mtime);
@@ -301,7 +379,6 @@ TreeWalk walkStickTree(const fs::path &root, application::CancellationToken canc
             treeEntry.size = fs::file_size(full, statusEc);
             if (statusEc) {
                 couldNotLook();
-                walk.skipped.push_back(relative + ": " + statusEc.message());
                 continue;
             }
             walk.totalFileBytes += treeEntry.size;
@@ -328,6 +405,7 @@ TreeWalk walkStickTree(const fs::path &root, application::CancellationToken canc
     }
     std::sort(walk.entries.begin(), walk.entries.end(),
               [](const TreeEntry &a, const TreeEntry &b) { return a.relativePath < b.relativePath; });
+    dropNamesListedTwice(walk);
     return walk;
 }
 

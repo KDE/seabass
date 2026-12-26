@@ -521,6 +521,47 @@ std::string logsTheBackupLacks(const fs::path &targetRoot, const PlannedEntry &m
     return names;
 }
 
+// The names a Mac would keep as one though the backup holds two, made where
+// an accented and a decomposed spelling can lie side by side: the second
+// would be written over the first (#487). foldedText() of each.
+std::set<std::string> namesKeptAsOne(const Zip64Reader &reader)
+{
+    std::set<std::string> shared;
+#if defined(__APPLE__)
+    std::map<std::string, std::string> spelled;
+    for (const CentralEntry &entry : reader.entries()) {
+        std::string name = entry.name;
+        while (name.ends_with('/')) {
+            name.pop_back();
+        }
+        const std::string key = foldedText(name);
+        const auto [first, fresh] = spelled.emplace(key, name);
+        // Spellings that differ in case alone are not told apart here.
+        if (!fresh && first->second != name
+            && (composedPathSpelling(name) != name || composedPathSpelling(first->second) != first->second)) {
+            shared.insert(key);
+        }
+    }
+#else
+    (void)reader;
+#endif
+    return shared;
+}
+
+bool atOrBelowOneOf(const std::set<std::string> &places, const std::string &name)
+{
+    if (places.empty()) {
+        return false;
+    }
+    const std::string key = foldedText(name);
+    for (std::size_t at = key.find('/'); at != std::string::npos; at = key.find('/', at + 1)) {  // path-ok: an entry name
+        if (places.count(key.substr(0, at)) != 0) {
+            return true;
+        }
+    }
+    return places.count(key) != 0;
+}
+
 // Only when this restore makes the covers label-proof
 // (makesCoversLabelProof()) is a database the record says an earlier
 // restore of this backup made label-proof what this one would write; onto
@@ -541,6 +582,7 @@ RestorePlan planRestore(const Zip64Reader &reader, const BackupManifest &manifes
     for (const ManifestRow &row : manifest.rows) {
         rowsByPath.emplace(row.path, &row);
     }
+    const std::set<std::string> keptAsOne = namesKeptAsOne(reader);
     for (std::size_t i = 0; i < reader.entries().size(); ++i) {
         const CentralEntry &entry = reader.entries()[i];
         if (infrastructure::stick_backup::isArchiveMetadataEntry(entry.name)) {
@@ -551,6 +593,13 @@ RestorePlan planRestore(const Zip64Reader &reader, const BackupManifest &manifes
         std::optional<fs::path> relative = sanitizeEntryName(entry.name, hostTargetOs(), &reason, &isDirectory);
         if (!relative) {
             plan.rejected.emplace_back(entry.name, reason);
+            continue;
+        }
+        if (atOrBelowOneOf(keptAsOne, pathToGenericUtf8(*relative))) {
+            plan.backupPaths.insert(pathToGenericUtf8(*relative));  // in the backup, so no extra
+            plan.rejected.emplace_back(entry.name, "the backup holds two names here that differ only in how an accent is "
+                                                   "stored, and this Mac can keep only one. Restore on a Windows or Linux "
+                                                   "computer");
             continue;
         }
         PlannedEntry planned;
@@ -2009,6 +2058,15 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         if (!fs::is_directory(longPathSafe(options.targetRoot), madeEc)) {
             madeEc = madeEc ? madeEc : std::make_error_code(std::errc::no_such_device);
             return false;
+        }
+        // A folder this Mac lists and cannot open is not there to the call
+        // below, which would make a second one beside it (#487).
+        std::error_code thereEc;
+        if (!fs::is_directory(longPathSafe(folder), thereEc)) {
+            if (const std::error_code doubt = infrastructure::doubtAboutName(folder)) {
+                madeEc = doubt;
+                return false;
+            }
         }
         return infrastructure::paths::makeFolderOnStick(longPathSafe(folder),
                                                         options.targetIsStick ? options.targetRoot : fs::path(), madeEc);

@@ -45,6 +45,8 @@ struct TreeWalk
     std::vector<std::string> unreadable;
     // Of those, where something other than a refused permission stopped it.
     std::set<std::string> broken;
+    // Of those, names a Mac lists and cannot read (#486, #487).
+    std::set<std::string> unreadableNames;
     // Whether `relativePath` is in one of those places.
     bool couldNotLookAt(std::string_view relativePath) const;
     // A restore's leftover transient files (isRestoreLeftover): never in

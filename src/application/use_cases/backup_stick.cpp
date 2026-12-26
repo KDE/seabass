@@ -1710,6 +1710,9 @@ BackupStickOutcome BackupStick::executeRun(const BackupStickOptions &options, Pr
     }
     outcome.partOfStickNotRead =
         outcome.keptUnseen > 0 || plan.walk.rootListedInPart || !outcome.placesNotRead.empty();
+    outcome.onlyNamesNotRead = !plan.walk.rootListedInPart && !outcome.placesNotRead.empty()
+        && std::all_of(outcome.placesNotRead.begin(), outcome.placesNotRead.end(),
+                       [&plan](const std::string &place) { return plan.walk.unreadableNames.count(place) != 0; });
     std::sort(outcome.placesNotRead.begin(), outcome.placesNotRead.end());
     outcome.placesNotRead.erase(std::unique(outcome.placesNotRead.begin(), outcome.placesNotRead.end()),
                                 outcome.placesNotRead.end());

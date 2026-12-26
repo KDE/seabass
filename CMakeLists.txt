@@ -6655,6 +6655,14 @@ endif()
             add_test(NAME twin_names_${volume}_test
                 COMMAND ${CMAKE_SOURCE_DIR}/tests/macos_on_volume.sh ${volume} --foreign-names $<TARGET_FILE:twin_names_volume_test>)
         endforeach()
+        # #486, #487: what a stick backup and a restore make of those names.
+        add_executable(backup_names_volume_test tests/backup_names_volume_test.cpp)
+        target_include_directories(backup_names_volume_test PRIVATE src tests)
+        target_link_libraries(backup_names_volume_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB ${CMAKE_DL_LIBS})
+        foreach(volume exfat fat32)
+            add_test(NAME backup_names_${volume}_test
+                COMMAND ${CMAKE_SOURCE_DIR}/tests/macos_on_volume.sh ${volume} --foreign-names $<TARGET_FILE:backup_names_volume_test>)
+        endforeach()
     endif()
 
     # #105: a track's rating and comment edited in Browse, written into

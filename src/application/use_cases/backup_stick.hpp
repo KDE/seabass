@@ -246,6 +246,9 @@ struct BackupStickOutcome
     bool partOfStickNotRead = false;
     // The folders and entries behind that, stick-relative, for the message.
     std::vector<std::string> placesNotRead;
+    // Every one of them is a name this Mac cannot read, on a stick it
+    // otherwise read through: another computer can, the stick is not at fault.
+    bool onlyNamesNotRead = false;
     // A file could not be read, or changed while it was.
     bool filesNotRead = false;
     // Non-empty: a restore of this stick did not finish, and a database
