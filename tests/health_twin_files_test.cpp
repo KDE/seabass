@@ -270,7 +270,8 @@ int main(int argc, char **argv)
         check(health.noPlaylistStagedCount() == 0, "it is not staged");
         QString said = health.errorMessage();
         check(said.contains(QStringLiteral("\"Pair composed\" ") + twoFiles)
-                  && said.contains(QStringLiteral("\n1. Rename or remove one of them on your computer.\n2. Check the stick again")),
+                  && said.contains(QStringLiteral("\n1. Rename or remove one of them %1.\n2. Check the stick again")
+                                    .arg(QLatin1String(infrastructure::paths::RenameTwinWhere))),
               "and the page says the way out: " + said.toStdString());
         if (!folds) {
             health.deleteTracksInNoPlaylist({listed["Unsure composed"].first, pairFile});

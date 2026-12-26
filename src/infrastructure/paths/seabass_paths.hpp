@@ -183,7 +183,9 @@ private:
 // way round; FAT32 and exFAT hold no links). Where a folder lists neither
 // spelling while both open (a folder "ARTIST" asked as "Artist" and
 // "artist" on a disk folding case), both are the one entry it lists
-// under that key; with no such entry, or two, there is no answer.
+// under that key; with no such entry, or two, there is no answer. Nor is
+// there one where the two differ in how an accent is stored and this
+// computer opens two such files as one (a Mac, troubleWithNames()).
 //
 // `folders` keeps the listings; whether each path is there is asked every
 // time. A kept listing is trusted where it lists both spellings: two
@@ -210,6 +212,14 @@ std::optional<bool> sameFileOnStick(const std::string &a, const std::string &b, 
 // at. A backslash is a separator in both. Paths spelled alike are answered
 // without a look. Never throws.
 std::optional<bool> isRowOfFile(const std::string &rowFile, const std::string &file, FolderNames &folders);
+
+// Where one of two files of almost the same name can be renamed or removed,
+// as the end of such a sentence: a Mac cannot tell the two apart itself.
+#ifdef __APPLE__
+inline constexpr const char *RenameTwinWhere = "on a Windows or Linux computer";
+#else
+inline constexpr const char *RenameTwinWhere = "on your computer";
+#endif
 
 // Which of `rows`, rows of ONE library that isRowOfFile() takes for the
 // file `file`'s, may be another file's all the same (#479): two paths that

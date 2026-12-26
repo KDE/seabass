@@ -308,12 +308,14 @@ HealthCheckPage {
                             }
                             // As ScanPage says it before a delete.
                             if (twoFiles > 0) {
+                                // A Mac cannot tell the two apart itself (paths::RenameTwinWhere).
+                                const where = Qt.platform.os === "osx" ? "on a Windows or Linux computer" : "on your computer";
                                 lines.push((twoFiles === 1
                                         ? "1 track stays as it is: two files on the stick have almost the same name, and Seabass "
-                                            + "cannot tell which one it means.\n1. Rename or remove one of them on your computer."
+                                            + "cannot tell which one it means.\n1. Rename or remove one of them " + where + "."
                                         : twoFiles + " tracks stay as they are: for each, two files on the stick have almost the same "
                                             + "name, and Seabass cannot tell which one it means.\n"
-                                            + "1. Rename or remove one of the two on your computer.")
+                                            + "1. Rename or remove one of the two " + where + ".")
                                     + "\n2. Check the stick again, settle what Library Health lists as missing, and Save."
                                     + "\n3. Then follow the library again.");
                             }

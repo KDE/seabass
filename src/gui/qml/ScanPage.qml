@@ -2715,11 +2715,13 @@ Page {
             }
             lines.push(qsTr("Nothing changes until you Save."));
             // Last, and on lines of their own: the order of the steps matters.
+            // A Mac cannot tell the two apart itself (paths::RenameTwinWhere).
+            const where = Qt.platform.os === "osx" ? qsTr("on a Windows or Linux computer") : qsTr("on your computer");
             const steps = twoFiles === 0 ? ""
                 : twoFiles === 1
-                    ? qsTr("1 track stays: two files on the stick have almost the same name, and Seabass cannot tell which one it means.\n1. Rename or remove one of them on your computer.\n2. Check the stick again, settle what Library Health lists as missing, and Save.\n3. Then delete the track.")
-                    : qsTr("%1 tracks stay: for each, two files on the stick have almost the same name, and Seabass cannot tell which one it means.\n1. Rename or remove one of the two on your computer.\n2. Check the stick again, settle what Library Health lists as missing, and Save.\n3. Then delete the tracks.")
-                        .arg(twoFiles);
+                    ? qsTr("1 track stays: two files on the stick have almost the same name, and Seabass cannot tell which one it means.\n1. Rename or remove one of them %1.\n2. Check the stick again, settle what Library Health lists as missing, and Save.\n3. Then delete the track.").arg(where)
+                    : qsTr("%1 tracks stay: for each, two files on the stick have almost the same name, and Seabass cannot tell which one it means.\n1. Rename or remove one of the two %2.\n2. Check the stick again, settle what Library Health lists as missing, and Save.\n3. Then delete the tracks.")
+                        .arg(twoFiles).arg(where);
             return lines.join(" ") + (steps.length > 0 ? "\n" + steps : "");
         }
         standardButtons: Dialog.Ok | Dialog.Cancel

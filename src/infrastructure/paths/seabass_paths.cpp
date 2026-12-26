@@ -12,6 +12,7 @@
 #include "domain/track_matching.hpp"
 #include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/presence.hpp"
+#include "infrastructure/paths/twin_names.hpp"
 #include "infrastructure/file_clock.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/long_paths.hpp"
@@ -406,6 +407,14 @@ std::optional<bool> sameFileOnStick(const std::string &a, const std::string &b, 
             }
             // One entry, which the other spelling, there as well, opens.
             folder /= listsOne ? ours[i] : theirs[i];
+        }
+        // A Mac opens "é" stored composed and decomposed as one name, and
+        // lists both decomposed: two files look like one from here (#479).
+        if (domain::accentsWrittenOtherwise(a, b)) {
+            NameListings listings;
+            if (troubleWithNames(first, &listings) || troubleWithNames(second, &listings)) {
+                return std::nullopt;
+            }
         }
         return true;
     } catch (const std::exception &) {

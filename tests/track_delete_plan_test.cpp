@@ -222,7 +222,8 @@ int main(int argc, char **argv)
             fs::remove(opens);
         }
         require(plan.fileUnsure && plan.twoFiles, "two files that are there: the plan says so");
-        requireRefusal(plan, QStringLiteral("\n1. Rename or remove one of them on your computer.\n2. Check the stick again"), true);
+        requireRefusal(plan, QStringLiteral("\n1. Rename or remove one of them %1.\n2. Check the stick again")
+                                    .arg(QLatin1String(infrastructure::paths::RenameTwinWhere)), true);
         std::cout << "case 5 (a third spelling beside a file no library names) OK\n";
     }
 

@@ -100,6 +100,7 @@
 #include <djinterop/djinterop.hpp>
 
 #include "application/path_key.hpp"
+#include "application/use_cases/sync_libraries.hpp"
 #include "domain/track.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/delete_tracks_change.hpp"
@@ -1150,6 +1151,63 @@ int main(int argc, char **argv)
                 paths::setFolderListingRuleForTesting({});
             } else {
                 std::cout << "case 14: SKIPPED the accents on a disk that takes both forms for one name\n";
+            }
+        }
+
+        // What a Mac makes of those two on exFAT and FAT32 (#479): it lists
+        // both decomposed and opens both as one file. Played here by two
+        // names of one file (a hard link), one taken off the listing. With
+        // no second file in the folder it is one file all the same.
+        {
+            const std::string composed = "Caf\xC3\xA9";
+            const std::string decomposed = "Cafe\xCC\x81";
+            const fs::path folder = contents / "AsAMac";
+            const fs::path file = folder / pathFromUtf8(composed + ".mp3");
+            const fs::path other = folder / pathFromUtf8(decomposed + ".mp3");
+            const fs::path capitals = folder / "CAFE.mp3";
+            write(file, "one");
+            std::error_code ec;
+            fs::create_hard_link(file, other, ec);
+            if (!ec) {
+                fs::create_hard_link(file, folder / "cafe.mp3");
+                fs::create_hard_link(file, capitals);
+                paths::setFolderListingRuleForTesting([&](const fs::path &listed, std::set<std::string> &names) {
+                    if (listed == folder) {
+                        names.erase(composed + ".mp3");
+                        names.erase("CAFE.mp3");
+                    }
+                });
+                paths::FolderNames folders;
+                for (const auto &ask : {paths::sameFileOnStick, paths::isRowOfFile}) {
+                    require(!ask(pathToUtf8(file), pathToUtf8(other), folders) && !ask(pathToUtf8(other), pathToUtf8(file), folders),
+                            "14: two names listed and one file opened: which is meant cannot be answered");
+                    require(ask(pathToUtf8(capitals), pathToUtf8(folder / "cafe.mp3"), folders) == std::optional<bool>(true),
+                            "14: capitals alone are one file, as before");
+                }
+                require(application::SyncLibraries::sameFileOnDisk(pathToUtf8(file), pathToUtf8(other)) == std::optional<bool>(false),
+                        "14: Sync does not pair the two rows");
+                require(application::SyncLibraries::sameFileOnDisk(pathToUtf8(capitals), pathToUtf8(folder / "cafe.mp3"))
+                            == std::optional<bool>(true),
+                        "14: Sync pairs capitals, as before");
+                paths::setFolderListingRuleForTesting({});
+
+                // The same for a folder on the way.
+                const fs::path ours = contents / "AsAMacFolders" / pathFromUtf8(composed);
+                const fs::path theirs = contents / "AsAMacFolders" / pathFromUtf8(decomposed);
+                write(ours / "x.mp3", "one");
+                write(theirs / "x.mp3", "two");
+                paths::setFolderListingRuleForTesting([&](const fs::path &listed, std::set<std::string> &names) {
+                    if (listed == ours.parent_path()) {
+                        names.erase(composed);
+                    }
+                });
+                paths::FolderNames named;
+                require(paths::sameFileOnStick(pathToUtf8(ours / "x.mp3"), pathToUtf8(theirs / "x.mp3"), named)
+                            == std::optional<bool>(true),
+                        "14: two folders this computer opens apart are no trouble");
+                paths::setFolderListingRuleForTesting({});
+            } else {
+                std::cout << "case 14: SKIPPED the two names of a Mac on a disk that takes both forms for one name\n";
             }
         }
 

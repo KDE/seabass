@@ -206,7 +206,7 @@ TestCase {
         const one = findChild(rows.itemAt(0), "unsureTracksNote");
         verify(one.visible, "the note shows");
         compare(one.text, "1 track stays as it is: two files on the stick have almost the same name, and Seabass cannot tell "
-                + "which one it means.\n1. Rename or remove one of them on your computer.\n"
+                + "which one it means.\n1. Rename or remove one of them " + (Qt.platform.os === "osx" ? "on a Windows or Linux computer" : "on your computer") + ".\n"
                 + "2. Check the stick again, settle what Library Health lists as missing, and Save.\n"
                 + "3. Then follow the library again.");
         const some = findChild(rows.itemAt(1), "unsureTracksNote").text;

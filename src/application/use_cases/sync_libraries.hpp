@@ -16,7 +16,9 @@
 #include "application/ports/progress_reporter.hpp"
 #include "domain/sync_planning.hpp"
 #include "domain/track.hpp"
+#include "domain/track_matching.hpp"
 #include "infrastructure/long_paths.hpp"
+#include "infrastructure/paths/twin_names.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
 namespace seabass::application
@@ -37,6 +39,10 @@ public:
     // "AKKI (DE)/x.mp3" do; on a case-sensitive filesystem they are two
     // files or one name for nothing. A path that cannot be opened, or
     // decoded, tells nothing either way.
+    //
+    // A Mac opens two files that differ only in how an accent is stored as
+    // one. Such two are answered as two files: which row is which file's is
+    // not known, and "cannot tell" pairs them within one stick (#479).
     static std::optional<bool> sameFileOnDisk(const std::string &a, const std::string &b)
     {
         try {
@@ -45,6 +51,11 @@ public:
                                                           infrastructure::longPathSafe(pathFromUtf8(b)), ec);
             if (ec) {
                 return std::nullopt;
+            }
+            if (same && domain::accentsWrittenOtherwise(a, b)) {
+                infrastructure::NameListings listings;
+                return !infrastructure::troubleWithNames(pathFromUtf8(a), &listings)
+                    && !infrastructure::troubleWithNames(pathFromUtf8(b), &listings);
             }
             return same;
         } catch (const std::exception &) {

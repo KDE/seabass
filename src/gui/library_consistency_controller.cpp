@@ -3828,16 +3828,17 @@ void LibraryConsistencyController::deleteTracksInNoPlaylist(const QStringList &f
             + (twoFiles.size() == 1
                    ? QStringLiteral("\"%1\" stays: two files on the stick have almost the same name, and Seabass cannot "
                                     "tell which one it means.\n"
-                                    "1. Rename or remove one of them on your computer.\n"
+                                    "1. Rename or remove one of them %2.\n"
                                     "2. Check the stick again, settle what Library Health lists as missing, and Save.\n"
                                     "3. Then delete the track.")
-                         .arg(twoFiles.front())
+                         .arg(twoFiles.front(), QLatin1String(infrastructure::paths::RenameTwinWhere))
                    : QStringLiteral("%1 tracks stay: for each, two files on the stick have almost the same name, and "
                                     "Seabass cannot tell which one it means.\n"
-                                    "1. Rename or remove one of the two on your computer.\n"
+                                    "1. Rename or remove one of the two %2.\n"
                                     "2. Check the stick again, settle what Library Health lists as missing, and Save.\n"
                                     "3. Then delete the tracks.")
-                         .arg(twoFiles.size()));
+                         .arg(twoFiles.size())
+                         .arg(QLatin1String(infrastructure::paths::RenameTwinWhere)));
     }
     if (entries.empty()) {
         if (!leftOutWords.isEmpty()) {

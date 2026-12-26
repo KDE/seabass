@@ -3687,7 +3687,8 @@ int64_t OneLibraryCueWriter::addTrack(const NewTrack &track)
                     if (!same) {
                         throw std::invalid_argument("OneLibrary lists " + path + ", and Seabass cannot tell whether that is "
                                                     + contentPath + " or another file of almost the same name. Rename or "
-                                                    "remove one of the two on your computer, then add the track again.");
+                                                    "remove one of the two "
+                                                    + paths::RenameTwinWhere + ", then add the track again.");
                     }
                     if (*same) {
                         throw std::invalid_argument("onelibrary: a content row already names " + path);

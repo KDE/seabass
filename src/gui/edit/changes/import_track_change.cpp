@@ -1097,7 +1097,9 @@ bool engineRowIsFile(const std::string &rowPath, const std::string &engineLibrar
     }
     const fs::path resolved = (pathFromUtf8(engineLibraryDir) / pathFromUtf8(rowPath)).lexically_normal();
     if (application::samePath(pathToUtf8(resolved), pathToUtf8(pathFromUtf8(file).lexically_normal()))) {
-        return true;
+        // Not the row of another file of almost the same name (#479).
+        infrastructure::paths::FolderNames folders;
+        return infrastructure::paths::isRowOfFile(pathToUtf8(resolved), file, folders) == std::optional<bool>(true);
     }
     // Spelled apart, one file all the same: a symlinked or bind-mounted
     // folder on one side. Asked of the files themselves, never an error.

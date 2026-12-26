@@ -1539,7 +1539,7 @@ TestCase {
                      + "changes until you Save.\n"
                      + "1 track stays: two files on the stick have almost the same name, and Seabass cannot tell which "
                      + "one it means.\n"
-                     + "1. Rename or remove one of them on your computer.\n"
+                     + "1. Rename or remove one of them " + (Qt.platform.os === "osx" ? "on a Windows or Linux computer" : "on your computer") + ".\n"
                      + "2. Check the stick again, settle what Library Health lists as missing, and Save.\n"
                      + "3. Then delete the track."},
             {tag: "two that each have two files",
@@ -1548,7 +1548,7 @@ TestCase {
              detail: "The playlist is deleted from Engine DJ. Nothing changes until you Save.\n"
                      + "2 tracks stay: for each, two files on the stick have almost the same name, and Seabass cannot "
                      + "tell which one it means.\n"
-                     + "1. Rename or remove one of the two on your computer.\n"
+                     + "1. Rename or remove one of the two " + (Qt.platform.os === "osx" ? "on a Windows or Linux computer" : "on your computer") + ".\n"
                      + "2. Check the stick again, settle what Library Health lists as missing, and Save.\n"
                      + "3. Then delete the tracks."},
             {tag: "a library left alone",

@@ -12,6 +12,7 @@
 #include "application/ports/cancellation_token.hpp"
 #include "application/use_cases/tracks_to_delete.hpp"
 #include "gui/stick_catalogs.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
 
 namespace seabass::gui
 {
@@ -118,10 +119,10 @@ QString trackDeleteRefusal(const TrackDeletePlan &plan, const QString &title)
     if (plan.fileUnsure && plan.twoFiles) {
         return QStringLiteral("\"%1\" is not deleted: two files on the stick have almost the same name, and Seabass "
                               "cannot tell which one it means.\n"
-                              "1. Rename or remove one of them on your computer.\n"
+                              "1. Rename or remove one of them %2.\n"
                               "2. Check the stick again, settle what Library Health lists as missing, and Save.\n"
                               "3. Then delete the track.")
-            .arg(title);
+            .arg(title, QLatin1String(infrastructure::paths::RenameTwinWhere));
     }
     if (plan.fileUnsure) {
         return QStringLiteral("\"%1\" is not deleted: the stick may have more than one file of this name, with other "

@@ -13,11 +13,13 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <string>
 #include <system_error>
 
 #include "application/use_cases/backup_stick.hpp"
 #include "application/use_cases/restore_stick_backup.hpp"
+#include "application/use_cases/sync_libraries.hpp"
 #include "infrastructure/cleanup/pending_deletion_applier.hpp"
 #include "infrastructure/fs_remove.hpp"
 #include "infrastructure/paths/presence.hpp"
@@ -225,6 +227,18 @@ void run(const fs::path &volume)
         const fs::path folder = volume / c.folder;
         const std::string spelling = c.askA ? (c.capitals ? Capitals : Composed) : Decomposed;
         const fs::path asked = fileAt(c, folder, spelling);
+        // Whose row a catalog's path is: with both there it cannot be told,
+        // and with A alone either spelling is A (#479).
+        if (c.hasA) {
+            const std::string ofA = pathToUtf8(fileAt(c, folder, c.capitals ? Capitals : Composed));
+            const std::string ofB = pathToUtf8(fileAt(c, folder, Decomposed));
+            infrastructure::paths::FolderNames folders;
+            const std::optional<bool> told = c.hasB ? std::nullopt : std::optional<bool>(true);
+            expect(infrastructure::paths::sameFileOnStick(ofA, ofB, folders) == told
+                       && infrastructure::paths::isRowOfFile(ofA, ofB, folders) == told
+                       && application::SyncLibraries::sameFileOnDisk(ofA, ofB) == std::optional<bool>(!c.hasB),
+                   std::string(c.folder) + ": the rows of " + (c.hasB ? "the two are not taken for each other's" : "A are its own"));
+        }
         // The product looks before it writes.
         std::string seen = infrastructure::lookAt(asked).isFile() ? "seen" : "not seen";
         if (c.hasA && c.hasB) {

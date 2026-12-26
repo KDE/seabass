@@ -1148,9 +1148,8 @@ QString rowNotToldWhy(const std::set<std::string> &formats)
 QString rowNotToldAdvice(const QString &then)
 {
     return QStringLiteral("If one of the two files is missing, copy it back to its folder. Otherwise rename or remove one of "
-                          "them on your computer. Then check the stick again, settle what Library Health lists as missing, "
-                          "Save, and %1.")
-        .arg(then);
+                          "them %1. Then check the stick again, settle what Library Health lists as missing, Save, and %2.")
+        .arg(QLatin1String(infrastructure::paths::RenameTwinWhere), then);
 }
 
 std::string rowNotToldReason(const std::set<std::string> &formats, const QString &then)
