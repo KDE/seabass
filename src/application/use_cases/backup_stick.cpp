@@ -1094,7 +1094,9 @@ std::string notReadHeadline(const BackupStickOutcome &outcome)
         return "This Mac cannot read some names on the stick (" + namedPlaces(outcome.placesNotRead)
             + "). The rest is backed up"
             + (outcome.keptUnseen > 0 ? ", and the copies the backup already had of them are kept." : ".")
-            + " Make the backup on a Windows or Linux computer, or rename them there.";
+            + " Make the backup on a Windows or Linux computer, or rename them there, then run Library Health if a "
+              "library lists them."
+            + readOnlyNote;
     }
     if (outcome.partOfStickNotRead) {
         const std::string places = namedPlaces(outcome.placesNotRead);

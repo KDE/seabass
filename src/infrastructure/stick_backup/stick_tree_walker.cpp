@@ -9,7 +9,9 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <map>
 #include <memory>
+#include <set>
 #include <system_error>
 #include <vector>
 
@@ -76,6 +78,11 @@ void notRead(TreeWalk &walk, const std::string &place, const std::error_code &ec
     }
 }
 
+bool hasAccent(std::string_view name)
+{
+    return std::any_of(name.begin(), name.end(), [](char c) { return static_cast<unsigned char>(c) >= 0x80; });
+}
+
 // A Mac, or a test that answers for one through sameEntryForTesting.
 bool asOnAMac()
 {
@@ -90,23 +97,45 @@ bool asOnAMac()
 // find it (#487): such a name is there, and was not read.
 bool isListedButNotFoundOnThisSystem(const std::string &name, const std::error_code &ec)
 {
-    return asOnAMac() && ec == std::errc::no_such_file_or_directory
-        && std::any_of(name.begin(), name.end(), [](char c) { return static_cast<unsigned char>(c) >= 0x80; });
+    return asOnAMac() && ec == std::errc::no_such_file_or_directory && hasAccent(name);
 }
 
 }  // namespace
 
 // Two names a Mac cannot tell apart are listed as one spelling, twice, and
 // both open the same one (#486): neither has been read, nor anything below.
+// A Mac also lists two names that differ in case as well, and may open the
+// first by both, as its FAT32 and exFAT drivers ignore case (#487).
 void leaveOutNamesListedTwice(TreeWalk &walk, const fs::path &root, bool onAMac)
 {
-    (void)root;
-    (void)onAMac;
-    std::vector<std::string> twice;
+    std::set<std::string> twice;
     for (std::size_t i = 1; i < walk.entries.size(); ++i) {
         const std::string &path = walk.entries[i].relativePath;
-        if (path == walk.entries[i - 1].relativePath && (twice.empty() || twice.back() != path)) {
-            twice.push_back(path);
+        if (path == walk.entries[i - 1].relativePath) {
+            twice.insert(path);
+        }
+    }
+    if (onAMac) {
+        std::map<std::string, std::vector<std::string>> folded;
+        for (const TreeEntry &entry : walk.entries) {
+            if (hasAccent(entry.relativePath)) {
+                folded[application::foldedText(entry.relativePath)].push_back(entry.relativePath);
+            }
+        }
+        for (const auto &[key, paths] : folded) {
+            for (std::size_t i = 1; i < paths.size(); ++i) {
+                if (paths[i] == paths[0]) {
+                    continue;
+                }
+                const fs::path first = root / seabass::pathFromUtf8(paths[0]);
+                const fs::path other = root / seabass::pathFromUtf8(paths[i]);
+                std::error_code ec;
+                // One file, or no way to tell.
+                if (sameEntryForTesting ? sameEntryForTesting(first, other) : (fs::equivalent(first, other, ec) || ec)) {
+                    twice.insert(paths[0]);
+                    twice.insert(paths[i]);
+                }
+            }
         }
     }
     const auto atOrBelow = [](const std::string &path, const std::string &place) {
@@ -120,10 +149,15 @@ void leaveOutNamesListedTwice(TreeWalk &walk, const fs::path &root, bool onAMac)
     }
     for (const std::string &place : outermost) {
         notRead(walk, place, std::make_error_code(std::errc::operation_not_supported));
+        if (!onAMac || !hasAccent(place)) {
+            walk.skipped.push_back(place + ": the folder lists this name twice, and only one of the two can be read. "
+                                           "Check the stick for errors");
+            continue;
+        }
         walk.unreadableNames.insert(place);
         walk.skipped.push_back(place + ": two names here differ only in how an accent is stored, and this Mac cannot tell "
                                        "them apart. Make the backup on a Windows or Linux computer, or rename one of the "
-                                       "two there");
+                                       "two there, then run Library Health if a library lists it");
     }
     const auto below = [&](const std::string &path) {
         return std::any_of(outermost.begin(), outermost.end(), [&](const std::string &place) { return atOrBelow(path, place); });
@@ -213,8 +247,35 @@ bool TreeWalk::couldNotLookAt(std::string_view relativePath) const
             }
         }
         const std::string composed = application::composedPathSpelling(std::string(relativePath));
-        return std::any_of(unreadableComposed.begin(), unreadableComposed.end(),
-                           [&](const std::string &place) { return covers(place, composed); });
+        if (std::any_of(unreadableComposed.begin(), unreadableComposed.end(),
+                        [&](const std::string &place) { return covers(place, composed); })) {
+            return true;
+        }
+    }
+    // Accents stored in an order the path key does not join (#487): in a
+    // folder with a name a Mac could not read, a name with an accent that
+    // the walk did not find, and all below it, is not known to be gone.
+    // Keeps too much rather than too little.
+    std::set<std::string_view> folders;
+    for (const std::string &name : unreadableNames) {
+        folders.insert(std::string_view(name).substr(0, name.rfind('/') + 1));  // path-ok: a stick-relative path
+    }
+    const auto found = [this](const std::string &path) {
+        const auto at = std::lower_bound(entries.begin(), entries.end(), path,
+                                         [](const TreeEntry &entry, const std::string &p) { return entry.relativePath < p; });
+        return at != entries.end() && at->relativePath == path;
+    };
+    for (std::size_t start = 0; !folders.empty();) {
+        const std::size_t slash = relativePath.find('/', start);  // path-ok: a stick-relative path
+        const std::string prefix(relativePath.substr(0, slash));
+        if (folders.count(relativePath.substr(0, start)) != 0 && hasAccent(prefix.substr(start)) && !found(prefix)
+            && !found(application::composedPathSpelling(prefix))) {
+            return true;
+        }
+        if (slash == std::string_view::npos) {
+            break;
+        }
+        start = slash + 1;
     }
     return false;
 }
@@ -409,7 +470,8 @@ TreeWalk walkStickTree(const fs::path &root, application::CancellationToken canc
             }
             walk.skipped.push_back(relative + ": "
                                    + (macName ? std::string("this Mac cannot open it, although its folder lists it. Make "
-                                                            "the backup on a Windows or Linux computer, or rename it there")
+                                                            "the backup on a Windows or Linux computer, or rename it "
+                                                            "there, then run Library Health if a library lists it")
                                               : statusEc.message()));
         };
         if (statusEc) {
