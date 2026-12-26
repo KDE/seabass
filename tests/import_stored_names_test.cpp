@@ -43,6 +43,7 @@
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
 
+#include "both_accent_forms.hpp"
 #include "engine_change_fixture.hpp"
 
 using namespace seabass;
@@ -123,14 +124,19 @@ void run(const fs::path &root, bool onVolume)
         pathToUtf8(root), {}, "2026-12-26", application::NullProgressReporter::instance(), application::CancellationToken::none());
     check(created.errorMessage.empty(), "the stick has empty libraries " + created.errorMessage);
 
+    // On a Mac's own disk the stored name opens the file as it is, and there
+    // is no second name to make, or to take away: that would be the file.
+    const bool secondName = !onVolume && testing::holdsBothAccentForms(root);
     // Off a Mac the stored name is made to open the file once the walk has
     // listed the folder and asks for it: a second name of the same file.
     const fs::path stored = root / "Music" / pathFromUtf8(FolderComposed);
     if (!onVolume) {
-        infrastructure::sameEntryForTesting = [file, stored](const fs::path &, const fs::path &) {
-            std::error_code there;
-            fs::create_directories(stored, there);
-            fs::create_hard_link(file, stored / pathFromUtf8(NameComposed), there);
+        infrastructure::sameEntryForTesting = [file, stored, secondName](const fs::path &, const fs::path &) {
+            if (secondName) {
+                std::error_code there;
+                fs::create_directories(stored, there);
+                fs::create_hard_link(file, stored / pathFromUtf8(NameComposed), there);
+            }
             return true;
         };
     }
@@ -147,7 +153,9 @@ void run(const fs::path &root, bool onVolume)
               "one of two names a Mac takes for one is left out, and why: "
                   + (doubted.notImported.empty() ? std::string("taken") : doubted.notImported[0].why));
         infrastructure::doubtAboutNameForTesting = nullptr;
-        fs::remove_all(stored);
+        if (secondName) {
+            fs::remove_all(stored);
+        }
     }
 
     // Taken where it is. On the volume offered as its folder too, so by what
@@ -174,7 +182,9 @@ void run(const fs::path &root, bool onVolume)
         check(fs::exists(file), "the file is there");
     }
     if (!onVolume) {
-        fs::remove_all(stored);
+        if (secondName) {
+            fs::remove_all(stored);
+        }
         infrastructure::sameEntryForTesting = [](const fs::path &, const fs::path &) { return true; };
     }
 

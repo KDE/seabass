@@ -25,6 +25,7 @@
 #include "infrastructure/paths/stored_name.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
+#include "both_accent_forms.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass;
@@ -164,10 +165,12 @@ int main(int argc, char **argv)
     // Two that a Mac lists alike: neither is taken for the other, even where
     // the composed name opens the entry.
     infrastructure::sameEntryForTesting = [](const fs::path &, const fs::path &) { return true; };
-    write(scratch / "twins" / pathFromUtf8(TwinComposed), "12345");
-    write(scratch / "twins" / pathFromUtf8(TwinDecomposed), "12345");
-    got = walked(scratch / "twins");
-    check(got == std::multiset<std::string>{TwinComposed, TwinDecomposed}, "two names listed alike stay as listed: " + said(got));
+    if (testing::holdsBothAccentForms(scratch)) {
+        write(scratch / "twins" / pathFromUtf8(TwinComposed), "12345");
+        write(scratch / "twins" / pathFromUtf8(TwinDecomposed), "12345");
+        got = walked(scratch / "twins");
+        check(got == std::multiset<std::string>{TwinComposed, TwinDecomposed}, "two names listed alike stay as listed: " + said(got));
+    }
 
     infrastructure::sameEntryForTesting = {};
 #if !defined(__APPLE__)
