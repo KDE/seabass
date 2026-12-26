@@ -901,7 +901,13 @@ private:
             if (eRows->second.size() != 1) {
                 continue;
             }
-            if (const auto same = spelledAs(paths, relativeOf(eRows->second.front()->filePath))) {
+            // Only a row of the key's own can be spelled as one of its
+            // tracks: one paired by name with the track that lost its file
+            // is another file, whose accents may still look alike (#488
+            // round 4, M1).
+            const Track *engineRow = eRows->second.front();
+            const bool ownKey = keyOf(*engineRow) == key;
+            if (const auto same = ownKey ? spelledAs(paths, relativeOf(engineRow->filePath)) : std::nullopt) {
                 rByKey[key] = rows->second[*same];
             } else {
                 notToldKeys.insert(key);
