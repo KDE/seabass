@@ -64,11 +64,6 @@ class LibraryEditSession : public QObject
     // Every page with changes staged, in order: Free Up Space's beside
     // another page's (#471), each saved and discarded as a part of its own.
     Q_PROPERTY(QStringList stagedOwners READ stagedOwners NOTIFY pendingChanged)
-    // The page whose changes the next save() takes, set at the press of a
-    // page's Save and used up by it, as backgroundTag is. With Free Up
-    // Space's changes staged beside another page's, that page's part alone
-    // is saved; "" or with one page's staged, everything is (#471).
-    Q_PROPERTY(QString partToSave READ partToSave WRITE setPartToSave)
     Q_PROPERTY(bool writing READ writing NOTIFY stateChanged)
     // The save running now was started by saveInBackground(): the page
     // that started it shows its progress itself, and the modal write
@@ -147,16 +142,16 @@ public:
     bool dirty() const { return !m_changes.empty(); }
     QString editorOwner() const { return m_editorOwner; }
     QStringList stagedOwners() const;
-    QString partToSave() const { return m_partToSave; }
-    void setPartToSave(const QString &owner) { m_partToSave = owner; }
     // Whether a staged change of a page other than Free Up Space reads
     // `place` on the stick, or something under it, when it is saved
     // (PendingChange::stickPlacesNeeded, sourcePaths): Free Up Space's row
     // for it cannot be ticked (#471).
     Q_INVOKABLE bool stagedChangeNeeds(const QString &place) const;
-    // How many of the staged changes the page `owner` saves or discards:
-    // its part beside the other (#471), else all of them.
+    // How many of the staged changes the page `owner` saves or discards,
+    // and what they are: its part, Free Up Space's or the other page's
+    // (#471), none when only the other part is staged.
     Q_INVOKABLE int pendingCountOf(const QString &owner) const;
+    Q_INVOKABLE QStringList pendingDescriptionsOf(const QString &owner) const;
     bool writing() const { return m_writing; }
     bool writingPassively() const { return m_writingPassively; }
     QString backgroundTag() const { return m_backgroundTag; }
@@ -354,11 +349,17 @@ public:
     // (PendingChange::onlyReordered); not in lastFoundDoneIds.
     QStringList lastReorderedIds() const { return m_lastReorderedIds; }
 
-    Q_INVOKABLE void save();
+    // `part` is the page whose Save it is (#471): with Free Up Space's
+    // changes staged beside another page's, only that page's part is
+    // saved, the other staying staged; nothing when that page has none.
+    // "" saves everything staged. The part goes with the call, so what
+    // starts it later (the Save a handler took, Carry On, its refusal and
+    // summary) is for the same part.
+    Q_INVOKABLE void save(const QString &part = QString());
     // The same save, for a page that shows the progress itself (an
     // import copying its tracks): writingPassively is true for as long
     // as writing is, and the user can carry on elsewhere meanwhile.
-    Q_INVOKABLE void saveInBackground();
+    Q_INVOKABLE void saveInBackground(const QString &part = QString());
     // The stick's write lock, taken already by a caller that wrote to the
     // stick before this save and must let nobody in between (an import
     // that copied its files ahead): the next save takes these instead of
@@ -385,12 +386,20 @@ public:
     // refused, or when the handler's caller says it will not save
     // (setSaveOwed(false, why), why saying so on screen).
     bool saveOwed() const { return m_saveOwed; }
+    // The part the owed Save was pressed for, "" for everything (two
+    // pages' Saves pressed, or one that named none): a save() that names no
+    // part while one is owed saves this one.
+    QString owedPart() const { return m_saveOwed ? m_owedPart : QString(); }
     QString owedSaveDropped() const { return m_owedSaveDropped; }
     void setSaveOwed(bool owed, const QString &droppedBecause = QString());
     Q_INVOKABLE void discard();
     // One page's part of what is staged, the rest staying (#471): all of
-    // it when only that page has changes staged.
-    Q_INVOKABLE void discardPart(const QString &owner);
+    // it when only that page has changes staged. While a save runs: the
+    // part that save is not writing goes now; the part it is writing only
+    // while it waits for its pulled stick (#229), which it then stops,
+    // and goes once it has. False when nothing could go: the save is
+    // writing that part.
+    Q_INVOKABLE bool discardPart(const QString &owner);
     Q_INVOKABLE void cancelWrite();
     // Stages one change that restores every backup the last save made,
     // then saves -- so undo gets the lock, the progress and the summary
@@ -492,6 +501,8 @@ private:
     // The changes of m_changes that reshape the playlist tree (true) or do
     // not (false), in their order.
     std::vector<std::shared_ptr<PendingChange>> changesReshapingTree(bool reshaping) const;
+    // A save waiting for its pulled stick that has written nothing (#229).
+    bool waitingForPulledStick() const;
     // Whether a change is in the part being saved (m_savingPart).
     bool inSavingPart(const PendingChange &change) const;
     // The changes of m_changes in the part being saved, in their order.
@@ -658,9 +669,14 @@ private:
     SaveHalf m_savingHalf = SaveHalf::None;
     // Free Up Space's changes staged beside another page's are saved as a
     // part of their own (#471): the page whose part this save takes, ""
-    // for a save of everything. The halves above split within the part.
-    QString m_partToSave;
+    // for a save of everything, from save()'s argument to the save's end
+    // (through Carry On's put-back). The halves above split within it.
     QString m_savingPart;
+    // The part of the Save a handler took (setSaveHandledBy), owedPart().
+    QString m_owedPart;
+    // discardPart() chose while the save of that part waited for its stick:
+    // the part that goes once the save has stopped (as m_discardAfterWrite).
+    QString m_discardPartAfterWrite;
     // placesStagedChangesNeed() folded, and the changes it was gathered from
     // (stagedChangeNeeds()).
     mutable application::PathsAtOrUnder m_needed;

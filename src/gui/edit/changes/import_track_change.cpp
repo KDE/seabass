@@ -645,13 +645,6 @@ QString ImportTrackChange::id() const
     return idFor(m_track.stickPath);
 }
 
-QString ImportTrackChange::owner() const
-{
-    // Browse stages it beside its playlist edits, which are "addcue"'s:
-    // one save holds the changes of one page.
-    return QStringLiteral("addcue");
-}
-
 QString ImportTrackChange::description() const
 {
     return QStringLiteral("Import \"%1\"").arg(subject());

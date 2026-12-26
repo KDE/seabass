@@ -1700,7 +1700,14 @@ void freeUpDiscardWhileWaiting(bool ownPart)
         auto ticket = prefetch.begin(pathToUtf8(stick.pioneer), readCancel, &reader, "test", nullptr);
         check(ticket.admitted(), name + ": a background read of the stick");
         const bool started = startPart(editing, FreeUpSpaceOwner);
-        check(started && editing.session->writing(), name + ": Free Up Space's part starts, and waits for the read");
+        check(started && editing.session->writing(), name + ": Free Up Space's part starts");
+        // In the stick's write scope before the stick goes: a pull before
+        // the save gets there is no pull it hears of.
+        const bool waitsForRead = started && tests::waitUntil([&] {
+            QCoreApplication::processEvents();
+            return editing.session->writeLabel().startsWith(QStringLiteral("Waiting for Seabass to finish reading"));
+        }, 10000);
+        check(waitsForRead, name + ": it waits for the read: " + editing.session->writeLabel().toStdString());
         prefetch.stickGone(pathToUtf8(stick.root));
         const bool waits = started && tests::waitUntil([&] {
             QCoreApplication::processEvents();

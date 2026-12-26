@@ -582,7 +582,10 @@ public:
     static QString unitKeyFor(const std::string &stickPath);
 
     QString id() const override;
-    QString owner() const override;
+    QString owner() const override { return importOwner(); }
+    // Browse stages it beside its playlist edits, which are "addcue"'s:
+    // one save holds the changes of one page.
+    static QString importOwner() { return QStringLiteral("addcue"); }
     QString description() const override;
     QString subject() const override;
     QString unit() const override;

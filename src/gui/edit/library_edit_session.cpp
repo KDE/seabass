@@ -889,7 +889,7 @@ QString LibraryEditSession::writeRefusalText() const
         .arg(stickName());
 }
 
-void LibraryEditSession::saveInBackground()
+void LibraryEditSession::saveInBackground(const QString &part)
 {
     // Set before save() so that the first stateChanged already says how
     // the save shows: the panel on the page, not the modal dialog. A save
@@ -898,7 +898,8 @@ void LibraryEditSession::saveInBackground()
     // given meanwhile is used up here, as save() would (#232).
     // The tag is the press's (SaveOverlayButton sets it just before): taken
     // here, whatever comes of it, so no tag outlives the press and a later
-    // save from a page that sets none runs untagged (#371).
+    // save from a page that sets none runs untagged (#371). The part is the
+    // call's own, and goes nowhere when the call does (#471).
     QString tag = std::exchange(m_backgroundTag, QString());
     if (m_writing) {
         m_carryOnConfirmed = false;
@@ -907,7 +908,7 @@ void LibraryEditSession::saveInBackground()
     m_writingPassively = true;
     m_savingTag = std::move(tag);
     m_savingStrongId = m_savingTag.isEmpty() ? QString() : m_registry->strongStickIdentityAt(stickRoot());
-    save();
+    save(part);
     if (!m_writing) {
         m_writingPassively = false;
         m_savingTag.clear();
@@ -916,7 +917,7 @@ void LibraryEditSession::saveInBackground()
     }
 }
 
-void LibraryEditSession::save()
+void LibraryEditSession::save(const QString &requested)
 {
     // Before anything is decided: a page with an edit still open in a
     // field stages it now, so the save writes what is on the screen. Not
@@ -927,30 +928,55 @@ void LibraryEditSession::save()
     }
     // Used up by this call, whatever comes of it.
     const bool carryOnConfirmed = std::exchange(m_carryOnConfirmed, false);
-    const QString part = std::exchange(m_partToSave, {});
     if (m_writing || m_changes.empty()) {
         return;
     }
     if (m_saveHandledBy) {
-        // Owed until the handler's caller saves or says it will not.
+        // Owed until the handler's caller saves or says it will not, for
+        // the part pressed (#471); a second page's Save pressed meanwhile
+        // makes it a save of everything.
+        m_owedPart = m_saveOwed && m_owedPart != requested ? QString() : requested;
         setSaveOwed(true);
         // A copy of it: the handler may unset itself.
         const std::function<void()> handler = m_saveHandledBy;
         handler();
         return;
     }
-    const auto refuse = [this, undoing](const QString &error) {
+    // The handler's caller saving the Save it took names no part: the
+    // part is the one that was pressed.
+    const bool owedSave = requested.isEmpty() && m_saveOwed;
+    // Free Up Space's changes beside another page's: the part of the page
+    // whose Save it is (#471). The other part stays staged, and is no part
+    // of this save's refusals, reads or summary. Set here and kept to the
+    // save's end.
+    m_savingPart = owedSave ? m_owedPart : requested;
+    const std::vector<std::shared_ptr<PendingChange>> inPart = changesInSavingPart();
+    if (inPart.empty()) {
+        // That page has nothing staged: nothing is saved, and a Save owed
+        // for it is owed no longer.
+        m_savingPart.clear();
+        if (owedSave) {
+            setSaveOwed(false);
+        }
+        return;
+    }
+    const auto refuse = [this, undoing, inPart](const QString &error) {
         m_saveOwed = false;
         m_owedSaveDropped.clear();
+        m_savingPart.clear();
+        int units = 0;
+        for (const auto &change : inPart) {
+            units += change->unitsWritten();
+        }
         // Same shape as the summary a real save produces: units, and the
         // change's own verb. Without the verb OperationSummaryDialog
         // falls back to "written", which is the wording this file's
-        // header exists to reject.
+        // header exists to reject. The part's own, as its save's would be.
         m_lastSummary = {{"written", 0},
-                         {"total", pendingUnits()},
-                         {"unit", m_changes.front()->unit()},
-                         {"verb", m_changes.front()->verb()},
-                         {"owner", m_changes.front()->owner()},
+                         {"total", units},
+                         {"unit", inPart.front()->unit()},
+                         {"verb", inPart.front()->verb()},
+                         {"owner", inPart.front()->owner()},
                          {"undo", undoing},
                          {"cancelled", false},
                          {"error", error}};
@@ -974,16 +1000,7 @@ void LibraryEditSession::save()
         refuse(QStringLiteral("no library path is known for this session"));
         return;
     }
-    // Free Up Space's changes beside another page's: the part of the page
-    // whose Save it is (#471). The other part stays staged, and is no part
-    // of this save's refusals or reads.
-    m_savingPart = stagedInParts() && !part.isEmpty() ? part : QString();
-    if (changesInSavingPart().empty()) {
-        m_savingPart.clear();
-        return;
-    }
-    if (const QString refusal = saveRefusal(changesInSavingPart()); !refusal.isEmpty()) {
-        m_savingPart.clear();
+    if (const QString refusal = saveRefusal(inPart); !refusal.isEmpty()) {
         refuse(refusal);
         return;
     }
@@ -996,8 +1013,9 @@ void LibraryEditSession::save()
     // All on quit, a background save, the sync baseline -- puts nothing
     // back.
     if (!undoing && saveFinishesInterruptedFirst()) {
-        // Carry On saves everything staged, as the cut-off save did.
-        m_savingPart.clear();
+        // The put-back is the same whichever part is saved after it: Carry
+        // On from one page's Save saves that page's part (#471), the other
+        // staying staged for its own.
         if (!carryOnConfirmed) {
             refuse(QStringLiteral("The last save to this stick did not finish. Nothing was written. Open the page "
                                   "with your changes and press Carry On: Seabass then puts back what that save "
@@ -1261,33 +1279,80 @@ bool LibraryEditSession::stagedChangeNeeds(const QString &place) const
     return m_needed.anyAtOrUnder(place.toStdString());
 }
 
+namespace
+{
+// Whether `change` is in the part the page `owner` saves and discards:
+// Free Up Space's, or the other page's (#471).
+bool inPartOf(const PendingChange &change, const QString &owner)
+{
+    return (change.owner() == FreeUpSpaceOwner) == (owner == FreeUpSpaceOwner);
+}
+}  // namespace
+
 int LibraryEditSession::pendingCountOf(const QString &owner) const
 {
-    if (!stagedInParts()) {
-        return pendingCount();
-    }
-    return static_cast<int>(std::count_if(m_changes.begin(), m_changes.end(), [&](const auto &change) {
-        return (change->owner() == FreeUpSpaceOwner) == (owner == FreeUpSpaceOwner);
-    }));
+    return static_cast<int>(
+        std::count_if(m_changes.begin(), m_changes.end(), [&](const auto &change) { return inPartOf(*change, owner); }));
 }
 
-void LibraryEditSession::discardPart(const QString &owner)
+QStringList LibraryEditSession::pendingDescriptionsOf(const QString &owner) const
 {
-    if (!stagedInParts()) {
+    QStringList lines;
+    for (const auto &change : m_changes) {
+        if (inPartOf(*change, owner)) {
+            lines << change->description();
+        }
+    }
+    return lines;
+}
+
+bool LibraryEditSession::discardPart(const QString &owner)
+{
+    if (!stagedInParts() && !m_writing) {
         discard();
-        return;
+        return true;
     }
     QStringList ids;
     for (const auto &change : m_changes) {
-        if ((change->owner() == FreeUpSpaceOwner) == (owner == FreeUpSpaceOwner)) {
+        if (inPartOf(*change, owner)) {
             ids << change->id();
         }
+    }
+    if (m_writing) {
+        const bool beingSaved = std::any_of(m_changes.begin(), m_changes.end(), [&](const auto &change) {
+            return inPartOf(*change, owner) && inSavingPart(*change);
+        });
+        if (beingSaved) {
+            // The save writes this part: it goes only while the save waits
+            // for its pulled stick and has written nothing (#229), after the
+            // save has stopped.
+            if (!waitingForPulledStick()) {
+                return false;
+            }
+            m_discardPartAfterWrite = owner;
+            cancelWrite();
+            return true;
+        }
+        // No part of the running save: its worker holds the changes it
+        // writes, and its end erases those by id.
+        if (ids.isEmpty()) {
+            return true;
+        }
+        const std::set<QString> wanted(ids.begin(), ids.end());
+        m_changes.erase(std::remove_if(m_changes.begin(), m_changes.end(),
+                                       [&](const auto &c) { return wanted.count(c->id()) > 0; }),
+                        m_changes.end());
+        updateOwner();
+        emit pendingChanged();
+        emit changesDiscarded();
+        return true;
     }
     const int before = static_cast<int>(m_changes.size());
     unstageAll(ids);
     if (static_cast<int>(m_changes.size()) != before) {
         emit changesDiscarded();
     }
+    return true;
 }
 
 void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> changes)
@@ -1348,6 +1413,7 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
     auto heldBefore = std::make_shared<std::map<std::string, LibraryCatalogCache::HeldStamp>>();
     m_pulledWhileWriting = false;
     m_discardAfterWrite = false;
+    m_discardPartAfterWrite.clear();
     // The stick this save writes, as it was when the session first knew
     // it: a stick that goes during the wait is written only if this very
     // one comes back to its place (#229).
@@ -2315,7 +2381,8 @@ void LibraryEditSession::onSaveFinished()
         const bool otherEditsLeft = std::any_of(m_changes.begin(), m_changes.end(), [this](const auto &c) {
             return inSavingPart(*c) && !c->reshapesPlaylistTree();
         });
-        const bool stopped = result.cancelled || m_cancelRequested || m_discardAfterWrite;
+        const bool stopped =
+            result.cancelled || m_cancelRequested || m_discardAfterWrite || !m_discardPartAfterWrite.isEmpty();
         if (finished && !stopped && !otherEditsLeft) {
             m_firstHalfSummary = summary;
             m_firstHalfSkippedIds = skippedIds;
@@ -2385,7 +2452,7 @@ void LibraryEditSession::onSaveFinished()
             }
             // A Discard pressed during the save drops them too: nothing
             // waits to be told of.
-            if (treeUnitsWaiting > 0 && !m_discardAfterWrite) {
+            if (treeUnitsWaiting > 0 && !m_discardAfterWrite && m_discardPartAfterWrite.isEmpty()) {
                 const bool userStopped = result.cancelled || m_cancelRequested;
                 addTreeEditsNotTriedNote(summary, userStopped ? TreeEditsNotTried::Cancelled
                                                   : !finished ? TreeEditsNotTried::Failed
@@ -2412,7 +2479,10 @@ void LibraryEditSession::onSaveFinished()
         m_firstHalfReorderedIds.clear();
     }
     m_savingHalf = SaveHalf::None;
-    m_savingPart.clear();
+    // Carry On's put-back keeps the part for the save after it (#471).
+    if (m_carryOn != CarryOn::Restoring) {
+        m_savingPart.clear();
+    }
     m_barFrom = 0;
     m_barTo = 0;
     // Where a note that says "the log" points: the stick's own, which the
@@ -2534,7 +2604,7 @@ void LibraryEditSession::onSaveFinished()
     m_registry->sessionStateChanged();
     m_heldStickLocks.reset();
     qCInfo(lcSave) << "session: emitting saveFinished";
-    if (m_discardAfterWrite) {
+    if (m_discardAfterWrite || !m_discardPartAfterWrite.isEmpty()) {
         // Discard Changes was chosen while it waited: said with its end,
         // since the changes go only after it.
         m_lastSummary.insert(QStringLiteral("discarded"), true);
@@ -2543,7 +2613,11 @@ void LibraryEditSession::onSaveFinished()
     if (std::exchange(m_discardAfterWrite, false) || dedupLeftOut > 0) {
         // Discard Changes while the save waited for its stick (#229); the
         // groups a cancelled clean-up did not reach (above).
+        m_discardPartAfterWrite.clear();
         discard();
+    } else if (const QString part = std::exchange(m_discardPartAfterWrite, {}); !part.isEmpty()) {
+        // One page's part, discarded while its save waited (#471).
+        discardPart(part);
     }
     releaseLockIfUnneeded();
 }
@@ -2593,9 +2667,10 @@ void LibraryEditSession::startCarryOn()
     // user's save throughout.
     m_carryOn = CarryOn::Comparing;
     const quint64 generation = ++m_carryOnGeneration;
-    m_savingUnit = countedFirst(m_changes).unit();
-    m_savingVerb = countedFirst(m_changes).verb();
-    m_savingOwner = m_changes.front()->owner();
+    const std::vector<std::shared_ptr<PendingChange>> part = changesInSavingPart();
+    m_savingUnit = countedFirst(part).unit();
+    m_savingVerb = countedFirst(part).verb();
+    m_savingOwner = part.front()->owner();
     m_savingUndo = true;
     m_writeCancel = application::CancellationToken();
     m_cancelRequested = false;
@@ -2840,7 +2915,7 @@ void LibraryEditSession::carryOnChecked(quint64 generation, const std::vector<st
     // Asked again: the stick may have gone, or another task taken it,
     // while it was looked at.
     bool saysStaged = false;
-    if (const QString refusal = saveRefusal(m_changes, &saysStaged); !refusal.isEmpty()) {
+    if (const QString refusal = saveRefusal(changesInSavingPart(), &saysStaged); !refusal.isEmpty()) {
         endCarryOn(refusal.trimmed(), false, true, saysStaged);
         return;
     }
@@ -2877,8 +2952,13 @@ void LibraryEditSession::endCarryOn(const QString &error, bool cancelled, bool r
         }
         said += saysStaged ? QStringLiteral(".") : QStringLiteral(". Your changes were not saved and are still staged.");
     }
+    int units = 0;
+    for (const auto &change : changesInSavingPart()) {
+        units += change->unitsWritten();
+    }
+    m_savingPart.clear();
     QVariantMap summary = {{"written", 0},
-                           {"total", pendingUnits()},
+                           {"total", units},
                            {"skipped", 0},
                            {"unit", m_savingUnit},
                            {"verb", m_savingVerb},
@@ -2913,12 +2993,15 @@ void LibraryEditSession::endCarryOn(const QString &error, bool cancelled, bool r
     m_registry->sessionStateChanged();
     m_heldStickLocks.reset();
     qCInfo(lcSave) << "session: emitting saveFinished (the changes after an interrupted save were not saved)";
-    if (m_discardAfterWrite) {
+    if (m_discardAfterWrite || !m_discardPartAfterWrite.isEmpty()) {
         m_lastSummary.insert(QStringLiteral("discarded"), true);
     }
     emit saveFinished(m_lastSummary);
     if (std::exchange(m_discardAfterWrite, false)) {
+        m_discardPartAfterWrite.clear();
         discard();
+    } else if (const QString part = std::exchange(m_discardPartAfterWrite, {}); !part.isEmpty()) {
+        discardPart(part);
     }
     releaseLockIfUnneeded();
 }
@@ -3028,12 +3111,17 @@ void LibraryEditSession::setSaveOwed(bool owed, const QString &droppedBecause)
     m_registry->sessionStateChanged();
 }
 
+bool LibraryEditSession::waitingForPulledStick() const
+{
+    return m_waitedForStick && m_waitedForStick->load() && !(m_waitOver && m_waitOver->load());
+}
+
 void LibraryEditSession::discard()
 {
     if (m_writing) {
         // A save waiting for its pulled stick (#229) has written nothing:
         // it stops, and the changes go once it has.
-        if (m_waitedForStick && m_waitedForStick->load() && !(m_waitOver && m_waitOver->load())) {
+        if (waitingForPulledStick()) {
             m_discardAfterWrite = true;
             cancelWrite();
         }

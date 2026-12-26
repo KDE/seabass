@@ -57,8 +57,11 @@ Page {
         onActivated: cleanupController.unstageAll()
     }
 
+    // Of this page's part: Free Up Space's changes beside it are saved by
+    // their own Save, not this one (#471).
     readonly property bool dedupOnlyStaged: cleanupController.stagedCount > 0 && editHost.session !== null
-        && editHost.session !== undefined && editHost.session.pendingCount === cleanupController.stagedCount
+        && editHost.session !== undefined
+        && (editHost.session.pendingCount, editHost.session.pendingCountOf("cleanup")) === cleanupController.stagedCount
 
     // Edit mode for this library: session, floating Save, leave guard.
     EditSessionHost {

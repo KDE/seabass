@@ -27,6 +27,7 @@
 #include "domain/playlist_choice.hpp"
 #include "domain/track_import_plan.hpp"
 #include "gui/edit/changes/edited_file.hpp"
+#include "gui/edit/changes/free_up_space_changes.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "gui/edit/changes/restore_analysis_change.hpp"
@@ -2429,7 +2430,11 @@ void TrackImportController::saveAhead()
     m_session->setHeldStickLocks(m_aheadLocks);
     m_aheadSaving = true;
     emit aheadChanged();
-    m_session->saveInBackground();
+    // Its own part, beside Free Up Space's (#471): Free Up Space's too only
+    // when its Save was the one pressed meanwhile.
+    const bool everything = m_session->saveOwed()
+        && (m_session->owedPart().isEmpty() || m_session->owedPart() == FreeUpSpaceOwner);
+    m_session->saveInBackground(everything ? QString() : ImportTrackChange::importOwner());
     if (m_aheadSaving && m_session && !m_session->writing()) {
         m_aheadSaving = false;
         if (m_session->saveOwed()) {

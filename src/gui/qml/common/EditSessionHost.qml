@@ -633,19 +633,17 @@ Item {
         internal.runAfterDiscard();
     }
     // This page's part of what is staged, the other page's staying (#471).
+    // False when the session could not discard it: a save is writing it.
     function discardOwn() {
         if (host.feature.length > 0 && typeof host.session.discardPart === "function") {
-            host.session.discardPart(host.feature);
-        } else {
-            host.session.discard();
+            return host.session.discardPart(host.feature) !== false;
         }
+        host.session.discard();
+        return true;
     }
     // This page's part saved, as its Save button saves it.
     function saveOwn() {
-        if (host.feature.length > 0 && "partToSave" in host.session) {
-            host.session.partToSave = host.feature;
-        }
-        host.session.save();
+        host.session.save(host.feature);
     }
 
     MessageDialog {
@@ -663,7 +661,11 @@ Item {
                 return "";
             }
             const shown = 3;
-            const lines = host.session.pendingDescriptions.slice(0, shown).map(line => "- " + line);
+            // This page's part only, as its Discard discards (#471).
+            const descriptions = host.feature.length > 0 && typeof host.session.pendingDescriptionsOf === "function"
+                ? (host.session.pendingDescriptions, host.session.pendingDescriptionsOf(host.feature))
+                : host.session.pendingDescriptions;
+            const lines = descriptions.slice(0, shown).map(line => "- " + line);
             if (discardDialog.count > shown) {
                 lines.push("- and " + (discardDialog.count - shown) + " more");
             }
@@ -702,8 +704,13 @@ Item {
             host.saveOwn();
         }
         onDiscardRequested: {
-            host.discardOwn();
-            internal.runPendingLeave();
+            // Refused while a save writes this page's part: the page stays,
+            // its changes neither gone nor said to be (#471).
+            if (host.discardOwn()) {
+                internal.runPendingLeave();
+            } else {
+                internal.dropPendingLeave();
+            }
         }
     }
 

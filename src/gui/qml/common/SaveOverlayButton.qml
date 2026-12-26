@@ -46,15 +46,12 @@ Item {
     }
     function saveNow() {
         // Free Up Space beside another page's changes: this page's part
-        // alone is saved (#471).
-        if (root.part.length > 0 && "partToSave" in root.session) {
-            root.session.partToSave = root.part;
-        }
+        // alone is saved, named with the save itself (#471).
         if (root.savesInBackground) {
             root.session.backgroundTag = root.backgroundTag;
-            root.session.saveInBackground();
+            root.session.saveInBackground(root.part);
         } else {
-            root.session.save();
+            root.session.save(root.part);
         }
     }
 
@@ -73,9 +70,35 @@ Item {
     // The page whose part of the staged changes this button saves (#471):
     // EditSessionHost.feature.
     property string part: ""
+    readonly property bool countsPart: root.hasSession && root.part.length > 0
+        && typeof root.session.pendingCountOf === "function"
     readonly property int pendingCount: !root.hasSession ? 0
-        : root.part.length > 0 && typeof root.session.pendingCountOf === "function"
-          ? (root.session.pendingCount, root.session.pendingCountOf(root.part)) : root.session.pendingCount
+        : root.countsPart ? (root.session.pendingCount, root.session.pendingCountOf(root.part)) : root.session.pendingCount
+    // What this Save saves: the page's part alone (#471).
+    readonly property var pendingDescriptions: !root.hasSession ? []
+        : root.countsPart && typeof root.session.pendingDescriptionsOf === "function"
+          ? (root.session.pendingDescriptions, root.session.pendingDescriptionsOf(root.part))
+          : root.session.pendingDescriptions
+    // Three lines, each trimmed. Eight full descriptions was a wall
+    // of text hanging off a button, and a cleanup description is a
+    // long sentence naming a track, a filename and a cue count, so
+    // eight of them covered a good part of the window and told you
+    // less than the count already did. The tooltip's job is "what am
+    // I about to save"; the page itself lists the detail.
+    readonly property string toolTipText: {
+        if (root.locked) return root.lockedText;
+        if (root.blocked) return root.blockedToolTip;
+        if (!root.hasSession) return "";
+        if (root.pendingCount === 0) return "No unsaved changes";
+        const shown = 3;
+        const lines = root.pendingDescriptions.slice(0, shown).map(line =>
+            "- " + (line.length > 64 ? line.substring(0, 63) + "\u2026" : line));
+        if (root.pendingCount > shown) {
+            lines.push("- and " + (root.pendingCount - shown) + " more");
+        }
+        return root.label + ": " + root.plural(root.pendingCount, "change", "changes") + " " + root.destinationPhrase + "\n"
+             + lines.join("\n");
+    }
     // Not now: the page is working out anew what is staged, and a save
     // would write what was staged before.
     property bool held: false
@@ -196,26 +219,6 @@ Item {
 
         ToolTip.visible: hovered
         ToolTip.delay: 400
-        // Three lines, each trimmed. Eight full descriptions was a wall
-        // of text hanging off a button -- and a cleanup description is a
-        // long sentence naming a track, a filename and a cue count, so
-        // eight of them covered a good part of the window and told you
-        // less than the count already did. The tooltip's job is "what am
-        // I about to save"; the page itself lists the detail.
-        ToolTip.text: {
-            if (root.locked) return root.lockedText;
-            if (root.blocked) return root.blockedToolTip;
-            if (!root.hasSession) return "";
-            if (root.pendingCount === 0) return "No unsaved changes";
-            var shown = 3;
-            var lines = root.session.pendingDescriptions.slice(0, shown).map(function (line) {
-                return "- " + (line.length > 64 ? line.substring(0, 63) + "\u2026" : line);
-            });
-            if (root.pendingCount > shown) {
-                lines.push("- and " + (root.pendingCount - shown) + " more");
-            }
-            return root.label + ": " + root.plural(root.pendingCount, "change", "changes") + " " + root.destinationPhrase + "\n"
-                 + lines.join("\n");
-        }
+        ToolTip.text: root.toolTipText
     }
 }
