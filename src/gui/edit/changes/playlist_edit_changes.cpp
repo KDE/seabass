@@ -2008,8 +2008,10 @@ MovedPlaylistsNow movedPlaylistsNow(const QString &pioneerRoot, const QString &e
     MovedPlaylistsNow now;
     const std::string pioneer = pioneerRoot.toStdString();
     const std::string engine = enginePath.toStdString();
-    std::vector<domain::PlaylistCatalog> catalogs;
+    // Anything but a cancel that stops the reads or the fold (the pairing
+    // file, a library's playlists) means it cannot tell.
     try {
+        std::vector<domain::PlaylistCatalog> catalogs;
         for (const char *format : {"rekordbox", "onelibrary", "engine"}) {
             const std::string_view f(format);
             const bool there = f == "engine"      ? hasEngineDatabase(engine)
@@ -2021,22 +2023,22 @@ MovedPlaylistsNow movedPlaylistsNow(const QString &pioneerRoot, const QString &e
                                                 application::NullProgressReporter::instance(), cancel)});
             }
         }
+        // Folded as the check folds them.
+        const std::vector<domain::Track> *engineTracks = nullptr;
+        for (const auto &catalog : catalogs) {
+            engineTracks = catalog.format == "engine" ? &catalog.tracks : engineTracks;
+        }
+        std::vector<domain::UnsureTracksChild> unsure;
+        for (auto &catalog : catalogs) {
+            foldPairedTracksChildren(catalog.tracks, catalog.format, pioneer, engineTracks, engine, &unsure);
+        }
+        now.moved = movedPlaylists(catalogs, pioneer, engine, unsure, &now.unknown);
     } catch (const application::OperationCancelled &) {
         throw;
     } catch (const std::exception &) {
+        now.moved.clear();
         now.unknown = true;
-        return now;
     }
-    // Folded as the check folds them.
-    const std::vector<domain::Track> *engineTracks = nullptr;
-    for (const auto &catalog : catalogs) {
-        engineTracks = catalog.format == "engine" ? &catalog.tracks : engineTracks;
-    }
-    std::vector<domain::UnsureTracksChild> unsure;
-    for (auto &catalog : catalogs) {
-        foldPairedTracksChildren(catalog.tracks, catalog.format, pioneer, engineTracks, engine, &unsure);
-    }
-    now.moved = movedPlaylists(catalogs, pioneer, engine, unsure, &now.unknown);
     return now;
 }
 
