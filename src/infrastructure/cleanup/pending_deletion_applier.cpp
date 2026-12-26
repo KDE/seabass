@@ -5,6 +5,7 @@
 #include "infrastructure/cleanup/pending_deletion_applier.hpp"
 
 #include "infrastructure/cleanup/stick_containment.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/fs_remove.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 
@@ -22,6 +23,24 @@ std::vector<PendingDeletionOutcome> applyPendingDeletions(const std::vector<Pend
     std::vector<PendingDeletionOutcome> outcomes;
     std::set<std::string> processed;
     paths::FolderNames folders;
+
+    // Windows doesn't delete a file that is open. Seabass's own player lets
+    // go of it, and another program is waited for, as at every other write.
+    // Looked at before each try: a stick pulled meanwhile has no file to
+    // remove, and that is not a deletion.
+    bool gone = false;
+    const auto removeWaiting = [&gone](const std::string &file, const fs::path &path, std::string &failure) {
+        gone = false;
+        const bool ended = retryWhileOpen(file, [&] {
+            std::error_code ec;
+            gone = !existsAsWindowsSaysIt(path, ec) && !ec;
+            return gone || removeEntry(file, failure);
+        });
+        if (!ended && lastReplaceFoundFileOpen()) {
+            failure = "another program has it open";
+        }
+        return ended;
+    };
 
     for (const auto &entry : safeToDelete) {
         // Between two files, never inside one: a file is either still
@@ -70,14 +89,14 @@ std::vector<PendingDeletionOutcome> applyPendingDeletions(const std::vector<Pend
             // in the manifest and is refused again on every pass.
             outcome.status = PendingDeletionOutcome::Status::Failed;
             outcome.failureReason = whyNotTheSticksOwn(way) + "; nothing deleted";
-        } else if (removeEntry(entry.filePath, failure)) {
+        } else if (removeWaiting(entry.filePath, path, failure)) {
             // removeEntry, not fs::remove: on macOS a track whose name
             // carries an accent comes back from a directory read
             // decomposed, and unlink takes only the composed spelling --
             // so the file survived and the person was told it had gone.
             // It prefixes the path itself and reports what it did, not
             // merely whether it unlinked something.
-            outcome.status = PendingDeletionOutcome::Status::Deleted;
+            outcome.status = gone ? PendingDeletionOutcome::Status::AlreadyAbsent : PendingDeletionOutcome::Status::Deleted;
             processed.insert(entry.filePath);
         } else {
             outcome.status = PendingDeletionOutcome::Status::Failed;

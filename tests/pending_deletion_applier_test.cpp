@@ -10,6 +10,7 @@
 #endif
 
 #include <cassert>
+#include <chrono>
 #include <set>
 #include <cstdio>
 #include <filesystem>
@@ -20,6 +21,7 @@
 #include <vector>
 
 #include "infrastructure/cleanup/pending_deletion_applier.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
@@ -498,6 +500,61 @@ int main()
         std::cout << "case: a file with its accent stored another way is left and its entry goes OK\n";
     }
 #endif
+
+    // A file that is open, which Windows doesn't delete: Seabass's own
+    // player is asked to let go of it, another program is waited for, and
+    // one that keeps it is named. A stick pulled during the wait has no file
+    // to remove, and nothing counts as deleted.
+    {
+        using Clock = std::chrono::steady_clock;
+        enum class Ends { PlayerLetsGo, OtherLetsGo, Never, Pulled };
+        for (const Ends ends : {Ends::PlayerLetsGo, Ends::OtherLetsGo, Ends::Never, Ends::Pulled}) {
+            // The case before may have left its file listed.
+            fs::remove(root / "held.tsv");
+            PendingDeletionManifest manifest(pathToUtf8(root / "held.tsv"));
+            const fs::path file = root / "Contents" / "held.mp3";
+            const std::string name = pathToUtf8(file);
+            touch(file);
+            PendingDeletion entry;
+            entry.filePath = name;
+            manifest.append(entry);
+            bool open = true;
+            int asked = 0;
+            const auto start = Clock::now();
+            seabass::infrastructure::letGoOfFile() = [&](const std::string &path) {
+                if (path == name && ++asked == 2 && ends == Ends::PlayerLetsGo) {
+                    open = false;
+                }
+            };
+            seabass::infrastructure::fileIsOpenForTesting() = [&](const std::string &path) {
+                if (path == name && open && Clock::now() - start > std::chrono::milliseconds(200)) {
+                    if (ends == Ends::Pulled) {
+                        fs::remove(file);
+                    }
+                    open = ends == Ends::Never;
+                }
+                return path == name && open;
+            };
+            const auto outcomes = applyPendingDeletions(manifest.list(), pathToUtf8(root), manifest);
+            seabass::infrastructure::letGoOfFile() = nullptr;
+            seabass::infrastructure::fileIsOpenForTesting() = nullptr;
+            assert(outcomes.size() == 1 && asked > 0);
+            using Status = PendingDeletionOutcome::Status;
+            const Status wanted = ends == Ends::Never ? Status::Failed
+                : ends == Ends::Pulled                ? Status::AlreadyAbsent
+                                                      : Status::Deleted;
+            if (outcomes[0].status != wanted) {
+                std::cerr << "held file, case " << static_cast<int>(ends) << ": status " << static_cast<int>(outcomes[0].status)
+                          << " " << outcomes[0].failureReason << "\n";
+            }
+            assert(outcomes[0].status == wanted);
+            assert(fs::exists(file) == (ends == Ends::Never));
+            assert(ends != Ends::Never || outcomes[0].failureReason == "another program has it open");
+            assert(manifest.list().size() == (ends == Ends::Never ? 1u : 0u));
+            fs::remove(file);
+        }
+        std::cout << "case: a file that is open is let go of or waited for, and named when it stays open OK\n";
+    }
 
     std::cout << "all cases passed\n";
     return 0;
