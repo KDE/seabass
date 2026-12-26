@@ -1848,6 +1848,15 @@ int main(int argc, char **argv)
             waiting.append(entry);
         }
         const std::string listBefore = testing::fileBytes(listFile);
+        // And noted as deleted, which its file stayed for.
+        const fs::path companion = infrastructure::paths::stickRekordboxBaselineMore(stick.root);
+        fs::create_directories(companion.parent_path());
+        std::string noteError;
+        assert(infrastructure::local::noteTracksDeleted(stick.root,
+                                                        {{"2026-12-25", "Hand Built", "Imported", 200, place.substr(1)},
+                                                         {"2026-12-25", "A", "Other", 4, "Contents/other.flac"}},
+                                                        [](const std::string &) {}, &noteError));
+        const std::string notesBefore = testing::fileBytes(companion);
         const auto unusedFiles = [&] {
             application::CatalogTracks catalogs;
             catalogs.rekordbox = infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)).readAll();
@@ -1881,10 +1890,13 @@ int main(int argc, char **argv)
         assert(unusedFiles().count(pathToUtf8(file)) == 0 && "Library Health and Free Up Space see it in use");
         assert(waiting.list().size() == 1 && waiting.list()[0].filePath == pathToUtf8(stick.root / "Contents" / "other.flac")
                && "in use again: no longer waiting to be deleted");
+        const auto notes = infrastructure::local::deletedTracks(stick.root);
+        assert(notes.size() == 1 && notes[0].title == "Other" && "nor noted as deleted; another's note stays");
         const SaveLoopResult undone = testing::undoSave(saved, stick.pioneerPath(), stick.enginePath());
         assert(undone.error.isEmpty() && countsOf(stick) == before);
         assert(untouched() && "Undo leaves the person's file");
         assert(testing::fileBytes(listFile) == listBefore && "and it waits again as before");
+        assert(testing::fileBytes(companion) == notesBefore && "and is noted as deleted again");
 
         // Gone by the save: no rows. Back by an Undo or not, it is never
         // listed as a file of the save.
