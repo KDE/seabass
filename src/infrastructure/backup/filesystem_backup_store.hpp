@@ -265,6 +265,14 @@ public:
     // what will be read -- so the stick's log gets it on every path. A
     // caller that holds the stick's log sets it.
     void setArchiveRepairLog(std::function<void(const std::string &note)> log) { m_archiveRepairLog = std::move(log); }
+    // Called in restore() after each file put back from the archive and
+    // each file removed that the save had created, with how many of how
+    // many (#482), so a caller can show a long restore moving. Called on
+    // the restoring thread, between files: keep it cheap.
+    void setRestoreProgress(std::function<void(std::size_t done, std::size_t total)> progress)
+    {
+        m_restoreProgress = std::move(progress);
+    }
     // Files the person said to put back although they changed since (#418),
     // by application::normalizedPathKey: restore() moves one back from where
     // the save put it whatever its size is now. Any other file of another
@@ -379,7 +387,8 @@ private:
                                  std::function<MayReplace()> &stillSame);
     bool restoreFromArchive(const std::filesystem::path &recordDir, const OpenedArchive &opened,
                             const std::vector<std::pair<std::string, std::string>> &entries,
-                            std::string *failure, std::size_t *filesWritten);
+                            std::string *failure, std::size_t *filesWritten,
+                            const std::function<void()> &afterFile);
     // Appends `filePaths` to the archive in `dir`, returns the entry
     // name / recorded path pairs actually written and the archive's new
     // size. Shared by backup() and addToArchive(). A file that cannot be
@@ -410,6 +419,7 @@ private:
     bool m_lastRestoreBackupUnreadable = false;
     std::string m_lastArchiveRepair;
     std::function<void(const std::string &)> m_archiveRepairLog;
+    std::function<void(std::size_t, std::size_t)> m_restoreProgress;
     std::optional<std::string> m_lastPreRestoreId;
     std::vector<Moved> m_lastRestoreMoves;
     bool m_lastRestoreLeftMoves = false;

@@ -10,6 +10,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <algorithm>
 #include <cassert>
 #include <filesystem>
 #include <fstream>
@@ -28,6 +29,7 @@
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/progress_reporter.hpp"
 #include "gui/edit/changes/restore_backups_change.hpp"
+#include "gui/edit/save_activity.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/edit/save_loop.hpp"
 #include "gui/qt_path.hpp"
@@ -933,6 +935,61 @@ int main()
         }
     }
     std::cout << "case 26 (a file that is damaged by the time the undo copies it) OK\n";
+
+    // 27. An undo of many files says how far it is while it puts them back,
+    //     to the page and to the save's watchdog, not only once the last is
+    //     back (#482): on a slow stick thousands of files took minutes of
+    //     silence, and the watchdog called that stuck.
+    {
+        const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_says_how_far");
+        const fs::path pioneer = scratch.path / "PIONEER";
+        const fs::path backupDir = scratch.path / "Seabass" / "backups";
+        constexpr std::size_t Files = 30;
+        std::vector<fs::path> files;
+        std::vector<std::string> paths;
+        for (std::size_t i = 0; i < Files; ++i) {
+            files.push_back(pioneer / "USBANLZ" / "P001" / ("ANLZ" + std::to_string(1000 + i) + ".DAT"));
+            write(files.back(), "before");
+            paths.push_back(seabass::pathToUtf8(files.back()));
+        }
+        const std::string id = FilesystemBackupStore(seabass::pathToUtf8(backupDir)).backup(paths, "unused-files").id;
+        for (const fs::path &file : files) {
+            write(file, "after");
+        }
+        const auto back = [&] {
+            return static_cast<std::size_t>(
+                std::count_if(files.begin(), files.end(), [](const fs::path &file) { return read(file) == "before"; }));
+        };
+        save_activity::Scope activity;
+        std::vector<std::pair<QString, std::size_t>> said;  // the status, and how many files were back then
+        QString watchdogSaw;
+        CancellationToken token;
+        const auto status = [&](const QString &text) {
+            if (text.startsWith(QStringLiteral("Putting back file"))) {
+                said.emplace_back(text, back());
+                if (watchdogSaw.isEmpty()) {
+                    watchdogSaw = save_activity::snapshot();
+                }
+            }
+        };
+        SaveContext ctx(token, application::NullProgressReporter::instance(), status,
+                        seabass::gui::pathToQString(pioneer), {});
+        const SaveLoopResult result = runSaveLoop(
+            {std::make_shared<RestoreBackupsChange>(
+                std::vector<UndoableBackup>{{seabass::gui::pathToQString(backupDir), QString::fromStdString(id)}})},
+            ctx);
+        const QString first = QStringLiteral("Putting back file 1 of %1").arg(Files);
+        const QString last = QStringLiteral("Putting back file %1 of %1").arg(Files);
+        if (!result.error.isEmpty() || back() != Files || said.size() < 2 || said.front() != std::make_pair(first, std::size_t{1})
+            || said.back() != std::make_pair(last, Files) || !watchdogSaw.contains(first)) {
+            std::cerr << "FAILED: an undo of many files says how far it is: " << said.size() << " said, first \""
+                      << (said.empty() ? std::string() : said.front().first.toStdString()) << "\" with "
+                      << (said.empty() ? 0 : said.front().second) << " back, the watchdog saw \""
+                      << watchdogSaw.toStdString() << "\" " << result.error.toStdString() << std::endl;
+            return 1;
+        }
+    }
+    std::cout << "case 27 (an undo of many files says how far it is while it puts them back) OK\n";
 
     std::cout << "restore_backups_change_test: all cases passed\n";
     return 0;

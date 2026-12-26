@@ -1434,7 +1434,8 @@ bool FilesystemBackupStore::settleBeforePuttingBack(const fs::path &recordDir, c
 
 bool FilesystemBackupStore::restoreFromArchive(const fs::path &recordDir, const OpenedArchive &opened,
                                                const std::vector<std::pair<std::string, std::string>> &entries,
-                                               std::string *failure, std::size_t *filesWritten)
+                                               std::string *failure, std::size_t *filesWritten,
+                                               const std::function<void()> &afterFile)
 {
     *filesWritten = 0;
     std::error_code ec;
@@ -1506,6 +1507,7 @@ bool FilesystemBackupStore::restoreFromArchive(const fs::path &recordDir, const 
             return false;
         }
         ++*filesWritten;
+        afterFile();
         constexpr std::int64_t Year2000 = 946'684'800;
         const std::int64_t recorded = opened.reader->entries()[index].mtimeUnix;
         if (recorded > Year2000) {
@@ -2306,7 +2308,19 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id, bool onlyCha
     }
 
     std::size_t filesWritten = 0;
-    bool restored = restoreFromArchive(dir, opened, manifest.entries, &m_lastRestoreError, &filesWritten);
+    // Each file put back or removed is said to the caller (#482): a restore
+    // of many files is a long wait, and silence through it looks stuck.
+    // Said after the file, so nothing about what is written, in which
+    // order or when it is flushed changes.
+    const std::size_t filesToDo = manifest.entries.size() + manifest.absent.size();
+    std::size_t filesDone = 0;
+    const auto afterFile = [&] {
+        ++filesDone;
+        if (m_restoreProgress) {
+            m_restoreProgress(filesDone, filesToDo);
+        }
+    };
+    bool restored = restoreFromArchive(dir, opened, manifest.entries, &m_lastRestoreError, &filesWritten, afterFile);
     // Then the files the record says were not there: the save created
     // them, and the stick it gives back has none. After the entries, so a
     // restore refused for a damaged entry removes nothing.
@@ -2350,6 +2364,7 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id, bool onlyCha
             break;
         }
         ++filesWritten;
+        afterFile();
     }
     // Then the moves checked above. Each noted in the pre-restore record
     // BEFORE it is made, as a save notes its own (SaveContext::noteMoved),

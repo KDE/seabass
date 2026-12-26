@@ -32,6 +32,7 @@
 #include "gui/edit/rekordbox_baseline_ledger.hpp"
 #include "infrastructure/local/rekordbox_baseline_file.hpp"
 #include "gui/edit/save_context.hpp"
+#include "gui/edit/save_activity.hpp"
 #include "infrastructure/backup/filesystem_backup_store.hpp"
 #include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/database_read_copy.hpp"
@@ -1180,6 +1181,20 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
                 at = QString::fromStdString(refusedAt);
             }
         }
+        // Each file put back is a sign of life for the save's watchdog, and
+        // the page hears of it a few times a second (#482): an undo of
+        // thousands of files takes minutes on a slow stick, and said
+        // nothing until the last was back. Not every file to the page, as
+        // a status also flushes the stick's log.
+        QElapsedTimer sincePuttingBackSaid;
+        store.setRestoreProgress([&ctx, &sincePuttingBackSaid](std::size_t done, std::size_t total) {
+            const QString text = QStringLiteral("Putting back file %L1 of %L2").arg(done).arg(total);
+            save_activity::stage(QStringLiteral("undo: ") + text);
+            if (!sincePuttingBackSaid.isValid() || sincePuttingBackSaid.elapsed() >= 250 || done == total) {
+                ctx.status(text);
+                sincePuttingBackSaid.start();
+            }
+        });
         const bool ok = checksOut && store.restore(it->id.toStdString());
         // The files this restore moved (#103) go back if a later restore
         // of this undo fails, or the save does: an undo is all or nothing
