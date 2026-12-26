@@ -878,6 +878,24 @@ int main()
                                         && c.header.key.rfind("track:", 0) == 0;
                                 }),
                     "and a row says so" + way);
+            // Round 4, S3: and says what is so. Nothing tells of two tracks.
+            require(says(p, "OneLibrary on this stick could not be read") && !says(p, "lists two tracks")
+                        && !says(p, "copy the missing file back"),
+                    "the row says OneLibrary could not be read, not that the stick lists two tracks" + way);
+        }
+        {
+            // The same in a playlist: rekordbox's "Peak" holds the track,
+            // Engine's does not hold its row. Nothing says the stick lists
+            // two tracks.
+            const std::vector<Track> engine{row("engine", "10", gone, 0)};
+            application::EngineUpdateStickFacts facts = factsWith(engine, false);
+            facts.rekordboxPlaylists = {PlaylistInfo{"Peak", false, 7}};
+            facts.enginePlaylists = {{"Peak", false, 1}};
+            const auto p = EngineUpdatePlanner::plan(application::buildEngineUpdateInput(
+                {row("rekordbox", "1", there, 5, {{"Peak", 1, 7}})}, engine, std::move(facts)));
+            require(says(p, "OneLibrary on this stick could not be read") && !says(p, "lists two tracks")
+                        && !says(p, "copy the missing file back"),
+                    "OneLibrary unread: no row of a playlist says the stick lists two tracks" + way);
         }
     }
 
