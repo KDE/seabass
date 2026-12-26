@@ -39,6 +39,7 @@
 #include "gui/edit/save_loop.hpp"
 #include "gui/qt_path.hpp"
 #include "infrastructure/backup/filesystem_backup_store.hpp"
+#include "infrastructure/content_stamp.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
@@ -700,6 +701,73 @@ int main()
               "changed with the same size and time while the undo copy waited, the save stops: "
                   + result.error.toStdString());
         check(!ran && read(stick.pdb) == theirs, "with nothing written");
+    }
+    // And past its first bytes in the same step, as a commit in WAL mode
+    // leaves the size, the time and the header (#492): seen all the same.
+    // Of m.db, copied already, and of export.pdb, not copied yet.
+    for (const bool copiedAlready : {true, false}) {
+        const std::string what = copiedAlready ? "copied" : "not copied";
+        const Stick stick(copiedAlready ? "one_step_copied" : "one_step_not_copied");
+        const fs::path &held = copiedAlready ? stick.pdb : stick.db;
+        const fs::path &theirs = copiedAlready ? stick.db : stick.pdb;
+        write(stick.pdb, std::string(5000, 'p'));
+        std::string changed = read(theirs);
+        check(changed.size() > 200, "the precondition: a file longer than its first bytes");
+        changed.back() = '!';
+        const testing::OneTimeStep step(1s);
+        std::atomic<int> asked{0};
+        infrastructure::fileIsOpenForTesting() = [&](const std::string &path) {
+            if (path != pathToUtf8(held)) {
+                return false;
+            }
+            if (++asked == 2) {
+                write(theirs, changed);
+            }
+            return asked < 4;
+        };
+        infrastructure::fileIsUnreadableForTesting() = [&](const std::string &path) {
+            return path == pathToUtf8(held) && asked < 4;
+        };
+        bool ran = false;
+        const SaveLoopResult result = stick.save(writesBoth(stick, ran));
+        letGo();
+        check(result.error.contains("was changed by another program"),
+              what + ", changed in the same step while the undo copy waited, the save stops: " + result.error.toStdString());
+        check(!ran && read(theirs) == changed, what + ": with nothing written");
+    }
+    {
+        // Held with no sharing at the first look, so its content was not
+        // read then: once let go it counts as the same, and from there on a
+        // write in the same step is seen.
+        const Stick stick("one_step_held_first");
+        const testing::OneTimeStep step(1s);
+        using infrastructure::ContentStamp;
+        const auto now = [&] { return infrastructure::StickDatabaseStamp::fileStamp(stick.db, 100); };
+        infrastructure::fileIsOpenForTesting() = [&](const std::string &path) { return path == pathToUtf8(stick.db); };
+        infrastructure::fileIsUnreadableForTesting() = infrastructure::fileIsOpenForTesting();
+        ContentStamp stamp = ContentStamp::of(stick.db);
+        check(stamp.wasHeld() && !stamp.whole(), "the precondition: held, so not read");
+        check(stamp.contentSince(stick.db, now()) == ContentStamp::Since::Same, "still held: not said to be changed");
+        letGo();
+        check(stamp.contentSince(stick.db, now()) == ContentStamp::Since::Same, "let go: the same as far as anything tells");
+        write(stick.db, stick.dbBefore.substr(0, stick.dbBefore.size() - 1) + "!");
+        check(stamp.contentSince(stick.db, now()) == ContentStamp::Since::Changed, "written after that: seen");
+    }
+    {
+        // Nobody writes: the same wait in one step ends in a save.
+        const Stick stick("one_step_nobody_writes");
+        const testing::OneTimeStep step(1s);
+        std::atomic<int> asked{0};
+        infrastructure::fileIsOpenForTesting() = [&](const std::string &path) {
+            return path == pathToUtf8(stick.pdb) && ++asked < 4;
+        };
+        infrastructure::fileIsUnreadableForTesting() = [&](const std::string &path) {
+            return path == pathToUtf8(stick.pdb) && asked < 4;
+        };
+        bool ran = false;
+        const SaveLoopResult result = stick.save(writesBoth(stick, ran));
+        letGo();
+        check(result.error.isEmpty() && ran, "held and not written, in one step: saved: " + result.error.toStdString());
     }
     {
         const Stick stick("changed_while_set_aside");

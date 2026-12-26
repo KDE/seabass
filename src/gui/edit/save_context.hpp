@@ -717,7 +717,7 @@ public:
             bool head = false;    // its first bytes count too
             bool own = false;     // a file the wait is for
             bool ownSet = false;  // or of the same database
-            infrastructure::StickDatabaseStamp::File before;
+            infrastructure::ContentStamp before;
         };
         void stamp(bool analysisFiles);
         // Notes the ones that changed; true when there was one. Notes none
@@ -1006,7 +1006,7 @@ private:
     struct Copied
     {
         std::string path;
-        infrastructure::StickDatabaseStamp::File before;
+        infrastructure::ContentStamp before;
         std::string whole;  // the hash of all it held then, if it was taken
     };
 
@@ -1041,6 +1041,10 @@ private:
     bool m_undoCopyOwed = false;
     bool m_undoCopyRetaking = false;
     void retakeUndoCopy();
+    // Whether `path` still holds what it did at `before`, which takes over
+    // the time it has now where only that moved.
+    infrastructure::ContentStamp::Since sinceNoted(const std::string &path, infrastructure::ContentStamp &before,
+                                                   const infrastructure::StickDatabaseStamp::File &now);
     // Whether `path`, stamped `before` and `now`, only has another time on
     // the same bytes: FAT rounds a time, and a program that closes a file
     // may set it. Told from the hash taken as the undo copy alongside began,

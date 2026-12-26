@@ -43,6 +43,7 @@
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "scratch_path.hpp"
+#include "one_time_step.hpp"
 
 using seabass::application::CancellationToken;
 using seabass::application::NullProgressReporter;
@@ -562,6 +563,23 @@ int main()
             assert(!watch.changed(false) && "nothing changed yet");
             put(song, "changed by another program");
             assert(watch.changed(false) && "a change to a name past 240 characters is seen");
+        }
+        // A write in the same step of the stick's time that leaves the size
+        // and the first bytes is seen too (#492), and an unwritten file is
+        // still the same at every look.
+        {
+            const std::string was(5000, 'a');
+            put(song, was);
+            const seabass::testing::OneTimeStep step(std::chrono::seconds(1));
+            SaveContext watched(CancellationToken(), noProgress, {}, seabass::gui::pathToQString(stick / "PIONEER"),
+                                QString());
+            watched.beginChange({});
+            watched.protectForThisChange(seabass::pathToUtf8(song));
+            SaveContext::WaitWatch watch(watched);
+            watch.begins({seabass::pathToUtf8(song)});
+            assert(!watch.changed(false) && !watch.changed(false) && watch.mayTry() && "nothing changed yet");
+            put(song, was.substr(0, 4999) + "b");
+            assert(watch.changed(false) && "a change past the first bytes in the same step is seen");
         }
         std::cout << "case 9 (past MAX_PATH: a rollback restores, a database brings its -wal) OK\n";
     }

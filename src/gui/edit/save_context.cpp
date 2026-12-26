@@ -1301,7 +1301,7 @@ bool SaveContext::startUndoCopyInBackground(const std::vector<BackupTarget> &tar
     for (const auto *byLabelOf : {&plan.byLabel, &plan.absentByLabel}) {
         for (const auto &entry : *byLabelOf) {
             for (const std::string &file : entry.second) {
-                before.push_back({file, infrastructure::StickDatabaseStamp::fileStamp(pathFromUtf8(file), 100)});
+                before.push_back({file, infrastructure::ContentStamp::of(pathFromUtf8(file)), {}});
             }
         }
     }
@@ -1311,7 +1311,7 @@ bool SaveContext::startUndoCopyInBackground(const std::vector<BackupTarget> &tar
     // aside right after this, from what the system has just read.
     std::vector<std::pair<std::uintmax_t, Copied *>> bySize;
     for (Copied &file : before) {
-        bySize.emplace_back(file.before.size, &file);
+        bySize.emplace_back(file.before.stamp.size, &file);
     }
     std::sort(bySize.begin(), bySize.end());
     const std::uintmax_t budget = undoCopyHashBudgetForTesting().value_or(infrastructure::WholeFileStampBudget);
@@ -1325,14 +1325,14 @@ bool SaveContext::startUndoCopyInBackground(const std::vector<BackupTarget> &tar
         if (m_cancel.cancelled()) {
             break;
         }
-        if (!file->before.present || size > left) {
+        if (!file->before.stamp.present || size > left) {
             continue;
         }
         left -= size;
         ++hashed;
         const fs::path path = pathFromUtf8(file->path);
         const auto whole = infrastructure::stampWholeFile(path, true).db;
-        if (whole.headRead && infrastructure::StickDatabaseStamp::fileStamp(path, 100) == file->before) {
+        if (whole.headRead && infrastructure::StickDatabaseStamp::fileStamp(path, 100) == file->before.stamp) {
             file->whole = whole.head;
         }
     }
@@ -1444,18 +1444,11 @@ void SaveContext::retakeUndoCopy()
             }
             const auto differs = [this, &file, &notLookedAt] {
                 const auto now = infrastructure::StickDatabaseStamp::fileStamp(pathFromUtf8(file.path), 100);
-                if (now.sameAsFarAsRead(file.before)) {
-                    return false;
-                }
-                if (!now.looked || !file.before.looked) {
+                const auto since = sinceNoted(file.path, file.before, now);
+                if (since == infrastructure::ContentStamp::Since::CannotTell) {
                     notLookedAt = pathToUtf8(pathFromUtf8(file.path).filename());
-                    return false;
                 }
-                if (!onlyTimeMoved(file.path, file.before, now)) {
-                    return true;
-                }
-                file.before = now;  // not hashed again by the second look
-                return false;
+                return since == infrastructure::ContentStamp::Since::Changed;
             };
             // Again once the stick is known to be there: one that went is
             // nobody's change.
@@ -1482,6 +1475,23 @@ void SaveContext::retakeUndoCopy()
     log().record("save: undo copy of " + std::to_string(m_undoCopyFiles)
                  + " file(s) taken again, after another program had one of them open");
     noteChangeTimeNotEdit(secondsSince(started));
+}
+
+infrastructure::ContentStamp::Since SaveContext::sinceNoted(const std::string &path, infrastructure::ContentStamp &before,
+                                                            const infrastructure::StickDatabaseStamp::File &now)
+{
+    using Since = infrastructure::ContentStamp::Since;
+    if (now.sameAsFarAsRead(before.stamp)) {
+        return before.contentSince(pathFromUtf8(path), now);
+    }
+    if (!now.looked || !before.stamp.looked) {
+        return Since::CannotTell;
+    }
+    if (!onlyTimeMoved(path, before.stamp, now)) {
+        return Since::Changed;
+    }
+    before = infrastructure::ContentStamp::of(pathFromUtf8(path), now);  // not compared with the old time again
+    return Since::Same;
 }
 
 bool SaveContext::onlyTimeMoved(const std::string &path, const infrastructure::StickDatabaseStamp::File &before,
@@ -2141,7 +2151,14 @@ void SaveContext::noteBeforeCopying(const std::string &file)
     const std::string key = application::normalizedPathKey(file);
     // One this change may have written already is not compared.
     if (!m_protected.contains(key) && !m_copied.contains(key)) {
-        m_copied.emplace(key, Copied{file, infrastructure::StickDatabaseStamp::fileStamp(pathFromUtf8(file), 100)});
+        // Nobody else writes a scratch copy: its content is not read for this.
+        infrastructure::ContentStamp before;
+        if (isScratchCopy(file)) {
+            before.stamp = infrastructure::StickDatabaseStamp::fileStamp(pathFromUtf8(file), 100);
+        } else {
+            before = infrastructure::ContentStamp::of(pathFromUtf8(file));
+        }
+        m_copied.emplace(key, Copied{file, std::move(before), {}});
     }
 }
 
@@ -2149,18 +2166,21 @@ void SaveContext::noteSizeAndTimeBeforeCopying(const std::string &file)
 {
     const std::string key = application::normalizedPathKey(file);
     if (!m_protected.contains(key) && !m_copied.contains(key)) {
-        infrastructure::StickDatabaseStamp::File stamp = infrastructure::StickDatabaseStamp::fileStamp(pathFromUtf8(file), 0);
-        if (stamp.present && fs::file_time_type::clock::now() - stamp.modified < std::chrono::seconds(2)) {
-            // Written in the last two seconds: FAT keeps times in steps of
-            // two, so a rewrite of the same size now could keep this time.
-            // Its head is read now as well; there are few such files.
-            stamp = infrastructure::StickDatabaseStamp::fileStamp(pathFromUtf8(file), 100);
+        infrastructure::ContentStamp before;
+        before.stamp = infrastructure::StickDatabaseStamp::fileStamp(pathFromUtf8(file), 0);
+        if (before.stamp.present
+            && (infrastructure::timeMayHideAWrite(before.stamp.modified)
+                || fs::file_time_type::clock::now() - before.stamp.modified < std::chrono::seconds(2))) {
+            // Written just now: a rewrite could keep this time, as FAT's go
+            // in steps of two seconds. Its head is read now as well, and all
+            // of it where the time says that it may; there are few such files.
+            before = infrastructure::ContentStamp::of(pathFromUtf8(file));
         } else {
             // Not read: the size and the time decide, until the head is
             // read just before the copy (noteHeadBeforeCopying()).
-            stamp.headRead = false;
+            before.stamp.headRead = false;
         }
-        m_copied.emplace(key, Copied{file, std::move(stamp)});
+        m_copied.emplace(key, Copied{file, std::move(before), {}});
     }
 }
 
@@ -2171,14 +2191,14 @@ void SaveContext::noteHeadBeforeCopying(const std::string &file)
         noteBeforeCopying(file);
         return;
     }
-    if (noted->second.before.headRead) {
+    if (noted->second.before.stamp.headRead) {
         return;
     }
     infrastructure::StickDatabaseStamp::File now = infrastructure::StickDatabaseStamp::fileStamp(pathFromUtf8(file), 100);
     // Only where nothing moved since the first note: a file another program
     // changed in between keeps the note that tells it.
-    if (now.sameAsFarAsRead(noted->second.before)) {
-        noted->second.before = std::move(now);
+    if (now.sameAsFarAsRead(noted->second.before.stamp)) {
+        noted->second.before.stamp = std::move(now);
     }
 }
 
@@ -2190,12 +2210,11 @@ void SaveContext::stopIfCopiedFilesChanged()
     for (auto &[key, copied] : m_copied) {
         const fs::path path = pathFromUtf8(copied.path);
         const auto now = infrastructure::StickDatabaseStamp::fileStamp(path, 100);
-        if (now.sameAsFarAsRead(copied.before)) {
-            continue;
+        const auto since = sinceNoted(copied.path, copied.before, now);
+        if (since == infrastructure::ContentStamp::Since::CannotTell) {
+            throw std::runtime_error(pathToUtf8(path.filename()) + " could not be looked at");
         }
-        if (onlyTimeMoved(copied.path, copied.before, now)) {
-            copied.before = now;  // not hashed again after the next wait
-        } else {
+        if (since == infrastructure::ContentStamp::Since::Changed) {
             throw std::runtime_error(pathToUtf8(path.filename())
                                      + " was changed by another program while Seabass waited for an open file. Open "
                                        "the stick again to see what is on it now.");
@@ -2357,7 +2376,7 @@ void SaveContext::protectFile(const std::string &file, std::vector<std::string> 
             });
             const auto asItBegan = [&] {
                 return began != m_undoCopyBefore.end()
-                       && infrastructure::StickDatabaseStamp::fileStamp(memberPath, 100) == began->before;
+                       && infrastructure::StickDatabaseStamp::fileStamp(memberPath, 100) == began->before.stamp;
             };
             const bool asItBeganBefore = asItBegan();
             const bool copied = infrastructure::readWhileOpen(member, [&] {
@@ -2429,7 +2448,14 @@ void SaveContext::redirectWrites(const std::string &liveFile, const std::string 
     m_redirects[application::normalizedPathKey(liveFile)] = writtenFile;
     if (const auto source = m_scratchSources.find(application::normalizedPathKey(liveFile));
         source != m_scratchSources.end()) {
-        source->second.hash = infrastructure::stampWholeFile(pathFromUtf8(writtenFile), true).db.head;
+        ScratchSource &from = source->second;
+        from.hash = infrastructure::stampWholeFile(pathFromUtf8(writtenFile), true).db.head;
+        // Held when it was looked at, and copied once it was let go: what the
+        // copy holds is what the file is compared with. Not beside a log,
+        // which the copy may have taken in.
+        if (from.db.wasHeld() && !from.before.wal.present && !from.hash.empty()) {
+            from.db = infrastructure::ContentStamp::holding(from.db.stamp, from.hash);
+        }
     }
     // The live file is not written again until the session commits, after
     // every change, so this change has no use for a copy of it -- a whole
@@ -2758,9 +2784,15 @@ void SaveContext::WaitWatch::stamp(bool analysisFiles)
         const bool own = m_files.contains(application::normalizedPathKey(path));
         const bool analysis = !own && infrastructure::isAnalysisFilePath(path);
         if (analysis == analysisFiles) {
+            // Of the analysis files, which may be thousands, only the size
+            // and the time.
+            infrastructure::ContentStamp is;
+            is.stamp = stampOf(path, !analysis);
+            if (!analysis) {
+                is = infrastructure::ContentStamp::of(pathFromUtf8(path), std::move(is.stamp));
+            }
             m_stamps.push_back({path, !analysis, own,
-                                m_sets.contains(application::normalizedPathKey(databaseOf(path))),
-                                stampOf(path, !analysis)});
+                                m_sets.contains(application::normalizedPathKey(databaseOf(path))), std::move(is)});
             // Looked at after each file, here and in compare(): a stick
             // that goes in between is seen to be gone, and a list of
             // thousands may last as long as a replug.
@@ -2779,20 +2811,12 @@ bool SaveContext::WaitWatch::compare(const std::function<bool(const Stamp &)> &w
     m_cannotTell = false;
     const auto differs = [this](Stamp &stamp) {
         const auto now = stampOf(stamp.path, stamp.head);
-        if (now.sameAsFarAsRead(stamp.before)) {
-            return false;
-        }
-        if (!now.looked || !stamp.before.looked) {
-            // Not known to be changed (#418). One that could be looked at
-            // and no longer can, or the other way round, is not tried on.
-            m_cannotTell = m_cannotTell || now.looked != stamp.before.looked;
-            return false;
-        }
-        if (!m_ctx.onlyTimeMoved(stamp.path, stamp.before, now)) {
-            return true;
-        }
-        stamp.before = now;  // not hashed again at every try
-        return false;
+        const bool neverLooked = !now.looked && !stamp.before.stamp.looked;
+        const auto since = m_ctx.sinceNoted(stamp.path, stamp.before, now);
+        // Not known to be changed (#418). One that could be looked at and no
+        // longer can, or the other way round, is not tried on.
+        m_cannotTell = m_cannotTell || (!neverLooked && since == infrastructure::ContentStamp::Since::CannotTell);
+        return since == infrastructure::ContentStamp::Since::Changed;
     };
     for (Stamp &stamp : m_stamps) {
         if (which(stamp) && differs(stamp)) {
