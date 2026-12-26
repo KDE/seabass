@@ -277,9 +277,6 @@ Page {
                       + root.uncheckedFiles[0] + ". Their tracks are left as they are.")
                 + " Check the stick, then scan again.");
         }
-        if (root.otherAccentForm.length > 0) {
-            parts.push(root.otherAccentSentence(root.otherAccentForm));
-        }
         const unread = root.unreadEntries.length;
         if (unread > 0) {
             parts.push(unread === 1
@@ -290,14 +287,14 @@ Page {
         return parts.join(" ");
     }
 
-    // A function of the files, so a test can read the wording (#501).
-    function otherAccentSentence(files) {
-        return (files.length === 1
-                ? "One track may not be missing: the stick has a file whose name spells an accented letter differently, "
-                  + "so a player may not find it: " + files[0]
-                : files.length + " tracks may not be missing: the stick has files whose names spell an accented letter "
-                  + "differently, so a player may not find them; the first is " + files[0])
-            + ". Seabass can't put this right yet, so don't delete " + (files.length === 1 ? "it." : "them.");
+    // A function of the counts, so a test can read the wording (#501).
+    function otherAccentSentence(count, offered) {
+        return (count === 1 ? "The library spells an accented letter in the name of one track's file"
+                            : "The library spells an accented letter in the names of " + count + " tracks' files")
+            + " differently than the stick does, so a player may not find " + (count === 1 ? "it. " : "them. ")
+            + (offered === 0 ? (count === 1 ? "Seabass can't put this one right." : "Seabass can't put these right.")
+               : offered === count ? (count === 1 ? "Seabass can put it right." : "Seabass can put them right.")
+                                   : "Seabass can put " + offered + " of them right.");
     }
 
     // A function of the counts, so a test can read the wording (#449).
@@ -1091,6 +1088,23 @@ Page {
                 failed: healthController.movedFilesError.length > 0
                 actionLabel: root.movedFileCount > 0 ? "Review moved files" : ""
                 onActionRequested: root.detailRequested("movedfiles")
+            }
+
+            HealthCheckCard {
+                objectName: "accentNamesCard"
+                visible: root.otherAccentForm.length > 0
+                fixableCount: healthController.accentNameOfferedCount
+                foundCount: root.otherAccentForm.length
+                actionEnabled: !healthController.stickReadOnly
+                actionDisabledReason: root.blockedByReadOnly
+                title: "Names with an accented letter written another way"
+                summary: healthController.accentNamesError.length > 0 ? healthController.accentNamesError
+                    : root.scanning ? "" : root.otherAccentSentence(root.otherAccentForm.length, healthController.accentNameOfferedCount)
+                running: root.scanning
+                ok: false
+                failed: healthController.accentNamesError.length > 0
+                actionLabel: healthController.accentNames.length > 0 ? "Review names" : ""
+                onActionRequested: root.detailRequested("accentnames")
             }
 
             HealthCheckCard {

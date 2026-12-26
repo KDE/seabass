@@ -89,13 +89,15 @@ TestCase {
     // may be there: never called missing or gone (#501).
     function test_anAccentStoredAnotherWayIsNotMissing() {
         const page = createTemporaryObject(pageComponent, testCase);
-        const one = page.otherAccentSentence(["/stick/Contents/a.mp3"]);
-        verify(one.startsWith("One track may not be missing") && one.includes("/stick/Contents/a.mp3")
-               && one.endsWith("don't delete it."), one);
-        const two = page.otherAccentSentence(["/stick/Contents/a.mp3", "/stick/Contents/b.mp3"]);
-        verify(two.startsWith("2 tracks may not be missing") && two.includes("/stick/Contents/a.mp3")
-               && two.endsWith("don't delete them."), two);
-        verify(!/[\u2013\u2014]|--/.test(one + two), "no dashes on screen");
+        const one = page.otherAccentSentence(1, 1);
+        verify(one.includes("one track's file") && one.includes("so a player may not find it.")
+               && one.endsWith("Seabass can put it right."), one);
+        const none = page.otherAccentSentence(1, 0);
+        verify(none.endsWith("Seabass can't put this one right."), none);
+        const some = page.otherAccentSentence(3, 2);
+        verify(some.includes("3 tracks' files") && some.endsWith("Seabass can put 2 of them right."), some);
+        verify(!/[\u2013\u2014]|--/.test(one + none + some), "no dashes on screen");
+        verify(!findByObjectName(page, "accentNamesCard").visible, "with no such name there is no card");
         tryCompare(page.consistencyController, "busy", false);
     }
 
@@ -465,6 +467,7 @@ TestCase {
             {card: "playlistSyncCard", section: "playlists"},
             {card: "noPlaylistCard", section: "noplaylist"},
             {card: "movedFilesCard", section: "movedfiles"},
+            {card: "accentNamesCard", section: "accentnames"},
             {card: "cueTableCard", section: "cuetables"},
         ];
         for (var i = 0; i < expected.length; ++i) {

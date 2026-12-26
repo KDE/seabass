@@ -209,6 +209,7 @@ set(SEABASS_GUI_QML_FILES
     qml/NoPlaylistTracksPage.qml
     qml/CueTablePage.qml
     qml/MovedFilesPage.qml
+    qml/AccentNamesPage.qml
     qml/LibraryHealthHubPage.qml
     qml/StickStatisticsPage.qml
     qml/PlaylistDiffPage.qml

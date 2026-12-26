@@ -746,6 +746,7 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                                           QString backupDirectory, ScanChainPlan chain, QStringList chainFormats,
                                           QString rekordboxPath, QString enginePath,
                                           std::vector<domain::Track> priorMissing,
+                                          std::vector<domain::Track> priorOtherAccentForm,
                                           std::optional<domain::TrackScope> scope)
 {
     runningScanTasks().fetch_add(1);
@@ -1266,6 +1267,11 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
             std::string why;
             switch (application::trackFilePresence(t, &why)) {
             case infrastructure::Presence::There:
+                // On a Mac the name may open its file and still not be how
+                // the stick stores it: no player finds it then (#501).
+                if (!infrastructure::paths::storedAccentForm(t.filePath, root, folders).files.empty()) {
+                    result.otherAccentForm.push_back(t);
+                }
                 healthy.push_back(std::move(t));
                 break;
             case infrastructure::Presence::NotThere: {
@@ -1278,7 +1284,7 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                     return named.contains(infrastructure::paths::spellingBelowStickRoot(root, file).value_or(file));
                 });
                 if (!other.files.empty()) {
-                    result.otherAccentForm.push_back(t.filePath);
+                    result.otherAccentForm.push_back(std::move(t));
                 } else if (other.cannotTell) {
                     result.uncheckedFiles.push_back({t.filePath, "a folder on the way could not be read"});
                 } else {
@@ -1305,7 +1311,36 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
             healthy, broken, [](const std::string &file) { return application::normalizedPathKey(file); });
         holdRepairsOneLibraryRefuses(result.issues, format, path);
 
+        // Every catalog's rows, unscoped, from the cache the legs filled: a
+        // file is unreferenced only when no row anywhere names it, whatever
+        // playlist the page is showing.
+        const auto everyLibrary = [&] {
+            application::CatalogTracks catalogs;
+            for (const QString &f : chain.formats) {
+                const QString at = f == QStringLiteral("engine") ? enginePath : rekordboxPath;
+                auto rows = scanTracks(f, at, application::NullProgressReporter::instance(), cancel);
+                if (f == QStringLiteral("rekordbox")) {
+                    catalogs.rekordbox = std::move(rows);
+                } else if (f == QStringLiteral("engine")) {
+                    catalogs.engine = std::move(rows);
+                } else {
+                    catalogs.oneLibrary = std::move(rows);
+                }
+            }
+            return catalogs;
+        };
         if (lastLeg) {
+            std::vector<domain::Track> otherForm = std::move(priorOtherAccentForm);
+            otherForm.insert(otherForm.end(), result.otherAccentForm.begin(), result.otherAccentForm.end());
+            if (!otherForm.empty()) {
+                try {
+                    result.accentNames = application::findAccentRespellings(otherForm, everyLibrary(), root);
+                } catch (const application::OperationCancelled &) {
+                    throw;
+                } catch (const std::exception &e) {
+                    result.accentNamesError = userFacingReadError(QString::fromUtf8(e.what())).toStdString();
+                }
+            }
             // #103: the rows every leg found missing (the earlier legs'
             // came with the request, this leg's are above), beside the
             // audio files no catalog names. The stick is walked only
@@ -1321,22 +1356,7 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                 }
                 std::vector<MovedFileEntry> entries;
                 if (!missing.empty()) {
-                    // Every catalog's rows, unscoped, from the cache the
-                    // legs filled: a file is unreferenced only when no
-                    // row anywhere names it, whatever playlist the page
-                    // is showing.
-                    application::CatalogTracks catalogs;
-                    for (const QString &f : chain.formats) {
-                        const QString at = f == QStringLiteral("engine") ? enginePath : rekordboxPath;
-                        auto rows = scanTracks(f, at, application::NullProgressReporter::instance(), cancel);
-                        if (f == QStringLiteral("rekordbox")) {
-                            catalogs.rekordbox = std::move(rows);
-                        } else if (f == QStringLiteral("engine")) {
-                            catalogs.engine = std::move(rows);
-                        } else {
-                            catalogs.oneLibrary = std::move(rows);
-                        }
-                    }
+                    const application::CatalogTracks catalogs = everyLibrary();
                     // A row whose path could not be read may name any of
                     // the files that look unnamed: none is offered.
                     if (const auto unread = catalogs.unreadPaths(); !unread.empty()) {
@@ -1711,6 +1731,15 @@ void LibraryConsistencyController::startScanChain(const QString &rekordboxPath, 
     emit damagedAnalysisChanged();
     m_uncheckedFiles.clear();
     m_otherAccentForm.clear();
+    m_accentNames.clear();
+    m_accentNamesError.clear();
+    if (!m_session || !m_session->writing()) {
+        if (m_session && !m_stagedAccentNames.empty()) {
+            m_session->unstage(RespellAccentsChange::changeId());
+        }
+        m_stagedAccentNames.clear();
+    }
+    emit accentNamesChanged();
     m_unreadEntries.clear();
     emit uncheckedFilesChanged();
     m_movedFiles.clear();
@@ -1872,9 +1901,9 @@ void LibraryConsistencyController::scanNextPendingFormat(bool restart)
     }
     AsyncRequest<LibraryConsistencyScanResult>::Work work =
         [format, path, playlist, depth, reporter, artSources, backupDirectory, chain, chainFormats, rekordboxPath,
-         enginePath, priorMissing, scope = m_chainScope](application::CancellationToken cancel) {
+         enginePath, priorMissing, priorOtherAccentForm = m_otherAccentForm, scope = m_chainScope](application::CancellationToken cancel) {
             return runScanTask(format, path, playlist, depth, reporter, cancel, artSources, backupDirectory, chain,
-                               chainFormats, rekordboxPath, enginePath, priorMissing, scope);
+                               chainFormats, rekordboxPath, enginePath, priorMissing, priorOtherAccentForm, scope);
         };
     AsyncRequest<LibraryConsistencyScanResult>::Ending ending{
         [this](LibraryConsistencyScanResult &&result) { onScanFinished(std::move(result)); },
@@ -1984,10 +2013,13 @@ void LibraryConsistencyController::onScanFinished(LibraryConsistencyScanResult &
             emit uncheckedFilesChanged();
         }
         if (!result.otherAccentForm.empty()) {
-            for (const std::string &file : result.otherAccentForm) {
-                m_otherAccentForm.emplace(application::normalizedPathKey(file), QString::fromStdString(file));
-            }
-            emit uncheckedFilesChanged();
+            m_otherAccentForm.insert(m_otherAccentForm.end(), result.otherAccentForm.begin(), result.otherAccentForm.end());
+            emit accentNamesChanged();
+        }
+        if (!result.accentNames.empty() || !result.accentNamesError.empty()) {
+            m_accentNames = std::move(result.accentNames);
+            m_accentNamesError = QString::fromStdString(result.accentNamesError);
+            emit accentNamesChanged();
         }
         if (!result.unreadEntries.empty()) {
             for (const auto &[key, said] : result.unreadEntries) {
@@ -2262,6 +2294,13 @@ void LibraryConsistencyController::attachSession()
                     emit movedFilesChanged();
                     return;
                 }
+                if (changeId == RespellAccentsChange::changeId()) {
+                    m_stagedAccentNames.clear();
+                    m_rescanAfterSave = true;
+                    clearStagedStatusIfNothingStaged();
+                    emit accentNamesChanged();
+                    return;
+                }
                 if (changeId == RemoveDanglingPlaylistEntriesChange::idFor()) {
                     m_danglingFixStaged = false;
                     m_rescanAfterSave = true;
@@ -2373,6 +2412,10 @@ void LibraryConsistencyController::attachSession()
                     }) > 0) {
                     emit movedFilesChanged();
                 }
+                if (!m_stagedAccentNames.empty() && !m_session->hasChange(RespellAccentsChange::changeId())) {
+                    m_stagedAccentNames.clear();
+                    emit accentNamesChanged();
+                }
                 if (std::erase_if(m_stagedImportLeftovers, [this](const std::string &key) {
                         return !m_session->hasChange(removeImportLeftoverChangeId(key));
                     }) > 0) {
@@ -2399,6 +2442,8 @@ void LibraryConsistencyController::attachSession()
                 emit cueTablesChanged();
                 m_stagedMovedFiles.clear();
                 emit movedFilesChanged();
+                m_stagedAccentNames.clear();
+                emit accentNamesChanged();
                 m_stagedImportLeftovers.clear();
                 emit importLeftoversChanged();
                 m_importMarkStaged = false;
@@ -2537,7 +2582,7 @@ bool LibraryConsistencyController::stageIssue(int index)
 
 std::set<std::string> LibraryConsistencyController::filesWithStagedRowChanges() const
 {
-    std::set<std::string> keys;
+    std::set<std::string> keys = m_stagedAccentNames;
     for (const auto &[key, kind] : m_stagedMovedFiles) {
         if (kind == QLatin1String("relink")) {
             keys.insert(key);
@@ -3928,11 +3973,158 @@ QStringList LibraryConsistencyController::uncheckedFiles() const
 
 QStringList LibraryConsistencyController::otherAccentForm() const
 {
+    std::map<std::string, QString> files;
+    for (const domain::Track &row : m_otherAccentForm) {
+        files.emplace(application::normalizedPathKey(row.filePath), QString::fromStdString(row.filePath));
+    }
     QStringList out;
-    for (const auto &[key, file] : m_otherAccentForm) {
+    for (const auto &[key, file] : files) {
         out << file;
     }
     return out;
+}
+
+// ---- Names with an accent stored another way (#501) ----------------------
+
+int LibraryConsistencyController::accentNameOfferedCount() const
+{
+    return static_cast<int>(std::count_if(m_accentNames.begin(), m_accentNames.end(),
+                                          [](const application::AccentRespelling &one) { return one.offered(); }));
+}
+
+int LibraryConsistencyController::unstagedAccentNameOneClickCount() const
+{
+    return static_cast<int>(
+        std::count_if(m_accentNames.begin(), m_accentNames.end(), [this](const application::AccentRespelling &one) {
+            return one.offered() && one.finding.oneClick() && !accentNameStaged(one);
+        }));
+}
+
+int LibraryConsistencyController::accentNameStagedCount() const
+{
+    return static_cast<int>(std::count_if(m_accentNames.begin(), m_accentNames.end(),
+                                          [this](const application::AccentRespelling &one) { return accentNameStaged(one); }));
+}
+
+bool LibraryConsistencyController::accentNameStaged(const application::AccentRespelling &one) const
+{
+    return m_stagedAccentNames.contains(application::normalizedPathKey(one.finding.expectedPath)) && m_session
+        && m_session->hasChange(RespellAccentsChange::changeId());
+}
+
+QVariantList LibraryConsistencyController::accentNames() const
+{
+    QVariantList out;
+    for (const application::AccentRespelling &one : m_accentNames) {
+        QStringList libraries;
+        for (const auto *rows : {&one.staying, &one.finding.rows}) {
+            for (const domain::Track &row : *rows) {
+                if (const QString name = libraryNameOf(row.format); !libraries.contains(name)) {
+                    libraries << name;
+                }
+            }
+        }
+        const domain::MovedFileFinding titled = one.finding.rows.empty()
+            ? domain::MovedFileFinding{one.finding.expectedPath, one.staying, {}}
+            : one.finding;
+        const auto *file = one.finding.only();
+        QVariantMap m;
+        m["expectedPath"] = QString::fromStdString(one.finding.expectedPath);
+        m["title"] = QString::fromStdString(titled.title());
+        m["artist"] = QString::fromStdString(titled.artist());
+        m["libraries"] = libraries.join(QStringLiteral(", "));
+        m["file"] = file != nullptr ? QString::fromStdString(file->file.filePath) : QString();
+        m["reason"] = file != nullptr ? QString::fromStdString(file->reason) : QString();
+        m["whyNot"] = QString::fromStdString(one.whyNot);
+        m["oneClick"] = one.offered() && one.finding.oneClick();
+        m["oneToConfirm"] = one.offered() && one.finding.oneToConfirm();
+        m["staysInDeviceLibrary"] = one.offered() && !one.staying.empty();
+        m["staged"] = accentNameStaged(one);
+        out << m;
+    }
+    return out;
+}
+
+bool LibraryConsistencyController::restageAccentNames(std::set<std::string> wanted)
+{
+    std::vector<RespellAccentsChange::Item> items;
+    std::set<std::string> keys;
+    for (const application::AccentRespelling &one : m_accentNames) {
+        const std::string key = application::normalizedPathKey(one.finding.expectedPath);
+        if (!wanted.contains(key) || !one.offered() || one.finding.only() == nullptr) {
+            continue;
+        }
+        if (noPlaylistDeleteHolds(key)) {
+            setErrorMessage(QStringLiteral("\"%1\" is staged for deletion as a track in no playlist, so its name cannot be "
+                                           "put right in the same save. Unstage that delete first, or save it first.")
+                                .arg(QString::fromStdString(one.finding.title().empty() ? one.finding.expectedPath
+                                                                                       : one.finding.title())));
+            return false;
+        }
+        items.push_back({one.finding, one.finding.oneToConfirm()});
+        keys.insert(key);
+    }
+    if (items.empty()) {
+        if (m_session) {
+            m_session->unstage(RespellAccentsChange::changeId());
+        }
+    } else if (!ensureSessionForStaging()
+               || !m_session->stage(std::make_unique<RespellAccentsChange>(m_rekordboxPath, m_enginePath, std::move(items)))) {
+        return false;  // the session reported the lock refusal; the page shows it
+    }
+    m_stagedAccentNames = std::move(keys);
+    emit accentNamesChanged();
+    if (const int staged = accentNameStagedCount(); staged > 0) {
+        setStagedStatusMessage(QStringLiteral("Staged putting %1 name(s) right. Press Save to write it.").arg(staged));
+    } else {
+        clearStagedStatusIfNothingStaged();
+    }
+    return true;
+}
+
+void LibraryConsistencyController::putAccentRight(const QString &expectedPath)
+{
+    if (busy()) {
+        return;
+    }
+    setErrorMessage({});
+    std::set<std::string> wanted = m_stagedAccentNames;
+    wanted.insert(application::normalizedPathKey(expectedPath.toStdString()));
+    restageAccentNames(std::move(wanted));
+}
+
+void LibraryConsistencyController::putAllAccentsRight()
+{
+    if (busy()) {
+        return;
+    }
+    setErrorMessage({});
+    std::set<std::string> wanted = m_stagedAccentNames;
+    for (const application::AccentRespelling &one : m_accentNames) {
+        const std::string key = application::normalizedPathKey(one.finding.expectedPath);
+        // One waiting to be deleted is left out, not in the others' way.
+        if (one.offered() && one.finding.oneClick() && !noPlaylistDeleteHolds(key)) {
+            wanted.insert(key);
+        }
+    }
+    restageAccentNames(std::move(wanted));
+}
+
+void LibraryConsistencyController::unstageAccentName(const QString &expectedPath)
+{
+    if (busy()) {
+        return;
+    }
+    std::set<std::string> wanted = m_stagedAccentNames;
+    wanted.erase(application::normalizedPathKey(expectedPath.toStdString()));
+    restageAccentNames(std::move(wanted));
+}
+
+void LibraryConsistencyController::unstageAccentNames()
+{
+    if (!busy()) {
+        restageAccentNames({});
+    }
 }
 
 QStringList LibraryConsistencyController::unreadEntries() const
@@ -4222,7 +4414,7 @@ void LibraryConsistencyController::clearStagedStatusIfNothingStaged()
     if (m_statusIsAboutStaging && m_stagedIssues.empty() && m_stagedJunk.empty() && m_stagedArtwork.empty()
         && !m_sampleRateFillStaged && m_stagedPlaylists.empty() && !m_danglingFixStaged && !m_unresolvedFixStaged
         && !m_importMarkStaged
-        && m_stagedNoPlaylistFiles.empty() && m_stagedCueTables.empty() && m_stagedMovedFiles.empty()
+        && m_stagedNoPlaylistFiles.empty() && m_stagedCueTables.empty() && m_stagedMovedFiles.empty() && m_stagedAccentNames.empty()
         && m_stagedImportLeftovers.empty()) {
         setStatusMessage({});
     }

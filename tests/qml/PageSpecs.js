@@ -110,6 +110,7 @@ function allPageSpecs(c) {
         {name: "CueOriginsPage", props: stickProps({appSettingsController: c.appSettings, playbackController: c.playback})},
         {name: "CueTablePage", props: stickProps({})},
         {name: "MovedFilesPage", props: stickProps({})},
+        {name: "AccentNamesPage", props: stickProps({})},
         {name: "NoPlaylistTracksPage", props: stickProps({})},
         {name: "PlaylistSyncPage", props: stickProps({})},
         {name: "PlaylistSummaryPage", props: props({})},

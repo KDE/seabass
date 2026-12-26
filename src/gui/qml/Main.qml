@@ -1533,6 +1533,11 @@ ApplicationWindow {
     }
 
     Component {
+        id: accentNamesPageComponent
+        AccentNamesPage {}
+    }
+
+    Component {
         id: movedFilesPageComponent
         MovedFilesPage {
             experimentalFeaturesEnabled: appSettingsCtrl.experimentalFeaturesEnabled
@@ -1558,6 +1563,7 @@ ApplicationWindow {
         case "noplaylist": return noPlaylistTracksPageComponent;
         case "cuetables": return cueTablePageComponent;
         case "movedfiles": return movedFilesPageComponent;
+        case "accentnames": return accentNamesPageComponent;
         }
         console.warn("Library Health: no page for the check \"" + section + "\"");
         return null;

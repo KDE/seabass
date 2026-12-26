@@ -33,6 +33,7 @@
 #include "domain/library_consistency.hpp"
 #include "domain/playlist_names.hpp"
 #include "domain/track_scope.hpp"
+#include "application/use_cases/find_accent_respellings.hpp"
 #include "domain/moved_files.hpp"
 #include <set>
 
@@ -370,9 +371,13 @@ struct LibraryConsistencyScanResult
     std::vector<DamagedAnalysisTrack> damagedAnalysis;
     // Track files that could not be looked at, each with why.
     std::vector<std::pair<std::string, std::string>> uncheckedFiles;
-    // Paths no file answers to while the stick has one that differs only in
+    // Rows no file answers to while the stick has one that differs only in
     // how an accented letter is written (#501): not called missing.
-    std::vector<std::string> otherAccentForm;
+    std::vector<domain::Track> otherAccentForm;
+    // The last leg only: every leg's such rows, judged against all of the
+    // stick's libraries.
+    std::vector<application::AccentRespelling> accentNames;
+    std::string accentNamesError;
     // Rows whose path could not be read: "<format>/<row id>" and what to
     // say of it.
     std::vector<std::pair<std::string, std::string>> unreadEntries;
@@ -605,7 +610,16 @@ private:
     // Paths a library spells with an accented letter written another way
     // than the stick does (#501), one per file. Their rows are in no finding:
     // the file may well be there, so nothing may offer to remove them.
-    Q_PROPERTY(QStringList otherAccentForm READ otherAccentForm NOTIFY uncheckedFilesChanged)
+    Q_PROPERTY(QStringList otherAccentForm READ otherAccentForm NOTIFY accentNamesChanged)
+    // The same tracks once the last leg has every library, each with what
+    // can be done about it: expectedPath, title, artist, libraries, file,
+    // reason, whyNot (nothing is offered), oneClick, oneToConfirm,
+    // staysInDeviceLibrary, staged.
+    Q_PROPERTY(QVariantList accentNames READ accentNames NOTIFY accentNamesChanged)
+    Q_PROPERTY(QString accentNamesError READ accentNamesError NOTIFY accentNamesChanged)
+    Q_PROPERTY(int accentNameOfferedCount READ accentNameOfferedCount NOTIFY accentNamesChanged)
+    Q_PROPERTY(int unstagedAccentNameOneClickCount READ unstagedAccentNameOneClickCount NOTIFY accentNamesChanged)
+    Q_PROPERTY(int accentNameStagedCount READ accentNameStagedCount NOTIFY accentNamesChanged)
     // Rows whose path could not be read: neither there nor missing.
     Q_PROPERTY(QStringList unreadEntries READ unreadEntries NOTIFY uncheckedFilesChanged)
     // Tracks whose rows point at a file that is gone, and the files on
@@ -789,6 +803,11 @@ public:
     QVariantList damagedAnalysisTracks() const;
     QStringList uncheckedFiles() const;
     QStringList otherAccentForm() const;
+    QVariantList accentNames() const;
+    QString accentNamesError() const { return m_accentNamesError; }
+    int accentNameOfferedCount() const;
+    int unstagedAccentNameOneClickCount() const;
+    int accentNameStagedCount() const;
     QStringList unreadEntries() const;
     int cueTableLeftAloneCount() const { return m_cueTables.noReadableFile + m_cueTables.notUnderstood; }
     int cueTableStagedCount() const;
@@ -915,6 +934,15 @@ public:
     Q_INVOKABLE void relinkMovedFile(const QString &expectedPath);
     Q_INVOKABLE void unstageMovedFile(const QString &expectedPath);
     Q_INVOKABLE void unstageMovedFiles();
+    // Stages pointing OneLibrary's and Engine's rows for `expectedPath`
+    // (from accentNames) at the file as the stick stores its name. One that
+    // needs confirming is the page's to confirm before it calls this. All
+    // staged ones are one change (RespellAccentsChange).
+    Q_INVOKABLE void putAccentRight(const QString &expectedPath);
+    // For every one that needs no confirming and is not staged yet.
+    Q_INVOKABLE void putAllAccentsRight();
+    Q_INVOKABLE void unstageAccentName(const QString &expectedPath);
+    Q_INVOKABLE void unstageAccentNames();
     // Stages removing every listed import leftover not staged yet, one
     // change per file (RemoveImportLeftoverChange): backed up, so Undo
     // puts them back.
@@ -965,6 +993,7 @@ signals:
     void cueTablesChanged();
     void damagedAnalysisChanged();
     void uncheckedFilesChanged();
+    void accentNamesChanged();
     void movedFilesChanged();
     void importLeftoversChanged();
     void importStateChanged();
@@ -1133,7 +1162,14 @@ private:
     QString m_cueTablesError;
     std::map<std::string, DamagedAnalysisTrack> m_damagedAnalysis;  // by path key
     std::map<std::string, QString> m_uncheckedFiles;                // by path key, "<path> (<why>)"
-    std::map<std::string, QString> m_otherAccentForm;               // by path key, the library's path
+    std::vector<domain::Track> m_otherAccentForm;                   // the legs' rows so far (#501)
+    std::vector<application::AccentRespelling> m_accentNames;
+    QString m_accentNamesError;
+    std::set<std::string> m_stagedAccentNames;  // path keys, all in the one staged change
+    bool accentNameStaged(const application::AccentRespelling &one) const;
+    // Stages the change for the listed ones among `wanted`, in place of the
+    // one staged before. False when staging was refused.
+    bool restageAccentNames(std::set<std::string> wanted);
     std::map<std::string, QString> m_unreadEntries;                 // by "<format>/<row id>"
     std::set<int64_t> m_stagedCueTables;  // content ids
     // Stages one LevelCueTableChange for the listed rows among `wanted`,

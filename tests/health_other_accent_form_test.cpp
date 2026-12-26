@@ -5,12 +5,16 @@
 // Library Health on a OneLibrary entry a Mac wrote with an accent stored as
 // the Mac lists it, while the stick stores it as one letter (#501): the file
 // is there, so the entry is not listed as missing and cannot be deleted as
-// one. With no such file it is missing, as any other.
+// one. With no such file it is missing, as any other. Staged and saved, the
+// entry has the name as the stick stores it.
 
 // Before sqlite3.h, whose macros have the names of its constants.
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 
 #include "engine_change_fixture.hpp"
+#include "gui/edit/changes/moved_file_changes.hpp"
+#include "gui/edit/edit_session_registry.hpp"
+#include "gui/edit/library_edit_session.hpp"
 #include "gui/library_consistency_controller.hpp"
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
@@ -19,6 +23,7 @@
 
 #include <QAbstractItemModel>
 #include <QGuiApplication>
+#include <QSignalSpy>
 #include <QTest>
 
 #include <cstdlib>
@@ -150,6 +155,45 @@ int main(int argc, char **argv)
     fs::remove(stick.root / "Contents" / seabass::pathFromUtf8(Stored));
     scan();
     check(rowOf(listed) >= 0 && health.otherAccentForm().isEmpty(), "a new scan starts over");
+
+#if !defined(__APPLE__)
+    {
+        auto *registry = seabass::gui::EditSessionRegistry::instance();
+        auto *session = registry->openSession(registry->libraryIdForPath(stick.pioneerPath()), QStringLiteral("STICK"),
+                                              stick.pioneerPath(), stick.enginePath());
+        require(session != nullptr, "the stick's edit session");
+        const std::string stored = seabass::pathToUtf8(stick.root / "Contents" / seabass::pathFromUtf8(Stored));
+        write(stick.root / "Contents" / seabass::pathFromUtf8(Stored));
+        scan();
+        const auto names = health.accentNames();
+        require(names.size() == 1, "one name is listed");
+        const QVariantMap name = names.front().toMap();
+        check(name.value(QStringLiteral("oneToConfirm")).toBool() && health.accentNameOfferedCount() == 1
+                  && name.value(QStringLiteral("file")).toString() == QString::fromStdString(stored),
+              "of another size than the entry's, so a person confirms it");
+        health.putAllAccentsRight();
+        check(health.accentNameStagedCount() == 0, "Fix All leaves it");
+        const QString path = name.value(QStringLiteral("expectedPath")).toString();
+        health.putAccentRight(path);
+        check(health.accentNameStagedCount() == 1, "staged: " + health.errorMessage().toStdString());
+        health.unstageAccentName(path);
+        check(health.accentNameStagedCount() == 0 && !session->hasChange(seabass::gui::RespellAccentsChange::changeId()),
+              "unstaged, nothing is left to save");
+        health.putAccentRight(path);
+        QSignalSpy saved(session, &seabass::gui::LibraryEditSession::saveFinished);
+        session->save();
+        require(QTest::qWaitFor([&] { return !saved.isEmpty(); }, seabass::tests::HangLimitMs), "the save ends");
+        require(QTest::qWaitFor([&] { return !health.busy(); }, seabass::tests::HangLimitMs), "the check runs again");
+        QCoreApplication::processEvents();
+        check(health.accentNames().isEmpty() && health.otherAccentForm().isEmpty() && health.accentNameStagedCount() == 0,
+              "after the save there is no such name");
+        bool right = false;
+        for (const auto &row : seabass::infrastructure::onelibrary::OneLibraryReader(pioneer).readAll()) {
+            right = right || row.filePath == stored;
+        }
+        check(right, "OneLibrary has the name as the stick stores it");
+    }
+#endif
 
     theForms(stick.root / "forms");
     return failed == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
