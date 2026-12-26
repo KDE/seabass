@@ -148,6 +148,9 @@ void UndoableWrite::coverLate(const std::string &file)
         if (available && *available < needed) {
             throw std::runtime_error("there is no room to back up " + file + " and still put everything back");
         }
+        if (size != 0) {
+            m_roomKept = std::max(m_roomKept, size + backup::LateBackupReserve);  // it goes back like the others
+        }
     }
     backup::coverFileLate(m_store, m_record.id, file, m_label);
     m_covered.insert(file);
