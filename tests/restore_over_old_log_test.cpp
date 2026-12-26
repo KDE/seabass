@@ -304,6 +304,14 @@ struct Case
 
     void backUp() const { assert(BackupStick::execute(backup).status == BackupOutcomeStatus::Complete); }
 
+    RestorePreview preview(const fs::path &onto) const
+    {
+        RestoreOptions options;
+        options.archivePath = backup.archivePath;
+        options.targetRoot = onto;
+        return RestoreStickBackup::preview(options);
+    }
+
     RestoreSummary restore(const fs::path &onto, bool exact = false) const
     {
         RestoreOptions options;
@@ -621,13 +629,53 @@ void incompleteBackup(const Kind &kind)
                 return path.ends_with(".mp3") ? std::optional<std::uint64_t>(100) : std::nullopt;
             };
             expect(!BackupStick::execute(c.backup).warnings.empty(), kind.name + ": the backup could not read everything");
+            const RestorePreview preview = c.preview(c.target);
             const RestoreSummary summary = c.restore(c.target, exact);
+            const std::size_t held = kind.encrypted ? 1 : 0;
+            expect(preview.filesHeldBack == held && summary.filesHeldBack == held && preview.filesUnchanged == 0 && summary.filesUnchanged == 0,
+                   kind.name + ", the backup could not read a track" + how + ": a database left as it is counts as held back, not as there ("
+                       + std::to_string(preview.filesHeldBack) + " and " + std::to_string(preview.filesUnchanged) + ", then "
+                       + std::to_string(summary.filesHeldBack) + " and " + std::to_string(summary.filesUnchanged) + ")");
             // m.db's fingerprint says that it had no log. Device Library Plus's has none.
             expect(c.on(c.target) == (kind.encrypted ? c.before : c.backedUp)
                        && saysAbout(summary.warnings, "left as it is on this drive") == kind.encrypted,
                    kind.name + ", the backup could not read a track" + how + ": " + summaryOf(c.on(c.target)));
         }
     }
+}
+
+// What a restore before #480 left: the backup's database beside the old log of another one. An incomplete
+// backup leaves Device Library Plus's as it is, however often, and says what does help.
+void incompleteBackupOverTheOldDamage(const Kind &kind)
+{
+    Case c(kind);
+    c.makeSource(true, false);
+    c.makeTarget(Stick::AnotherLibrary);
+    fs::copy_file(c.source / kind.relative, c.target / kind.relative, fs::copy_options::overwrite_existing);
+    fs::last_write_time(c.target / kind.relative, fs::last_write_time(c.source / kind.relative));
+    const std::string log = readFile((c.target / kind.relative).concat("-wal"));
+    c.backup.readLimitForTesting = [](const std::string &path) {
+        return path.ends_with(".mp3") ? std::optional<std::uint64_t>(100) : std::nullopt;
+    };
+    BackupStick::execute(c.backup);
+    const std::string label = kind.name + ", an incomplete backup over the old damage";
+    for (const char *time : {": ", ", again: "}) {
+        const RestoreSummary summary = c.restore(c.target);
+        if (!kind.encrypted) {
+            expect(c.on(c.target) == c.backedUp, label + time + "the backup's content");
+            continue;
+        }
+        expect(readFile(c.target / kind.relative) == readFile(c.source / kind.relative)
+                   && readFile((c.target / kind.relative).concat("-wal")) == log,
+               label + time + "both files are as they were");
+        expect(summary.status != RestoreSummary::Status::Restored && summary.filesHeldBack == 1
+                   && saysAbout(summary.warnings, "back it up first, then empty it and restore again"),
+               label + time + "said what to do");
+    }
+    fs::remove_all(c.target);
+    fs::create_directories(c.target);
+    c.restore(c.target);
+    expect(c.on(c.target) == c.backedUp, label + ", then emptied: the backup's content");
 }
 
 // A log that is held back writes nothing: the last Sync's record stays, and the preview counts no file.
@@ -640,21 +688,25 @@ void heldBackLogWritesNothing(const Kind &kind)
         fs::copy(c.source / "Contents", c.target / "Contents", fs::copy_options::recursive);
         fs::last_write_time(c.target / "Contents" / "a.mp3", fs::last_write_time(c.source / "Contents" / "a.mp3"));
         fs::remove(c.source / kind.relative);
-        BackupStick::execute(c.backup);
+        const BackupStickOutcome backedUp = BackupStick::execute(c.backup);
         const fs::path record = seabass::infrastructure::paths::stickRekordboxBaseline(c.target);
         writeFile(record, "the last Sync", Mtime);
-        RestoreOptions options;
-        options.archivePath = c.backup.archivePath;
-        options.targetRoot = c.target;
-        const RestorePreview preview = RestoreStickBackup::preview(options);
+        const RestorePreview preview = c.preview(c.target);
         const RestoreSummary summary = c.restore(c.target, exact);
         const std::string label = kind.name + ", only the log is in the backup" + (exact ? ", exact: " : ": ");
+        expect(backedUp.warnings.empty() && preview.extrasStay.empty(), label + "the backup is complete");
+        expect(preview.filesHeldBack == 1 && summary.filesHeldBack == 1, label + "counted as held back");
+        if (exact) {
+            const std::size_t found = summary.extrasFound.value_or(std::vector<std::string>{}).size();
+            expect(preview.extras == found, label + "the preview counts what is removed (" + std::to_string(preview.extras) + ", found "
+                                                + std::to_string(found) + ")");
+        }
         expect(c.on(c.target) == c.before, label + "the stick's database and its log are as they were");
         expect(preview.filesToWrite == 0 && preview.bytesToWrite == 0 && summary.filesWritten == 0, label + "nothing to write ("
                    + std::to_string(preview.filesToWrite) + ")");
         // An exact restore removes it as a file the backup does not have.
         expect(exact || fs::exists(record), label + "the record of the last Sync stays");
-        expect(saysAbout(summary.warnings, "A new backup of the original stick brings both"), label + "said what to do");
+        expect(saysAbout(summary.warnings, "the backup has no database to go with this log"), label + "said what to do");
     }
 }
 
@@ -685,6 +737,7 @@ void driveDoesNotConfirm(const Kind &kind, Stick stick)
         expect(failed, label + "it was asked");
         expect(summary.status != RestoreSummary::Status::Restored, label + "not called restored");
         if (placed) {
+            expect(summary.databasesNotConfirmed == 1, label + "the restore is not finished");
             expect(c.on(c.target) == c.backedUp && fs::exists(aside) && saysAbout(summary.warnings, "did not confirm") && summary.warnings.size() == 1,
                    label + "the old log is kept aside, and said once (" + std::to_string(summary.warnings.size()) + ")");
         } else {
@@ -744,6 +797,7 @@ int main()
         besideAnEqualDatabase(kind);
         carryOnWithANewLog(kind);
         incompleteBackup(kind);
+        incompleteBackupOverTheOldDamage(kind);
         heldBackLogWritesNothing(kind);
         driveDoesNotConfirm(kind, Stick::MovedOn);
         driveDoesNotConfirm(kind, Stick::HotJournal);

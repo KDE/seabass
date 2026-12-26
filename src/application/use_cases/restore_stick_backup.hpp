@@ -177,8 +177,11 @@ struct RestorePreview
     // stays quick. execute() reads what looks unchanged and may write more.
     std::size_t filesToWrite = 0;   // missing on the target or different size/mtime
     std::size_t filesUnchanged = 0; // present with the same size and mtime
+    std::size_t filesHeldBack = 0;  // left out on purpose: see RestoreSummary::filesHeldBack
     std::uint64_t bytesToWrite = 0;
-    std::size_t extras = 0;    // on the target, not in the backup (removed only in exact mode)
+    // On the target, not in the backup (removed only in exact mode). Without
+    // the databases that are held back, which no restore removes.
+    std::size_t extras = 0;
     std::vector<std::pair<std::string, std::string>> rejected;  // entry name, reason
     bool targetHasEngineLibrary = false;
     std::optional<std::uint64_t> freeBytesAtTarget;  // none: could not be measured
@@ -312,7 +315,9 @@ struct RestoreSummary
     // Files this restore deliberately did not write because their
     // database set was held back: a sibling could only be read in part
     // and the drive's own copy of that sibling is whole, so writing any
-    // of the set would assemble one database out of two moments.
+    // of the set would assemble one database out of two moments. Or a log
+    // has no database in the backup, or the drive has a log the backup may
+    // have missed.
     //
     // Its own count because it is not "unchanged". filesUnchanged means
     // "present with the backup's content", and the UI reads it aloud
@@ -321,6 +326,9 @@ struct RestoreSummary
     // be given. The warning naming each one carries the detail; this is
     // so the number beside it does not contradict it.
     std::size_t filesHeldBack = 0;
+    // Of filesWritten: databases the drive did not confirm. Their old logs
+    // wait beside them for the next restore, so this one is not finished.
+    std::size_t databasesNotConfirmed = 0;
     std::size_t directoriesCreated = 0;
     std::size_t extrasRemoved = 0;
     // Exact: the files and folders on the target that are not in the

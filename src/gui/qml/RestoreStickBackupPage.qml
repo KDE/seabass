@@ -1084,6 +1084,7 @@ Page {
                                   + " (" + Theme.humanBytes(root.preview.bytesToWrite) + "), "
                                   + root.preview.filesUnchanged + " already there"
                                   + (root.preview.filesUnchanged > 0 ? ", checked first" : "")
+                                  + (root.preview.filesHeldBack > 0 ? ", " + root.preview.filesHeldBack + " held back" : "")
                                 : "Analyzing…"
                         }
                         Label { text: "On the drive"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }

@@ -976,6 +976,10 @@ void recordEndingsFollowTheSummary()
     s.filesHeldBack = 1;
     expect(kindOf(s).kind == Ending::Kind::Complete,
            "ending: problems that restoring again would not change leave it complete");
+    s.databasesNotConfirmed = 1;
+    expect(kindOf(s).kind == Ending::Kind::EndedWithProblems && kindOf(s).filesMissed == 1,
+           "ending: a database the drive did not confirm keeps the record");
+    s.databasesNotConfirmed = 0;
 
     s.writeErrors = {"Contents/a.mp3: no space", "Contents/b.mp3: input/output error"};
     auto e = kindOf(s);

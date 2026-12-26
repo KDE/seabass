@@ -567,6 +567,7 @@ void RestoreStickBackupController::onAnalyzeFinished(const std::shared_ptr<Analy
         if (result->targetGiven && p.error.empty()) {
             preview["filesToWrite"] = static_cast<qlonglong>(p.filesToWrite);
             preview["filesUnchanged"] = static_cast<qlonglong>(p.filesUnchanged);
+            preview["filesHeldBack"] = static_cast<qlonglong>(p.filesHeldBack);
             preview["bytesToWrite"] = static_cast<qlonglong>(p.bytesToWrite);
             preview["extras"] = static_cast<qlonglong>(p.extras);
             preview["targetHasEngineLibrary"] = p.targetHasEngineLibrary;
@@ -1256,14 +1257,14 @@ RestoreStickBackupController::recordEndingFor(const RestoreSummary &s)
     // finding of the library check, a file the backup holds only in part,
     // one it refuses to place) do not make it half restored, and restoring
     // again would not change them.
-    const bool everyFileThere = s.writeErrors.empty() && !s.archiveReadFailed;
+    const bool everyFileThere = s.writeErrors.empty() && !s.archiveReadFailed && s.databasesNotConfirmed == 0;
     switch (s.status) {
     case RestoreSummary::Status::Restored:
         return {RecordEnding::Kind::Complete, 0};
     case RestoreSummary::Status::RestoredWithProblems:
         return everyFileThere ? RecordEnding{RecordEnding::Kind::Complete, 0}
                               : RecordEnding{RecordEnding::Kind::EndedWithProblems,
-                                             static_cast<qint64>(s.writeErrors.size())};
+                                             static_cast<qint64>(s.writeErrors.size() + s.databasesNotConfirmed)};
     case RestoreSummary::Status::Cancelled:
     case RestoreSummary::Status::Failed:
         break;

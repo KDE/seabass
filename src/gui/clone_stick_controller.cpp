@@ -658,6 +658,7 @@ void CloneStickController::onRunFinished()
         map["filesUnchanged"] = static_cast<qlonglong>(s.filesUnchanged);
         map["filesRepaired"] = static_cast<qlonglong>(s.filesRepaired);
         map["filesUnreadable"] = static_cast<qlonglong>(s.filesUnreadable);
+        map["filesHeldBack"] = static_cast<qlonglong>(s.filesHeldBack);
         map["directoriesCreated"] = static_cast<qlonglong>(s.directoriesCreated);
         map["extrasRemoved"] = static_cast<qlonglong>(s.extrasRemoved);
         map["bytesWritten"] = static_cast<qlonglong>(s.bytesWritten);

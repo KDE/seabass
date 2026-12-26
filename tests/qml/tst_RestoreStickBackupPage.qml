@@ -209,6 +209,17 @@ TestCase {
         verify(known.text.indexOf(" available, ") > 0, known.text);
     }
 
+    // #480: a database that is left as it is, is not "already there".
+    function test_previewNamesWhatIsHeldBack() {
+        const figures = {filesToWrite: 14, filesUnchanged: 3, bytesToWrite: 500 * 1024 * 1024, extras: 0,
+                         targetHasEngineLibrary: false, enoughFreeSpace: true};
+        const none = findChild(makePage([makeDisk({})], {preview: figures}), "previewLabel").text;
+        verify(none.endsWith("3 already there, checked first"), none);
+        const held = Object.assign({filesHeldBack: 1}, figures);
+        const text = findChild(makePage([makeDisk({})], {preview: held}), "previewLabel").text;
+        verify(text.endsWith("3 already there, checked first, 1 held back"), text);
+    }
+
     // The first *usable* drive is preselected, not merely the first one:
     // an unmounted or unformatted drive cannot receive a restore.
     function test_screenshots() {

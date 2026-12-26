@@ -476,17 +476,30 @@ struct RestorePlan
     // lacks: the backup did not read the whole stick, so it cannot say
     // that there was none. By main file, the names of the logs.
     std::map<std::string, std::string> setsLeftWithLog;
-    std::size_t heldBack = 0;  // files that are neither written nor the target's: logs of setsWithoutMain
+    std::size_t heldBack = 0;  // files neither written nor known to be the target's: see isHeldBack()
     // Asking the target about a file failed (not "it is not there"): a
     // reason to read every file that looks unchanged (#407).
     bool targetStatFailed = false;
 };
 
 // A log goes only beside its own database. Beside the one the drive has,
-// SQLite would play it into that.
+// SQLite would play it into that. And a database left with a log the backup
+// may have missed looks unchanged, but nobody can say that it is.
 bool isHeldBack(const RestorePlan &plan, const PlannedEntry &file)
 {
-    return !file.unchanged && file.databaseMember && plan.setsWithoutMain.count(file.setMainPath) != 0;
+    return file.databaseMember
+        && (plan.setsLeftWithLog.count(file.setMainPath) != 0
+            || (!file.unchanged && plan.setsWithoutMain.count(file.setMainPath) != 0));
+}
+
+// The database sets a restore neither writes nor takes apart.
+std::set<std::string> setsLeftAlone(const RestorePlan &plan)
+{
+    std::set<std::string> mains = plan.setsWithoutMain;
+    for (const auto &[main, logs] : plan.setsLeftWithLog) {
+        mains.insert(main);
+    }
+    return mains;
 }
 
 // What the plan leaves alone and what it writes.
@@ -496,10 +509,10 @@ void countPlan(RestorePlan &plan)
     plan.heldBack = 0;
     plan.bytesToWrite = 0;
     for (const PlannedEntry &file : plan.files) {
-        if (file.unchanged) {
-            ++plan.unchanged;
-        } else if (isHeldBack(plan, file)) {
+        if (isHeldBack(plan, file)) {
             ++plan.heldBack;
+        } else if (file.unchanged) {
+            ++plan.unchanged;
         } else {
             plan.bytesToWrite += file.size;
         }
@@ -941,6 +954,23 @@ std::vector<std::string> extrasOnTarget(const fs::path &targetRoot, const Restor
         extras.push_back(path);
     }
     return extras;
+}
+
+// Takes these databases and their -wal, -journal and -shm out of the extras.
+void dropSetsFromExtras(std::vector<std::string> &extras, const std::set<std::string> &mains)
+{
+    std::set<std::string> keys;
+    for (const std::string &main : mains) {
+        keys.insert(normalizedPathKey(main));
+    }
+    std::erase_if(extras, [&keys](const std::string &extra) {
+        // Stick-relative, forward slashes, UTF-8: split as a string, not
+        // through fs::path.
+        const std::size_t slash = extra.rfind('/');  // path-ok: a file path
+        const std::string dir = slash == std::string::npos ? std::string() : extra.substr(0, slash + 1);
+        const auto main = engine::dbSetMainFile(seabass::pathFromUtf8(extra.substr(dir.size())));
+        return main && keys.count(normalizedPathKey(dir + pathToGenericUtf8(*main))) != 0;
+    });
 }
 
 // Whether the extra at `extraPath` is, on this filesystem, the very same file
@@ -1631,12 +1661,15 @@ RestorePreview RestoreStickBackup::preview(const RestoreOptions &options)
     preview.entries = plan.directories.size() + plan.files.size();
     preview.bytes = plan.totalBytes;
     preview.filesUnchanged = plan.unchanged;
+    preview.filesHeldBack = plan.heldBack;
     preview.filesToWrite = plan.files.size() - plan.unchanged - plan.heldBack;
     preview.bytesToWrite = plan.bytesToWrite;
     preview.rejected = plan.rejected;
     std::error_code ec;
     if (fs::is_directory(options.targetRoot, ec)) {
-        preview.extras = extrasOnTarget(options.targetRoot, plan).size();
+        std::vector<std::string> extras = extrasOnTarget(options.targetRoot, plan);
+        dropSetsFromExtras(extras, setsLeftAlone(plan));
+        preview.extras = extras.size();
         preview.extrasStay = extrasStayReason(*opened.manifest);
         preview.targetHasEngineLibrary = fs::exists(engine::engineMainDatabasePath(options.targetRoot), ec);
         preview.freeBytesAtTarget = availableBytes(options.targetRoot);
@@ -1996,13 +2029,13 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     // Neither written nor taken apart: with the sets held above, those whose
     // log the backup may just not have read, and those the backup has only
     // the log of.
-    std::set<std::string> setsKept = setsHeldOnTarget;
-    setsKept.insert(plan.setsWithoutMain.begin(), plan.setsWithoutMain.end());
+    std::set<std::string> setsKept = setsLeftAlone(plan);
+    setsKept.insert(setsHeldOnTarget.begin(), setsHeldOnTarget.end());
     for (const auto &[main, logs] : plan.setsLeftWithLog) {
-        setsKept.insert(main);
         summary.warnings.push_back(main + ": left as it is on this drive, with " + logs + " beside it. The log is not in "
                                    "the backup, but " + extrasStayReason(*opened.manifest) + ", so Seabass cannot tell whether the "
-                                   "database needs it. Restored onto an empty drive, the database is as the backup holds it.");
+                                   "database needs it. To get the backup's database, restore onto another, empty drive. If you only "
+                                   "have this one, back it up first, then empty it and restore again.");
     }
     // Nothing is written before this, the record's removal included: a
     // restore cancelled by now leaves the stick as it was.
@@ -2030,24 +2063,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     // and the target's own -wal or -journal is part of the copy being
     // kept: removed, the kept database loses the commits in it, or is
     // left mid-transaction.
-    //
-    // Takes the -wal, -journal and -shm of these databases, and the
-    // databases themselves, out of the extras.
-    const auto dropFromExtras = [&extras](const std::set<std::string> &mains) {
-        std::set<std::string> keys;
-        for (const std::string &main : mains) {
-            keys.insert(normalizedPathKey(main));
-        }
-        std::erase_if(extras, [&keys](const std::string &extra) {
-            // Stick-relative, forward slashes, UTF-8: split as a string, not
-            // through fs::path.
-            const std::size_t slash = extra.rfind('/');  // path-ok: a file path
-            const std::string dir = slash == std::string::npos ? std::string() : extra.substr(0, slash + 1);
-            const auto main = engine::dbSetMainFile(seabass::pathFromUtf8(extra.substr(dir.size())));
-            return main && keys.count(normalizedPathKey(dir + pathToGenericUtf8(*main))) != 0;
-        });
-    };
-    dropFromExtras(setsKept);
+    dropSetsFromExtras(extras, setsKept);
 
     // The size and time of a regular file among the extras, or nothing.
     const auto stampOf = [&](const std::string &extra) -> std::optional<RestoreExtraStamp> {
@@ -2085,7 +2101,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                 setsWritten.insert(file.name);
             }
         }
-        dropFromExtras(setsWritten);
+        dropSetsFromExtras(extras, setsWritten);
     }
     if (options.exact && options.removableExtras) {
         // Only what was on the stick when the earlier run stopped goes;
@@ -2303,6 +2319,10 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
             return summary;
         }
         if (file.unchanged) {
+            if (isHeldBack(plan, file)) {
+                ++summary.filesHeldBack;
+                ++filesPassed;
+            }
             continue;
         }
         if (targetLost) {
@@ -2365,9 +2385,9 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         if (mainFailed || isHeldBack(plan, file)) {
             summary.warnings.push_back(file.name
                                        + (mainFailed ? ": not restored, because its database could not be restored."
-                                                     : ": not restored, because its database is not in the backup. Seabass left "
-                                                       "the database on this drive as it is. A new backup of the original stick "
-                                                       "brings both."));
+                                                     : ": not restored, because the backup has no database to go with this log. "
+                                                       "Seabass left the database on this drive as it is. If the original stick "
+                                                       "has the database, a new backup of it brings both."));
             ++summary.filesHeldBack;
             passFile(file);
             continue;
@@ -2407,6 +2427,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                                                &keptTemps);
         if (logsKeptAside) {
             mainsNotConfirmed.insert(normalizedPathKey(file.name));
+            ++summary.databasesNotConfirmed;
         }
         if (!error.empty()) {
             summary.writeErrors.push_back(error);
