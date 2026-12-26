@@ -16,6 +16,7 @@
 #include "application/use_cases/fill_file_sizes.hpp"
 #include "gui/edit/changes/kept_analysis_save.hpp"
 #include "gui/edit/save_context.hpp"
+#include "gui/qt_path.hpp"
 #include "gui/stick_catalogs.hpp"
 #include "infrastructure/backup/filesystem_backup_store.hpp"
 #include "infrastructure/backup/interrupted_save.hpp"
@@ -118,7 +119,8 @@ std::set<std::string> undoableBackupIds(const std::string &backupDir, std::set<s
 }
 
 infrastructure::Presence keptAnalysisTrack(const QString &kind, const infrastructure::local::KeptAnalysisFileInfo &info,
-                                           const fs::path &stickRoot, const fs::path &engineLibrary, std::string *why)
+                                           const fs::path &stickRoot, const fs::path &engineLibrary,
+                                           infrastructure::paths::FolderNames &folders, std::string *why)
 {
     using infrastructure::Presence;
     if (!info.readable) {
@@ -144,7 +146,6 @@ infrastructure::Presence keptAnalysisTrack(const QString &kind, const infrastruc
     }
     if (looked.notThere()) {
         // A Mac may have written the name as it lists it (#501).
-        infrastructure::paths::FolderNames folders;
         const auto other = infrastructure::paths::otherAccentForms(pathToUtf8(track), pathToUtf8(stickRoot), folders);
         if (!other.files.empty()) {
             return Presence::There;
@@ -393,9 +394,9 @@ ChangeOutcome DeletePendingFilesChange::apply(SaveContext &ctx)
     int removed = 0;
     int failed = 0;
     std::uint64_t freed = 0;
-    int unsure = 0;
+    int otherNamed = 0;
     QString firstFailure;
-    QString firstUnsure;
+    QString firstOtherNamed;
     using Status = infrastructure::cleanup::PendingDeletionOutcome::Status;
     int pulledLeft = 0;
     for (size_t i = 0; i < outcomes.size(); ++i) {
@@ -420,14 +421,14 @@ ChangeOutcome DeletePendingFilesChange::apply(SaveContext &ctx)
                                  + " (no copy kept; backup " + outcome.entry.backupId
                                  + " holds the library edit that orphaned it, not the file)");
                 break;
-            case Status::Unsure:
-                ++unsure;
-                if (firstUnsure.isEmpty()) {
-                    firstUnsure = QString::fromStdString(outcome.otherForm);
+            case Status::OtherName:
+                ++otherNamed;
+                if (firstOtherNamed.isEmpty()) {
+                    firstOtherNamed = pathToQString(pathFromUtf8(outcome.entry.filePath).filename());
                 }
-                ctx.log().record("cleanup: not there under the name on the list, but the stick has " + outcome.otherForm
-                                 + ", an accent stored another way; not certainly the same file, left alone -> "
-                                 + outcome.entry.filePath);
+                ctx.log().record("cleanup: not there under the name on the list, but the stick has " + outcome.otherName
+                                 + ", an accented letter written another way; not certainly the same file, so it stays, "
+                                   "clearing from manifest -> " + outcome.entry.filePath);
                 break;
             case Status::Failed:
                 ++failed;
@@ -447,7 +448,7 @@ ChangeOutcome DeletePendingFilesChange::apply(SaveContext &ctx)
     }
     const int stillUsed = static_cast<int>(resolution.stillReferenced.size());
     const int elsewhere = static_cast<int>(resolution.notOnThisStick.size());
-    m_skipped = notListed + stillUsed + elsewhere + unsure + failed + notReached + pulledLeft;
+    m_skipped = notListed + stillUsed + elsewhere + otherNamed + failed + notReached + pulledLeft;
 
     if (removed > 0) {
         for (const QString &sentence : freeUpSpaceCannotBeUndone(removed, freed, 0, 0, 0, 0)) {
@@ -475,12 +476,16 @@ ChangeOutcome DeletePendingFilesChange::apply(SaveContext &ctx)
                                     elsewhere == 1 ? QStringLiteral("it was") : QStringLiteral("they were"),
                                     elsewhere == 1 ? QStringLiteral("it") : QStringLiteral("them")));
     }
-    if (unsure > 0) {
-        ctx.addSummaryNote(QStringLiteral("%1 left alone, because the stick stores an accent in the name another way than "
-                                          "the list does (%2), and that may be a different file. Still on the stick and "
-                                          "still listed. On a Mac, Free Up Space can delete %3.")
-                               .arg(count(unsure, "file was", "files were"), firstUnsure,
-                                    unsure == 1 ? QStringLiteral("it") : QStringLiteral("them")));
+    if (otherNamed == 1) {
+        ctx.addSummaryNote(QStringLiteral("%1: the stick has a file whose name spells an accented letter differently. "
+                                          "Seabass can't tell whether it is the one you deleted, so it stays. Clean Up "
+                                          "Duplicates lists it if it's a copy of a track you still have.")
+                               .arg(firstOtherNamed));
+    } else if (otherNamed > 1) {
+        ctx.addSummaryNote(QStringLiteral("%1 files, the first %2: the stick has files whose names spell an accented letter "
+                                          "differently. Seabass can't tell whether they are the ones you deleted, so they "
+                                          "stay. Clean Up Duplicates lists those that are copies of a track you still have.")
+                               .arg(QString::number(otherNamed), firstOtherNamed));
     }
     if (failed > 0) {
         ctx.addSummaryNote(QStringLiteral("%1 could not be deleted (%2) and %3 still on the stick and still listed. "
@@ -507,7 +512,8 @@ ChangeOutcome DeletePendingFilesChange::apply(SaveContext &ctx)
                                           "deleted files may be listed again. Deleting them again clears them; "
                                           "nothing else was lost."));
     }
-    return removed == 0 ? ChangeOutcome::skip() : ChangeOutcome::success();
+    // An entry cleared changed the list, which Undo puts back.
+    return removed + otherNamed == 0 ? ChangeOutcome::skip() : ChangeOutcome::success();
 }
 
 // --- The backups of earlier saves -----------------------------------------
@@ -705,6 +711,7 @@ ChangeOutcome RemoveKeptAnalysisChange::apply(SaveContext &ctx)
     std::uint64_t freed = 0;
     QString firstFailure;
     std::set<std::string> touched;
+    infrastructure::paths::FolderNames folders;
     for (size_t i = 0; i < m_entries.size(); ++i) {
         const KeptAnalysisToRemove &entry = m_entries[i];
         // Before the cancel: a stick that went is said as such (#232). And
@@ -723,7 +730,7 @@ ChangeOutcome RemoveKeptAnalysisChange::apply(SaveContext &ctx)
         if (entry.gone) {
             std::string why;
             const infrastructure::Presence track =
-                keptAnalysisTrack(entry.kind, entry.info, root, engineLibrary, &why);
+                keptAnalysisTrack(entry.kind, entry.info, root, engineLibrary, folders, &why);
             if (track == infrastructure::Presence::There) {
                 ++back;
                 ctx.log().record("free up space: kept analysis left alone, its track is on the stick again -> "

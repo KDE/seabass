@@ -11,6 +11,7 @@
 #include "application/path_key.hpp"
 #include "domain/track_matching.hpp"
 #include "infrastructure/fs_remove.hpp"
+#include "infrastructure/paths/absence_check.hpp"
 #include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/presence.hpp"
 #include "infrastructure/paths/twin_names.hpp"
@@ -476,6 +477,43 @@ OtherAccentForms otherAccentForms(const std::string &file, const std::string &st
         found.cannotTell = true;
     }
     return found;
+}
+
+IsItGone isItGone(const std::string &file, const std::string &stickRoot, FolderNames &folders)
+{
+    using Answer = IsItGone::Answer;
+    // exists() answers false for BOTH "it is gone" and "I could not look", and
+    // only the error code tells them apart. Untested, a file Seabass could not
+    // examine, on a stick with a failing cell or in a folder it cannot search,
+    // was taken for one already dealt with: left on the stick, and dropped
+    // from the list so that no later pass would ever try it again.
+    //
+    // Asked of Windows itself under libstdc++ (the MinGW build), whose
+    // exists() reads an access-denied file as absent, with no error (#217).
+    //
+    // Prefixed: a track under a long artist/album path can sit past MAX_PATH,
+    // where the unprefixed call answers "not there" about a file that is.
+    const fs::path path = longPathSafe(pathFromUtf8(file));
+    std::error_code ec;
+    if (existsAsWindowsSaysIt(path, ec)) {
+        return {Answer::There, {}, {}};
+    }
+    if (ec) {
+        return {Answer::CannotTell, {}, "could not tell whether the file is still there: " + ec.message()};
+    }
+    // A name the folder lists and this computer cannot open reads as absent.
+    if (const std::error_code doubt = doubtAboutName(path)) {
+        return {Answer::CannotTell, {}, doubt.message()};
+    }
+    OtherAccentForms others = otherAccentForms(file, stickRoot, folders);
+    if (!others.files.empty()) {
+        return {Answer::OtherName, std::move(others.files.front()), {}};
+    }
+    if (others.cannotTell) {
+        return {Answer::CannotTell, {},
+                "could not tell whether the file is still there: a folder on the way could not be read"};
+    }
+    return {Answer::Gone, {}, {}};
 }
 
 std::vector<bool> mayBeAnotherTracks(const std::vector<std::string> &rows, const std::string &file, bool listed,

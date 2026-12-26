@@ -471,8 +471,8 @@ int main()
 #if !defined(__APPLE__)
     // A list written on a Mac names the file with its accent stored as the
     // Mac lists it, the stick has it as one letter (#501). It may be another
-    // song, and the list has nothing to tell by: neither deleted nor cleared
-    // from the list. With no such file the entry goes, as any other.
+    // song, and the list has nothing to tell by: the file stays, and the entry,
+    // which names none, goes. With no such file it goes as any other.
     {
         fs::remove(manifestPath);
         const fs::path listed = root / "Contents" / pathFromUtf8("Bjo\xcc\x88rk") / pathFromUtf8("Cafe\xcc\x81.mp3");
@@ -484,17 +484,18 @@ int main()
         auto outcomes = applyPendingDeletions(given, pathToUtf8(root), manifest);
         everyEntryReportedOnce(given, outcomes, false);
         assert(outcomes.size() == 1);
-        assert(outcomes[0].status == PendingDeletionOutcome::Status::Unsure);
-        assert(outcomes[0].otherForm == pathToUtf8(stored));
+        assert(outcomes[0].status == PendingDeletionOutcome::Status::OtherName);
+        assert(outcomes[0].otherName == pathToUtf8(stored));
         assert(bytesOf(stored) == "audio data");
-        assert(manifest.list().size() == 1 && manifest.list()[0].filePath == pathToUtf8(listed));
+        assert(manifest.list().empty());
 
         fs::remove(stored);
+        manifest.append(makeEntry(pathToUtf8(listed)));
         outcomes = applyPendingDeletions(manifest.list(), pathToUtf8(root), manifest);
         assert(outcomes.size() == 1 && outcomes[0].status == PendingDeletionOutcome::Status::AlreadyAbsent);
         assert(manifest.list().empty());
         seabass::infrastructure::removeTreeBestEffort(root / "Contents");
-        std::cout << "case: a file with its accent stored another way is left and stays listed OK\n";
+        std::cout << "case: a file with its accent stored another way is left and its entry goes OK\n";
     }
 #endif
 

@@ -229,6 +229,27 @@ struct OtherAccentForms
 };
 OtherAccentForms otherAccentForms(const std::string &file, const std::string &stickRoot, FolderNames &folders);
 
+// Whether `file` is gone from the stick, for a caller that drops something
+// once it is: the one answer for all of them.
+struct IsItGone
+{
+    enum class Answer
+    {
+        There,
+        Gone,
+        // Not there under this name, and another file's name differs only in
+        // how an accented letter is written (otherAccentForms()): `other`.
+        OtherName,
+        // `why`: the filesystem, a folder on the way, or a name this computer
+        // lists and cannot open (doubtAboutName()).
+        CannotTell
+    };
+    Answer answer = Answer::CannotTell;
+    std::string other;
+    std::string why;
+};
+IsItGone isItGone(const std::string &file, const std::string &stickRoot, FolderNames &folders);
+
 // Where one of two files of almost the same name can be renamed or removed,
 // as the end of such a sentence: a Mac cannot tell the two apart itself.
 #ifdef __APPLE__

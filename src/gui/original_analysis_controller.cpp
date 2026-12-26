@@ -729,11 +729,12 @@ KeptAnalysisSpaceController::Listing KeptAnalysisSpaceController::listKept(const
     // Entries of which the track cannot be told: in no group, so never removed.
     int unchecked = 0;
     std::string firstUnchecked;
+    infrastructure::paths::FolderNames folders;
     // The group of one entry, or none when its track cannot be told.
     const auto goneOrNot = [&](const QString &kind, const infrastructure::local::KeptAnalysisFileInfo &info)
         -> std::optional<bool> {
         std::string why;
-        const infrastructure::Presence track = keptAnalysisTrack(kind, info, root, engineLibrary, &why);
+        const infrastructure::Presence track = keptAnalysisTrack(kind, info, root, engineLibrary, folders, &why);
         if (track == infrastructure::Presence::CannotTell) {
             if (unchecked++ == 0) {
                 firstUnchecked = why;

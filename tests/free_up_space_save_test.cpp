@@ -56,7 +56,9 @@
 //   the folder. With no such folder, only empty folders in it, or one of
 //   rekordbox's two databases, the file goes.
 // - case 18 (#501): a name listed with its accent stored another way than on
-//   the stick: left alone, kept on the list, said.
+//   the stick: the file stays, the entry goes, said.
+// - case 19 (#501): a kept analysis of such a track stays, and the stick's
+//   folders are listed once for all of them.
 
 #include <QCoreApplication>
 #include <cctype>
@@ -94,6 +96,7 @@
 #include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/local/kept_rekordbox_analysis_file.hpp"
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
+#include "infrastructure/cleanup/stray_file_scan.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "nothing_else_running.hpp"
@@ -998,43 +1001,75 @@ int main(int argc, char **argv)
 #if !defined(__APPLE__)
     // Case 18 (#501): a list written on a Mac names the file with its accent
     // stored as the Mac lists it; the stick has it as one letter. The file may
-    // be another song: left, still listed, said, and still listed after Undo.
-    {
-        const Stick stick = freshStick(scratch, "STICK18");
+    // be another song: it stays. Nothing has the name on the list, so the
+    // entry goes, which had hidden the file from Clean Up Duplicates, and Undo
+    // brings it back. Also where it is all the save has to do.
+    for (const bool alone : {false, true}) {
+        const std::string label = alone ? "18, alone: " : "18: ";
+        const Stick stick = freshStick(scratch, alone ? "STICK18B" : "STICK18");
         const std::string other = plantFile(stick.root / "Contents" / seabass::pathFromUtf8("Caf\xc3\xa9.mp3"));
         const std::string onList = seabass::pathToUtf8(stick.root) + "/Contents/Cafe\xcc\x81.mp3";
         const std::string plain = plantFile(stick.root / "Contents" / "plain.mp3");
+        std::vector<PendingDeletion> entries{entryFor(onList)};
+        if (!alone) {
+            entries.push_back(entryFor(plain));
+        }
         PendingDeletionManifest manifest(seabass::pathToUtf8(stick.manifest), seabass::pathToUtf8(stick.root));
-        manifest.append(entryFor(onList));
-        manifest.append(entryFor(plain));
+        for (const PendingDeletion &entry : entries) {
+            manifest.append(entry);
+        }
+        // What Clean Up Duplicates finds that no library uses, with a library
+        // that names the file as the list does when `used`.
+        const auto unused = [&](bool used) {
+            seabass::application::NullProgressReporter quiet;
+            auto read = seabass::gui::readAllStickCatalogs(seabass::pathToUtf8(stick.pioneer), quiet,
+                                                          seabass::application::CancellationToken::none());
+            if (used && read.catalogs.rekordbox) {
+                seabass::domain::Track track;
+                track.format = "rekordbox";
+                track.filePath = onList;
+                read.catalogs.rekordbox->push_back(track);
+            }
+            const auto scan = seabass::infrastructure::cleanup::scanStrayFiles(
+                seabass::pathToUtf8(stick.root), read.catalogs, read.failed, seabass::application::CancellationToken::none());
+            check(scan.usable, label + "the files no library uses can be told: " + scan.refusal);
+            return scan;
+        };
+        const auto before = unused(false);
+        check(before.alreadyListedForDeletion == entries.size(), label + "on the list, it is hidden from Clean Up Duplicates");
 
         const QString pioneer = pathToQString(stick.pioneer);
         const QString libraryId = registry->libraryIdForPath(pioneer);
         LibraryEditSession *session = registry->openSession(libraryId, QStringLiteral("STICK18"), pioneer, QString());
         QSignalSpy finished(session, &LibraryEditSession::saveFinished);
-        check(session->stage(std::make_unique<DeletePendingFilesChange>(
-                  pioneer, std::vector<PendingDeletion>{entryFor(onList), entryFor(plain)})),
-              "18: staged");
+        check(session->stage(std::make_unique<DeletePendingFilesChange>(pioneer, entries)), label + "staged");
         session->save();
         const QVariantMap summary = waitForSave(finished);
         const QString notes = summary.value("notes").toString();
-        check(summary.value("error").toString().isEmpty(), "18: no error: " + summary.value("error").toString().toStdString());
-        check(fs::exists(seabass::pathFromUtf8(other)) && !fs::exists(seabass::pathFromUtf8(plain)),
-              "18: only the plain file is deleted");
-        check(listed(stick) == std::set<std::string>{onList}, "18: the other stays on the list");
-        check(summary.value("written").toInt() == 1 && summary.value("skipped").toInt() == 1,
-              "18: one done, one left alone: " + std::to_string(summary.value("written").toInt()) + " and "
-                  + std::to_string(summary.value("skipped").toInt()));
-        check(notes.contains(QStringLiteral("may be a different file")) && notes.contains(QString::fromStdString(other))
-                  && notes.contains(QStringLiteral("On a Mac, Free Up Space can delete it.")),
-              "18: the summary says why and names it: " + notes.toStdString());
-        check(!notes.contains(QStringLiteral("--")) && !notes.contains(QChar(0x2014)), "18: no dashes in the notes");
+        check(summary.value("error").toString().isEmpty(), label + "no error: " + summary.value("error").toString().toStdString());
+        check(fs::exists(seabass::pathFromUtf8(other)) && fs::exists(seabass::pathFromUtf8(plain)) == alone,
+              label + "the file stays, and only the plain one is deleted");
+        check(listed(stick).empty(), label + "its entry goes from the list");
+        const int written = summary.value("written").toInt();
+        const int skipped = summary.value("skipped").toInt();
+        check(written == (alone ? 0 : 1) && skipped == 1,
+              label + "it is counted as left alone: " + std::to_string(written) + " and " + std::to_string(skipped));
+        check(notes.contains(QStringLiteral("spells an accented letter differently"))
+                  && notes.contains(QString::fromUtf8("Cafe\xcc\x81.mp3:")) && notes.contains(QStringLiteral("so it stays")),
+              label + "the summary says why and names it: " + notes.toStdString());
+        check(!notes.contains(QStringLiteral("--")) && !notes.contains(QChar(0x2014)), label + "no dashes in the notes");
+
+        const auto after = unused(false);
+        check(after.alreadyListedForDeletion == 0 && after.filesFound == before.filesFound + 1,
+              label + "Clean Up Duplicates finds it: " + std::to_string(before.filesFound) + " before, "
+                  + std::to_string(after.filesFound) + " after");
+        check(unused(true).filesFound == before.filesFound, label + "and not where a library uses it");
 
         session->undoLastSave();
         const QVariantMap undone = waitForSave(finished);
         check(undone.value("error").toString().isEmpty(),
-              "18: the undo ran: " + undone.value("error").toString().toStdString());
-        check(listed(stick) == std::set<std::string>{onList}, "18: the list is back without the deleted file only");
+              label + "the undo ran: " + undone.value("error").toString().toStdString());
+        check(listed(stick) == std::set<std::string>{onList}, label + "Undo brings the entry back, and not the deleted file's");
         registry->closeSession(libraryId);
     }
 
@@ -1066,7 +1101,13 @@ int main(int argc, char **argv)
         seabass::application::CancellationToken token;
         seabass::application::NullProgressReporter quiet;
         seabass::gui::SaveContext ctx(token, quiet, [](const QString &) {}, pioneer, QString());
+        int listings = 0;
+        seabass::infrastructure::paths::setFolderListingRuleForTesting([&](const fs::path &folder, std::set<std::string> &) {
+            listings += folder.filename() == "Contents" ? 1 : 0;
+        });
         const auto result = seabass::gui::runSaveLoop({change}, ctx);
+        seabass::infrastructure::paths::setFolderListingRuleForTesting({});
+        check(listings == 1, "19: the folder is listed once for all of them: " + std::to_string(listings));
         check(result.error.isEmpty(), "19: no error: " + result.error.toStdString());
         check(fs::exists(keptDir / "k1.tsv.gz") && fs::exists(keptDir / "k1.seabass.tsv"),
               "19: the kept analysis of a track that is there stays");

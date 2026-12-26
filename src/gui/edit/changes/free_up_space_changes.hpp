@@ -17,6 +17,7 @@
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
 #include "infrastructure/local/kept_rekordbox_analysis_file.hpp"
 #include "infrastructure/paths/presence.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
 
 namespace seabass::gui
 {
@@ -74,10 +75,12 @@ std::set<std::string> undoableBackupIds(const std::string &backupDir, std::set<s
 // that name (`kind` "engine" for the player's analysis, any other for
 // rekordbox's). CannotTell when the track cannot be looked at or the kept
 // file cannot be read: such an analysis is never removed. `why` then says
-// which file, and why.
+// which file, and why. `folders`: one for all that are asked about in a row,
+// or each lists the stick's folders again.
 infrastructure::Presence keptAnalysisTrack(const QString &kind, const infrastructure::local::KeptAnalysisFileInfo &info,
                                            const std::filesystem::path &stickRoot,
-                                           const std::filesystem::path &engineLibrary, std::string *why);
+                                           const std::filesystem::path &engineLibrary,
+                                           infrastructure::paths::FolderNames &folders, std::string *why);
 
 // The orphaned audio files ticked on the page, deleted for good. At Save,
 // every catalog on the stick is read again and only a file none of them

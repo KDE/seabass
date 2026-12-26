@@ -846,16 +846,10 @@ void RestoreBackupsChange::leaveOutWhatIsGone(SaveContext &ctx, const std::set<s
                     continue;
                 }
 #endif
-                std::error_code ec;
-                const bool there = infrastructure::existsAsWindowsSaysIt(
-                    infrastructure::longPathSafe(pathFromUtf8(entry.filePath)), ec);
-                if (there || ec) {
-                    continue;
-                }
-                // Nor where the stick has the name with an accent stored
-                // another way: the save left it for that (#501).
-                const auto other = infrastructure::paths::otherAccentForms(entry.filePath, stickRoot, folders);
-                if (other.files.empty() && !other.cannotTell) {
+                // Nor is one whose accented letter the stick writes another
+                // way: the save cleared the entry and left the file (#501).
+                if (infrastructure::paths::isItGone(entry.filePath, stickRoot, folders).answer
+                    == infrastructure::paths::IsItGone::Answer::Gone) {
                     gone.insert(entry.filePath);
                 }
             }

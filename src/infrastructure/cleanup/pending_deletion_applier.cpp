@@ -6,18 +6,11 @@
 
 #include "infrastructure/cleanup/stick_containment.hpp"
 #include "infrastructure/fs_remove.hpp"
-#include "infrastructure/long_paths.hpp"
-#include "infrastructure/paths/absence_check.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
-#include "infrastructure/paths/utf8_path.hpp"
 
-#include <filesystem>
-#include <system_error>
 
 namespace seabass::infrastructure::cleanup
 {
-
-namespace fs = std::filesystem;
 
 std::vector<PendingDeletionOutcome> applyPendingDeletions(const std::vector<PendingDeletion> &safeToDelete,
                                                             const std::string &stickRoot,
@@ -54,49 +47,18 @@ std::vector<PendingDeletionOutcome> applyPendingDeletions(const std::vector<Pend
             continue;
         }
 
-        // Prefixed: a track under a long artist/album path can sit past
-        // MAX_PATH, and there the unprefixed calls answer "not there" and
-        // "could not remove" about a file that is present and removable.
-        const fs::path path = longPathSafe(pathFromUtf8(entry.filePath));
         std::string failure;
-        // exists() answers false for BOTH "it is gone" and "I could not
-        // look", and only the error code tells them apart. Untested, the
-        // second became AlreadyAbsent -- which this file's own header
-        // defines as "gone already ... still cleared from the manifest".
-        // So a file Seabass could not examine, on a stick with a failing
-        // cell or a directory it cannot search, was reported to the
-        // person as already dealt with, left on the stick taking the
-        // space they were trying to reclaim, and dropped from the
-        // manifest so no later pass would ever retry it. The same
-        // distinction removeEntry() exists to make one line below, and
-        // the same one audio_file_walk.cpp already makes with "|| ec".
-        //
-        // Asked of Windows itself under libstdc++ (the MinGW build), whose
-        // exists() reads an access-denied file as absent, with no error:
-        // there the same unexaminable file was cleared as gone (#217).
-        std::error_code existsEc;
-        const bool present = existsAsWindowsSaysIt(path, existsEc);
-        if (existsEc) {
+        using Answer = paths::IsItGone::Answer;
+        if (paths::IsItGone gone = paths::isItGone(entry.filePath, stickRoot, folders); gone.answer == Answer::CannotTell) {
             outcome.status = PendingDeletionOutcome::Status::Failed;
-            outcome.failureReason = "could not tell whether the file is still there: " + existsEc.message();
-        } else if (const std::error_code doubt = present ? std::error_code{} : doubtAboutName(path)) {
-            // A name the folder lists and this computer cannot open reads as
-            // absent: not "gone already".
-            outcome.status = PendingDeletionOutcome::Status::Failed;
-            outcome.failureReason = doubt.message();
-        } else if (!present) {
-            paths::OtherAccentForms other = paths::otherAccentForms(entry.filePath, stickRoot, folders);
-            if (!other.files.empty()) {
-                outcome.status = PendingDeletionOutcome::Status::Unsure;
-                outcome.otherForm = std::move(other.files.front());
-            } else if (other.cannotTell) {
-                outcome.status = PendingDeletionOutcome::Status::Failed;
-                outcome.failureReason = "could not tell whether the file is still there: a folder on the way could not "
-                                        "be read";
-            } else {
-                outcome.status = PendingDeletionOutcome::Status::AlreadyAbsent;
-                processed.insert(entry.filePath);
-            }
+            outcome.failureReason = std::move(gone.why);
+        } else if (gone.answer == Answer::OtherName) {
+            outcome.status = PendingDeletionOutcome::Status::OtherName;
+            outcome.otherName = std::move(gone.other);
+            processed.insert(entry.filePath);
+        } else if (gone.answer == Answer::Gone) {
+            outcome.status = PendingDeletionOutcome::Status::AlreadyAbsent;
+            processed.insert(entry.filePath);
         } else if (const FoldersOnTheWay way = foldersOnTheWay(entry.filePath, stickRoot);
                    way != FoldersOnTheWay::SticksOwn) {
             // The spelling check above passes a path that leaves the

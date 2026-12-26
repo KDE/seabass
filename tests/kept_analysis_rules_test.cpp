@@ -2442,6 +2442,31 @@ int main(int argc, char **argv)
             fs::remove(stick.root / "Contents" / "looped.wav");
         }
         local::StickKeptRekordboxAnalysisStore(stick.root).drop(looped.pathKey);
+        // Tracks not there under names with an accent (#501): the folder is
+        // listed once for all of them.
+        std::vector<std::string> accented;
+        for (const char *name : {"b\xc3\xa9.wav", "c\xc3\xa9.wav", "d\xc3\xa9.wav"}) {
+            local::KeptRekordboxAnalysis entry = gone;
+            entry.pathKey = std::string("contents/") + name;
+            entry.stickPath = std::string("/Contents/") + name;
+            local::StickKeptRekordboxAnalysisStore(stick.root).keep(entry, plainRecord(entry.pathKey));
+            accented.push_back(entry.pathKey);
+        }
+        int listings = 0;
+        seabass::infrastructure::paths::setFolderListingRuleForTesting([&](const fs::path &folder, std::set<std::string> &) {
+            listings += folder == stick.root / "Contents" ? 1 : 0;
+        });
+        int withAccents = 0;
+        for (const auto &group : KeptAnalysisSpaceController::listKept(stickRoot, stick.engineUtf8()).groups) {
+            withAccents += static_cast<int>(group.files.size());
+        }
+        seabass::infrastructure::paths::setFolderListingRuleForTesting({});
+        require(withAccents == listedBefore + 3 && listings == 1,
+                "12: the folder of three tracks is listed once: " + std::to_string(withAccents - listedBefore) + " tracks, "
+                    + std::to_string(listings) + " times");
+        for (const std::string &key : accented) {
+            local::StickKeptRekordboxAnalysisStore(stick.root).drop(key);
+        }
         // Another instance holds the stick's lock: a tick stages in the
         // stick's session (#388), which takes the lock with its first
         // change, so the tick is refused and the session says who holds it.
