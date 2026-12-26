@@ -5,6 +5,7 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <system_error>
 
@@ -46,6 +47,10 @@ bool removeEntry(const std::filesystem::path &target, std::string &failure);
 // Why nothing may be removed, renamed or written over under this name, or
 // nothing when it may. For a write that does not go through the two here.
 std::error_code doubtAboutName(const std::filesystem::path &target);
+
+// Test seam, unset in the app: answers doubtAboutName() off a Mac, as a Mac
+// would for a name its FAT32 or exFAT keeps as one with another.
+inline std::function<std::error_code(const std::filesystem::path &)> doubtAboutNameForTesting;
 
 // std::filesystem::rename() for a file Seabass did not name itself. macOS's
 // FAT32 driver renames only by the spelling the name is stored in (#478), so

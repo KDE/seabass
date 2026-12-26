@@ -86,6 +86,9 @@ std::error_code doubtAboutName([[maybe_unused]] const fs::path &target)
 {
     // Only a Mac has two spellings that open one entry; elsewhere the two are
     // two files.
+    if (doubtAboutNameForTesting) {
+        return doubtAboutNameForTesting(target);
+    }
 #ifdef __APPLE__
     return troubleWithNames(target);
 #else

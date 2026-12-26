@@ -16,7 +16,11 @@
 
 #include "application/path_key.hpp"
 #include "application/use_cases/backup_stick.hpp"
+#include "infrastructure/fs_remove.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/paths/twin_names.hpp"
 #include "infrastructure/stick_backup/backup_manifest.hpp"
+#include "infrastructure/track_import/verified_file_copy.hpp"
 #include "infrastructure/stick_backup/posix_archive_file.hpp"
 #include "infrastructure/stick_backup/stick_tree_walker.hpp"
 #include "infrastructure/stick_backup/zip64_reader.hpp"
@@ -253,6 +257,34 @@ int main()
         check(headline.find("Library Health") != std::string::npos, "S2: the headline does not say Library Health: " + headline);
         check(headline.find("--") == std::string::npos && headline.find("\xE2\x80\x94") == std::string::npos, "the headline has a dash");
         std::cout << "S1 done\n";
+    }
+
+    // S4: a folder this Mac lists and cannot open is not there to a call
+    // that makes folders, which made a second one beside it. Making a
+    // folder on the stick, and copying a track in, refuse it.
+    {
+        const fs::path root = fresh("s4");
+        const fs::path stick = root / "stick";
+        writeFile(stick / "PIONEER" / "rekordbox" / "export.pdb", "pdb", 1'700'000'000);
+        const fs::path folder = stick / "Contents" / seabass::pathFromUtf8("Bj\xC3\xB6rk");
+        seabass::infrastructure::doubtAboutNameForTesting = [&](const fs::path &path) {
+            return path.lexically_normal() == folder.lexically_normal()
+                ? seabass::infrastructure::nameTroubleCode(seabass::infrastructure::NameTrouble::Twins)
+                : std::error_code();
+        };
+        for (const fs::path &stickRoot : {stick, fs::path()}) {
+            const std::string what = std::string("S4 making the folder ") + (stickRoot.empty() ? "as a local one" : "on the stick");
+            std::error_code ec;
+            const bool made = seabass::infrastructure::paths::makeFolderOnStick(folder / "Album", stickRoot, ec);
+            check(!made && ec, what + ": made");
+            check(!fs::exists(folder), what + ": a second folder was made beside the one this Mac cannot open");
+        }
+        writeFile(root / "song.mp3", "song", 1'700'000'000);
+        const auto copied = seabass::infrastructure::track_import::copyFileVerified(root / "song.mp3", folder / "song.mp3", {});
+        check(!copied.copied && !fs::exists(folder), "S4 importing a track: a second folder was made: " + copied.error);
+        seabass::infrastructure::doubtAboutNameForTesting = nullptr;
+        fs::remove_all(root);
+        std::cout << "S4 done\n";
     }
 
     std::cout << (failures == 0 ? "all OK\n" : std::to_string(failures) + " RED\n");
