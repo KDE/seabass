@@ -127,11 +127,12 @@ void RecordRekordboxBaselineChange::beforeSave(SaveContext &ctx)
                 landed.insert(keys.begin(), keys.end());
             }
         }
-        // The items a change that landed left alone (#488): not done.
+        // The items a change that landed left alone (#488): not done. Also
+        // where the change was credited with another key: an answer's row
+        // with the conflict's, which leaves alone one of its members.
         for (const auto &key : after.itemKeysLeftAlone) {
-            if (landed.erase(key) > 0) {
-                notLanded.insert(key);
-            }
+            landed.erase(key);
+            notLanded.insert(key);
         }
         std::set<std::string> keys = notLanded;
         for (const auto &reusedKey : m_reusedIds) {
