@@ -21,6 +21,7 @@ using seabass::application::CancellationToken;
 using seabass::infrastructure::cleanup::isAudioExtension;
 using seabass::infrastructure::cleanup::LinkedRoot;
 using seabass::infrastructure::cleanup::walkAudioFiles;
+using seabass::infrastructure::cleanup::walkImportFiles;
 namespace fs = std::filesystem;
 
 namespace
@@ -194,6 +195,44 @@ int main()
         const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         assert(bytes == "the user's own file");
         std::cout << "case 6 (a linked root is refused and says so; Follow reads through it) OK\n";
+    }
+
+    // Case 7: the import's walk is the same walk with a second list: the
+    // playlist files. Links are neither followed nor reported there either.
+    {
+        fs::path tree = root / "import";
+        writeFile(tree / "a" / "one.mp3", "123");
+        writeFile(tree / "a" / "list.m3u8", "one.mp3\n");
+        writeFile(tree / "b" / "deep" / "set.XSPF", "<playlist/>");
+        writeFile(tree / "b" / "old.pls", "[playlist]");
+        writeFile(tree / "b" / "notes.txt", "no");
+        writeFile(root / "import-outside" / "far.m3u", "x");
+        writeFile(root / "import-outside" / "far.mp3", "x");
+        const std::string dirWhy = seabass::testing::linkFolder(root / "import-outside", tree / "linked-dir");
+        const std::string fileWhy = seabass::testing::linkFile(root / "import-outside" / "far.m3u", tree / "linked.m3u");
+        assert(dirWhy.empty() && fileWhy.empty() && "a check that cannot make its link has checked nothing");
+
+        const auto r = walkImportFiles(seabass::pathToGenericUtf8(tree), CancellationToken());
+        assert(!r.tree.incomplete);
+        assert(r.tree.files.size() == 1 && found(r.tree, tree / "a" / "one.mp3"));
+        assert(r.playlistFiles.size() == 3);
+        const auto listed = [&](const fs::path &p) {
+            for (const auto &f : r.playlistFiles) {
+                if (f.filePath == seabass::pathToGenericUtf8(p)) {
+                    return f.fileSizeBytes > 0;
+                }
+            }
+            return false;
+        };
+        assert(listed(tree / "a" / "list.m3u8"));
+        assert(listed(tree / "b" / "deep" / "set.XSPF"));
+        assert(listed(tree / "b" / "old.pls"));
+        assert(!listed(tree / "linked.m3u"));
+        assert(!listed(tree / "linked-dir" / "far.m3u"));
+        // The audio-only walk still sees no playlist file as audio.
+        assert(walkAudioFiles(seabass::pathToGenericUtf8(tree), CancellationToken()).files.size() == 1);
+        assert(seabass::testing::unlinkFolder(tree / "linked-dir").empty());
+        std::cout << "case 7 (import walk: audio + playlist files, links neither followed nor reported) OK\n";
     }
 
     fs::remove_all(root);

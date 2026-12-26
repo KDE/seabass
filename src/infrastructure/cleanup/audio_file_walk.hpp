@@ -81,4 +81,16 @@ enum class LinkedRoot
 AudioFileWalkResult walkAudioFiles(const std::string &root, const application::CancellationToken &cancel,
                                    LinkedRoot linkedRoot = LinkedRoot::Refuse);
 
+// The import's walk: the same walk (same link rules, same incomplete flag),
+// with a second list of the playlist files (m3u, m3u8, pls, xspf by
+// extension) it met. Nothing is read from them here.
+struct ImportFileWalkResult
+{
+    AudioFileWalkResult tree;  // the audio files and the walk's flags
+    std::vector<application::AudioFileOnDisk> playlistFiles;
+};
+
+ImportFileWalkResult walkImportFiles(const std::string &root, const application::CancellationToken &cancel,
+                                     LinkedRoot linkedRoot = LinkedRoot::Refuse);
+
 }  // namespace seabass::infrastructure::cleanup

@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <vector>
 
+#include "domain/playlist_file.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "application/use_cases/fill_file_sizes.hpp"
@@ -48,6 +49,9 @@ std::string lowerExtension(const std::string &path)
     return ext;
 }
 
+AudioFileWalkResult walkImpl(const std::string &root, const application::CancellationToken &cancel, LinkedRoot linkedRoot,
+                             std::vector<application::AudioFileOnDisk> *playlists);
+
 }  // namespace
 
 bool isAudioExtension(const std::string &path)
@@ -62,6 +66,22 @@ bool isAudioExtension(const std::string &path)
 
 AudioFileWalkResult walkAudioFiles(const std::string &root, const application::CancellationToken &cancel,
                                    LinkedRoot linkedRoot)
+{
+    return walkImpl(root, cancel, linkedRoot, nullptr);
+}
+
+ImportFileWalkResult walkImportFiles(const std::string &root, const application::CancellationToken &cancel, LinkedRoot linkedRoot)
+{
+    ImportFileWalkResult out;
+    out.tree = walkImpl(root, cancel, linkedRoot, &out.playlistFiles);
+    return out;
+}
+
+namespace
+{
+
+AudioFileWalkResult walkImpl(const std::string &root, const application::CancellationToken &cancel, LinkedRoot linkedRoot,
+                             std::vector<application::AudioFileOnDisk> *playlists)
 {
     AudioFileWalkResult result;
     if (root.empty()) {
@@ -146,6 +166,13 @@ AudioFileWalkResult walkAudioFiles(const std::string &root, const application::C
             }
 
             const std::string path = pathToGenericUtf8(child);
+            if (playlists && domain::playlistFormatOf(path)) {
+                application::AudioFileOnDisk list;
+                list.filePath = path;
+                list.fileSizeBytes = application::fileSizeOnDisk(path).value_or(0);
+                playlists->push_back(std::move(list));
+                continue;
+            }
             if (!isAudioExtension(path)) {
                 continue;
             }
@@ -166,5 +193,7 @@ AudioFileWalkResult walkAudioFiles(const std::string &root, const application::C
 
     return result;
 }
+
+}  // namespace
 
 }  // namespace seabass::infrastructure::cleanup
