@@ -348,7 +348,8 @@ bool SaveContext::noteSaveInProgress()
         if (note.unreadable) {
             m_replacedUnreadableNote = true;
             log().record("the note of an earlier unfinished save in " + backupDir
-                         + " cannot be read and is replaced; undo that save from Manage Backups");
+                         + " cannot be read and is replaced; that save is not offered for undo any more, its backup "
+                           "stays there");
         }
         m_noteBefore = std::move(note.ids);
     }
@@ -357,7 +358,8 @@ bool SaveContext::noteSaveInProgress()
         // The backup itself is there; only the way back after an
         // interruption is not. Said, not a reason to refuse the save.
         log().record("could not note the save in progress in " + backupDir
-                     + "; if this save is interrupted, undo it from Manage Backups");
+                     + "; if this save is interrupted, Undo Last Save is not offered for it with Seabass started "
+                       "again, its backup stays there");
         return false;
     }
     return true;
@@ -383,7 +385,7 @@ void SaveContext::noteAsBeforeSave()
         infrastructure::backup::clearSaveInProgress(backupDir);
     } else if (!infrastructure::backup::noteSaveInProgress(backupDir, *m_noteBefore)) {
         log().record("could not note the earlier interrupted save in " + backupDir
-                     + " again; undo it from Manage Backups");
+                     + " again; Undo Last Save may not be offered for it any more, its backup stays there");
     }
     m_noteBefore.reset();
 }
@@ -404,7 +406,7 @@ void SaveContext::aboutToRemoveForGood()
                                      "taken off the stick. Check the stick, then save again.");
         }
         log().record("save: an earlier save that did not finish is no longer offered for undo; its backup stays in "
-                     "Manage Backups");
+                     + backupDir);
     }
     m_removedWithoutUndoCopy = true;
 }
