@@ -8,6 +8,9 @@
 // and nothing at all when it is not known which. The tracks' files are not
 // on this stick and what is kept of them cannot be read, so every track
 // either run takes is one it names as left alone: no audio is needed.
+// And what both say of two files of almost one name (#479).
+
+#include "twin_files_fixture.hpp"
 
 #include "application/path_key.hpp"
 #include "engine_change_fixture.hpp"
@@ -61,6 +64,68 @@ std::set<std::string> names(const std::vector<LeftOut> &left)
         out.insert(application::normalizedPathKey(one.sourceFile));
     }
     return out;
+}
+
+// Two files whose names differ in how an accent is stored (#479). Nothing
+// on a disk that takes the two for one.
+void twoFilesOfAlmostOneName(const fs::path &fixture)
+{
+    const auto stick = testing::makeEngineChangeStick(fixture, "playlist_twins_files");
+    const auto untold = testing::makeTwinFiles(stick.root, "untold");
+    if (!untold) {
+        return;
+    }
+    // rekordbox's only row is in capitals and may mean either.
+    testing::plantRekordboxRow(stick, "Contents/Twins/UNTOLD\xC3\xA9.mp3", "Third");
+    testing::plantOneLibraryRow(stick, untold->composed, "Chosen");
+    testing::plantEngineRowFor(stick, untold->composed, "Chosen");
+    // Both listed, each by its own name, in one playlist.
+    const auto both = testing::makeTwinFiles(stick.root, "both");
+    testing::plantEngineRowFor(stick, both->composed, "First", "Both");
+    testing::plantEngineRowFor(stick, both->decomposed, "Second", "Both");
+
+    const auto full = [&](const std::string &relative) { return pathToUtf8(stick.root / pathFromUtf8(relative)); };
+    const fs::path kept = infrastructure::local::keptRekordboxAnalysisFile(stick.root, application::normalizedPathKey(untold->composed));
+    fs::create_directories(kept.parent_path());
+    std::ofstream(kept, std::ios::binary) << "not a kept analysis";
+
+    const application::CancellationToken cancel;
+    const auto saysWhy = [&](const std::vector<LeftOut> &left, const std::string &what) {
+        check(left.size() == 1 && left.front().sourceFile == full(untold->composed)
+                  && left.front().why.find("cannot tell which of them rekordbox means") != std::string::npos
+                  && left.front().why.find("Rename or remove one of them") != std::string::npos
+                  && !left.front().why.ends_with("."),
+              what + ": left alone, and why: " + (left.empty() ? std::string("nothing said") : left.front().why));
+    };
+    ReanalysisRequest again;
+    again.rekordboxPath = stick.pioneerPath();
+    again.enginePath = stick.enginePath();
+    again.analyser = [](const std::string &, const application::CancellationToken &, std::string *whyNot) {
+        *whyNot = "not analysed here";
+        return std::shared_ptr<const ImportAnalysis>();
+    };
+    again.filePath = full(untold->composed);
+    const auto refused = prepareReanalysis(again, cancel);
+    saysWhy(refused.leftAlone, "analyse again");
+    check(refused.changes.empty(), "analyse again: nothing staged");
+
+    AnalysisRestoreRequest back;
+    back.rekordboxPath = stick.pioneerPath();
+    back.enginePath = stick.enginePath();
+    back.filePath = full(untold->composed);
+    const auto notBack = prepareAnalysisRestore(back, cancel);
+    saysWhy(notBack.leftAlone, "restore");
+
+    again.filePath.clear();
+    again.playlist = "Both";
+    again.playlistTitles = {"Both"};
+    const auto one = prepareReanalysis(again, cancel);
+    check(std::any_of(one.leftAlone.begin(), one.leftAlone.end(),
+                      [&](const LeftOut &left) {
+                          return left.sourceFile == full(both->decomposed)
+                                 && left.why.find("almost the same name") != std::string::npos;
+                      }),
+          "analyse again, a playlist: the second of the two is named, not passed over");
 }
 
 }  // namespace
@@ -142,6 +207,8 @@ int main(int argc, char **argv)
     const auto unsureBack = prepareAnalysisRestore(back({}), cancel);
     check(unsureBack.tracks == 0 && unsureBack.refusal.find("different playlists") != std::string::npos,
             "restore: refused when it is not known which");
+
+    twoFilesOfAlmostOneName(pathFromUtf8(argv[1]));
 
     // The menu's count, asked and warmed: each its own, none without titles.
     const auto cached = [&](const std::vector<std::string> &titles) {

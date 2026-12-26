@@ -28,12 +28,18 @@
 #include <utility>
 #include <vector>
 
+#include "gui/edit/changes/analysis_ledger_record.hpp"
 #include "gui/edit/changes/cue_pad_change.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
+#include "gui/edit/changes/reanalyse_track_change.hpp"
+#include "gui/edit/changes/restore_analysis_change.hpp"
+#include "gui/edit/changes/restore_backed_up_analysis_change.hpp"
 #include "gui/edit/changes/track_field_edit_change.hpp"
 #include "gui/edit/changes/track_rows.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/edit/save_loop.hpp"
+#include "infrastructure/local/analysis_backup.hpp"
+#include "infrastructure/local/kept_rekordbox_analysis_file.hpp"
 #include "engine_change_fixture.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
@@ -452,6 +458,104 @@ void playlistsBeside()
     }
 }
 
+// --- Analyse again, and the two that put an analysis back ------------------
+
+// The stick path of some track's .DAT in the fixture.
+std::string someDat(const Twins &twins)
+{
+    for (const auto &entry : fs::recursive_directory_iterator(twins.at.pioneer / "USBANLZ")) {
+        if (entry.path().filename() == "ANLZ0000.DAT") {
+            return "/" + pathToGenericUtf8(fs::relative(entry.path(), twins.at.root));
+        }
+    }
+    check(false, "the fixture has an analysis file");
+    return "/PIONEER/USBANLZ/P000/00000000/ANLZ0000.DAT";
+}
+
+// One library has only the row in capitals: each is left alone in all of
+// them at Save, before anything is written.
+void analysesNotTold()
+{
+    const std::string made = "/PIONEER/USBANLZ/P7FE/0000A001/ANLZ0000.DAT";
+    for (const auto &[library, spoken] : Libraries) {
+        const auto twins = twinsOn("analyses_" + library);
+        if (!twins) {
+            return;
+        }
+        // Read for its lead-in, so an MP3.
+        fs::copy_file(fixture.parent_path() / "mp3-lead-in" / "lame-cbr-44100.mp3", pathFromUtf8(twins->file()),
+                      fs::copy_options::overwrite_existing);
+        twins->plantAllBut(library);
+        const std::string root = pathToUtf8(twins->at.root);
+        const std::string key = analysisLedgerKeyOf(twins->file(), root);
+        const std::string onStick = "/" + twins->composed;
+        const std::uint64_t bytes = fs::file_size(pathFromUtf8(twins->file()));
+        const std::string dat = someDat(*twins);
+        std::string error;
+        const auto kept = infrastructure::local::readAnlzAnalysisForBackup(twins->at.pioneer, "rekordbox", dat, bytes, &error);
+        check(kept.has_value(), "an analysis to put back: " + error);
+        if (!kept) {
+            return;
+        }
+
+        auto analysis = std::make_shared<ImportAnalysis>();
+        analysis->waveform.sampleRateHz = 44100;
+        analysis->waveform.sampleCount = 10 * 44100;
+        analysis->waveform.entries.assign(1500, domain::WaveformEntry{0.5f, 0.5f, 0.5f, 0.5f});
+        for (int i = 0; i < 20; ++i) {
+            analysis->beats.push_back({i * 500.0, i % 4 + 1});
+        }
+        analysis->bpm = 120.0;
+        const auto again = std::make_shared<ReanalyseTrackChange>(
+            twins->file(), onStick, pathToQString(twins->at.root), twins->pioneer(), twins->engine(),
+            std::vector<ReanalyseTrackChange::AnalysisFileOf>{{QStringLiteral("rekordbox"), made},
+                                                              {QStringLiteral("onelibrary"), made}},
+            analysis, std::string(), QStringLiteral("Chosen"), QString(), 1);
+
+        // A set of the track's own, still as it was kept.
+        const std::string own = "/PIONEER/USBANLZ/P7FD/0000A002/ANLZ0000.DAT";
+        const fs::path ownFile = twins->at.root / pathFromUtf8(own.substr(1));
+        fs::create_directories(ownFile.parent_path());
+        fs::copy_file(twins->at.root / pathFromUtf8(dat.substr(1)), ownFile);
+        testing::execOnOneLibrary(root, "UPDATE content SET analysisDataFilePath = '" + own + "' WHERE title = 'Chosen'");
+        infrastructure::local::KeptRekordboxAnalysis original;
+        original.pathKey = key;
+        original.stickPath = onStick;
+        original.audioFileSize = bytes;
+        original.files.push_back({own, kept->anlzFiles.at("DAT"), std::nullopt, std::nullopt});
+        infrastructure::local::KeptRekordboxRecord record;
+        record.pathKey = key;
+        infrastructure::local::StickKeptRekordboxAnalysisStore(twins->at.root).keep(original, record);
+        const auto back = std::make_shared<RestoreAnalysisChange>(
+            twins->file(), onStick, pathToQString(twins->at.root), twins->pioneer(), twins->engine(),
+            std::vector<std::string>{own}, false, QStringLiteral("Chosen"), QString(), 1);
+
+        RestoreBackedUpAnalysisChange::Analysis fromBackup{*kept, dat};
+        fromBackup.analysis.library = library;
+        if (library == "engine") {
+            fromBackup.analysis.engineColumns.emplace();
+            fromBackup.analyzePath.clear();
+        }
+        const auto backedUp = std::make_shared<RestoreBackedUpAnalysisChange>(
+            twins->file(), onStick, pathToQString(twins->at.root), twins->pioneer(), twins->engine(),
+            std::vector<RestoreBackedUpAnalysisChange::Analysis>{fromBackup}, std::vector<std::int64_t>{},
+            QStringLiteral("Chosen"));
+
+        const auto before = fieldsOf(*twins);
+        for (const std::shared_ptr<PendingChange> &change : {std::shared_ptr<PendingChange>(again),
+                                                             std::shared_ptr<PendingChange>(back),
+                                                             std::shared_ptr<PendingChange>(backedUp)}) {
+            const std::string what = library + ": " + change->description().toStdString();
+            const SaveLoopResult result = save(*twins, {change});
+            check(result.error.isEmpty() && result.skippedIds == QStringList{change->id()},
+                  what + ": left alone: " + result.error.toStdString());
+            saysWhy(result.notes.join(QLatin1Char(' ')), spoken, what);
+        }
+        check(!fs::exists(twins->at.root / pathFromUtf8(made.substr(1))) && fieldsOf(*twins) == before,
+              library + ": no analysis file made, no row changed");
+    }
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -481,6 +585,7 @@ int main(int argc, char **argv)
              {"playlists, the row not told", playlistsNotTold},
              {"playlists, one file in another spelling", playlistsPlain},
              {"a playlist holding a row not told beside the file's", playlistsBeside},
+             {"analyses, the row not told", analysesNotTold},
          }) {
         const int before = failures;
         run();

@@ -5652,6 +5652,9 @@ if(TARGET seabass_edit)
         if(TARGET seabass_audio_qt)
             target_link_libraries(playlist_twins_analysis_test PRIVATE seabass_audio_qt)
         endif()
+        if(NOT WIN32)
+            target_link_libraries(playlist_twins_analysis_test PRIVATE ${CMAKE_DL_LIBS})
+        endif()
         add_test(NAME playlist_twins_analysis_test COMMAND playlist_twins_analysis_test
             ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
         set_tests_properties(playlist_twins_analysis_test PROPERTIES LABELS "integration"
