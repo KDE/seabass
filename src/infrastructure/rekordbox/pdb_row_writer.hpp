@@ -269,7 +269,8 @@ public:
         // asking trackRating() per row walks the table again each time.
         int ratingByte = 0;
         // The genre its genre_id names, as the reader reads it (#370): empty
-        // for id 0; empty and not readable for an id no present genres row has.
+        // for id 0; empty and not readable for an id no present genres row has,
+        // and for every row, id 0 too, when the genres table cannot be read.
         std::string genre;
         bool genreReadable = true;
     };

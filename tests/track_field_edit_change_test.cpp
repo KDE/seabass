@@ -501,6 +501,26 @@ std::pair<domain::Track, infrastructure::rekordbox::PdbRowWriter::TrackCommentCa
     return {};
 }
 
+// Gives export.pdb's track `id` the genre "Zzbroken", then damages that
+// genres row (#370 S2): a long ASCII header whose length is shorter than
+// the header itself, so no reader gets through the genres table.
+void damageGenresTable(const FixtureStick &s, uint32_t id)
+{
+    {
+        infrastructure::rekordbox::PdbRowWriter pdb(pathToUtf8(s.pdb()));
+        assert(pdb.setTrackGenre(id, "Zzbroken"));
+        assert(pdb.commit());
+    }
+    std::string bytes = fileBytes(s.pdb());
+    const std::string named = std::string("\x13") + "Zzbroken";  // short ASCII: (8 + 1) * 2 + 1
+    const auto at = bytes.find(named);
+    assert(at != std::string::npos && bytes.find(named, at + 1) == std::string::npos);
+    bytes[at] = '\x40';
+    bytes[at + 1] = '\x01';
+    bytes[at + 2] = '\0';
+    write(s.pdb(), bytes);
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -1877,19 +1897,7 @@ int main(int argc, char **argv)
         FixtureStick s(fixture, "seabass_track_edit_genre_row_damaged");
         const std::string file = s.threeCatalogTrack().filePath;
         const auto id = static_cast<uint32_t>(std::stoul(s.copiesOf(file).at("rekordbox").sourceId));
-        {
-            infrastructure::rekordbox::PdbRowWriter pdb(pathToUtf8(s.pdb()));
-            assert(pdb.setTrackGenre(id, "Zzbroken"));
-            assert(pdb.commit());
-        }
-        std::string bytes = fileBytes(s.pdb());
-        const std::string named = std::string("\x13") + "Zzbroken";  // short ASCII: (8 + 1) * 2 + 1
-        const auto at = bytes.find(named);
-        assert(at != std::string::npos && bytes.find(named, at + 1) == std::string::npos);
-        bytes[at] = '\x40';
-        bytes[at + 1] = '\x01';
-        bytes[at + 2] = '\0';
-        write(s.pdb(), bytes);
+        damageGenresTable(s, id);
         const StickPathIndex index = buildStickPathIndex(s.pioneerQ(), s.engineQ());
         const TrackRows now = index.rowsFor(file);
         assert(now.refusal().empty() && !now.rekordbox.genresReadable && "only the genre is unreadable");
@@ -1905,6 +1913,35 @@ int main(int argc, char **argv)
         assert(after.rekordbox.ratings == std::vector<std::optional<int>>{2});
         assert(s.oneLibraryRating(file) == std::optional<std::int64_t>(2));
         std::cout << "case 32 (a damaged genres row leaves ratings editable) OK\n";
+    }
+
+    // 33. Over that damaged genres table (#370 R2-S1), a genre edit of a
+    //     track with no genre: none is not known either, and the genre
+    //     write would need the table. Left alone at Save and named, before
+    //     any library is written; the rating staged with it is saved.
+    if (runs(33)) {
+        FixtureStick s(fixture, "seabass_track_edit_genre_over_damaged_table");
+        const std::string damaged = s.threeCatalogTrack().filePath;
+        const std::string bare = s.threeCatalogTrack(1).filePath;
+        for (const auto &[format, t] : s.copiesOf(bare)) {
+            assert(t.genre.empty() && "precondition: the track has no genre");
+        }
+        damageGenresTable(s, static_cast<uint32_t>(std::stoul(s.copiesOf(damaged).at("rekordbox").sourceId)));
+        const TrackRows before = buildStickPathIndex(s.pioneerQ(), s.engineQ()).rowsFor(bare);
+        assert(before.refusal().empty() && !before.rekordbox.genresReadable && "no genre is not known either");
+        const auto genre = genreChange(s, bare, "New Genre");
+        const auto rating = ratingChange(s, damaged, 2);
+        const auto result = saveChanges({genre, rating}, s.pioneerQ(), s.engineQ());
+        expectLeftAlone(result, genre->id(), false,
+                        QStringLiteral("T was left alone: a library names a genre for it that Seabass cannot read."));
+        assert(result.appliedIds.contains(rating->id()));
+        assert(genre->genresWritten().empty());
+        const TrackRows after = buildStickPathIndex(s.pioneerQ(), s.engineQ()).rowsFor(bare);
+        assert(after.oneLibrary.genres == before.oneLibrary.genres && after.engine.genres == before.engine.genres
+               && "OneLibrary and Engine were not given the genre");
+        assert(buildStickPathIndex(s.pioneerQ(), s.engineQ()).rowsFor(damaged).rekordbox.ratings
+               == std::vector<std::optional<int>>{2});
+        std::cout << "case 33 (a genre edit over a damaged genres table is left alone, the rest saves) OK\n";
     }
 
     return 0;

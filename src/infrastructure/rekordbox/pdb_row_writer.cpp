@@ -2713,8 +2713,12 @@ std::vector<PdbRowWriter::TrackPathRow> PdbRowWriter::trackPathRows() const
     std::vector<TrackPathRow> rows;
     std::vector<uint32_t> genreIds;  // each row's genre_id, named once the genres are read
     std::map<uint32_t, std::string> genres;
-    // A damaged genres table makes the genres unreadable, nothing else: the
-    // paths, comments and ratings are read as ever (#370).
+    // A damaged genres table makes every row's genre unreadable, nothing
+    // else: the paths, comments and ratings are read as ever (#370). Every
+    // row's, on purpose, not only the damaged one's: a genre_id of 0 is not
+    // known to be "none" for an edit either, since writing a genre needs the
+    // whole table, and a per-row skip would let an edit over a damaged
+    // table fail its save, and every save after it.
     bool genresRead = true;
     const bool newPagePossible = m_format == Format::Export && canStartPage(TracksTableType);
     std::istringstream iss(m_buffer);
@@ -2764,6 +2768,10 @@ std::vector<PdbRowWriter::TrackPathRow> PdbRowWriter::trackPathRows() const
         });
     }
     for (std::size_t i = 0; i < rows.size(); ++i) {
+        if (!genresRead) {
+            rows[i].genreReadable = false;
+            continue;
+        }
         if (genreIds[i] == 0) {
             continue;
         }

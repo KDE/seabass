@@ -636,10 +636,12 @@ void TrackFieldEditChange::beforeSave(SaveContext &ctx)
         m_listingNote = unreadableRatingNote(subject());
         return;
     }
-    // The same for a genre_id that names no genre row (#370).
-    if (field == TrackField::Genre
-        && ((!now.rekordbox.genresReadable && m_rows.rekordbox.genresReadable)
-            || (!now.oneLibrary.genresReadable && m_rows.oneLibrary.genresReadable))) {
+    // A genre a library names and Seabass cannot read, or a genres table it
+    // cannot read (#370): left alone whenever it is so now, also when it was
+    // so at staging. Written over, it would replace a genre nobody saw, and
+    // over a damaged export.pdb table the write fails the save, and every
+    // save after it.
+    if (field == TrackField::Genre && (!now.rekordbox.genresReadable || !now.oneLibrary.genresReadable)) {
         m_sinceStaged = 4;
         m_listingNote = unreadableGenreNote(subject());
         return;
