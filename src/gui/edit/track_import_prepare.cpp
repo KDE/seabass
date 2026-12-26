@@ -141,13 +141,36 @@ bool isInNoPlaceForMusic(const std::string &file, const std::string &root)
     return below && domain::isNoPlaceForMusic(*below);
 }
 
-std::string whyNot(const domain::ImportPlanEntry &entry, const std::string &root)
+// Of a file that some of the stick's libraries list and `lacking` do not:
+// which those are, and what brings it there. Sync after rekordbox Export
+// adds to Engine what rekordbox has, but for a track that was in both when it
+// last ran and that Engine no longer lists; nothing in Seabass adds a track
+// to one of the other libraries alone.
+std::string onlyInSome(const std::vector<std::string> &lacking, bool rekordboxHasIt)
+{
+    if (lacking.empty()) {
+        return {};
+    }
+    std::string names;
+    for (std::size_t i = 0; i < lacking.size(); ++i) {
+        names += (i == 0 ? "" : i + 1 == lacking.size() ? " and " : ", ") + domain::catalogDisplayName(lacking[i]);
+    }
+    std::string text = ", but not in " + names + ". Nothing was added";
+    if (rekordboxHasIt && std::find(lacking.begin(), lacking.end(), "engine") != lacking.end()) {
+        text += ". Sync after rekordbox Export adds it to " + domain::catalogDisplayName("engine")
+                + ", unless it was taken out there since the last sync";
+    }
+    return text;
+}
+
+std::string whyNot(const domain::ImportPlanEntry &entry, const std::string &root, const std::vector<std::string> &lacking,
+                   bool rekordboxHasIt)
 {
     using domain::ImportVerdict;
     switch (entry.verdict) {
     case ImportVerdict::AlreadyOnStick:
         return "is on the stick already, as " + onStick(entry.existingPath, root)
-               + (entry.inLibrary ? std::string() : ", but in no library. " + howToAddFromStick(entry));
+               + (entry.inLibrary ? onlyInSome(lacking, rekordboxHasIt) : ", but in no library. " + howToAddFromStick(entry));
     case ImportVerdict::PossibleDuplicate:
         return "may be the track the stick has as " + onStick(entry.existingPath, root);
     case ImportVerdict::OfferedTwice:
@@ -635,19 +658,27 @@ PreparedImport prepareTrackImportOn(const ImportRequest &request, const applicat
             // it, as the staging asks of a file for a playlist: one that
             // only some list is not where an import would have put it.
             bool everywhere = entry.verdict == domain::ImportVerdict::AlreadyOnStick && entry.inLibrary;
+            std::vector<std::string> lacking;
+            bool rekordboxHasIt = false;
             if (everywhere) {
                 const auto known = listed.find(application::normalizedPathKey(entry.existingPath));
-                everywhere = known != listed.end()
-                             && std::all_of(target.libraries.begin(), target.libraries.end(), [&](const QString &library) {
-                                    return known->second.track.listedIn.contains(library);
-                                });
+                everywhere = known != listed.end();
+                if (everywhere) {
+                    for (const QString &library : target.libraries) {
+                        if (!known->second.track.listedIn.contains(library)) {
+                            lacking.push_back(library.toStdString());
+                        }
+                    }
+                    rekordboxHasIt = known->second.track.listedIn.contains(QLatin1String("rekordbox"));
+                    everywhere = lacking.empty();
+                }
             }
             const bool noRoom = entry.verdict == domain::ImportVerdict::DoesNotFit;
             if (noRoom && request.leftOutForRoom.count(source) > 0) {
                 // Let go for want of room before, and said then.
                 continue;
             }
-            prepared.notImported.push_back({source, whyNot(entry, rootText), everywhere, false, noRoom, entry.costBytes});
+            prepared.notImported.push_back({source, whyNot(entry, rootText, lacking, rekordboxHasIt), everywhere, false, noRoom, entry.costBytes});
             if (entry.verdict == domain::ImportVerdict::PossibleDuplicate) {
                 prepared.possibleDuplicates.push_back(source);
             }

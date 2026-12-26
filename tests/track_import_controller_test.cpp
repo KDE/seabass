@@ -1314,7 +1314,10 @@ int main(int argc, char **argv)
             assert(left.size() == 1 && session->pendingCount() == 0);
             assert(left[0].toMap().value("why").toString().contains(QLatin1String("is on the stick already")));
             assert(!left[0].toMap().value("onStick").toBool());
-            std::cout << "case 4c (a file only some libraries list, no playlist named: not marked as on the stick) OK\n";
+            assert(left[0].toMap().value("why").toString().contains(QLatin1String("but not in Engine DJ. Nothing was added. "
+                                                                                  "Sync after rekordbox Export adds it to Engine DJ")));
+            std::cout << "case 4c (a file only some libraries list, no playlist named: not marked as on the stick, and "
+                         "which library lacks it is said) OK\n";
         }
     }
 
