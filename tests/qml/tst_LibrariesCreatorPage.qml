@@ -85,7 +85,7 @@ TestCase {
     }
 
     function test_aCreateReDetectsAndSaysSo() {
-        const stick = stickFixture.scratchDirectory();
+        const stick = stickFixture.scratchStick();
         verify(stick.length > 0);
         const page = makePage(stick);
         const dialog = findChild(page, "summaryDialog");

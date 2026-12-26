@@ -34,6 +34,7 @@ namespace
 namespace fs = std::filesystem;
 
 constexpr const char *BesideSuffix = ".seabass-new";
+constexpr const char *NotThere = "The stick is not there any more. Plug it in again, then try again.";
 
 // One side of the stick: the folder it gets, and what to call it.
 struct Side
@@ -243,7 +244,7 @@ std::string whyNoEmptyLibraries(const std::string &stickRoot)
     const fs::path root = pathFromUtf8(stickRoot);
     const Looked stick = lookAt(root);
     if (!stick.isFolder()) {
-        return "The stick is not there any more. Plug it in again, then try again.";
+        return NotThere;
     }
     const Side rekordbox = rekordboxSide(root);
     if (std::string why = whyNot(rekordbox, {{rekordbox.folder / "export.pdb", "a rekordbox library"},
@@ -269,12 +270,19 @@ EmptyLibrariesResult createEmptyLibraries(const std::string &stickRoot, const Em
         result.errorMessage = "OneLibrary is only created together with DeviceLibrary.";
         return result;
     }
+    // Which folder this is comes first: one that is no stick, or takes the
+    // stick's place from here on, gets nothing.
+    const fs::path root = pathFromUtf8(stickRoot);
+    const Stick stick{root};
+    if (std::error_code ec; !stick.folder.known || !paths::isStickRoot(root, ec)) {
+        result.errorMessage = NotThere;
+        return result;
+    }
     if ((result.errorMessage = whyNoEmptyLibraries(stickRoot)); !result.errorMessage.empty()) {
         return result;
     }
+    noteStep("looked");
 
-    const fs::path root = pathFromUtf8(stickRoot);
-    const Stick stick{root};
     std::vector<Side> sides;
     std::vector<fs::path> named;  // renamed into place by this run
     bool madePioneer = false;

@@ -1599,6 +1599,12 @@ public:
 
     // An empty directory of the test's own, removed with the fixture, for
     // a test that lays out a stick by hand (makeDirectory, touchNew).
+    // One that counts as a stick's root, without a library.
+    Q_INVOKABLE QString scratchStick()
+    {
+        const QString root = scratchDirectory();
+        return !root.isEmpty() && QDir(root).mkdir(QStringLiteral("PIONEER")) ? root : QString();
+    }
     Q_INVOKABLE QString scratchDirectory()
     {
         namespace fs = std::filesystem;

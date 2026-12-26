@@ -39,6 +39,7 @@
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/local/empty_libraries.hpp"
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "scratch_path.hpp"
@@ -381,19 +382,30 @@ void survivesAPull()
 
     // Pulled before the first folder is made, the mount point still there:
     // nothing is made in it, on the computer's own disk (#308).
-    const fs::path gone = newStick("gone");
-    const fs::path away = pulled / "away";
-    const auto before = treeOf(gone);
-    infrastructure::local::emptyLibrariesStepForTesting() = [&](const std::string &step) {
-        if (step == "built") {
-            fs::rename(gone, away);
-            fs::create_directory(gone);
-        }
-    };
-    const EmptyLibrariesResult nowhere = create(gone);
-    infrastructure::local::emptyLibrariesStepForTesting() = {};
-    check(!nowhere.errorMessage.empty() && fs::is_empty(gone) && treeOf(away) == before,
-          "pull: nothing is made where the stick was: " + nowhere.errorMessage);
+    for (const char *at : {"looked", "built"}) {
+        const fs::path gone = newStick("gone");
+        const fs::path away = pulled / (std::string("away ") + at);
+        const auto before = treeOf(gone);
+        infrastructure::local::emptyLibrariesStepForTesting() = [&](const std::string &step) {
+            if (step == at) {
+                fs::rename(gone, away);
+                fs::create_directory(gone);
+            }
+        };
+        const EmptyLibrariesResult nowhere = create(gone);
+        infrastructure::local::emptyLibrariesStepForTesting() = {};
+        check(!nowhere.errorMessage.empty() && fs::is_empty(gone) && treeOf(away) == before,
+              std::string("pull at ") + at + ": nothing is made where the stick was: " + nowhere.errorMessage);
+    }
+
+    // Pulled before Create was pressed: a mount point is no stick.
+    const fs::path mountPoint = pulled / "mount point";
+    fs::create_directory(mountPoint);
+    infrastructure::paths::setStickRootRuleForTesting({});
+    const EmptyLibrariesResult never = create(mountPoint);
+    testing::everyScratchFolderIsAStick();
+    check(!never.errorMessage.empty() && !never.stickWritten && fs::is_empty(mountPoint),
+          "pull before: nothing is made in a mount point: " + never.errorMessage);
 }
 
 }  // namespace
@@ -402,6 +414,7 @@ int main()
 {
     qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
     testing::sandboxSeabassHome(testing::scratchRoot() / "empty_libraries_home");
+    testing::everyScratchFolderIsAStick();
     eachChoice();
     takesAnImport();
     refusesWhatIsThere();

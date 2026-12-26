@@ -8545,7 +8545,7 @@ int main(int argc, char **argv)
     if (runs(3)) {
         const fs::path root = testing::scratchRoot() / "track_import_controller_created";
         fs::remove_all(root);
-        fs::create_directories(root);
+        fs::create_directories(root / "PIONEER");  // which makes it a stick
         const auto made = infrastructure::local::createEmptyLibraries(
             pathToUtf8(root), {}, "2026-12-26", application::NullProgressReporter::instance(),
             application::CancellationToken::none());

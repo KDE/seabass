@@ -50,6 +50,8 @@ std::string whyNoEmptyLibraries(const std::string &stickRoot);
 // or none, and at worst a "... .seabass-new" folder, which the next
 // creation removes. Nothing on the stick is ever written over.
 //
+// `stickRoot` has to be a stick's (paths::isStickRoot()), and stay that very
+// one: nothing is made at its place once it went (#308).
 // whyNoEmptyLibraries() is asked first and once more right before the
 // renames. `day`: YYYY-MM-DD. The caller holds the stick's write lock.
 EmptyLibrariesResult createEmptyLibraries(const std::string &stickRoot, const EmptyLibrariesChoice &choice,

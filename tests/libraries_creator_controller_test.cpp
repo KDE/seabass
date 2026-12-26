@@ -86,6 +86,7 @@ int main(int argc, char **argv)
     const fs::path oneLibrary = stick / "PIONEER" / "rekordbox" / "exportLibrary.db";
     const fs::path engine = stick / "Engine Library" / "Database2" / "m.db";
     fs::create_directories(stick);
+    seabass::testing::everyScratchFolderIsAStick();
     const QString root = seabass::gui::pathToQString(stick);
     const QString id = EditSessionRegistry::instance()->libraryIdForPath(root);
     check(!id.isEmpty(), "a stick without a library has an id to lock");
