@@ -99,13 +99,14 @@ std::uint64_t usedBytes(const fs::path &root)
 
 struct Stick
 {
-    fs::path root = testing::scratchRoot() / "stick";
+    fs::path root;
     fs::path pioneer = root / "PIONEER";
     fs::path engine = root / "Engine Library";
     std::string mdb = pathToUtf8(engine / "Database2" / "m.db");
     // What the made-up stick holds at most.
     std::atomic<std::uint64_t> capacity{std::uint64_t{1} << 40};
 
+    explicit Stick(const std::string &name = "stick") : root(testing::scratchRoot() / name) {}
     ~Stick()
     {
         backup::spaceMeterForTesting() = {};
@@ -149,6 +150,7 @@ struct Stick
     {
         namespace rb = infrastructure::rekordbox;
         std::error_code ec;
+        fs::create_directories(root, ec);
         for (const char *folder : {"PIONEER", "Contents"}) {
             fs::copy(fixtures / "cue-offsets" / "stick" / folder, root / folder, fs::copy_options::recursive, ec);
             check(!ec, std::string(folder) + " copies: " + ec.message());
@@ -281,13 +283,9 @@ struct Run
     std::string said;
 };
 
-Run runCli(const Stick &stick, std::vector<std::string> args, bool rekordbox = true)
+Run runCli(std::vector<std::string> args)
 {
     args.insert(args.begin(), "seabass-cli");
-    if (rekordbox) {
-        args.insert(args.end(), {"--rekordbox", pathToUtf8(stick.pioneer)});
-    }
-    args.insert(args.end(), {"--engine", pathToUtf8(stick.engine)});
     std::vector<char *> argv;
     for (std::string &arg : args) {
         argv.push_back(arg.data());
@@ -305,6 +303,22 @@ Run runCli(const Stick &stick, std::vector<std::string> args, bool rekordbox = t
     std::cout << "exit code " << run.exitCode << ", and at the end:\n"
               << run.said.substr(run.said.size() - std::min<std::size_t>(run.said.size(), 1500)) << "\n";
     return run;
+}
+
+// rekordbox on one stick, Engine on another.
+Run runCli(const Stick &rekordbox, const Stick &engine, std::vector<std::string> args)
+{
+    args.insert(args.end(), {"--rekordbox", pathToUtf8(rekordbox.pioneer), "--engine", pathToUtf8(engine.engine)});
+    return runCli(std::move(args));
+}
+
+Run runCli(const Stick &stick, std::vector<std::string> args, bool rekordbox = true)
+{
+    if (rekordbox) {
+        return runCli(stick, stick, std::move(args));
+    }
+    args.insert(args.end(), {"--engine", pathToUtf8(stick.engine)});
+    return runCli(std::move(args));
 }
 
 void sameContents(const Stick &stick, const std::map<std::string, std::string> &before, const std::string &what)
@@ -356,15 +370,20 @@ void readyToSync(Stick &stick)
     testing::giveRowsASampleRate(stick.engine);
 }
 
+void oneLibraryRefusesCues(const Stick &stick)
+{
+    for (const std::string on : {"INSERT", "UPDATE"}) {
+        testing::execOnOneLibrary(pathToUtf8(stick.root), "CREATE TRIGGER seabass_test_no_" + on + " BEFORE " + on
+                                                              + " ON cue BEGIN SELECT RAISE(ABORT, 'refused by the test'); END;");
+    }
+}
+
 // Engine and DeviceLibrary have their cues when OneLibrary refuses its own.
 void syncOneLibraryFails()
 {
     Stick stick;
     readyToSync(stick);
-    for (const std::string on : {"INSERT", "UPDATE"}) {
-        testing::execOnOneLibrary(pathToUtf8(stick.root), "CREATE TRIGGER seabass_test_no_" + on + " BEFORE " + on
-                                                              + " ON cue BEGIN SELECT RAISE(ABORT, 'refused by the test'); END;");
-    }
+    oneLibraryRefusesCues(stick);
     const auto before = stick.contents();
     const std::string engineBefore = bytesIn(pathFromUtf8(stick.mdb));
     int written = 0;
@@ -570,6 +589,56 @@ void syncPutBackFails()
     sameContents(stick, before, "put back later");
 }
 
+bool saysOf(const Run &run, const std::string &before, const Stick &stick, const std::string &after)
+{
+    return run.said.find(before + pathToUtf8(stick.root) + after) != std::string::npos;
+}
+
+// Over two sticks each text says of which one it speaks.
+void syncTwoSticks()
+{
+    Stick rekordbox("one");
+    Stick engine("two");
+    readyToSync(rekordbox);
+    readyToSync(engine);
+    oneLibraryRefusesCues(rekordbox);
+    const auto before = rekordbox.contents();
+    const auto engineBefore = engine.contents();
+    const std::string mdbBefore = bytesIn(pathFromUtf8(engine.mdb));
+    bool engineWritten = false;
+    infrastructure::rekordbox::RekordboxCueWriter::setAfterWriteForTesting(
+        [&](const std::string &) { engineWritten = engineWritten || bytesIn(pathFromUtf8(engine.mdb)) != mdbBefore; });
+    const Run run = runCli(rekordbox, engine, Sync);
+    check(run.exitCode == 1 && engineWritten, "it fails with both sticks written");
+    sameContents(rekordbox, before, "rekordbox's stick");
+    sameContents(engine, engineBefore, "Engine's stick");
+    for (const Stick *stick : {&rekordbox, &engine}) {
+        check(saysOf(run, "What was written to the stick at ", *stick, " was put back"),
+              "it says so of " + pathToUtf8(stick->root));
+        check(stick->records().empty() && !fs::exists(backup::interruptedSaveNote(stick->backups())),
+              "and nothing is left of it there");
+    }
+}
+
+void syncTwoSticksOnePutBackFails()
+{
+    Stick rekordbox("one");
+    Stick engine("two");
+    readyToSync(rekordbox);
+    readyToSync(engine);
+    const auto engineBefore = engine.contents();
+    Run run;
+    {
+        const NoMoreAnalysisFiles fails(true);
+        run = runCli(rekordbox, engine, Sync);
+    }
+    check(run.exitCode == 1, "it fails, by its exit code too");
+    check(saysOf(run, "Not everything could be put back on the stick at ", rekordbox, ": "), "it says which stick to look after");
+    check(saysOf(run, "What was written to the stick at ", engine, " was put back"), "and which one is as it was");
+    sameContents(engine, engineBefore, "Engine's stick");
+    check(rekordbox.records().size() == 1 && engine.records().empty(), "the backup stays on the one that needs it");
+}
+
 void syncNoRoom()
 {
     Stick stick;
@@ -720,6 +789,22 @@ void consolidateEngineRefusedAfterRekordbox()
           "it says why, and where nothing was changed");
 }
 
+void consolidateTwoSticks()
+{
+    Stick rekordbox("one");
+    Stick engine("two");
+    rekordbox.rekordboxCopies();
+    engine.threeCopies();
+    engine.engineRefusesTrack(3);
+    const auto before = engine.contents();
+    const Run run = runCli(rekordbox, engine, Consolidate);
+    check(run.exitCode == 1, "it fails, by its exit code too");
+    check(saysOf(run, "What was written to Engine DJ on the stick at ", engine, " was put back."), "it says what went back");
+    check(saysOf(run, "The cues copied in rekordbox and OneLibrary on the stick at ", rekordbox, " before that stay."),
+          "and what stays, and where");
+    sameContents(engine, before, "Engine's stick");
+}
+
 // All grids are in m.db when their record cannot be written: a folder is
 // where its temporary file goes.
 void copyGridsRecordFails()
@@ -771,6 +856,8 @@ int main(int argc, char **argv)
         {"sync_damaged_tracks", syncDamagedTracks},
         {"sync_damaged_engine_rows", syncDamagedEngineRows},
         {"sync_put_back_fails", syncPutBackFails},
+        {"sync_two_sticks", syncTwoSticks},
+        {"sync_two_sticks_one_put_back_fails", syncTwoSticksOnePutBackFails},
         {"sync_no_room", syncNoRoom},
         {"sync_after_unfinished_save", syncAfterUnfinishedSave},
         {"sync_forced", syncForced},
@@ -780,6 +867,7 @@ int main(int argc, char **argv)
         {"consolidate_one_byte_short", consolidateOneByteShort},
         {"consolidate_engine_fails_after_rekordbox", consolidateEngineFailsAfterRekordbox},
         {"consolidate_engine_refused_after_rekordbox", consolidateEngineRefusedAfterRekordbox},
+        {"consolidate_two_sticks", consolidateTwoSticks},
         {"copy_grids_record_fails", copyGridsRecordFails},
         {"copy_grids_row_fails", copyGridsRowFails},
         {"copy_grids_no_room", copyGridsNoRoom},

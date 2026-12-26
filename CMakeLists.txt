@@ -8353,10 +8353,10 @@ if(TARGET seabass_audio_qt)
     target_link_libraries(cli_put_back_test PRIVATE seabass_audio_qt)
 endif()
 foreach(_case sync_onelibrary_fails sync_analysis_file_fails sync_damaged_tracks sync_damaged_engine_rows
-        sync_put_back_fails sync_no_room
+        sync_put_back_fails sync_two_sticks sync_two_sticks_one_put_back_fails sync_no_room
         sync_after_unfinished_save sync_forced consolidate_fails consolidate_no_room
         consolidate_room_to_the_byte consolidate_one_byte_short
-        consolidate_engine_fails_after_rekordbox consolidate_engine_refused_after_rekordbox
+        consolidate_engine_fails_after_rekordbox consolidate_engine_refused_after_rekordbox consolidate_two_sticks
         copy_grids_record_fails copy_grids_row_fails copy_grids_no_room let_player_analyse_fails)
     add_test(NAME cli_put_back_${_case} COMMAND cli_put_back_test ${CMAKE_SOURCE_DIR}/tests/fixtures ${_case})
     # A bare flag with no PATH would look for a real stick.
