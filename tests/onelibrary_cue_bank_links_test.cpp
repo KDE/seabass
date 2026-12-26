@@ -352,11 +352,14 @@ int loopFlagCase()
                     "beatLoopNumerator) VALUES (1, 1, 0, 0, 0, 4000000, 6000000, 4);");
         const CuePoint at4{CuePoint::Kind::Memory, 0, 4000.0, "", ""};
         writeRow1(stick, {at4});
-        Db d(stick.pioneer, /*readOnly=*/true);
-        ol::SqlCipherStatement select(d.db, "SELECT cue_id, outUsec, beatLoopNumerator IS NULL FROM cue");
-        check(select.step() && select.columnInt64(0) == 1 && select.columnInt64(1) == 4000000,
-              "the unflagged loop written back as a cue keeps its row, out at its in");
-        check(select.columnInt64(2) == 1, "and its beat loop length is reset, as the loop is gone");
+        // Closed before the folder goes: Windows removes no open file.
+        {
+            Db d(stick.pioneer, /*readOnly=*/true);
+            ol::SqlCipherStatement select(d.db, "SELECT cue_id, outUsec, beatLoopNumerator IS NULL FROM cue");
+            check(select.step() && select.columnInt64(0) == 1 && select.columnInt64(1) == 4000000,
+                  "the unflagged loop written back as a cue keeps its row, out at its in");
+            check(select.columnInt64(2) == 1, "and its beat loop length is reset, as the loop is gone");
+        }
         fs::remove_all(stick.scratch);
     }
     {
