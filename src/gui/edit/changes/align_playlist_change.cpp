@@ -226,7 +226,7 @@ void AlignPlaylistChange::beforeSave(SaveContext &ctx)
         const PairedPlaylists &stick = ctx.sharedForWholeSave<PairedPlaylists>(
             "align-playlist-held:" + m_pioneerRoot.toStdString() + "|" + m_enginePath.toStdString(),
             [this] { return std::make_unique<PairedPlaylists>(PairedPlaylists::read(m_pioneerRoot, m_enginePath)); });
-        m_heldAtSave = heldBackFromFollowing(stick, m_playlist);
+        m_heldAtSave = heldBackFromFollowing(stick, m_pioneerRoot, m_enginePath, m_playlist, ctx.cancel());
     }
 }
 

@@ -893,9 +893,7 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                                                               enginePath.toStdString(), unsure)) {
                     const std::string name = SettleMovedPlaylistChange::nameOf(playlist);
                     for (const auto &path : playlist.inside) {
-                        heldBy[path] = QStringLiteral("It is inside \"%1\", which is not in the same folder in every library. "
-                                                      "Settle that one first, then check the library again.")
-                                           .arg(QString::fromStdString(name));
+                        heldBy[path] = insideMovedPlaylistText(name);
                     }
                     std::erase_if(differences, [&](const auto &d) { return playlist.paths.contains(d.name); });
                     PlaylistFinding finding;

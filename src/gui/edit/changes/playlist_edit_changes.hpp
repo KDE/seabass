@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 
+#include "application/ports/cancellation_token.hpp"
 #include "domain/playlist_path.hpp"
 #include "domain/playlist_sync.hpp"
 #include "domain/playlist_tracks_child.hpp"
@@ -306,15 +307,20 @@ struct AccentConflict
 };
 std::vector<AccentConflict> accentConflicts(const std::vector<std::string> &differing, const PairedPlaylists &stick);
 
+// #421: what Library Health says of a playlist inside `moved` (its row's
+// name), which is not in the same place in every library.
+QString insideMovedPlaylistText(const std::string &moved);
 // #443: why Library Health's check of `stick` gives the playlist `path`
-// no row to follow, by what that check asks of the playlists alone: the
-// tracks playlist Seabass made moved further down
-// (tracksChildrenFurtherDown), or a name stored in two ways
-// (accentConflicts). Empty when neither holds it back. A follow staged
-// before the stick changed asks it again at Save. What the check finds
-// only from every library's tracks (tracksChildConflicts,
-// movedPlaylists) is not asked here.
-QString heldBackFromFollowing(const PairedPlaylists &stick, const std::string &path);
+// no row to follow, or empty: the tracks playlist Seabass made moved
+// further down (tracksChildrenFurtherDown), a paired folder above it that
+// is not in the same place in every library (movedPlaylists, over every
+// library's tracks from LibraryCatalogCache, read only where a pairing
+// says it may be so), or a name stored in two ways (accentConflicts). A
+// follow staged before the stick changed asks it again at Save. Not
+// asked: tracksChildConflicts' playlists held. A library that cannot be
+// read holds nothing back here.
+QString heldBackFromFollowing(const PairedPlaylists &stick, const QString &pioneerRoot, const QString &enginePath,
+                              const std::string &path, application::CancellationToken cancel);
 // Whether the stick under `pioneerRoot` can hold `path` back in that way
 // at all: its name holds accents, or Seabass paired a tracks playlist
 // there (or that is not known). Without it the stick is not read.

@@ -15,16 +15,19 @@
 #include <memory>
 #include <optional>
 #include <stdexcept>
+#include <string_view>
 #include <set>
 #include <type_traits>
 
 #include "application/path_key.hpp"
+#include "application/ports/progress_reporter.hpp"
 #include "domain/playlist_order.hpp"
 #include "domain/playlist_tracks_child.hpp"
 #include "domain/playlist_tree_order.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
+#include "gui/library_catalog_cache.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/local/engine_folder_marks.hpp"
 #include "infrastructure/local/playlist_tracks_children_file.hpp"
@@ -1993,13 +1996,68 @@ bool holdsAccents(const std::string &path)
     return std::any_of(path.begin(), path.end(), [](char c) { return static_cast<unsigned char>(c) >= 0x80; });
 }
 
-QString heldBackFromFollowing(const PairedPlaylists &stick, const std::string &path)
+QString insideMovedPlaylistText(const std::string &moved)
+{
+    return QStringLiteral("It is inside \"%1\", which is not in the same folder in every library. "
+                          "Settle that one first, then check the library again.")
+        .arg(QString::fromStdString(moved));
+}
+
+QString heldBackFromFollowing(const PairedPlaylists &stick, const QString &pioneerRoot, const QString &enginePath,
+                              const std::string &path, application::CancellationToken cancel)
 {
     // In the check's order: a playlist held back by the tracks playlist is
     // not asked about its accents.
     const auto held = tracksChildrenFurtherDown(stick);
     if (const auto it = held.find(path); it != held.end()) {
         return it->second;
+    }
+    // Inside a paired folder that is not in the same place in every library:
+    // the check's own movedPlaylists(), over every library's tracks as the
+    // check reads them. Asked only where a pairing says it may be so.
+    const bool mayBeMoved = std::any_of(stick.pairs.begin(), stick.pairs.end(), [&](const auto &pair) {
+        const auto &nodes = pair.format == "onelibrary" ? stick.oneLibrary : stick.rekordbox;
+        const auto folder = std::find_if(nodes.begin(), nodes.end(), [&](const auto &n) { return n.id == pair.folderId; });
+        const auto engine =
+            std::find_if(stick.engine.begin(), stick.engine.end(), [&](const auto &n) { return n.id == pair.engineId; });
+        return folder != nodes.end() && engine != stick.engine.end() && folder->path != engine->path
+               && (path.starts_with(folder->path + "/") || path.starts_with(engine->path + "/"));  // path-ok: compares spelled paths, never splits one
+    });
+    if (mayBeMoved) {
+        const std::string pioneer = pioneerRoot.toStdString();
+        const std::string engine = enginePath.toStdString();
+        try {
+            std::vector<domain::PlaylistCatalog> catalogs;
+            for (const char *format : {"rekordbox", "onelibrary", "engine"}) {
+                const std::string_view f(format);
+                const bool there = f == "engine" ? hasEngineDatabase(engine)
+                                   : f == "rekordbox"
+                                       ? std::filesystem::exists(pathFromUtf8(exportPdbOf(pioneer)))
+                                       : infrastructure::onelibrary::OneLibraryCueWriter::existsFor(pioneer);
+                if (there) {
+                    catalogs.push_back({format, LibraryCatalogCache::instance().tracksFor(
+                                                    format, f == "engine" ? engine : pioneer, LibraryCatalogCache::Detail::Tracks,
+                                                    application::NullProgressReporter::instance(), cancel)});
+                }
+            }
+            const std::vector<domain::Track> *engineTracks = nullptr;
+            for (const auto &catalog : catalogs) {
+                engineTracks = catalog.format == "engine" ? &catalog.tracks : engineTracks;
+            }
+            std::vector<domain::UnsureTracksChild> unsure;
+            for (auto &catalog : catalogs) {
+                foldPairedTracksChildren(catalog.tracks, catalog.format, pioneer, engineTracks, engine, &unsure);
+            }
+            for (const MovedPlaylist &moved : movedPlaylists(catalogs, pioneer, engine, unsure)) {
+                if (moved.inside.contains(path)) {
+                    return insideMovedPlaylistText(SettleMovedPlaylistChange::nameOf(moved));
+                }
+            }
+        } catch (const application::OperationCancelled &) {
+            throw;
+        } catch (const std::exception &) {
+            // Unread: not held here, the save's own checks decide.
+        }
     }
     const auto conflicts = accentConflicts({path}, stick);
     return conflicts.empty() ? QString() : conflicts.front().text;
