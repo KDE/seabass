@@ -29,6 +29,7 @@
 #include "infrastructure/settle_for_put_back.hpp"
 
 #include "folder_link.hpp"
+#include "names_path.hpp"
 #include "scratch_path.hpp"
 #include "whole_stick.hpp"
 
@@ -427,7 +428,7 @@ int main()
         // Nothing absolute may have been written down.
         std::string manifest = readFile(stickA / "Seabass" / "backups" / pathFromUtf8(record.id) / ".manifest");
         assert(manifest.find("MANIFEST-VERSION\t4") != std::string::npos);
-        assert(manifest.find(pathToUtf8(stickA)) == std::string::npos);
+        assert(!seabass::testing::namesPath(manifest, stickA));
         assert(manifest.find("PIONEER/rekordbox/export.pdb") != std::string::npos);
 
         // The same stick, now mounted somewhere else entirely.

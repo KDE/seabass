@@ -127,6 +127,7 @@
 #include <djinterop/engine/v3/track_data_blob.hpp>
 
 #include "engine_change_fixture.hpp"
+#include "names_path.hpp"
 #include "nothing_else_running.hpp"
 #include "progress_wait.hpp"
 #include "rekordbox_baseline_fixture.hpp"
@@ -765,12 +766,12 @@ int main(int argc, char **argv)
             session->save();
             assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
             const QString error = session->lastSummary().value("error").toString();
-            assert(error.contains(QLatin1String("e gone.wav")) && !error.contains(pathToQString(computer)));
+            assert(error.contains(QLatin1String("e gone.wav")) && !testing::namesPath(error.toStdString(), computer));
             std::ifstream in(stick.root / "Seabass" / "seabass.log", std::ios::binary);
             const std::string log((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
             assert(log.find("from a one.wav to") != std::string::npos && "an import names its source by name");
             assert(log.find("e gone.wav is not a file that can be read") != std::string::npos);
-            assert(log.find(pathToUtf8(computer)) == std::string::npos && "no folder of the computer in the stick's log");
+            assert(!testing::namesPath(log, computer) && "no folder of the computer in the stick's log");
             controller.dropStaged();
             assert(session->pendingCount() == 0);
         }

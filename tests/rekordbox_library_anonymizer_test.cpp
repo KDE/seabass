@@ -22,6 +22,7 @@
 
 #include "infrastructure/paths/utf8_path.hpp"
 #include "folder_link.hpp"
+#include "names_path.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass::infrastructure::rekordbox;
@@ -660,7 +661,10 @@ int main()
         assert(line.find("USBANLZ/P001/00000001/ANLZ0000.DAT") != std::string::npos
                && "the line has to say WHICH analysis file, and they are all called ANLZ0000.DAT");
         assert(line.find("could not be scrubbed") != std::string::npos);
-        assert(line.find(seabass::pathToUtf8(badDst)) == std::string::npos
+        assert(seabass::testing::namesPath("in " + seabass::pathToUtf8(badDst) + "/x", badDst)
+               && seabass::testing::namesPath("in " + seabass::pathToGenericUtf8(badDst) + "/x", badDst)
+               && "the path is found in either spelling");
+        assert(!seabass::testing::namesPath(line, badDst)
                && "and not carry the machine's own path into MANIFEST.txt");
         std::cout << "case 12 (an analysis file that cannot be scrubbed is dropped and named) OK\n";
     }
