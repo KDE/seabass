@@ -635,6 +635,7 @@ private:
     // What a stick pulled while the copy waited for the answer to its
     // possible duplicates means (saveAwaited()).
     QString aheadGoneWhileAwaiting() const;
+    QString freeUpSavedWhileAwaiting() const;
     void dropAhead(const QString &why = {});
     // What is asked during the flush, done once it has ended (m_aheadLater).
     enum class AheadLater { Nothing, TakeIn, AnalyseAgain };
@@ -817,6 +818,13 @@ private:
     bool m_aheadCancelled = false;
     // The save that takes them runs.
     bool m_aheadSaving = false;
+    // saveAwaited() runs for a Save pressed while the answer waited, not
+    // for the import's own reason (the result closed): which page's Save
+    // it was decides the part saved (#471).
+    bool m_aheadAnsweringPress = false;
+    // The save running saves Free Up Space's part alone, pressed while the
+    // import waited: its end takes the copies off and says why.
+    bool m_aheadForFreeUpOnly = false;
     // Copies ahead still being taken off (dropAhead()): nothing else
     // writes to the stick until they are.
     int m_aheadEnding = 0;

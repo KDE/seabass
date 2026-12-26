@@ -793,12 +793,14 @@ bool TrackImportController::attachSession(const QString &rekordboxPath, const QS
                     // taken off, and the lock it was handed let go.
                     const bool failed = summary.value("cancelled").toBool()
                         || !summary.value("error").toString().isEmpty() || summary.value("rolledBack").toBool();
+                    const bool freeUpOnly = std::exchange(m_aheadForFreeUpOnly, false);
                     dropAhead(failed ? tr("The save did not finish, so the tracks "
                                           "copied ahead to %1 were taken off "
                                           "again. What still waits is copied when "
                                           "you press Save.")
                                            .arg(m_session ? m_session->stickName() : QString())
-                                     : QString());
+                              : freeUpOnly ? freeUpSavedWhileAwaiting()
+                                           : QString());
                 }
                 // A Save owed since a copy was taken off, while this save
                 // wrote: run now, unless this one was cancelled, went back
@@ -2395,6 +2397,14 @@ void TrackImportController::saveAwaited()
     saveAhead();
 }
 
+QString TrackImportController::freeUpSavedWhileAwaiting() const
+{
+    return tr("Free Up Space's Save ran while the import waited for your answer about possible duplicates, so the "
+              "tracks copied ahead to %1 were taken off again. The import waits for its own Save: press Save on "
+              "this page.")
+        .arg(m_session ? m_session->stickName() : QString());
+}
+
 QString TrackImportController::aheadGoneWhileAwaiting() const
 {
     return tr("%1 was removed while the import waited for your answer about possible duplicates, so nothing was "
@@ -2430,13 +2440,25 @@ void TrackImportController::saveAhead()
     m_session->setHeldStickLocks(m_aheadLocks);
     m_aheadSaving = true;
     emit aheadChanged();
-    // Its own part, beside Free Up Space's (#471): Free Up Space's too only
-    // when its Save was the one pressed meanwhile.
-    const bool everything = m_session->saveOwed()
-        && (m_session->owedPart().isEmpty() || m_session->owedPart() == FreeUpSpaceOwner);
-    m_session->saveInBackground(everything ? QString() : ImportTrackChange::importOwner());
+    // Which part it saves, beside Free Up Space's (#471):
+    // - Free Up Space's Save pressed while the import waited for the answer
+    //   about possible duplicates: Free Up Space's part alone, the import
+    //   waiting on for its own Save (its copies are taken off at the end,
+    //   said in freeUpSavedWhileAwaiting());
+    // - the import saving for its own reason, or its own Save pressed, with
+    //   Free Up Space's Save pressed too, or a Save of everything: all of it;
+    // - otherwise the import's own part, Free Up Space's staying staged.
+    const bool answeringPress = std::exchange(m_aheadAnsweringPress, false);
+    const bool owed = m_session->saveOwed();
+    const QString owedPart = m_session->owedPart();
+    m_aheadForFreeUpOnly = owed && owedPart == FreeUpSpaceOwner && answeringPress;
+    const QString part = m_aheadForFreeUpOnly                                          ? FreeUpSpaceOwner
+                       : owed && (owedPart.isEmpty() || owedPart == FreeUpSpaceOwner) ? QString()
+                                                                                       : ImportTrackChange::importOwner();
+    m_session->saveInBackground(part);
     if (m_aheadSaving && m_session && !m_session->writing()) {
         m_aheadSaving = false;
+        m_aheadForFreeUpOnly = false;
         if (m_session->saveOwed()) {
             m_session->setSaveOwed(false, tr("its save could not start"));
         }
@@ -2509,6 +2531,7 @@ void TrackImportController::dropAhead(const QString &why)
     }
     m_keep = false;
     m_aheadAwaiting = false;
+    m_aheadAnsweringPress = false;
     m_aheadLater = AheadLater::Nothing;
     holdSaves(false);
     // A Save pressed while the lock was held runs once it is let go;
@@ -2603,6 +2626,7 @@ void TrackImportController::holdSaves(bool on)
             return;
         }
         self->m_aheadSaveAsked = true;
+        self->m_aheadAnsweringPress = self->m_aheadAwaiting;
         // Answered on screen: a Save that seemed to do nothing would be
         // pressed again, or the stick pulled.
         emit self->aheadChanged();
