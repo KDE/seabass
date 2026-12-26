@@ -1619,6 +1619,8 @@ int main(int argc, char **argv)
     // 24. A genre edited in Browse (#370, TrackFieldEditChange) goes into
     //     every library, its genresWritten() has the record's companion
     //     take it, and the next Sync plans nothing for the track's genre.
+    //     Undo Last Save then puts all three databases, the record (with
+    //     its mark) and the companion back byte for byte.
     {
         GenreStick s = genreStick(fixture, "genres_browse_edit");
         setEngineGenre(s, s.t, s.t.genre);
@@ -1630,6 +1632,15 @@ int main(int argc, char **argv)
             assert(!before.ticked && !before.asked && !before.kept && "precondition: in step");
         }
         const std::string edited = "Edited In Browse";
+        const fs::path oneLibraryDb = s.stick.pioneer / "rekordbox" / "exportLibrary.db";
+        const fs::path pdbFile = s.stick.pioneer / "rekordbox" / "export.pdb";
+        const std::map<std::string, std::string> bytesBefore = {
+            {"export.pdb", testing::fileBytes(pdbFile)},
+            {"exportLibrary.db", testing::fileBytes(oneLibraryDb)},
+            {"m.db", testing::fileBytes(pathFromUtf8(s.stick.db))},
+            {"record", testing::fileBytes(testing::baselineFileOf(s.stick))},
+            {"companion", testing::fileBytes(companionOf(s))},
+        };
         auto caught = std::make_shared<Caught>();
         const SaveLoopResult saved =
             save(s, {std::make_shared<CatchGenres>(caught),
@@ -1646,7 +1657,26 @@ int main(int argc, char **argv)
         assert(recorded(s, s.u) == std::optional<std::string>("") && "the others stay");
         const Planned after = plannedFor(planOf(s), itemKey);
         assert(!after.ticked && !after.asked && !after.kept && "the next Sync has nothing for it");
-        std::cout << "case 24 (a genre edited in Browse is recorded, and the next Sync plans nothing) OK\n";
+        assert(testing::fileBytes(testing::baselineFileOf(s.stick)) != bytesBefore.at("record")
+               && testing::fileBytes(companionOf(s)) != bytesBefore.at("companion") && "precondition: both written");
+        const SaveLoopResult undone = testing::undoSave(saved, s.stick.pioneerPath(), s.stick.enginePath());
+        report(undone, "undo");
+        assert(undone.error.isEmpty());
+        const std::map<std::string, std::string> bytesAfter = {
+            {"export.pdb", testing::fileBytes(pdbFile)},
+            {"exportLibrary.db", testing::fileBytes(oneLibraryDb)},
+            {"m.db", testing::fileBytes(pathFromUtf8(s.stick.db))},
+            {"record", testing::fileBytes(testing::baselineFileOf(s.stick))},
+            {"companion", testing::fileBytes(companionOf(s))},
+        };
+        for (const auto &[file, bytes] : bytesBefore) {
+            if (bytesAfter.at(file) != bytes) {
+                std::cerr << file << " is not back byte for byte\n";
+                assert(false && "Undo Last Save puts every file of the genre edit back");
+            }
+        }
+        std::cout << "case 24 (a genre edited in Browse is recorded, the next Sync plans nothing, and Undo puts all "
+                     "back) OK\n";
     }
 
     // 25. Then an export brings rekordbox's old genre back into export.pdb.

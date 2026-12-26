@@ -1762,7 +1762,10 @@ int main(int argc, char **argv)
     }
 
     // 29. Undo Last Save puts all three back byte for byte after a genre
-    //     that made new genre rows in export.pdb and OneLibrary.
+    //     that made new genre rows in export.pdb and OneLibrary. This
+    //     fixture has no record of the rekordbox side, so the save writes
+    //     neither record nor companion; genres_after_commit_test case 24
+    //     checks those two back byte for byte after the same edit.
     if (runs(29)) {
         FixtureStick s(fixture, "seabass_track_edit_genre_undo");
         const std::string file = s.threeCatalogTrack().filePath;
@@ -1779,6 +1782,8 @@ int main(int argc, char **argv)
         const Copies before = s.copiesOf(file);
         const auto saved = saveChanges({genreChange(s, file, "A Genre Nobody Had")}, s.pioneerQ(), s.engineQ());
         assert(saved.error.isEmpty());
+        assert(!fs::exists(s.stick / "Seabass" / "rekordbox-baseline.tsv.gz")
+               && !fs::exists(s.stick / "Seabass" / "rekordbox-baseline-more.tsv.gz") && "no record here, as said");
         expectGenreEverywhere(s, file, "A Genre Nobody Had");
         assert(fileBytes(s.pdb()) != pdbBefore);
         const auto undone = undoSave(saved, s.pioneerQ(), s.engineQ());
