@@ -374,6 +374,26 @@ int rowsOfAnotherSpelling()
             std::cout << "case #479 (rows asked for again after a change) OK\n";
         }
     }
+    // Nor over a row whose playlists went to another row.
+    {
+        const fs::path scratch = freshScratch();
+        const fs::path pioneerRoot = scratch / "PIONEER";
+        createTwinFixture(pioneerRoot);
+        execOn(pioneerRoot, "INSERT INTO content (title, path, rating) VALUES ('Row', '/" + twin + "', 3), "
+                            "('Kept', '/Contents/Kept.mp3', 3);");
+        const std::string file = pathToUtf8(scratch / pathFromUtf8(asked));
+        OneLibraryCueWriter writer(pathToUtf8(pioneerRoot));
+        seabass::infrastructure::paths::AskWhoseRow ask;
+        const Ids before = writer.contentIdsForFile(file, ask);
+        writer.removeTrackByIdReplacingWith(1, 2);
+        const Ids after = writer.contentIdsForFile(file, ask);
+        if (before != Ids{1} || !after.empty()) {
+            std::cerr << "FAIL: a row replaced by another, asked for again: " << shown(before) << shown(after) << "\n";
+            ++failures;
+        } else {
+            std::cout << "case #479 (a row replaced by another, asked for again) OK\n";
+        }
+    }
     return failures;
 }
 

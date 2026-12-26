@@ -2690,6 +2690,7 @@ void OneLibraryCueWriter::removeTrackByIdReplacingWith(int64_t doomedContentId, 
         throw OneLibrarySurvivorMissing("onelibrary: no content row id=" + std::to_string(survivorContentId)
                                         + " to replace with");
     }
+    m_rowsByPathKey.reset();
     {
         db.exec("BEGIN IMMEDIATE;");
         try {
