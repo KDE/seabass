@@ -792,6 +792,7 @@ add_library(seabass_core STATIC
     src/application/use_cases/restored_grid_over_cues.cpp
     src/application/sync_analysis_policy.cpp
     src/application/use_cases/summarize_engine_update.cpp
+    src/infrastructure/local/empty_libraries.cpp
     src/infrastructure/local/engine_update_stick_facts.cpp
     src/infrastructure/cleanup/audio_file_walk.cpp
     src/infrastructure/cleanup/unused_files_scan.cpp
@@ -7177,6 +7178,14 @@ endif()
     add_test(NAME import_track_change_test COMMAND import_track_change_test
         ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
     set_tests_properties(import_track_change_test PROPERTIES LABELS "integration"
+        ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
+
+    # Empty libraries on a stick without one (#367), and an import into them.
+    add_executable(empty_libraries_test tests/empty_libraries_test.cpp)
+    target_include_directories(empty_libraries_test PRIVATE src tests)
+    target_link_libraries(empty_libraries_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB DjInterop SQLite::SQLite3)
+    add_test(NAME empty_libraries_test COMMAND empty_libraries_test)
+    set_tests_properties(empty_libraries_test PROPERTIES LABELS "integration"
         ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
 
     add_executable(import_held_rows_test tests/import_held_rows_test.cpp)
