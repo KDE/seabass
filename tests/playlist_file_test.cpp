@@ -457,7 +457,7 @@ void testDispatch()
     assert(parsePlaylistBytes("/a.mp3\n", PlaylistFormat::M3u).entries.size() == 1);
     assert(parsePlaylistBytes("[playlist]\nFile1=/a.mp3\n", PlaylistFormat::Pls).entries.size() == 1);
     const auto x = parsePlaylistBytes("<playlist/>", PlaylistFormat::Xspf);
-    assert(x.refusal == "XSPF playlists are read by infrastructure, not by the parser.");
+    assert(x.refusal == "This is an XSPF playlist, which is opened through the playlist import, not read here. Pick the file in the import dialog.");
 }
 
 void testRebaseTies()

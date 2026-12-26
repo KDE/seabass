@@ -581,7 +581,7 @@ ParsedPlaylist parsePlaylistBytes(std::string_view bytes, PlaylistFormat format)
     case PlaylistFormat::Xspf:
         break;
     }
-    return refused(format, "XSPF playlists are read by infrastructure, not by the parser.");
+    return refused(format, "This is an XSPF playlist, which is opened through the playlist import, not read here. Pick the file in the import dialog.");
 }
 
 std::string percentDecode(std::string_view text)
