@@ -18,6 +18,7 @@ SPDX-License-Identifier: CC0-1.0
   <name xml:lang="he">Seabass</name>
   <name xml:lang="it">Seabass</name>
   <name xml:lang="ka">Seabass</name>
+  <name xml:lang="lv">Seabass</name>
   <name xml:lang="nl">Seabass</name>
   <name xml:lang="pt-BR">Seabass</name>
   <name xml:lang="ru">Seabass</name>
@@ -40,6 +41,7 @@ SPDX-License-Identifier: CC0-1.0
   <summary xml:lang="he">שמירה על ספריות rekordbox ו־Engine DJ על כונן USB בלחיצה פשוטה</summary>
   <summary xml:lang="it">Mantieni sincronizzate le librerie di rekordbox e Engine DJ su una chiavetta USB</summary>
   <summary xml:lang="ka">შეინარჩუნებს ბიბლიოთკეებს rekordbox და Engine DJ USB დისკზე ერთ ნაბიჯში</summary>
+  <summary xml:lang="lv">Uzturiet USB zibatmiņā rekordbox un Engine DJ bibliotēkas saskaņotas</summary>
   <summary xml:lang="nl">Bewaar de rekordbox- en Engine DJ-bibliotheken op een USB-stick in stap</summary>
   <summary xml:lang="pt-BR">Mantenha as bibliotecas do rekordbox e do Engine DJ em um pendrive sincronizadas</summary>
   <summary xml:lang="ru">Синхронизация библиотек rekordbox и Engine DJ на USB-накопителе</summary>
@@ -70,6 +72,7 @@ SPDX-License-Identifier: CC0-1.0
     <p xml:lang="he">Seabass היא ערכת כלים לכונני USB של תקליטנים. כונן שנערך בשביל ציוד של Pioneer ושל Denon עם שניים או שלושה עותקים עצמאיים של אותה הספרייה, והם לא מדברים זה עם זה: אפשר להגדיר נקודת סימון באחד מהם והאחרים לא ידעו עליה. Seabass מתייחס לעותקים האלה כספרייה אחת שנכתבה כמה פעמים ושומר על אמינותם.</p>
     <p xml:lang="it">Seabass è un toolkit per le chiavette USB utilizzate dai DJ. Una chiavetta preparata sia per apparecchiature Pioneer che Denon contiene due o tre copie indipendenti della stessa libreria, che però non comunicano tra loro: se imposti un «hot cue» in una, le altre non ne vengono a conoscenza. Seabass considera queste copie come un'unica libreria replicata più volte e ne garantisce la coerenza.</p>
     <p xml:lang="ka">Seabass ხელსაწყოთა ნაკრებია DJ-ის USB დისკებისთვის. დისკი, რომელიც მომზადებულია ორივე, Pioneer და denon-ის აღჭურვილობებისათვის, ატარებს იგივე ბიბლიოთეკის ორ ან სამ დამოუკიდებელ ასლს და ისინი ერთმანეთს ვერ ხედავენ: დააყენეთ hot cue ერთში და მეორე ამის შესახებ ვერასდროს გაიგებს. Seabass ამ ასლებს აღიქვამს, როგორც ერთ ბიბლიოთეკას, რომლის ჩაწერაც რამდენჯერმე მოხდა და მათ პატიოსნად ინარჩუნებს.</p>
+    <p xml:lang="lv">Seabass ir rīku komplekts DJ USB zibatmiņām. Zibatmiņā, kas sagatavota gan Pioneer, gan Denon aparatūrai, ir divas vai trīs neatkarīgas vienas un tās pašas bibliotēkas kopijas, kas savā starpā nesazinās: iestatiet karsto atzīmi vienā, un pārējās par to nekad neuzzinās. Seabass uzskata šīs kopijas par vienu bibliotēku, kas ierakstīta vairākas reizes, un uztur tās godīgas.</p>
     <p xml:lang="nl">Seabass is een toolbox voor USB-sticks die door dj's worden gebruikt. Een USB-stick die is voorbereid voor zowel Pioneer- als Denon-apparatuur bevat twee of drie onafhankelijke kopieën van dezelfde muziekbibliotheek; deze kopieën staan ​​los van elkaar: als u een 'hot cue' instelt in de ene versie, wordt dit niet doorgegeven aan de andere versies. Seabass beschouwt deze kopieën als één bibliotheek die simpelweg meerdere keren is weggeschreven, en zorgt ervoor dat ze consistent blijven.</p>
     <p xml:lang="pt-BR">O Seabass é um conjunto de ferramentas para pendrives de DJ. Um pendrive preparado tanto para equipamentos da Pioneer quanto da Denon contém duas ou três cópias independentes da mesma biblioteca, e elas não se comunicam entre si: se você definir um hot cue em uma, as outras nunca ficarão sabendo. O Seabass trata essas cópias como uma única biblioteca gravada várias vezes e garante que todas permaneçam sincronizadas.</p>
     <p xml:lang="ru">Seabass — набор инструментов для USB-накопителей диджея. На накопителе, подготовленном для оборудования Pioneer и Denon, хранятся две или три независимые копии одной и той же библиотеки, и они никак не связаны между собой: метка Hot Cue, установленная в одной, в других не появится. Seabass рассматривает эти копии как одну библиотеку, записанную несколько раз, и поддерживает их согласованность.</p>
@@ -92,6 +95,7 @@ SPDX-License-Identifier: CC0-1.0
     <p xml:lang="he">יכולות:</p>
     <p xml:lang="it">Funzionalità:</p>
     <p xml:lang="ka">თვისებები:</p>
+    <p xml:lang="lv">Iespējas:</p>
     <p xml:lang="nl">Mogelijkheden:</p>
     <p xml:lang="pt-BR">Funcionalidades:</p>
     <p xml:lang="ru">Возможности:</p>
@@ -115,6 +119,7 @@ SPDX-License-Identifier: CC0-1.0
       <li xml:lang="he">עיון בספרייה שבכונן, עם צורות גלים, נקודות סימון ונגינה</li>
       <li xml:lang="it">Mantiene allineate le librerie di rekordbox ed Engine DJ su una chiavetta USB.</li>
       <li xml:lang="ka">დაათვალიერეთ ბიბლიოთეკა USB-ზე, ტალღებით, hot cue-ებით და დაკვრის შესაძლებლობით</li>
+      <li xml:lang="lv">Pārlūkojiet zibatmiņas bibliotēku ar viļņu formām, karstajām atzīmēm un atskaņošanu</li>
       <li xml:lang="nl">Blader door de bibliotheek op een USB-stick, inclusief golfvormen, hot cues en afspeelfuncties</li>
       <li xml:lang="pt-BR">Navegue pela biblioteca em um dispositivo USB, com formas de onda, hot cues e reprodução</li>
       <li xml:lang="ru">Просмотр библиотеки на накопителе с формами волны, метками Hot Cue и воспроизведением</li>
@@ -136,6 +141,7 @@ SPDX-License-Identifier: CC0-1.0
       <li xml:lang="he">סנכרון נקודות סימון בין rekordbox ו־Engine DJ</li>
       <li xml:lang="it">Sincronizza i cue point tra rekordbox ed Engine DJ</li>
       <li xml:lang="ka">cue წერტილების სინქრონიზაცია rekordbox-სა და Engine DJ-ს შორის</li>
+      <li xml:lang="lv">Sinhronizējiet atzīmju punktus starp rekordbox un Engine DJ</li>
       <li xml:lang="nl">Synchroniseer cue-punten tussen rekordbox en Engine DJ</li>
       <li xml:lang="pt-BR">Sincronize cue points entre o rekordbox e o Engine DJ</li>
       <li xml:lang="ru">Синхронизация меток Cue между rekordbox и Engine DJ</li>
@@ -158,6 +164,7 @@ SPDX-License-Identifier: CC0-1.0
       <li xml:lang="he">גיבויים מלאים של כונן ושחזורם לכל כונן שהוא</li>
       <li xml:lang="it">Backup completi di una chiavetta e relativo ripristino su un'unità qualsiasi</li>
       <li xml:lang="ka">USB დისკების სრული მარქაფი და მათი აღდგენა ნებისმიერ დისკზე</li>
+      <li xml:lang="lv">Pilni zibatmiņas dublējumi un to atjaunošana uz jebkura diska</li>
       <li xml:lang="nl">Volledige reservekopieën van een stick maken en deze terugzetten op een willekeurig schijfstation</li>
       <li xml:lang="pt-BR">Backups completos de um dispositivo de armazenamento e sua restauração em qualquer unidade</li>
       <li xml:lang="ru">Полные резервные копии накопителя и их восстановление на любой диск</li>
@@ -179,6 +186,7 @@ SPDX-License-Identifier: CC0-1.0
       <li xml:lang="he">גיבוי נקודות סימון, דירוגים ונתוני על נוספים ושחזור שלהם בהמשך</li>
       <li xml:lang="it">Esegui il backup di cue, valutazioni e altri metadati, e ripristinali in seguito</li>
       <li xml:lang="ka">დაამარქაფეთ cue-ები, რეიტინგები და სხვა მეტამონაცემები და აღადგინეთ ისინი მოგვიანებით</li>
+      <li xml:lang="lv">Dublējiet atzīmes, vērtējumus un citus metadatus un atjaunojiet tos vēlāk</li>
       <li xml:lang="nl">Maak een reservekopie van cues, beoordelingen en andere metadata en zet deze later weer terug</li>
       <li xml:lang="pt-BR">Faça backup de marcadores, classificações e outros metadados, e restaure-os posteriormente</li>
       <li xml:lang="ru">Резервное копирование меток Cue, оценок и других метаданных с последующим восстановлением</li>
@@ -201,6 +209,7 @@ SPDX-License-Identifier: CC0-1.0
       <li xml:lang="he">איתור וניקוי רצועות כפולות, פתרון נקודות סימון סותרות ידנית</li>
       <li xml:lang="it">Individua ed elimina le tracce duplicate, risolvendo manualmente i conflitti tra i cue</li>
       <li xml:lang="ka">იპოვეთ და გასუფთავეთ დუბლირებული ტრეკები და გადაწყვიტეთ კონფლიქტები ხელით</li>
+      <li xml:lang="lv">Atrodiet un sakopiet dublētus celiņus, konfliktējošās atzīmes atrisinot manuāli</li>
       <li xml:lang="nl">Zoek en verwijder dubbele tracks, en los conflicterende cues handmatig op</li>
       <li xml:lang="pt-BR">Encontre e limpe faixas duplicadas, resolvendo manualmente os pontos de marcação conflitantes</li>
       <li xml:lang="ru">Поиск и удаление повторяющихся дорожек с ручным разрешением конфликтов меток Cue</li>
@@ -223,6 +232,7 @@ SPDX-License-Identifier: CC0-1.0
       <li xml:lang="he">בדיקות בריאות ספרייה שמאתרות ומתקנות קבצים חסרים</li>
       <li xml:lang="it">Controlli di integrità della libreria che individuano e riparano i file mancanti</li>
       <li xml:lang="ka">ბიბლიოთეკის შემოწმებები, რომლებიც პოულობენ და ასწორებენ ნაკლულ ფაილებს</li>
+      <li xml:lang="lv">Bibliotēkas veselības pārbaudes, kas atrod un salabo trūkstošas datnes</li>
       <li xml:lang="nl">Welzijnscontroles voor bibliotheken die ontbrekende bestanden opsporen en herstellen</li>
       <li xml:lang="pt-BR">Verificações de integridade da biblioteca que localizam e corrigem arquivos ausentes</li>
       <li xml:lang="ru">Проверка состояния библиотеки с поиском и восстановлением отсутствующих файлов</li>
@@ -245,6 +255,7 @@ SPDX-License-Identifier: CC0-1.0
       <li xml:lang="he">סטטיסטיקה על ספרייה ובדיקות בריאות לכונן עצמו</li>
       <li xml:lang="it">Statistiche relative a una libreria e controlli dello stato di salute del supporto stesso</li>
       <li xml:lang="ka">სტატისტიკა ბიბლიოთეკისა და მთლიანობის შემოწმებების შესახებ დისკისთვის</li>
+      <li xml:lang="lv">Bibliotēkas statistika un pašas zibatmiņas veselības pārbaudes</li>
       <li xml:lang="nl">Statistieken over een bibliotheek en welzijnscontroles voor de stick zelf</li>
       <li xml:lang="pt-BR">Estatísticas sobre uma biblioteca e verificações de integridade do próprio dispositivo</li>
       <li xml:lang="ru">Статистика библиотеки и проверка состояния самого накопителя</li>
@@ -271,6 +282,7 @@ SPDX-License-Identifier: CC0-1.0
     <p xml:lang="he">Seabass עובד על הספרייה שכבר נמצאת בכונן שלך. לא מגישה בקשות לרשת אלא אם כן מופעל איתור עדכונים.</p>
     <p xml:lang="it">Seabass opera sulla libreria già presente sulla tua chiavetta. Non effettua alcuna richiesta di rete, a meno che non attivi il controllo degli aggiornamenti.</p>
     <p xml:lang="ka">Seabass მუშაობს ბიბლიოთეკასთან, რომელიც უკვე გაქვთ USB დისკზე. ის არ უკავშირდება ქსელს, თუ თქვენ ამას ხელით არ გადართავთ.</p>
+    <p xml:lang="lv">Seabass strādā ar bibliotēku, kas jau ir jūsu zibatmiņā. Tīkla pieprasījumus tas neveic, ja vien neieslēdzat atjauninājumu pārbaudi.</p>
     <p xml:lang="nl">Seabass werkt met de bibliotheek die al op uw stick staat. Er worden geen netwerkverzoeken gedaan, tenzij u de controle op bijwerken inschakelt.</p>
     <p xml:lang="pt-BR">O Seabass trabalha com a biblioteca que já está no seu dispositivo. Ele não faz nenhuma solicitação de rede, a menos que você ative a verificação de atualizações.</p>
     <p xml:lang="ru">Seabass работает с библиотекой, уже записанной на накопитель. Программа не выполняет сетевых запросов, если не включена проверка обновлений.</p>
@@ -311,6 +323,7 @@ SPDX-License-Identifier: CC0-1.0
       <caption xml:lang="he">החלון הראשי עם כונן USB ומה שניתן לעשות איתו</caption>
       <caption xml:lang="it">La finestra principale con una chiavetta USB e le operazioni che è possibile eseguire con essa</caption>
       <caption xml:lang="ka">მთავარი ფანჯარა USB დისკით და რა შეიძლება, მას უქნათ</caption>
+      <caption xml:lang="lv">Galvenais logs ar USB zibatmiņu un ar to veicamajām darbībām</caption>
       <caption xml:lang="nl">Het hoofdvenster met een USB-stick en de mogelijkheden die deze biedt</caption>
       <caption xml:lang="pt-BR">A janela principal com um pendrive e o que é possível fazer com ele</caption>
       <caption xml:lang="ru">Главное окно с USB-накопителем и доступными действиями</caption>
@@ -336,6 +349,7 @@ SPDX-License-Identifier: CC0-1.0
       <caption xml:lang="he">עיון בספרייה, עם רצועה מתנגנת ונקודות הסימון שלה</caption>
       <caption xml:lang="it">Esplorare una libreria, con un brano in riproduzione e i relativi hot cue</caption>
       <caption xml:lang="ka">ბიბლიოთეკის დათვალიერება მისი ტრეკის დაკვრით და მისი hot cue-ებით</caption>
+      <caption xml:lang="lv">Bibliotēkas pārlūkošana ar atskaņotu celiņu un tā karstajām atzīmēm</caption>
       <caption xml:lang="nl">Door een bibliotheek bladeren, terwijl een nummer wordt afgespeeld, inclusief de bijbehorende hot cues</caption>
       <caption xml:lang="pt-BR">Navegar por uma biblioteca, com uma faixa em reprodução e seus hot cues</caption>
       <caption xml:lang="ru">Просмотр библиотеки: воспроизведение дорожки и её метки Hot Cue</caption>
@@ -361,6 +375,7 @@ SPDX-License-Identifier: CC0-1.0
       <caption xml:lang="he">רצועות כפולות וכמה מקום יפנה האיחוד שלהן</caption>
       <caption xml:lang="it">Tracce duplicate e quanto spazio si libera consolidandole</caption>
       <caption xml:lang="ka">დუბლირებული ტრეკები და რამდენი ადგილი გათავისუფლდება მათი გაერთიანებით</caption>
+      <caption xml:lang="lv">Dublēti celiņi un cik daudz vietas atbrīvo to apvienošana</caption>
       <caption xml:lang="nl">Dubbele nummers en hoeveel ruimte het consolideren ervan oplevert</caption>
       <caption xml:lang="pt-BR">Faixas duplicadas e quanto espaço a consolidação delas libera</caption>
       <caption xml:lang="ru">Повторяющиеся дорожки и объём места, освобождаемого при их объединении</caption>
@@ -386,6 +401,7 @@ SPDX-License-Identifier: CC0-1.0
       <caption xml:lang="he">בריאות הספריות, עם השורות שאפשר לתקן</caption>
       <caption xml:lang="it">Integrità della libreria, con le righe che possono essere riparate</caption>
       <caption xml:lang="ka">ბიბლიოთეკის მთლიანობა მწკრივებით, რომლებიც შეკეთებაც შესაძლებელია</caption>
+      <caption xml:lang="lv">Bibliotēkas veselība ar labojamajām rindām</caption>
       <caption xml:lang="nl">Bibliotheekwelzijn, inclusief de rijen die kunnen worden hersteld</caption>
       <caption xml:lang="pt-BR">Integridade da biblioteca, com as linhas que podem ser reparadas</caption>
       <caption xml:lang="ru">Состояние библиотеки: строки, которые можно исправить</caption>
@@ -411,6 +427,7 @@ SPDX-License-Identifier: CC0-1.0
       <caption xml:lang="he">גיבויים של כונן, לכל אחד מהם הערה ופעולת שחזור</caption>
       <caption xml:lang="it">Backup di un dispositivo, ciascuno corredato da una nota e da un'azione di ripristino</caption>
       <caption xml:lang="ka">USB დისკის მარქაფები, თითოეული შენიშვნით და აღდგენის ქმედებით</caption>
+      <caption xml:lang="lv">Zibatmiņas dublējumi, katrs ar piezīmi un darbību „Atjaunot“</caption>
       <caption xml:lang="nl">Reservekopieën van een stick, elk voorzien van een notitie en een herstelactie</caption>
       <caption xml:lang="pt-BR">Backups de um dispositivo, cada um com uma observação e uma ação de restauração</caption>
       <caption xml:lang="ru">Резервные копии накопителя, у каждой — заметка и действие «Восстановить»</caption>
@@ -451,6 +468,7 @@ SPDX-License-Identifier: CC0-1.0
         <p xml:lang="he">האלפא השנייה של Seabass 0.8.</p>
         <p xml:lang="it">La seconda alpha di Seabass 0.8.</p>
         <p xml:lang="ka">Seabass 0.8-ის მეორე ალფა ვერსია.</p>
+        <p xml:lang="lv">Otrā Seabass 0.8 alfa versija.</p>
         <p xml:lang="nl">De tweede alfa-versie van Seabass 0.8.</p>
         <p xml:lang="pt-BR">A segunda versão alfa do Seabass 0.8.</p>
         <p xml:lang="ru">Вторая альфа-версия Seabass 0.8.</p>
