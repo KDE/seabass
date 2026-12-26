@@ -230,6 +230,8 @@ struct AnnotationOutcome
     // the page read, and was left as it is.
     bool genreWritten = false;
     bool genreLeftAlone = false;
+    // The genre write or its read threw: not written, why.
+    std::string genreFailed;
 };
 
 // `ratingAsRead`, when given (#440), is OneLibrary's rating of the track as
@@ -270,6 +272,8 @@ AnnotationOutcome applyAnnotation(SaveContext &ctx, RestoreWriterContext &writer
                     outcome.wroteToWriteRoot = true;
                 }
             } catch (const std::exception &e) {
+                outcome.genreWritten = false;
+                outcome.genreFailed = e.what();
                 ctx.log().record(std::string(LogTag) + ": Engine genre write failed for \""
                                  + proposal.stickTrack.title + "\": " + e.what());
             }
@@ -1024,6 +1028,19 @@ ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
         wroteIntoWriteRoot = true;
     }
     m_genreWritten = annotation.genreWritten;
+    if (!annotation.genreFailed.empty()) {
+        const std::string title = track.title.empty() ? track.filename : track.title;
+        ctx.addSummaryNote(QStringLiteral("The genre of \"%1\" could not be written into Engine DJ, and it keeps "
+                                          "its own.")
+                               .arg(QString::fromStdString(title)));
+        // The genre was all it had to write: nothing written, left alone.
+        if (!m_proposal.ratingOffered && !m_proposal.commentOffered && !m_proposal.cuesOffered) {
+            if (wroteIntoWriteRoot) {
+                writer.session.noteItemApplied();
+            }
+            return ChangeOutcome::leaveAlone(LeftAloneReason::Other);
+        }
+    }
     if (annotation.genreLeftAlone) {
         const std::string title = track.title.empty() ? track.filename : track.title;
         ctx.addSummaryNote(QStringLiteral("The genre of \"%1\" was left alone: it changed in Engine DJ after you chose this. "

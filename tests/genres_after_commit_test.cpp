@@ -895,6 +895,41 @@ int main(int argc, char **argv)
                      "from that) OK\n";
     }
 
+    // 14c. The genre write fails (a trigger in m.db refuses it): not
+    //      written, not counted, said, and the change left alone.
+    {
+        GenreStick s = genreStick(fixture, "genres_restore_fails");
+        setEngineGenre(s, s.t, std::string("Old"));
+        plantGenres(s, {{s.t.genreTrack, "Old"}});
+        const bool trigger = testing::sqlExec(
+            s.stick.db, "CREATE TRIGGER refuse_genre BEFORE UPDATE OF genre ON Track BEGIN SELECT RAISE(ABORT, "
+                        "'no genre here'); END;");
+        assert(trigger);
+        (void)trigger;
+        domain::MetadataRestoreProposal proposal;
+        for (const auto &track : infrastructure::engine::LibdjinteropEngineReader(s.stick.engineUtf8()).readTracks()) {
+            if (track.sourceId == s.t.engineId) {
+                proposal.stickTrack = track;
+            }
+        }
+        proposal.genreOffered = true;
+        proposal.genre = s.t.genre;
+        const auto change = std::make_shared<RestoreMetadataChange>(QStringLiteral("engine"), s.stick.enginePath(),
+                                                                    QString::fromStdString(s.t.engineId), proposal);
+        const SaveLoopResult saved = save(s, {change}, false);
+        report(saved, "restore change fails");
+        std::cerr << "  left alone " << saved.leftAloneIds.size()
+                  << ", notes: " << saved.notes.join(QStringLiteral(" | ")).toStdString() << "\n";
+        assert(saved.error.isEmpty() && engineGenre(s, s.t) == "Old");
+        assert(change->genresWritten().empty() && "a failed write is not written");
+        assert(saved.leftAloneIds.contains(change->id()) && saved.skippedIds.contains(change->id())
+               && "nor counted as done: left alone");
+        assert(saved.notes.join(QLatin1Char(' ')).contains(QStringLiteral("could not be written"))
+               && "and the summary says so");
+        assert(recorded(s, s.t) == std::optional<std::string>("Old") && "the record keeps what Engine has");
+        std::cout << "case 14c (a genre write that fails: not written, left alone, said) OK\n";
+    }
+
     // 15. A genre a library could not read.
     {
         GenreLibraries libs;
