@@ -973,7 +973,10 @@ bool recordHolds(const Twins &twins, const std::string &list, const std::string 
 // where rekordbox lists both tracks and Engine's row is the other's, by its
 // spelling; once where only OneLibrary lists the other, and Engine's row is
 // spelled as that (notToldKeys). The pair counts as two tracks only once the
-// ledger has asked the stick (settleEngineUpdateTwinRows).
+// ledger has asked the stick (settleEngineUpdateTwinRows). Skipped, as the
+// cases above, on a disk that takes both forms of an accent for one name
+// (APFS): there the gone track's spelling opens the other's file, so no
+// track has lost its file and the pair is one track.
 void syncLedgerHolds()
 {
     for (const bool rekordboxListsBoth : {true, false}) {
@@ -981,8 +984,7 @@ void syncLedgerHolds()
                                                     : "the ledger, only OneLibrary lists the other track";
         auto twins = twinsOn(rekordboxListsBoth ? "ledger_both" : "ledger_onelibrary");
         if (!twins) {
-            check(false, what + ": the disk takes both names");
-            continue;
+            continue;  // makeTwinFiles said SKIPPED
         }
         twins->hideSecond();
         std::ofstream(twins->at.root / pathFromUtf8(Filler), std::ios::binary) << "filler";
