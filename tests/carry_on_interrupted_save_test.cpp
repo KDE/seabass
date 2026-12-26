@@ -2436,6 +2436,9 @@ int main(int argc, char **argv)
         }
         QSignalSpy finished(session, &LibraryEditSession::saveFinished);
         pulled = false;
+        // By a clock an hour on, so no time is too new to tell a write on
+        // any disk; 27a has them so.
+        const StoppedClock clock(fs::file_time_type::clock::now() + std::chrono::hours(1));
         session->stage(std::make_unique<BulkChange>(audio, analysis, std::string(analysisBytes, 'a'), stick->files()));
         const std::uint64_t beforeSave = infrastructure::undoFingerprintBytesRead();
         QElapsedTimer saving;
@@ -2470,6 +2473,37 @@ int main(int argc, char **argv)
         fs::remove_all(sources);
         fs::remove_all(stick->root);
         std::cout << "case 27 (nothing read back at the end of a large save) done\n";
+    }
+    // 27a. The same right as the files are written, a small one: where the
+    //      disk's times are too coarse to tell another write (FAT, exFAT),
+    //      the save reads the small stand-ins again (#492), but no song and
+    //      no analysis file.
+    if (runs(1)) {
+        Stick stick(scratch / "twenty-one-a");
+        LibraryEditSession *session = open(QStringLiteral("lib-s5-twenty-one-a"), stick);
+        const std::size_t analysisBytes = 8 * 1024;
+        const fs::path source = scratch / "twenty-one-a-song.mp3";
+        write(source, std::string(3 * infrastructure::UndoEndsBytes, 's'));
+        const std::vector<std::pair<fs::path, fs::path>> audio{{source, stick.root / "Contents" / "song.mp3"}};
+        const std::vector<fs::path> analysis{stick.pioneer / "USBANLZ" / "P001" / "00000001" / "ANLZ0000.DAT"};
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        pulled = false;
+        session->stage(std::make_unique<BulkChange>(audio, analysis, std::string(analysisBytes, 'a'), stick.files()));
+        std::uint64_t readAtSave = 0;
+        {
+            const StoppedClock clock(fs::file_time_type::clock::now());
+            const std::uint64_t before = infrastructure::undoFingerprintBytesRead();
+            session->save();
+            const QString error = finishOne(finished).value("error").toString();
+            readAtSave = infrastructure::undoFingerprintBytesRead() - before;
+            check(error.isEmpty(), "case 27a: saved: " + error.toStdString());
+        }
+        check(readAtSave < analysisBytes, "case 27a: no song and no analysis file read back ("
+                                              + std::to_string(readAtSave) + " bytes)");
+        const QString error = undo(session).value("error").toString();
+        check(error.isEmpty() && stick.asBefore() && !fs::exists(audio.front().second),
+              "case 27a: undone " + error.toStdString());
+        std::cout << "case 27a (the end of a save, the files just written: " << readAtSave << " bytes read back) done\n";
     }
     // 27b. A song's tag rewritten since, its time put back as it was:
     //      its last MB tells, refused.
