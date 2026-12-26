@@ -23,7 +23,8 @@ std::string trackPathKey(const std::string &path);
 // of the other's (#479).
 std::string editedFileKey(const std::string &path);
 // Whether two paths name one file: spelled alike, or of one trackPathKey()
-// and the stick says they are one. Where it cannot tell they are two.
+// and a row of the one is the other's (paths::isRowOfFile()), the file there
+// or not. Where the stick cannot tell they are two.
 bool sameTrackFile(const std::string &a, const std::string &b);
 // An edit of `path`'s file staged under another spelling of it: the first of
 // `ids` that is `id` (made with editedFileKey(path)) but for the spelling,

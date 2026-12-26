@@ -35,8 +35,10 @@ bool sameTrackFile(const std::string &a, const std::string &b)
     if (trackPathKey(a) != trackPathKey(b)) {
         return false;
     }
+    // As a save finds the file's rows, so also of a file that is not there:
+    // two edits of it would both be written, the earlier one last (#479).
     infrastructure::paths::FolderNames folders;
-    return infrastructure::paths::sameFileOnStick(a, b, folders) == std::optional<bool>(true);
+    return infrastructure::paths::isRowOfFile(a, b, folders) == std::optional<bool>(true);
 }
 
 QString stagedUnderAnotherSpelling(const QStringList &ids, const QString &id, const std::string &path,
