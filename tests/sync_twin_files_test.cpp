@@ -111,12 +111,14 @@ RekordboxBaseline recordOf(const std::vector<std::string> &files, int rating)
 EngineUpdateInput inputOf(const std::vector<Track> &rekordbox, const std::vector<Track> &engine,
                           std::optional<RekordboxBaseline> record = std::nullopt,
                           std::vector<PlaylistInfo> playlists = {},
-                          std::optional<std::vector<EnginePlaylistInfo>> engineLists = std::nullopt)
+                          std::optional<std::vector<EnginePlaylistInfo>> engineLists = std::nullopt,
+                          std::vector<DeletedTrack> deleted = {})
 {
     application::EngineUpdateStickFacts facts;
     facts.stickRoot = pathToUtf8(stickRoot());
     facts.currentSequence = 6;
     facts.baseline = std::move(record);
+    facts.deletedTracks = std::move(deleted);
     if (engineLists) {
         facts.enginePlaylists = std::move(*engineLists);
     } else {
@@ -767,6 +769,49 @@ int main()
             const std::string member = memberItemKey(7, application::normalizedPathKey(there));
             require(std::find(p.declinedSuppressed.begin(), p.declinedSuppressed.end(), member) != p.declinedSuppressed.end(),
                     "both hold the key, by the two tracks: not recorded as in" + way);
+        }
+    }
+
+    // k. One of the two was deleted in Seabass and rekordbox exported it
+    // again. With Engine's row of the other there is nothing to offer.
+    // Without, Engine gets the one whose file is there: it is not surely the
+    // deleted one, so it is asked, unticked. A new playlist of a deleted
+    // track and one that Seabass refuses would be empty: unticked too.
+    for (const auto &[gone, there] : {std::pair(Composed, Decomposed), std::pair(Decomposed, Composed)}) {
+        const std::string way = gone == Composed ? " (the composed one was deleted)" : " (the decomposed one was deleted)";
+        putFiles({there, Alone});
+        const DeletedTrack deleted{"2001-12-25", "Artist", "Title of 2", 200.0, gone};
+        const std::vector<Track> rekordbox{row("rekordbox", "1", there, 2), row("rekordbox", "2", gone, 2)};
+        {
+            const auto p = EngineUpdatePlanner::plan(
+                inputOf(rekordbox, {row("engine", "10", there, 2)}, std::nullopt, {}, std::nullopt, {deleted}));
+            require(p.tracksToAdd.empty(), "Engine has the other: nothing is offered" + way);
+        }
+        {
+            const auto p = EngineUpdatePlanner::plan(inputOf(rekordbox, {}, std::nullopt, {}, std::nullopt, {deleted}));
+            require(p.tracksToAdd.size() == 1 && p.tracksToAdd[0].rekordbox.sourceId == "1",
+                    "Engine has neither: the one with its file is offered" + way);
+            const auto &header = p.tracksToAdd[0].header;
+            require(!header.checkedByDefault && header.reason == EngineUpdateReason::DeletedBefore
+                        && header.reasonText.find("cannot tell whether") != std::string::npos,
+                    "unticked, as one that may be the deleted one: " + header.reasonText + way);
+        }
+        {
+            const DeletedTrack alone{"2001-12-25", "Artist", "Title of 3", 200.0, Alone};
+            const auto p = EngineUpdatePlanner::plan(
+                inputOf({row("rekordbox", "1", there, 2, {{"Peak", 1, 7}}), row("rekordbox", "2", gone, 2),
+                         row("rekordbox", "3", Alone, 3, {{"Peak", 2, 7}})},
+                        {row("engine", "10", gone, 2)}, std::nullopt, {PlaylistInfo{"Peak", false, 7}},
+                        std::vector<EnginePlaylistInfo>{}, {alone}));
+            require(std::any_of(p.conflicts.begin(), p.conflicts.end(),
+                                [](const EngineUpdateConflict &c) {
+                                    return c.header.key.rfind("member:7:", 0) == 0
+                                        && c.header.reason == EngineUpdateReason::FilesNotTold;
+                                }),
+                    "precondition: the playlist holds one that is refused" + way);
+            require(p.playlistsToCreate.size() == 1 && !p.playlistsToCreate[0].header.checkedByDefault
+                        && p.playlistsToCreate[0].header.forDeletedTrack,
+                    "a playlist of a deleted and a refused track is unticked" + way);
         }
     }
 

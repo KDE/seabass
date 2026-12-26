@@ -451,7 +451,9 @@ void testDeletionsUnread()
         assert(!header.checkedByDefault && header.reason == EngineUpdateReason::DeletionsUnread && !header.forDeletedTrack);
         assert(header.reasonText.find(said) != std::string::npos);
         assert(p.membership.size() == 1 && !p.membership[0].header.checkedByDefault && !p.membership[0].header.forDeletedTrack);
-        assert(application::engineUpdateIntroText(p).find(said) != std::string::npos);
+        const std::string intro = application::engineUpdateIntroText(p);
+        assert(intro.find(said) != std::string::npos);
+        assert(intro.find("and is selected") == std::string::npos && "it does not say the opposite as well");
     }
     facts.deletionNotes = domain::DeletionNotes::NewerSeabass;
     const auto later = EngineUpdatePlanner::plan(buildEngineUpdateInput(rekordbox, {}, facts));

@@ -64,7 +64,10 @@ application::EngineUpdateStickFacts readEngineUpdateStickFacts(const std::string
         // Free lines: they count whatever the record is.
         facts.deletedTracks = deletedTracks(more);
         if (more.companion == BaselineMoreReading::File::Damaged) {
-            facts.deletionNotes = more.newerVersion ? domain::DeletionNotes::NewerSeabass : domain::DeletionNotes::Unreadable;
+            facts.deletionNotes =
+                more.companionOtherVersion ? domain::DeletionNotes::NewerSeabass : domain::DeletionNotes::Unreadable;
+        } else if (!more.countedLines(DeletionsLostKind).empty()) {
+            facts.deletionNotes = domain::DeletionNotes::Unreadable;  // replaced since, by a save
         }
     }
     if (facts.baseline && !facts.baseline->authorUnknown) {

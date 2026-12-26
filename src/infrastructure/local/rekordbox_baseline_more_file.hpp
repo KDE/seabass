@@ -62,6 +62,11 @@
 //                          ("0": not known). Free: rekordbox's next export
 //                          puts the track back, and Sync then says so.
 //                          deleted_tracks_record.hpp reads and writes it.
+//   x f (no pathKey)    -- a damaged companion was replaced by this one, and
+//                          with it went d lines nobody could read. Written
+//                          by the write that replaces it, whatever its kind,
+//                          and kept from then on: Sync takes no new track
+//                          for one the DJ surely did not delete.
 //
 // THE INVARIANT a writer of g keeps (and the planner relies on): a bound g
 // line says the genre of the LAST STATE IN WHICH BOTH LIBRARIES AGREED on
@@ -98,6 +103,7 @@ inline constexpr int RekordboxBaselineMoreFormatVersion = 1;
 // The kinds this Seabass writes or reserves.
 inline constexpr std::string_view GenreKind = "g";
 inline constexpr std::string_view DeletedKind = "d";
+inline constexpr std::string_view DeletionsLostKind = "x";
 
 // One line of the companion. `raw` is the line as it was in the file
 // (without its newline), empty for a line not read from one; a line kept
@@ -127,7 +133,6 @@ struct BaselineMoreReading
         Read,
     };
     File companion = File::Missing;
-    bool newerVersion = false;  // Damaged only in that another version wrote it
     // The record beside it: Missing, Damaged (refused by
     // readRekordboxBaselineHash) or Read with its hash in recordHash.
     File record = File::Missing;
@@ -217,7 +222,7 @@ RecordedGenres recordedGenres(const BaselineMoreReading &reading);
 struct BaselineMoreWriteNote
 {
     // The companion there was refused (Damaged, never another version):
-    // it records nothing, and the new file replaces it.
+    // it records nothing, and the new file replaces it, with an x line.
     bool replacedDamaged = false;
     std::string damage;
     // b lines of other kinds dropped because the record is a new one.

@@ -1411,6 +1411,48 @@ int main(int argc, char **argv)
     }
     std::cout << "case 21 (a damaged companion: begun again, and said) OK\n";
 
+    // 22. The companion is damaged after the delete, and the next save,
+    //     which deletes nothing, replaces it with a good one. rekordbox
+    //     exports the deleted track again: nothing on the stick says any
+    //     more that it was deleted, so Sync leaves it unticked and says why.
+    {
+        Stick stick = freshStick(fixture, "damaged-later");
+        plantSyncRecord(stick);
+        const std::string exported = testing::fileBytes(pathFromUtf8(stick.pdbFile));
+        requireLanded(save(stick, {deleteOne(stick, choose(stick, stick.files[1]))}), "before the damage");
+        const fs::path companion = infrastructure::paths::stickRekordboxBaselineMore(stick.at.root);
+        std::ofstream(companion, std::ios::binary | std::ios::trunc) << "damaged";
+        const auto rows = findTrackRows(stick.at.pioneerPath(), stick.at.enginePath(), stick.files[0]);
+        require(rows.refusal().empty(), "precondition: the other track can be rated: " + rows.refusal());
+        requireLanded(save(stick, {std::make_shared<TrackFieldEditChange>(stick.at.pioneerPath(), stick.at.enginePath(),
+                                                                          stick.files[0], "r1",
+                                                                          TrackFieldValue{TrackField::Rating, 4, {}}, rows)}),
+                      "a rating, with a damaged companion");
+        require(infrastructure::local::readRekordboxBaselineMore(stick.at.root).companion
+                    == infrastructure::local::BaselineMoreReading::File::Read,
+                "precondition: that save replaced the damaged companion");
+        {
+            std::ofstream out(pathFromUtf8(stick.pdbFile), std::ios::binary | std::ios::trunc);
+            out << exported;
+        }
+        const std::string engineRoot = stick.at.enginePath().toStdString();
+        const auto proposal = domain::EngineUpdatePlanner::plan(application::buildEngineUpdateInput(
+            infrastructure::rekordbox::KaitaiRekordboxReader(stick.pioneerUtf8()).readAll(),
+            infrastructure::engine::LibdjinteropEngineReader(engineRoot).readAll(),
+            infrastructure::local::readEngineUpdateStickFacts(stick.pioneerUtf8(), engineRoot)));
+        const std::string relative = baselineStickRelativePath(pathToUtf8(stick.at.root), stick.files[1]);
+        int listed = 0;
+        for (const auto &add : proposal.tracksToAdd) {
+            listed += add.stickRelativePath == relative ? 1 : 0;
+            require(!add.header.checkedByDefault && add.header.reason == domain::EngineUpdateReason::DeletionsUnread,
+                    "unticked, and why: " + add.header.reasonText);
+        }
+        require(listed == 1, "the deleted track is listed");
+        const std::string intro = application::engineUpdateIntroText(proposal);
+        require(intro.find("could not read which tracks you deleted") != std::string::npos, "and the page says it: " + intro);
+    }
+    std::cout << "case 22 (a damaged companion replaced by another save: no new track is ticked, and why) OK\n";
+
     std::cout << "delete_track_from_stick_test: all cases passed\n";
     return 0;
 }

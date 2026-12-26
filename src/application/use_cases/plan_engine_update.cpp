@@ -427,11 +427,12 @@ std::string engineUpdateIntroText(const domain::EngineUpdateProposal &proposal)
     const bool genresAsked = std::any_of(proposal.conflicts.begin(), proposal.conflicts.end(), [](const auto &c) {
         return c.header.key == domain::UnrecordedGenresItemKey || domain::isGenreItemKey(c.header.key);
     });
+    const std::string unread = deletionsUnreadText(proposal);
     return "No earlier record of this stick. What rekordbox has and " + std::string(domain::product_names::kEngineDj)
-           + " lacks is taken as added in rekordbox "
-           "and is selected; what " + std::string(domain::product_names::kEngineDj) + " has and rekordbox lacks is left for you to decide. Anything you leave "
+           + " lacks is taken as added in rekordbox" + (unread.empty() ? " and is selected" : "") + "; what "
+           + std::string(domain::product_names::kEngineDj) + " has and rekordbox lacks is left for you to decide. Anything you leave "
            "undecided counts as " + std::string(domain::product_names::kEngineDj) + "'s own from now on and is not asked again"
-           + (genresAsked ? ", except genres, which are asked again." : ".") + deletionsUnreadText(proposal);
+           + (genresAsked ? ", except genres, which are asked again." : ".") + unread;
 }
 
 }  // namespace seabass::application

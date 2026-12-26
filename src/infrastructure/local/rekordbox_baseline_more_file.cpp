@@ -289,7 +289,6 @@ BaselineMoreReading readRekordboxBaselineMore(const std::filesystem::path &stick
         reading.lines = std::move(parsed->lines);
     } else if (!companionError.empty()) {
         reading.companion = BaselineMoreReading::File::Damaged;
-        reading.newerVersion = otherVersion;
         reading.error = companionError;
         reading.companionUnreadable = unreadable;
         reading.companionOtherVersion = otherVersion;
@@ -427,6 +426,12 @@ bool writeRekordboxBaselineMoreKind(const std::filesystem::path &stickRoot, std:
             out += line.raw;
             out += '\n';
         }
+    }
+    if (said.replacedDamaged) {
+        BaselineMoreLine lost;
+        lost.kind = std::string(DeletionsLostKind);
+        out += serializeLine(lost);
+        out += '\n';
     }
     for (const BaselineMoreLine &line : lines) {
         out += serializeLine(line);

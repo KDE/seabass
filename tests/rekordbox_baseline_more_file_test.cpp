@@ -415,6 +415,10 @@ int main()
                 assert(written && note.replacedDamaged && !note.damage.empty());
                 assert(genreNow(stick, K2) == std::optional<std::string>("Techno") && !genreNow(stick, K1));
                 assert(!contains(companionText(stick), "Some Artist") && "nothing of a damaged file is carried over");
+                // That d lines may have gone with it is said once, and stays.
+                assert(readRekordboxBaselineMore(stick).countedLines(DeletionsLostKind).size() == 1);
+                assert(writeGenres(stick, {{K1, "House"}}, &note, &error) && !note.replacedDamaged);
+                assert(readRekordboxBaselineMore(stick).countedLines(DeletionsLostKind).size() == 1);
             }
         }
         std::cout << "case 5 (a damaged companion records nothing: " << damages.size() << " kinds of damage) OK\n";
@@ -483,6 +487,7 @@ int main()
         const fs::path stick = freshStick("crash_between");
         const std::string hash = writeRecord(stick, record(20));
         assert(writeGenres(stick, {{K1, "House"}}));
+        assert(readRekordboxBaselineMore(stick).countedLines(DeletionsLostKind).empty() && "nothing was lost");
         std::string librariesBeforeSave2 = "House";
         // Save 2 changes only the genre: the libraries get Techno, the
         // record and its hash stay, and the companion's write is cut off

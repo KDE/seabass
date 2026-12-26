@@ -4936,6 +4936,10 @@ private:
                         header.forDeletedTrack = true;
                         grew = deleted.insert(header.key).second || grew;
                     }
+                    // One that Seabass refuses puts nothing in either.
+                    if (header.reason == EngineUpdateReason::FilesNotTold) {
+                        continue;
+                    }
                     for (const std::string &dep : header.dependsOn) {
                         if (const auto playlist = inside.find(dep); playlist != inside.end() && dep != header.key) {
                             playlist->second.first = true;

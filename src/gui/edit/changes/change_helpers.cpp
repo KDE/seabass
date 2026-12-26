@@ -1220,8 +1220,8 @@ bool noteThatTheyWereDeleted(SaveContext &ctx, const std::filesystem::path &stic
     if (replacedDamaged) {
         ctx.log().record(label + ": the stick's note of deleted tracks was damaged, and is begun again");
         ctx.addSummaryNote(QStringLiteral("The stick's note of the tracks you deleted earlier was damaged, so Seabass began a "
-                                          "new one. If rekordbox exports one of those again, Sync after rekordbox Export "
-                                          "offers it as a new track: untick it there."));
+                                          "new one. It can't tell those tracks from new ones any more, so Sync after "
+                                          "rekordbox Export selects no new track by itself: tick the ones you want."));
     }
     if (auto *notes = ctx.sharedForWholeSaveIfPresent<DeletedNotes>(DeletedNotesKey)) {
         for (const domain::DeletedTrack &track : tracks) {
