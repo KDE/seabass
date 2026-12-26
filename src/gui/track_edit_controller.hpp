@@ -175,7 +175,9 @@ private:
     bool attachSession(const QString &rekordboxPath, const QString &enginePath, bool reportMissing);
     bool stage(const QString &rekordboxPath, const QString &enginePath, const QString &filePath, const QString &title,
                TrackFieldValue value, const TrackRows &rows);
-    void unstage(TrackField field, const QString &filePath);
+    // Takes back what is staged for the file under any spelling of it, but
+    // for the change `but`.
+    void unstage(TrackField field, const QString &filePath, const QString &but = {});
     void setErrorMessage(const QString &message);
     void forgetAll();
     // Starts reading the stick's index, unless one is being read or a

@@ -19,6 +19,7 @@
 #include "application/use_cases/plan_engine_update.hpp"
 #include "gui/analysis_settings.hpp"
 #include "gui/async_request.hpp"
+#include "gui/edit/changes/edited_file.hpp"
 #include "gui/edit/changes/free_up_space_changes.hpp"
 #include "gui/edit/changes/reanalyse_track_change.hpp"
 #include "gui/edit/changes/remove_unused_files_change.hpp"
@@ -487,11 +488,13 @@ void OriginalAnalysisController::onPrepared()
     // would be replaced, and this dialog's Take back would take it away.
     std::vector<std::shared_ptr<RestoreAnalysisChange>> changes;
     int alreadyStaged = 0;
+    const QStringList waiting = m_session->pendingIds();
+    const std::string root = m_session->stickRoot().toStdString();
     for (auto &change : prepared.changes) {
-        if (m_session->hasChange(ReanalyseTrackChange::idFor(change->stickPath()))) {
+        if (!analysisStagedAs(waiting, ReanalyseTrackChange::idFor(change->stickPath()), change->stickPath(), root).isEmpty()) {
             prepared.leftAlone.push_back({change->audioFile(), "Analyse again of it waits to be saved: save it or take "
                                                                "it back first"});
-        } else if (m_session->hasChange(change->id())) {
+        } else if (!analysisStagedAs(waiting, change->id(), change->stickPath(), root).isEmpty()) {
             ++alreadyStaged;
         } else {
             changes.push_back(change);

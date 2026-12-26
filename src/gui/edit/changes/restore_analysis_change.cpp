@@ -19,6 +19,7 @@
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/copy_analysis_change.hpp"
 #include "gui/edit/changes/cue_origins_save.hpp"
+#include "gui/edit/changes/edited_file.hpp"
 #include "gui/edit/changes/kept_analysis_save.hpp"
 #include "gui/edit/changes/reanalyse_track_change.hpp"
 #include "gui/edit/format_write_session.hpp"
@@ -495,7 +496,7 @@ RestoreAnalysisChange::RestoreAnalysisChange(std::string audioFile, std::string 
 
 QString RestoreAnalysisChange::idFor(const std::string &stickPath)
 {
-    return QStringLiteral("addcue:restore-analysis:") + QString::fromStdString(application::normalizedPathKey(stickPath));
+    return QStringLiteral("addcue:restore-analysis:") + QString::fromStdString(editedFileKey(stickPath));
 }
 
 QString RestoreAnalysisChange::id() const

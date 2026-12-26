@@ -26,6 +26,7 @@
 
 #include "domain/playlist_choice.hpp"
 #include "domain/track_import_plan.hpp"
+#include "gui/edit/changes/edited_file.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "gui/edit/changes/restore_analysis_change.hpp"
@@ -1821,8 +1822,10 @@ void TrackImportController::onReanalysed()
     // A track whose Restore original analysis waits to be saved keeps
     // waiting: the two would write over each other in one save, and the
     // restore's own staging refuses the same the other way round.
+    const QStringList waiting = m_session->pendingIds();
+    const std::string stickRoot = m_session->stickRoot().toStdString();
     std::erase_if(prepared.changes, [&](const std::shared_ptr<ReanalyseTrackChange> &change) {
-        if (!m_session->hasChange(RestoreAnalysisChange::idFor(change->stickPath()))) {
+        if (analysisStagedAs(waiting, RestoreAnalysisChange::idFor(change->stickPath()), change->stickPath(), stickRoot).isEmpty()) {
             return false;
         }
         prepared.leftAlone.push_back({change->audioFile(), "Restore original analysis of it waits to be saved: save "
@@ -1838,6 +1841,12 @@ void TrackImportController::onReanalysed()
             return;
         }
         for (const auto &change : prepared.changes) {
+            // Staged before under another spelling of the file: this one now.
+            const QString earlier = analysisStagedAs(waiting, change->id(), change->stickPath(), stickRoot);
+            if (!earlier.isEmpty() && earlier != change->id()) {
+                m_reanalysed.erase(earlier);
+                m_session->unstage(earlier);
+            }
             m_reanalysed[change->id()] = playlist;
         }
         // This run's changes take the place of earlier ones of the same

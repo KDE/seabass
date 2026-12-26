@@ -287,7 +287,7 @@ QString unreadableRatingNote(const QString &name)
 QString trackFieldChangeId(TrackField field, const std::string &filePath)
 {
     return QStringLiteral("addcue:track-") + fieldName(field) + QLatin1Char(':')
-           + QString::fromStdString(trackPathKey(filePath));
+           + QString::fromStdString(editedFileKey(filePath));
 }
 
 TrackFieldEditChange::TrackFieldEditChange(QString pioneerRoot, QString enginePath, std::string filePath,
@@ -347,7 +347,7 @@ QString TrackFieldEditChange::verb() const
 // keeps them together.
 QStringList TrackFieldEditChange::unitKeys() const
 {
-    return {QStringLiteral("track-edit:") + QString::fromStdString(trackPathKey(m_filePath))};
+    return {QStringLiteral("track-edit:") + QString::fromStdString(editedFileKey(m_filePath))};
 }
 
 QStringList TrackFieldEditChange::formatsTouched() const

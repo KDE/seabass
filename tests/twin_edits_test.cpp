@@ -14,6 +14,7 @@
 
 #include <QCoreApplication>
 #include <QString>
+#include <QSignalSpy>
 #include <QStringList>
 
 #include <cstdint>
@@ -36,12 +37,16 @@
 #include "gui/edit/changes/restore_backed_up_analysis_change.hpp"
 #include "gui/edit/changes/track_field_edit_change.hpp"
 #include "gui/edit/changes/track_rows.hpp"
+#include "gui/edit/edit_session_registry.hpp"
+#include "gui/edit/library_edit_session.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/edit/save_loop.hpp"
+#include "gui/track_edit_controller.hpp"
 #include "infrastructure/local/analysis_backup.hpp"
 #include "infrastructure/local/kept_rekordbox_analysis_file.hpp"
 #include "engine_change_fixture.hpp"
 #include "nothing_else_running.hpp"
+#include "progress_wait.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass;
@@ -289,6 +294,79 @@ void fieldsPlain()
             check(held.starts_with("4"), library + " in capitals: " + row + " is " + held);
         }
     }
+}
+
+// Both files edited in Browse before one Save: two changes, each marked on
+// its own track, and taking the one back leaves the other.
+void twoStagedAtOnce()
+{
+    const auto twins = twinsOn("two_staged");
+    if (!twins) {
+        return;
+    }
+    for (const auto &[library, spoken] : Libraries) {
+        twins->plant(library, twins->decomposed, "Other");
+        twins->plant(library, twins->composed, "Chosen");
+    }
+    twins->level();
+    const QString chosen = QString::fromStdString(twins->file());
+    const QString other = QString::fromStdString(pathToUtf8(twins->at.root / pathFromUtf8(twins->decomposed)));
+    auto *registry = EditSessionRegistry::instance();
+    LibraryEditSession *session = registry->sessionFor(registry->libraryIdForPath(twins->pioneer()));
+    check(session != nullptr, "two staged: a session");
+    if (!session) {
+        return;
+    }
+    TrackEditController page;
+    page.lookUpTrack(twins->pioneer(), twins->engine(), chosen);
+    check(seabass::tests::waitFor(&page, &TrackEditController::commentLimitChanged,
+                                  [&] { return page.commentLimit().value(QStringLiteral("known")).toBool(); }),
+          "two staged: the stick is read");
+    const auto rate = [&](const QString &file, int stars) {
+        return page.setRating(twins->pioneer(), twins->engine(), file, QStringLiteral("T"), -1, stars);
+    };
+    check(rate(chosen, 4) && !page.hasStagedRating(other), "two staged: the one is marked, not the other: "
+              + page.errorMessage().toStdString());
+    check(rate(other, 2) && session->pendingCount() == 2, "two staged: two changes, not one in the other's place: "
+              + std::to_string(session->pendingCount()));
+    check(page.stagedRating(chosen) == 4 && page.stagedRating(other) == 2, "two staged: each has its own stars");
+    page.unstageRating(other);
+    check(session->pendingCount() == 1 && page.stagedRating(chosen) == 4 && !page.hasStagedRating(other),
+          "two staged: taking the one back leaves the other");
+    check(rate(other, 2), "two staged: and again");
+
+    QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+    session->save();
+    check(seabass::tests::waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }),
+          "two staged: saved");
+    const auto fields = fieldsOf(*twins);
+    for (const auto &[library, spoken] : Libraries) {
+        check(fields.at(library + " Chosen").starts_with("4") && fields.at(library + " Other").starts_with("2"),
+              "two staged: both on the stick in " + library + ": " + fields.at(library + " Chosen") + ", "
+                  + fields.at(library + " Other"));
+    }
+}
+
+// The ids of an analysis: its own for each of the two files, one for both
+// spellings of a single file.
+void analysisIds()
+{
+    const auto twins = twinsOn("ids");
+    if (!twins) {
+        return;
+    }
+    const std::string root = pathToUtf8(twins->at.root);
+    const std::string one = "/" + twins->composed;
+    const std::string two = "/" + twins->decomposed;
+    const QString idOne = ReanalyseTrackChange::idFor(one);
+    const QString idTwo = ReanalyseTrackChange::idFor(two);
+    check(idOne != idTwo && RestoreAnalysisChange::idFor(one) != RestoreAnalysisChange::idFor(two)
+              && RestoreBackedUpAnalysisChange::idFor(one) != RestoreBackedUpAnalysisChange::idFor(two)
+              && ReanalyseTrackChange::unitKeyFor(one) != ReanalyseTrackChange::unitKeyFor(two)
+              && CuePadChange::idFor(1, one) != CuePadChange::idFor(1, two),
+          "ids: two files, two changes");
+    check(analysisStagedAs({idOne}, idOne, one, root) == idOne, "ids: a waiting change is found");
+    check(analysisStagedAs({idOne}, idTwo, two, root).isEmpty(), "ids: the other file's is not this one's");
 }
 
 // --- playlists -------------------------------------------------------------
@@ -615,6 +693,8 @@ int main(int argc, char **argv)
              {"a rating beside a row not told", fieldsBeside},
              {"a rating of one of two files", fieldsOfTwo},
              {"a rating, one file in another spelling", fieldsPlain},
+             {"two of almost one name edited before one Save", twoStagedAtOnce},
+             {"ids of two of almost one name", analysisIds},
              {"playlists, the row not told", playlistsNotTold},
              {"playlists, one file in another spelling", playlistsPlain},
              {"a playlist holding a row not told beside the file's", playlistsBeside},

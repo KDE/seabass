@@ -1147,6 +1147,34 @@ void testRowsRefused()
     refused(OneLibrary, one, "its analysis files gone");
 }
 
+// Two files whose names differ only in capitals (#479): the pads of the one
+// are not shown for the other, and each keeps its own unsaved change.
+void testTwins()
+{
+    const Stick stick = copyStick("cue_pads_twins");
+    Page page(stick, Lame);
+    const QString file = rowOf(stick, Rekordbox, Lame).file;
+    const fs::path twin = pathFromUtf8(file.toStdString()).parent_path() / "beats-D-LAME-44100.mp3";
+    if (fs::exists(twin)) {
+        std::cout << "SKIPPED on a disk that takes capitals for the same letters\n";
+        return;
+    }
+    std::ofstream(twin, std::ios::binary) << "another file";
+    const QString other = QString::fromStdString(pathToUtf8(twin));
+
+    check(page.pads.setAt(6, PressedMs), "pad 6 set: " + page.pads.message().toStdString());
+    check(page.pads.hasUnsaved(file) && !page.pads.hasUnsaved(other), "unsaved on the one, not on the other");
+    check(page.session->stage(std::make_unique<seabass::gui::CuePadChange>(
+              stick.pioneer(), stick.engine(), other.toStdString(), "Other",
+              seabass::gui::PadEdit{seabass::gui::PadEdit::Kind::Set, 6, 1000.0, {}, {}}, seabass::gui::TrackRows{},
+              seabass::gui::PadHeld{})),
+          "the other's pad 6 staged");
+    check(page.session->pendingCount() == 2 && page.pads.hasUnsaved(file) && page.pads.hasUnsaved(other), "two changes");
+    check(page.pads.takeBackOn(other, 6) && page.session->pendingCount() == 1 && page.pads.hasUnsaved(file)
+              && !page.pads.hasUnsaved(other),
+          "the other's taken back, this one's stays");
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -1157,7 +1185,8 @@ int main(int argc, char **argv)
         {"failed-save", testFailedSave}, {"between-edits", testBetweenEdits}, {"refusals", testRefusals},
         {"damaged", testDamaged}, {"late", testLate}, {"mp3-setting", testMp3Setting}, {"add-cue", testAddCue},
         {"player", testPlayer}, {"stick-gone", testStickGone},
-        {"details", testDetails}, {"rows-again", testRowsAgain}, {"rows-refused", testRowsRefused}};
+        {"details", testDetails}, {"rows-again", testRowsAgain}, {"rows-refused", testRowsRefused},
+        {"twins", testTwins}};
     if (argc < 3) {
         std::cerr << "usage: cue_pad_controller_test FIXTURE_DIR CASE\n";
         return 2;

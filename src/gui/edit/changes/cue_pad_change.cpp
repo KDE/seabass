@@ -442,7 +442,7 @@ CuePadChange::CuePadChange(QString pioneerRoot, QString enginePath, std::string 
 
 QString CuePadChange::idFor(int pad, const std::string &filePath)
 {
-    return QStringLiteral("addcue:cue-pad:%1:").arg(pad) + QString::fromStdString(trackPathKey(filePath));
+    return QStringLiteral("addcue:cue-pad:%1:").arg(pad) + QString::fromStdString(editedFileKey(filePath));
 }
 
 QString CuePadChange::id() const
@@ -953,7 +953,11 @@ bool addCueStagedOn(const QStringList &stagedIds, int pad, const TrackRows &rows
 
 bool padEditStagedOn(const QStringList &stagedIds, int pad, const std::string &filePath)
 {
-    return stagedIds.contains(CuePadChange::idFor(pad, filePath));
+    const QString id = CuePadChange::idFor(pad, filePath);
+    return stagedIds.contains(id)
+        || !stagedUnderAnotherSpelling(stagedIds, id, filePath, [&](const std::string &other) {
+                return sameTrackFile(filePath, other);
+            }).isEmpty();
 }
 
 }  // namespace seabass::gui

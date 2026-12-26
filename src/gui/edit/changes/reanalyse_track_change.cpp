@@ -24,6 +24,7 @@
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/copy_analysis_change.hpp"
 #include "gui/edit/changes/cue_origins_save.hpp"
+#include "gui/edit/changes/edited_file.hpp"
 #include "gui/edit/changes/kept_analysis_save.hpp"
 #include "gui/edit/damaged_audio.hpp"
 #include "infrastructure/local/kept_engine_analysis_file.hpp"
@@ -163,12 +164,12 @@ QString ReanalyseTrackChange::engineOwnCueLabel(domain::CuePoint::Kind kind, int
 
 QString ReanalyseTrackChange::idFor(const std::string &stickPath)
 {
-    return QStringLiteral("addcue:reanalyse-track:") + QString::fromStdString(application::normalizedPathKey(stickPath));
+    return QStringLiteral("addcue:reanalyse-track:") + QString::fromStdString(editedFileKey(stickPath));
 }
 
 QString ReanalyseTrackChange::unitKeyFor(const std::string &stickPath)
 {
-    return QStringLiteral("reanalyse-track:") + QString::fromStdString(application::normalizedPathKey(stickPath));
+    return QStringLiteral("reanalyse-track:") + QString::fromStdString(editedFileKey(stickPath));
 }
 
 QString ReanalyseTrackChange::id() const

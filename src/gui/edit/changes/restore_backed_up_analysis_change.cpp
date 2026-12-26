@@ -17,6 +17,7 @@
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/copy_analysis_change.hpp"
 #include "gui/edit/changes/cue_origins_save.hpp"
+#include "gui/edit/changes/edited_file.hpp"
 #include "gui/edit/changes/kept_analysis_save.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
@@ -216,7 +217,7 @@ QString RestoreBackedUpAnalysisChange::idFor(const std::string &stickPath)
     // The owner is the metadata restore's (RestoreMetadataChange): one
     // track's restore is one unit, its cues and its analysis.
     return QStringLiteral("metadata-restore:analysis:")
-           + QString::fromStdString(application::normalizedPathKey(stickPath));
+           + QString::fromStdString(editedFileKey(stickPath));
 }
 
 QString RestoreBackedUpAnalysisChange::id() const

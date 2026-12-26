@@ -645,7 +645,9 @@ bool TrackEditController::stage(const QString &rekordboxPath, const QString &eng
         // editing it): the session says so itself.
         return false;
     }
-    // The user's own choice from here on.
+    // The user's own choice from here on, whichever spelling of the file an
+    // earlier one was made under.
+    unstage(value.field, filePath, id);
     m_leftAlone.erase(id);
     m_stagedAgain.erase(id);
     m_names[id] = name;
@@ -656,20 +658,45 @@ bool TrackEditController::stage(const QString &rekordboxPath, const QString &eng
     return true;
 }
 
-void TrackEditController::unstage(TrackField field, const QString &filePath)
+void TrackEditController::unstage(TrackField field, const QString &filePath, const QString &but)
 {
-    const QString id = trackFieldChangeId(field, filePath.toStdString());
-    m_leftAlone.erase(id);
-    m_stagedAgain.erase(id);
-    m_files.erase(id);
-    if (m_staged.erase(id) == 0) {
-        return;
+    const std::string file = filePath.toStdString();
+    const QString own = trackFieldChangeId(field, file);
+    bool dropped = false;
+    // Every entry for the file, the one named `but` aside.
+    const auto drop = [&](const QString &id) {
+        if (id == but) {
+            return;
+        }
+        m_leftAlone.erase(id);
+        m_stagedAgain.erase(id);
+        m_files.erase(id);
+        if (m_staged.erase(id) == 0) {
+            return;
+        }
+        dropped = true;
+        if (m_session && m_session->hasChange(id)) {
+            m_session->unstage(id);
+        }
+    };
+    QStringList known;
+    for (const auto &[id, value] : m_staged) {
+        known << id;
     }
-    if (m_session && m_session->hasChange(id)) {
-        m_session->unstage(id);
+    for (const auto &[id, value] : m_leftAlone) {
+        known << id;
     }
-    ++m_pendingRevision;
-    emit pendingChanged();
+    drop(own);
+    const auto isIt = [&](const std::string &other) { return sameTrackFile(file, other); };
+    for (QString other = stagedUnderAnotherSpelling(known, own, file, isIt); !other.isEmpty();
+         other = stagedUnderAnotherSpelling(known, own, file, isIt)) {
+        known.removeAll(other);
+        drop(other);
+    }
+    if (dropped) {
+        ++m_pendingRevision;
+        emit pendingChanged();
+    }
 }
 
 bool TrackEditController::setRating(const QString &rekordboxPath, const QString &enginePath, const QString &filePath,
@@ -768,35 +795,35 @@ bool TrackEditController::setComment(const QString &rekordboxPath, const QString
 
 bool TrackEditController::hasStagedRating(const QString &filePath) const
 {
-    return m_staged.count(trackFieldChangeId(TrackField::Rating, filePath.toStdString())) > 0;
+    return editOf(m_staged, trackFieldChangeId(TrackField::Rating, filePath.toStdString()), filePath.toStdString()) != m_staged.end();
 }
 
 int TrackEditController::stagedRating(const QString &filePath) const
 {
-    const auto it = m_staged.find(trackFieldChangeId(TrackField::Rating, filePath.toStdString()));
+    const auto it = editOf(m_staged, trackFieldChangeId(TrackField::Rating, filePath.toStdString()), filePath.toStdString());
     return it != m_staged.end() && it->second.rating ? *it->second.rating : -1;
 }
 
 bool TrackEditController::hasStagedComment(const QString &filePath) const
 {
-    return m_staged.count(trackFieldChangeId(TrackField::Comment, filePath.toStdString())) > 0;
+    return editOf(m_staged, trackFieldChangeId(TrackField::Comment, filePath.toStdString()), filePath.toStdString()) != m_staged.end();
 }
 
 QString TrackEditController::stagedComment(const QString &filePath) const
 {
-    const auto it = m_staged.find(trackFieldChangeId(TrackField::Comment, filePath.toStdString()));
+    const auto it = editOf(m_staged, trackFieldChangeId(TrackField::Comment, filePath.toStdString()), filePath.toStdString());
     return it != m_staged.end() ? QString::fromStdString(it->second.text) : QString();
 }
 
 QString TrackEditController::stickRatingNow(const QString &filePath) const
 {
-    const auto it = m_stagedAgain.find(trackFieldChangeId(TrackField::Rating, filePath.toStdString()));
+    const auto it = editOf(m_stagedAgain, trackFieldChangeId(TrackField::Rating, filePath.toStdString()), filePath.toStdString());
     return it != m_stagedAgain.end() ? it->second : QString();
 }
 
 QString TrackEditController::stickCommentNow(const QString &filePath) const
 {
-    const auto it = m_stagedAgain.find(trackFieldChangeId(TrackField::Comment, filePath.toStdString()));
+    const auto it = editOf(m_stagedAgain, trackFieldChangeId(TrackField::Comment, filePath.toStdString()), filePath.toStdString());
     return it != m_stagedAgain.end() ? it->second : QString();
 }
 

@@ -1702,6 +1702,8 @@ if(SEABASS_GUI AND Qt6_FOUND)
         src/gui/edit/changes/cue_pad_change.hpp
         src/gui/edit/changes/cue_pad_change.cpp
         src/gui/edit/changes/track_rows.hpp
+        src/gui/edit/changes/edited_file.hpp
+        src/gui/edit/changes/edited_file.cpp
         src/gui/edit/changes/track_rows.cpp
         src/gui/edit/changes/level_cue_table_change.cpp
         src/gui/edit/changes/remove_dangling_playlist_entries_change.cpp
@@ -7263,7 +7265,8 @@ endif()
         ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 1200)
 
     # #479: Browse's edits where a row may mean either of two files.
-    add_executable(twin_edits_test src/gui/stick_catalogs.cpp tests/twin_edits_test.cpp)
+    add_executable(twin_edits_test src/gui/stick_catalogs.cpp src/gui/track_edit_controller.hpp
+        src/gui/track_edit_controller.cpp tests/twin_edits_test.cpp)
     target_include_directories(twin_edits_test PRIVATE src tests)
     target_link_libraries(twin_edits_test PRIVATE seabass_gui_edit_session_testing seabass_edit
         Qt6::Core Qt6::Concurrent Qt6::Qml Qt6::Test ZLIB::ZLIB DjInterop SQLite::SQLite3)
@@ -9573,7 +9576,7 @@ if(TARGET seabass_audio_qt AND SEABASS_TESTS)
             target_link_libraries(cue_pad_controller_test PRIVATE Qt6::DBus)
         endif()
         foreach(_cue_pad_case staged-then-saved merged apart left-alone failed-save between-edits refusals damaged
-                late mp3-setting add-cue player stick-gone details rows-again rows-refused)
+                late mp3-setting add-cue player stick-gone details rows-again rows-refused twins)
             add_test(NAME cue_pad_controller_${_cue_pad_case}_test
                 COMMAND cue_pad_controller_test
                 ${CMAKE_SOURCE_DIR}/tests/fixtures/cue-offsets ${_cue_pad_case})

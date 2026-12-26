@@ -373,7 +373,10 @@ void CuePadController::showTrack(const QString &format, const QString &libraryPa
     const bool sameFile = m_state != State::None && !filePath.isEmpty() && samePlace(filePath, m_file);
     if (!sameFile) {
         for (int pad = 1; pad <= Pads; ++pad) {
-            m_leftAlone.erase(CuePadChange::idFor(pad, m_file.toStdString()));
+            const std::string was = m_file.toStdString();
+            if (const auto at = editOf(m_leftAlone, CuePadChange::idFor(pad, was), was); at != m_leftAlone.end()) {
+                m_leftAlone.erase(at);
+            }
         }
         setMessage({});
     }
@@ -540,7 +543,7 @@ void CuePadController::take(Read &&read)
 
 CuePadController::Change CuePadController::stagedOn(const QString &file, int pad) const
 {
-    const auto at = m_staged.find(CuePadChange::idFor(pad, file.toStdString()));
+    const auto at = editOf(m_staged, CuePadChange::idFor(pad, file.toStdString()), file.toStdString());
     return at == m_staged.end() ? nullptr : at->second;
 }
 
@@ -572,7 +575,7 @@ QStringList CuePadController::leftAloneOn(const QString &filePath) const
 {
     QStringList notes;
     for (int pad = 1; pad <= Pads && !m_leftAlone.empty(); ++pad) {
-        if (const auto at = m_leftAlone.find(CuePadChange::idFor(pad, filePath.toStdString())); at != m_leftAlone.end()) {
+        if (const auto at = editOf(m_leftAlone, CuePadChange::idFor(pad, filePath.toStdString()), filePath.toStdString()); at != m_leftAlone.end()) {
             notes << at->second;
         }
     }
@@ -610,7 +613,7 @@ CuePadController::Shown CuePadController::shown(int pad) const
     }
     Change change = stagedOn(pad);
     const bool unsaved = change != nullptr;
-    if (const auto saved = m_saved.find(CuePadChange::idFor(pad, m_file.toStdString())); !change && saved != m_saved.end()) {
+    if (const auto saved = editOf(m_saved, CuePadChange::idFor(pad, m_file.toStdString()), m_file.toStdString()); !change && saved != m_saved.end()) {
         change = saved->second;
     }
     if (change) {
@@ -673,7 +676,7 @@ QVariantMap CuePadController::padMap(int pad) const
     const Shown is = shown(pad);
     const Change change = stagedOn(pad);
     const QString refusal = whyNot(pad);
-    const auto leftAlone = m_leftAlone.find(CuePadChange::idFor(pad, m_file.toStdString()));
+    const auto leftAlone = editOf(m_leftAlone, CuePadChange::idFor(pad, m_file.toStdString()), m_file.toStdString());
 
     QStringList libraries;
     bool differs = false;
@@ -833,8 +836,12 @@ bool CuePadController::stage(const PadEdit &edit)
             return refuse(notChanged(pad, QStringLiteral("the stick could not be opened for changes. Another Seabass window may be "
                                                          "using it. Try again when that one is done.")));
         }
+        // Made under another spelling of the file, and part of this one now.
+        if (before && before->id() != id) {
+            m_session->unstage(before->id());
+        }
     } else if (before) {
-        m_session->unstage(id);
+        m_session->unstage(before->id());
     }
     m_leftAlone.erase(id);
     setMessage({});

@@ -117,11 +117,6 @@ bool hasEngine(const std::string &engine)
     return !engine.empty() && isFile(engineDbOf(engine));
 }
 
-std::string trackPathKey(const std::string &path)
-{
-    return application::normalizedPathKey(pathToUtf8(pathFromUtf8(path).lexically_normal()));
-}
-
 std::function<std::string(const std::string &)> rekordboxJoin(const std::string &pioneer)
 {
     const std::string stickRoot = infrastructure::paths::normalStickRootForCatalogPath(pioneer);

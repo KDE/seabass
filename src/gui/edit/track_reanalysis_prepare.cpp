@@ -439,11 +439,11 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
         std::erase_if(order, [&](const std::string &key) { return !only.contains(key); });
         std::erase_if(files, [&](const auto &file) { return !only.contains(file.first); });
     }
-    // Staged by the same key as the other, so one at a time.
+    // The files are gathered by key here, so one at a time.
     for (const std::string &twin : twins) {
         if (files.contains(application::normalizedPathKey(twin))) {
-            prepared.leftAlone.push_back({twin, "has almost the same name as another track here. Save first, then analyse "
-                                                "this one again on its own"});
+            prepared.leftAlone.push_back({twin, "has almost the same name as another track here. Analyse this one again "
+                                                "on its own"});
         }
     }
     prepared.tracks = static_cast<int>(order.size());

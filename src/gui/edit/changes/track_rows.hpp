@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "gui/edit/changes/edited_file.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 
 namespace seabass::infrastructure::rekordbox
@@ -108,7 +109,6 @@ bool hasOneLibrary(const std::string &pioneer);
 // that is not clearly gone is named.
 bool mayBeThere(const std::string &path);
 
-std::string trackPathKey(const std::string &path);
 std::function<std::string(const std::string &)> rekordboxJoin(const std::string &pioneer);
 std::function<std::string(const std::string &)> engineJoin(const std::string &engine);
 
