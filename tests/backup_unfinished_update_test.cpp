@@ -729,6 +729,39 @@ void firstBackupHasNoDatabaseWithoutItsLog()
     }
 }
 
+// A database the walk could not look at is on the stick all the same, and
+// its log is no log alone: it is left out with it, off a damaged stick too.
+void firstBackupHasNoLogOfADatabaseNotLookedAt()
+{
+    const std::string one = "PIONEER/rekordbox/exportLibrary.db";
+    for (const std::string log : {"-wal", "-journal"}) {
+        for (const bool damaged : {false, true}) {
+            Fixture f;
+            writeFile(f.stick / one, std::string(4'000, 'o'));
+            writeFile(f.stick / (one + log), std::string(400, 'l'));
+            const Files now = filesIn(f.stick);
+            walkErrorForTesting = [&one](WalkStep step, const std::string &path) {
+                return step == WalkStep::Look && path == one ? std::make_error_code(std::errc::io_error)
+                                                             : std::error_code();
+            };
+            f.options.sourceReadOnly = damaged;
+            BackupStick::execute(f.options);
+            walkErrorForTesting = nullptr;
+            const std::string what = std::string("a first backup") + (damaged ? " off a damaged stick" : "")
+                + ", exportLibrary.db not looked at: ";
+            const Files held = f.restored();
+            expect(held.count(one) == 0 && held.count(one + log) == 0, what + "its " + log + " is left out");
+            expect(held.count("Contents/a.mp3") == 1 && manifestOf(f.archive).status != BackupStatus::Complete
+                       && BackupStick::verify(f.archive, CancellationToken::none()).ok,
+                   what + "the rest is in it, it is not complete, and it verifies");
+            if (!damaged) {
+                expect(BackupStick::execute(f.options).status == BackupOutcomeStatus::Complete && f.restored() == now,
+                       what + "the next run completes it");
+            }
+        }
+    }
+}
+
 void cloneSaysWhy()
 {
     for (const bool pulled : {true, false}) {
@@ -866,6 +899,7 @@ int main()
     everySetIsOfOneRun();
     firstBackupHasNoLogAlone();
     firstBackupHasNoDatabaseWithoutItsLog();
+    firstBackupHasNoLogOfADatabaseNotLookedAt();
     cloneSaysWhy();
     writingFails();
     saysWhichLibrariesItHolds();

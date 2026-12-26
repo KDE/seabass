@@ -976,7 +976,8 @@ struct PendingBackup::Impl
         return true;
     }
 
-    // For a first backup: a log whose database was not read is left out.
+    // For a first backup: a log whose database was not read is left out,
+    // also when the walk could not look at the database: it may be there.
     // Restored onto a stick that has the database, it would be applied to it.
     // And a database whose -wal or -journal is on the stick and was not read
     // goes with it: restored alone it would lack the changes its log had.
@@ -1014,7 +1015,8 @@ struct PendingBackup::Impl
         std::erase_if(manifest.rows, [&](const ManifestRow &row) {
             const std::optional<std::string> set = dbSetOf(row.path);
             return row.kind == ManifestRow::Kind::File && set
-                && ((have.count(*set) == 0 && databasesOnStick.count(*set) != 0) || withoutLog.count(*set) != 0)
+                && ((have.count(*set) == 0 && (databasesOnStick.count(*set) != 0 || notLookedAt.couldNotLookAt(*set)))
+                    || withoutLog.count(*set) != 0)
                 && forgotten.insert(row.path).second;
         });
         updater->forgetEntries(forgotten);
