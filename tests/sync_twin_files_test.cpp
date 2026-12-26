@@ -881,6 +881,57 @@ int main()
         }
     }
 
+    // l. Engine has neither twin, but a third file of the gone one's title,
+    // artist and length, paired with it by name (#488 round 4, M1). Its row
+    // is another key's, so it is no twin's spelling: in either list order
+    // no rating, comment or cue goes onto it or comes back from it, and no
+    // playlist of rekordbox's gets it as the track that plays.
+    const std::string Third = "Contents/Cafe.mp3";
+    for (const auto &[gone, there] : {std::pair(Composed, Decomposed), std::pair(Decomposed, Composed)}) {
+        const std::string way = gone == Composed ? " (the composed one is gone)" : " (the decomposed one is gone)";
+        putFiles({there, Third, Alone});
+        for (const bool thereFirst : {true, false}) {
+            const std::string order = thereFirst ? ", the one with its file listed first" : ", the one without listed first";
+            const Track withFile = row("rekordbox", "1", there, 4, {{"Peak", 1, 7}});
+            Track withoutFile = row("rekordbox", "2", gone, 2);
+            withoutFile.fileSizeBytes = 0;  // its file is gone: matchTracks pairs it by name
+            Track third = row("engine", "30", Third, 1);
+            third.title = withoutFile.title;
+            third.comment = "comment of the third file";
+            const std::vector<Track> rekordbox = thereFirst ? std::vector<Track>{withFile, withoutFile}
+                                                            : std::vector<Track>{withoutFile, withFile};
+            const auto p = EngineUpdatePlanner::plan(
+                inputOf(rekordbox, {third}, std::nullopt, {PlaylistInfo{"Peak", false, 7}}));
+            require(std::none_of(p.metadataToEngine.begin(), p.metadataToEngine.end(),
+                                 [](const MetadataEdit &m) { return m.engine.sourceId == "30"; }),
+                    "a third file's row gets no rating or comment of the twins" + way + order);
+            require(p.cuesToEngine.empty() && p.cueMovesToEngine.empty() && p.cuesToRekordbox.empty()
+                        && p.restoresToRekordbox.empty(),
+                    "and no cue goes onto it or comes back from it" + way + order);
+            require(std::none_of(p.conflicts.begin(), p.conflicts.end(),
+                                 [](const EngineUpdateConflict &c) {
+                                     const auto item = parseItemKey(c.header.key);
+                                     return item
+                                         && (item->kind == ItemKey::Kind::Rating || item->kind == ItemKey::Kind::Comment
+                                             || item->kind == ItemKey::Kind::HotCue || item->kind == ItemKey::Kind::MemoryCue
+                                             || item->kind == ItemKey::Kind::MemoryLoop);
+                                 }),
+                    "and no question offers a value between it and the twins" + way + order);
+            const auto addsIntoPeak = [&p]() {
+                std::vector<EngineUpdateEdit> all(p.membership.begin(), p.membership.end());
+                for (const auto &c : p.conflicts) {
+                    all.insert(all.end(), c.rekordboxChoice.begin(), c.rekordboxChoice.end());
+                    all.insert(all.end(), c.engineChoice.begin(), c.engineChoice.end());
+                }
+                return std::count_if(all.begin(), all.end(), [](const EngineUpdateEdit &edit) {
+                    const auto *m = std::get_if<MembershipEdit>(&edit);
+                    return m && m->kind == MembershipEdit::Kind::Add && m->playlistPath == "Peak";
+                });
+            };
+            require(addsIntoPeak() == 0, "and it goes into no playlist as the twin that plays" + way + order);
+        }
+    }
+
     // A path spelled the same everywhere costs no look at the stick, also
     // beside another file of its key.
     putFiles({Composed, Decomposed, Alone});
