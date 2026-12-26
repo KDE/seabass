@@ -10,6 +10,7 @@
 #include <stdexcept>
 #include <system_error>
 
+#include "application/path_key.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/local/gzip_text.hpp"
@@ -513,12 +514,25 @@ std::map<GenreTrack, std::string> genresToRecord(const std::vector<GenreTrack> &
     }
     std::map<GenreTrack, std::string> out;
     for (const GenreTrack &track : recordTracks) {
-        if (const auto now = after.agreed.find(track); now != after.agreed.end()) {
+        // `after` speaks of the plain key, which every track of the stick
+        // has; the record holds each of two files that share it under a key
+        // of its own (#474), and an older companion counted it under the
+        // plain one. So each track is also asked by the plain key of its
+        // exact path, which is that file's alone.
+        const GenreTrack plain{track.second.empty() ? track.first : application::normalizedPathKey(track.second),
+                               track.second};
+        const auto either = [&](const std::map<GenreTrack, std::string> &genres) {
+            const auto at = genres.find(track);
+            return at != genres.end() ? at : genres.find(plain);
+        };
+        const auto known = [&](const std::set<std::string> &keys) {
+            return keys.count(track.first) != 0 || keys.count(plain.first) != 0;
+        };
+        if (const auto now = either(after.agreed); now != after.agreed.end()) {
             out[track] = now->second;
-        } else if (after.forgetAll || agreedKeys.count(track.first) != 0
-                   || after.unknownKeys.count(track.first) != 0) {
+        } else if (after.forgetAll || known(agreedKeys) || known(after.unknownKeys)) {
             continue;  // forgotten: what was counted before may no longer hold
-        } else if (const auto before = counted.find(track); before != counted.end()) {
+        } else if (const auto before = either(counted); before != counted.end()) {
             out[track] = before->second;
         }
     }

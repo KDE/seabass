@@ -316,7 +316,11 @@ struct GenresAfterCommit
 //   if it still held);
 // - otherwise the genre `counted` before the record was written, if any,
 //   unless `after.forgetAll`.
-// A track the record does not list gets no line.
+// A track the record does not list gets no line. A track is asked by its
+// own (pathKey, path) and by the plain key of its path (#474: two files
+// that share a key have keys of their own in the record, while `after`
+// and an older companion speak of the plain one; the exact path is one
+// file's alone).
 std::map<GenreTrack, std::string> genresToRecord(const std::vector<GenreTrack> &recordTracks,
                                                  const std::map<GenreTrack, std::string> &counted,
                                                  const GenresAfterCommit &after);
