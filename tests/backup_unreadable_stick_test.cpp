@@ -5,6 +5,7 @@
 // A stick, or a folder on it, that cannot be read is not a stick whose
 // files were deleted: the backup keeps them (#249).
 
+#include <algorithm>
 #include <cassert>
 #include <filesystem>
 #include <fstream>
@@ -629,6 +630,46 @@ void theReasonDoesNotBlameDjSoftware()
     expect(reason == "the backup could not read every library", "a database that cannot be read, exact: " + reason);
 }
 
+// A restore that stopped left a database's log aside, or its own log half
+// written (#481): the backup is not called complete and says the way out,
+// also when nothing else changed. A record beside an aside, or an -shm
+// aside, says nothing of the kind.
+void aStoppedRestoreIsNotComplete()
+{
+    const std::string db = "PIONEER/rekordbox/exportLibrary.db";
+    for (const std::string leftover : {"-wal.seabass-restore-aside", "-journal.seabass-restore-aside.2",
+                                       "-wal.seabass-restore-tmp", "-journal.seabass-restore-tmp",
+                                       "-wal.seabass-restore-aside.main", "-shm.seabass-restore-aside", ".seabass-restore-tmp"}) {
+        for (const bool update : {false, true}) {
+            Fixture f;
+            writeFile(f.stick / db, std::string(4'000, 'o'));
+            if (update) {
+                BackupStick::execute(f.options);
+            }
+            writeFile(f.stick / (db + leftover), std::string(400, 'l'));
+            const BackupStickOutcome outcome = BackupStick::execute(f.options);
+            const bool counts = leftover.starts_with("-wal.") ? !leftover.ends_with(".main")
+                                                              : leftover.starts_with("-journal.");
+            const std::string what = std::string(update ? "an update" : "a first backup") + ", " + db + leftover + ": ";
+            const bool says = std::find(outcome.warnings.begin(), outcome.warnings.end(),
+                                        "A restore of this stick did not finish. Restore again, then back up.")
+                != outcome.warnings.end();
+            if (counts) {
+                expect(outcome.restoreUnfinished && says && outcome.status == BackupOutcomeStatus::Complete
+                           && manifestOf(f.archive).status != BackupStatus::Complete,
+                       what + "not called complete, and the way out is said");
+                fs::remove(f.stick / (db + leftover));
+                expect(BackupStick::execute(f.options).status != BackupOutcomeStatus::Failed
+                           && manifestOf(f.archive).status == BackupStatus::Complete,
+                       what + "once it is gone, the next backup is complete");
+            } else {
+                expect(!outcome.restoreUnfinished && !says && manifestOf(f.archive).status == BackupStatus::Complete,
+                       what + "nothing said, and complete");
+            }
+        }
+    }
+}
+
 }  // namespace
 
 int main()
@@ -648,6 +689,7 @@ int main()
     anExactCloneRemovesNothingItCouldNotCompare();
     anExactRestoreFromAPartialBackup();
     theReasonDoesNotBlameDjSoftware();
+    aStoppedRestoreIsNotComplete();
     assert(failures == 0);
     std::cout << "backup_unreadable_stick_test: ok\n";
     return failures == 0 ? 0 : 1;

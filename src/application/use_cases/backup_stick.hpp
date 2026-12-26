@@ -11,6 +11,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "application/ports/cancellation_token.hpp"
@@ -182,6 +183,9 @@ struct SalvagedFile
     std::string reason;
 };
 
+inline constexpr std::string_view RestoreUnfinishedSentence =
+    "A restore of this stick did not finish. Restore again, then back up.";
+
 struct BackupStickOutcome
 {
     BackupOutcomeStatus status = BackupOutcomeStatus::Failed;
@@ -196,6 +200,10 @@ struct BackupStickOutcome
     // That, or a root that listed only in part, or a place that could not
     // be read with no earlier backup to carry it from.
     bool partOfStickNotRead = false;
+    // A restore of this stick stopped and may have left a database without
+    // its log (#481): RestoreUnfinishedSentence is among the warnings, and
+    // the backup is not called complete.
+    bool restoreUnfinished = false;
     std::uint64_t bytesRead = 0;
     std::uint64_t archiveBytes = 0;
     std::uint64_t deadBytes = 0;

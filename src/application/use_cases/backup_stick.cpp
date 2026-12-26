@@ -852,6 +852,24 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
     // walk explains; anything added after this line is a file the
     // backup meant to capture and could not.
     const std::size_t walkWarnings = outcome.warnings.size();
+    // A restore that stopped can leave a database without its log: the log
+    // moved aside, or the backup's own log not yet written (#481). Such a
+    // stick is not backed up as complete; a restore that finishes it is
+    // the way out.
+    outcome.restoreUnfinished =
+        std::any_of(plan.walk.restoreLeftovers.begin(), plan.walk.restoreLeftovers.end(), [](const std::string &leftover) {
+            for (const std::string_view log : {std::string_view("-wal"), std::string_view("-journal")}) {
+                for (const std::string_view suffix : {RestoreAsideSuffix, RestoreSecondAsideSuffix, RestoreTempSuffix}) {
+                    if (engine::endsWith(leftover, std::string(log) + std::string(suffix))) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        });
+    if (outcome.restoreUnfinished) {
+        outcome.warnings.push_back(std::string(RestoreUnfinishedSentence));
+    }
     outcome.added = plan.diff.added.size();
     outcome.changed = plan.diff.changed.size();
     outcome.removed = plan.diff.removed.size();
@@ -865,7 +883,8 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
 
     const bool previousComplete = opened.manifest && opened.manifest->status == BackupStatus::Complete;
     if (opened.existedBefore && previousComplete && plan.filesToRead.empty() && plan.directoriesToAdd.empty()
-        && plan.dbSetsToCapture.empty() && plan.diff.removed.empty() && !outcome.partOfStickNotRead) {
+        && plan.dbSetsToCapture.empty() && plan.diff.removed.empty() && !outcome.partOfStickNotRead
+        && !outcome.restoreUnfinished) {
         outcome.status = BackupOutcomeStatus::NothingToDo;
         outcome.archiveBytes = opened.archive->size();
         outcome.deadBytes = deadSpace(*opened.reader).deadBytes;
