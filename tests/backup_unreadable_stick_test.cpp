@@ -681,6 +681,35 @@ void aStoppedRestoreIsNotComplete()
                    what + "once it is gone, the next backup is complete");
         }
     }
+    // Off a stick that can only be read, no restore can finish it there.
+    for (const bool update : {false, true}) {
+        Fixture f;
+        writeFile(f.stick / db, std::string(4'000, 'o'));
+        if (update) {
+            BackupStick::execute(f.options);
+            writeFile(f.stick / db, std::string(4'200, 'O'));
+        }
+        writeFile(f.stick / (db + "-wal.seabass-restore-aside"), std::string(400, 'l'));
+        f.options.sourceReadOnly = true;
+        const std::string before = update ? readFile(f.archive) : std::string();
+        const BackupStickOutcome outcome = BackupStick::execute(f.options);
+        const std::string what = std::string(update ? "an update" : "a first backup") + " off a read-only stick a restore stopped on: ";
+        if (update) {
+            expect(outcome.status == BackupOutcomeStatus::Failed
+                       && outcome.message
+                           == "A restore of this stick did not finish, and the stick can only be read, so it cannot finish "
+                              "here. The backup was not changed. To save what is on the stick now, back it up under another name."
+                       && readFile(f.archive) == before,
+                   what + "the backup is not changed, and it says what can be done: " + outcome.message);
+        } else {
+            expect(outcome.unfinishedRestore
+                           == "A restore of this stick did not finish. What is on it is backed up, but the latest changes "
+                              "of its library may be missing."
+                       && outcome.status == BackupOutcomeStatus::Complete
+                       && manifestOf(f.archive).status != BackupStatus::Complete,
+                   what + "backed up, not called complete, and it says what may be missing: " + outcome.unfinishedRestore);
+        }
+    }
     for (const bool update : {false, true}) {
         Fixture f;
         writeFile(f.stick / db, std::string(4'000, 'o'));

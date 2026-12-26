@@ -868,12 +868,20 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
         }
     }
     if (!inTheWay.empty()) {
+        // A stick that can only be read: no restore can finish there, and
+        // nothing can be moved off it.
         const std::string after = " If it still says so after that, move " + inTheWay + " off the stick.";
         if (opened.manifest) {
-            outcome.message = std::string(RestoreUnfinishedSentence) + " The backup was not changed." + after;
+            outcome.message = options.sourceReadOnly
+                ? "A restore of this stick did not finish, and the stick can only be read, so it cannot finish here. "
+                  "The backup was not changed. To save what is on the stick now, back it up under another name."
+                : std::string(RestoreUnfinishedSentence) + " The backup was not changed." + after;
             return outcome;
         }
-        outcome.unfinishedRestore = std::string(RestoreUnfinishedSentence) + after;
+        outcome.unfinishedRestore = options.sourceReadOnly
+            ? "A restore of this stick did not finish. What is on it is backed up, but the latest changes of its "
+              "library may be missing."
+            : std::string(RestoreUnfinishedSentence) + after;
         outcome.warnings.push_back(outcome.unfinishedRestore);
     }
     outcome.added = plan.diff.added.size();
