@@ -22,12 +22,18 @@ namespace seabass::cli
 // One part of what a command writes, as its texts name it.
 struct WrittenPlace
 {
-    std::string library;  // "Engine DJ"; empty: all the command writes
+    // "Engine DJ"; empty: all the command writes on the stick.
+    std::string library;
+    // The stick's root, when the command has more than one.
+    std::string stick;
 
-    bool named() const { return !library.empty(); }
-    // " in Engine DJ", or nothing.
-    std::string in() const { return library.empty() ? std::string() : " in " + library; }
-    std::string to() const { return library.empty() ? std::string() : " to " + library; }
+    // " in Engine DJ on the stick at /media/me/ONE", each part when it is
+    // set.
+    std::string in() const
+    {
+        return (library.empty() ? std::string() : " in " + library)
+            + (stick.empty() ? std::string() : " on the stick at " + stick);
+    }
 };
 
 // What a command holds while it writes to one stick (#472), as the app's save

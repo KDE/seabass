@@ -2481,6 +2481,9 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
         // fails, over more than its own track, puts back every library
         // (#472). The writers below are gone, and their databases closed,
         // before these go.
+        const bool twoSticks = hasEngine && hasRekordbox
+            && seabass::application::normalizedPathKey(engineRootDir)
+                != seabass::application::normalizedPathKey(rekordboxRootDir);
         std::optional<seabass::cli::UndoableWrite> engineGuard;
         std::optional<seabass::cli::UndoableWrite> rekordboxGuard;
         const auto backUp = [&](std::optional<seabass::cli::UndoableWrite> &guard,
@@ -2490,14 +2493,13 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
             if (files.empty()) {
                 return;
             }
-            guard.emplace(*store, *log, root, "sync", force, putBackSaid);
+            guard.emplace(*store, *log, root, "sync", force, putBackSaid,
+                          seabass::cli::WrittenPlace{.library = {}, .stick = twoSticks ? root : std::string()});
             const auto record = guard->begin(files);
             Console::info("");
             Console::info("backed up " + std::to_string(record.filePaths.size()) + " file(s) to " + record.path);
         };
-        if (hasEngine && hasRekordbox
-            && seabass::application::normalizedPathKey(engineRootDir)
-                == seabass::application::normalizedPathKey(rekordboxRootDir)) {
+        if (hasEngine && hasRekordbox && !twoSticks) {
             rekordboxFiles.insert(rekordboxFiles.end(), engineFilesWritten.begin(), engineFilesWritten.end());
             engineFilesWritten.clear();
         }
@@ -4038,11 +4040,25 @@ int main(int argc, char **argv)
     auto scanTargets = resolveScanTargets(wantRekordbox, wantEngine, rekordboxPath, enginePath, ok);
     ReportOptions reportOptions{.trackFilter = trackFilter, .needsCues = needsCues, .needsCuesLimit = needsCuesLimit};
     std::string putBackSaid;
-    // The libraries whose copies have their cues. Each is written and kept by
+    const auto rootOf = [](const std::string &libraryPath) {
+        return seabass::pathToUtf8(seabass::pathFromUtf8(libraryPath).parent_path());
+    };
+    std::set<std::string> roots;
+    for (const auto *targets : {&scanTargets.rekordboxTargets, &scanTargets.engineTargets}) {
+        for (const auto &target : *targets) {
+            roots.insert(seabass::application::normalizedPathKey(rootOf(target.path)));
+        }
+    }
+    const auto placeOf = [&](const std::string &library, const std::string &libraryPath) {
+        return seabass::cli::WrittenPlace{.library = library,
+                                          .stick = roots.size() > 1 ? rootOf(libraryPath) : std::string()};
+    };
+    // Where the copies have their cues. Each library is written and kept by
     // itself: what fails after it does not take it back.
     std::vector<std::string> finished;
-    const auto placeOf = [&](const std::string &library) {
-        return seabass::cli::WrittenPlace{finished.empty() ? std::string() : library};
+    // Names the library only once another one is finished.
+    const auto placeNext = [&](const std::string &library, const std::string &libraryPath) {
+        return placeOf(finished.empty() ? std::string() : library, libraryPath);
     };
     try {
         bool multipleRekordbox = scanTargets.rekordboxTargets.size() > 1;
@@ -4055,7 +4071,7 @@ int main(int argc, char **argv)
             if (refuseIfLockedByGui(target.path, force)) {
                 continue;  // the report is out; only the consolidation offer is skipped
             }
-            const auto place = placeOf("rekordbox");
+            const auto place = placeNext("rekordbox", target.path);
             auto takeLocks = [path = target.path, atRead = libraryAtRead(target.path), in = place.in()]() {
                 requireLibraryFolderThere(path, atRead, in);
                 return seabass::infrastructure::backup::acquireStickLocks(
@@ -4195,7 +4211,7 @@ int main(int argc, char **argv)
             };
             if (handleDuplicates(heading, seabass::pathToUtf8(stickRoot), tracks, &writer, guard, &log,
                                  filesToBackUpFor, autoMode, takeLocks, verbose, mirrorCopy, damagedCopy)) {
-                finished.push_back(mirrored ? "rekordbox and OneLibrary" : "rekordbox");
+                finished.push_back(placeOf(mirrored ? "rekordbox and OneLibrary" : "rekordbox", target.path).in());
             }
             if (oneLibraryUnchecked > 0) {
                 Console::warn(std::to_string(oneLibraryUnchecked) + " written but not checked (to OneLibrary)");
@@ -4212,7 +4228,7 @@ int main(int argc, char **argv)
             if (refuseIfLockedByGui(target.path, force)) {
                 continue;
             }
-            const auto place = placeOf("Engine DJ");
+            const auto place = placeNext("Engine DJ", target.path);
             auto takeLocks = [path = target.path, atRead = libraryAtRead(target.path), in = place.in()]() {
                 requireLibraryFolderThere(path, atRead, in);
                 return seabass::infrastructure::backup::acquireStickLocks(
@@ -4237,14 +4253,14 @@ int main(int argc, char **argv)
             if (handleDuplicates(heading, seabass::pathToUtf8(stickRoot), tracks, &writer, guard, &log,
                                  filesToBackUpFor, autoMode, takeLocks, verbose, {},
                                  [&writer](const Track &track, bool into) { return engineCuesUnplaceable(writer, track, into); })) {
-                finished.push_back("Engine DJ");
+                finished.push_back(placeOf("Engine DJ", target.path).in());
             }
         }
     } catch (const std::exception &e) {
         if (!finished.empty()) {
             std::string stays = "The cues copied";
             for (std::size_t i = 0; i < finished.size(); ++i) {
-                stays += (i == 0 ? " in " : " and in ") + finished[i];
+                stays += (i == 0 ? "" : " and") + finished[i];
             }
             putBackSaid += (putBackSaid.empty() ? "" : "\n") + stays + " before that stay.";
         }

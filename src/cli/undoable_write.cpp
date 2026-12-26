@@ -178,9 +178,15 @@ void UndoableWrite::putBack()
         m_log.record(m_label + ": failed; everything was put back from " + m_record.path);
         noteAsBefore();
         m_store.remove(m_record.id);
-        m_outcome += lineBreak
-            + (m_where.named() ? "What was written" + m_where.to() + " was put back."
-                               : "What was written before that went back: everything was put back as it was.");
+        const std::string stick = m_where.stick.empty() ? std::string() : "the stick at " + m_where.stick;
+        if (!m_where.library.empty()) {
+            m_outcome += lineBreak + "What was written to " + m_where.library + (stick.empty() ? "" : " on " + stick)
+                + " was put back.";
+        } else if (!stick.empty()) {
+            m_outcome += lineBreak + "What was written to " + stick + " was put back: everything on it is as it was.";
+        } else {
+            m_outcome += lineBreak + "What was written before that went back: everything was put back as it was.";
+        }
         return;
     }
     const std::string why = m_store.lastRestoreError();
