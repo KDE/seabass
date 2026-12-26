@@ -248,6 +248,25 @@ int main()
         assert(looksLikeARecordOf(lines[2], "deleted a file"));
         assert(looksLikeARecordOf(lines[3], "deleted another"));
     }
+
+    // It had room for a part of the line: that part keeps its own line.
+    {
+        const fs::path logFile = root / "cut" / "operations.log";
+        fs::create_directories(logFile.parent_path());
+        fs::create_symlink("/dev/full", logFile);
+        FileOperationLog log(seabass::pathToUtf8(logFile));
+        log.record("no room for this");
+        fs::remove(logFile);
+        std::ofstream(logFile, std::ios::binary) << "2026-09-22T17:45:03  Seab";
+        log.record("deleted a file");
+
+        const auto lines = linesOf(logFile);
+        assert(lines.size() == 4 && "the line cut short, then every line whole");
+        assert(lines[0] == "2026-09-22T17:45:03  Seab");
+        assert(looksLikeARecordOf(lines[1], writerLine()));
+        assert(looksLikeARecordOf(lines[2], "no room for this"));
+        assert(looksLikeARecordOf(lines[3], "deleted a file"));
+    }
 #endif
 
     // A message carrying a newline is written as given, so it reads back
