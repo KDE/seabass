@@ -12,6 +12,7 @@
 #include "domain/library_fingerprint.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <ctime>
 #include <fstream>
@@ -495,6 +496,7 @@ struct RunPlan
         bool recordless = false;  // moved aside with no record of its database, so a restore may never put it back
         bool beingWritten = false;  // the restore was writing the backup's own log
         bool keptOld = false;  // the backup keeps its earlier copy of the set
+        bool oldWhole = false;  // that copy is known to be whole
     };
     std::map<std::string, WithoutLog> withoutLog;
     std::uint64_t bytesToRead = 0;
@@ -596,6 +598,9 @@ RunPlan planRun(const BackupStickOptions &options, const OpenedArchive &opened)
     // restore. Only a whole record naming a main file of another size or
     // content says the aside is the old log of a database the restore
     // already replaced; an aside that is empty holds nothing.
+    const bool earlierComplete = opened.manifest && opened.manifest->status == BackupStatus::Complete;
+    const std::optional<NotReadNote> earlierNote =
+        opened.manifest && opened.reader && !earlierComplete ? notReadNoteOf(*opened.reader, *opened.manifest) : std::nullopt;
     for (const std::string &leftover : plan.walk.restoreLeftovers) {
         const std::size_t slash = leftover.rfind('/');  // path-ok: a file path
         std::string side;
@@ -618,6 +623,15 @@ RunPlan planRun(const BackupStickOptions &options, const OpenedArchive &opened)
         if (!mainDb || *mainDb == side || plan.withoutLog.count(*mainDb) != 0) {
             continue;  // not a -wal or -journal: the main file's own temporary file leaves the old set whole
         }
+        // The log's mark goes down before the database is streamed: while
+        // the database's own temporary file is still there, the old set is
+        // whole (R2). An aside says what it says all the same.
+        if (beingWritten
+            && std::find(plan.walk.restoreLeftovers.begin(), plan.walk.restoreLeftovers.end(),
+                         *mainDb + std::string(RestoreTempSuffix))
+                   != plan.walk.restoreLeftovers.end()) {
+            continue;
+        }
         const fs::path main = options.stickRoot / seabass::pathFromUtf8(*mainDb);
         const fs::path left = options.stickRoot / seabass::pathFromUtf8(leftover);
         std::error_code ec;
@@ -639,6 +653,19 @@ RunPlan planRun(const BackupStickOptions &options, const OpenedArchive &opened)
         // Off a read-only stick a restore cannot be finished: the database
         // is read as it stands, unless the backup has a copy of the set.
         set.keptOld = opened.rowsByPath.count(*mainDb) != 0;
+        if (set.keptOld) {
+            // Known whole only when the earlier backup was complete or its
+            // note did not name the set, and holds no part of it (R3).
+            const std::array<std::string, 3> members{*mainDb, *mainDb + "-wal", *mainDb + "-journal"};
+            const bool noPart = std::none_of(members.begin(), members.end(), [&](const std::string &member) {
+                const auto row = opened.rowsByPath.find(member);
+                return row != opened.rowsByPath.end() && row->second->salvagedFromSize != 0;
+            });
+            const bool notNamed = earlierNote && std::none_of(members.begin(), members.end(), [&](const std::string &member) {
+                return earlierNote->names(member);
+            });
+            set.oldWhole = noPart && (earlierComplete || notNamed);
+        }
         if (!options.sourceReadOnly || set.keptOld) {
             keptDbSetMembers.insert({*mainDb, *mainDb + "-wal", *mainDb + "-journal"});
         }
@@ -1643,6 +1670,8 @@ BackupStickOutcome BackupStick::executeRun(const BackupStickOptions &options, Pr
                                 : mainDb + ": kept without its " + suffix + ", which a stopped restore "
                                       + (set.beingWritten ? "did not finish writing" : "moved aside")
                                       + ", so its latest changes may be missing");
+                outcome.unfinishedRestoreReadOnly += (outcome.unfinishedRestoreReadOnly.empty() ? "" : " ")
+                    + outcome.warnings.back() + ".";
                 continue;
             }
             std::string &names = set.keptOld ? kept : notBackedUp;
@@ -2308,11 +2337,11 @@ BackupStickOutcome BackupStick::executeRun(const BackupStickOptions &options, Pr
                 named.insert(entry.relativePath);
             }
         }
-        // A set the backup keeps whole as it had it is not in question,
+        // A set the backup keeps as it had it, known whole, is not in question,
         // whatever the stick has of it now: a restore writes it, and so
         // finishes the stopped one, which was writing that very set.
         for (const auto &[mainDb, set] : plan.withoutLog) {
-            if (set.keptOld) {
+            if (set.keptOld && set.oldWhole) {
                 for (const std::string &member : {mainDb, mainDb + "-wal", mainDb + "-journal"}) {
                     named.erase(member);
                 }

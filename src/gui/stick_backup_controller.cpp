@@ -1306,8 +1306,9 @@ void StickBackupController::finishOutcome(const BackupStickOutcome &outcome)
     switch (outcome.status) {
     case BackupOutcomeStatus::Complete:
         // First: it says how to finish what the stick is waiting for (#481).
-        if (!outcome.unfinishedRestore.empty()) {
-            setStatusMessage(QString::fromStdString(outcome.unfinishedRestore));
+        if (!outcome.unfinishedRestore.empty() || !outcome.unfinishedRestoreReadOnly.empty()) {
+            setStatusMessage(QString::fromStdString(!outcome.unfinishedRestore.empty() ? outcome.unfinishedRestore
+                                                                                       : outcome.unfinishedRestoreReadOnly));
             emit actionFeedback(m_statusMessage, true);
             break;
         }

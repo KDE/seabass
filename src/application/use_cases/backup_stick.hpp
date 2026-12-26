@@ -256,6 +256,10 @@ struct BackupStickOutcome
     // its last copy had them, and the ones it has none of.
     std::vector<std::string> unfinishedRestoreKept;
     std::vector<std::string> unfinishedRestoreLeftOut;
+    // Off a read-only stick, where nothing can finish that restore: what the
+    // backup did with each such database instead, for the headline. Also
+    // among `warnings`; `unfinishedRestore` stays empty.
+    std::string unfinishedRestoreReadOnly;
     // Something on the stick is not in this backup as it is now: either of
     // those.
     bool notAllRead = false;

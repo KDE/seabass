@@ -2241,6 +2241,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     std::set<std::string> setsNotPlaced;
     // The main files among them that failed: the drive has the old one.
     std::set<std::string> mainsNotWritten;
+    std::set<std::string> mainsPlaced;  // databases this run put in place
     // Those that were written, but not confirmed by the drive: the old logs
     // stay aside for the next restore.
     std::set<std::string> mainsNotConfirmed;
@@ -2456,6 +2457,19 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                 std::string markFailure;
                 infrastructure::removeEntry(logMark, markFailure);
             }
+            if (file.databaseMember && !replaceSidecars && mainsPlaced.count(file.setMainPath) != 0) {
+                // The database went in and its log did not: writing the log
+                // took the mark away with its own temp file, so it is made
+                // again, and the sweep leaves it (#481).
+                fs::path mark = destination;
+                mark += std::string(TempSuffix);
+                std::ofstream(longPathSafe(mark), std::ios::binary | std::ios::trunc);
+                std::error_code markEc;
+                if (fs::exists(fs::symlink_status(longPathSafe(mark), markEc))) {
+                    infrastructure::fsyncDirectoryContaining(pathToUtf8(mark));
+                    keptTemps.push_back(normalizedPathKey(pathToGenericUtf8(mark)));
+                }
+            }
             // A yanked stick would otherwise produce one error per
             // remaining file: stop at the first error whose target is gone.
             if (!fs::is_directory(options.targetRoot, ec)) {
@@ -2467,6 +2481,9 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                 return summary;
             }
         } else {
+            if (replaceSidecars) {
+                mainsPlaced.insert(file.name);
+            }
             ++summary.filesWritten;
             written.push_back(pathToUtf8(destination));
             summary.filesRepaired += file.content == OnTarget::Differs ? 1 : 0;

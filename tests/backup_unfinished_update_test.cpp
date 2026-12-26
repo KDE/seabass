@@ -769,16 +769,16 @@ void firstBackupHasNoLogOfADatabaseNotLookedAt()
 // backup's own log half written under a temporary name (#481). The backup
 // reads neither, keeps what it had, and says the way out first. Off a
 // read-only stick, where no restore can finish it, it keeps what it can.
-const ManifestRow *rowOf(const fs::path &archive, const std::string &path)
+// A copy: a pointer into the manifest would outlive it.
+std::optional<ManifestRow> rowOf(const fs::path &archive, const std::string &path)
 {
-    static BackupManifest manifest;
-    manifest = manifestOf(archive);
+    const BackupManifest manifest = manifestOf(archive);
     for (const ManifestRow &row : manifest.rows) {
         if (row.path == path) {
-            return &row;
+            return row;
         }
     }
-    return nullptr;
+    return std::nullopt;
 }
 
 std::optional<NotReadNote> noteOf(const fs::path &archive)
@@ -862,18 +862,18 @@ void afterAStoppedRestore()
                     writeFile(asideRecordPath(leftover), record);
                 }
                 const BackupStickOutcome outcome = BackupStick::execute(f.options);
-                const ManifestRow *db = rowOf(f.archive, one);
+                const std::optional<ManifestRow> db = rowOf(f.archive, one);
                 const BackupStatus status = manifestOf(f.archive).status;
                 if (!way.held) {
-                    expect(outcome.unfinishedRestore.empty() && status == BackupStatus::Complete && db != nullptr
+                    expect(outcome.unfinishedRestore.empty() && status == BackupStatus::Complete && db != std::nullopt
                                && db->size == now,
                            what + "nothing stands without its log: the database is backed up as it is, and the backup is complete");
                     continue;
                 }
                 expect(status != BackupStatus::Complete && outcome.notAllRead, what + "the backup is not called complete");
-                expect(rowOf(f.archive, one + way.log) == nullptr && rowOf(f.archive, leftoverPath) == nullptr,
+                expect(rowOf(f.archive, one + way.log) == std::nullopt && rowOf(f.archive, leftoverPath) == std::nullopt,
                        what + "nor holds its log, under either name");
-                expect(rowOf(f.archive, "Contents/a.mp3") != nullptr && BackupStick::verify(f.archive, CancellationToken::none()).ok,
+                expect(rowOf(f.archive, "Contents/a.mp3") != std::nullopt && BackupStick::verify(f.archive, CancellationToken::none()).ok,
                        what + "the rest is in it, and it verifies");
                 expect(!outcome.filesNotRead && outcome.keptUnseen == 0 && !outcome.partOfStickNotRead,
                        what + "nothing is called unread that was not");
@@ -887,8 +887,20 @@ void afterAStoppedRestore()
                     });
                     expect(says, what + "it says what it kept, and that its latest changes may be missing");
                     expect(outcome.unfinishedRestore.empty(), what + "no \"Restore again\" on a stick nothing can write to");
-                    expect(db != nullptr && db->size == 4'000u,
+                    expect(db != std::nullopt && db->size == 4'000u,
                            what + (update ? "the backup keeps its earlier copy" : "the database is kept, as it can be read"));
+                    expect(outcome.unfinishedRestoreReadOnly.starts_with(one + ": ")
+                               && outcome.unfinishedRestoreReadOnly.find(said) != std::string::npos
+                               && !hasDash(outcome.unfinishedRestoreReadOnly),
+                           what + "the headline says it too: " + outcome.unfinishedRestoreReadOnly);
+                    if (!update) {
+                        // Backed up again as it is: the earlier copy is the
+                        // database without its log, and stays in question (R3).
+                        BackupStick::execute(f.options);
+                        const std::optional<NotReadNote> note = noteOf(f.archive);
+                        expect(note && note->names(one) && note->names(one + way.log),
+                               what + "backed up again, the note still names the database and its log");
+                    }
                     continue;
                 }
                 expect(outcome.unfinishedRestore.rfind(wayOut, 0) == 0
@@ -908,7 +920,7 @@ void afterAStoppedRestore()
                            what + "it names the file set aside, and what to do with one no restore can put back: "
                                + outcome.unfinishedRestore);
                 }
-                expect(update ? db != nullptr && db->size == 4'000u : db == nullptr,
+                expect(update ? db != std::nullopt && db->size == 4'000u : db == std::nullopt,
                        what + (update ? "the backup keeps its earlier copy of the database"
                                       : "the backup holds no database"));
                 const std::optional<NotReadNote> note = noteOf(f.archive);
@@ -920,9 +932,9 @@ void afterAStoppedRestore()
                 fs::remove(leftover);
                 fs::remove(asideRecordPath(leftover));
                 const BackupStickOutcome next = BackupStick::execute(f.options);
-                const ManifestRow *after = rowOf(f.archive, one);
+                const std::optional<ManifestRow> after = rowOf(f.archive, one);
                 expect(next.status == BackupOutcomeStatus::Complete && next.unfinishedRestore.empty()
-                           && manifestOf(f.archive).status == BackupStatus::Complete && after != nullptr && after->size == now,
+                           && manifestOf(f.archive).status == BackupStatus::Complete && after != std::nullopt && after->size == now,
                        what + "once the restore is finished, the next backup takes the database and completes");
             }
         }
@@ -951,7 +963,7 @@ void updateKeepsASetPartlyNotLookedAt()
             walkErrorForTesting = nullptr;
             const std::string what = std::string("a second run") + (readOnly ? " off a read-only stick" : "")
                 + ", exportLibrary.db still not looked at: ";
-            expect(rowOf(f.archive, one + "-wal") == nullptr && rowOf(f.archive, one) == nullptr,
+            expect(rowOf(f.archive, one + "-wal") == std::nullopt && rowOf(f.archive, one) == std::nullopt,
                    what + "its -wal is not stored alone");
         }
         // The backup has the database whole; it changed since, and has a
@@ -971,15 +983,15 @@ void updateKeepsASetPartlyNotLookedAt()
             walkErrorForTesting = nullptr;
             const std::string what = std::string("an update") + (readOnly ? " off a read-only stick" : "")
                 + ", the database changed and its -wal not looked at: ";
-            const ManifestRow *db = rowOf(f.archive, one);
-            expect(db != nullptr && db->size == 4'000u && rowOf(f.archive, one + "-wal") == nullptr
+            const std::optional<ManifestRow> db = rowOf(f.archive, one);
+            expect(db != std::nullopt && db->size == 4'000u && rowOf(f.archive, one + "-wal") == std::nullopt
                        && manifestOf(f.archive).status != BackupStatus::Complete,
                    what + "the backup keeps its whole earlier copy, not the new database without its log");
             f.options.sourceReadOnly = false;
             const BackupStickOutcome next = BackupStick::execute(f.options);
-            const ManifestRow *after = rowOf(f.archive, one);
-            expect(next.status == BackupOutcomeStatus::Complete && after != nullptr && after->size == 4'200u
-                       && rowOf(f.archive, one + "-wal") != nullptr,
+            const std::optional<ManifestRow> after = rowOf(f.archive, one);
+            expect(next.status == BackupOutcomeStatus::Complete && after != std::nullopt && after->size == 4'200u
+                       && rowOf(f.archive, one + "-wal") != std::nullopt,
                    what + "once the walk can look, the set is taken whole");
         }
     }

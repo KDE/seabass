@@ -879,6 +879,14 @@ void stoppedRestoreThenBackUp(const Kind &kind, Stick stick, bool withLog, const
         if (onStick != c.backedUp && onStick != c.before) {
             expect(statusOf(archive) != BackupStatus::Complete && !first.unfinishedRestore.empty(),
                    label + "a stick without its database's log is not called complete, and the way out is said");
+            // The very backup the restore was writing: it keeps that library whole.
+            expect(held == c.backedUp, label + "the backup that was being restored still holds its library whole");
+        }
+        if (onStick == c.before) {
+            // Still streaming the new database: the old set is whole (R2).
+            expect(statusOf(archive) == BackupStatus::Complete && first.unfinishedRestore.empty(),
+                   label + "the old set still whole, it is backed up as complete"
+                       + (first.warnings.empty() ? "" : " (" + first.warnings.front() + ")"));
         }
         RestoreOptions again;
         again.archivePath = archive;
@@ -891,6 +899,47 @@ void stoppedRestoreThenBackUp(const Kind &kind, Stick stick, bool withLog, const
         expect(second.unfinishedRestore.empty() && statusOf(archive) == BackupStatus::Complete && heldIn(archive) == held,
                label + "and the next backup is complete" + (second.warnings.empty() ? "" : " (" + second.warnings.front() + ")"));
     }
+}
+
+// The database goes in and its log cannot be written: a folder stands
+// where the log goes. The restore leaves the mark that the database stands
+// without its log, and the next backup keeps the copy it had (R1).
+void logCannotBeWritten(const Kind &kind, bool exact)
+{
+    Case c(kind);
+    c.makeSource(true, true);
+    c.backUp();
+    c.makeTarget(Stick::MovedOn);
+    const fs::path log = fs::path(c.target / kind.relative).concat("-wal");
+    restoreDatabaseStepHookForTesting = [&](const fs::path &destination) {
+        if (destination == log && !fs::is_directory(log)) {
+            fs::remove(log);
+            fs::create_directories(log / "in the way");
+        }
+    };
+    const RestoreSummary restored = c.restore(c.target, exact);
+    restoreDatabaseStepHookForTesting = nullptr;
+    const std::string label = kind.name + (exact ? ", an exact restore" : ", a restore") + ", the log cannot be written: ";
+    expect(!restored.writeErrors.empty(), label + "the restore says so");
+    expect(fs::is_regular_file(fs::path(log).concat(".seabass-restore-tmp")),
+           label + "the mark that the database stands without its log is left");
+    fs::remove_all(log);
+    BackupStickOptions options = c.backup;
+    options.stickRoot = c.target;
+    const BackupStickOutcome first = BackupStick::execute(options);
+    RestoreOptions look;
+    look.archivePath = options.archivePath;
+    look.targetRoot = c.root / "held";
+    fs::create_directories(look.targetRoot);
+    RestoreStickBackup::execute(look);
+    expect(c.on(look.targetRoot) == c.backedUp && statusOf(options.archivePath) != BackupStatus::Complete
+               && !first.unfinishedRestore.empty(),
+           label + "the next backup keeps its copy, and says the restore did not finish");
+    c.restore(c.target, exact);
+    expect(c.on(c.target) == c.backedUp && !hasLeftovers(c.target), label + "restoring again finishes the stick");
+    const BackupStickOutcome second = BackupStick::execute(options);
+    expect(second.unfinishedRestore.empty() && statusOf(options.archivePath) == BackupStatus::Complete,
+           label + "and the next backup is complete");
 }
 
 // The database on the stick is the backup's, a log a stopped restore moved
@@ -963,6 +1012,8 @@ int main()
             stoppedRestoreThenBackUp(kind, Stick::HotJournal, withLog, "a hot -journal" + own);
         }
         stoppedRestoreThenANewLog(kind);
+        logCannotBeWritten(kind, false);
+        logCannotBeWritten(kind, true);
         onlyTheLogInTheBackup(kind);
         besideAnEqualDatabase(kind);
         carryOnWithANewLog(kind);
