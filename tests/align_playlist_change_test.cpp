@@ -1443,6 +1443,54 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
         check(stick.bytesOf(stick.pdbFile()) == pdbBefore, tag + "Undo puts export.pdb back byte for byte");
         fs::remove_all(stick.root);
     }
+    // o5. #443: a follow of a playlist inside a paired folder made ready, and
+    //     Engine's playlist of that folder moved into another before Save, as
+    //     Engine DJ does it. A check would hold it back, waiting for the row
+    //     that settles where the folder is. Followed, Engine would get a
+    //     second "Crate" for it, and that row would be gone. Left alone,
+    //     saying why; the other row of the save is written.
+    {
+        const std::string tag = "o5: ";
+        CrateStick stick(pdbFixtures, olFixture, "inside_moved_at_save", Has::Folder);
+        stick.makeBoth("Crate", "Inner", false);
+        stick.makeBoth("Crate", "New", false);
+        stick.addToChild("New", "a01.mp3", A01);
+        stick.makeBoth("", "Other", false);
+        {
+            infrastructure::rekordbox::PdbRowWriter rows(pathToUtf8(stick.pdbFile()));
+            std::uint32_t id = 0;
+            for (const auto &row : rows.trackPathRows()) {
+                id = row.filePath.ends_with("a02.mp3") ? row.id : id;
+            }
+            assert(id != 0);
+            assert(rows.appendPlaylistEntries(CrateStick::idIn(rows.playlistTree(), 0, "Other"), {id}) == 1);
+            assert(rows.commit());
+            assert(infrastructure::onelibrary::OneLibraryCueWriter(pathToUtf8(stick.pioneer))
+                       .addToPlaylist("Other", pathToUtf8(stick.root / "Contents" / A02)));
+        }
+        (void)stick.save(stick.follow(crate));
+        const auto newFollow = stick.followFrom({"Crate", "New"}, "rekordbox");
+        const auto otherFollow = stick.followFrom({"Other"}, "rekordbox");
+        check(newFollow != nullptr && otherFollow != nullptr, tag + "both there to follow");
+        stick.moveInEngine("Crate", "F");
+        const auto moved = stick.moved();
+        check(moved.size() == 1 && moved.front().inside.contains("Crate/New"), tag + "a check now holds Crate/New back");
+        if (newFollow && otherFollow) {
+            const auto result = stick.saveAll({newFollow, otherFollow});
+            check(result.error.isEmpty(), tag + "the save goes on: " + result.error.toStdString());
+            check(result.skippedIds == QStringList{newFollow->id()}, tag + "Crate/New's row is left alone");
+            check(result.appliedIds.contains(otherFollow->id()) && !result.skippedIds.contains(otherFollow->id()),
+                  tag + "Other's row is written");
+            check(result.notes.join(QLatin1Char('\n')).contains(QStringLiteral("F/Crate")),
+                  tag + "the summary says why: " + result.notes.join(QLatin1Char('|')).toStdString());
+        }
+        const auto paths = stick.enginePaths();
+        check(!paths.contains("Crate") && !paths.contains("Crate/New") && !paths.contains("F/Crate/New"),
+              tag + "no second Crate in Engine, nothing made for New");
+        check(paths.contains("F/Crate") && paths.contains("Other"), tag + "Crate where it went, Other made");
+        check(stick.moved().size() == 1, tag + "the row that settles where Crate is still there");
+        fs::remove_all(stick.root);
+    }
     // p. #411: a renamed child Seabass can show is its own, followed by a
     //    change from before the pairing was known: not made in Engine.
     {
