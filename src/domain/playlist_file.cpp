@@ -170,7 +170,7 @@ struct Line {
     int number = 0;
 };
 
-// CRLF, LF and a lone CR each end a line. Returns false when a line is longer
+// CRLF, LF and a lone CR each end a line. Blank lines are skipped. Returns false when a line is longer
 // than MaxPlaylistLineBytes.
 bool splitLines(std::string_view text, std::vector<Line> &lines)
 {
@@ -183,7 +183,9 @@ bool splitLines(std::string_view text, std::vector<Line> &lines)
             if (piece.size() > MaxPlaylistLineBytes) {
                 return false;
             }
-            if (i < text.size() || !piece.empty()) {
+            // Blank lines are not stored (a file of newlines stays cheap), but
+            // they are counted: line numbers are the ones in the file.
+            if (!trimBoth(piece).empty()) {
                 lines.push_back({piece, number});
             }
             ++number;
@@ -459,6 +461,7 @@ ParsedPlaylist parsePls(std::string_view bytes)
     std::map<long, Raw> byNumber;
     bool sawHeader = false;
     bool inPlaylist = false;
+    bool tooMany = false;
     for (const Line &line : lines) {
         const std::string_view body = trimBoth(line.text);
         if (body.empty() || body[0] == ';' || body[0] == '#') {
@@ -490,16 +493,32 @@ ParsedPlaylist parsePls(std::string_view bytes)
             }
             return std::stol(digits);
         };
+        // Every new number takes a slot, so the cap is met while reading.
+        auto slot = [&](long number) -> Raw * {
+            if (byNumber.size() >= MaxPlaylistEntries && byNumber.find(number) == byNumber.end()) {
+                tooMany = true;
+                return nullptr;
+            }
+            return &byNumber[number];
+        };
         if (const long n = numberAfter("file"); n >= 0) {
-            Raw &raw = byNumber[n];
-            raw.file = std::string(value);
-            raw.line = line.number;
-            raw.hasFile = true;
+            if (Raw *raw = slot(n)) {
+                raw->file = std::string(value);
+                raw->line = line.number;
+                raw->hasFile = true;
+            }
         } else if (const long t = numberAfter("title"); t >= 0) {
-            byNumber[t].title = std::string(value);
+            if (Raw *raw = slot(t)) {
+                raw->title = std::string(value);
+            }
         } else if (const long l = numberAfter("length"); l >= 0) {
             const bool digits = !value.empty() && value.size() < 9 && std::all_of(value.begin(), value.end(), isDigit);
-            byNumber[l].length = digits ? std::stoi(std::string(value)) : -1;
+            if (Raw *raw = slot(l)) {
+                raw->length = digits ? std::stoi(std::string(value)) : -1;
+            }
+        }
+        if (tooMany) {
+            return refused(PlaylistFormat::Pls, TooManyText);
         }
     }
     if (!sawHeader) {
