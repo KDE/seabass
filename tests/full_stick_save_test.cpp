@@ -979,7 +979,8 @@ void earlierCutOffAtZero()
 
 // Free Up Space without a copy that then has nothing to remove leaves the undo
 // of the save before it: an earlier save's (`cutOff` false), and the repair of
-// one that never finished.
+// one that never finished. All of its backups, also those that a stick short of
+// room lets go of after a save.
 void earlierUndoStays(bool cutOff)
 {
     const std::string name = cutOff ? "earlier-cut-off-stays" : "earlier-save-stays";
@@ -987,27 +988,39 @@ void earlierUndoStays(bool cutOff)
     const Orphans files{usedFile(stick)};
     const auto before = stick.contents();
     std::vector<std::string> ids;
+    // Of two kinds of change, so with a backup each.
+    const auto saveTwoKinds = [&](Editing &editing) {
+        check(editing.session->stage(rating(stick)), name + ": the rating is staged");
+        check(editing.session->stage(std::make_unique<CreatePlaylistChange>(stick.pioneerQ(), stick.engineQ(), Playlist, AllThree)),
+              name + ": the playlist is staged");
+        const std::string first = editing.save();
+        check(first.empty(), name + ": the earlier save is in: " + first);
+        check(stick.records() >= 2, name + ": it has more than one backup: " + std::to_string(stick.records()));
+    };
     if (cutOff) {
-        withPlaylist(stick);
-        for (const auto &entry : fs::directory_iterator(pathFromUtf8(stick.backups()))) {
-            if (entry.is_directory()) {
-                ids.push_back(pathToUtf8(entry.path().filename()));
-            }
+        {
+            Editing earlier(stick, name + "-earlier");
+            saveTwoKinds(earlier);
         }
-        check(!ids.empty() && backup::noteSaveInProgress(stick.backups(), ids), name + ": the note is written");
+        for (const auto &record : backup::FilesystemBackupStore(stick.backups()).list()) {
+            ids.push_back(record.id);  // oldest first
+        }
+        check(backup::noteSaveInProgress(stick.backups(), ids), name + ": the note is written");
     }
     Editing editing(stick, name);
     if (!cutOff) {
-        check(editing.session->stage(rating(stick)), name + ": the rating is staged");
-        const std::string first = editing.save();
-        check(first.empty(), name + ": the earlier save is in: " + first);
+        saveTwoKinds(editing);
     }
     check(editing.session->canUndo() && editing.session->interruptedSave() == cutOff, name + ": it can be undone");
     check(editing.session->stage(std::make_unique<DeletePendingFilesChange>(stick.pioneerQ(), files)), name + ": staged");
     const int records = stick.records();
     stick.leave(0);
+    // As full for the tidying after a save too, which goes by the whole stick.
+    SaveContext::setDefaultMeasuredSpaceForTesting(backup::StickSpace{std::uint64_t{32} << 30, 0, 0});
     const std::string error = editing.save();
-    check(error.empty() && isThere(files.front()) && stick.records() == records,
+    SaveContext::setDefaultMeasuredSpaceForTesting(std::nullopt);
+    check(stick.records() == records, name + ": every backup is still there: " + std::to_string(stick.records()));
+    check(error.empty() && isThere(files.front()),
           name + ": saved without a copy, and nothing removed: " + error);
     check(editing.session->canUndo() && editing.session->interruptedSave() == cutOff, name + ": it can still be undone");
     check(backup::interruptedSaveRecords(stick.backups()) == ids, name + ": the note on the stick is as it was");
