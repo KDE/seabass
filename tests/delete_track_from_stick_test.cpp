@@ -799,9 +799,12 @@ int main(int argc, char **argv)
         const QString going = DeleteTracksChange::idForTrack(stick.files[1]);
         require(session->stage(DeleteTracksChange::forTrack(stick.at.pioneerPath(), stick.at.enginePath(), chosen.entry, chosen.playlists)),
                 "the delete is staged");
-        require(session->stage(std::make_unique<TrackFieldEditChange>(stick.at.pioneerPath(), stick.at.enginePath(), stick.files[1], "d1",
-                                                                      TrackFieldValue{TrackField::Rating, 4, {}}, rows)),
-                "a rating is staged after it");
+        // In a batch, as pages with many edits stage theirs.
+        std::vector<std::unique_ptr<PendingChange>> batch;
+        batch.push_back(std::make_unique<TrackFieldEditChange>(stick.at.pioneerPath(), stick.at.enginePath(), stick.files[1], "d1",
+                                                               TrackFieldValue{TrackField::Rating, 4, {}}, rows));
+        require(session->stageAll(std::move(batch)), "a rating is staged after it");
+        require(session->pendingIds().size() == 2 && session->pendingIds().last() == going, "a batch goes before the delete");
         require(session->stage(std::make_unique<AddToPlaylistChange>(stick.at.pioneerPath(), stick.at.enginePath(), "Delete Gamma",
                                                                      stick.files[1], QStringLiteral("d1"), AllLibraries)),
                 "an add is staged after it");
