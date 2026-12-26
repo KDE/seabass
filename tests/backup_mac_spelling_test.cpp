@@ -920,6 +920,9 @@ int main()
         std::set<std::string> refused;
         for (const auto &[name, reason] : summary.rejected) {
             refused.insert(name);
+            check(reason == "the backup holds two names here that differ only in accents or capitals, and this Mac can keep "
+                            "only one. Restore on a Windows or Linux computer",
+                  "A3-S1: refused as " + reason);
         }
         check(refused == std::set<std::string>{differs, decompose(differs)},
               "A3-S1: refused " + std::to_string(refused.size()) + " entries, not the two of " + differs);

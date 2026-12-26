@@ -289,7 +289,8 @@ int main()
             check(!saysOnce(walk.skipped, "Mac"), what + ": says Mac");
         }
         const TreeWalk mac = twice(accented, true);
-        check(mac.unreadableNames.count(accented) == 1 && saysOnce(mac.skipped, "this Mac cannot tell them apart")
+        check(mac.unreadableNames.count(accented) == 1
+                  && saysOnce(mac.skipped, "two names here differ only in accents or capitals, and this Mac cannot tell them apart")
                   && saysOnce(mac.skipped, LibraryHealth),
               "S3 an accented name on a Mac: not said as one this Mac cannot tell apart, with Library Health");
         std::cout << "S3 done\n";

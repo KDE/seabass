@@ -155,7 +155,7 @@ void leaveOutNamesListedTwice(TreeWalk &walk, const fs::path &root, bool onAMac)
             continue;
         }
         walk.unreadableNames.insert(place);
-        walk.skipped.push_back(place + ": two names here differ only in how an accent is stored, and this Mac cannot tell "
+        walk.skipped.push_back(place + ": two names here differ only in accents or capitals, and this Mac cannot tell "
                                        "them apart. Make the backup on a Windows or Linux computer, or rename one of the "
                                        "two there, then run Library Health if a library lists it");
     }

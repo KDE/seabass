@@ -778,9 +778,9 @@ RestorePlan planRestore(const Zip64Reader &reader, const BackupManifest &manifes
         }
         if (keptAsOne.refused.count(i) != 0) {
             plan.backupPaths.insert(pathToGenericUtf8(*relative));  // in the backup, so no extra
-            plan.rejected.emplace_back(entry.name, "the backup holds two names here that differ only in how an accent is "
-                                                   "stored, and this Mac can keep only one. Restore on a Windows or Linux "
-                                                   "computer");
+            plan.rejected.emplace_back(entry.name, "the backup holds two names here that differ only in accents or "
+                                                   "capitals, and this Mac can keep only one. Restore on a Windows or "
+                                                   "Linux computer");
             continue;
         }
         PlannedEntry planned;
