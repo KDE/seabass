@@ -238,7 +238,7 @@ struct MetadataRestoreProposal
     bool commentConflict = false;
 
     // The genre to write, "" for none (#368). Set only by Sync after
-    // Rekordbox Export so far, and written into Engine alone: a rekordbox
+    // rekordbox Export so far, and written into Engine alone: a rekordbox
     // or OneLibrary restore ignores it.
     std::string genre;
     bool genreOffered = false;

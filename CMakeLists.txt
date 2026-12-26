@@ -4326,7 +4326,7 @@ seabass_cli_test(cli_sync_after_export EXIT 1
           "308=\\n      why: Engine DJ imported this track from rekordbox, which no longer lists it"
           "0=Engine DJ's own track: no rekordbox import put it there"
           "17=\\n      why: Engine DJ's own playlist: rekordbox has nothing at this path\\n"
-          "1=\\n      why: 12 tracks have another genre in rekordbox than in Engine DJ, and no earlier record says which side changed it\\n"
+          "1=\\n      why: 12 tracks have a genre in rekordbox that Engine DJ does not have, and Seabass cannot tell which side changed it\\. Choose one side for all, or leave it open\\.\\n"
           "1=\\[ \\] genre on Engine DJ of Contents/"
     FORBID "Tracks to add to Engine" "Tracks to remove from Engine" "\\nNot added \\(" "Compared with how"
            "nothing to do")

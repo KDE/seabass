@@ -4478,8 +4478,8 @@ int main()
         assert(all->rekordboxSide == "Use rekordbox's genre for these 4 tracks in Engine DJ");
         assert(all->engineSide == "Keep Engine DJ's genres" && all->engineChoice.empty());
         assert(all->header.reasonText
-               == "4 tracks have another genre in rekordbox than in Engine DJ, and no earlier record says which side "
-                  "changed it");
+               == "4 tracks have a genre in rekordbox that Engine DJ does not have, and Seabass cannot tell which "
+                  "side changed it. Choose one side for all, or leave it open.");
         for (const auto &choice : all->rekordboxChoice) {
             const auto &m = std::get<MetadataEdit>(choice);
             assert(m.field == MetadataEdit::Field::Genre && m.direction == MetadataEdit::Direction::ToEngine);

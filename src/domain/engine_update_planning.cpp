@@ -3901,8 +3901,9 @@ private:
         EngineUpdateConflict c;
         c.header = makeHeader(UnrecordedGenresItemKey, false, true, EngineUpdateReason::NoBaselineValuesDiffer,
                               (n == 1 ? std::string("1 track has") : std::to_string(n) + " tracks have")
-                                  + " another genre in rekordbox than in " + engineName
-                                  + ", and no earlier record says which side changed it",
+                                  + " a genre in rekordbox that " + engineName
+                                  + " does not have, and Seabass cannot tell which side changed it. Choose one side "
+                                    "for all, or leave it open.",
                               state);
         c.rekordboxSide = "Use rekordbox's genre for " + tracks + " in " + engineName;
         c.engineSide = "Keep " + engineName + "'s genres";
