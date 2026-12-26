@@ -345,6 +345,44 @@ TestCase {
         return null;
     }
 
+    // Several healthy files could be the missing one, and none is clearly
+    // it: the row says so and what to do, and "Resolve...", which merges
+    // two tracks, is not offered (#449).
+    function test_severalPossibleCopiesAreLeftToThePerson() {
+        const track = {title: "A track", artist: "An artist", filePath: "/stick/Music/Old/track.mp3", cues: [],
+                       playlists: [{name: "Warmup", position: 2}], durationMs: 0, sourceId: "3", artworkPath: "",
+                       format: "engine"};
+        const row = several => ({kind: "conflict", format: "engine", survivor: several > 0 ? {} : track,
+                                 brokenTracks: [track], cueMergeNeeded: false, severalCopies: several, staged: false,
+                                 stagedDescription: ""});
+        for (const several of [2, 0]) {
+            const controller = createTemporaryObject(controllerComponent, testCase, {issues: [row(several)]});
+            const page = createTemporaryObject(pageComponent, testCase, {sharedController: controller});
+            verify(page !== null, "the page must instantiate");
+            waitForRendering(page);
+            const resolve = findChild(page, "resolveConflictButton");
+            verify(resolve !== null);
+            compare(resolve.visible, several === 0, "Resolve... is for one copy with other cues");
+            const label = findChild(page, "severalCopiesLabel");
+            verify(label !== null);
+            let delegate = label;
+            while (delegate.expanded === undefined) {
+                delegate = delegate.parent;
+            }
+            delegate.expanded = true;
+            compare(label.visible, several > 0);
+            if (several > 0) {
+                compare(label.text, "2 other copies of this track are on the stick, and Seabass can't tell which one "
+                    + "belongs here: none, or more than one, has the missing file's name and size. This row is left as "
+                    + "it is. In Engine DJ Desktop, put the copy you want into this row's playlists, then remove this "
+                    + "row.");
+                compare(findChild(page, "playlistImpactLabel").text, "Leaves a gap in 1 playlist: Warmup");
+            }
+            page.destroy();
+            wait(0);
+        }
+    }
+
     // Which playlists end up short a track. The data was already in
     // hand -- the same track list the playlist picker is built from --
     // and was being dropped at the GUI boundary, so a missing file told

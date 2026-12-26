@@ -112,6 +112,14 @@ HealthCheckPage {
             : "The copy being kept is not in " + names.length + " " + plural + " this row was in: " + listed;
     }
 
+    // A row with several copies to choose from: nothing here picks one.
+    function severalCopiesText(count, format) {
+        return count + " other copies of this track are on the stick, and Seabass can't tell which one belongs here: "
+            + "none, or more than one, has the missing file's name and size. This row is left as it is. In "
+            + (format === "engine" ? "Engine DJ Desktop" : "rekordbox")
+            + ", put the copy you want into this row's playlists, then remove this row.";
+    }
+
     MessageDialog {
         id: confirmRepairAllDialog
         severity: SeabassDialog.Question
@@ -307,7 +315,7 @@ HealthCheckPage {
                 ? "This stick is read-only until its filesystem has been checked. Library Health offers that."
                 : consistencyController?.unstagedRepairableCount === 0 && consistencyController?.repairableCount > 0
                 ? "Every safe repair is staged already. Press Save to write them."
-                : "Repair every entry with an exact healthy match. Conflicts are left for you."
+                : "Repair every entry with an exact healthy match. Conflicts, and rows with several possible copies, are left for you."
             onClicked: confirmRepairAllDialog.open()
         }
     }
@@ -346,6 +354,7 @@ HealthCheckPage {
             required property var survivor
             required property var brokenTracks
             required property bool cueMergeNeeded
+            required property int severalCopies
             required property bool staged
             required property string stagedDescription
 
@@ -404,6 +413,9 @@ HealthCheckPage {
                                     t += " Its cues will be merged onto that copy first.";
                                 }
                                 return t;
+                            }
+                            if (issueDelegate.severalCopies > 0) {
+                                return root.severalCopiesText(issueDelegate.severalCopies, issueDelegate.format);
                             }
                             if (issueDelegate.kind === "conflict") {
                                 var brokenSummary = issueDelegate.brokenTracks.length > 0
@@ -486,7 +498,8 @@ HealthCheckPage {
                         }
                     }
                     Button {
-                        visible: issueDelegate.kind === "conflict"
+                        objectName: "resolveConflictButton"
+                        visible: issueDelegate.kind === "conflict" && issueDelegate.severalCopies === 0
                         text: "Resolve..."
                         enabled: !consistencyController?.busy && issueDelegate.format !== "onelibrary"
                         ToolTip.visible: hovered
@@ -538,6 +551,16 @@ HealthCheckPage {
                     anchors.margins: 8
                     spacing: 8
 
+                    Label {
+                        objectName: "severalCopiesLabel"
+                        Layout.fillWidth: true
+                        visible: issueDelegate.severalCopies > 0
+                        text: root.severalCopiesText(issueDelegate.severalCopies, issueDelegate.format)
+                        wrapMode: Text.WordWrap
+                        font.pointSize: Theme.fontSmall
+                        color: Theme.conflictText
+                    }
+
                     // Where the hole is. "This track's file is gone"
                     // is not the question a DJ has in front of a
                     // deck; "which set am I about to play with a gap
@@ -555,7 +578,8 @@ HealthCheckPage {
                         Layout.fillWidth: true
                         visible: text.length > 0
                         text: root.playlistsKnown(issueDelegate.brokenTracks, issueDelegate.survivor)
-                            ? root.playlistSentence(issueDelegate.kind, issueDelegate.brokenTracks,
+                            ? root.playlistSentence(issueDelegate.severalCopies > 0 ? "missing" : issueDelegate.kind,
+                                                    issueDelegate.brokenTracks,
                                                     issueDelegate.survivor)
                             : ""
                         wrapMode: Text.WordWrap

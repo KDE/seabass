@@ -28,6 +28,8 @@ struct LibraryConsistencyIssue
         // A healthy sibling exists, but it and a broken row have
         // genuinely different cues, same "never guess" stance as
         // DuplicateCueConsolidator's own Conflict case. Needs a human.
+        // So does a row with several healthy siblings none of which is
+        // clearly its own (severalCopies): then there is no survivor.
         Conflict,
         // No healthy sibling found anywhere in this catalog. The
         // track is gone from this catalog entirely (covers both a lone
@@ -38,8 +40,9 @@ struct LibraryConsistencyIssue
 
     Kind kind = Kind::Missing;
     std::vector<Track> brokenGroup;      // every broken-file row folded into this issue
-    std::optional<Track> survivor;       // set for Repairable/Conflict
+    std::optional<Track> survivor;       // set for Repairable/Conflict, but for severalCopies
     std::vector<CuePoint> survivorCues;  // set only when the survivor needs a cue write
+    int severalCopies = 0;               // how many files it could be, when none is chosen (#449)
 };
 
 // Pure classification: no filesystem or database access. Callers split a

@@ -174,6 +174,8 @@ QVariant LibraryConsistencyIssueListModel::data(const QModelIndex &index, int ro
     }
     case CueMergeNeededRole:
         return !issue.survivorCues.empty();
+    case SeveralCopiesRole:
+        return issue.severalCopies;
     case StagedRole:
         return static_cast<size_t>(index.row()) < m_stagedDescriptions.size()
             && !m_stagedDescriptions[static_cast<size_t>(index.row())].isEmpty();
@@ -193,6 +195,7 @@ QHash<int, QByteArray> LibraryConsistencyIssueListModel::roleNames() const
         {SurvivorRole, "survivor"},
         {BrokenTracksRole, "brokenTracks"},
         {CueMergeNeededRole, "cueMergeNeeded"},
+        {SeveralCopiesRole, "severalCopies"},
         {StagedRole, "staged"},
         {StagedDescriptionRole, "stagedDescription"},
     };

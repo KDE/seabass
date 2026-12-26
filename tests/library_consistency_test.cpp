@@ -140,6 +140,50 @@ int main()
         std::cout << "case 6 (every copy broken, Missing, nothing to survive onto) OK\n";
     }
 
+    // Case 7 (#449): several healthy copies. Only the one with the missing
+    // file's name is taken, wherever it is listed, and a copy not chosen
+    // does not give its cues. Without exactly one, nothing is repaired.
+    {
+        const auto at = [](Track t, std::string path, std::uint64_t bytes = 0) {
+            t.filePath = std::move(path);
+            t.catalogFileBytes = bytes;
+            return t;
+        };
+        const Track broken = at(makeTrack("9", "01 Song.mp3", "Song", "Artist", 200.0), "/old/01 Song.mp3", 500);
+        CuePoint cue{CuePoint::Kind::Hot, 1, 5000.0, "", "other copy's"};
+        const Track other = at(makeTrack("1", "Song (radio).mp3", "Song", "Artist", 200.0, {cue}), "/a/Song (radio).mp3", 700);
+        const Track named = at(makeTrack("2", "01 SONG.mp3", "Song", "Artist", 200.0), "/b/01 SONG.mp3", 500);
+        const auto only = [](const std::vector<Track> &healthy, const std::vector<Track> &gone) {
+            const auto issues = LibraryConsistencyChecker::check(healthy, gone);
+            assert(issues.size() == 1);
+            return issues.front();
+        };
+        const auto isLeft = [](const LibraryConsistencyIssue &issue, int copies) {
+            return issue.kind == LibraryConsistencyIssue::Kind::Conflict && !issue.survivor && issue.survivorCues.empty()
+                && issue.severalCopies == copies;
+        };
+
+        const auto byName = only({other, named}, {broken});
+        assert(byName.kind == LibraryConsistencyIssue::Kind::Repairable && byName.severalCopies == 0);
+        assert(byName.survivor && byName.survivor->sourceId == "2" && "the copy with the missing file's name");
+        assert(byName.survivorCues.empty() && "not the other copy's cues");
+
+        const Track third = at(makeTrack("3", "Song (live).mp3", "Song", "Artist", 200.0), "/c/Song (live).mp3", 700);
+        assert(isLeft(only({other, third}, {broken}), 2) && "no copy has the name");
+        const Track sameName = at(makeTrack("4", "01 Song.mp3", "Song", "Artist", 200.0), "/d/01 Song.mp3", 500);
+        assert(isLeft(only({named, sameName, other}, {broken}), 3) && "two copies have the name");
+        const Track otherSize = at(makeTrack("5", "01 Song.mp3", "Song", "Artist", 200.0), "/e/01 Song.mp3", 900);
+        assert(isLeft(only({other, otherSize}, {broken}), 2) && "the name with another size is another file");
+        const Track broken2 = at(makeTrack("10", "Song (radio).mp3", "Song", "Artist", 200.0), "/old/Song (radio).mp3", 700);
+        assert(isLeft(only({other, named}, {broken, broken2}), 2) && "two missing rows, each with a copy of its own");
+
+        // Two rows of one file are one copy: repaired as before.
+        const Track again = at(makeTrack("6", "Song (radio).mp3", "Song", "Artist", 200.0), "/a/Song (radio).mp3", 700);
+        const auto oneFile = only({other, again}, {broken});
+        assert(oneFile.kind == LibraryConsistencyIssue::Kind::Repairable && oneFile.survivor->sourceId == "1");
+        std::cout << "case 7 (several healthy copies: the one with the file's name, or none) OK\n";
+    }
+
     std::cout << "All library_consistency_test cases passed.\n";
     return 0;
 }

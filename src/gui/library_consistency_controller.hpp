@@ -66,6 +66,7 @@ public:
         SurvivorRole,  // {sourceId, title, artist, filePath}, or an empty map when there's no survivor
         BrokenTracksRole,  // QVariantList of {sourceId, title, artist, filePath}
         CueMergeNeededRole,
+        SeveralCopiesRole,  // how many files the row could be when none is chosen, else 0
         // This issue's repair/deletion is staged in the edit session.
         StagedRole,
         StagedDescriptionRole,

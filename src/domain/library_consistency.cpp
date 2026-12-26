@@ -4,12 +4,80 @@
 
 #include "domain/library_consistency.hpp"
 
+#include <algorithm>
+#include <cctype>
+#include <cstdint>
 #include <set>
+#include <string>
 
 #include "domain/duplicate_cue_consolidation.hpp"
 
 namespace seabass::domain
 {
+
+namespace
+{
+
+bool sameFileName(const std::string &a, const std::string &b)
+{
+    return !a.empty() && std::equal(a.begin(), a.end(), b.begin(), b.end(), [](unsigned char x, unsigned char y) {
+        return std::tolower(x) == std::tolower(y);
+    });
+}
+
+// The size the library records. Device Library Plus holds it in
+// fileSizeBytes; for a file that is gone nothing else can have filled that.
+std::uint64_t recordedSize(const Track &t)
+{
+    return t.catalogFileBytes != 0 ? t.catalogFileBytes : t.fileSizeBytes;
+}
+
+// The healthy rows by file: two rows of one file are one copy.
+std::vector<std::vector<Track>> copiesOf(const std::vector<Track> &healthy)
+{
+    std::vector<std::vector<Track>> copies;
+    for (const auto &row : healthy) {
+        const auto same = std::find_if(copies.begin(), copies.end(), [&row](const std::vector<Track> &copy) {
+            return !row.filePath.empty() && copy.front().filePath == row.filePath;
+        });
+        if (same == copies.end()) {
+            copies.push_back({row});
+        } else {
+            same->push_back(row);
+        }
+    }
+    return copies;
+}
+
+// The one copy every missing row points at by file name, and by size where
+// the library records it. A guess is not made: none, or two, is nullopt.
+std::optional<std::size_t> namedCopy(const std::vector<Track> &broken, const std::vector<std::vector<Track>> &copies)
+{
+    std::optional<std::size_t> chosen;
+    for (const auto &gone : broken) {
+        std::optional<std::size_t> found;
+        for (std::size_t i = 0; i < copies.size(); ++i) {
+            const bool matches = std::any_of(copies[i].begin(), copies[i].end(), [&gone](const Track &row) {
+                return sameFileName(gone.filename, row.filename)
+                    && (recordedSize(gone) == 0 || recordedSize(gone) == recordedSize(row));
+            });
+            if (!matches) {
+                continue;
+            }
+            if (found) {
+                return std::nullopt;
+            }
+            found = i;
+        }
+        if (!found || (chosen && chosen != found)) {
+            return std::nullopt;
+        }
+        chosen = found;
+    }
+    return chosen;
+}
+
+}  // namespace
 
 std::vector<LibraryConsistencyIssue> LibraryConsistencyChecker::check(const std::vector<Track> &healthyTracks,
                                                                         const std::vector<Track> &brokenTracks)
@@ -50,14 +118,26 @@ std::vector<LibraryConsistencyIssue> LibraryConsistencyChecker::check(const std:
             continue;
         }
 
-        // More than one healthy row matching the same broken row(s)
-        // would itself be a duplicate Clean Up should have already
-        // consolidated. Picking the first is a reasonable, clearly-
-        // logged simplification rather than fabricating a merge across
-        // multiple healthy candidates.
-        Track survivor = healthyInGroup.front();
+        // Several files it could be: the one with the missing file's
+        // name, or none, and the row is left to the person (#449).
+        const std::vector<std::vector<Track>> copies = copiesOf(healthyInGroup);
+        const std::optional<std::size_t> chosen =
+            copies.size() == 1 ? std::optional<std::size_t>(0) : namedCopy(brokenInGroup, copies);
+        if (!chosen) {
+            LibraryConsistencyIssue issue;
+            issue.kind = LibraryConsistencyIssue::Kind::Conflict;
+            issue.brokenGroup = std::move(brokenInGroup);
+            issue.severalCopies = static_cast<int>(copies.size());
+            issues.push_back(std::move(issue));
+            continue;
+        }
+        const Track survivor = copies[*chosen].front();
 
-        ConsolidationPlan cuePlan = DuplicateCueConsolidator::plan(group);
+        // Only what this repair touches: a copy not chosen keeps its own cues.
+        DuplicateGroup touched;
+        touched.tracks = copies[*chosen];
+        touched.tracks.insert(touched.tracks.end(), brokenInGroup.begin(), brokenInGroup.end());
+        ConsolidationPlan cuePlan = DuplicateCueConsolidator::plan(touched);
         LibraryConsistencyIssue issue;
         issue.brokenGroup = std::move(brokenInGroup);
         issue.survivor = survivor;
