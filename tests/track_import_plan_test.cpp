@@ -245,6 +245,20 @@ int main()
         plan = planTrackImport({offer("/home/dj/in/pair.mp3", 1005)}, s, tools(), {});
         assert(plan.entries[0].verdict == ImportVerdict::AlreadyOnStick && !plan.entries[0].inLibrary);
 
+        // Two files whose names differ only in how the accent is written
+        // are one to the key: each is taken as itself.
+        {
+            ImportStick twins = stick();
+            const std::string composed = "/media/STICK/Music/Caf\xc3\xa9.mp3";
+            const std::string decomposed = "/media/STICK/Music/Cafe\xcc\x81.mp3";
+            twins.files = {{composed, 3001}, {decomposed, 3002}};
+            twins.libraryTracks.clear();
+            for (const auto &[path, bytes] : {std::pair(composed, 3001), std::pair(decomposed, 3002)}) {
+                plan = planTrackImport({offer(path, static_cast<std::uint64_t>(bytes))}, twins, tools(), {});
+                assert(plan.entries[0].inPlace && "/media/STICK/" + plan.entries[0].destination == path);
+            }
+        }
+
         g_bytes.clear();
         // Seabass's own folder and rekordbox's, at the root only; Engine
         // DJ keeps tracks in its own.

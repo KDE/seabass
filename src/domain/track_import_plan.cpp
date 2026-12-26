@@ -464,6 +464,9 @@ ImportPlan planTrackImport(const std::vector<ImportFile> &offered, const ImportS
     // which files have which size, and how each folder is spelled.
     std::set<std::string> takenKeys;
     std::map<std::string, const StickAudioFile *> stickFileByKey;
+    // Files whose key another file has too (two names that differ only in how
+    // an accent is written), by their exact path.
+    std::map<std::string, const StickAudioFile *> stickFileWithSharedKey;
     std::map<std::uint64_t, std::vector<const StickAudioFile *>> stickFilesBySize;
     // Key of a folder, relative to the root, to its spelling on the
     // stick. FAT32 and exFAT ignore letter case, so "Contents/Akki (De)"
@@ -485,7 +488,9 @@ ImportPlan planTrackImport(const std::vector<ImportFile> &offered, const ImportS
     for (const StickAudioFile &file : stick.files) {
         const std::string key = tools.pathKey(file.path);
         takenKeys.insert(key);
-        stickFileByKey.emplace(key, &file);
+        if (!stickFileByKey.emplace(key, &file).second) {
+            stickFileWithSharedKey.emplace(file.path, &file);
+        }
         // A size of 0 is a size nobody read: nothing to compare by.
         if (file.sizeBytes > 0) {
             stickFilesBySize[file.sizeBytes].push_back(&file);
@@ -677,15 +682,19 @@ ImportPlan planTrackImport(const std::vector<ImportFile> &offered, const ImportS
             if (onStick(sourceKey)) {
                 // Spelled as the stick's own listing spells it, where it
                 // has the file: the offered path may differ in case.
-                const auto listed = stickFileByKey.find(sourceKey);
-                entry.existingPath = listed != stickFileByKey.end() ? listed->second->path : source;
+                const auto byKey = stickFileByKey.find(sourceKey);
+                const auto shared = stickFileWithSharedKey.find(source);
+                const StickAudioFile *const listed = shared != stickFileWithSharedKey.end() ? shared->second
+                    : byKey != stickFileByKey.end()                                         ? byKey->second
+                                                                                            : nullptr;
+                entry.existingPath = listed ? listed->path : source;
                 entry.inLibrary = libraryKeys.count(sourceKey) > 0;
-                if (entry.inLibrary || listed == stickFileByKey.end()) {
+                if (entry.inLibrary || !listed) {
                     return ImportVerdict::AlreadyOnStick;
                 }
                 const auto depth = std::count(sourceKey.begin() + static_cast<std::ptrdiff_t>(rootKey.size()) + 1,
                                               sourceKey.end(), '/') + 1;
-                destination = lastSegments(listed->second->path, static_cast<size_t>(depth));
+                destination = lastSegments(listed->path, static_cast<size_t>(depth));
                 if (isNoPlaceForMusic(destination)) {
                     return ImportVerdict::AlreadyOnStick;
                 }

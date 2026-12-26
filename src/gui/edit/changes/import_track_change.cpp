@@ -1387,8 +1387,14 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
     // seconds, or an hour, as below.
     if (m_inPlace) {
         const std::optional<std::int64_t> now = fileMtimeUnixOf(source);
-        const std::int64_t apart = !now || !m_stagedSourceMtime ? -1 : std::abs(*now - *m_stagedSourceMtime);
-        if (m_stagedSourceSize != sourceSize || apart < 0 || (apart > 2 && apart != 3600)) {
+        if (!now || !m_stagedSourceMtime || !m_stagedSourceSize) {
+            return ChangeOutcome::failure(
+                QStringLiteral("%1 was not imported: it could not be checked whether its file on the stick changed after "
+                               "you added it. Nothing was written. Take this track back, then drag it from the stick again.")
+                    .arg(subject()));
+        }
+        const std::int64_t apart = std::abs(*now - *m_stagedSourceMtime);
+        if (m_stagedSourceSize != sourceSize || (apart > 2 && apart != 3600)) {
             return ChangeOutcome::failure(
                 QStringLiteral("%1 was not imported: its file on the stick changed after you added it, so the details "
                                "read then may be wrong for it now. Nothing was written. Take this track back, then drag "
