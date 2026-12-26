@@ -173,6 +173,8 @@ public:
         // Ticked or unticked since the rows were made: the person's own
         // choice, where `included` may still be the page's default (#448).
         bool touched = false;
+        // Ticked along with a track (header.untickedWithTrack), not itself.
+        bool broughtByTrack = false;
         // ChangedSinceChosenRole.
         bool changedSinceChosen = false;
         // Unticked by that mark, itself or with what it depends on, and
@@ -326,6 +328,11 @@ private:
     // changed) that would bring a row depending on an open conflict.
     // `byHand` false: a mark unticks them, not the person.
     bool setKeysIncluded(std::vector<std::string> keys, bool included, bool byHand = true);
+    // The places in playlists that were unticked only for the new track
+    // `key`: ticked with it, playlist included, unless the person unticked
+    // one, and unticked again with it.
+    void tickPlacesOf(const std::string &key);
+    void untickPlacesBrought(const std::vector<int> &tickedBefore);
     // An answer's new rows ticked, as setIncluded would one by one.
     void includeAnswerRows(const std::vector<int> &uids);
     static QStringList markKeysOf(const Row &row);

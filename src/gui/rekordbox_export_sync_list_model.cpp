@@ -9,6 +9,7 @@
 #include <unordered_set>
 #include <array>
 #include <cmath>
+#include <functional>
 #include <map>
 #include <set>
 #include <tuple>
@@ -1003,7 +1004,24 @@ bool RekordboxExportSyncListModel::setIncluded(int rowIndex, bool included)
     if (!writable(start.section)) {
         return false;
     }
+    const bool newTrack = start.section == Section::TracksToAdd;
+    std::vector<int> tickedBefore;
+    if (newTrack && !included) {
+        for (const auto &row : m_rows) {
+            if (row.header.untickedWithTrack && row.included) {
+                tickedBefore.push_back(row.uid);
+            }
+        }
+    }
+    m_rows[static_cast<std::size_t>(rowIndex)].broughtByTrack = false;
     const bool changed = setKeysIncluded({start.header.key}, included);
+    if (changed && newTrack) {
+        if (included) {
+            tickPlacesOf(start.header.key);
+        } else {
+            untickPlacesBrought(tickedBefore);
+        }
+    }
     if (included && !m_changed.isEmpty()) {
         // Taken again: the item itself. What the tick brought along is
         // ticked too, and keeps its mark for the person to see.
@@ -1018,6 +1036,70 @@ bool RekordboxExportSyncListModel::setIncluded(int rowIndex, bool included)
         }
     }
     return changed;
+}
+
+void RekordboxExportSyncListModel::tickPlacesOf(const std::string &key)
+{
+    const auto free = [](const Row &row) {
+        return row.header.untickedWithTrack && !row.included && !row.touched && !row.changedSinceChosen;
+    };
+    // Whether a place's playlist, and the folders it is in, are there or
+    // may be ticked with it.
+    const std::function<bool(const std::string &)> mayBring = [&](const std::string &needed) {
+        return std::all_of(m_rows.begin(), m_rows.end(), [&](const Row &row) {
+            return !writable(row.section) || row.header.key != needed || row.included
+                || (free(row) && std::all_of(row.header.dependsOn.begin(), row.header.dependsOn.end(), mayBring));
+        });
+    };
+    std::vector<std::string> places;
+    std::vector<int> unticked;
+    for (const auto &row : m_rows) {
+        if (!writable(row.section) || !free(row)) {
+            continue;
+        }
+        unticked.push_back(row.uid);
+        const auto &needs = row.header.dependsOn;
+        if (std::find(needs.begin(), needs.end(), key) != needs.end() && std::all_of(needs.begin(), needs.end(), mayBring)) {
+            places.push_back(row.header.key);
+        }
+    }
+    // One by one: a place that waits on an open conflict holds back no other.
+    for (const std::string &place : places) {
+        setKeysIncluded({place}, true);
+    }
+    for (const int uid : unticked) {
+        if (Row &row = m_rows[static_cast<std::size_t>(rowIndexOfUid(uid))]; row.included) {
+            row.broughtByTrack = true;
+        }
+    }
+}
+
+void RekordboxExportSyncListModel::untickPlacesBrought(const std::vector<int> &tickedBefore)
+{
+    // A playlist brought along for its tracks goes with the last of them, or
+    // it would be made empty; then the folder it was in.
+    for (bool grew = true; grew;) {
+        grew = false;
+        for (std::size_t i = 0; i < m_rows.size() && !grew; ++i) {
+            const Row &playlist = m_rows[i];
+            if (playlist.section != Section::Playlists || !playlist.included || !playlist.broughtByTrack) {
+                continue;
+            }
+            const std::string key = playlist.header.key;
+            const bool holdsAny = std::any_of(m_rows.begin(), m_rows.end(), [&key](const Row &row) {
+                const auto &needs = row.header.dependsOn;
+                return writable(row.section) && row.included && std::find(needs.begin(), needs.end(), key) != needs.end();
+            });
+            grew = !holdsAny && setKeysIncluded({key}, false);
+        }
+    }
+    // The person unticked the track, not these: ticked again, it brings them.
+    for (const int uid : tickedBefore) {
+        if (Row &row = m_rows[static_cast<std::size_t>(rowIndexOfUid(uid))]; !row.included) {
+            row.touched = false;
+            row.broughtByTrack = false;
+        }
+    }
 }
 
 QStringList RekordboxExportSyncListModel::markKeysOf(const Row &row)

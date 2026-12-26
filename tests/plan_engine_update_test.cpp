@@ -389,6 +389,7 @@ void testDeletedBefore()
         for (const auto &member : p.membership) {
             assert(member.header.checkedByDefault == (member.track.sourceId == "3"));
             assert(member.header.forDeletedTrack != (member.track.sourceId == "3"));
+            assert(member.header.untickedWithTrack != (member.track.sourceId == "3"));
         }
         assert(!p.playlistsToCreate[0].header.forDeletedTrack);
         assert(p.playlistsToCreate.size() == 1 && p.playlistsToCreate[0].header.checkedByDefault);
@@ -436,6 +437,7 @@ void testDeletedBefore()
     for (const auto &create : lists.playlistsToCreate) {
         const bool onlyDeleted = create.path.rfind("Folder", 0) == 0;
         assert(create.header.checkedByDefault != onlyDeleted && create.header.forDeletedTrack == onlyDeleted);
+        assert(create.header.untickedWithTrack == onlyDeleted);
     }
 }
 

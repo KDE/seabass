@@ -4886,12 +4886,13 @@ private:
         eachDecidable(out, [&](auto &rows) {
             for (auto &row : rows) {
                 const auto &items = row.header.cueItems;
-                if (row.header.checkedByDefault
+                if ((row.header.checkedByDefault || row.header.untickedWithTrack)
                     && (items.empty() ? maybeDeclined(row.header.key, row.header.rekordboxState)
                                       : std::any_of(items.begin(), items.end(), [&](const CueItemState &item) {
                                             return maybeDeclined(item.key, item.rekordboxState);
                                         }))) {
                     row.header.checkedByDefault = false;
+                    row.header.untickedWithTrack = false;
                     row.header.reasonText += ". You left this out at an earlier sync, for this track or for another "
                                              "with nearly the same file name";
                 }
@@ -4940,6 +4941,7 @@ private:
                                            [&keys](const std::string &dep) { return keys.count(dep) != 0; });
                     };
                     if (needsOneOf(unticked)) {
+                        header.untickedWithTrack = header.untickedWithTrack || header.checkedByDefault;
                         header.checkedByDefault = false;
                         grew = unticked.insert(header.key).second || grew;
                     }

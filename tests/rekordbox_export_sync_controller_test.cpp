@@ -107,6 +107,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -2271,6 +2272,118 @@ void testWaitingAnswers()
     assert(!ticked("playlist:3") && ticked("playlist:4") && "F/H stays out");
     std::cout << "case 15 (#128: an answer waiting on an open conflict says so; switching an answer keeps what the "
                  "DJ unticked out) OK\n";
+}
+
+// Tracks offered unticked, two of them in a new playlist in a new folder and
+// one also in a playlist Engine has: ticked by hand, a track brings its
+// places and the playlist, and unticked it takes them away again. What the
+// person unticked themselves stays out.
+void testPlacesFollowTheirTrack()
+{
+    namespace d = seabass::domain;
+    d::EngineUpdateProposal proposal;
+    const auto header = [](const std::string &key, std::vector<std::string> needs, bool withTrack) {
+        d::EngineUpdateItemHeader h;
+        h.key = key;
+        h.dependsOn = std::move(needs);
+        h.untickedWithTrack = withTrack;
+        return h;
+    };
+    for (const auto &[key, needs, folder] : std::vector<std::tuple<std::string, std::vector<std::string>, bool>>{
+             {"playlist:3", {}, true}, {"playlist:7", {"playlist:3"}, false}}) {
+        d::PlaylistCreate create;
+        create.header = header(key, needs, true);
+        create.path = folder ? "Folder" : "Folder/List";
+        create.folder = folder;
+        proposal.playlistsToCreate.push_back(create);
+    }
+    for (const std::string name : {"a", "b"}) {
+        d::TrackToAdd add;
+        add.header = header("track:" + name, {}, false);
+        add.pathKey = name;
+        proposal.tracksToAdd.push_back(add);
+        for (const std::string list : {"7", "8"}) {
+            if (list == "8" && name == "b") {
+                continue;
+            }
+            d::MembershipEdit place;
+            place.header = header("member:" + list + ":" + name, {"track:" + name}, true);
+            if (list == "7") {
+                place.header.dependsOn.push_back("playlist:7");
+            }
+            place.pathKey = name;
+            proposal.membership.push_back(place);
+        }
+    }
+    RekordboxExportSyncListModel model;
+    const auto fresh = [&] { model.setProposal(proposal, "/stick"); };
+    const auto tick = [&](const std::string &key, bool on) {
+        for (std::size_t i = 0; i < model.rows().size(); ++i) {
+            if (model.rows()[i].header.key == key) {
+                model.setIncluded(static_cast<int>(i), on);
+                return;
+            }
+        }
+        assert(false && "no such row");
+    };
+    const auto ticked = [&] {
+        std::set<std::string> keys;
+        for (const Row &row : model.rows()) {
+            if (row.included) {
+                keys.insert(row.header.key);
+            }
+        }
+        return keys;
+    };
+    using Keys = std::set<std::string>;
+    const Keys withA{"track:a", "member:7:a", "member:8:a", "playlist:3", "playlist:7"};
+    fresh();
+    assert(ticked().empty());
+    tick("track:a", true);
+    assert(ticked() == withA);
+    Keys both = withA;
+    both.insert({"track:b", "member:7:b"});
+    tick("track:b", true);
+    assert(ticked() == both);
+    tick("track:b", false);
+    assert(ticked() == withA && "the playlist still has the other track");
+    tick("track:a", false);
+    assert(ticked().empty() && "no empty playlist or folder stays behind");
+    for (const Row &row : model.rows()) {
+        assert(!row.header.untickedWithTrack || (!row.touched && "not a no of the person"));
+    }
+    tick("track:a", true);
+    assert(ticked() == withA && "and they come back with it");
+
+    // A place unticked by hand stays out, and so do all of a playlist.
+    tick("member:8:a", false);
+    tick("track:a", false);
+    tick("track:a", true);
+    assert(ticked() == (Keys{"track:a", "member:7:a", "playlist:3", "playlist:7"}));
+    fresh();
+    tick("playlist:7", true);
+    tick("playlist:7", false);
+    tick("track:b", true);
+    assert(ticked().count("track:b") && !ticked().count("playlist:7") && !ticked().count("member:7:b"));
+
+    // A playlist ticked by hand is wanted, empty too.
+    fresh();
+    tick("playlist:7", true);
+    tick("track:b", true);
+    tick("track:b", false);
+    assert(ticked() == (Keys{"playlist:3", "playlist:7"}));
+
+    // One place ticked by hand brings the track and not its other places.
+    fresh();
+    tick("member:8:a", true);
+    assert(ticked() == (Keys{"track:a", "member:8:a"}));
+
+    // All new tracks at once.
+    fresh();
+    model.setSectionIncluded(Section::TracksToAdd, true);
+    assert(ticked() == both);
+    model.setSectionIncluded(Section::TracksToAdd, false);
+    assert(ticked().empty());
 }
 
 // 19. #425: a row the last save left alone, changed on the stick since it was
@@ -4848,6 +4961,7 @@ std::vector<std::pair<std::string, std::function<void()>>> allCases(const fs::pa
     std::vector<std::pair<std::string, std::function<void()>>> cases{
         {"testOrderAndDetails", [&] { testOrderAndDetails(); }},
         {"testWaitingAnswers", [&] { testWaitingAnswers(); }},
+        {"testPlacesFollowTheirTrack", [&] { testPlacesFollowTheirTrack(); }},
         {"testChangedSinceChosen", [&] { testChangedSinceChosen(); }},
         {"testMetadataWords", [&] { testMetadataWords(); }},
         {"testProposalTicksAndAnswers", [&] { testProposalTicksAndAnswers(fixture); }},
@@ -4933,6 +5047,7 @@ int main(int argc, char **argv)
         const std::string which = argv[2];
         if (which == "waiting") {
             testWaitingAnswers();
+            testPlacesFollowTheirTrack();
             return 0;
         }
         if (which == "marked") {

@@ -240,6 +240,10 @@ struct EngineUpdateItemHeader
     // needs it, and a playlist with nothing else in it. Offered, and
     // nothing that waits to be synced.
     bool forDeletedTrack = false;
+    // Unticked for no reason but its track, itself offered unticked
+    // (DeletedBefore, DeletionsUnread): a place of it in a playlist, or a
+    // playlist holding only such tracks. Ticking the track by hand ticks it.
+    bool untickedWithTrack = false;
     // Cue rows only (CueEdit, and a conflict whose key is a cue key):
     // every cue item the row covers, key and rekordboxState above being
     // the first of them. A cue write replaces a track's whole cue set,
