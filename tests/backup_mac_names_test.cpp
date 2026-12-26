@@ -178,13 +178,34 @@ int main()
         const BackupStickOutcome first = BackupStick::execute(backupOf(stick, archive));
         check(first.status == BackupOutcomeStatus::Complete && held(archive) == files,
               "M1 folder: setup: the Linux backup is not whole: " + first.message);
-        // The stick as a Mac lists it, a.mp3 changed since.
-        fs::rename(stick / seabass::pathFromUtf8(unread), stick / seabass::pathFromUtf8("Contents/" + folder + "/" + onAMac + ".mp3"));
-        fs::rename(stick / seabass::pathFromUtf8("Contents/" + folder), stick / seabass::pathFromUtf8("Contents/" + folderOnAMac));
+        // The stick as a Mac lists it, a.mp3 changed since. Renamed by way of
+        // another name: on APFS, which opens either spelling, a rename
+        // straight to the other spelling names the same entry.
+        const auto respell = [](const fs::path &from, const fs::path &to) {
+            const fs::path between = from.parent_path() / "respelling";
+            fs::rename(from, between);
+            fs::rename(between, to);
+        };
+        const auto lists = [](const fs::path &folder, const std::string &name) {
+            std::error_code ec;
+            for (const fs::directory_entry &entry : fs::directory_iterator(folder, ec)) {
+                if (seabass::pathToUtf8(entry.path().filename()) == name) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        respell(stick / seabass::pathFromUtf8(unread), stick / seabass::pathFromUtf8("Contents/" + folder + "/" + onAMac + ".mp3"));
+        respell(stick / seabass::pathFromUtf8("Contents/" + folder), stick / seabass::pathFromUtf8("Contents/" + folderOnAMac));
+        check(lists(stick / "Contents", folderOnAMac) && !lists(stick / "Contents", folder)
+                  && lists(stick / seabass::pathFromUtf8("Contents/" + folderOnAMac), onAMac + ".mp3"),
+              "M1 folder: setup: the folder and the name in it are not stored decomposed");
         writeFile(stick / seabass::pathFromUtf8("Contents/" + folderOnAMac + "/a.mp3"), "new a, longer", 1'800'000'000);
-        // macOS opens the folder by its composed name too: a link stands in
-        // for that here (the walk passes over a link).
-        fs::create_directory_symlink(folderOnAMac, stick / seabass::pathFromUtf8("Contents/" + folder));
+        // macOS opens the folder by its composed name too: APFS does, and
+        // elsewhere a link stands in for that (the walk passes over a link).
+        if (!fs::exists(stick / seabass::pathFromUtf8("Contents/" + folder))) {
+            fs::create_directory_symlink(folderOnAMac, stick / seabass::pathFromUtf8("Contents/" + folder));
+        }
         sameEntryForTesting = [&](const fs::path &, const fs::path &composed) { return seabass::pathToUtf8(composed.filename()) == folder; };
         walkErrorForTesting = [&](WalkStep step, const std::string &path) {
             return step == WalkStep::Look && path.find(onAMac) != std::string::npos ? std::make_error_code(std::errc::no_such_file_or_directory)
