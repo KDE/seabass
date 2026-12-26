@@ -109,14 +109,19 @@ RekordboxBaseline recordOf(const std::vector<std::string> &files, int rating)
 
 EngineUpdateInput inputOf(const std::vector<Track> &rekordbox, const std::vector<Track> &engine,
                           std::optional<RekordboxBaseline> record = std::nullopt,
-                          std::vector<PlaylistInfo> playlists = {})
+                          std::vector<PlaylistInfo> playlists = {},
+                          std::optional<std::vector<EnginePlaylistInfo>> engineLists = std::nullopt)
 {
     application::EngineUpdateStickFacts facts;
     facts.stickRoot = pathToUtf8(stickRoot());
     facts.currentSequence = 6;
     facts.baseline = std::move(record);
-    for (const PlaylistInfo &playlist : playlists) {
-        facts.enginePlaylists.push_back({playlist.path, false, 1});
+    if (engineLists) {
+        facts.enginePlaylists = std::move(*engineLists);
+    } else {
+        for (const PlaylistInfo &playlist : playlists) {
+            facts.enginePlaylists.push_back({playlist.path, false, 1});
+        }
     }
     facts.rekordboxPlaylists = std::move(playlists);
     for (const Track &track : engine) {
@@ -602,6 +607,65 @@ int main()
                         && said->header.reasonText.find("cannot tell which of them") != std::string::npos
                         && said->header.reasonText.find("remove that track in rekordbox") != std::string::npos,
                     "and the row says why" + way);
+        }
+    }
+
+    // h. The answers put no such row in either (#488): rekordbox's two
+    // playlists of one path, and a new playlist in a folder Engine took
+    // away, each holding the track with its file, Engine only the other's
+    // row. The answer leaves the track out, and a row says why.
+    for (const auto &[gone, there] : {std::pair(Composed, Decomposed), std::pair(Decomposed, Composed)}) {
+        const std::string way = gone == Composed ? " (the composed one is gone)" : " (the decomposed one is gone)";
+        putFiles({there, Alone});
+        const auto addsInto = [](const EngineUpdateProposal &p, const std::string &path) {
+            std::vector<EngineUpdateEdit> all(p.membership.begin(), p.membership.end());
+            for (const auto &c : p.conflicts) {
+                all.insert(all.end(), c.rekordboxChoice.begin(), c.rekordboxChoice.end());
+                all.insert(all.end(), c.engineChoice.begin(), c.engineChoice.end());
+            }
+            return std::count_if(all.begin(), all.end(), [&](const EngineUpdateEdit &edit) {
+                const auto *m = std::get_if<MembershipEdit>(&edit);
+                return m && m->kind == MembershipEdit::Kind::Add && m->playlistPath == path;
+            });
+        };
+        const auto saysWhy = [](const EngineUpdateProposal &p, const std::string &prefix) {
+            return std::any_of(p.conflicts.begin(), p.conflicts.end(), [&](const EngineUpdateConflict &c) {
+                return c.header.key.rfind(prefix, 0) == 0 && c.header.reason == EngineUpdateReason::FilesNotTold
+                    && c.rekordboxChoice.empty() && c.engineChoice.empty()
+                    && c.header.reasonText.find("cannot tell which of them") != std::string::npos
+                    && c.header.reasonText.find("remove that track in rekordbox") != std::string::npos;
+            });
+        };
+        Track engineRow = row("engine", "10", gone, 2);
+        // Two playlists "Peak" in rekordbox, no record.
+        {
+            PlaylistInfo first{"Peak", false, 7};
+            PlaylistInfo second{"Peak", false, 8};
+            const auto p = EngineUpdatePlanner::plan(
+                inputOf({row("rekordbox", "1", there, 2, {{"Peak", 1, 7}}), row("rekordbox", "2", gone, 2),
+                         row("rekordbox", "3", Alone, 3, {{"Peak", 1, 8}})},
+                        {engineRow, row("engine", "12", Alone, 3)}, std::nullopt, {first, second},
+                        std::vector<EnginePlaylistInfo>{}));
+            require(addsInto(p, "Peak") == 1, "the shared path's answer puts in only the track Engine's row is" + way);
+            require(saysWhy(p, "member:7:"), "and says why the other is left out" + way);
+        }
+        // A new playlist in a recorded folder Engine no longer has.
+        {
+            RekordboxBaseline record = recordOf({Alone}, 3);
+            BaselinePlaylist folder;
+            folder.id = 5;
+            folder.folder = true;
+            folder.path = "Set";
+            record.playlists.push_back(folder);
+            PlaylistInfo set{"Set", true, 5};
+            PlaylistInfo peak{"Set/Peak", false, 7, 5};
+            const auto p = EngineUpdatePlanner::plan(
+                inputOf({row("rekordbox", "1", there, 2, {{"Set/Peak", 1, 7}}), row("rekordbox", "2", gone, 2),
+                         row("rekordbox", "3", Alone, 3, {{"Set/Peak", 2, 7}})},
+                        {engineRow, row("engine", "12", Alone, 3)}, record, {set, peak},
+                        std::vector<EnginePlaylistInfo>{}));
+            require(addsInto(p, "Set/Peak") == 1, "the new playlist's answer puts in only the track Engine's row is" + way);
+            require(saysWhy(p, "member:7:"), "and says why the other is left out" + way);
         }
     }
 

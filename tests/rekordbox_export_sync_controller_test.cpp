@@ -77,6 +77,14 @@
 // 20. And the next save does not record it as declined
 //     (testMarkedIsNotDeclined; argv[2] "marked" runs both alone).
 //
+// 21. #488: rekordbox's playlists "Peak", three of one path, hold a track
+//     whose file is there, the other track of almost its name, whose file
+//     is gone and whose row is Engine's only one of them, and a third
+//     track. Through the page and the save, the shared path's answer puts
+//     only the third into Engine's playlist; a row says why the two are
+//     left out, and is offered again after the save (testTwinRowAnswer;
+//     argv[2] "twinrow" runs it alone).
+//
 // argv[1]: tests/fixtures/anonymized_library.
 
 #include <QCoreApplication>
@@ -142,6 +150,7 @@
 #include "progress_wait.hpp"
 #include "rekordbox_baseline_fixture.hpp"
 #include "scratch_path.hpp"
+#include "twin_files_fixture.hpp"
 
 using seabass::pathFromUtf8;
 using seabass::pathToUtf8;
@@ -4620,6 +4629,113 @@ void testGenreQuestionTiming()
 
 // Every case of a whole run, in its order. Each builds its own stick, so
 // they run apart as well: CTest runs them in parts, side by side.
+// 21: see the top of the file.
+void testTwinRowAnswer(const fs::path &fixture)
+{
+    const auto need = [](bool ok, const std::string &what) {
+        if (!ok) {
+            std::cerr << "FAIL: " << what << std::endl;
+            std::exit(1);
+        }
+    };
+    const auto stick = testing::makeEngineChangeStick(fixture, "export_sync_twin_row");
+    const auto twins = testing::makeTwinFiles(stick.root, "row");
+    need(twins.has_value(), "the two files are made");
+    const std::string third = "Contents/Twins/thirdtr\xC3\xA9.mp3";
+    std::ofstream(stick.root / pathFromUtf8(third), std::ios::binary) << "the third one";
+    fs::remove(stick.root / pathFromUtf8(twins->decomposed));
+    // Each in a playlist "Peak" of its own: three of one path. The writer
+    // takes no second name, so each is made under a stand-in of its length
+    // and renamed in the file.
+    testing::plantRekordboxRow(stick, twins->composed, "Chosen", "Zq81");
+    testing::plantRekordboxRow(stick, twins->decomposed, "Other", "Zq82");
+    testing::plantRekordboxRow(stick, third, "Third", "Zq83");
+    {
+        const fs::path exportPdb = stick.pioneer / "rekordbox" / "export.pdb";
+        std::ifstream in(exportPdb, std::ios::binary);
+        std::string bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        in.close();
+        int renamed = 0;
+        for (const char *standIn : {"Zq81", "Zq82", "Zq83"}) {
+            for (auto at = bytes.find(standIn); at != std::string::npos; at = bytes.find(standIn, at + 4)) {
+                bytes.replace(at, 4, "Peak");
+                ++renamed;
+            }
+        }
+        need(renamed >= 3, "the three stand-ins renamed: " + std::to_string(renamed));
+        std::ofstream(exportPdb, std::ios::binary | std::ios::trunc) << bytes;
+    }
+    testing::plantEngineRowFor(stick, twins->decomposed, "Other");
+    testing::plantEngineRowFor(stick, third, "Third");
+    {
+        const auto state = seabass::infrastructure::engine::readRekordboxImportState(stick.engineUtf8(), pathToUtf8(stick.pioneer));
+        std::string error;
+        need(state.error.empty()
+                 && seabass::infrastructure::engine::markRekordboxLibraryImported(stick.engineUtf8(), state.librarySequence,
+                                                                                  &error),
+             "the import counter is level: " + state.error + error);
+    }
+    const auto rowOf = [&](const std::string &relative) {
+        return static_cast<std::int64_t>(testing::sqlScalar(stick.db, "SELECT id FROM Track WHERE path = '../" + relative + "'"));
+    };
+    const std::int64_t otherRow = rowOf(twins->decomposed);
+    const std::int64_t thirdRow = rowOf(third);
+
+    RekordboxExportSyncController controller;
+    analyze(controller, stick);
+    need(controller.errorMessage().isEmpty(), "analysed: " + controller.errorMessage().toStdString());
+    for (const char *section : {"playlists", "tracksToAdd", "tracksToRemove", "membership", "metadataToEngine",
+                                "cuesToEngine", "restoresToRekordbox"}) {
+        controller.setSectionIncluded(QString::fromLatin1(section), false);
+    }
+    const auto saysWhy = [&] {
+        const auto &rows = rowsOf(controller);
+        return std::any_of(rows.begin(), rows.end(), [](const Row &row) {
+            return row.header.key.rfind("member:", 0) == 0
+                && row.header.reasonText.find("cannot tell which of them") != std::string::npos
+                && row.header.reasonText.find("Peak") != std::string::npos;
+        });
+    };
+    need(saysWhy(), "a row says why the two are left out of Engine's \"Peak\"");
+    int shared = -1;
+    for (std::size_t i = 0; i < rowsOf(controller).size(); ++i) {
+        const Row &row = rowsOf(controller)[i];
+        if (row.section == Section::Conflicts && row.header.reasonText.find("playlists spelled") != std::string::npos
+            && row.header.reasonText.find("Peak") != std::string::npos) {
+            shared = static_cast<int>(i);
+        }
+    }
+    need(shared >= 0, "the three playlists of one path are asked about");
+    controller.resolveConflict(shared, true);
+    controller.stageSelected();
+    need(controller.errorMessage().isEmpty(), "staged: " + controller.errorMessage().toStdString());
+    LibraryEditSession *session = sessionOf(stick);
+    const QVariantMap summary = saveAndWait(session, controller, [](LibraryEditSession *s, RekordboxExportSyncController &) {
+        s->save();
+    });
+    need(summary.value("error").toString().isEmpty(), "saved: " + summary.value("error").toString().toStdString());
+    const auto peak = testing::rootPlaylistTracks(stick.db, "Peak");
+    need(std::find(peak.begin(), peak.end(), otherRow) == peak.end(),
+         "Engine's row of the other track is not put into \"Peak\"");
+    need(peak == std::vector<std::int64_t>{thirdRow}, "the third track is: " + std::to_string(peak.size()) + " entries");
+    // Analysed again, the track left out is still on the page: by the same
+    // refusal, or, once the save has told the two files apart, as the track
+    // Engine has no row of. Never recorded as put in, and no row of the
+    // other track is planned into "Peak".
+    const std::string composedKey = seabass::application::normalizedPathKey(twins->composed);
+    const auto &after = rowsOf(controller);
+    need(saysWhy() || std::any_of(after.begin(), after.end(), [&](const Row &row) {
+             return row.header.key == "track:" + twins->composed || row.header.key == "track:" + composedKey;
+         }),
+         "the track left out is still on the page after the save");
+    need(std::none_of(after.begin(), after.end(), [&](const Row &row) {
+             const auto *m = row.edit ? std::get_if<seabass::domain::MembershipEdit>(&*row.edit) : nullptr;
+             return m && m->kind == seabass::domain::MembershipEdit::Kind::Add && m->playlistPath == "Peak"
+                 && m->track.filePath.find("Twins/row") != std::string::npos;
+         }),
+         "and nothing of it is planned into Engine's \"Peak\"");
+}
+
 std::vector<std::pair<std::string, std::function<void()>>> allCases(const fs::path &fixture)
 {
     std::vector<std::pair<std::string, std::function<void()>>> cases{
@@ -4661,6 +4777,7 @@ std::vector<std::pair<std::string, std::function<void()>>> allCases(const fs::pa
         {"testGenreLeavesAnalysisAlone", [&] { testGenreLeavesAnalysisAlone(fixture); }},
         {"testOpenGenreQuestionLetsTheRecordMoveOn", [&] { testOpenGenreQuestionLetsTheRecordMoveOn(fixture); }},
         {"testGenreQuestionTiming", [&] { testGenreQuestionTiming(); }},
+        {"testTwinRowAnswer", [&] { testTwinRowAnswer(fixture); }},
     };
     for (const auto &[since, name] : ratingSinceNames()) {
         cases.emplace_back("rating " + name, [&fixture, since = since] { testOneLibraryRatingSinceRead(fixture, since); });
@@ -4738,6 +4855,10 @@ int main(int argc, char **argv)
             for (const auto &[since, name] : ratingSinceNames()) {
                 testOneLibraryRatingSinceRead(fixture, since);
             }
+            return 0;
+        }
+        if (which == "twinrow") {
+            testTwinRowAnswer(fixture);
             return 0;
         }
         if (which == "genretiming") {
