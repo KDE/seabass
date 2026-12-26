@@ -386,28 +386,31 @@ std::vector<std::shared_ptr<const ImportAnalysis>> analyseFiles(const std::vecto
 namespace
 {
 
-// prepareTrackImport()'s work, on its bar.
-PreparedImport prepareTrackImportOn(const ImportRequest &request, const application::CancellationToken &cancel,
-                                    ImportBar &bar)
+// The plan of prepareTrackImport(), on its bar: the stick read, the
+// offered files walked and their tags read, planTrackImport() asked.
+PlannedImport planOn(const ImportRequest &request, const application::CancellationToken &cancel, ImportBar &bar)
 {
     const auto report = [&](ImportProgress::Step step, std::size_t done, std::size_t total, const std::string &file,
                             std::vector<std::string> inHand = {}) {
         bar.report({step, done, total, file, std::move(inHand)});
     };
     report(ImportProgress::Step::Stick, 0, 0, {});
-    PreparedImport prepared;
+    PlannedImport planned;
+    PlannedImport &prepared = planned;
     const std::string libraryPath =
         request.rekordboxPath.isEmpty() ? request.enginePath.toStdString() : request.rekordboxPath.toStdString();
     if (libraryPath.empty()) {
         prepared.refusal = "There is no stick to import onto.";
-        return prepared;
+        return planned;
     }
     const fs::path root = pathFromUtf8(libraryPath).parent_path();
-    const std::string rootText = pathToGenericUtf8(root);
+    planned.rootText = pathToGenericUtf8(root);
+    const std::string &rootText = planned.rootText;
 
     // The stick: its libraries, every row of them, every audio file.
     application::NullProgressReporter quiet;
-    const StickCatalogRead read = readAllStickCatalogs(libraryPath, quiet, cancel);
+    planned.read = readAllStickCatalogs(libraryPath, quiet, cancel);
+    const StickCatalogRead &read = planned.read;
     if (!read.failed.empty()) {
         std::string names;
         for (const std::string &name : read.failed) {
@@ -415,15 +418,15 @@ PreparedImport prepareTrackImportOn(const ImportRequest &request, const applicat
         }
         prepared.refusal = "This stick has a library that could not be read (" + names
                            + "). A track belongs in every library of a stick, so nothing is imported.";
-        return prepared;
+        return planned;
     }
     const std::vector<std::string> present = read.catalogs.present();
     if (present.empty()) {
         prepared.refusal = "This stick has no library to import tracks into.";
-        return prepared;
+        return planned;
     }
 
-    ImportTarget target;
+    ImportTarget &target = planned.target;
     target.stickRoot = pathToQString(root);
     target.coverReader = request.coverReader;
     target.analysisPlanned = static_cast<bool>(request.analyser);
@@ -435,7 +438,7 @@ PreparedImport prepareTrackImportOn(const ImportRequest &request, const applicat
         (format == "engine" ? target.enginePath : target.pioneerRoot) = path;
     }
 
-    domain::ImportStick stick;
+    domain::ImportStick &stick = planned.stick;
     stick.root = rootText;
     for (const auto *catalog : {&read.catalogs.rekordbox, &read.catalogs.engine, &read.catalogs.oneLibrary}) {
         if (*catalog) {
@@ -572,8 +575,36 @@ PreparedImport prepareTrackImportOn(const ImportRequest &request, const applicat
     tools.composed = [](const std::string &path) { return application::composedPathSpelling(path); };
     domain::ImportChoices choices;
     choices.importAnyway = request.importAnyway;
-    const domain::ImportPlan plan = planTrackImport(files, stick, tools, choices);
+    planned.plan = planTrackImport(files, stick, tools, choices);
     cancel.throwIfCancelled();
+    for (std::size_t i = 0; i < planned.plan.entries.size(); ++i) {
+        planned.entryOf.emplace(planned.plan.entries[i].offered.file.filePath, i);
+    }
+    return planned;
+}
+
+// prepareTrackImport()'s work, on its bar.
+PreparedImport prepareTrackImportOn(const ImportRequest &request, const application::CancellationToken &cancel,
+                                    ImportBar &bar)
+{
+    PlannedImport planned = planOn(request, cancel, bar);
+    PreparedImport prepared;
+    if (!planned.refusal.empty()) {
+        prepared.refusal = std::move(planned.refusal);
+        return prepared;
+    }
+    const StickCatalogRead &read = planned.read;
+    const ImportTarget &target = planned.target;
+    const std::string &rootText = planned.rootText;
+    const domain::ImportStick &stick = planned.stick;
+    const domain::ImportPlan &plan = planned.plan;
+#ifdef SEABASS_HAVE_TAGLIB
+    infrastructure::audio::TagLibMetadataProbe probe;
+    infrastructure::audio::TagLibTagReader tags;
+#else
+    application::NullTrackMetadataProbe probe;
+    application::NullTrackTagReader tags;
+#endif
 
     // What each library says of a file the stick has, for the files
     // offered that are on it already.
@@ -824,6 +855,15 @@ PreparedImport prepareTrackImportOn(const ImportRequest &request, const applicat
 }
 
 }  // namespace
+
+PlannedImport planTrackImportFor(const ImportRequest &request, const application::CancellationToken &cancel,
+                                 const ImportProgressSink &progress)
+{
+    ImportBar bar(progress);
+    PlannedImport planned = planOn(request, cancel, bar);
+    bar.end(ImportProgress::Step::Check);
+    return planned;
+}
 
 PreparedImport prepareTrackImport(const ImportRequest &request, const application::CancellationToken &cancel,
                                   const ImportProgressSink &progress)

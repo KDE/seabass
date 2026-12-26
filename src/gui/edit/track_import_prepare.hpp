@@ -17,7 +17,9 @@
 
 #include "application/ports/cancellation_token.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
+#include "domain/track_import_plan.hpp"
 #include "gui/edit/track_import_staging.hpp"
+#include "gui/stick_catalogs.hpp"
 
 namespace seabass::gui
 {
@@ -261,6 +263,27 @@ std::vector<std::shared_ptr<const ImportAnalysis>> analyseFiles(const std::vecto
                                                                 const application::CancellationToken &cancel,
                                                                 const ImportProgressSink &progress,
                                                                 std::vector<std::string> *whyNot = nullptr);
+
+// The plan of an import, before anything is staged: the stick as read,
+// where its files go, and planTrackImport()'s answer for each offered
+// file (entryOf: the index of its entry by its source path). `refusal`
+// says why there is no plan.
+struct PlannedImport
+{
+    std::string refusal;
+    StickCatalogRead read;
+    ImportTarget target;
+    std::string rootText;
+    domain::ImportStick stick;
+    domain::ImportPlan plan;
+    std::map<std::string, std::size_t> entryOf;
+};
+
+// prepareTrackImport() up to the plan: reads the stick and the offered
+// files, writes nothing. Not for the GUI thread; throws
+// application::OperationCancelled on a cancel.
+PlannedImport planTrackImportFor(const ImportRequest &request, const application::CancellationToken &cancel,
+                                 const ImportProgressSink &progress = {});
 
 // From what was dropped to the changes of one save: the offered folders
 // are walked, each file's tags read, the stick's libraries and audio
