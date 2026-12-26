@@ -90,6 +90,7 @@
 #include <functional>
 #include <iostream>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -273,6 +274,28 @@ public:
 
 private:
     std::function<void()> m_asked;
+};
+
+// A LineChange whose look at the stick before the save (beforeSave())
+// throws: an error, or the cancel a read stopped by Cancel throws (case 38).
+class LookThrowsChange : public LineChange
+{
+public:
+    LookThrowsChange(std::vector<std::string> files, bool cancel)
+        : LineChange(std::move(files), false, Line, QStringLiteral("test:look-throws")), m_cancel(cancel)
+    {
+    }
+    bool looksAtStickBeforeSave() const override { return true; }
+    void beforeSave(SaveContext &) override
+    {
+        if (m_cancel) {
+            throw application::OperationCancelled();
+        }
+        throw std::runtime_error("the look at the stick failed on purpose");
+    }
+
+private:
+    bool m_cancel;
 };
 
 // SQL run on a real database in rollback mode, as a player or Engine
@@ -4946,6 +4969,65 @@ int main(int argc, char **argv)
               c37 + ": both halves saved: " + error.toStdString());
         check(store.isRestorable(unfinished), c37 + ": the earlier unfinished save's backup is still there");
         std::cout << c37 << (cutOff ? " (and carried on)" : " (two halves over a torn note)") << " done\n";
+    }
+
+    // ---- 38. A look at the stick before the save that throws (#443) ---------------------------------------
+    // Nothing has landed when beforeSave() runs: an error there ends the
+    // save as a plain failure with its message, a cancel as a cancel. Not
+    // a save stopped nobody knows where: the stick byte for byte as it
+    // was, its backups and note included, nothing interrupted, the changes
+    // still staged, and Undo Last Save still takes back the save before.
+    if (runs(2)) {
+        Stick stick(scratch / "thirty-eight");
+        LibraryEditSession *session = open(QStringLiteral("lib-s5-38"), stick);
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        pulled = false;
+        session->stage(std::make_unique<LineChange>(stick.files(), false));
+        session->save();
+        const QString saved = finishOne(finished).value("error").toString();
+        check(saved.isEmpty() && session->canUndo() && stick.lines() == std::vector<int>{1, 1, 1},
+              "case 38: the first save: " + saved.toStdString());
+        // Every file on the stick but its log, which says what happened.
+        const auto files = [&] {
+            std::map<std::string, std::string> out;
+            for (const auto &entry : fs::recursive_directory_iterator(stick.root)) {
+                if (entry.is_regular_file() && entry.path().filename() != "seabass.log") {
+                    out[pathToUtf8(fs::relative(entry.path(), stick.root))] = read(entry.path());
+                }
+            }
+            return out;
+        };
+        const auto before = files();
+        for (const bool cancel : {false, true}) {
+            const std::string c38 = cancel ? "case 38b" : "case 38";
+            session->stage(std::make_unique<LookThrowsChange>(stick.files(), cancel));
+            session->stage(std::make_unique<LineChange>(stick.files(), false, "the second save\n", QStringLiteral("test:second")));
+            session->save();
+            const QVariantMap summary = finishOne(finished);
+            const QString error = summary.value("error").toString();
+            if (cancel) {
+                check(error.isEmpty() && summary.value("cancelled").toBool(), c38 + ": a cancel: " + error.toStdString());
+            } else {
+                check(error == QStringLiteral("the look at the stick failed on purpose"),
+                      c38 + ": a plain failure with the change's message: " + error.toStdString());
+            }
+            const auto after = files();
+            std::string differs;
+            for (const auto &[name, bytes] : after) {
+                differs += before.contains(name) ? (before.at(name) == bytes ? "" : " changed " + name) : " new " + name;
+            }
+            for (const auto &[name, bytes] : before) {
+                differs += after.contains(name) ? "" : " gone " + name;
+            }
+            check(differs.empty(), c38 + ": the stick as it was, byte for byte:" + differs);
+            check(!session->interruptedSave(), c38 + ": no interrupted save");
+            check(session->pendingCount() == 2, c38 + ": both changes still staged (" + std::to_string(session->pendingCount()) + ")");
+            check(session->canUndo(), c38 + ": Undo Last Save still offered");
+            session->discard();
+        }
+        const QString undone = undo(session).value("error").toString();
+        check(undone.isEmpty() && stick.asBefore(), "case 38: Undo Last Save takes back the first save: " + undone.toStdString());
+        std::cout << "case 38 (a look before the save that throws: failed or cancelled, nothing written) done\n";
     }
 
     infrastructure::setDurableStepFailureForTests(nullptr);
