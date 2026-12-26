@@ -3588,6 +3588,13 @@ if(TARGET seabass_edit)
     endif()
     add_test(NAME copy_cues_mirror_test COMMAND copy_cues_mirror_test)
 
+    # Engine cues on a row without a sample rate go in at the file's own (#433).
+    add_executable(engine_cue_unknown_rate_test tests/engine_cue_unknown_rate_test.cpp)
+    target_include_directories(engine_cue_unknown_rate_test PRIVATE src)
+    target_link_libraries(engine_cue_unknown_rate_test PRIVATE seabass_edit Qt6::Core DjInterop)
+    add_test(NAME engine_cue_unknown_rate_test COMMAND engine_cue_unknown_rate_test)
+    set_tests_properties(engine_cue_unknown_rate_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
+
     add_executable(save_backup_discard_under_lock_test tests/save_backup_discard_under_lock_test.cpp)
     target_include_directories(save_backup_discard_under_lock_test PRIVATE src)
     target_compile_definitions(save_backup_discard_under_lock_test PRIVATE

@@ -444,6 +444,18 @@ std::vector<Track> scanPath(std::unique_ptr<LibraryReader> reader, const std::st
     return tracks;
 }
 
+// An audio file's own sample rate, for Engine cues on a row without one.
+std::optional<double> sampleRateOfFile(const std::string &file)
+{
+#ifdef SEABASS_HAVE_TAGLIB
+    seabass::infrastructure::audio::TagLibMetadataProbe probe;
+#else
+    seabass::application::NullTrackMetadataProbe probe;
+#endif
+    const auto read = probe.read(file);
+    return read && read->sampleRate > 0 ? std::optional<double>(read->sampleRate) : std::nullopt;
+}
+
 // scanPath for an Engine library, with Engine's cues at each file's own
 // sample rate (docs/sync-after-rekordbox-export-plan.md, step 6b): a row
 // the player has not analysed yet records no rate, and without a source
@@ -1674,6 +1686,7 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
         int engineLoopsInLeadIn = 0;
         if (!toEngine.empty()) {
             seabass::infrastructure::engine::LibdjinteropEngineCueWriter writer(*resolved.enginePath);
+            writer.setSampleRateSource(sampleRateOfFile);
             auto record = engineBackupStoreOpt->backup({engineDbFile}, "sync");
             Console::info("");
             Console::info("backed up Engine to " + record.path);
@@ -2315,6 +2328,7 @@ int main(int argc, char **argv)
             };
 
             seabass::infrastructure::engine::LibdjinteropEngineCueWriter writer(target.path);
+            writer.setSampleRateSource(sampleRateOfFile);
             fs::path stickRoot = seabass::pathFromUtf8(target.path).parent_path();
             seabass::infrastructure::backup::FilesystemBackupStore backupStore(
                 seabass::pathToUtf8(seabass::infrastructure::paths::stickBackupsDir(stickRoot)));

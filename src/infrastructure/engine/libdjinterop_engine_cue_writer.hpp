@@ -36,8 +36,15 @@ public:
     using LeadInSource = std::function<std::optional<domain::Mp3LeadIn>(const std::string &filePath)>;
     void setLeadInSource(LeadInSource source) { m_leadInSource = std::move(source); }
 
+    // Who to ask for a file's sample rate when the row holds none (#433):
+    // the source the reader has, so that both place a cue alike. Without
+    // it, or an answer, 44.1 kHz, as the reader takes then.
+    using SampleRateSource = std::function<std::optional<double>(const std::string &filePath)>;
+    void setSampleRateSource(SampleRateSource source) { m_sampleRateSource = std::move(source); }
+
     // The Engine Library folder the rows' relative paths resolve against
-    // when the writer reads a file's lead-in. The library path by default.
+    // when the writer reads a file's lead-in or asks for its rate. The
+    // library path by default.
     // A save that writes through FormatWriteSession's scratch copy opens
     // the database there, where no audio exists, and passes the real
     // library folder (FormatWriteSession::realRoot()) here; without it
@@ -77,9 +84,8 @@ public:
 
     // The same write at a sample rate the caller read from the audio file,
     // for a row that does not record one: a row waiting for the player's
-    // analysis has no trackData, and writeHotCues() would then place
-    // every cue at its 44.1 kHz guess, 9% early in a 48 kHz file. A rate
-    // of 0 or less is refused (std::invalid_argument).
+    // analysis has no trackData, and writeHotCues() would ask for the
+    // rate again. A rate of 0 or less is refused (std::invalid_argument).
     void writeHotCuesAtSampleRate(const std::string &trackSourceId, const std::vector<domain::CuePoint> &cues,
                                   double sampleRateHz);
 
@@ -109,6 +115,10 @@ public:
 
 private:
     double shiftMsOf(djinterop::track &track);
+    // The row's audio file under the audio root, empty when it names none.
+    std::string audioFileOf(djinterop::track &track) const;
+    // The rate to place cues at on a row that holds none.
+    double rateForUnratedRow(djinterop::track &track) const;
     void writeCues(const std::string &trackSourceId, const std::vector<domain::CuePoint> &cues,
                    std::optional<double> knownSampleRate);
 
@@ -128,6 +138,7 @@ private:
 
     std::string m_engineLibraryPath;
     std::string m_audioRoot;
+    SampleRateSource m_sampleRateSource;
     int m_memoryCuesDroppedByLeadInShift = 0;
     int m_loopsDroppedByLeadInShift = 0;
     std::shared_ptr<LeadInShiftDrops> m_drops;

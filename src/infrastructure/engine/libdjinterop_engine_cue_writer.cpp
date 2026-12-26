@@ -5,11 +5,13 @@
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <optional>
 #include <stdexcept>
 
 #include <djinterop/djinterop.hpp>
 
+#include "application/ports/cancellation_token.hpp"
 #include "infrastructure/audio/mp3_lead_in_reader.hpp"
 #include "infrastructure/engine/engine_cue_label.hpp"
 #include "infrastructure/engine/engine_cue_timeline.hpp"
@@ -128,19 +130,46 @@ void LibdjinteropEngineCueWriter::writeHotCuesAtSampleRate(const std::string &tr
     writeCues(trackSourceId, cues, sampleRateHz);
 }
 
-double LibdjinteropEngineCueWriter::shiftMsOf(djinterop::track &track)
+std::string LibdjinteropEngineCueWriter::audioFileOf(djinterop::track &track) const
 {
     std::string relative;
     try {
         relative = track.relative_path();
     } catch (const std::exception &) {
-        // No path names no file: nothing to shift by.
+        // No path names no file.
     }
-    if (relative.empty() || !m_leadInSource) {
-        return 0.0;
+    if (relative.empty()) {
+        return {};
     }
     const std::string &audioRoot = m_audioRoot.empty() ? m_engineLibraryPath : m_audioRoot;
-    const std::string filePath = pathToUtf8((pathFromUtf8(audioRoot) / pathFromUtf8(relative)).lexically_normal());
+    return pathToUtf8((pathFromUtf8(audioRoot) / pathFromUtf8(relative)).lexically_normal());
+}
+
+double LibdjinteropEngineCueWriter::rateForUnratedRow(djinterop::track &track) const
+{
+    // As the reader does, with the same guess in the end: a cue that was
+    // read from this row goes back to the sample it came from.
+    if (const std::string file = audioFileOf(track); m_sampleRateSource && !file.empty()) {
+        try {
+            const std::optional<double> rate = m_sampleRateSource(file);
+            if (rate && std::isfinite(*rate) && *rate > 0.0) {
+                return *rate;
+            }
+        } catch (const application::OperationCancelled &) {
+            throw;
+        } catch (const std::exception &) {
+            // It cannot say.
+        }
+    }
+    return 44100.0;
+}
+
+double LibdjinteropEngineCueWriter::shiftMsOf(djinterop::track &track)
+{
+    const std::string filePath = audioFileOf(track);
+    if (filePath.empty() || !m_leadInSource) {
+        return 0.0;
+    }
     return shiftsCueTimeline(filePath, {}) ? engineCueShiftMs(m_leadInSource(filePath)) : 0.0;
 }
 
@@ -168,20 +197,17 @@ void LibdjinteropEngineCueWriter::writeCues(const std::string &trackSourceId,
     // row's: some tracks' sample_rate() throws even though set_hot_cues()
     // below works fine (same libdjinterop decoder quirk documented in the
     // Engine reader: it lives in a different blob than the one hot cues
-    // use). Fall back to 44.1kHz; see libdjinterop_engine_reader.cpp
-    // for the same reasoning.
-    double sampleRate = 44100.0;
-    if (knownSampleRate) {
-        sampleRate = *knownSampleRate;
-    } else {
+    // use), and a stored 0 is no rate. Then the file's.
+    std::optional<double> rowRate = knownSampleRate;
+    if (!rowRate) {
         try {
-            if (auto rate = track->sample_rate()) {
-                sampleRate = *rate;
-            }
+            rowRate = track->sample_rate();
         } catch (const std::exception &) {
-            // fall back to the default above
+            // Unreadable is no rate.
         }
     }
+    const double sampleRate =
+        rowRate && std::isfinite(*rowRate) && *rowRate > 0.0 ? *rowRate : rateForUnratedRow(*track);
 
     // The cues arrive on rekordbox's timeline; an MP3's are moved back
     // onto Engine's (#50, engine_cue_timeline.hpp), by the shift the

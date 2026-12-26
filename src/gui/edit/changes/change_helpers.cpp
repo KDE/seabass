@@ -387,6 +387,7 @@ void useSaveLeadIns(SaveContext &ctx, infrastructure::engine::LibdjinteropEngine
     }
     writer.countLeadInShiftDropsInto(leadIns.drops);
     writer.setLeadInSource([rates = leadIns.rates](const std::string &file) { return rates->cache.leadInOf(file); });
+    writer.setSampleRateSource([rates = leadIns.rates](const std::string &file) { return rates->cache.rateOf(file); });
 }
 
 std::optional<std::int64_t> engineId(const std::string &sourceId)
