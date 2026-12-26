@@ -83,7 +83,10 @@ TestCase {
     }
 
     function init() {
-        scratch = "/tmp/seabass-game-view-" + Math.floor(Math.random() * 1e9);
+        // In the test's own folder, which goes with the fixture.
+        const dir = stickFixture.scratchDirectory();
+        verify(dir.length > 0, "a scratch folder");
+        scratch = dir + "/game";
     }
 
     function test_titleOffersContinueOnlyWithASave() {
