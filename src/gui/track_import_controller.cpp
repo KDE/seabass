@@ -491,6 +491,7 @@ void TrackImportController::setProgress(const QString &step, int done, int total
 
 void TrackImportController::cancel()
 {
+    cancelPlaylistLook();
     if (m_busy) {
         m_saveMetRead = false;  // nothing to say of a run the person stopped
         m_cancel.cancel();
@@ -704,6 +705,8 @@ bool TrackImportController::attachSession(const QString &rekordboxPath, const QS
     LibraryEditSession *session =
         registry->sessionFor(registry->libraryIdForPath(rekordboxPath.isEmpty() ? enginePath : rekordboxPath));
     if (session != m_session) {
+        // A look was of the stick that went.
+        cancelPlaylistLook();
         if (m_session) {
             disconnect(m_session, nullptr, this, nullptr);
             if (m_session->saveOwed()) {
@@ -1024,25 +1027,63 @@ bool TrackImportController::lookForPlaylists(const QString &rekordboxPath, const
                                              const QVariantList &files)
 {
     ImportRequest request;
-    if (m_lookingForPlaylists || !requestFor(files, request)) {
+    if (!requestFor(files, request)) {
         return false;
     }
     request.rekordboxPath = rekordboxPath;
     request.enginePath = enginePath;
+    // Not while this import writes or prepares: the playlists it reads
+    // may be half written (the look takes the stick's lock as well, for
+    // any other writer).
+    const QString any = rekordboxPath.isEmpty() ? enginePath : rekordboxPath;
+    auto *registry = EditSessionRegistry::instance();
+    LibraryEditSession *writer = registry->sessionFor(stickIdOf(any));
+    if (m_busy || m_ahead || m_aheadFlushing || (writer && writer->writing())) {
+        setErrorMessage(tr("Tracks are being imported onto the stick now. Drop the folder again once that is done "
+                           "to look for its playlists."));
+        return false;
+    }
+    if (m_lookingForPlaylists) {
+        // The look in hand stops; this one starts once it has.
+        m_lookCancel.cancel();
+        m_lookQueued = std::move(request);
+        m_playlistImport.clear();
+        return true;
+    }
+    startPlaylistLook(std::move(request));
+    return true;
+}
+
+QString TrackImportController::stickIdOf(const QString &libraryPath) const
+{
+    return m_stickIdForTesting ? m_stickIdForTesting(libraryPath)
+                               : EditSessionRegistry::instance()->libraryIdForPath(libraryPath);
+}
+
+void TrackImportController::startPlaylistLook(ImportRequest request)
+{
     m_playlistImport.clear();
     m_lookCancel = application::CancellationToken();
-    m_lookingForPlaylists = true;
-    emit lookingForPlaylistsChanged();
+    m_lookStick = stickIdOf(request.rekordboxPath.isEmpty() ? request.enginePath : request.rekordboxPath);
+    if (!m_lookingForPlaylists) {
+        m_lookingForPlaylists = true;
+        emit lookingForPlaylistsChanged();
+    }
     // A read, as an offer's is (runRead()): it holds its own copies of the
     // request and the token.
     m_lookWatcher.setFuture(
-        runRead([request, cancel = m_lookCancel]() { return gui::lookForPlaylists(request, cancel); }));
-    return true;
+        runRead([request, cancel = m_lookCancel, hook = m_lookHookForTesting]() {
+            if (hook) {
+                hook(cancel);
+            }
+            return gui::lookForPlaylists(request, cancel);
+        }));
 }
 
 void TrackImportController::cancelPlaylistLook()
 {
     m_lookCancel.cancel();
+    m_lookQueued.reset();
     m_playlistImport.clear();
 }
 
@@ -1050,11 +1091,22 @@ void TrackImportController::onPlaylistsLooked()
 {
     QString thrown;
     PlaylistImportLook look = takeResult(m_lookWatcher, &thrown);
+    if (m_lookQueued) {
+        // Superseded by a drop that came while it ran.
+        ImportRequest next = std::move(*m_lookQueued);
+        m_lookQueued.reset();
+        startPlaylistLook(std::move(next));
+        return;
+    }
     m_lookingForPlaylists = false;
+    const QString any = look.request.rekordboxPath.isEmpty() ? look.request.enginePath : look.request.rekordboxPath;
     if (m_lookCancel.cancelled()) {
         m_playlistImport.clear();
     } else if (!thrown.isEmpty()) {
         m_playlistImport.setLook(std::nullopt, thrown);
+    } else if (m_lookStick.isEmpty() || stickIdOf(any) != m_lookStick) {
+        m_playlistImport.setLook(std::nullopt, tr("The stick changed while its playlists were looked at. Drop the "
+                                                  "folder again."));
     } else {
         m_playlistImport.setLook(std::move(look.section), QString::fromStdString(look.refusal));
     }
@@ -1465,7 +1517,7 @@ bool TrackImportController::stagePrepared(bool quiet)
         // What could refuse the staging below (a save writing, another
         // editor's changes, a lock) is ruled out by the batch that
         // waited having been staged here.
-        dropStaged();
+        dropStagedBatch();
         if (m_session->pendingCount() > 0) {
             setErrorMessage(tr("The import that waits could not be taken back to add to it."));
             return false;
@@ -1715,6 +1767,13 @@ bool TrackImportController::analyseUnanalysedAgain()
 }
 
 void TrackImportController::dropStaged()
+{
+    // The person takes the import back: a look for its playlists too.
+    cancelPlaylistLook();
+    dropStagedBatch();
+}
+
+void TrackImportController::dropStagedBatch()
 {
     if (m_session && !m_staged.empty() && !m_session->writing()) {
         const QStringList ids(m_staged.begin(), m_staged.end());
@@ -2983,7 +3042,7 @@ bool TrackImportController::dropStagedTrack(const QString &changeId)
     }
     if (!anyLeft) {
         // The last of it: the batch whole, the playlist it would make too.
-        dropStaged();
+        dropStagedBatch();
         return true;
     }
     for (const auto &change : batch) {

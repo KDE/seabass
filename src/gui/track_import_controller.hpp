@@ -462,6 +462,14 @@ public:
     // The look stops, and the model is left empty.
     Q_INVOKABLE void cancelPlaylistLook();
     PlaylistImportModel *playlistImport() { return &m_playlistImport; }
+    // For tests: called on the look's worker, with its token, before it
+    // reads anything (a case holds it there); and the identity of the stick
+    // a library path is on (EditSessionRegistry::libraryIdForPath unset).
+    void setPlaylistLookHookForTesting(std::function<void(const application::CancellationToken &)> hook)
+    {
+        m_lookHookForTesting = std::move(hook);
+    }
+    void setStickIdForTesting(std::function<QString(const QString &)> idOf) { m_stickIdForTesting = std::move(idOf); }
     bool lookingForPlaylists() const { return m_lookingForPlaylists; }
     // Takes the staged batch back.
     Q_INVOKABLE void dropStaged();
@@ -682,10 +690,20 @@ private:
     QFutureWatcher<PreparedImport> m_watcher;
     QFutureWatcher<PreparedReanalysis> m_reanalysisWatcher;
     void onPlaylistsLooked();
+    // dropStaged() without ending a look: for the import's own steps.
+    void dropStagedBatch();
+    void startPlaylistLook(ImportRequest request);
+    QString stickIdOf(const QString &libraryPath) const;
+    // The stick the look in hand reads (stickIdOf), and the drop that
+    // waits for it to stop.
+    QString m_lookStick;
+    std::optional<ImportRequest> m_lookQueued;
     PlaylistImportModel m_playlistImport;
     QFutureWatcher<PlaylistImportLook> m_lookWatcher;
     application::CancellationToken m_lookCancel;
     bool m_lookingForPlaylists = false;
+    std::function<void(const application::CancellationToken &)> m_lookHookForTesting;
+    std::function<QString(const QString &)> m_stickIdForTesting;
     application::CancellationToken m_cancel;
     // The offer being prepared, and the last one that was prepared: the
     // one the staged batch is of.

@@ -93,6 +93,7 @@
 #include "gui/track_import_analysis.hpp"
 #include "gui/track_import_controller.hpp"
 #include "gui/playlist_import_model.hpp"
+#include "hang_limit.hpp"
 #include "infrastructure/stick_job_gate_hold.hpp"
 #include "gui/unread_cues_text.hpp"
 #include "infrastructure/rekordbox/anlz_salvage.hpp"
@@ -8599,30 +8600,108 @@ int main(int argc, char **argv)
     }
 
     if (runs(6)) {
-        // 41. The look for playlists before an import (#461): off the GUI
-        //     thread, into the model; cancelled, it leaves the model empty.
-        //     Nothing is staged by it.
+        // 43. The look for playlists before an import (#461): off the GUI
+        //     thread, into the model. Nothing is staged by it.
         controller.resultClosed();
         session->discard();
         writeWav(computer / "Listed" / "l one.wav", 44100, 170);
         writeWav(computer / "Listed" / "l two.wav", 44100, 171);
         std::ofstream(computer / "Listed" / "Both.m3u") << "l one.wav\nl two.wav\n";
+        writeWav(computer / "Listed2" / "l three.wav", 44100, 172);
+        std::ofstream(computer / "Listed2" / "Other.m3u") << "l three.wav\n";
         const QVariantList listed{pathToQString(computer / "Listed")};
+        const QVariantList listed2{pathToQString(computer / "Listed2")};
         PlaylistImportModel *found = controller.playlistImport();
         QSignalSpy looked(&controller, &TrackImportController::playlistLookFinished);
+        const auto lookEnded = [&] {
+            return waitFor(&controller, &TrackImportController::playlistLookFinished,
+                           [&] { return !controller.lookingForPlaylists(); });
+        };
         assert(controller.lookForPlaylists(pioneer, engine, listed));
         assert(controller.lookingForPlaylists());
-        assert(waitFor(&controller, &TrackImportController::playlistLookFinished, [&] { return !controller.lookingForPlaylists(); }));
+        assert(lookEnded());
         assert(found->count() == 1 && found->ready() && found->refusal().isEmpty());
         assert(found->data(found->index(0), PlaylistImportModel::WantedNameRole).toString() == QLatin1String("Both"));
         assert(found->data(found->index(0), PlaylistImportModel::TracksRole).toInt() == 2);
         assert(session->pendingCount() == 0 && !controller.busy());
+        std::cout << "case 43 (the look for playlists: the model filled, nothing staged) OK\n";
+
+        // 43b. Held on its worker until its token says stop: each way of
+        //      stopping it ends it, and the model stays empty.
+        std::atomic<bool> entered{false};
+        std::atomic<bool> sawCancel{false};
+        std::atomic<int> holds{0};
+        std::atomic<bool> letGo{false};
+        controller.setPlaylistLookHookForTesting([&](const application::CancellationToken &token) {
+            if (holds.fetch_add(1) > 0) {
+                return;  // only the first look of a round is held
+            }
+            entered = true;
+            seabass::tests::holdUntil("the held playlist look", [&] { return token.cancelled() || letGo.load(); });
+            sawCancel = token.cancelled();
+        });
+        const auto heldLook = [&](const QVariantList &files) {
+            entered = false;
+            sawCancel = false;
+            holds = 0;
+            letGo = false;
+            assert(controller.lookForPlaylists(pioneer, engine, files));
+            seabass::tests::holdUntil("the look reaching its hook", [&] { return entered.load(); });
+        };
+        const std::vector<std::pair<const char *, std::function<void()>>> stops = {
+            {"cancelPlaylistLook", [&] { controller.cancelPlaylistLook(); }},
+            {"cancel", [&] { controller.cancel(); }},
+            {"dropStaged", [&] { controller.dropStaged(); }},
+        };
+        for (const auto &[name, stop] : stops) {
+            heldLook(listed);
+            assert(controller.lookingForPlaylists());
+            stop();
+            assert(lookEnded());
+            if (!sawCancel || found->count() != 0 || controller.lookingForPlaylists()) {
+                std::cerr << "case 43b: " << name << " did not end the look\n";
+                assert(false);
+            }
+        }
+        std::cout << "case 43b (a held look ended by cancelPlaylistLook, cancel and dropStaged) OK\n";
+
+        // 43c. A second drop while one is looked at: the first stops, the
+        //      second is looked at, one finish for both.
         looked.clear();
-        assert(controller.lookForPlaylists(pioneer, engine, listed));
+        heldLook(listed);
+        assert(controller.lookForPlaylists(pioneer, engine, listed2));
+        assert(lookEnded());
+        assert(sawCancel && looked.count() == 1);
+        assert(found->count() == 1);
+        assert(found->data(found->index(0), PlaylistImportModel::WantedNameRole).toString() == QLatin1String("Other"));
+        // Right after a cancel, too: the drop is not lost.
+        heldLook(listed);
         controller.cancelPlaylistLook();
-        assert(looked.count() == 1 || looked.wait(60000));
-        assert(found->count() == 0 && !controller.lookingForPlaylists() && session->pendingCount() == 0);
-        std::cout << "case 41 (the look for playlists: the model filled; cancelled, empty) OK\n";
+        assert(controller.lookForPlaylists(pioneer, engine, listed2));
+        assert(lookEnded() && found->count() == 1);
+        std::cout << "case 43c (a drop while a look runs, or right after a cancel, is looked at) OK\n";
+
+        // 43d. Another stick there by the end of the look: its answer goes.
+        heldLook(listed);
+        controller.setStickIdForTesting([](const QString &) { return QStringLiteral("another stick"); });
+        letGo = true;
+        assert(lookEnded());
+        assert(!sawCancel && found->count() == 0 && !found->refusal().isEmpty());
+        controller.setStickIdForTesting({});
+        controller.setPlaylistLookHookForTesting({});
+        std::cout << "case 43d (another stick by the end of the look: its answer dropped) OK\n";
+
+        // 43e. Not while tracks are imported onto the stick: refused, said.
+        assert(controller.importFiles(pioneer, engine, listed, QString(), false));
+        assert(controller.busy());
+        assert(!controller.lookForPlaylists(pioneer, engine, listed2));
+        assert(!controller.errorMessage().isEmpty() && !controller.lookingForPlaylists());
+        assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return !controller.busy(); }));
+        controller.resultClosed();
+        controller.dropStaged();
+        session->discard();
+        assert(session->pendingCount() == 0);
+        std::cout << "case 43e (a look while an import is prepared: refused with a text) OK\n";
 
         // 40. Not everything fits on the stick (#359): asked first, nothing
         //     staged or copied until the answer. The room for tracks is set
