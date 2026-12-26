@@ -647,6 +647,16 @@ std::vector<domain::Track> KaitaiRekordboxReader::readCatalog(application::Progr
     // PIONEER folder itself (#87).
     const std::string stickRoot = paths::normalStickRootForCatalogPath(m_pioneerRoot);
 
+    // One damaged row in a lookup table must not stop the whole list (#506).
+    // Kaitai parses a row's strings when the row body is first touched, so a
+    // bogus string length throws from row->body() and the row's id is not
+    // readable either. The row is skipped and named on stderr; a track that
+    // points at it finds no row: a genre then comes back genreUnread (the
+    // "could not be read" state), the other names stay empty.
+    const auto warnDamagedRow = [](const char *table, const std::exception &e) {
+        std::cerr << "warning: export.pdb " << table << " row is damaged and was skipped: " << e.what() << "\n";
+    };
+
     // Artist names live in their own normalized table; track rows only
     // carry an artist_id foreign key into it.
     std::unordered_map<uint32_t, std::string> artistNameById;
@@ -660,11 +670,15 @@ std::vector<domain::Track> KaitaiRekordboxReader::readCatalog(application::Progr
                     if (!row->present()) {
                         continue;
                     }
-                    auto *rowArtist = dynamic_cast<Pdb::artist_row_t *>(row->body());
-                    if (!rowArtist) {
-                        continue;
+                    try {
+                        auto *rowArtist = dynamic_cast<Pdb::artist_row_t *>(row->body());
+                        if (!rowArtist) {
+                            continue;
+                        }
+                        artistNameById[rowArtist->id()] = sqlText(rowArtist->name());
+                    } catch (const std::exception &e) {
+                        warnDamagedRow("artists", e);
                     }
-                    artistNameById[rowArtist->id()] = sqlText(rowArtist->name());
                 }
             }
         });
@@ -685,11 +699,15 @@ std::vector<domain::Track> KaitaiRekordboxReader::readCatalog(application::Progr
                     if (!row->present()) {
                         continue;
                     }
-                    auto *rowAlbum = dynamic_cast<Pdb::album_row_t *>(row->body());
-                    if (!rowAlbum) {
-                        continue;
+                    try {
+                        auto *rowAlbum = dynamic_cast<Pdb::album_row_t *>(row->body());
+                        if (!rowAlbum) {
+                            continue;
+                        }
+                        albumNameById[rowAlbum->id()] = sqlText(rowAlbum->name());
+                    } catch (const std::exception &e) {
+                        warnDamagedRow("albums", e);
                     }
-                    albumNameById[rowAlbum->id()] = sqlText(rowAlbum->name());
                 }
             }
         });
@@ -708,11 +726,15 @@ std::vector<domain::Track> KaitaiRekordboxReader::readCatalog(application::Progr
                     if (!row->present()) {
                         continue;
                     }
-                    auto *rowGenre = dynamic_cast<Pdb::genre_row_t *>(row->body());
-                    if (!rowGenre) {
-                        continue;
+                    try {
+                        auto *rowGenre = dynamic_cast<Pdb::genre_row_t *>(row->body());
+                        if (!rowGenre) {
+                            continue;
+                        }
+                        genreNameById[rowGenre->id()] = sqlText(rowGenre->name());
+                    } catch (const std::exception &e) {
+                        warnDamagedRow("genres", e);
                     }
-                    genreNameById[rowGenre->id()] = sqlText(rowGenre->name());
                 }
             }
         });
@@ -731,11 +753,15 @@ std::vector<domain::Track> KaitaiRekordboxReader::readCatalog(application::Progr
                     if (!row->present()) {
                         continue;
                     }
-                    auto *rowKey = dynamic_cast<Pdb::key_row_t *>(row->body());
-                    if (!rowKey) {
-                        continue;
+                    try {
+                        auto *rowKey = dynamic_cast<Pdb::key_row_t *>(row->body());
+                        if (!rowKey) {
+                            continue;
+                        }
+                        keyNameById[rowKey->id()] = sqlText(rowKey->name());
+                    } catch (const std::exception &e) {
+                        warnDamagedRow("keys", e);
                     }
-                    keyNameById[rowKey->id()] = sqlText(rowKey->name());
                 }
             }
         });
@@ -754,11 +780,15 @@ std::vector<domain::Track> KaitaiRekordboxReader::readCatalog(application::Progr
                     if (!row->present()) {
                         continue;
                     }
-                    auto *rowArtwork = dynamic_cast<Pdb::artwork_row_t *>(row->body());
-                    if (!rowArtwork) {
-                        continue;
+                    try {
+                        auto *rowArtwork = dynamic_cast<Pdb::artwork_row_t *>(row->body());
+                        if (!rowArtwork) {
+                            continue;
+                        }
+                        artworkPathById[rowArtwork->id()] = sqlText(rowArtwork->path());
+                    } catch (const std::exception &e) {
+                        warnDamagedRow("artwork", e);
                     }
-                    artworkPathById[rowArtwork->id()] = sqlText(rowArtwork->path());
                 }
             }
         });
