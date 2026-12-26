@@ -4,8 +4,10 @@
 
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -25,16 +27,30 @@ std::vector<domain::DeletedTrack> deletedTracks(const BaselineMoreReading &readi
 // The same, read from the stick; none from a companion that does not read.
 std::vector<domain::DeletedTrack> deletedTracks(const std::filesystem::path &stickRoot);
 
-// Whether `a` and `b`, two stick-relative paths, are one file's by their
-// letters: not when they differ in how an accent is written (#473).
-bool sameDeletedFile(const std::string &a, const std::string &b);
+// Files by their stick-relative paths. A path is one of them by its letters:
+// not when it differs in how an accent is written (#473). Each path is made
+// a key once.
+class DeletedFiles
+{
+public:
+    void add(const std::string &stickRelativePath);
+    bool holds(const std::string &stickRelativePath) const;
+
+    // How many paths were made a key so far, in this process.
+    static std::uint64_t keysComputedForTesting();
+
+private:
+    std::map<std::string, std::vector<std::string>> m_byKey;
+};
 
 // Notes `tracks` as deleted, each in place of an earlier note of the same
 // file. The other lines stay. `beforeWrite` and `error` as for
 // writeRekordboxBaselineMoreKind(): false, and nothing written, when the
-// companion cannot be read or is a newer Seabass's.
+// companion cannot be read or is a newer Seabass's. `replacedDamaged`: a
+// damaged one was there, and what it noted before is gone.
 bool noteTracksDeleted(const std::filesystem::path &stickRoot, const std::vector<domain::DeletedTrack> &tracks,
-                       const std::function<void(const std::string &)> &beforeWrite, std::string *error);
+                       const std::function<void(const std::string &)> &beforeWrite, std::string *error,
+                       bool *replacedDamaged = nullptr);
 
 // The track at `stickRelativePath` is on the stick again because the DJ
 // wants it there: its note goes. True without a write when there is none.

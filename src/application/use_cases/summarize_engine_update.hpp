@@ -30,6 +30,12 @@ std::string engineUpdateNeedName(EngineUpdateNeed need);
 // the page shows them, and Sync can do nothing about them.
 bool engineUpdateTouchesLibrary(const domain::EngineUpdateProposal &proposal);
 
+// Whether some of that waits to be synced: not what is only about tracks
+// the DJ deleted (EngineUpdateItemHeader::forDeletedTrack), which is left
+// unticked and offered at every Sync. The record must not ask this one: it
+// would take a track left alone for one that was decided on.
+bool engineUpdateWaitsForLibrary(const domain::EngineUpdateProposal &proposal);
+
 // Whether a question or a refusal about the library stays open, whatever its
 // sides; not a cue's, a beat grid's or a waveform's.
 bool engineUpdateLeavesOpen(const domain::EngineUpdateProposal &proposal);

@@ -289,6 +289,7 @@ BaselineMoreReading readRekordboxBaselineMore(const std::filesystem::path &stick
         reading.lines = std::move(parsed->lines);
     } else if (!companionError.empty()) {
         reading.companion = BaselineMoreReading::File::Damaged;
+        reading.newerVersion = otherVersion;
         reading.error = companionError;
         reading.companionUnreadable = unreadable;
         reading.companionOtherVersion = otherVersion;

@@ -1303,7 +1303,10 @@ bool leavesOpen(const std::vector<Row> &rows, const RecordPlan &record)
             return std::any_of(conflicts.begin(), conflicts.end(),
                                [&](const auto *conflict) { return open(conflict->header.key); });
         }
+        // Nor what is only about a track the DJ deleted: who took it out is
+        // known, and it is left alone at every Sync.
         return RekordboxExportSyncListModel::writable(row.section) && !genreQuestions.count(row.fromConflictUid)
+            && !row.header.forDeletedTrack
             && open(row.header.key);
     });
 }
@@ -1761,7 +1764,7 @@ bool RekordboxExportSyncController::onlyCues() const
 
 bool RekordboxExportSyncController::cuesDiffer() const
 {
-    if (!m_analysis || application::engineUpdateTouchesLibrary(m_analysis->proposal)) {
+    if (!m_analysis || application::engineUpdateWaitsForLibrary(m_analysis->proposal)) {
         return false;
     }
     const auto &p = m_analysis->proposal;

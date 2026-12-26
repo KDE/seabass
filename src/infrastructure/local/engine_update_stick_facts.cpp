@@ -63,6 +63,9 @@ application::EngineUpdateStickFacts readEngineUpdateStickFacts(const std::string
         facts.recordedGenres = genres.byTrack;
         // Free lines: they count whatever the record is.
         facts.deletedTracks = deletedTracks(more);
+        if (more.companion == BaselineMoreReading::File::Damaged) {
+            facts.deletionNotes = more.newerVersion ? domain::DeletionNotes::NewerSeabass : domain::DeletionNotes::Unreadable;
+        }
     }
     if (facts.baseline && !facts.baseline->authorUnknown) {
         facts.baseline->authorUnknown = savedSinceRecordInStep(pathFromUtf8(facts.stickRoot));

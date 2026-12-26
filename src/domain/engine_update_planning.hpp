@@ -167,6 +167,10 @@ enum class EngineUpdateReason {
     // one that may be it (EngineUpdateInput::deletedBefore): offered
     // unticked.
     DeletedBefore,
+    // rekordbox lists a new track, and what the DJ deleted from the stick
+    // could not be read (EngineUpdateInput::deletionNotes): offered
+    // unticked, since it may be one of those.
+    DeletionsUnread,
 };
 
 // A track the DJ deleted from the stick, as it was then.
@@ -179,11 +183,22 @@ struct DeletedTrack
     std::string stickRelativePath;
 };
 
+// Whether the stick says which tracks the DJ deleted (none is an answer).
+enum class DeletionNotes
+{
+    Known,
+    Unreadable,    // the file is there, damaged or not readable now
+    NewerSeabass,  // a newer Seabass wrote it
+};
+
 // What that says of a track rekordbox lists now.
 struct DeletedBefore
 {
     std::string day;    // "25 December", empty: not known
     bool sure = false;  // the same track; else it only may be
+    // Not sure, and found by artist, title and length: the deleted file had
+    // another path. rekordbox names folders after tags, which may change.
+    bool elsewhere = false;
 };
 
 // One cue item a cue row covers (rekordbox_baseline.hpp's cue keys).
@@ -221,6 +236,10 @@ struct EngineUpdateItemHeader
     // declined item is recorded with in RekordboxBaseline::declined, and
     // what that record is compared against on the next plan.
     std::string rekordboxState;
+    // Only about tracks the DJ deleted (DeletedBefore): such an add, what
+    // needs it, and a playlist with nothing else in it. Offered, and
+    // nothing that waits to be synced.
+    bool forDeletedTrack = false;
     // Cue rows only (CueEdit, and a conflict whose key is a cue key):
     // every cue item the row covers, key and rekordboxState above being
     // the first of them. A cue write replaces a track's whole cue set,
@@ -509,6 +528,7 @@ struct EngineUpdateProposal
 {
     bool hasBaseline = false;
     bool authorUnknown = false;  // the record's own (RekordboxBaseline::authorUnknown)
+    DeletionNotes deletionNotes = DeletionNotes::Known;  // EngineUpdateInput's own
     std::uint64_t baselineSequence = 0;
     std::uint64_t currentSequence = 0;
 
@@ -668,6 +688,9 @@ struct EngineUpdateInput
     // may have, by exact stick-relative path. An add of one is unticked,
     // and so is what needs it.
     std::map<std::string, DeletedBefore> deletedBefore;
+    // Not Known: what the DJ deleted could not be read, and every add is
+    // unticked.
+    DeletionNotes deletionNotes = DeletionNotes::Known;
 };
 
 // #361: Engine's playlist that holds tracks and playlists at once is a

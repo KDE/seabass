@@ -300,7 +300,7 @@ void testDeletedBefore()
     const std::string path = "Contents/A/a.mp3";
     const DeletedTrack gone{"2001-12-25", "Artist", "a.mp3", 201.0, path};
     const auto ask = [&](const DeletedTrack &deleted, const Track &now, const std::string &at) {
-        return application::deletedBefore({deleted}, now, at);
+        return application::DeletedTracks({deleted}).find(now, at);
     };
     const Track same = track("rekordbox", "1", "/media/me/STICK/" + path);
     const auto it = ask(gone, same, path);
@@ -312,8 +312,24 @@ void testDeletedBefore()
     thisYear.date = "soon";
     assert(ask(thisYear, same, path)->sure && ask(thisYear, same, path)->day.empty());
 
-    // Another path is another track, whatever its tags say.
-    assert(!ask(gone, same, "Contents/A/b.mp3"));
+    // At another path with its artist, title and length: it may be it,
+    // under a folder rekordbox names after an album changed since.
+    const auto elsewhere = ask(gone, same, "Contents/A/New Album/a.mp3");
+    assert(elsewhere && !elsewhere->sure && elsewhere->elsewhere);
+    for (int differs = 0; differs < 4; ++differs) {
+        Track some = same;
+        DeletedTrack was = gone;
+        if (differs == 0) {
+            some.title = "Other";
+        } else if (differs == 1) {
+            some.artist = "Someone";
+        } else if (differs == 2) {
+            some.durationSeconds = 320.0;
+        } else {
+            was.lengthSeconds = 0.0;
+        }
+        assert(!ask(was, some, "Contents/A/New Album/a.mp3") && "another path and not all three: another track");
+    }
     // Nothing of it but the path: another track.
     Track other = same;
     other.title = "Other";
@@ -357,11 +373,12 @@ void testDeletedBefore()
             const std::string &why = add.header.reasonText;
             if (add.rekordbox.sourceId == "1") {
                 assert(!add.header.checkedByDefault && add.header.reason == EngineUpdateReason::DeletedBefore);
-                assert(why == "You deleted this track on 25 December 2001. rekordbox has exported it again.");
+                assert(why == "You deleted this track on 25 December 2001. rekordbox has exported it again. Tick it to have it in "
+                              "Engine DJ.");
             } else if (add.rekordbox.sourceId == "2") {
                 assert(!add.header.checkedByDefault && add.header.reason == EngineUpdateReason::DeletedBefore);
                 assert(why == "You deleted a track with this file name on 25 December 2001. Seabass cannot tell whether "
-                              "this is the same one.");
+                              "this is the same one. Tick it to have it in Engine DJ.");
             } else {
                 assert(add.header.checkedByDefault && add.header.reason != EngineUpdateReason::DeletedBefore);
             }
@@ -371,7 +388,9 @@ void testDeletedBefore()
         assert(p.membership.size() == 3);
         for (const auto &member : p.membership) {
             assert(member.header.checkedByDefault == (member.track.sourceId == "3"));
+            assert(member.header.forDeletedTrack != (member.track.sourceId == "3"));
         }
+        assert(!p.playlistsToCreate[0].header.forDeletedTrack);
         assert(p.playlistsToCreate.size() == 1 && p.playlistsToCreate[0].header.checkedByDefault);
     };
     check(EngineUpdatePlanner::plan(buildEngineUpdateInput(rekordbox, {}, facts)));
@@ -389,6 +408,81 @@ void testDeletedBefore()
     facts.deletedTracks.clear();
     const auto without = EngineUpdatePlanner::plan(buildEngineUpdateInput(rekordbox, {}, facts));
     assert(without.tracksToAdd.size() == 2 && without.engineOwnKept.size() == 1);
+
+    // A playlist of nothing but deleted tracks is unticked with them, and so
+    // is the folder that holds only that; one that rekordbox keeps empty is
+    // created as ever.
+    facts.baseline.reset();
+    facts.deletedTracks = {gone};
+    facts.rekordboxPlaylists = {{"Folder", true, 3}, {"Folder/Gone", false, 7, 3}, {"List", false, 8}, {"Empty", false, 9}};
+    const std::vector<Track> apart = {track("rekordbox", "1", root + "/" + path, {{"Folder/Gone", 0}}),
+                                      track("rekordbox", "3", root + "/Contents/C/c.mp3", {{"List", 0}})};
+    const auto lists = EngineUpdatePlanner::plan(buildEngineUpdateInput(apart, {}, facts));
+    assert(lists.playlistsToCreate.size() == 4);
+    for (const auto &create : lists.playlistsToCreate) {
+        const bool onlyDeleted = create.path.rfind("Folder", 0) == 0;
+        assert(create.header.checkedByDefault != onlyDeleted && create.header.forDeletedTrack == onlyDeleted);
+    }
+}
+
+// What the DJ deleted cannot be read: no new track is ticked, each says
+// why, and the page says it once above them. They still wait to be synced.
+void testDeletionsUnread()
+{
+    const std::string root = "/media/me/STICK";
+    EngineUpdateStickFacts facts;
+    facts.stickRoot = root;
+    facts.rekordboxPlaylists = {{"List", false, 7}};
+    facts.currentSequence = 15132;
+    const std::vector<Track> rekordbox = {track("rekordbox", "1", root + "/Contents/A/a.mp3", {{"List", 0}})};
+    const std::string said = "could not read which tracks you deleted";
+    const std::string newer = "Update Seabass, or look through";
+    const auto known = EngineUpdatePlanner::plan(buildEngineUpdateInput(rekordbox, {}, facts));
+    assert(known.tracksToAdd.at(0).header.checkedByDefault);
+    assert(application::engineUpdateIntroText(known).find(said) == std::string::npos);
+    facts.deletionNotes = domain::DeletionNotes::Unreadable;
+    for (const bool recorded : {false, true}) {
+        if (recorded) {
+            facts.baseline = RekordboxBaseline{};
+            facts.baseline->pdbSequence = 15000;
+        }
+        const auto p = EngineUpdatePlanner::plan(buildEngineUpdateInput(rekordbox, {}, facts));
+        const auto &header = p.tracksToAdd.at(0).header;
+        assert(!header.checkedByDefault && header.reason == EngineUpdateReason::DeletionsUnread && !header.forDeletedTrack);
+        assert(header.reasonText.find(said) != std::string::npos);
+        assert(p.membership.size() == 1 && !p.membership[0].header.checkedByDefault && !p.membership[0].header.forDeletedTrack);
+        assert(application::engineUpdateIntroText(p).find(said) != std::string::npos);
+    }
+    facts.deletionNotes = domain::DeletionNotes::NewerSeabass;
+    const auto later = EngineUpdatePlanner::plan(buildEngineUpdateInput(rekordbox, {}, facts));
+    assert(!later.tracksToAdd.at(0).header.checkedByDefault);
+    assert(application::engineUpdateIntroText(later).find(newer) != std::string::npos);
+    // Nothing new on the stick: nothing to say.
+    facts.baseline.reset();
+    facts.deletionNotes = domain::DeletionNotes::Unreadable;
+    assert(application::engineUpdateIntroText(EngineUpdatePlanner::plan(buildEngineUpdateInput({}, {}, facts))).find(said)
+           == std::string::npos);
+}
+
+// Each path is made a key once, whatever the number of notes: 20,000 tracks
+// against 1,000 of them were 20 million (tens of seconds).
+void testDeletedCost()
+{
+    const std::string root = "/media/me/STICK";
+    EngineUpdateStickFacts facts;
+    facts.stickRoot = root;
+    std::vector<Track> rekordbox;
+    for (int i = 0; i < 20000; ++i) {
+        rekordbox.push_back(track("rekordbox", std::to_string(i + 1), root + "/Contents/" + std::to_string(i) + ".mp3"));
+    }
+    for (int i = 0; i < 1000; ++i) {
+        facts.deletedTracks.push_back({"2001-12-25", "Artist", std::to_string(i) + ".mp3", 201.0, "Contents/" + std::to_string(i) + ".mp3"});
+    }
+    const std::uint64_t before = application::DeletedTracks::keysComputedForTesting();
+    const auto in = buildEngineUpdateInput(std::move(rekordbox), {}, std::move(facts));
+    const std::uint64_t keys = application::DeletedTracks::keysComputedForTesting() - before;
+    std::cout << "20000 tracks, 1000 deleted: " << keys << " keys\n";
+    assert(in.deletedBefore.size() == 1000 && keys == 21000);
 }
 
 }  // namespace
@@ -402,6 +496,8 @@ int main()
     testTracksChildrenFold();
     testFileExistsUnder();
     testDeletedBefore();
+    testDeletionsUnread();
+    testDeletedCost();
     std::cout << "plan_engine_update_test: all passed\n";
     return 0;
 }

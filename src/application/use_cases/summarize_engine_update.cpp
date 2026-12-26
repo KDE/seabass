@@ -38,16 +38,33 @@ bool libraryQuestion(const domain::EngineUpdateConflict &c)
 
 }  // namespace
 
-bool engineUpdateTouchesLibrary(const domain::EngineUpdateProposal &p)
+namespace
+{
+
+bool hasLibraryRow(const domain::EngineUpdateProposal &p, bool (*counts)(const domain::EngineUpdateItemHeader &))
 {
     // A refusal by its two empty sides (nothing to choose).
     const bool libraryConflict = std::any_of(p.conflicts.begin(), p.conflicts.end(), [](const auto &c) {
         const bool refusal = c.rekordboxChoice.empty() && c.engineChoice.empty();
         return !refusal && libraryQuestion(c);
     });
-    return libraryConflict || !p.playlistsToCreate.empty() || !p.tracksToAdd.empty() || !p.playlistsToRename.empty()
-        || !p.membership.empty() || !p.metadataToEngine.empty() || !p.playlistsToDelete.empty()
-        || !p.tracksToRemove.empty() || !p.restoresToRekordbox.empty();
+    const auto any = [counts](const auto &rows) {
+        return std::any_of(rows.begin(), rows.end(), [counts](const auto &row) { return counts(row.header); });
+    };
+    return libraryConflict || any(p.playlistsToCreate) || any(p.tracksToAdd) || any(p.playlistsToRename) || any(p.membership)
+        || any(p.metadataToEngine) || any(p.playlistsToDelete) || any(p.tracksToRemove) || any(p.restoresToRekordbox);
+}
+
+}  // namespace
+
+bool engineUpdateTouchesLibrary(const domain::EngineUpdateProposal &p)
+{
+    return hasLibraryRow(p, [](const domain::EngineUpdateItemHeader &) { return true; });
+}
+
+bool engineUpdateWaitsForLibrary(const domain::EngineUpdateProposal &p)
+{
+    return hasLibraryRow(p, [](const domain::EngineUpdateItemHeader &header) { return !header.forDeletedTrack; });
 }
 
 bool engineUpdateLeavesOpen(const domain::EngineUpdateProposal &p)
@@ -57,7 +74,7 @@ bool engineUpdateLeavesOpen(const domain::EngineUpdateProposal &p)
 
 EngineUpdateNeed summarizeEngineUpdate(const domain::EngineUpdateProposal &tracksStagePlan, std::uint64_t engineCounter)
 {
-    if (engineUpdateTouchesLibrary(tracksStagePlan)) {
+    if (engineUpdateWaitsForLibrary(tracksStagePlan)) {
         return EngineUpdateNeed::Library;
     }
     if (tracksStagePlan.hasBaseline) {

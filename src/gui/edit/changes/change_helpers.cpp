@@ -1205,7 +1205,7 @@ namespace
 {
 
 constexpr const char *DeletedNotesKey = "deleted-tracks:noted";
-using DeletedNotes = std::vector<domain::DeletedTrack>;
+using DeletedNotes = infrastructure::local::DeletedFiles;
 
 }  // namespace
 
@@ -1213,11 +1213,20 @@ bool noteThatTheyWereDeleted(SaveContext &ctx, const std::filesystem::path &stic
                              const std::vector<domain::DeletedTrack> &tracks, const std::string &label, std::string *why)
 {
     const auto beforeWrite = [&](const std::string &file) { ctx.backupOnceRemovable(file, label); };
-    if (!infrastructure::local::noteTracksDeleted(stickRoot, tracks, beforeWrite, why)) {
+    bool replacedDamaged = false;
+    if (!infrastructure::local::noteTracksDeleted(stickRoot, tracks, beforeWrite, why, &replacedDamaged)) {
         return false;
     }
+    if (replacedDamaged) {
+        ctx.log().record(label + ": the stick's note of deleted tracks was damaged, and is begun again");
+        ctx.addSummaryNote(QStringLiteral("The stick's note of the tracks you deleted earlier was damaged, so Seabass began a "
+                                          "new one. If rekordbox exports one of those again, Sync after rekordbox Export "
+                                          "offers it as a new track: untick it there."));
+    }
     if (auto *notes = ctx.sharedForWholeSaveIfPresent<DeletedNotes>(DeletedNotesKey)) {
-        notes->insert(notes->end(), tracks.begin(), tracks.end());
+        for (const domain::DeletedTrack &track : tracks) {
+            notes->add(track.stickRelativePath);
+        }
     }
     return true;
 }
@@ -1231,11 +1240,13 @@ void forgetThatItWasDeleted(SaveContext &ctx, const std::string &filePath, const
     }
     const std::filesystem::path stickRoot = pathFromUtf8(root);
     const auto &notes = ctx.sharedForWholeSave<DeletedNotes>(DeletedNotesKey, [&] {
-        return std::make_unique<DeletedNotes>(infrastructure::local::deletedTracks(stickRoot));
+        auto noted = std::make_unique<DeletedNotes>();
+        for (const domain::DeletedTrack &track : infrastructure::local::deletedTracks(stickRoot)) {
+            noted->add(track.stickRelativePath);
+        }
+        return noted;
     });
-    if (std::none_of(notes.begin(), notes.end(), [&](const domain::DeletedTrack &track) {
-            return infrastructure::local::sameDeletedFile(track.stickRelativePath, relative);
-        })) {
+    if (!notes.holds(relative)) {
         return;
     }
     std::string why;

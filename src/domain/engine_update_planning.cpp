@@ -331,6 +331,7 @@ public:
     {
         out.hasBaseline = base != nullptr;
         out.authorUnknown = authorUnknown();
+        out.deletionNotes = in.deletionNotes;
         out.baselineSequence = base ? base->pdbSequence : 0;
         out.currentSequence = in.currentSequence;
         index();
@@ -1080,10 +1081,18 @@ private:
                 if (deleted) {
                     const std::string when = deleted->day.empty() ? " earlier" : " on " + deleted->day;
                     add.header = makeHeader(itemKeyText, false, false, EngineUpdateReason::DeletedBefore,
-                                            deleted->sure
-                                                ? "You deleted this track" + when + ". rekordbox has exported it again."
-                                                : "You deleted a track with this file name" + when
-                                                    + ". Seabass cannot tell whether this is the same one.",
+                                            (deleted->sure ? "You deleted this track" + when
+                                                                 + ". rekordbox has exported it again."
+                                                           : std::string("You deleted a track with this ")
+                                                                 + (deleted->elsewhere ? "artist and title" : "file name") + when
+                                                                 + ". Seabass cannot tell whether this is the same one.")
+                                                + " Tick it to have it in " + engineName + ".",
+                                            state);
+                } else if (in.deletionNotes != DeletionNotes::Known) {
+                    add.header = makeHeader(itemKeyText, false, false, EngineUpdateReason::DeletionsUnread,
+                                            "Seabass could not read which tracks you deleted on this stick, and this may "
+                                            "be one of them. Tick it to have it in "
+                                                + engineName + ".",
                                             state);
                 } else if (base) {
                     add.header = makeHeader(itemKeyText, true, false, EngineUpdateReason::RekordboxAdded,
@@ -4886,30 +4895,61 @@ private:
     }
 
     // A deleted track that rekordbox exported again is offered unticked:
-    // so is its place in a playlist, or the save would bring it along.
+    // so is its place in a playlist, or the save would bring it along, and
+    // a playlist with only such tracks in it, or it would be made empty.
+    // The same for one that may be deleted, but that is still to be synced
+    // (EngineUpdateItemHeader::forDeletedTrack).
     void untickWhatNeedsADeletedTrack()
     {
         std::set<std::string> unticked;
-        for (const auto &add : out.tracksToAdd) {
-            if (add.header.reason == EngineUpdateReason::DeletedBefore) {
+        std::set<std::string> deleted;
+        for (auto &add : out.tracksToAdd) {
+            const bool isDeleted = add.header.reason == EngineUpdateReason::DeletedBefore;
+            if (isDeleted || add.header.reason == EngineUpdateReason::DeletionsUnread) {
                 unticked.insert(add.header.key);
+            }
+            if (isDeleted) {
+                deleted.insert(add.header.key);
+                add.header.forDeletedTrack = true;
             }
         }
         for (bool grew = !unticked.empty(); grew;) {
             grew = false;
+            // Per playlist to create: whether anything in it stays.
+            std::map<std::string, std::pair<bool, bool>> inside;  // any, any not deleted
+            for (const auto &create : out.playlistsToCreate) {
+                inside[create.header.key];
+            }
             eachDecidable(out, [&](auto &rows) {
                 for (auto &row : rows) {
-                    if (unticked.count(row.header.key) != 0) {
-                        // Rows of one key are one item.
-                        row.header.checkedByDefault = false;
-                    } else if (std::any_of(row.header.dependsOn.begin(), row.header.dependsOn.end(),
-                                           [&](const std::string &dep) { return unticked.count(dep) != 0; })) {
-                        unticked.insert(row.header.key);
-                        row.header.checkedByDefault = false;
-                        grew = true;
+                    EngineUpdateItemHeader &header = row.header;
+                    const auto needsOneOf = [&header](const std::set<std::string> &keys) {
+                        return keys.count(header.key) != 0  // rows of one key are one item
+                            || std::any_of(header.dependsOn.begin(), header.dependsOn.end(),
+                                           [&keys](const std::string &dep) { return keys.count(dep) != 0; });
+                    };
+                    if (needsOneOf(unticked)) {
+                        header.checkedByDefault = false;
+                        grew = unticked.insert(header.key).second || grew;
+                    }
+                    if (needsOneOf(deleted)) {
+                        header.forDeletedTrack = true;
+                        grew = deleted.insert(header.key).second || grew;
+                    }
+                    for (const std::string &dep : header.dependsOn) {
+                        if (const auto playlist = inside.find(dep); playlist != inside.end() && dep != header.key) {
+                            playlist->second.first = true;
+                            playlist->second.second = playlist->second.second || !header.forDeletedTrack;
+                        }
                     }
                 }
             });
+            for (const auto &[key, holds] : inside) {
+                if (holds.first && !holds.second) {
+                    unticked.insert(key);
+                    grew = deleted.insert(key).second || grew;
+                }
+            }
         }
     }
 

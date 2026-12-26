@@ -104,7 +104,8 @@ RekordboxBaseline baselineOf(const std::vector<Track> &r, const std::vector<Play
 
 // The page's plan of the stick, as the badge's request makes it.
 EngineUpdateProposal planOf(const std::vector<Track> &r, const std::vector<Track> &e,
-                            const std::optional<RekordboxBaseline> &b, std::uint64_t sequence)
+                            const std::optional<RekordboxBaseline> &b, std::uint64_t sequence,
+                            const std::vector<DeletedTrack> &deleted = {})
 {
     application::EngineUpdateStickFacts facts;
     facts.stickRoot = Root;
@@ -112,6 +113,7 @@ EngineUpdateProposal planOf(const std::vector<Track> &r, const std::vector<Track
     facts.enginePlaylists = enginePlaylists();
     facts.baseline = b;
     facts.currentSequence = sequence;
+    facts.deletedTracks = deleted;
     for (const auto &row : e) {
         facts.enginePdbImportKey[row.sourceId] = 1;
     }
@@ -251,6 +253,31 @@ void testWithBaseline()
         const EngineUpdateProposal plan = planOf(r, engine(), behind, 501);
         assert(plan.empty() && "the page finds nothing to sync");
         assert(application::summarizeEngineUpdate(plan, 500) == EngineUpdateNeed::None);
+    }
+    // A track the DJ deleted, alone or in a playlist, which rekordbox
+    // exported again: offered on the page, and no badge that nothing ends.
+    // The record still sees it: it must not take the track in.
+    for (const bool inPlaylist : {true, false}) {
+        const std::size_t at = inPlaylist ? 0 : 2;
+        auto e = engine();
+        e.erase(e.begin() + static_cast<std::ptrdiff_t>(at));
+        // With artist and length, it is that track for sure.
+        auto exported = r;
+        exported[at].artist = "Artist";
+        exported[at].durationSeconds = 200.0;
+        // The record as the delete's own save left it.
+        auto left = exported;
+        left.erase(left.begin() + static_cast<std::ptrdiff_t>(at));
+        const auto record = baselineOf(left, tree(), 500);
+        const DeletedTrack deleted{"2026-12-25", "Artist", exported[at].title, 200.0, inPlaylist ? "Contents/a.mp3" : "Contents/c.mp3"};
+        const EngineUpdateProposal plan = planOf(exported, e, record, 501, {deleted});
+        assert(plan.tracksToAdd.size() == 1 && plan.membership.empty() == !inPlaylist);
+        assert(application::engineUpdateTouchesLibrary(plan) && !application::engineUpdateWaitsForLibrary(plan));
+        assert(application::summarizeEngineUpdate(plan, 500) == EngineUpdateNeed::None);
+        // A new track beside it is something to sync.
+        auto more = exported;
+        more.push_back(track("rekordbox", "4", "Contents/d.mp3"));
+        assert(application::summarizeEngineUpdate(planOf(more, e, record, 501, {deleted}), 500) == EngineUpdateNeed::Library);
     }
     // A track the record holds and neither library lists any more: the
     // page has nothing to remove.

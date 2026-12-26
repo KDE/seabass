@@ -124,6 +124,27 @@ int main()
     require(forgetTrackDeleted(root, "Contents/One.mp3", counted, &error), "6: nothing to take away");
     require(writes == 0 && bytesOf(file) == newer, "6: the file is as it was");
 
+    // 7. A damaged one: a note begins a new file, and that is told.
+    std::ofstream(file, std::ios::binary) << "damaged";
+    bool replaced = false;
+    require(noteTracksDeleted(root, {{"2026-12-28", "A", "B", 1, "Contents/One.mp3"}}, counted, &error, &replaced) && replaced,
+            "7: written over a damaged one, and told: " + error);
+    require(noteTracksDeleted(root, {{"2026-12-28", "A", "C", 1, "Contents/Two.mp3"}}, counted, &error, &replaced) && !replaced,
+            "7: not told of a sound one: " + error);
+    require(deletedTracks(root).size() == 2, "7: both notes are there");
+
+    // 8. Each path is made a key once, not once for every note.
+    std::vector<domain::DeletedTrack> many;
+    for (int i = 0; i < 1000; ++i) {
+        many.push_back({"2026-12-28", "A", "B", 1, "Contents/Many/" + std::to_string(i) + ".mp3"});
+    }
+    require(noteTracksDeleted(root, many, counted, &error), "8: " + error);
+    const std::uint64_t before = DeletedFiles::keysComputedForTesting();
+    require(noteTracksDeleted(root, many, counted, &error), "8: " + error);
+    const std::uint64_t keys = DeletedFiles::keysComputedForTesting() - before;
+    std::cout << "1000 deleted again beside 1002: " << keys << " keys\n";
+    require(deletedTracks(root).size() == 1002 && keys == 2002, "8: once each");
+
     fs::remove_all(root);
     std::cout << "deleted_tracks_record_test: all cases passed\n";
     return 0;

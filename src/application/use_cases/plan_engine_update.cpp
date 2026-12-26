@@ -7,9 +7,10 @@
 
 #include <algorithm>
 #include <array>
-#include <chrono>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <ctime>
 #include <filesystem>
 #include <map>
 #include <optional>
@@ -229,36 +230,82 @@ std::string dayText(const std::string &date)
         || day > 31) {
         return {};
     }
-    const auto today = std::chrono::year_month_day{std::chrono::floor<std::chrono::days>(std::chrono::system_clock::now())};
+    // The year here, as the date is the day here.
+    const std::time_t now = std::time(nullptr);
+    std::tm local{};
+#if defined(_WIN32)
+    localtime_s(&local, &now);
+#else
+    localtime_r(&now, &local);
+#endif
     const std::string text = std::to_string(day) + " " + Months[static_cast<std::size_t>(month - 1)];
-    return year == static_cast<int>(today.year()) ? text : text + " " + std::to_string(year);
+    return year == local.tm_year + 1900 ? text : text + " " + std::to_string(year);
 }
 
 }  // namespace
 
-std::optional<domain::DeletedBefore> deletedBefore(const std::vector<domain::DeletedTrack> &deleted,
-                                                   const domain::Track &rekordbox, const std::string &stickRelativePath)
+namespace
+{
+
+std::atomic<std::uint64_t> deletedKeysComputed{0};
+
+std::string deletedKeyOf(const std::string &stickRelativePath)
+{
+    ++deletedKeysComputed;
+    return normalizedPathKey(stickRelativePath);
+}
+
+}  // namespace
+
+DeletedTracks::DeletedTracks(std::vector<domain::DeletedTrack> tracks)
+    : m_tracks(std::move(tracks))
+{
+    for (const domain::DeletedTrack &track : m_tracks) {
+        m_byPath.emplace(deletedKeyOf(track.stickRelativePath), &track);
+        if (!track.artist.empty() && !track.title.empty() && track.lengthSeconds > 0.0) {
+            m_byName.emplace(std::pair{track.artist, track.title}, &track);
+        }
+    }
+}
+
+std::uint64_t DeletedTracks::keysComputedForTesting()
+{
+    return deletedKeysComputed.load();
+}
+
+std::optional<domain::DeletedBefore> DeletedTracks::find(const domain::Track &rekordbox, const std::string &stickRelativePath) const
 {
     std::optional<domain::DeletedBefore> found;
-    if (deleted.empty() || stickRelativePath.empty()) {
+    if (m_tracks.empty() || stickRelativePath.empty()) {
         return found;
     }
-    const std::string key = normalizedPathKey(stickRelativePath);
-    for (const domain::DeletedTrack &track : deleted) {
-        if (normalizedPathKey(track.stickRelativePath) != key) {
-            continue;
-        }
-        const bool bothLengths = track.lengthSeconds > 0.0 && rekordbox.durationSeconds > 0.0;
-        const bool lengthFits = bothLengths
+    const auto lengthFits = [&rekordbox](const domain::DeletedTrack &track) {
+        return track.lengthSeconds > 0.0 && rekordbox.durationSeconds > 0.0
             && std::abs(track.lengthSeconds - rekordbox.durationSeconds) <= domain::MatchingPolicy::exactMatchSeconds();
+    };
+    const auto [first, last] = m_byPath.equal_range(deletedKeyOf(stickRelativePath));
+    for (auto at = first; at != last; ++at) {
+        const domain::DeletedTrack &track = *at->second;
+        const bool bothLengths = track.lengthSeconds > 0.0 && rekordbox.durationSeconds > 0.0;
         const auto differs = [](const std::string &a, const std::string &b) { return !a.empty() && !b.empty() && a != b; };
-        if (bothLengths && !lengthFits && differs(track.artist, rekordbox.artist) && differs(track.title, rekordbox.title)) {
+        if (bothLengths && !lengthFits(track) && differs(track.artist, rekordbox.artist) && differs(track.title, rekordbox.title)) {
             continue;
         }
-        const bool sure = lengthFits && track.artist == rekordbox.artist && track.title == rekordbox.title
+        const bool sure = lengthFits(track) && track.artist == rekordbox.artist && track.title == rekordbox.title
             && !domain::accentsWrittenOtherwise(track.stickRelativePath, stickRelativePath);
         if (!found || (sure && !found->sure)) {
-            found = domain::DeletedBefore{dayText(track.date), sure};
+            found = domain::DeletedBefore{dayText(track.date), sure, false};
+        }
+    }
+    if (found) {
+        return found;
+    }
+    // At another path: rekordbox names the folder after tags that may have
+    // changed since. It may as well be another copy, so never sure.
+    const auto [named, namedLast] = m_byName.equal_range({rekordbox.artist, rekordbox.title});
+    for (auto at = named; at != namedLast; ++at) {
+        if (lengthFits(*at->second)) {
+            return domain::DeletedBefore{dayText(at->second->date), false, true};
         }
     }
     return found;
@@ -290,13 +337,15 @@ domain::EngineUpdateInput buildEngineUpdateInput(std::vector<domain::Track> reko
     in.tracksChildrenGone = std::move(facts.tracksChildrenGone);
     in.tracksChildrenRenamed = std::move(facts.tracksChildrenRenamed);
     if (!facts.deletedTracks.empty()) {
+        const DeletedTracks deleted(std::move(facts.deletedTracks));
         for (const auto &track : rekordbox) {
             const std::string relative = stickRelativePathOf(track.filePath, facts.stickRoot);
-            if (const auto before = deletedBefore(facts.deletedTracks, track, relative)) {
+            if (const auto before = deleted.find(track, relative)) {
                 in.deletedBefore.emplace(relative, *before);
             }
         }
     }
+    in.deletionNotes = facts.deletionNotes;
     in.rekordbox = std::move(rekordbox);
     in.engine = std::move(engine);
     in.rekordboxPlaylists = std::move(facts.rekordboxPlaylists);
@@ -345,6 +394,23 @@ engineUpdatePairs(const std::vector<domain::Track> &rekordbox, const std::vector
 }
 
 
+namespace
+{
+
+std::string deletionsUnreadText(const domain::EngineUpdateProposal &proposal)
+{
+    if (proposal.tracksToAdd.empty() || proposal.deletionNotes == domain::DeletionNotes::Known) {
+        return {};
+    }
+    return proposal.deletionNotes == domain::DeletionNotes::NewerSeabass
+        ? " A newer Seabass noted which tracks you deleted on this stick, and this one cannot read that, so no new track is "
+          "selected. Update Seabass, or look through the new tracks before you save."
+        : " Seabass could not read which tracks you deleted on this stick, so no new track is selected. Look through the new "
+          "tracks before you save.";
+}
+
+}  // namespace
+
 std::string engineUpdateIntroText(const domain::EngineUpdateProposal &proposal)
 {
     if (proposal.hasBaseline) {
@@ -353,7 +419,8 @@ std::string engineUpdateIntroText(const domain::EngineUpdateProposal &proposal)
                + (proposal.authorUnknown && !proposal.empty()
                       ? " An older Seabass may have saved to this stick since without recording it. Where Seabass "
                         "cannot tell who changed something, it asks."
-                      : "");
+                      : "")
+               + deletionsUnreadText(proposal);
     }
     // #368: a genre left undecided is asked again (no record says whose it
     // is), unlike the rest.
@@ -364,7 +431,7 @@ std::string engineUpdateIntroText(const domain::EngineUpdateProposal &proposal)
            + " lacks is taken as added in rekordbox "
            "and is selected; what " + std::string(domain::product_names::kEngineDj) + " has and rekordbox lacks is left for you to decide. Anything you leave "
            "undecided counts as " + std::string(domain::product_names::kEngineDj) + "'s own from now on and is not asked again"
-           + (genresAsked ? ", except genres, which are asked again." : ".");
+           + (genresAsked ? ", except genres, which are asked again." : ".") + deletionsUnreadText(proposal);
 }
 
 }  // namespace seabass::application

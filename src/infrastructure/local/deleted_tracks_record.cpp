@@ -5,6 +5,7 @@
 #include "infrastructure/local/deleted_tracks_record.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <charconv>
 #include <cmath>
 #include <cstdint>
@@ -62,20 +63,47 @@ BaselineMoreReading readFreeLines(const std::filesystem::path &stickRoot)
     return readRekordboxBaselineMore(stickRoot, std::nullopt, std::string());
 }
 
-// The d lines of the companion without those of `paths`.
-std::vector<BaselineMoreLine> linesWithout(const BaselineMoreReading &reading, const std::vector<std::string> &paths)
+// The d lines of the companion without those of `files`.
+std::vector<BaselineMoreLine> linesWithout(const BaselineMoreReading &reading, const DeletedFiles &files)
 {
     std::vector<BaselineMoreLine> lines = reading.countedLines(DeletedKind);
     std::erase_if(lines, [&](const BaselineMoreLine &line) {
         const auto track = trackOf(line);
-        return track && std::any_of(paths.begin(), paths.end(), [&](const std::string &path) {
-                   return sameDeletedFile(path, track->stickRelativePath);
-               });
+        return track && files.holds(track->stickRelativePath);
     });
     return lines;
 }
 
+std::atomic<std::uint64_t> keysComputed{0};
+
+std::string keyOf(const std::string &path)
+{
+    ++keysComputed;
+    return application::normalizedPathKey(path);
+}
+
 }  // namespace
+
+void DeletedFiles::add(const std::string &stickRelativePath)
+{
+    m_byKey[keyOf(stickRelativePath)].push_back(stickRelativePath);
+}
+
+bool DeletedFiles::holds(const std::string &stickRelativePath) const
+{
+    if (m_byKey.empty()) {
+        return false;
+    }
+    const auto at = m_byKey.find(keyOf(stickRelativePath));
+    return at != m_byKey.end() && std::any_of(at->second.begin(), at->second.end(), [&](const std::string &path) {
+        return !domain::accentsWrittenOtherwise(path, stickRelativePath);
+    });
+}
+
+std::uint64_t DeletedFiles::keysComputedForTesting()
+{
+    return keysComputed.load();
+}
 
 std::vector<domain::DeletedTrack> deletedTracks(const BaselineMoreReading &reading)
 {
@@ -88,37 +116,39 @@ std::vector<domain::DeletedTrack> deletedTracks(const BaselineMoreReading &readi
     return tracks;
 }
 
-bool sameDeletedFile(const std::string &a, const std::string &b)
-{
-    return application::normalizedPathKey(a) == application::normalizedPathKey(b) && !domain::accentsWrittenOtherwise(a, b);
-}
-
 std::vector<domain::DeletedTrack> deletedTracks(const std::filesystem::path &stickRoot)
 {
     return deletedTracks(readFreeLines(stickRoot));
 }
 
 bool noteTracksDeleted(const std::filesystem::path &stickRoot, const std::vector<domain::DeletedTrack> &tracks,
-                       const std::function<void(const std::string &)> &beforeWrite, std::string *error)
+                       const std::function<void(const std::string &)> &beforeWrite, std::string *error, bool *replacedDamaged)
 {
-    std::vector<std::string> paths;
+    DeletedFiles files;
     for (const auto &track : tracks) {
-        paths.push_back(track.stickRelativePath);
+        files.add(track.stickRelativePath);
     }
     // A companion that does not read has no lines here, and the writer
     // refuses to replace one that may still hold some.
-    std::vector<BaselineMoreLine> lines = linesWithout(readFreeLines(stickRoot), paths);
+    std::vector<BaselineMoreLine> lines = linesWithout(readFreeLines(stickRoot), files);
     for (const auto &track : tracks) {
         lines.push_back(lineOf(track));
     }
-    return writeRekordboxBaselineMoreKind(stickRoot, DeletedKind, lines, beforeWrite, error);
+    BaselineMoreWriteNote note;
+    const bool written = writeRekordboxBaselineMoreKind(stickRoot, DeletedKind, lines, beforeWrite, error, &note);
+    if (replacedDamaged) {
+        *replacedDamaged = written && note.replacedDamaged;
+    }
+    return written;
 }
 
 bool forgetTrackDeleted(const std::filesystem::path &stickRoot, const std::string &stickRelativePath,
                         const std::function<void(const std::string &)> &beforeWrite, std::string *error)
 {
     const BaselineMoreReading reading = readFreeLines(stickRoot);
-    const std::vector<BaselineMoreLine> lines = linesWithout(reading, {stickRelativePath});
+    DeletedFiles file;
+    file.add(stickRelativePath);
+    const std::vector<BaselineMoreLine> lines = linesWithout(reading, file);
     if (lines.size() == reading.countedLines(DeletedKind).size()) {
         return true;
     }

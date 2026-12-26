@@ -127,6 +127,7 @@ struct BaselineMoreReading
         Read,
     };
     File companion = File::Missing;
+    bool newerVersion = false;  // Damaged only in that another version wrote it
     // The record beside it: Missing, Damaged (refused by
     // readRekordboxBaselineHash) or Read with its hash in recordHash.
     File record = File::Missing;

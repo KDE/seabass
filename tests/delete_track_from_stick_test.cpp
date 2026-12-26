@@ -1328,12 +1328,30 @@ int main(int argc, char **argv)
         std::ofstream(companion, std::ios::binary)
             << infrastructure::local::gzipBytes(body + "#sha256\t" + sum + "\n", &problem).value();
         const std::string before = testing::fileBytes(companion);
+        const std::string exported = testing::fileBytes(pathFromUtf8(stick.pdbFile));
         const SaveLoopResult result = save(stick, {deleteOne(stick, choose(stick, stick.files[1]))});
         requireLanded(result, "with a newer companion");
         require(testing::fileBytes(companion) == before, "the newer companion is as it was");
         const QString notes = result.notes.join(QLatin1Char(' '));
         require(notes.contains(QStringLiteral("could not note on the stick what you deleted")),
                 "the summary says so: " + notes.toStdString());
+        // Exported again, nothing can tell that it was deleted: unticked,
+        // as everything new is.
+        {
+            std::ofstream out(pathFromUtf8(stick.pdbFile), std::ios::binary | std::ios::trunc);
+            out << exported;
+        }
+        const std::string engineRoot = stick.at.enginePath().toStdString();
+        const auto proposal = domain::EngineUpdatePlanner::plan(application::buildEngineUpdateInput(
+            infrastructure::rekordbox::KaitaiRekordboxReader(stick.pioneerUtf8()).readAll(),
+            infrastructure::engine::LibdjinteropEngineReader(engineRoot).readAll(),
+            infrastructure::local::readEngineUpdateStickFacts(stick.pioneerUtf8(), engineRoot)));
+        require(proposal.deletionNotes == domain::DeletionNotes::NewerSeabass, "Sync knows that it cannot tell");
+        require(!proposal.tracksToAdd.empty(), "the track is listed");
+        for (const auto &add : proposal.tracksToAdd) {
+            require(!add.header.checkedByDefault && add.header.reason == domain::EngineUpdateReason::DeletionsUnread,
+                    "unticked, and why: " + add.header.reasonText);
+        }
     }
     std::cout << "case 19 (a newer Seabass's companion: deleted all the same, and said) OK\n";
 
@@ -1362,7 +1380,7 @@ int main(int argc, char **argv)
             }
             ++listed;
             require(!add.header.checkedByDefault && add.header.reasonText.starts_with("You deleted this track on ")
-                        && add.header.reasonText.ends_with(". rekordbox has exported it again."),
+                        && add.header.reasonText.ends_with(". rekordbox has exported it again. Tick it to have it in Engine DJ."),
                     "the deleted track is unticked, and why: " + add.header.reasonText);
         }
         require(listed == 1, "the deleted track is listed");
@@ -1376,6 +1394,22 @@ int main(int argc, char **argv)
         require(places > 0, "its places in playlists are listed");
     }
     std::cout << "case 20 (rekordbox exports the deleted track again: Sync lists it unticked, and says why) OK\n";
+
+    // 21. A damaged companion: the note begins a new one, and the summary
+    //     says that the earlier notes are gone.
+    {
+        Stick stick = freshStick(fixture, "damaged");
+        const fs::path companion = infrastructure::paths::stickRekordboxBaselineMore(stick.at.root);
+        fs::create_directories(companion.parent_path());
+        std::ofstream(companion, std::ios::binary) << "damaged";
+        const SaveLoopResult result = save(stick, {deleteOne(stick, choose(stick, stick.files[1]))});
+        requireLanded(result, "with a damaged companion");
+        require(infrastructure::local::deletedTracks(stick.at.root).size() == 1, "the deleted track is noted");
+        const QString notes = result.notes.join(QLatin1Char(' '));
+        require(notes.contains(QStringLiteral("was damaged, so Seabass began a new one")),
+                "the summary says so: " + notes.toStdString());
+    }
+    std::cout << "case 21 (a damaged companion: begun again, and said) OK\n";
 
     std::cout << "delete_track_from_stick_test: all cases passed\n";
     return 0;

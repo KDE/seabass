@@ -55,6 +55,8 @@ struct EngineUpdateStickFacts
     // The tracks the DJ deleted from the stick in Seabass
     // (infrastructure::local::deletedTracks).
     std::vector<domain::DeletedTrack> deletedTracks;
+    // Whether that could be read: not the same as none deleted.
+    domain::DeletionNotes deletionNotes = domain::DeletionNotes::Known;
     // export.pdb's sequence now.
     std::uint64_t currentSequence = 0;
     // Track.pdbImportKey by Engine sourceId (engine::readEnginePdbImportKeys).
@@ -130,12 +132,30 @@ void settleEngineUpdateTrackKeys(const std::vector<domain::Track> &rekordbox, co
 void settleEngineUpdateTwinRows(std::vector<domain::Track> &rekordbox, const std::vector<domain::Track> &engine,
                                 EngineUpdateStickFacts &facts);
 
-// What `deleted` says of the track rekordbox lists now, at
-// `stickRelativePath`: the same one when the path, artist, title and length
-// all fit; nullopt for another track, at another path or with nothing of
-// the deleted one's; anything between may be it.
-std::optional<domain::DeletedBefore> deletedBefore(const std::vector<domain::DeletedTrack> &deleted,
-                                                   const domain::Track &rekordbox, const std::string &stickRelativePath);
+// The tracks the DJ deleted, for the question what they say of one that
+// rekordbox lists now. A stick may hold thousands of notes and tens of
+// thousands of tracks: each path is made a key once.
+class DeletedTracks
+{
+public:
+    explicit DeletedTracks(std::vector<domain::DeletedTrack> tracks);
+    DeletedTracks(const DeletedTracks &) = delete;
+    DeletedTracks &operator=(const DeletedTracks &) = delete;
+
+    // Of the track at `stickRelativePath`: the same one when the path,
+    // artist, title and length all fit; anything between may be it, and so
+    // may one of that artist, title and length deleted at another path.
+    // nullopt for a track with nothing of a deleted one's.
+    std::optional<domain::DeletedBefore> find(const domain::Track &rekordbox, const std::string &stickRelativePath) const;
+
+    // How many paths were made a key so far, in this process.
+    static std::uint64_t keysComputedForTesting();
+
+private:
+    std::vector<domain::DeletedTrack> m_tracks;
+    std::multimap<std::string, const domain::DeletedTrack *> m_byPath;
+    std::multimap<std::pair<std::string, std::string>, const domain::DeletedTrack *> m_byName;  // artist, title
+};
 
 // `filePath` relative to `stickRoot`, with forward slashes, worked out
 // on the strings alone (no filesystem access, so it answers the same for
