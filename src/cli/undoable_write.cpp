@@ -24,7 +24,7 @@ namespace seabass::cli
 namespace backup = infrastructure::backup;
 
 UndoableWrite::UndoableWrite(backup::FilesystemBackupStore &store, application::OperationLog &log, std::string stickRoot,
-                             std::string label, bool force, std::string &outcome)
+                             std::string label, bool force, std::string &outcome, WrittenPlace where)
     : m_store(store)
     , m_log(log)
     , m_stickRoot(std::move(stickRoot))
@@ -32,6 +32,7 @@ UndoableWrite::UndoableWrite(backup::FilesystemBackupStore &store, application::
     , m_label(std::move(label))
     , m_force(force)
     , m_outcome(outcome)
+    , m_where(std::move(where))
 {
 }
 
@@ -44,7 +45,7 @@ UndoableWrite::~UndoableWrite()
         putBack();
     } catch (const std::exception &e) {
         // The note and the backup stand.
-        m_outcome += std::string(m_outcome.empty() ? "" : "\n") + "Not everything could be put back: " + e.what()
+        m_outcome += std::string(m_outcome.empty() ? "" : "\n") + "Not everything could be put back" + m_where.in() + ": " + e.what()
             + ". Open Seabass with this stick and choose Undo Last Save there.";
     }
 }
@@ -54,7 +55,7 @@ application::BackupRecord UndoableWrite::begin(const std::vector<std::string> &f
     const backup::InterruptedSaveNote note = backup::readInterruptedSaveNote(m_backupDir);
     if (note.unreadable || !note.ids.empty()) {
         if (!m_force) {
-            throw std::runtime_error("Nothing was changed: an earlier save on this stick did not finish. Open Seabass with "
+            throw std::runtime_error(nothingChanged() + ": an earlier save on this stick did not finish. Open Seabass with "
                                      "this stick, which offers to carry on with that save or to undo it, then run the "
                                      "command again. To write all the same, pass --force.");
         }
@@ -88,7 +89,7 @@ application::BackupRecord UndoableWrite::begin(const std::vector<std::string> &f
     try {
         record = m_store.backup(present, m_label, absent);
     } catch (const std::exception &e) {
-        throw std::runtime_error(std::string("Nothing was changed: the backup that comes first could not be made. ") + e.what());
+        throw std::runtime_error(nothingChanged() + ": the backup that comes first could not be made. " + e.what());
     }
     try {
         // With the backup there, as the app asks it.
@@ -96,7 +97,7 @@ application::BackupRecord UndoableWrite::begin(const std::vector<std::string> &f
         std::vector<std::string> ids = m_earlier;
         ids.push_back(record.id);
         if (!backup::noteSaveInProgress(m_backupDir, ids)) {
-            throw std::runtime_error("Nothing was changed: the note that lets Seabass undo an unfinished save could not be "
+            throw std::runtime_error(nothingChanged() + ": the note that lets Seabass undo an unfinished save could not be "
                                      "written to the stick. Check that it can be written to, then run the command again.");
         }
     } catch (...) {
@@ -121,7 +122,7 @@ void UndoableWrite::requireRoom(std::uint64_t needed) const
     if (available && *available < needed) {
         m_log.record(m_label + ": refused before anything was written: needs " + std::to_string(needed) + " bytes free, "
                      + std::to_string(*available) + " are");
-        throw std::runtime_error(backup::shortOfRoomMessage(needed, *available, "run the command again"));
+        throw std::runtime_error(backup::shortOfRoomMessage(needed, *available, "run the command again", nothingChanged()));
     }
 }
 
@@ -172,12 +173,14 @@ void UndoableWrite::putBack()
         m_log.record(m_label + ": failed; everything was put back from " + m_record.path);
         noteAsBefore();
         m_store.remove(m_record.id);
-        m_outcome += lineBreak + "What was written before that went back: everything was put back as it was.";
+        m_outcome += lineBreak
+            + (m_where.named() ? "What was written" + m_where.to() + " was put back."
+                               : "What was written before that went back: everything was put back as it was.");
         return;
     }
     const std::string why = m_store.lastRestoreError();
     // First, since the log is on the same stick.
-    m_outcome += lineBreak + "Not everything could be put back: " + why + ".\nThe backup " + m_record.path
+    m_outcome += lineBreak + "Not everything could be put back" + m_where.in() + ": " + why + ".\nThe backup " + m_record.path
         + " has all files as they were, and stays. Before the stick is used in a player, open Seabass with it and "
           "choose Undo Last Save.";
     m_log.record(m_label + ": failed, and not everything could be put back: " + why + "; the backup stays: " + m_record.path);

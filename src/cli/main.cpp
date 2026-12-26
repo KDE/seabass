@@ -641,7 +641,8 @@ std::vector<Track> scanEnginePath(const std::string &enginePath)
 // including one the rig points read-only checks at, and including a
 // reference stick nobody meant to touch. Almost every scan finds nothing
 // to consolidate, and one that does still asks before writing.
-void handleDuplicates(const std::string &formatName, const std::string &stickRoot, const std::vector<Track> &tracks,
+// True when it wrote cues, all of them.
+bool handleDuplicates(const std::string &formatName, const std::string &stickRoot, const std::vector<Track> &tracks,
                        CueWriter *writer,
                        seabass::cli::UndoableWrite &guard, OperationLog *log,
                        const std::function<std::vector<std::string>(const std::string &)> &filesToBackUpFor,
@@ -667,7 +668,7 @@ void handleDuplicates(const std::string &formatName, const std::string &stickRoo
         seabass::domain::measureCueShifts(groups, alignment.get(), seabass::infrastructure::audio::cueTimelineOffsetMs);
     });
     if (plans.empty()) {
-        return;
+        return false;
     }
     // Every group, whatever its cues say: what Clean Up would offer. The
     // section below only names the groups whose cues need attention, and
@@ -771,7 +772,7 @@ void handleDuplicates(const std::string &formatName, const std::string &stickRoo
         accepted.push_back(&plan);
     }
     if (accepted.empty()) {
-        return;
+        return false;
     }
 
     // The first write of this scan, and the first moment the stick may be
@@ -854,6 +855,7 @@ void handleDuplicates(const std::string &formatName, const std::string &stickRoo
                        std::to_string(totalCuesCopied) + " cue(s) total onto " + std::to_string(copies.size()) +
                        " track(s)");
     }
+    return !copies.empty();
 }
 
 // Resolves the path to scan for one format: the explicit path if the user
@@ -1123,8 +1125,10 @@ static seabass::infrastructure::paths::FolderIdentity libraryAtRead(const std::s
     return seabass::infrastructure::paths::folderIdentityOf(seabass::pathFromUtf8(catalogPath));
 }
 
+// `in`: where nothing was changed (WrittenPlace::in()), when the command is done with another library.
 static void requireLibraryFolderThere(const std::string &catalogPath,
-                                      const seabass::infrastructure::paths::FolderIdentity &atRead)
+                                      const seabass::infrastructure::paths::FolderIdentity &atRead,
+                                      const std::string &in = {})
 {
     // An empty folder is what a mount point that stays leaves when the stick is pulled: a library folder
     // always holds its catalog.
@@ -1135,7 +1139,7 @@ static void requireLibraryFolderThere(const std::string &catalogPath,
                                                                  : std::filesystem::exists(folder, ec);
     const bool same = !atRead.known || seabass::infrastructure::paths::folderIdentityOf(folder) == atRead;
     if (!there || !same) {
-        throw std::runtime_error(catalogPath + " is no longer there, or is not the folder that was read (was the stick pulled?): nothing was changed. Put it back, and run the command again.");
+        throw std::runtime_error(catalogPath + " is no longer there, or is not the folder that was read (was the stick pulled?): nothing was changed" + in + ". Put it back, and run the command again.");
     }
 }
 
@@ -4034,6 +4038,12 @@ int main(int argc, char **argv)
     auto scanTargets = resolveScanTargets(wantRekordbox, wantEngine, rekordboxPath, enginePath, ok);
     ReportOptions reportOptions{.trackFilter = trackFilter, .needsCues = needsCues, .needsCuesLimit = needsCuesLimit};
     std::string putBackSaid;
+    // The libraries whose copies have their cues. Each is written and kept by
+    // itself: what fails after it does not take it back.
+    std::vector<std::string> finished;
+    const auto placeOf = [&](const std::string &library) {
+        return seabass::cli::WrittenPlace{finished.empty() ? std::string() : library};
+    };
     try {
         bool multipleRekordbox = scanTargets.rekordboxTargets.size() > 1;
         for (const auto &target : scanTargets.rekordboxTargets) {
@@ -4045,8 +4055,9 @@ int main(int argc, char **argv)
             if (refuseIfLockedByGui(target.path, force)) {
                 continue;  // the report is out; only the consolidation offer is skipped
             }
-            auto takeLocks = [path = target.path, atRead = libraryAtRead(target.path)]() {
-                requireLibraryFolderThere(path, atRead);
+            const auto place = placeOf("rekordbox");
+            auto takeLocks = [path = target.path, atRead = libraryAtRead(target.path), in = place.in()]() {
+                requireLibraryFolderThere(path, atRead, in);
                 return seabass::infrastructure::backup::acquireStickLocks(
                     {seabass::infrastructure::backup::backupDirForCatalogPath(path)});
             };
@@ -4058,7 +4069,7 @@ int main(int argc, char **argv)
             backupStore.holdRootAsGiven();  // the root the user named on the command line (#308)
             log.holdRootAsGiven();
             seabass::cli::UndoableWrite guard(backupStore, log, seabass::pathToUtf8(stickRoot), "duplicate-cue-consolidation",
-                                           force, putBackSaid);
+                                           force, putBackSaid, place);
             seabass::infrastructure::rekordbox::RekordboxCueWriter writer(target.path);
             std::string pioneerRoot = target.path;
             // export.pdb and exportLibrary.db are one library in two formats,
@@ -4068,6 +4079,7 @@ int main(int argc, char **argv)
             using seabass::infrastructure::onelibrary::OneLibraryCueWriter;
             const bool hasOneLibrary = OneLibraryCueWriter::existsFor(pioneerRoot);
             std::unique_ptr<OneLibraryCueWriter> oneLibrary;
+            bool mirrored = false;
             // #161: OneLibrary writes whose read-back could not be made are
             // counted here, so the section can say "N written but not
             // checked" instead of counting them as plain successes. The file
@@ -4145,6 +4157,7 @@ int main(int argc, char **argv)
                         // reported once.
                         mirrorFileName = copy.filename;
                         oneLibraryWriter().writeCuesForContents(sharing, cues);
+                        mirrored = true;
                         Console::info("  also wrote them to the OneLibrary copy");
                         log.record("rekordbox: also wrote cues to the OneLibrary copy of track id=" + copy.sourceId);
                     }
@@ -4180,8 +4193,10 @@ int main(int argc, char **argv)
                     + " has a damaged or empty analysis file for cue points, so the copies of this song were left alone. "
                       "Analyse again in the Seabass app repairs it; then run the command again";
             };
-            handleDuplicates(heading, seabass::pathToUtf8(stickRoot), tracks, &writer, guard, &log,
-                             filesToBackUpFor, autoMode, takeLocks, verbose, mirrorCopy, damagedCopy);
+            if (handleDuplicates(heading, seabass::pathToUtf8(stickRoot), tracks, &writer, guard, &log,
+                                 filesToBackUpFor, autoMode, takeLocks, verbose, mirrorCopy, damagedCopy)) {
+                finished.push_back(mirrored ? "rekordbox and OneLibrary" : "rekordbox");
+            }
             if (oneLibraryUnchecked > 0) {
                 Console::warn(std::to_string(oneLibraryUnchecked) + " written but not checked (to OneLibrary)");
                 log.record("rekordbox: " + std::to_string(oneLibraryUnchecked)
@@ -4197,8 +4212,9 @@ int main(int argc, char **argv)
             if (refuseIfLockedByGui(target.path, force)) {
                 continue;
             }
-            auto takeLocks = [path = target.path, atRead = libraryAtRead(target.path)]() {
-                requireLibraryFolderThere(path, atRead);
+            const auto place = placeOf("Engine DJ");
+            auto takeLocks = [path = target.path, atRead = libraryAtRead(target.path), in = place.in()]() {
+                requireLibraryFolderThere(path, atRead, in);
                 return seabass::infrastructure::backup::acquireStickLocks(
                     {seabass::infrastructure::backup::backupDirForCatalogPath(path)});
             };
@@ -4210,7 +4226,7 @@ int main(int argc, char **argv)
             backupStore.holdRootAsGiven();  // the root the user named on the command line (#308)
             log.holdRootAsGiven();
             seabass::cli::UndoableWrite guard(backupStore, log, seabass::pathToUtf8(stickRoot), "duplicate-cue-consolidation",
-                                           force, putBackSaid);
+                                           force, putBackSaid, place);
             seabass::infrastructure::engine::LibdjinteropEngineCueWriter writer(target.path);
             std::string engineDbFile = seabass::pathToUtf8(seabass::pathFromUtf8(target.path) / "Database2" / "m.db");
             auto filesToBackUpFor = [engineDbFile](const std::string &) -> std::vector<std::string> {
@@ -4218,11 +4234,20 @@ int main(int argc, char **argv)
             };
             EngineFileRates files(target.path);
             writer.setSampleRateSource(files.source());
-            handleDuplicates(heading, seabass::pathToUtf8(stickRoot), tracks, &writer, guard, &log,
-                             filesToBackUpFor, autoMode, takeLocks, verbose, {},
-                             [&writer](const Track &track, bool into) { return engineCuesUnplaceable(writer, track, into); });
+            if (handleDuplicates(heading, seabass::pathToUtf8(stickRoot), tracks, &writer, guard, &log,
+                                 filesToBackUpFor, autoMode, takeLocks, verbose, {},
+                                 [&writer](const Track &track, bool into) { return engineCuesUnplaceable(writer, track, into); })) {
+                finished.push_back("Engine DJ");
+            }
         }
     } catch (const std::exception &e) {
+        if (!finished.empty()) {
+            std::string stays = "The cues copied";
+            for (std::size_t i = 0; i < finished.size(); ++i) {
+                stays += (i == 0 ? " in " : " and in ") + finished[i];
+            }
+            putBackSaid += (putBackSaid.empty() ? "" : "\n") + stays + " before that stay.";
+        }
         return failedWrite(e, putBackSaid);
     }
 

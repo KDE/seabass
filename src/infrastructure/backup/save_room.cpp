@@ -225,10 +225,11 @@ std::string roomNeededSentence(std::uint64_t needed, std::uint64_t free)
         + " is free.";
 }
 
-std::string shortOfRoomMessage(std::uint64_t needed, std::uint64_t free, const std::string &again)
+std::string shortOfRoomMessage(std::uint64_t needed, std::uint64_t free, const std::string &again,
+                               const std::string &unchanged)
 {
     return "Not saved: there is not enough room on the stick. " + roomNeededSentence(needed, free)
-        + " Nothing was changed. Make room on the stick, then " + again + ".";
+        + " " + unchanged + ". Make room on the stick, then " + again + ".";
 }
 
 }  // namespace seabass::infrastructure::backup

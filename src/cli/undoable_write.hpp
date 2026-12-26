@@ -19,6 +19,17 @@
 namespace seabass::cli
 {
 
+// One part of what a command writes, as its texts name it.
+struct WrittenPlace
+{
+    std::string library;  // "Engine DJ"; empty: all the command writes
+
+    bool named() const { return !library.empty(); }
+    // " in Engine DJ", or nothing.
+    std::string in() const { return library.empty() ? std::string() : " in " + library; }
+    std::string to() const { return library.empty() ? std::string() : " to " + library; }
+};
+
 // What a command holds while it writes to one stick (#472), as the app's save
 // loop does it: a backup, the room to put it back, the app's note of an
 // unfinished save, and the put back itself. That runs when this goes without
@@ -30,9 +41,10 @@ class UndoableWrite
 public:
     // `label` names the backup and starts the lines in the log. `outcome`
     // gets, after a put back, a line on what came of it, for the user. `force`: also
-    // where an earlier save did not finish.
+    // where an earlier save did not finish. `where`: what this writes, when
+    // the command writes elsewhere too, so that no text speaks for that.
     UndoableWrite(infrastructure::backup::FilesystemBackupStore &store, application::OperationLog &log,
-                  std::string stickRoot, std::string label, bool force, std::string &outcome);
+                  std::string stickRoot, std::string label, bool force, std::string &outcome, WrittenPlace where = {});
     ~UndoableWrite();
     UndoableWrite(const UndoableWrite &) = delete;
     UndoableWrite &operator=(const UndoableWrite &) = delete;
@@ -50,6 +62,7 @@ public:
     void done();
 
 private:
+    std::string nothingChanged() const { return "Nothing was changed" + m_where.in(); }
     void requireRoom(std::uint64_t needed) const;
     void noteAsBefore();
     void putBack();
@@ -61,6 +74,7 @@ private:
     std::string m_label;
     bool m_force;
     std::string &m_outcome;
+    WrittenPlace m_where;
     std::vector<std::unique_ptr<infrastructure::backup::StickWriteLock>> m_locks;
     std::vector<std::string> m_earlier;  // the unfinished save's backups
     application::BackupRecord m_record;  // no id: nothing to put back

@@ -74,6 +74,8 @@ std::vector<std::string> walSidecarsOf(const std::string &file);
 std::string roomNeededSentence(std::uint64_t needed, std::uint64_t free);
 
 // The refusal of a save the stick has no room for. `again`: what to do then.
-std::string shortOfRoomMessage(std::uint64_t needed, std::uint64_t free, const std::string &again = "save again");
+// `unchanged`: what it says was not changed, when that is not everything.
+std::string shortOfRoomMessage(std::uint64_t needed, std::uint64_t free, const std::string &again = "save again",
+                               const std::string &unchanged = "Nothing was changed");
 
 }  // namespace seabass::infrastructure::backup
