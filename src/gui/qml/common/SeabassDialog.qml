@@ -524,6 +524,12 @@ Dialog {
         if (!button || !view || typeof view.currentIndex !== "number" || !model || typeof model.count !== "number") {
             return;
         }
+        // Buttons just taken out or moved would reach the view at its next
+        // frame only, and move its current item then, the focus with it
+        // (Qt 6.8).
+        if (typeof view.forceLayout === "function") {
+            view.forceLayout();
+        }
         for (let i = 0; i < model.count; ++i) {
             if (model.get(i) === button) {
                 if (view.currentIndex !== i) {
