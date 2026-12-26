@@ -19,6 +19,7 @@
 #include "domain/cue_tolerance.hpp"
 #include "domain/engine_update_planning.hpp"
 #include "domain/sync_planning.hpp"
+#include "gui/edit/changes/change_helpers.hpp"
 #include "infrastructure/engine/engine_import_state.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/local/engine_update_stick_facts.hpp"
@@ -175,7 +176,7 @@ domain::EngineAfterSave engineAfterSave(const RekordboxSide &side, const std::ve
 // The cues of the rows the record does not have yet: only theirs are read.
 // They go in where both libraries have the same; where they differ, the
 // row goes in without, and the next sync compares them as it finds them.
-void fillCuesOfNewTracks(const SaveContext &ctx, domain::RekordboxBaseline &now, const domain::RekordboxBaseline &record,
+void fillCuesOfNewTracks(SaveContext &ctx, domain::RekordboxBaseline &now, const domain::RekordboxBaseline &record,
                          const RekordboxSide &side, const PairedRows &paired)
 {
     // Not one that Engine lacks, or whose rating or comment is still to be
@@ -198,20 +199,35 @@ void fillCuesOfNewTracks(const SaveContext &ctx, domain::RekordboxBaseline &now,
         return;
     }
     infrastructure::rekordbox::KaitaiRekordboxReader(ctx.rekordboxPath().toStdString()).fillCues(fresh);
-    std::map<std::string, const domain::Track *> engineById;  // by rekordbox's sourceId
-    for (const auto &[engineRow, rekordboxRow] : paired) {
-        engineById.emplace(rekordboxRow->sourceId, engineRow);
+    // Engine's at the rate this save wrote them at (#433).
+    std::set<std::string> freshIds;
+    for (const auto &track : fresh) {
+        freshIds.insert(track.sourceId);
     }
+    std::vector<domain::Track> theirRows;
+    std::map<std::string, std::size_t> theirRowOf;  // by rekordbox's sourceId
+    for (const auto &[engineRow, rekordboxRow] : paired) {
+        if (freshIds.contains(rekordboxRow->sourceId)
+            && theirRowOf.emplace(rekordboxRow->sourceId, theirRows.size()).second) {
+            theirRows.push_back(*engineRow);
+        }
+    }
+    infrastructure::engine::LibdjinteropEngineReader engineReader(ctx.enginePath().toStdString());
+    engineReader.setCorrectMp3CueTiming(false);
+    useSaveRates(ctx, engineReader, ctx.enginePath().toStdString());
+    engineReader.fillCues(theirRows);
     const domain::RekordboxBaseline read = domain::baselineFrom(
         fresh, {}, 0, [&](const std::string &path) { return baselineStickRelativePath(side.facts.stickRoot, path); },
         [](const std::string &relative) { return baselinePathKey(relative); });
     for (const auto &track : fresh) {
         const std::string key = baselinePathKey(baselineStickRelativePath(side.facts.stickRoot, track.filePath));
-        const auto theirs = engineById.find(track.sourceId);
+        const auto found = theirRowOf.find(track.sourceId);
         const domain::BaselineTrack *row = read.findTrack(key);
-        if (theirs == engineById.end() || !row
-            || !domain::sameCuesForSync(track.cues, theirs->second->cues,
-                                        domain::cueToleranceMsFor(track.bpm, theirs->second->bpm))) {
+        if (found == theirRowOf.end() || !row) {
+            continue;
+        }
+        const domain::Track &theirs = theirRows[found->second];
+        if (!domain::sameCuesForSync(track.cues, theirs.cues, domain::cueToleranceMsFor(track.bpm, theirs.bpm))) {
             continue;
         }
         for (const std::size_t i : now.trackRowsOf(key)) {

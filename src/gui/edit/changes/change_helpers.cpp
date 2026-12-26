@@ -397,8 +397,10 @@ void noteGroupLeft(SaveContext &ctx, const std::string &title)
                                "keep. Export these tracks to the stick from rekordbox again, then scan again"));
 }
 
-void useSaveLeadIns(SaveContext &ctx, infrastructure::engine::LibdjinteropEngineCueWriter &writer,
-                    const std::string &realEngineLibraryPath)
+namespace
+{
+
+SaveLeadIns &saveLeadIns(SaveContext &ctx, const std::string &realEngineLibraryPath)
 {
     const std::string stickRoot = infrastructure::paths::stickRootForCatalogPath(realEngineLibraryPath);
     const std::string key = "engine-lead-ins:" + application::normalizedPathKey(stickRoot);
@@ -430,9 +432,26 @@ void useSaveLeadIns(SaveContext &ctx, infrastructure::engine::LibdjinteropEngine
             }
         });
     }
+    return leadIns;
+}
+
+}  // namespace
+
+void useSaveLeadIns(SaveContext &ctx, infrastructure::engine::LibdjinteropEngineCueWriter &writer,
+                    const std::string &realEngineLibraryPath)
+{
+    SaveLeadIns &leadIns = saveLeadIns(ctx, realEngineLibraryPath);
     writer.countLeadInShiftDropsInto(leadIns.drops);
     writer.setLeadInSource([rates = leadIns.rates](const std::string &file) { return rates->cache.leadInOf(file); });
     writer.setSampleRateSource([rates = leadIns.rates](const std::string &file) { return rates->cache.rateOf(file); });
+}
+
+void useSaveRates(SaveContext &ctx, infrastructure::engine::LibdjinteropEngineReader &reader,
+                        const std::string &realEngineLibraryPath)
+{
+    reader.setSampleRateSource([rates = saveLeadIns(ctx, realEngineLibraryPath).rates](const std::string &file) {
+        return rates->cache.rateOf(file);
+    });
 }
 
 std::optional<std::int64_t> engineId(const std::string &sourceId)

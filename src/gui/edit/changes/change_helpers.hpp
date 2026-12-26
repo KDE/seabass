@@ -16,6 +16,7 @@
 #include <optional>
 
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
+#include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "infrastructure/rekordbox/anlz_path_index.hpp"
@@ -177,6 +178,11 @@ infrastructure::engine::LibdjinteropEngineCueWriter &sharedEngineCueWriter(SaveC
 // The cache is written back when the save finishes.
 void useSaveLeadIns(SaveContext &ctx, infrastructure::engine::LibdjinteropEngineCueWriter &writer,
                     const std::string &realEngineLibraryPath);
+
+// Gives `reader` the rates that save's writers go by, for the rows that
+// hold none themselves (#433).
+void useSaveRates(SaveContext &ctx, infrastructure::engine::LibdjinteropEngineReader &reader,
+                        const std::string &realEngineLibraryPath);
 
 // An entry Repair All cannot repair in OneLibrary (#444): into the stick's
 // log, and named in the save's warning once the save has landed. For a
