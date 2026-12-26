@@ -289,6 +289,26 @@ infrastructure::rekordbox::FoundAnlz foundAnlzAt(const std::string &path, std::s
 
 }  // namespace
 
+QStringList ReanalyseTrackChange::stickPlacesNeeded() const
+{
+    QStringList places;
+    const std::string stickRoot = ledgerStickRoot();
+    std::vector<std::string> kept;
+    if (!m_analysisFiles.empty()) {
+        kept.push_back(keptRekordboxAnalysisFileOf(stickRoot, ledgerKey()));
+        kept.push_back(keptRekordboxRecordFileOf(stickRoot, ledgerKey()));
+    }
+    if (!m_enginePath.isEmpty()) {
+        kept.push_back(keptEngineAnalysisFileOf(stickRoot, ledgerKey()));
+    }
+    for (const std::string &file : kept) {
+        if (!file.empty()) {
+            places << QString::fromStdString(file);
+        }
+    }
+    return places;
+}
+
 std::vector<BackupTarget> ReanalyseTrackChange::filesToBackup(SaveContext &) const
 {
     std::vector<BackupTarget> targets;

@@ -72,6 +72,9 @@ public:
     // files -- see application::collapseCatalogRows().
     QStringList doomedRowFormats() const;
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
+    // The copy kept, which may be a file no catalog names and so one Free Up
+    // Space lists: it leaves it while this is staged (#471).
+    QStringList stickPlacesNeeded() const override { return {QString::fromStdString(m_plan.survivor.filePath)}; }
     // Reads the kept copy and every copy to be removed again, before the
     // save writes anything (#424): if any of them changed on the stick
     // since the group was chosen, the whole group is left alone.

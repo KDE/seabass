@@ -243,6 +243,9 @@ public:
     QStringList formatsTouched() const override;
     QStringList targetPaths() const override { return {m_enginePath, m_rekordboxPath, QString::fromStdString(m_stickRoot)}; }
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
+    // The track's kept analysis, which this keeps as the original only when
+    // none is kept yet: Free Up Space leaves it while this is staged (#471).
+    QStringList stickPlacesNeeded() const override;
     void beforeSave(SaveContext &ctx) override;
     ChangeOutcome apply(SaveContext &ctx) override;
 
@@ -443,6 +446,9 @@ public:
     QStringList formatsTouched() const override;
     QStringList targetPaths() const override { return {m_rekordboxPath, m_enginePath, QString::fromStdString(m_stickRoot)}; }
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
+    // The track's kept analysis, which this keeps as the original only when
+    // none is kept yet: Free Up Space leaves it while this is staged (#471).
+    QStringList stickPlacesNeeded() const override;
     void beforeSave(SaveContext &ctx) override;
     ChangeOutcome apply(SaveContext &ctx) override;
 
@@ -554,6 +560,9 @@ public:
     QStringList formatsTouched() const override;
     QStringList targetPaths() const override { return {m_enginePath, QString::fromStdString(m_stickRoot)}; }
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
+    // The track's kept analysis, which this keeps as the original only when
+    // none is kept yet: Free Up Space leaves it while this is staged (#471).
+    QStringList stickPlacesNeeded() const override;
     void beforeSave(SaveContext &ctx) override;
     ChangeOutcome apply(SaveContext &ctx) override;
 

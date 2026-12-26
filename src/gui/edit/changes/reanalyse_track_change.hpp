@@ -179,6 +179,9 @@ public:
     QStringList unitKeys() const override;
     QStringList formatsTouched() const override;
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
+    // The kept analyses it keeps as the original only when none is kept
+    // yet: Free Up Space leaves them while this is staged (#471).
+    QStringList stickPlacesNeeded() const override;
     ChangeOutcome apply(SaveContext &ctx) override;
     // The cue set of the track's rekordbox side, as the last apply() wrote
     // it, when it moved cues. Not the grid, tempo and key: the rekordbox

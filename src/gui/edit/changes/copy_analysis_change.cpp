@@ -695,6 +695,12 @@ QStringList CopyAnalysisChange::formatsTouched() const
     return {QString::fromLatin1(Format)};
 }
 
+QStringList CopyAnalysisChange::stickPlacesNeeded() const
+{
+    const std::string kept = keptFileOf(m_stickRoot, m_item);
+    return kept.empty() ? QStringList() : QStringList{QString::fromStdString(kept)};
+}
+
 std::vector<BackupTarget> CopyAnalysisChange::filesToBackup(SaveContext &) const
 {
     std::vector<BackupTarget> targets;
@@ -952,6 +958,16 @@ QStringList SyncAnalysisChange::unitKeys() const
 QStringList SyncAnalysisChange::formatsTouched() const
 {
     return {QString::fromLatin1(Format)};
+}
+
+QStringList SyncAnalysisChange::stickPlacesNeeded() const
+{
+    if (!m_track.leaveAloneBecause.isEmpty()) {
+        return {};
+    }
+    const std::string kept =
+        keptFileOf(m_stickRoot, application::beatGridCopyItemFor(m_track.rekordbox, {}, m_stickRoot));
+    return kept.empty() ? QStringList() : QStringList{QString::fromStdString(kept)};
 }
 
 std::vector<BackupTarget> SyncAnalysisChange::filesToBackup(SaveContext &) const
@@ -1493,6 +1509,12 @@ QString EngineAnalysisChange::verb() const
 QStringList EngineAnalysisChange::formatsTouched() const
 {
     return {QString::fromLatin1(Format)};
+}
+
+QStringList EngineAnalysisChange::stickPlacesNeeded() const
+{
+    const std::string kept = keptFileOf(m_stickRoot, m_item);
+    return kept.empty() ? QStringList() : QStringList{QString::fromStdString(kept)};
 }
 
 std::vector<BackupTarget> EngineAnalysisChange::filesToBackup(SaveContext &) const
