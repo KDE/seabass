@@ -795,6 +795,40 @@ int main()
         std::cout << "A3-M1 half and half on Linux done\n";
     }
 
+    // A3-S1: a backup made where 1.0 restored a Mac's backup holds every
+    // accented song and folder twice, as composed and decomposed. On a
+    // Mac, the same song twice is written once; only two files of one
+    // name whose content differs are refused. Folders never are.
+    {
+        const std::string differs = "Contents/" + Artist + "/" + Song;
+        MacBackup f("twice-on-a-mac", MacBackup::Made::OnLinux, [&](const fs::path &stick) {
+            for (const auto &[path, bytes] : music()) {
+                if (decompose(path) != path) {
+                    writeFile(stick / seabass::pathFromUtf8(decompose(path)), path == differs ? "another song" : bytes, 1'650'000'000);
+                }
+            }
+        });
+        keepsTwoSpellingsAsOneForTesting = true;
+        const RestoreSummary summary = RestoreStickBackup::execute(f.restore(false));
+        keepsTwoSpellingsAsOneForTesting = false;
+        std::set<std::string> refused;
+        for (const auto &[name, reason] : summary.rejected) {
+            refused.insert(name);
+        }
+        check(refused == std::set<std::string>{differs, decompose(differs)},
+              "A3-S1: refused " + std::to_string(refused.size()) + " entries, not the two of " + differs);
+        for (const auto &[path, bytes] : music()) {
+            if (path == differs) {
+                continue;
+            }
+            const fs::path composed = f.target / seabass::pathFromUtf8(path);
+            const fs::path decomposed = f.target / seabass::pathFromUtf8(decompose(path));
+            const int there = (fs::exists(composed) && readFile(composed) == bytes) + (decompose(path) != path && fs::exists(decomposed) && readFile(decomposed) == bytes);
+            check(there == 1, "A3-S1: " + path + " is written " + std::to_string(there) + " times, not once");
+        }
+        std::cout << "A3-S1 done\n";
+    }
+
     std::cout << (failures == 0 ? "all OK\n" : std::to_string(failures) + " RED\n");
     return failures == 0 ? 0 : 1;
 }

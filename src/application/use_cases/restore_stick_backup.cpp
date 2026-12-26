@@ -532,7 +532,11 @@ std::string logsTheBackupLacks(const fs::path &targetRoot, const PlannedEntry &m
 std::set<std::string> namesKeptAsOne(const Zip64Reader &reader)
 {
     std::set<std::string> shared;
-#if defined(__APPLE__)
+#if !defined(__APPLE__)
+    if (!keepsTwoSpellingsAsOneForTesting) {
+        return shared;
+    }
+#endif
     std::map<std::string, std::string> spelled;
     for (const CentralEntry &entry : reader.entries()) {
         std::string name = entry.name;
@@ -547,9 +551,6 @@ std::set<std::string> namesKeptAsOne(const Zip64Reader &reader)
             shared.insert(key);
         }
     }
-#else
-    (void)reader;
-#endif
     return shared;
 }
 
