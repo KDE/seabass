@@ -866,15 +866,15 @@ void MetadataStore::openAndMigrate()
     // the columns it names, so it leaves this table alone, and as it has
     // foreign keys on, a track it deletes takes its genre along. No row: no
     // genre was backed up; "" one backed up as none. genre_at and genre_from
-    // (StoredDates::genre, ValueOrigins::genre) hold, as field_dates and
-    // field_sources do, only while the row has the authored_at they were
-    // written beside; otherwise authored_at speaks for the date and the stick
-    // is not known. The genre itself always holds: no other build writes one.
+    // (StoredDates::genre, ValueOrigins::genre) always hold, as no other build
+    // writes this table: a genre has its own date, and never moves the row's
+    // authored_at, which 1.0 takes for the date of its cues, rating, comment
+    // and play count. A genre backed up would otherwise date cues from
+    // January as new, and 1.0 offer them over the ones a stick has from March.
     readOnly |= addTables(m_db, R"sql(
         CREATE TABLE IF NOT EXISTS genres (
             track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
             genre TEXT NOT NULL,
-            authored_at TEXT NOT NULL,
             genre_at INTEGER NOT NULL,
             genre_from TEXT NOT NULL
         );
@@ -1606,7 +1606,7 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
             id = sqlite3_last_insert_rowid(m_db);
             keepValueOrigins(id, authoredNow, domain::ValueOrigins::all(source.strongId));
             if (incomingGenre) {
-                keepGenre(id, *incomingGenre, authoredNow, epochFromIsoTimestamp(authoredNow), source.strongId);
+                keepGenre(id, *incomingGenre, epochFromIsoTimestamp(authoredNow), source.strongId);
             }
             summary.tracksAdded++;
         }
@@ -1708,7 +1708,13 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
             // a cover arriving from a stick must not date the row's cues
             // to today. Neither is anything in the UPDATE above, which
             // is what the software wrote rather than what a person did.
-            if (writeRating || writeComment || writePlayCount || writeCues || writeEngineCues || writeGenre) {
+            //
+            // Nor is the genre (#368): it keeps its own date, beside it.
+            if (writeGenre) {
+                dates.genre = epochFromIsoTimestamp(authoredNow);
+                keepGenre(id, *incomingGenre, dates.genre, source.strongId);
+            }
+            if (writeRating || writeComment || writePlayCount || writeCues || writeEngineCues) {
                 // What was taken is as old as this stick, the rest stays as
                 // old as it was, also where the stick has the same: its date
                 // is its whole library's, so it may be new for something
@@ -1718,7 +1724,7 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
                 const std::int64_t takenAt = epochFromIsoTimestamp(authoredNow);
                 dates = {writeCues ? takenAt : dates.cues, writeEngineCues ? takenAt : dates.engineCues,
                          writeRating ? takenAt : dates.rating, writeComment ? takenAt : dates.comment,
-                         writePlayCount ? takenAt : dates.playCount, writeGenre ? takenAt : dates.genre};
+                         writePlayCount ? takenAt : dates.playCount, dates.genre};
                 const std::int64_t newest = std::max(takenAt, storedModifiedAt);
                 const std::string authored = isoTimestampFromEpoch(newest);
                 // Whose each value is (#460): read before the row's
@@ -1726,7 +1732,7 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
                 domain::ValueOrigins from = valueOriginsFor(id);
                 from = {writeCues ? source.strongId : from.cues, writeEngineCues ? source.strongId : from.engineCues,
                         writeRating ? source.strongId : from.rating, writeComment ? source.strongId : from.comment,
-                        writePlayCount ? source.strongId : from.playCount, writeGenre ? source.strongId : from.genre};
+                        writePlayCount ? source.strongId : from.playCount, from.genre};
                 Stmt set(m_db, "UPDATE tracks SET authored_at = ? WHERE id = ?");
                 set.bind(1, authored);
                 set.bindInt64(2, id);
@@ -1734,7 +1740,7 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
                 Stmt clear(m_db, "DELETE FROM field_dates WHERE track_id = ?");
                 clear.bindInt64(1, id);
                 clear.run();
-                // The genre's date is kept with the genre.
+                // The genre's date is kept with the genre, not here.
                 domain::StoredDates others = dates;
                 others.genre = newest;
                 if (others != domain::StoredDates::all(newest)) {
@@ -1749,11 +1755,6 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
                     keep.run();
                 }
                 keepValueOrigins(id, authored, from);
-                // Written again beside the new authored_at, or its date and
-                // stick would no longer hold.
-                if (writeGenre || storedGenre) {
-                    keepGenre(id, writeGenre ? *incomingGenre : *storedGenre, authored, dates.genre, from.genre);
-                }
             }
         }
 
@@ -1912,7 +1913,7 @@ std::optional<domain::StoredDates> MetadataStore::fieldDatesFor(std::int64_t tra
                                     kept.columnInt64(3), kept.columnInt64(4), rowDate(kept, 5)};
     }
     Stmt genre(m_db, "SELECT g.genre_at, t.authored_at, t.updated_at FROM genres g JOIN tracks t ON t.id = g.track_id "
-                     "WHERE g.track_id = ? AND g.authored_at = t.authored_at");
+                     "WHERE g.track_id = ?");
     genre.bindInt64(1, trackId);
     if (genre.step()) {
         const std::int64_t row = rowDate(genre, 1);
@@ -1936,15 +1937,13 @@ std::optional<std::string> MetadataStore::storedGenreFor(std::int64_t trackId)
     return kept.columnText(0);
 }
 
-void MetadataStore::keepGenre(std::int64_t trackId, const std::string &genre, const std::string &authoredAt, std::int64_t genreAt,
-                              const std::string &from)
+void MetadataStore::keepGenre(std::int64_t trackId, const std::string &genre, std::int64_t genreAt, const std::string &from)
 {
-    Stmt keep(m_db, "INSERT OR REPLACE INTO genres (track_id, genre, authored_at, genre_at, genre_from) VALUES (?, ?, ?, ?, ?)");
+    Stmt keep(m_db, "INSERT OR REPLACE INTO genres (track_id, genre, genre_at, genre_from) VALUES (?, ?, ?, ?)");
     keep.bindInt64(1, trackId);
     keep.bind(2, genre);
-    keep.bind(3, authoredAt);
-    keep.bindInt64(4, genreAt);
-    keep.bind(5, from);
+    keep.bindInt64(3, genreAt);
+    keep.bind(4, from);
     keep.run();
 }
 
@@ -1958,8 +1957,7 @@ domain::ValueOrigins MetadataStore::valueOriginsFor(std::int64_t trackId)
     if (kept.step()) {
         origins = {kept.columnText(0), kept.columnText(1), kept.columnText(2), kept.columnText(3), kept.columnText(4)};
     }
-    Stmt genre(m_db, "SELECT g.genre_from FROM genres g JOIN tracks t ON t.id = g.track_id "
-                     "WHERE g.track_id = ? AND g.authored_at = t.authored_at");
+    Stmt genre(m_db, "SELECT genre_from FROM genres WHERE track_id = ?");
     genre.bindInt64(1, trackId);
     if (genre.step()) {
         origins.genre = genre.columnText(0);
@@ -1977,8 +1975,7 @@ std::map<std::string, domain::ValueOrigins> MetadataStore::valueOriginsBySourceI
                         domain::ValueOrigins{kept.columnText(1), kept.columnText(2), kept.columnText(3), kept.columnText(4),
                                              kept.columnText(5)});
     }
-    Stmt genres(m_db, "SELECT g.track_id, g.genre_from FROM genres g JOIN tracks t ON t.id = g.track_id "
-                      "WHERE g.authored_at = t.authored_at AND g.genre_from <> ''");
+    Stmt genres(m_db, "SELECT track_id, genre_from FROM genres WHERE genre_from <> ''");
     while (genres.step()) {
         origins[std::to_string(genres.columnInt64(0))].genre = genres.columnText(1);
     }

@@ -2483,7 +2483,10 @@ int main()
             store(metadata, {track}, sourceFor(stick, "RV2", Now));
             assert(storedOf("Alt").storedDates && storedOf("Alt").datesOfFields().cues == Before);
             rawExec(agesDb, "UPDATE tracks SET authored_at = '2031-01-01T00:00:00Z' WHERE title = 'Alt'");
-            assert(!storedOf("Alt").storedDates && storedOf("Alt").datesOfFields().cues == storedOf("Alt").metadataModifiedAt);
+            // Only the genre keeps its date: no other build writes one (#368).
+            seabass::domain::StoredDates rowDated = seabass::domain::StoredDates::all(storedOf("Alt").metadataModifiedAt);
+            rowDated.genre = Before;
+            assert(storedOf("Alt").datesOfFields() == rowDated);
         }
         std::cout << "case 40 (cues kept while the stick's are unread keep their age) OK\n";
     }
@@ -2703,7 +2706,8 @@ int main()
         store(metadata, {track("Frueher", 3, "old")}, sourceFor(stick, "A", CatalogOld));
         rawExec(changedDb, "UPDATE tracks SET rating = 5, authored_at = '2026-01-01T00:00:00Z' WHERE title = 'Frueher'");
         const std::int64_t then = rowOf("Frueher").metadataModifiedAt;
-        assert(then > CatalogMid && then < CatalogNew && !rowOf("Frueher").storedDates);
+        assert(then > CatalogMid && then < CatalogNew && rowOf("Frueher").datesOfFields().rating == then
+               && rowOf("Frueher").datesOfFields().genre == CatalogOld && "only the genre keeps its own date");
         store(metadata, {track("Frueher", 5, "new")}, sourceFor(stick, "A", CatalogNew));
         assert(rowOf("Frueher").datesOfFields().rating == then && rowOf("Frueher").datesOfFields().comment == CatalogNew);
         std::cout << "case 43 (only a value that changes gets the stick's date) OK\n";
@@ -3046,13 +3050,18 @@ int main()
             assert(rowOf(metadata, "Alt").genre == "House");
         }
 
-        // A genre-only change dates the genre alone, and says whose it is.
+        // A genre-only change dates the genre alone, and says whose it is. The
+        // row's authored_at stays: 1.0 dates the cues, rating, comment and
+        // play count by it, and a genre backed up would have it take cues
+        // from 2023 for new.
         {
             MetadataStore metadata(genreDb);
             store(metadata, {track("Datum", "House")}, from(StickA, CatalogOld));
+            const std::string authored = rawText(genreDb, "SELECT authored_at FROM tracks WHERE title = 'Datum'");
             store(metadata, {track("Datum", "Techno")}, from(StickB, CatalogNew));
             Track row = rowOf(metadata, "Datum");
-            assert(row.genre == "Techno" && row.metadataModifiedAt == CatalogNew);
+            assert(row.genre == "Techno" && row.metadataModifiedAt == CatalogOld && "the row's date stays");
+            assert(rawText(genreDb, "SELECT authored_at FROM tracks WHERE title = 'Datum'") == authored);
             assert(row.datesOfFields().genre == CatalogNew && row.datesOfFields().rating == CatalogOld
                    && row.datesOfFields().cues == CatalogOld);
             const auto origins = metadata.valueOriginsBySourceId().at(row.sourceId);
@@ -3082,13 +3091,30 @@ int main()
             assert(rowOf(metadata, "Gezeigt").genre == "Techno");
         }
         // 1.0 writes the row (it moves authored_at, and knows no genre): the
-        // genre stays, its date is the row's, its stick no longer known.
+        // genre stays with its own date and stick.
         rawExec(genreDb, "UPDATE tracks SET rating = 1, authored_at = '2029-01-01T00:00:00Z' WHERE title = 'Datum'");
         {
             MetadataStore metadata(genreDb);
             const Track row = rowOf(metadata, "Datum");
-            assert(row.genre == "Techno" && row.datesOfFields().genre == row.metadataModifiedAt);
-            assert(metadata.valueOriginsBySourceId()[row.sourceId].genre.empty());
+            assert(row.genre == "Techno" && row.datesOfFields().genre == CatalogNew
+                   && row.datesOfFields().rating == row.metadataModifiedAt);
+            assert(metadata.valueOriginsBySourceId()[row.sourceId].genre == StickB);
+            // A stick whose genre is newer than the genre, though older than
+            // what 1.0 wrote, has its genre offered and taken; the row's date
+            // stays 1.0's.
+            Track later = track("Datum", "Trance");
+            later.rating = 1;
+            const auto plan = seabass::domain::planMetadataBackup({later}, metadata.readAll(), CatalogNewest,
+                                                                  metadata.knownOriginsFor(StickA));
+            assert(plan.proposals.size() == 1 && plan.proposals[0].genreOffered && "the genre's own date decides");
+            const std::string authored = rawText(genreDb, "SELECT authored_at FROM tracks WHERE title = 'Datum'");
+            store(metadata, {later}, from(StickA, CatalogNewest));
+            assert(rowOf(metadata, "Datum").genre == "Trance" && rowOf(metadata, "Datum").datesOfFields().genre == CatalogNewest);
+            assert(rawText(genreDb, "SELECT authored_at FROM tracks WHERE title = 'Datum'") == authored);
+        }
+        {
+            MetadataStore metadata(genreDb);
+            const Track row = rowOf(metadata, "Datum");
             // A track removed takes its genre along, as one 1.0 deletes does.
             const std::string before = rawText(genreDb, "SELECT count(*) FROM genres");
             assert(metadata.removeTracks({std::stoll(row.sourceId)}) == 1);
