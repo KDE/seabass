@@ -262,6 +262,30 @@ void aPartialFirstBackupIsNotDone()
 
 }  // namespace
 
+// A restore of this stick stopped and left exportLibrary.db without its log
+// (#481): the result says the way out first, not "Part of the stick could
+// not be read" or a count of warnings.
+void anUnfinishedRestoreSaysTheWayOutFirst()
+{
+    Fixture f;
+    const fs::path catalog = seabass::pathFromUtf8(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "anonymized_library"
+                             / "rekordbox" / "rekordbox" / "export.pdb";
+    assert(fs::is_regular_file(catalog) && "the anonymized export.pdb fixture is missing");
+    fs::create_directories(f.stick / "PIONEER" / "rekordbox");
+    fs::copy_file(catalog, f.stick / "PIONEER" / "rekordbox" / "export.pdb");
+    writeFile(f.stick / "PIONEER" / "rekordbox" / "exportLibrary.db", std::string(4096, 'o'));
+    writeFile(f.stick / "PIONEER" / "rekordbox" / "exportLibrary.db-wal.seabass-restore-aside", std::string(400, 'l'));
+    f.open(QStringLiteral("MYSTICK"), f.stick / "PIONEER", {});
+    f.backUpAndSettle();
+    const QString message = f.page->statusMessage();
+    expect(message.startsWith(QStringLiteral("Restore again, or use Carry On, then back up.")),
+           "unfinished-restore case: the result starts with the way out", message.toStdString());
+    expect(has(message, "PIONEER/rekordbox/exportLibrary.db") && has(message, "did not finish"),
+           "unfinished-restore case: it names the database and why", message.toStdString());
+    expect(!f.feedback.empty() && f.feedback.back().first == message && f.feedback.back().second,
+           "unfinished-restore case: the popup is shown the same words, as something to read");
+}
+
 int main(int argc, char **argv)
 {
     seabass::tests::assumeNothingElseRunning();
@@ -278,6 +302,7 @@ int main(int argc, char **argv)
     nothingToDoStillSaysWarnings();
     partOfStickNotReadPlusWarningsKeepsItsOwnWords();
     aPartialFirstBackupIsNotDone();
+    anUnfinishedRestoreSaysTheWayOutFirst();
 
     fs::remove_all(sandbox, ec);
     if (failures > 0) {

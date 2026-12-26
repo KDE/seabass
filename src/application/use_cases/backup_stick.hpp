@@ -248,6 +248,10 @@ struct BackupStickOutcome
     std::vector<std::string> placesNotRead;
     // A file could not be read, or changed while it was.
     bool filesNotRead = false;
+    // Non-empty: a restore of this stick did not finish, and a database
+    // stands without its log, so it was not read (#481). What to do, and
+    // what the backup has of it. Also among `warnings`.
+    std::string unfinishedRestore;
     // Something on the stick is not in this backup as it is now: either of
     // those.
     bool notAllRead = false;

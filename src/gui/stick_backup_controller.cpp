@@ -1305,6 +1305,12 @@ void StickBackupController::finishOutcome(const BackupStickOutcome &outcome)
     QString bytes = QString::number(static_cast<double>(outcome.bytesRead) / (1024.0 * 1024.0), 'f', 1) + QStringLiteral(" MiB");
     switch (outcome.status) {
     case BackupOutcomeStatus::Complete:
+        // First: it says how to finish what the stick is waiting for (#481).
+        if (!outcome.unfinishedRestore.empty()) {
+            setStatusMessage(QString::fromStdString(outcome.unfinishedRestore));
+            emit actionFeedback(m_statusMessage, true);
+            break;
+        }
         if (outcome.keptOld > 0) {
             setStatusMessage(QStringLiteral("Some files could not be read this time. The rest is backed up, and the copies of "
                                             "those files from the last backup are kept."));

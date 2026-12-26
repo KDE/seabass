@@ -749,6 +749,7 @@ add_library(seabass_core STATIC
     src/infrastructure/stick_backup/stat_diff.cpp
     src/infrastructure/stick_backup/sqlite_db_set.cpp
     src/infrastructure/stick_backup/not_read_note.cpp
+    src/infrastructure/stick_backup/restore_aside_record.cpp
     src/infrastructure/stick_backup/restored_databases.cpp
     src/infrastructure/stick_backup/library_catalog_mtime.cpp
     src/infrastructure/stick_backup/archive_compactor.cpp
@@ -1001,6 +1002,7 @@ add_library(seabass_core_testing STATIC
     src/infrastructure/stick_backup/library_catalog_mtime.cpp
     src/infrastructure/stick_backup/sqlite_db_set.cpp
     src/infrastructure/stick_backup/not_read_note.cpp
+    src/infrastructure/stick_backup/restore_aside_record.cpp
     src/infrastructure/stick_backup/restored_databases.cpp
     src/infrastructure/stick_backup/stat_diff.cpp
     src/infrastructure/stick_backup/zip64_reader.cpp

@@ -34,6 +34,7 @@
 #include "infrastructure/stick_backup/file_entry_source.hpp"
 #include "infrastructure/stick_backup/not_read_note.hpp"
 #include "infrastructure/stick_backup/posix_archive_file.hpp"
+#include "infrastructure/stick_backup/restore_aside_record.hpp"
 #include "infrastructure/stick_backup/sqlite_db_set.hpp"
 #include "infrastructure/stick_backup/stat_diff.hpp"
 #include "infrastructure/stick_backup/stick_tree_walker.hpp"
@@ -483,6 +484,10 @@ struct RunPlan
     // In the backup, and where the walk could not look on the stick: kept
     // as they are, not taken for deleted.
     std::vector<const ManifestRow *> keptUnseen;
+    // Databases that stand without their -wal or -journal because a restore
+    // that stopped moved it aside (#481): main file -> the log's own name.
+    // Not read: the backup keeps what it had of them, a first backup none.
+    std::map<std::string, std::string> withoutLog;
     std::uint64_t bytesToRead = 0;
     bool cancelled = false;
     // The stick, or what its backup would be compared with, is not known.
@@ -572,6 +577,42 @@ RunPlan planRun(const BackupStickOptions &options, const OpenedArchive &opened)
     // all: an old log beside a new main file, or the other way round, is a
     // damaged database.
     std::set<std::string> keptDbSetMembers;
+    // A restore that stopped can leave a database without its log, moved
+    // aside under a name SQLite never opens (#481). Taken as it stands, the
+    // database lacks the log's changes, and a -journal moved aside may leave
+    // it half written; under its own name the log would make a stick the
+    // backup was not of. So the set is not read: the backup keeps what it
+    // had, and says how to finish the restore. A log aside whose record
+    // names another database is the old one of a database the restore
+    // already put in place; one with no record cannot be told apart.
+    for (const std::string &leftover : plan.walk.restoreLeftovers) {
+        const std::size_t at = leftover.rfind(RestoreAsideSuffix);
+        const std::size_t slash = leftover.rfind('/');  // path-ok: a file path
+        if (at == std::string::npos || (slash != std::string::npos && at < slash)) {
+            continue;
+        }
+        const std::string_view rest = std::string_view(leftover).substr(at + RestoreAsideSuffix.size());
+        if (!rest.empty() && rest != RestoreSecondAsideSuffix.substr(RestoreAsideSuffix.size())) {
+            continue;  // a record, or a name no restore makes
+        }
+        const std::string side = leftover.substr(0, at);
+        const std::optional<std::string> mainDb = dbSetOf(side);
+        if (!mainDb || *mainDb == side || plan.withoutLog.count(*mainDb) != 0) {
+            continue;  // not a -wal or -journal
+        }
+        const fs::path main = options.stickRoot / seabass::pathFromUtf8(*mainDb);
+        const fs::path aside = options.stickRoot / seabass::pathFromUtf8(leftover);
+        std::error_code ec;
+        if (!fs::is_regular_file(main, ec)) {
+            continue;
+        }
+        const bool hasRecord = fs::exists(fs::symlink_status(asideRecordPath(aside), ec));
+        if (hasRecord && !mainMatchesAsideRecord(main, aside)) {
+            continue;
+        }
+        plan.withoutLog.emplace(*mainDb, side);
+        keptDbSetMembers.insert({*mainDb, *mainDb + "-wal", *mainDb + "-journal"});
+    }
     std::map<std::string_view, bool> seenIsDirectory;
     if (!plan.walk.unreadable.empty()) {
         for (const TreeEntry &entry : plan.walk.entries) {
@@ -1522,6 +1563,21 @@ BackupStickOutcome BackupStick::executeRun(const BackupStickOptions &options, Pr
     // walk explains; anything added after this line is a file the
     // backup meant to capture and could not.
     const std::size_t walkWarnings = outcome.warnings.size();
+    if (!plan.withoutLog.empty()) {
+        std::string kept;
+        std::string notBackedUp;
+        bool several = false;
+        for (const auto &[mainDb, log] : plan.withoutLog) {
+            std::string &names = opened.rowsByPath.count(mainDb) != 0 ? kept : notBackedUp;
+            several = several || (&names == &notBackedUp && !names.empty());
+            names += (names.empty() ? "" : " and ") + mainDb;
+        }
+        outcome.unfinishedRestore = "Restore again, or use Carry On, then back up. A restore of this stick did not finish, so "
+            + (notBackedUp.empty() ? std::string() : notBackedUp + (several ? " were" : " was") + " not backed up this time")
+            + (!notBackedUp.empty() && !kept.empty() ? ", and " : "")
+            + (kept.empty() ? std::string() : "this backup keeps its earlier copy of " + kept) + ".";
+        outcome.warnings.push_back(outcome.unfinishedRestore);
+    }
     outcome.updatedBackup = opened.manifest.has_value();
     outcome.added = plan.diff.added.size();
     outcome.changed = plan.diff.changed.size();
@@ -2157,6 +2213,10 @@ BackupStickOutcome BackupStick::executeRun(const BackupStickOptions &options, Pr
             if (!asOnStick) {
                 named.insert(entry.relativePath);
             }
+        }
+        for (const auto &[mainDb, log] : plan.withoutLog) {
+            named.insert(mainDb);
+            named.insert(log);
         }
         notRead->files.assign(named.begin(), named.end());
         notRead->places = outcome.placesNotRead;
