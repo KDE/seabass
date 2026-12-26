@@ -776,6 +776,8 @@ void consolidateOneByteShort()
 {
     Stick stick;
     stick.threeCopies();
+    // A backup of a size that shows in the figures, which are in 0.1 MB, also packed.
+    stick.engineSql("CREATE TABLE seabass_test_large (b BLOB); INSERT INTO seabass_test_large VALUES (randomblob(1048576));");
     const auto before = stick.contents();
     stick.leaveBesideBackup(backup::roomToPutBack({{stick.mdb, false}}) - 1);
     const Run run = runCli(stick, Consolidate, false);
