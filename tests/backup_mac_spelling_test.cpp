@@ -88,15 +88,16 @@ struct MacBackup
     fs::path archive;
     fs::path target;
 
-    explicit MacBackup(const std::string &name, const std::string &twin = {})
+    // `more`: files beside the music, by stick-relative path, and what each holds.
+    explicit MacBackup(const std::string &name, const std::map<std::string, std::string> &more = {})
         : root(seabass::testing::scratchRoot() / ("seabass_backup_mac_spelling_" + name)),
           archive(root / "Seabass Backups" / "STICK.zip"), target(root / "stick")
     {
         fs::remove_all(root);
         const fs::path listed = root / "listed";
         writeStick(listed, true);
-        if (!twin.empty()) {
-            writeFile(listed / seabass::pathFromUtf8(twin), "the composed twin", 1'600'000'000);
+        for (const auto &[path, bytes] : more) {
+            writeFile(listed / seabass::pathFromUtf8(path), bytes, 1'600'000'000);
         }
         BackupStickOptions backup;
         backup.stickRoot = listed;
@@ -163,7 +164,7 @@ int main()
         std::size_t named = 0;
         for (const std::string &warning : summary.warnings) {
             named += warning.find(song) != std::string::npos
-                && warning.find("stored differently. Listen to both and delete the one you do not need.") != std::string::npos;
+                && warning.find("stored differently. Leave both where they are: your library may use either one.") != std::string::npos;
             check(warning.find("--") == std::string::npos && warning.find("\xE2\x80\x94") == std::string::npos,
                   "both on the stick: a warning with a dash: " + warning);
         }
@@ -185,13 +186,49 @@ int main()
     // one: each file under its own name, neither over the other.
     {
         const std::string song = "Contents/" + Artist + "/" + Song;
-        MacBackup f("twins", song);
+        MacBackup f("twins", {{song, "the composed twin"}});
         writeStick(f.target, false);
         f.restore(false);
         check(readFile(f.target / seabass::pathFromUtf8(song)) == "the composed twin"
                   && readFile(f.target / seabass::pathFromUtf8(decompose(song))) == music().at(song),
               "twins: a backup holding both spellings does not restore both files");
         std::cout << "twins done\n";
+    }
+
+    // A backup that holds a name composed and in another case decomposed,
+    // two songs, onto an exFAT stick with only the first: there the composed
+    // spelling of the second opens the first, which a file of that name
+    // stands in for here. The second song goes under its own name, and
+    // never over the first.
+    {
+        const std::string upper = "Contents/CAF\xC3\x89.mp3";
+        const std::string lower = "Contents/caf\xC3\xA9.mp3";
+        MacBackup f("case-and-accent", {{upper, "upper"}, {decompose(lower), "lower"}});
+        writeStick(f.target, false);
+        writeFile(f.target / seabass::pathFromUtf8(upper), "upper", 1'600'000'000);
+        writeFile(f.target / seabass::pathFromUtf8(lower), "upper", 1'600'000'000);  // CAFÉ.mp3, as exFAT opens it
+        f.restore(false);
+        check(readFile(f.target / seabass::pathFromUtf8(lower)) == "upper",
+              "case and accent: the second song was written over the first");
+        check(fs::exists(f.target / seabass::pathFromUtf8(decompose(lower)))
+                  && readFile(f.target / seabass::pathFromUtf8(decompose(lower))) == "lower",
+              "case and accent: the second song is not under its own name");
+        std::cout << "case and accent done\n";
+    }
+
+    // An exact restore keeps a file that differs from one of the backup in
+    // accent storage and case. (A stick cannot hold it beside the song's
+    // composed spelling: exFAT and FAT32 take the two for one name.)
+    {
+        MacBackup f("case-extra");
+        writeStick(f.target, false);
+        const fs::path folder = f.target / seabass::pathFromUtf8("Contents/" + Artist);
+        fs::remove(folder / seabass::pathFromUtf8(Song));
+        writeFile(folder / seabass::pathFromUtf8("CAF\xC3\x89.mp3"), "upper", 1'600'000'000);
+        f.restore(true);
+        check(fs::exists(folder / seabass::pathFromUtf8("CAF\xC3\x89.mp3")),
+              "case extra: an exact restore removed a name that differs from the backup's in case and accent storage");
+        std::cout << "case extra done\n";
     }
 
     std::cout << (failures == 0 ? "all OK\n" : std::to_string(failures) + " RED\n");
