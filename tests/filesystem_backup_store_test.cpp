@@ -964,6 +964,58 @@ int main()
             assert(mayReplace() == MayReplace::Yes && "let go and not written");
             std::cout << "case: a database held with no sharing is not replaced yet OK\n";
         }
+
+        // A virus scanner has the database for a moment while its log is
+        // put aside: that is waited for, though the log itself is free.
+        // And the other way round, for the replace that follows.
+        {
+            using seabass::infrastructure::MayReplace;
+            using Clock = std::chrono::steady_clock;
+            const seabass::testing::OneTimeStep step(std::chrono::seconds(0));
+            const fs::path log = root / "wal" / "exportLibrary.db-wal";
+            Clock::time_point until{};
+            const auto heldNow = [&until](const fs::path &held) {
+                const auto holds = [&until, name = pathToUtf8(held)](const std::string &file) {
+                    return file == name && Clock::now() < until;
+                };
+                seabass::infrastructure::fileIsUnreadableForTesting() = holds;
+                seabass::infrastructure::fileIsOpenForTesting() = holds;
+            };
+            writeFile(db, "generation 4");
+            writeFile(log, "frames");
+            seabass::infrastructure::DatabasePutBack briefly;
+            briefly.target = db;
+            briefly.stickGone = [] { return false; };
+            briefly.writeTo = [&](const std::string &path) {
+                writeFile(pathFromUtf8(path), "generation 1");
+                until = Clock::now() + std::chrono::milliseconds(200);
+                return true;
+            };
+            heldNow(db);
+            seabass::infrastructure::setSettleForPutBackHooksForTesting({}, {}, true);
+            std::function<MayReplace()> notAsked;
+            failure.clear();
+            const auto prepared = seabass::infrastructure::settleForPutBack(briefly, failure, notAsked);
+            seabass::infrastructure::setSettleForPutBackHooksForTesting({}, {}, false);
+            if (prepared != seabass::infrastructure::PutBackPrepared::Written) {
+                std::cerr << "held for 200 ms and not put back: " << failure << "\n";
+            }
+            assert(prepared == seabass::infrastructure::PutBackPrepared::Written);
+            assert(readFile(db) == "generation 1" && !fs::exists(log));
+
+            const fs::path from = root / "wal" / "from.db";
+            writeFile(from, "generation 5");
+            until = Clock::now() + std::chrono::milliseconds(200);
+            heldNow(log);
+            const bool replaced = seabass::infrastructure::copyFileDurablyAtomic(
+                pathToUtf8(from), pathToUtf8(db), seabass::infrastructure::WhenOpen::Wait,
+                [&] { return Clock::now() < until ? MayReplace::NotNow : MayReplace::Yes; });
+            seabass::infrastructure::fileIsUnreadableForTesting() = nullptr;
+            seabass::infrastructure::fileIsOpenForTesting() = nullptr;
+            assert(replaced && readFile(db) == "generation 5" && "the log was held, not the database");
+            writeFile(db, "generation 1");
+            std::cout << "case: a short hold of the database or its log is waited for OK\n";
+        }
     }
 
     // And a sidecar it could NOT remove fails the restore rather than

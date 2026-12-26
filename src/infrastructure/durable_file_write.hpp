@@ -127,7 +127,10 @@ bool fileIsHeldOpen(const std::string &path);
 
 // `attempt` (to move, remove or read `path`), again for ReplaceRetryFor
 // while it fails and somebody has the file open. Returns its last answer.
-bool retryWhileOpen(const std::string &path, const std::function<bool()> &attempt);
+// An attempt that first looks at other files, a database and its logs,
+// names them in `alsoAsked`: one of them held is waited for as well.
+bool retryWhileOpen(const std::string &path, const std::function<bool()> &attempt,
+                    const std::vector<std::filesystem::path> &alsoAsked = {});
 
 // `attempt` (to read `path`) at once, and only when that fails through
 // retryWhileOpen(): most programs that have a file open let others read it.

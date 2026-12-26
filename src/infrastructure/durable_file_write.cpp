@@ -705,9 +705,11 @@ struct FileLook
 
 // `attempt`, again while it fails and one of `files` is open. `stillFine`,
 // if given, is asked before every try but the first, `mayTry` before every
-// one.
+// one. A question may be put off by a file the attempt does not touch, a
+// database's log: those are `alsoAsked`, and waited for as `files` are.
 bool tryWhileOpen(const std::vector<fs::path> &files, const std::function<bool()> &attempt, bool wait,
-                  const std::function<bool()> &stillFine = {}, const std::function<MayReplace()> &mayTry = {})
+                  const std::function<bool()> &stillFine = {}, const std::function<MayReplace()> &mayTry = {},
+                  const std::vector<fs::path> &alsoAsked = {})
 {
     refused = Refused::No;
     couldNotLook = false;
@@ -757,8 +759,15 @@ bool tryWhileOpen(const std::vector<fs::path> &files, const std::function<bool()
             return true;
         }
         watched.begin(files);
-        const bool isOpen =
-            std::any_of(files.begin(), files.end(), [](const fs::path &file) { return fileIsHeldOpen(pathToUtf8(file)); });
+        const auto held = [](const fs::path &file) { return fileIsHeldOpen(pathToUtf8(file)); };
+        // The one the wait is named after.
+        fs::path waitsFor = files.front();
+        bool isOpen = std::any_of(files.begin(), files.end(), held);
+        if (!isOpen) {
+            const auto other = std::find_if(alsoAsked.begin(), alsoAsked.end(), held);
+            isOpen = other != alsoAsked.end();
+            waitsFor = isOpen ? *other : waitsFor;
+        }
         waits += isOpen ? 1 : 0;
         uncounted = uncounted || !isOpen;
         if (!isOpen && !wasOpen && !first) {
@@ -778,7 +787,7 @@ bool tryWhileOpen(const std::vector<fs::path> &files, const std::function<bool()
         // ReplaceRetryFor: a cancelled save still commits what landed, and a
         // virus scanner's short hold then must not send it all back. So does
         // putting back: giving up leaves the stick half put back.
-        const bool goesOn = longer.goesOn(pathToUtf8(files.front()));
+        const bool goesOn = longer.goesOn(pathToUtf8(waitsFor));
         const bool stoppedMeanwhile = longer.wentOn && !puttingBack;
         if (!goesOn && (stoppedMeanwhile || std::chrono::steady_clock::now() >= deadline)) {
             return false;
@@ -807,6 +816,14 @@ bool replaceFile(const fs::path &from, const fs::path &target, WhenOpen whenOpen
             return cannotTell || now == before;
         };
     }
+    // `mayReplace` looks at a database's logs too.
+    std::vector<fs::path> logs;
+    if (mayReplace) {
+        for (const char *suffix : {"-wal", "-journal"}) {
+            logs.push_back(target);
+            logs.back() += suffix;
+        }
+    }
     const bool replaced = tryWhileOpen(
         {target, from},
         [&] {
@@ -823,7 +840,7 @@ bool replaceFile(const fs::path &from, const fs::path &target, WhenOpen whenOpen
             }
             return !ec;
         },
-        whenOpen != WhenOpen::Fail, stillFine, mayReplace);
+        whenOpen != WhenOpen::Fail, stillFine, mayReplace, logs);
     couldNotLook = couldNotLook || (cannotTell && !replaced);
     if (error && !endedOnFailedAttempt) {
         // Refused before the last try: an earlier try's error is not why.
@@ -905,7 +922,7 @@ bool fileIsHeldOpen(const std::string &path)
     return false;
 }
 
-bool retryWhileOpen(const std::string &path, const std::function<bool()> &attempt)
+bool retryWhileOpen(const std::string &path, const std::function<bool()> &attempt, const std::vector<fs::path> &alsoAsked)
 {
     const auto askOwnPlayer = [&path] {
         if (letGoOfFile()) {
@@ -914,7 +931,7 @@ bool retryWhileOpen(const std::string &path, const std::function<bool()> &attemp
         return true;
     };
     askOwnPlayer();
-    return tryWhileOpen({pathFromUtf8(path)}, attempt, true, askOwnPlayer);
+    return tryWhileOpen({pathFromUtf8(path)}, attempt, true, askOwnPlayer, {}, alsoAsked);
 }
 
 bool readWhileOpen(const std::string &path, const std::function<bool()> &attempt)

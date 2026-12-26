@@ -307,6 +307,11 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
     // at before each step from here on: what that program writes is not put
     // anything over.
     SinceLooked since(target, putBack.stickGone);
+    // Every step below asks about all of these, whichever it takes, so each
+    // is waited for while another program holds it.
+    const std::vector<fs::path> asked{target, beside(target, "-wal"), beside(target, "-journal"),
+                                      beside(beside(target, "-wal"), SetAsideSuffix),
+                                      beside(beside(target, "-journal"), SetAsideSuffix)};
     // The database keeps its own log: what is on the stick stays whole. Not
     // where another program is seen to have written the database without it:
     // the log is of an older one then, and goes at the next put-back.
@@ -367,7 +372,7 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
                     since.nowHolds(its);
                 }
                 return !ec;
-            });
+            }, asked);
             if (since.refuses()) {
                 return leftAsItIs();
             }
@@ -380,7 +385,7 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
                             return since.refuses();
                         }
                         return removeEntry(side, copyWhy);
-                    });
+                    }, asked);
                     if (since.refuses()) {
                         return leftAsItIs();
                     }
@@ -423,7 +428,7 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
             }
             fs::rename(longPathSafe(side), longPathSafe(aside), ec);
             return !ec;
-        });
+        }, asked);
         if (since.refuses()) {
             return leftAsItIs();
         }
@@ -446,7 +451,7 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
         }
         fs::rename(longPathSafe(restored), longPathSafe(target), ec);
         return !ec;
-    });
+    }, asked);
     if (since.refuses()) {
         return leftAsItIs();
     }
