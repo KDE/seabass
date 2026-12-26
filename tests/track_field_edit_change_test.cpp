@@ -1863,5 +1863,44 @@ int main(int argc, char **argv)
         std::cout << "case 31 (a genre export.pdb refuses rolls OneLibrary and Engine back) OK\n";
     }
 
+    // 32. One damaged genres row in export.pdb (#370 S2: a long ASCII
+    //     header whose length is shorter than the header itself): the
+    //     genres of export.pdb are unreadable, for the tracks that name
+    //     one, and nothing else. The index still reads every path, and a
+    //     rating edit of the track saves.
+    if (runs(32)) {
+        FixtureStick s(fixture, "seabass_track_edit_genre_row_damaged");
+        const std::string file = s.threeCatalogTrack().filePath;
+        const auto id = static_cast<uint32_t>(std::stoul(s.copiesOf(file).at("rekordbox").sourceId));
+        {
+            infrastructure::rekordbox::PdbRowWriter pdb(pathToUtf8(s.pdb()));
+            assert(pdb.setTrackGenre(id, "Zzbroken"));
+            assert(pdb.commit());
+        }
+        std::string bytes = fileBytes(s.pdb());
+        const std::string named = std::string("\x13") + "Zzbroken";  // short ASCII: (8 + 1) * 2 + 1
+        const auto at = bytes.find(named);
+        assert(at != std::string::npos && bytes.find(named, at + 1) == std::string::npos);
+        bytes[at] = '\x40';
+        bytes[at + 1] = '\x01';
+        bytes[at + 2] = '\0';
+        write(s.pdb(), bytes);
+        const StickPathIndex index = buildStickPathIndex(s.pioneerQ(), s.engineQ());
+        const TrackRows now = index.rowsFor(file);
+        assert(now.refusal().empty() && !now.rekordbox.genresReadable && "only the genre is unreadable");
+        const auto change = ratingChange(s, file, 2);
+        const auto result = saveChanges({change}, s.pioneerQ(), s.engineQ());
+        if (!result.error.isEmpty() || result.appliedIds != QStringList{change->id()}) {
+            std::cerr << "error: \"" << result.error.toStdString() << "\"\n";
+            assert(false && "the rating edit saves");
+        }
+        // Read back through the index: the whole-library reader stops at
+        // the damaged row, as it did before #370.
+        const TrackRows after = buildStickPathIndex(s.pioneerQ(), s.engineQ()).rowsFor(file);
+        assert(after.rekordbox.ratings == std::vector<std::optional<int>>{2});
+        assert(s.oneLibraryRating(file) == std::optional<std::int64_t>(2));
+        std::cout << "case 32 (a damaged genres row leaves ratings editable) OK\n";
+    }
+
     return 0;
 }

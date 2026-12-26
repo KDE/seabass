@@ -2713,6 +2713,9 @@ std::vector<PdbRowWriter::TrackPathRow> PdbRowWriter::trackPathRows() const
     std::vector<TrackPathRow> rows;
     std::vector<uint32_t> genreIds;  // each row's genre_id, named once the genres are read
     std::map<uint32_t, std::string> genres;
+    // A damaged genres table makes the genres unreadable, nothing else: the
+    // paths, comments and ratings are read as ever (#370).
+    bool genresRead = true;
     const bool newPagePossible = m_format == Format::Export && canStartPage(TracksTableType);
     std::istringstream iss(m_buffer);
     kaitai::kstream ks(&iss);
@@ -2720,16 +2723,21 @@ std::vector<PdbRowWriter::TrackPathRow> PdbRowWriter::trackPathRows() const
     for (const auto &table : *pdb.tables()) {
         if (table->type() == Pdb::PAGE_TYPE_GENRES) {
             countWalk();
-            forEachDataPage(*table, [&](Pdb::page_t *page) {
-                for (const auto &group : *page->row_groups()) {
-                    for (const auto &row : *group->rows()) {
-                        countRow();
-                        if (auto *g = row->present() ? dynamic_cast<Pdb::genre_row_t *>(row->body()) : nullptr) {
-                            genres.emplace(g->id(), sqlText(g->name()));
+            try {
+                forEachDataPage(*table, [&](Pdb::page_t *page) {
+                    for (const auto &group : *page->row_groups()) {
+                        for (const auto &row : *group->rows()) {
+                            countRow();
+                            if (auto *g = row->present() ? dynamic_cast<Pdb::genre_row_t *>(row->body()) : nullptr) {
+                                genres.emplace(g->id(), sqlText(g->name()));
+                            }
                         }
                     }
-                }
-            });
+                });
+            } catch (const std::exception &) {
+                genresRead = false;
+                genres.clear();
+            }
             continue;
         }
         if (table->type() != Pdb::PAGE_TYPE_TRACKS) {
@@ -2760,7 +2768,7 @@ std::vector<PdbRowWriter::TrackPathRow> PdbRowWriter::trackPathRows() const
             continue;
         }
         const auto named = genres.find(genreIds[i]);
-        rows[i].genreReadable = named != genres.end();
+        rows[i].genreReadable = genresRead && named != genres.end();
         rows[i].genre = rows[i].genreReadable ? named->second : std::string();
     }
     return rows;
