@@ -1229,13 +1229,6 @@ std::vector<std::shared_ptr<PendingChange>> LibraryEditSession::changesInSavingP
     return out;
 }
 
-bool LibraryEditSession::stagedInParts() const
-{
-    const auto freeUp = [](const auto &change) { return change->owner() == FreeUpSpaceOwner; };
-    return std::any_of(m_changes.begin(), m_changes.end(), freeUp)
-           && !std::all_of(m_changes.begin(), m_changes.end(), freeUp);
-}
-
 QStringList LibraryEditSession::stagedOwners() const
 {
     QStringList owners;
@@ -1308,15 +1301,20 @@ QStringList LibraryEditSession::pendingDescriptionsOf(const QString &owner) cons
 
 bool LibraryEditSession::discardPart(const QString &owner)
 {
-    if (!stagedInParts() && !m_writing) {
-        discard();
-        return true;
-    }
     QStringList ids;
     for (const auto &change : m_changes) {
         if (inPartOf(*change, owner)) {
             ids << change->id();
         }
+    }
+    // Everything staged is that page's: the discard of the session.
+    if (!m_writing && ids.size() == static_cast<int>(m_changes.size())) {
+        discard();
+        return true;
+    }
+    // Nothing of that page's: nothing goes, the other page's least of all.
+    if (ids.isEmpty()) {
+        return true;
     }
     if (m_writing) {
         const bool beingSaved = std::any_of(m_changes.begin(), m_changes.end(), [&](const auto &change) {
@@ -1335,21 +1333,21 @@ bool LibraryEditSession::discardPart(const QString &owner)
         }
         // No part of the running save: its worker holds the changes it
         // writes, and its end erases those by id.
-        if (ids.isEmpty()) {
-            return true;
-        }
         const std::set<QString> wanted(ids.begin(), ids.end());
         m_changes.erase(std::remove_if(m_changes.begin(), m_changes.end(),
                                        [&](const auto &c) { return wanted.count(c->id()) > 0; }),
                         m_changes.end());
         updateOwner();
         emit pendingChanged();
-        emit changesDiscarded();
-        return true;
+    } else {
+        unstageAll(ids);
     }
-    const int before = static_cast<int>(m_changes.size());
-    unstageAll(ids);
-    if (static_cast<int>(m_changes.size()) != before) {
+    emit partDiscarded(owner);
+    // The pages that keep their own list of what they staged forget it on
+    // changesDiscarded: told only when their changes went, never when Free
+    // Up Space's did beside them (#471). Free Up Space's lists follow
+    // pendingChanged.
+    if (owner != FreeUpSpaceOwner || m_changes.empty()) {
         emit changesDiscarded();
     }
     return true;

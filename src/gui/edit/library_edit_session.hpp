@@ -445,6 +445,10 @@ signals:
     // A change is fully on the stick; controllers update their models.
     void changeApplied(const QString &changeId);
     void saveFinished(const QVariantMap &summary);
+    // The staged changes of the pages other than Free Up Space are gone,
+    // discarded: a page that keeps its own list of what it staged forgets
+    // it. Not for Free Up Space's part discarded beside them (#471), which
+    // says partDiscarded alone; its lists follow pendingChanged.
     void changesDiscarded();
     // One page's part went (discardPart): Free Up Space's, or the other
     // page's, named by `owner`.
@@ -510,8 +514,6 @@ private:
     bool inSavingPart(const PendingChange &change) const;
     // The changes of m_changes in the part being saved, in their order.
     std::vector<std::shared_ptr<PendingChange>> changesInSavingPart() const;
-    // Whether Free Up Space's changes are staged beside another page's.
-    bool stagedInParts() const;
     // The places on the stick the staged changes other than Free Up
     // Space's read when they are saved (stagedChangeNeeds()).
     std::vector<std::string> placesStagedChangesNeed() const;
