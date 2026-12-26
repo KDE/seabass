@@ -1639,6 +1639,24 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
         check(m.stick->bytesOf(m.stick->pdbFile()) == pdbBefore, tag + "export.pdb as it was");
         fs::remove_all(m.stick->root);
     }
+    // o8. Engine's tracks do not read while the save looks where Crate is:
+    //     it cannot tell, so the row is held, saying so. Let through, Engine
+    //     would get a second "Crate". The other row is written.
+    {
+        const std::string tag = "o8: ";
+        InsideMoved m = insideMoved("inside_moved_unread", 1);
+        engineRead = EngineRead::Fail;
+        const auto result = m.stick->saveAll({m.inside.front(), m.other});
+        engineRead = EngineRead::Real;
+        check(result.error.isEmpty(), tag + "the save goes on: " + result.error.toStdString());
+        check(result.skippedIds == QStringList{m.inside.front()->id()}, tag + "Crate/New's row is left alone");
+        check(result.appliedIds.contains(m.other->id()) && !result.skippedIds.contains(m.other->id()), tag + "Other's row is written");
+        check(result.notes.join(QLatin1Char('\n')).contains(QStringLiteral("could not check")),
+              tag + "the summary says it could not tell: " + result.notes.join(QLatin1Char('|')).toStdString());
+        const auto paths = m.stick->enginePaths();
+        check(!paths.contains("Crate") && paths.contains("F/Crate") && paths.contains("Other"), tag + "no second Crate in Engine");
+        fs::remove_all(m.stick->root);
+    }
     LibraryCatalogCache::setInstanceForTesting(nullptr);
     // p. #411: a renamed child Seabass can show is its own, followed by a
     //    change from before the pairing was known: not made in Engine.
