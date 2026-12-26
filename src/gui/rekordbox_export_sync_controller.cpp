@@ -994,6 +994,7 @@ RekordboxExportSyncAnalysis runAnalysis(const QString &rekordboxPath, const QStr
         // each "<name> tracks" child read back as its folder's tracks.
         application::foldEngineUpdateTracksChildren(rekordboxTracks, facts);
         application::settleEngineUpdateTrackKeys(rekordboxTracks, engineTracks, facts);
+        application::settleEngineUpdateTwinRows(rekordboxTracks, engineTracks, facts);
         result.pathKeyOf = application::trackKeyFunction(facts.trackKeys);
         result.rekordbox = rekordboxTracks;
         result.rekordboxPlaylists = facts.rekordboxPlaylists;

@@ -493,6 +493,8 @@ QString recordSave(SaveContext &ctx, const BaselineAtSaveStart &start, const Sav
             RekordboxSide side = readRekordboxSide(ctx);
             std::vector<domain::Track> engine = readEngineRows(ctx);
             application::settleEngineUpdateTrackKeys(side.tracks, engine, side.facts, start.side ? &*start.side : nullptr);
+            // The record's row of a key two tracks share is the one Engine's row is (#490).
+            application::settleEngineUpdateTwinRows(side.tracks, engine, side.facts);
             pathKeyOf = application::trackKeyFunction(side.facts.trackKeys);
             PairedRows paired;
             for (const auto &[ours, theirs] : application::engineUpdatePairs(side.tracks, engine, side.facts)) {

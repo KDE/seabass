@@ -104,6 +104,60 @@ void settleEngineUpdateTrackKeys(const std::vector<domain::Track> &rekordbox, co
     }
 }
 
+void settleEngineUpdateTwinRows(std::vector<domain::Track> &rekordbox, const std::vector<domain::Track> &engine,
+                                EngineUpdateStickFacts &facts)
+{
+    if (facts.twinRowsSettled || !facts.trackKeys) {
+        return;
+    }
+    facts.twinRowsSettled = true;
+    std::vector<std::vector<std::string>> libraries;
+    for (const std::vector<domain::Track> *rows : {static_cast<const std::vector<domain::Track> *>(&rekordbox), &engine}) {
+        auto &library = libraries.emplace_back();
+        for (const auto &track : *rows) {
+            if (track.streamingSource.empty()) {
+                library.push_back(stickRelativePathOf(track.filePath, facts.stickRoot));
+            }
+        }
+    }
+    {
+        auto &library = libraries.emplace_back();
+        for (const auto &file : facts.oneLibraryFiles) {
+            library.push_back(stickRelativePathOf(file, facts.stickRoot));
+        }
+    }
+    facts.twoTracksKeys = keysOfTwoTracks(facts.stickRoot, libraries, *facts.trackKeys);
+    if (facts.twoTracksKeys.empty()) {
+        return;
+    }
+    const auto relative = [&facts](const domain::Track &track) { return stickRelativePathOf(track.filePath, facts.stickRoot); };
+    // Engine's one row of each such key, by its spelling.
+    std::map<std::string, std::vector<std::string>> engineSpelled;
+    for (const auto &track : engine) {
+        if (track.streamingSource.empty()) {
+            const std::string path = relative(track);
+            if (const std::string key = facts.trackKeys->keyOf(path); facts.twoTracksKeys.count(key)) {
+                engineSpelled[key].push_back(path);
+            }
+        }
+    }
+    std::map<std::string, std::size_t> firstOfKey;
+    for (std::size_t i = 0; i < rekordbox.size(); ++i) {
+        const std::string path = relative(rekordbox[i]);
+        const std::string key = facts.trackKeys->keyOf(path);
+        const auto spelled = engineSpelled.find(key);
+        if (spelled == engineSpelled.end() || spelled->second.size() != 1) {
+            continue;
+        }
+        const std::size_t first = firstOfKey.emplace(key, i).first->second;
+        if (path == spelled->second.front()) {
+            // In the place of the first of its key: no other row moves.
+            std::swap(rekordbox[first], rekordbox[i]);
+            engineSpelled.erase(spelled);
+        }
+    }
+}
+
 domain::EngineUpdateInput buildEngineUpdateInput(std::vector<domain::Track> rekordbox,
                                                  std::vector<domain::Track> engine, EngineUpdateStickFacts facts)
 {
@@ -124,23 +178,8 @@ domain::EngineUpdateInput buildEngineUpdateInput(std::vector<domain::Track> reko
             in.tracksChildren.push_back(pair);
         }
     }
-    std::vector<std::vector<std::string>> libraries;
-    for (const auto *rows : {&rekordbox, &engine}) {
-        auto &library = libraries.emplace_back();
-        for (const auto &track : *rows) {
-            if (track.streamingSource.empty()) {
-                library.push_back(stickRelativePathOf(track.filePath, facts.stickRoot));
-            }
-        }
-    }
-    {
-        // Two tracks only OneLibrary lists count too (#488).
-        auto &library = libraries.emplace_back();
-        for (const auto &file : facts.oneLibraryFiles) {
-            library.push_back(stickRelativePathOf(file, facts.stickRoot));
-        }
-    }
-    in.twoTracksKeys = keysOfTwoTracks(facts.stickRoot, libraries, *facts.trackKeys);
+    settleEngineUpdateTwinRows(rekordbox, engine, facts);
+    in.twoTracksKeys = facts.twoTracksKeys;
     in.tracksChildrenGone = std::move(facts.tracksChildrenGone);
     in.tracksChildrenRenamed = std::move(facts.tracksChildrenRenamed);
     in.rekordbox = std::move(rekordbox);

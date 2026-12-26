@@ -9,6 +9,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -78,6 +79,10 @@ struct EngineUpdateStickFacts
     // EngineUpdateInput::twoTracksKeys too. Empty without one, or when it
     // could not be read.
     std::vector<std::string> oneLibraryFiles;
+    // Set by settleEngineUpdateTwinRows: the keys under which one library
+    // lists two tracks of almost one name, and that it ran.
+    std::set<std::string> twoTracksKeys;
+    bool twinRowsSettled = false;
 };
 
 // domain::foldTracksChildren over `rekordbox` and the facts' playlists and
@@ -97,6 +102,17 @@ void foldEngineUpdateTracksChildren(std::vector<domain::Track> &rekordbox, Engin
 void settleEngineUpdateTrackKeys(const std::vector<domain::Track> &rekordbox, const std::vector<domain::Track> &engine,
                                  EngineUpdateStickFacts &facts,
                                  const domain::RekordboxBaseline *alsoRecorded = nullptr);
+
+// #490: the facts' twoTracksKeys (application::keysOfTwoTracks over
+// rekordbox's, Engine's and OneLibrary's files), once, after the keys
+// above; and under each of those keys rekordbox's row spelled as Engine's
+// one row put first among rekordbox's rows of the key. Whatever takes "the
+// first row of a key" (the planner's pairing, the record baselineFrom
+// makes) then takes the track Engine's row is, never its twin. A caller
+// that keeps rekordbox's side for the record calls it before taking its
+// copy; buildEngineUpdateInput calls it for everyone else.
+void settleEngineUpdateTwinRows(std::vector<domain::Track> &rekordbox, const std::vector<domain::Track> &engine,
+                                EngineUpdateStickFacts &facts);
 
 // `filePath` relative to `stickRoot`, with forward slashes, worked out
 // on the strings alone (no filesystem access, so it answers the same for

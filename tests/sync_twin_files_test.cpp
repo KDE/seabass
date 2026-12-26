@@ -669,9 +669,11 @@ int main()
         }
     }
 
-    // i. Two tracks only OneLibrary lists count (#488): rekordbox's one row
-    // is not paired with Engine's row of the other, nothing crosses, and a
-    // row says so.
+    // i. What takes the first rekordbox row of a key takes the one Engine's
+    // row is (#490): the record the save makes from rekordbox's side
+    // (baselineFrom) holds the track without its file, listed second. And
+    // two tracks only OneLibrary lists count: rekordbox's one row is not
+    // paired with Engine's row of the other, nothing crosses, a row says so.
     for (const auto &[gone, there] : {std::pair(Composed, Decomposed), std::pair(Decomposed, Composed)}) {
         const std::string way = gone == Composed ? " (the composed one is gone)" : " (the decomposed one is gone)";
         putFiles({there, Alone});
@@ -685,6 +687,21 @@ int main()
             facts.fileExists = application::fileExistsUnder(facts.stickRoot);
             return facts;
         };
+        {
+            std::vector<Track> rekordbox{row("rekordbox", "1", there, 5), row("rekordbox", "2", gone, 2)};
+            const std::vector<Track> engine{row("engine", "10", gone, 0)};
+            application::EngineUpdateStickFacts facts = factsOf(engine);
+            application::foldEngineUpdateTracksChildren(rekordbox, facts);
+            application::settleEngineUpdateTrackKeys(rekordbox, engine, facts);
+            application::settleEngineUpdateTwinRows(rekordbox, engine, facts);
+            const auto keyOf = application::trackKeyFunction(facts.trackKeys);
+            const RekordboxBaseline record = baselineFrom(
+                rekordbox, {}, 6, [](const std::string &p) { return application::stickRelativePathOf(p, pathToUtf8(stickRoot())); },
+                keyOf);
+            const BaselineTrack *track = record.findTrack(keyOf(gone));
+            require(track && track->stickRelativePath == gone && track->rating == std::optional<int>(2),
+                    "the record holds the track Engine's row is" + way);
+        }
         {
             const std::vector<Track> engine{row("engine", "10", gone, 0)};
             application::EngineUpdateStickFacts facts = factsOf(engine);
