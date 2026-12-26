@@ -2184,10 +2184,15 @@ TestCase {
                     for (const wordy of [false, true]) {
                         rows.push({tag: width + (sidebar ? ", sidebar" : "") + (search ? ", search" : "")
                                         + (wordy ? ", longer words" : ""),
-                                   width: width, sidebar: sidebar, search: search, wordy: wordy});
+                                   width: width, sidebar: sidebar, search: search, wordy: wordy, points: 0});
                     }
                 }
             }
+        }
+        // A Mac's font is 13 points: everything is a third wider there.
+        for (const sidebar of [true, false]) {
+            rows.push({tag: "700, search, 13 points" + (sidebar ? ", sidebar" : ""), width: 700, sidebar: sidebar, search: true,
+                       wordy: false, points: 13});
         }
         return rows;
     }
@@ -2198,6 +2203,7 @@ TestCase {
     function test_theHeaderFitsItsWindow(data) {
         // The wide window grows with the font as the header does: 1100 is
         // room for everything at the font the sizes were drawn for only.
+        SystemFontMetrics.generalPointSizeOverride = data.points;
         const wide = data.width === 1100 ? Math.max(1100, Theme.scaled(1100)) : data.width;
         const w = createTemporaryObject(headerWindow, testCase, {width: wide});
         verify(waitForRendering(w.contentItem));

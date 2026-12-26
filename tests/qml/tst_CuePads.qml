@@ -678,13 +678,13 @@ TestCase {
     }
 
     function test_longNames() {
-        const long = "A name of more than sixty characters, as another program has put it on the stick";
+        const longName = "A name of more than sixty characters, as another program has put it on the stick";
         const pads = testCase.padMaps();
-        pads[0].name = long;
+        pads[0].name = longName;
         const t = open({pads: {pads: pads}});
         let panel = panelOf(t.bar, t.pad(1));
         let field = part(panel, "cuePadNameField");
-        compare(field.text, long, "shown whole");
+        compare(field.text, longName, "shown whole");
         mouseClick(part(panel, "cuePadColor0"));
         compare(t.pads.labels, [[1, undefined, ""]], "and kept");
         keyClick(Qt.Key_Escape);
@@ -981,10 +981,10 @@ TestCase {
         for (const [number, what] of [[2, "menu-refused"], [3, "menu"], [4, "menu-unsaved"], [1, "menu-apart"], [8, ""]]) {
             if (number === 1) {
                 // As CuePadController says it, the names as long as they get.
-                const long = "An unusually long name for a hot cue, y\u2026";
+                const longName = "An unusually long name for a hot cue, y\u2026";
                 pads.pads = pads.pads.map((pad) => pad.pad === 1 ? Object.assign({}, pad, {differs: true, libraries: [
-                    "DeviceLibrary: 1:04.050, \"" + long + "\"", "OneLibrary: 1:04.050, \"Drop\"",
-                    "Engine DJ: 1:05.050, \"" + long + "\"", "The colour is not the same in every library."]}) : pad);
+                    "DeviceLibrary: 1:04.050, \"" + longName + "\"", "OneLibrary: 1:04.050, \"Drop\"",
+                    "Engine DJ: 1:05.050, \"" + longName + "\"", "The colour is not the same in every library."]}) : pad);
             }
             if (number === 8) {
                 pads.pads = pads.pads.map((pad) => pad.pad === 8 ? Object.assign({}, pad, {state: "taken", name: "Last"}) : pad);

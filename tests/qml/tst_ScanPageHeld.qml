@@ -495,7 +495,11 @@ TestCase {
         TextMetrics {}
     }
 
-    function test_theSearchHintFitsTheOpenField() {
+    function test_theSearchHintFitsTheOpenField_data() {
+        return [{tag: "usual font", points: 0}, {tag: "13 points, as a Mac's", points: 13}];
+    }
+    function test_theSearchHintFitsTheOpenField(data) {
+        SystemFontMetrics.generalPointSizeOverride = data.points;
         const t = makeFilterPage();
         const search = openSearch(t.page);
         waitForPolish(testCase);
