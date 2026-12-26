@@ -237,15 +237,27 @@ std::shared_ptr<const CueOriginsScan> scanCueOrigins(const QString &rekordboxPat
                 loaded = files.emplace(file, store.load(file)).first;
             }
             using Status = local::CueOriginsLookup::Status;
-            if (loaded->second.status == Status::None) {
-                continue;
-            }
             local::CueOriginsLookup found;
             if (loaded->second.status == Status::Found) {
                 found = local::lookupCueOrigins(loaded->second.content, key);
             } else {
                 found.status = loaded->second.status;
                 found.error = loaded->second.error;
+            }
+            // Kept by a Seabass before 2fc51b528 under the name's old key (#487).
+            if (const std::string earlier = local::earlierCueOriginsKey(key); found.status == Status::None && !earlier.empty()) {
+                const fs::path earlierFile = local::cueOriginsFile(stick, earlier);
+                auto there = files.find(earlierFile);
+                if (there == files.end()) {
+                    there = files.emplace(earlierFile, store.load(earlierFile)).first;
+                }
+                if (there->second.status == Status::Found) {
+                    if (local::CueOriginsLookup before = local::lookupCueOrigins(there->second.content, earlier);
+                        before.status == Status::Found) {
+                        before.record.pathKey = key;
+                        found = std::move(before);
+                    }
+                }
             }
             if (found.status != Status::Found) {
                 if (found.status != Status::None) {

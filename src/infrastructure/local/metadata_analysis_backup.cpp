@@ -221,7 +221,21 @@ public:
             }
         }
         const auto block = it->second.find(key);
-        return block == it->second.end() ? nullptr : &block->second;
+        if (block != it->second.end()) {
+            return &block->second;
+        }
+        // Kept by a Seabass before 2fc51b528 under the name's old key, in
+        // that key's file (#487): kept here under today's key.
+        if (const std::string earlier = earlierCueOriginsKey(key); !earlier.empty()) {
+            if (const std::string *before = blockOf(earlier, error)) {
+                CueOriginsLookup record = parseCueOriginsBlock(*before);
+                if (record.status == CueOriginsLookup::Status::Found) {
+                    record.record.pathKey = key;
+                    return &(m_moved[key] = serializeCueOrigins(record.record));
+                }
+            }
+        }
+        return nullptr;
     }
     // Whether a file read was a newer Seabass's.
     bool newerSeen() const { return m_newer; }
@@ -231,6 +245,7 @@ private:
     fs::path m_stickRoot;
     StickCueOriginsStore m_store;
     std::map<fs::path, std::map<std::string, std::string>> m_files;
+    std::map<std::string, std::string> m_moved;  // blocks found under an earlier key, under today's
 };
 
 // Engine's m.db as a read of the stick has it (#467), one read and one

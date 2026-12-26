@@ -103,12 +103,20 @@ CueOriginsWritten recordCueMovesNow(const std::string &catalogPath, const domain
     }
     const std::string relative = application::stickRelativePathOf(row.filePath, stickRoot);
     domain::CueOrigins record{key, relative.empty() ? row.analysisFile : "/" + relative, {}};
-    if (found.status == Status::Found) {
-        const CueOriginsLookup lookup = lookupCueOrigins(found.content, key);
-        if (lookup.status == Status::Found) {
-            record = lookup.record;
-        } else if (lookup.status == Status::Damaged) {
-            throw std::runtime_error(pathToUtf8(file) + " cannot be read: " + lookup.error);
+    const CueOriginsLookup lookup = found.status == Status::Found ? lookupCueOrigins(found.content, key) : CueOriginsLookup{};
+    if (lookup.status == Status::Found) {
+        record = lookup.record;
+    } else if (lookup.status == Status::Damaged) {
+        throw std::runtime_error(pathToUtf8(file) + " cannot be read: " + lookup.error);
+    } else if (const std::string earlier = earlierCueOriginsKey(key); !earlier.empty()) {
+        // Kept by a Seabass before 2fc51b528 under the name's old key, in
+        // that key's file (#487): gone on from, and left there, under a key
+        // only looked at where today's has no record. A save takes it away.
+        const StickCueOriginsStore::File there = store.load(cueOriginsFile(pathFromUtf8(stickRoot), earlier));
+        if (there.status == Status::Found) {
+            if (CueOriginsLookup before = lookupCueOrigins(there.content, earlier); before.status == Status::Found) {
+                record.cues = std::move(before.record.cues);
+            }
         }
     }
     const domain::CueOrigins updated = domain::withCueMoves(record, library, before, after, movedBy, now);

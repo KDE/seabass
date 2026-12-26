@@ -197,6 +197,12 @@ fs::path cueOriginsFile(const fs::path &stickRoot, const std::string &pathKey)
     return paths::stickCueOriginsDir(stickRoot) / hex.substr(0, 2) / (hex.substr(2, 30) + std::string(Suffix));
 }
 
+std::string earlierCueOriginsKey(const std::string &pathKey)
+{
+    std::string earlier = application::jamoSpelledPathKey(pathKey);
+    return earlier == pathKey ? std::string() : earlier;
+}
+
 void setCueOriginsAfterWriteHookForTesting(std::function<void(const std::string &file)> hook)
 {
     afterWriteHook() = std::move(hook);
@@ -412,7 +418,7 @@ CueOriginsLookup StickCueOriginsStore::find(const std::string &pathKey) const
     // A record a Seabass before 2fc51b528 kept of a Korean name given in
     // jamo: under that key, and in that key's file (#487).
     if (out.status == CueOriginsLookup::Status::None) {
-        if (const std::string old = application::jamoSpelledPathKey(pathKey); old != pathKey) {
+        if (const std::string old = earlierCueOriginsKey(pathKey); !old.empty()) {
             CueOriginsLookup before = find(old);
             if (before.status == CueOriginsLookup::Status::Found) {
                 before.record.pathKey = pathKey;

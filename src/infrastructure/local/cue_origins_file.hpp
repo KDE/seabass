@@ -81,6 +81,12 @@ struct CueOriginsLookup
 // The file that holds the record of `pathKey` (CueOriginsFileLayout).
 std::filesystem::path cueOriginsFile(const std::filesystem::path &stickRoot, const std::string &pathKey);
 
+// The key a Seabass before 2fc51b528 kept the record of `pathKey` under,
+// in that key's own file, where it is another: a Korean name a Mac lists in
+// jamo (#487). Empty where there is none. Where `pathKey` has no record,
+// the record of this key is the name's record.
+std::string earlierCueOriginsKey(const std::string &pathKey);
+
 // One record's block, and a whole file of records (header, then blocks).
 std::string serializeCueOrigins(const domain::CueOrigins &record);
 std::string serializeCueOriginsFile(const std::vector<domain::CueOrigins> &records);

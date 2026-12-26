@@ -65,6 +65,11 @@ struct SaveCueOrigins
         bool inScratch = false;
         std::vector<std::string> logs;
         QString title;
+        // The record a Seabass before 2fc51b528 kept of the name under its
+        // old key, in that key's file (#487): taken away when the save
+        // ends, its lines under today's key.
+        std::string earlierKey;
+        std::string earlierFile;
     };
 
     std::string stickRoot;
@@ -85,6 +90,32 @@ struct SaveCueOrigins
             it = files.emplace(file, store.load(pathFromUtf8(file))).first;
         }
         return it->second;
+    }
+
+    // The name's record a Seabass before 2fc51b528 kept under its old key,
+    // in that key's file (#487), noted in `staged`; the record itself where
+    // `key` has none (`foundHere` false).
+    void fromEarlier(Staged &staged, const std::string &key, bool foundHere)
+    {
+        const std::string earlier = infrastructure::local::earlierCueOriginsKey(key);
+        if (earlier.empty()) {
+            return;
+        }
+        const std::string file = pathToUtf8(infrastructure::local::cueOriginsFile(pathFromUtf8(stickRoot), earlier));
+        const StickCueOriginsStore::File &there = fileAt(file);
+        if (there.status != CueOriginsLookup::Status::Found) {
+            return;
+        }
+        CueOriginsLookup found = infrastructure::local::lookupCueOrigins(there.content, earlier);
+        if (found.status != CueOriginsLookup::Status::Found) {
+            return;
+        }
+        staged.earlierKey = earlier;
+        staged.earlierFile = file;
+        if (!foundHere) {
+            found.record.pathKey = key;
+            staged.record = std::move(found.record);
+        }
     }
 
     // Every record this save wrote or is to write: its file, and the
@@ -227,6 +258,21 @@ void protectFile(SaveContext &ctx, const std::string &file)
     ctx.protectForThisChange(file);
 }
 
+// The record `staged` was found under before 2fc51b528 (#487), backed up and
+// taken away when the save ends: its lines are under today's key now.
+void leaveEarlier(SaveContext &ctx, SaveCueOrigins &save, const SaveCueOrigins::Staged &staged)
+{
+    if (staged.earlierKey.empty()) {
+        return;
+    }
+    save.touch(staged.earlierKey, staged.earlierFile);
+    protectFile(ctx, staged.earlierFile);
+    SaveCueOrigins::Staged gone;
+    gone.file = staged.earlierFile;
+    gone.record = domain::CueOrigins{staged.earlierKey, staged.record.stickPath, {}};
+    save.thisChange[staged.earlierKey] = std::move(gone);
+}
+
 // The save's records of one stick, with its hooks set for the change
 // running now.
 SaveCueOrigins &saveOriginsOf(SaveContext &ctx, const std::string &stickRoot)
@@ -352,6 +398,7 @@ bool carryCueOrigins(SaveContext &ctx, const std::string &stickRoot, const std::
         } else if (found.status != Status::None) {
             throw std::runtime_error(staged.file + ": " + found.error);
         }
+        save.fromEarlier(staged, key, found.status == Status::Found);
         return staged;
     };
     SaveCueOrigins::Staged from = stagedOf(oldKey);
@@ -372,6 +419,8 @@ bool carryCueOrigins(SaveContext &ctx, const std::string &stickRoot, const std::
     save.touch(newKey, to.file);
     protectFile(ctx, from.file);
     protectFile(ctx, to.file);
+    leaveEarlier(ctx, save, from);
+    leaveEarlier(ctx, save, to);
     StickCueOriginsStore::Update update;
     update.records.push_back(save.ahead(newKey, to.record));
     if (to.aside) {
@@ -414,13 +463,16 @@ void editCueOrigins(SaveContext &ctx, const std::string &catalogPath, const doma
         const CueOriginsLookup found = file.status == Status::Found
             ? infrastructure::local::lookupCueOrigins(file.content, key)
             : CueOriginsLookup{file.status, {}, file.error};
-        if (found.status != Status::Found) {
-            if (found.status != Status::None) {
-                ctx.log().record(std::string(Label) + ": no lines of " + key + " " + did + ": " + found.error);
-            }
+        if (found.status == Status::Found) {
+            staged.record = found.record;
+        } else if (found.status != Status::None) {
+            ctx.log().record(std::string(Label) + ": no lines of " + key + " " + did + ": " + found.error);
             return;
         }
-        staged.record = found.record;
+        save.fromEarlier(staged, key, found.status == Status::Found);
+        if (found.status != Status::Found && staged.earlierKey.empty()) {
+            return;
+        }
     }
     const std::size_t changed = edit(staged.record.cues);
     if (changed == 0) {
@@ -428,6 +480,7 @@ void editCueOrigins(SaveContext &ctx, const std::string &catalogPath, const doma
     }
     save.touch(key, staged.file);
     protectFile(ctx, staged.file);
+    leaveEarlier(ctx, save, staged);
     staged.title = titleOf(row);
     staged.logs.push_back(std::string(Label) + ": " + did + " " + std::to_string(changed) + " line(s) of hot cue "
                           + std::to_string(pad) + " of " + staged.record.stickPath + ", set by hand");
@@ -517,8 +570,13 @@ void recordCueMoves(SaveContext &ctx, const std::string &catalogPath, const doma
             if (file.status == Status::Blocked || file.status == Status::Unreadable) {
                 throw std::runtime_error(file.error);
             }
+            const CueOriginsLookup found = file.status == Status::Found
+                ? infrastructure::local::lookupCueOrigins(file.content, key)
+                : CueOriginsLookup{};
+            if (found.status == Status::Found || found.status == Status::None) {
+                save.fromEarlier(staged, key, found.status == Status::Found);
+            }
             if (file.status == Status::Found) {
-                const CueOriginsLookup found = infrastructure::local::lookupCueOrigins(file.content, key);
                 if (found.status == Status::Found) {
                     staged.record = found.record;
                 } else if (found.status == Status::Damaged) {
@@ -543,6 +601,7 @@ void recordCueMoves(SaveContext &ctx, const std::string &catalogPath, const doma
         }
         save.touch(key, staged.file);
         protectFile(ctx, staged.file);
+        leaveEarlier(ctx, save, staged);
         if (staged.aside) {
             auto name = save.asideNames.find(staged.asideOf);
             if (name == save.asideNames.end()) {
