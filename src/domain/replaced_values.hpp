@@ -26,7 +26,8 @@ struct ValueOrigins
     std::string rating;
     std::string comment;
     std::string playCount;
-    static ValueOrigins all(const std::string &stick) { return {stick, stick, stick, stick, stick}; }
+    std::string genre;  // #368
+    static ValueOrigins all(const std::string &stick) { return {stick, stick, stick, stick, stick, stick}; }
     bool operator==(const ValueOrigins &) const = default;
 };
 

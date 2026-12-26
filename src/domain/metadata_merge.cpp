@@ -277,6 +277,26 @@ bool takeIncomingPlayCount(const std::optional<int> &incoming, const std::option
                               incomingModifiedAt, existingModifiedAt);
 }
 
+bool takeIncomingGenre(const std::string &incoming, const std::string &existing, std::int64_t incomingModifiedAt,
+                       std::int64_t existingModifiedAt, const GenreSame &same)
+{
+    const bool differ = same ? !same(incoming, existing) : incoming != existing;
+    return takeIncomingField(!incoming.empty(), !existing.empty(), differ, incomingModifiedAt, existingModifiedAt);
+}
+
+std::optional<std::string> genreForBackup(const Track &stick)
+{
+    if (stick.genreUnread) {
+        return std::nullopt;
+    }
+    for (const CatalogRowRef &row : stick.catalogRows) {
+        if (row.format == "engine" && !row.genre.empty()) {
+            return row.genre;
+        }
+    }
+    return stick.genre;
+}
+
 std::string mergeRuleExplanation()
 {
     return "## When both copies have something\n\n"

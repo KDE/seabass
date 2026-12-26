@@ -5,8 +5,10 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "domain/cue_tolerance.hpp"
@@ -124,6 +126,21 @@ bool takeIncomingComment(const std::string &incoming, const std::string &existin
                           std::int64_t incomingModifiedAt, std::int64_t existingModifiedAt);
 bool takeIncomingPlayCount(const std::optional<int> &incoming, const std::optional<int> &existing,
                             std::int64_t incomingModifiedAt, std::int64_t existingModifiedAt);
+
+// When two genres are one (#368 Q2): application::sameGenre, which the
+// domain is handed rather than including. Unset means exact spelling.
+using GenreSame = std::function<bool(std::string_view, std::string_view)>;
+
+// The rule for a genre, with `same` deciding what differs: a stick that
+// reads none never erases a stored genre, and two spellings of one genre
+// are no difference, so the stored spelling stays.
+bool takeIncomingGenre(const std::string &incoming, const std::string &existing, std::int64_t incomingModifiedAt,
+                       std::int64_t existingModifiedAt, const GenreSame &same);
+
+// The genre a backup of `stick` keeps (#368): Engine's own where its row has
+// one, else the folded one, "" for none. Nothing where a genre could not be
+// read: unknown is never taken for none.
+std::optional<std::string> genreForBackup(const Track &stick);
 
 // The rule as a sentence, for the help popups on both pages. Kept next
 // to the code that implements it so the two cannot drift: a help text

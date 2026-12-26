@@ -37,6 +37,7 @@
 #include <vector>
 
 #include "application/library_file_name.hpp"
+#include "application/genre_spelling.hpp"
 #include "application/path_key.hpp"
 #include "domain/cue_origins.hpp"
 #include "domain/junk_cue.hpp"
@@ -861,6 +862,23 @@ void MetadataStore::openAndMigrate()
             play_count_at INTEGER NOT NULL
         );
     )sql");
+    // Track::genre (#368), with no version of its own either: 1.0 reads only
+    // the columns it names, so it leaves this table alone, and as it has
+    // foreign keys on, a track it deletes takes its genre along. No row: no
+    // genre was backed up; "" one backed up as none. genre_at and genre_from
+    // (StoredDates::genre, ValueOrigins::genre) hold, as field_dates and
+    // field_sources do, only while the row has the authored_at they were
+    // written beside; otherwise authored_at speaks for the date and the stick
+    // is not known. The genre itself always holds: no other build writes one.
+    readOnly |= addTables(m_db, R"sql(
+        CREATE TABLE IF NOT EXISTS genres (
+            track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+            genre TEXT NOT NULL,
+            authored_at TEXT NOT NULL,
+            genre_at INTEGER NOT NULL,
+            genre_from TEXT NOT NULL
+        );
+    )sql");
     exec(m_db, R"sql(
         CREATE TABLE IF NOT EXISTS playlists (
             track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
@@ -1447,6 +1465,14 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
         const bool writePlayCount =
             domain::takeIncomingPlayCount(track.playCount, storedPlayCount, source.catalogModifiedAt,
                                            dates.playCount);
+        // Compared as Sync compares it, case and outer blanks aside (#368);
+        // the spelling stored stays where the two are one.
+        const domain::GenreSame sameGenre = [](std::string_view a, std::string_view b) { return application::sameGenre(a, b); };
+        const std::optional<std::string> incomingGenre = domain::genreForBackup(track);
+        const std::optional<std::string> storedGenre = exists ? storedGenreFor(id) : std::nullopt;
+        const bool writeGenre = incomingGenre
+            && domain::takeIncomingGenre(*incomingGenre, storedGenre.value_or(std::string()), source.catalogModifiedAt,
+                                         dates.genre, sameGenre);
 
         // The person agreed to what the row said would go (#460). Another
         // window or another stick's backup may have changed the store since,
@@ -1511,6 +1537,8 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
                                       storedComment != track.comment;
         const bool playCountConflict = storedPlayCount.has_value() && track.playCount.has_value() &&
                                         *storedPlayCount != *track.playCount;
+        const bool genreConflict = storedGenre && !storedGenre->empty() && incomingGenre && !incomingGenre->empty()
+            && !sameGenre(*storedGenre, *incomingGenre);
 
         // Artwork is only fetched when the row has none: a cover is not
         // authored data, so a stored one is as good as an incoming one
@@ -1575,6 +1603,9 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
             insert.run();
             id = sqlite3_last_insert_rowid(m_db);
             keepValueOrigins(id, authoredNow, domain::ValueOrigins::all(source.strongId));
+            if (incomingGenre) {
+                keepGenre(id, *incomingGenre, authoredNow, epochFromIsoTimestamp(authoredNow), source.strongId);
+            }
             summary.tracksAdded++;
         }
 
@@ -1675,7 +1706,7 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
             // a cover arriving from a stick must not date the row's cues
             // to today. Neither is anything in the UPDATE above, which
             // is what the software wrote rather than what a person did.
-            if (writeRating || writeComment || writePlayCount || writeCues || writeEngineCues) {
+            if (writeRating || writeComment || writePlayCount || writeCues || writeEngineCues || writeGenre) {
                 // What was taken is as old as this stick, the rest stays as
                 // old as it was, also where the stick has the same: its date
                 // is its whole library's, so it may be new for something
@@ -1685,7 +1716,7 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
                 const std::int64_t takenAt = epochFromIsoTimestamp(authoredNow);
                 dates = {writeCues ? takenAt : dates.cues, writeEngineCues ? takenAt : dates.engineCues,
                          writeRating ? takenAt : dates.rating, writeComment ? takenAt : dates.comment,
-                         writePlayCount ? takenAt : dates.playCount};
+                         writePlayCount ? takenAt : dates.playCount, writeGenre ? takenAt : dates.genre};
                 const std::int64_t newest = std::max(takenAt, storedModifiedAt);
                 const std::string authored = isoTimestampFromEpoch(newest);
                 // Whose each value is (#460): read before the row's
@@ -1693,7 +1724,7 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
                 domain::ValueOrigins from = valueOriginsFor(id);
                 from = {writeCues ? source.strongId : from.cues, writeEngineCues ? source.strongId : from.engineCues,
                         writeRating ? source.strongId : from.rating, writeComment ? source.strongId : from.comment,
-                        writePlayCount ? source.strongId : from.playCount};
+                        writePlayCount ? source.strongId : from.playCount, writeGenre ? source.strongId : from.genre};
                 Stmt set(m_db, "UPDATE tracks SET authored_at = ? WHERE id = ?");
                 set.bind(1, authored);
                 set.bindInt64(2, id);
@@ -1701,7 +1732,10 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
                 Stmt clear(m_db, "DELETE FROM field_dates WHERE track_id = ?");
                 clear.bindInt64(1, id);
                 clear.run();
-                if (dates != domain::StoredDates::all(newest)) {
+                // The genre's date is kept with the genre.
+                domain::StoredDates others = dates;
+                others.genre = newest;
+                if (others != domain::StoredDates::all(newest)) {
                     Stmt keep(m_db, "INSERT INTO field_dates (track_id, authored_at, cues_at, engine_cues_at, rating_at, comment_at, "
                                     "play_count_at) VALUES (?, ?, ?, ?, ?, ?, ?)");
                     keep.bindInt64(1, id);
@@ -1713,6 +1747,11 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
                     keep.run();
                 }
                 keepValueOrigins(id, authored, from);
+                // Written again beside the new authored_at, or its date and
+                // stick would no longer hold.
+                if (writeGenre || storedGenre) {
+                    keepGenre(id, writeGenre ? *incomingGenre : *storedGenre, authored, dates.genre, from.genre);
+                }
             }
         }
 
@@ -1810,9 +1849,9 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
             // The cue timing corrected is a change to the row, if not an
             // authored one.
             const bool wroteSomething =
-                writeCues || writeRating || writeComment || writePlayCount || retimedCues.has_value();
+                writeCues || writeRating || writeComment || writePlayCount || writeGenre || retimedCues.has_value();
             const bool keptSomething = (cuesConflict && !writeCues) || (ratingConflict && !writeRating) ||
-                (commentConflict && !writeComment) || (playCountConflict && !writePlayCount);
+                (commentConflict && !writeComment) || (playCountConflict && !writePlayCount) || (genreConflict && !writeGenre);
             if (wroteSomething) {
                 summary.tracksUpdated++;
             } else if (keptSomething) {
@@ -1856,14 +1895,55 @@ void MetadataStore::replaceCues(std::int64_t trackId, const std::vector<CuePoint
 
 std::optional<domain::StoredDates> MetadataStore::fieldDatesFor(std::int64_t trackId)
 {
-    Stmt kept(m_db, "SELECT k.cues_at, k.engine_cues_at, k.rating_at, k.comment_at, k.play_count_at "
+    // The row's own date, as readAll() takes it, for whatever has none kept.
+    const auto rowDate = [](Stmt &row, int column) {
+        const std::string authored = row.columnText(column);
+        return epochFromIsoTimestamp(authored.empty() ? row.columnText(column + 1) : authored);
+    };
+    std::optional<domain::StoredDates> dates;
+    Stmt kept(m_db, "SELECT k.cues_at, k.engine_cues_at, k.rating_at, k.comment_at, k.play_count_at, t.authored_at, t.updated_at "
                     "FROM field_dates k JOIN tracks t ON t.id = k.track_id "
                     "WHERE k.track_id = ? AND k.authored_at = t.authored_at");
+    kept.bindInt64(1, trackId);
+    if (kept.step()) {
+        dates = domain::StoredDates{kept.columnInt64(0), kept.columnInt64(1), kept.columnInt64(2),
+                                    kept.columnInt64(3), kept.columnInt64(4), rowDate(kept, 5)};
+    }
+    Stmt genre(m_db, "SELECT g.genre_at, t.authored_at, t.updated_at FROM genres g JOIN tracks t ON t.id = g.track_id "
+                     "WHERE g.track_id = ? AND g.authored_at = t.authored_at");
+    genre.bindInt64(1, trackId);
+    if (genre.step()) {
+        const std::int64_t row = rowDate(genre, 1);
+        if (!dates && genre.columnInt64(0) != row) {
+            dates = domain::StoredDates::all(row);
+        }
+        if (dates) {
+            dates->genre = genre.columnInt64(0);
+        }
+    }
+    return dates;
+}
+
+std::optional<std::string> MetadataStore::storedGenreFor(std::int64_t trackId)
+{
+    Stmt kept(m_db, "SELECT genre FROM genres WHERE track_id = ?");
     kept.bindInt64(1, trackId);
     if (!kept.step()) {
         return std::nullopt;
     }
-    return domain::StoredDates{kept.columnInt64(0), kept.columnInt64(1), kept.columnInt64(2), kept.columnInt64(3), kept.columnInt64(4)};
+    return kept.columnText(0);
+}
+
+void MetadataStore::keepGenre(std::int64_t trackId, const std::string &genre, const std::string &authoredAt, std::int64_t genreAt,
+                              const std::string &from)
+{
+    Stmt keep(m_db, "INSERT OR REPLACE INTO genres (track_id, genre, authored_at, genre_at, genre_from) VALUES (?, ?, ?, ?, ?)");
+    keep.bindInt64(1, trackId);
+    keep.bind(2, genre);
+    keep.bind(3, authoredAt);
+    keep.bindInt64(4, genreAt);
+    keep.bind(5, from);
+    keep.run();
 }
 
 domain::ValueOrigins MetadataStore::valueOriginsFor(std::int64_t trackId)
@@ -1872,10 +1952,17 @@ domain::ValueOrigins MetadataStore::valueOriginsFor(std::int64_t trackId)
                     "FROM field_sources k JOIN tracks t ON t.id = k.track_id "
                     "WHERE k.track_id = ? AND k.authored_at = t.authored_at");
     kept.bindInt64(1, trackId);
-    if (!kept.step()) {
-        return {};
+    domain::ValueOrigins origins;
+    if (kept.step()) {
+        origins = {kept.columnText(0), kept.columnText(1), kept.columnText(2), kept.columnText(3), kept.columnText(4)};
     }
-    return {kept.columnText(0), kept.columnText(1), kept.columnText(2), kept.columnText(3), kept.columnText(4)};
+    Stmt genre(m_db, "SELECT g.genre_from FROM genres g JOIN tracks t ON t.id = g.track_id "
+                     "WHERE g.track_id = ? AND g.authored_at = t.authored_at");
+    genre.bindInt64(1, trackId);
+    if (genre.step()) {
+        origins.genre = genre.columnText(0);
+    }
+    return origins;
 }
 
 std::map<std::string, domain::ValueOrigins> MetadataStore::valueOriginsBySourceId()
@@ -1887,6 +1974,11 @@ std::map<std::string, domain::ValueOrigins> MetadataStore::valueOriginsBySourceI
         origins.emplace(std::to_string(kept.columnInt64(0)),
                         domain::ValueOrigins{kept.columnText(1), kept.columnText(2), kept.columnText(3), kept.columnText(4),
                                              kept.columnText(5)});
+    }
+    Stmt genres(m_db, "SELECT g.track_id, g.genre_from FROM genres g JOIN tracks t ON t.id = g.track_id "
+                      "WHERE g.authored_at = t.authored_at AND g.genre_from <> ''");
+    while (genres.step()) {
+        origins[std::to_string(genres.columnInt64(0))].genre = genres.columnText(1);
     }
     return origins;
 }
@@ -3734,6 +3826,21 @@ std::vector<Track> MetadataStore::readAll()
         track.engineCues = engineCuesFor(std::stoll(track.sourceId), track.cues, track.bpm);
         track.datCues = datCuesFor(std::stoll(track.sourceId), &track.datCuesFile);
         track.storedDates = fieldDatesFor(std::stoll(track.sourceId));
+    }
+    // The genre backed up, and where none was, not known (#368).
+    {
+        std::map<std::int64_t, std::string> byTrack;
+        Stmt stmt(m_db, "SELECT track_id, genre FROM genres");
+        while (stmt.step()) {
+            byTrack.emplace(stmt.columnInt64(0), stmt.columnText(1));
+        }
+        for (auto &track : tracks) {
+            const auto found = byTrack.find(std::stoll(track.sourceId));
+            track.genreUnread = found == byTrack.end();
+            if (found != byTrack.end()) {
+                track.genre = found->second;
+            }
+        }
     }
 
     // Playlist membership, in one query rather than one per track.

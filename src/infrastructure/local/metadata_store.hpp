@@ -568,6 +568,11 @@ private:
     std::optional<domain::StoredDates> fieldDatesFor(std::int64_t trackId);
     // As valueOriginsBySourceId(), of one row; all unknown where nothing is kept.
     domain::ValueOrigins valueOriginsFor(std::int64_t trackId);
+    // The genre backed up for the row (#368), nullopt where none was.
+    std::optional<std::string> storedGenreFor(std::int64_t trackId);
+    // Replaces it, with its date and stick, for the row as authored at `authoredAt`.
+    void keepGenre(std::int64_t trackId, const std::string &genre, const std::string &authoredAt, std::int64_t genreAt,
+                   const std::string &from);
     // Replaces them, for the row as authored at `authoredAt`.
     void keepValueOrigins(std::int64_t trackId, const std::string &authoredAt, const domain::ValueOrigins &origins);
     // The row's whole cue list replaced by `cues`.

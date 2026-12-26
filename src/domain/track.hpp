@@ -258,7 +258,9 @@ struct StoredDates
     std::int64_t rating = 0;
     std::int64_t comment = 0;
     std::int64_t playCount = 0;
-    static StoredDates all(std::int64_t at) { return {at, at, at, at, at}; }
+    // Kept beside the others in the store's own table (#368).
+    std::int64_t genre = 0;
+    static StoredDates all(std::int64_t at) { return {at, at, at, at, at, at}; }
     bool operator==(const StoredDates &) const = default;
 };
 
@@ -464,6 +466,9 @@ struct Track
     // Every "none" of a format reads as empty: export.pdb genre_id 0 or
     // a genre row with an empty name, OneLibrary NULL genre_id, Engine
     // NULL or an empty text. One text, however many genres it names.
+    // Read from the metadata store, the genre backed up: "" one backed up
+    // as none, and genreUnread where no genre was backed up at all (every
+    // backup made before genres were kept), which is not known, not none.
     std::string genre;
 
     // Every row that points at this same file, in each format that has

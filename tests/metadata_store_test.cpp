@@ -2504,7 +2504,7 @@ int main()
         }
         rawExec(readDb, "DROP TABLE engine_cues; DROP TABLE dat_cues; DROP TABLE dat_cue_lists; DROP TABLE field_dates; DROP TABLE field_sources;"
                         "DROP TABLE analysis_parts; DROP TABLE analyses; DROP TABLE cue_origins;"
-                        "DROP TABLE cue_origins_newer_named; DROP TABLE beat_grid_tables_version;");
+                        "DROP TABLE cue_origins_newer_named; DROP TABLE beat_grid_tables_version; DROP TABLE genres;");
         const auto bytes = [&] {
             std::ifstream in(readDb, std::ios::binary);
             return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -2517,6 +2517,7 @@ int main()
             const auto stored = metadata.readAll();
             assert(stored.size() == 1 && stored[0].cues.size() == 1 && stored[0].rating == 4);
             assert(stored[0].engineCues.empty() && !stored[0].datCues);
+            assert(stored[0].genreUnread && "no genre backed up in it");
             assert(metadata.valueOriginsBySourceId().empty() && "whose its values are is not known");
             Track bare = track;
             bare.cues.clear();
@@ -2977,6 +2978,108 @@ int main()
             assert(!playlists(StickA) && playlists(StickB) && playlists(""));
         }
         std::cout << "case 47 (another stick's playlists are told) OK\n";
+    }
+
+    // ---- case 48: the genre backed up, in a store 1.0 shares (#368) --------
+    {
+        const fs::path genreDb = root / "genres" / "metadata.db";
+        const std::string StickA = "5D0A-11F2";
+        const std::string StickB = "7C1E-90AB";
+        const auto from = [&](const std::string &id, std::int64_t at) {
+            MetadataSource source = sourceFor(stick, "RV2", at);
+            source.strongId = id;
+            source.libraryId = id;
+            return source;
+        };
+        const auto track = [&](const std::string &title, const std::string &genre) {
+            Track one = sampleTrack(stick, "Contents/Kalte Nacht/" + title + ".mp3", title);
+            one.genre = genre;
+            one.rating = 3;
+            one.cues = {hotCue(1, 2500.0)};
+            return one;
+        };
+        const auto rowOf = [](MetadataStore &metadata, const std::string &title) {
+            const auto rows = metadata.readAll();
+            const auto found = std::find_if(rows.begin(), rows.end(), [&](const Track &row) { return row.title == title; });
+            assert(found != rows.end());
+            return *found;
+        };
+        // A store as 1.0 leaves it: none of the tables added since, a track in it.
+        {
+            MetadataStore metadata(genreDb);
+            store(metadata, {track("Alt", "")}, from(StickA, CatalogOld));
+        }
+        rawExec(genreDb, "DROP TABLE genres; DROP TABLE field_dates; DROP TABLE field_sources; DROP TABLE engine_cues;");
+        {
+            MetadataStore metadata(genreDb);
+            assert(rawText(genreDb, "SELECT version FROM schema_version") == "4" && "no version a 1.0 would move aside");
+            assert(rawText(genreDb, "SELECT count(*) FROM sqlite_master WHERE name = 'genres'") == "1" && "it gains the table");
+            const Track old = rowOf(metadata, "Alt");
+            assert(old.cues.size() == 1 && old.rating == 3);
+            assert(old.genreUnread && old.genre.empty() && "no genre was backed up: not known, not none");
+
+            // Backed up as none is told apart from not backed up.
+            store(metadata, {track("Ohne", "")}, from(StickA, CatalogOld));
+            assert(!rowOf(metadata, "Ohne").genreUnread && rowOf(metadata, "Ohne").genre.empty());
+            Track unread = track("Ungelesen", "");
+            unread.genreUnread = true;
+            store(metadata, {unread}, from(StickA, CatalogOld));
+            assert(rowOf(metadata, "Ungelesen").genreUnread && "a genre that could not be read is not backed up as none");
+            // Engine's own goes before the folded one.
+            Track both = track("Beide", "House");
+            both.catalogRows = {{.format = "rekordbox", .genre = "House"}, {.format = "engine", .genre = "Techno"}};
+            store(metadata, {both}, from(StickA, CatalogOld));
+            assert(rowOf(metadata, "Beide").genre == "Techno");
+
+            // The old track gets one; a stick with none never erases it, nor
+            // does another spelling of it change it.
+            store(metadata, {track("Alt", "House")}, from(StickA, CatalogMid));
+            assert(rowOf(metadata, "Alt").genre == "House" && !rowOf(metadata, "Alt").genreUnread);
+            store(metadata, {track("Alt", "")}, from(StickA, CatalogNew));
+            assert(rowOf(metadata, "Alt").genre == "House" && "none never erases a genre");
+            const std::string authored = rawText(genreDb, "SELECT authored_at FROM tracks WHERE title = 'Alt'");
+            const auto summary = store(metadata, {track("Alt", " house ")}, from(StickA, CatalogNew));
+            assert(summary.tracksUnchanged == 1 && rowOf(metadata, "Alt").genre == "House" && "the stored spelling stays");
+            assert(rawText(genreDb, "SELECT authored_at FROM tracks WHERE title = 'Alt'") == authored);
+            // An older stick's other genre does not win; a newer one's does.
+            store(metadata, {track("Alt", "Trance")}, from(StickB, CatalogOld));
+            assert(rowOf(metadata, "Alt").genre == "House");
+        }
+
+        // A genre-only change dates the genre alone, and says whose it is.
+        {
+            MetadataStore metadata(genreDb);
+            store(metadata, {track("Datum", "House")}, from(StickA, CatalogOld));
+            store(metadata, {track("Datum", "Techno")}, from(StickB, CatalogNew));
+            Track row = rowOf(metadata, "Datum");
+            assert(row.genre == "Techno" && row.metadataModifiedAt == CatalogNew);
+            assert(row.datesOfFields().genre == CatalogNew && row.datesOfFields().rating == CatalogOld
+                   && row.datesOfFields().cues == CatalogOld);
+            const auto origins = metadata.valueOriginsBySourceId().at(row.sourceId);
+            assert(origins.genre == StickB && origins.rating == StickA);
+            // Another value moving later keeps the genre's date and stick.
+            Track rated = track("Datum", "Techno");
+            rated.rating = 5;
+            store(metadata, {rated}, from(StickA, CatalogNewest));
+            row = rowOf(metadata, "Datum");
+            assert(row.rating == 5 && row.datesOfFields().rating == CatalogNewest && row.datesOfFields().genre == CatalogNew);
+            assert(metadata.valueOriginsBySourceId().at(row.sourceId).genre == StickB);
+        }
+        // 1.0 writes the row (it moves authored_at, and knows no genre): the
+        // genre stays, its date is the row's, its stick no longer known.
+        rawExec(genreDb, "UPDATE tracks SET rating = 1, authored_at = '2029-01-01T00:00:00Z' WHERE title = 'Datum'");
+        {
+            MetadataStore metadata(genreDb);
+            const Track row = rowOf(metadata, "Datum");
+            assert(row.genre == "Techno" && row.datesOfFields().genre == row.metadataModifiedAt);
+            assert(metadata.valueOriginsBySourceId()[row.sourceId].genre.empty());
+            // A track removed takes its genre along, as one 1.0 deletes does.
+            const std::string before = rawText(genreDb, "SELECT count(*) FROM genres");
+            assert(metadata.removeTracks({std::stoll(row.sourceId)}) == 1);
+            assert(std::stoi(rawText(genreDb, "SELECT count(*) FROM genres")) == std::stoi(before) - 1);
+            assert(rawText(genreDb, "SELECT count(*) FROM genres WHERE track_id NOT IN (SELECT id FROM tracks)") == "0");
+        }
+        std::cout << "case 48 (the genre backed up, in a store 1.0 shares) OK\n";
     }
 
     return 0;
