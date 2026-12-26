@@ -254,6 +254,25 @@ private:
     std::vector<std::string> m_creates;
 };
 
+// The same, and says when the save asks which files it will write: right
+// before it looks at each of them, and after Carry On's own check.
+class LineChangeSayingWhenAsked : public LineChange
+{
+public:
+    LineChangeSayingWhenAsked(std::vector<std::string> files, std::string line, QString id, std::function<void()> asked)
+        : LineChange(std::move(files), false, std::move(line), std::move(id)), m_asked(std::move(asked))
+    {
+    }
+    std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override
+    {
+        m_asked();
+        return LineChange::filesToBackup(ctx);
+    }
+
+private:
+    std::function<void()> m_asked;
+};
+
 // SQL run on a real database in rollback mode, as a player or Engine
 // writes one: in place, the file's first page counting the commit.
 bool runSql(const fs::path &db, const std::string &sql)
@@ -2563,6 +2582,11 @@ int main(int argc, char **argv)
         if (playerWrote) {
             write(own, Before + Line + "a play written by a player\n");
         }
+        if (unknownFirst) {
+            // Not a moment ago: on FAT the save would read all of it for its
+            // time as well (#492), and only the look below is to read it.
+            fs::last_write_time(own, fs::file_time_type::clock::now() - std::chrono::seconds(10));
+        }
         pulled = false;
         // The put-back's time then lies past FAT's two seconds.
         std::this_thread::sleep_for(std::chrono::milliseconds(2500));
@@ -2579,9 +2603,11 @@ int main(int argc, char **argv)
             continue;
         }
         const std::string Again = "an edit staged since\n";
+        const auto saveAsked = std::make_shared<std::atomic<bool>>(false);
         if (editAgain) {
-            check(session->stage(std::make_unique<LineChange>(std::vector<std::string>{pathToUtf8(own)}, false, Again,
-                                                              QStringLiteral("test:28-again"))),
+            check(session->stage(std::make_unique<LineChangeSayingWhenAsked>(
+                      std::vector<std::string>{pathToUtf8(own)}, Again, QStringLiteral("test:28-again"),
+                      [saveAsked] { *saveAsked = true; })),
                   what + ": an edit of that file staged");
         }
         if (unknownFirst) {
@@ -2591,13 +2617,24 @@ int main(int argc, char **argv)
                       what + ": a later edit staged");
             }
             // Unreadable once, as Carry On's save checks it before writing
-            // it: the third look at it (Carry On's own check of the stick
-            // looks twice first; the backup after it reads it as it is).
-            // With 22h the stick goes as the later edit begins to write.
+            // it. Not told by how many looks came before: it is the first
+            // after the save asked what it will write that read all of the
+            // file (Carry On's own check comes before that, and the backup
+            // looks at its size, time and first bytes).
+            // With 28h the stick goes as the later edit begins to write.
             const std::string held = pathToUtf8(own);
-            auto looks = std::make_shared<int>(0);
-            infrastructure::fileIsUnreadableForTesting() = [held, looks](const std::string &path) {
-                return path == held && (*looks)++ == 2;
+            const std::uint64_t all = fs::file_size(own);
+            const auto readSoFar = std::make_shared<std::uint64_t>(infrastructure::undoFingerprintBytesRead());
+            const auto refused = std::make_shared<int>(0);
+            *saveAsked = false;
+            infrastructure::fileIsUnreadableForTesting() = [=](const std::string &path) {
+                const std::uint64_t now = infrastructure::undoFingerprintBytesRead();
+                const std::uint64_t justRead = now - std::exchange(*readSoFar, now);
+                if (path != held || !*saveAsked || *refused > 0 || justRead != all) {
+                    return false;
+                }
+                ++*refused;
+                return true;
             };
             const fs::path root = stick.root;
             infrastructure::setDurableStepFailureForTests(
@@ -2612,6 +2649,7 @@ int main(int argc, char **argv)
                 });
             const QString carried = carryOn(session).value("error").toString();
             infrastructure::fileIsUnreadableForTesting() = nullptr;
+            check(*refused == 1, what + ": the save's look before it writes the file was refused");
             infrastructure::setDurableStepFailureForTests(
                 [](const std::string &, infrastructure::DurableStep) { return pulled ? EIO : 0; });
             const std::string ownNow = read(own);
