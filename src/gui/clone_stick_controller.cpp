@@ -680,7 +680,7 @@ void CloneStickController::onRunFinished()
     QString notesAfter;
     if (o.restoreStarted) {
         for (const std::string &sentence :
-             {application::repairedSentence(o.restore), application::coverLinksSentence(o.restore)}) {
+             {application::repairedSentence(o.restore), application::spellingSentence(o.restore), application::coverLinksSentence(o.restore)}) {
             if (!sentence.empty()) {
                 notesAfter += QLatin1Char(' ') + QString::fromStdString(sentence);
             }

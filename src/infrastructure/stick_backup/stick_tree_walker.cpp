@@ -207,16 +207,15 @@ bool TreeWalk::couldNotLookAt(std::string_view relativePath) const
                     [&](const std::string &place) { return covers(place, relativePath); })) {
         return true;
     }
-#if defined(__APPLE__)
     // A Mac lists a composed name decomposed, and a backup made elsewhere
-    // holds it as stored (#487).
+    // holds it as stored (#487); a backup made on a Mac holds it decomposed,
+    // and the stick has it composed (#489).
     if (!unreadable.empty()) {
         const std::string composed = application::composedPathSpelling(std::string(relativePath));
         return std::any_of(unreadable.begin(), unreadable.end(), [&](const std::string &place) {
             return covers(application::composedPathSpelling(place), composed);
         });
     }
-#endif
     return false;
 }
 
