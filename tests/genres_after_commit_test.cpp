@@ -72,6 +72,8 @@
 // 17. Restore Metadata's genre (#368 S5), as the Restore page plans it.
 // 18. #474 twins recorded under keys of their own: a twin written and not
 //     read back is forgotten, a genre agreed for its exact path recorded.
+// 19. #474 on real twin files: no genre agreed across two files of one
+//     key, nor where the stick cannot tell them apart.
 
 #include <QCoreApplication>
 
@@ -1263,6 +1265,55 @@ int main(int argc, char **argv)
         const auto found = infrastructure::local::genresToRecord({a}, {{a, "House"}}, agreed);
         assert(found == (std::map<GenreTrack, std::string>{{a, "Deep"}}) && "agreed for its path: recorded under its own key");
         std::cout << "case 18 (twins under keys of their own: forgotten when written, agreed by the exact path) OK\n";
+    }
+
+    // 19. #474 on real files: genresFrom never agrees a genre across two
+    //     files of one key. Told apart, rekordbox listing one and Engine the
+    //     other: neither is in both libraries, so nothing is agreed. Where
+    //     the stick cannot tell (a third spelling that opens nothing beside
+    //     both files): no genre, and the key is forgotten.
+    {
+        const fs::path twinRoot = testing::scratchRoot() / "genres_twin_files";
+        fs::remove_all(twinRoot);
+        fs::create_directories(twinRoot / "Contents");
+        const std::string composed = "Contents/Caf\xc3\xa9.mp3";
+        const std::string decomposed = "Contents/Cafe\xcc\x81.mp3";
+        const std::string capitals = "Contents/CAF\xc3\x89.mp3";
+        for (const std::string &file : {composed, decomposed}) {
+            std::ofstream(twinRoot / pathFromUtf8(file), std::ios::binary) << file;
+        }
+        const auto entries = std::distance(fs::directory_iterator(twinRoot / "Contents"), fs::directory_iterator());
+        if (entries != 2 || fs::exists(twinRoot / pathFromUtf8(capitals))) {
+            std::cerr << "FAIL: case 19 needs a disk that keeps both forms of an accent and letter case apart\n";
+            return 1;
+        }
+        const std::string stickRoot = pathToUtf8(twinRoot);
+        const auto at = [&](const std::string &format, const std::string &relative, const std::string &id) {
+            domain::Track t = row(format, relative, "House", id);
+            t.filePath = stickRoot + "/" + relative;
+            t.fileSizeBytes = relative.size();
+            return t;
+        };
+        GenreLibraries apart;
+        apart.stickRoot = stickRoot;
+        apart.rekordbox = std::vector<domain::Track>{at("rekordbox", composed, "1")};
+        apart.engine = std::vector<domain::Track>{at("engine", decomposed, "201")};
+        const GenresAfterCommit told = genresFrom(apart, {});
+        if (!told.agreed.empty()) {
+            std::cerr << "case 19: agreed across two files: " << told.agreed.begin()->first.second << " = "
+                      << told.agreed.begin()->second << "\n";
+        }
+        assert(told.agreed.empty() && "rekordbox's file and Engine's other file are not one track");
+
+        GenreLibraries unsure;
+        unsure.stickRoot = stickRoot;
+        unsure.rekordbox = std::vector<domain::Track>{at("rekordbox", composed, "1")};
+        unsure.engine = std::vector<domain::Track>{at("engine", capitals, "201")};
+        const GenresAfterCommit cannotTell = genresFrom(unsure, {});
+        assert(cannotTell.agreed.empty() && "twins the stick cannot tell apart get no genre");
+        assert(cannotTell.unknownKeys == std::set<std::string>{key(composed)} && "and are forgotten");
+        fs::remove_all(twinRoot);
+        std::cout << "case 19 (no genre agreed across two files of one key, nor where the stick cannot tell) OK\n";
     }
 
     std::cout << "genres_after_commit_test: all passed\n";
