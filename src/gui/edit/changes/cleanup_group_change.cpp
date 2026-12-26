@@ -523,6 +523,21 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
     application::OperationLog &log = ctx.log();
     const QString &format = m_format;
 
+    // OneLibrary lists a copy to remove and not the one to keep: that
+    // copy's playlists have nowhere to go there. Asked before the first
+    // write, so that only this group is left as it is (#444).
+    if (!fc.pioneerRoot.empty() && !plan.survivor.filePath.empty() && !plan.toRemove.empty() && !oneLibraryWrittenAsCatalog
+        && infrastructure::onelibrary::OneLibraryCueWriter::existsFor(fc.pioneerRoot)) {
+        auto &oneLibrary = sharedOneLibraryWriter(ctx, fc.pioneerRoot);
+        if (!oneLibrary.hasTrackAtPath(plan.survivor.filePath)
+            && std::any_of(plan.toRemove.begin(), plan.toRemove.end(), [&](const auto &doomed) {
+                   return !doomed.filePath.empty() && oneLibrary.hasTrackAtPath(doomed.filePath);
+               })) {
+            noteGroupLeft(ctx, plan.survivor.title);
+            return ChangeOutcome::skip();
+        }
+    }
+
     // Fallback for anything filesToBackup() did not declare, resolved the
     // same way so it cannot disagree with it -- and so it costs no second
     // export.pdb parse.

@@ -49,9 +49,11 @@ SeabassDialog {
             return "";
         }
         const noun = dialog.skipped === 1 ? dialog.singularUnit : dialog.unit;
-        return dialog.skipped + " " + noun + " skipped, because "
-            + (dialog.skipped === 1 ? "it" : "they")
-            + " changed on the stick after the scan. The stick's log names "
+        // A warning beside it says why.
+        return dialog.skipped + " " + noun + " skipped"
+            + (dialog.warning.length > 0 ? ""
+               : ", because " + (dialog.skipped === 1 ? "it" : "they") + " changed on the stick after the scan")
+            + ". The stick's log names "
             + (dialog.skipped === 1 ? "it." : "each one.");
     }
 

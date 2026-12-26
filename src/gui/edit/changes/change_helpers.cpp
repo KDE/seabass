@@ -350,7 +350,52 @@ struct SaveLeadIns
     std::shared_ptr<infrastructure::engine::LibdjinteropEngineCueWriter::LeadInShiftDrops> drops;
 };
 
+// One warning for all that a save left out for the same reason, once it has
+// landed: `sentence` with %1 for the titles, the first five of them.
+void noteLeftOut(SaveContext &ctx, const std::string &why, const std::string &title, const QString &sentence)
+{
+    bool created = false;
+    auto &titles = ctx.sharedForWholeSave<QStringList>(why, [&]() {
+        created = true;
+        return std::make_unique<QStringList>();
+    });
+    titles << QString::fromStdString(title);
+    if (!created) {
+        return;
+    }
+    ctx.onAfterCommit([&titles, sentence](const SaveContext::AfterCommit &after) {
+        if (after.appliedIds.isEmpty()) {
+            return;  // the save went back whole
+        }
+        constexpr int Named = 5;
+        QString names = titles.mid(0, Named).join(QStringLiteral(", "));
+        if (titles.size() > Named) {
+            names += QStringLiteral(" and %1 more").arg(titles.size() - Named);
+        }
+        throw std::runtime_error(sentence.arg(names).toStdString());
+    });
+}
+
 }  // namespace
+
+void noteLeftUnrepaired(SaveContext &ctx, const std::string &title)
+{
+    ctx.log().record("consistency: \"" + title + "\" not repaired: OneLibrary lists the entry whose file is missing, and "
+                     "not the one that would replace it");
+    noteLeftOut(ctx, "entries-left-unrepaired", title,
+                QStringLiteral("%1 not repaired: OneLibrary lists the entry whose file is missing, but not the one that "
+                               "would replace it. Export these tracks to the stick from rekordbox again, then scan "
+                               "again"));
+}
+
+void noteGroupLeft(SaveContext &ctx, const std::string &title)
+{
+    ctx.log().record("cleanup: left the group of \"" + title + "\" alone: OneLibrary lists a copy to remove, and not "
+                     "the one to keep");
+    noteLeftOut(ctx, "groups-left", title,
+                QStringLiteral("%1 not cleaned up: OneLibrary lists a copy that would be removed, but not the one to "
+                               "keep. Export these tracks to the stick from rekordbox again, then scan again"));
+}
 
 void useSaveLeadIns(SaveContext &ctx, infrastructure::engine::LibdjinteropEngineCueWriter &writer,
                     const std::string &realEngineLibraryPath)

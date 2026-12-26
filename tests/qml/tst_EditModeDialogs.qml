@@ -308,6 +308,14 @@ TestCase {
         compare(dialog.title, "Stopped with an error");
         dialog.close();
 
+        // Beside a warning, which gives the reason (#444).
+        dialog.show({written: 0, total: 1, skipped: 1, unit: "tracks", verb: "synchronised",
+                     cancelled: false, error: "", warning: "A not repaired"});
+        tryCompare(dialog, "opened", true);
+        compare(findByObjectName(dialog, "detailLabel").text,
+                "1 track skipped. The stick's log names it. A not repaired");
+        dialog.close();
+
         // None: nothing new appears, and a clean save is still just Done.
         dialog.show({written: 3, total: 3, skipped: 0, unit: "tracks", verb: "repaired",
                      cancelled: false, error: ""});

@@ -38,6 +38,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -416,9 +417,8 @@ int main()
 
     // The other side of that one exception type: Device Library Plus
     // lists the copy being REMOVED and not the copy being kept. Nothing
-    // is written there, the doomed row stays, and this save schedules
-    // its file for deletion -- so it must refuse, with a writable
-    // mirror and all.
+    // can be written there, so the group is left as it is in both halves
+    // and named, and stops no other group (#444).
     {
         const fs::path root = freshCopy("seabass_cleanup_unlisted_survivor");
         const std::vector<Track> listed = mirroredTracks(root, 1, false);
@@ -428,20 +428,19 @@ int main()
         const Track keptButUnlisted = withAPathTheMirrorDoesNotKnow(pair[1], "kept");
         const auto before = snapshot(root);
         const std::string pendingBefore = pendingDeletionBytes(root);
-        const SaveLoopResult result = runOne(root, cleanupChange(root, keptButUnlisted, {listed[0]}, false));
+        const SaveLoopResult result = runOne(root, cleanupChange(root, keptButUnlisted, {listed[0]}, true));
 
-        if (result.error.isEmpty()) {
-            std::cerr << "cleanup-unlisted-survivor: removed a copy whose Device Library Plus row stays behind\n";
+        if (!result.error.isEmpty() || result.skippedIds.size() != 1
+            || !result.warning.contains(QString::fromStdString(keptButUnlisted.title))) {
+            std::cerr << "FAIL: cleanup-unlisted-survivor: error \"" << result.error.toStdString() << "\", warning \""
+                      << result.warning.toStdString() << "\", skipped " << result.skippedIds.size() << "\n";
+            return 1;
         }
-        assert(!result.error.isEmpty() && "a row left in Device Library Plus pointing at a doomed file is not a "
-                                          "success");
-        assert(result.error.contains(QStringLiteral("Device Library Plus")));
-        assert(result.appliedIds.isEmpty());
-        assert(snapshot(root) == before && "and every file goes back");
+        assert(snapshot(root) == before && "and nothing was written");
         assert(pendingDeletionBytes(root) == pendingBefore && "including the list of files waiting to be deleted");
         std::error_code ec;
         fs::remove_all(root.parent_path(), ec);
-        std::cout << "  cleanup-unlisted-survivor: the kept copy missing from the mirror is a refusal\n";
+        std::cout << "  cleanup-unlisted-survivor: the group is left as it is and named\n";
     }
 
     // A group with two copies to remove, failing on the second: the
@@ -571,6 +570,43 @@ int main()
         std::error_code ec;
         fs::remove_all(root.parent_path(), ec);
         std::cout << "  repair-unlisted-broken: a broken row the mirror never listed is not a refusal\n";
+    }
+
+    // The other way round (#444): Device Library Plus lists the broken row
+    // and not the one that replaces it. That entry is left as it is, in both
+    // halves, and named; the other repair of the same save goes through.
+    {
+        const fs::path root = freshCopy("seabass_repair_unlisted_survivor");
+        const std::vector<Track> tracks = mirroredTracks(root, 4, false);
+        assert(tracks.size() == 4);
+        const auto repair = [&](const Track &survivor, const Track &broken) {
+            LibraryConsistencyIssue issue;
+            issue.kind = LibraryConsistencyIssue::Kind::Repairable;
+            issue.survivor = survivor;
+            issue.brokenGroup = {broken};
+            return std::make_shared<RepairIssueChange>(seabass::gui::pathToQString(root), issue, 2);
+        };
+        auto &noProgress = seabass::application::NullProgressReporter::instance();
+        CancellationToken token;
+        SaveContext ctx(token, noProgress, {}, seabass::gui::pathToQString(root), {});
+        const SaveLoopResult result = runSaveLoop({repair(withAPathTheMirrorDoesNotKnow(tracks[0], "kept"), tracks[1]),
+                                                   repair(tracks[2], tracks[3])}, ctx);
+        std::set<std::string> ids;
+        for (const Track &track : seabass::infrastructure::rekordbox::KaitaiRekordboxReader(seabass::pathToUtf8(root)).readAll()) {
+            ids.insert(track.sourceId);
+        }
+        seabass::infrastructure::onelibrary::OneLibraryCueWriter mirror(seabass::pathToUtf8(root));
+        if (!result.error.isEmpty() || result.skippedIds.size() != 1 || result.appliedIds.size() != 2
+            || !result.warning.contains(QString::fromStdString(tracks[0].title)) || !ids.count(tracks[0].sourceId)
+            || !ids.count(tracks[1].sourceId) || !mirror.hasTrackAtPath(tracks[1].filePath)
+            || ids.count(tracks[3].sourceId) || mirror.hasTrackAtPath(tracks[3].filePath)) {
+            std::cerr << "FAIL: repair-unlisted-survivor: error \"" << result.error.toStdString() << "\", warning \""
+                      << result.warning.toStdString() << "\", skipped " << result.skippedIds.size() << ", applied "
+                      << result.appliedIds.size() << ", rows left " << ids.count(tracks[1].sourceId)
+                      << ids.count(tracks[3].sourceId) << "\n";
+            return 1;
+        }
+        std::cout << "  repair-unlisted-survivor: only that entry is left, and the other is repaired\n";
     }
 
     std::cout << "mirror_failure_fails_the_change_test passed\n";

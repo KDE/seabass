@@ -4,6 +4,7 @@
 
 #include "gui/edit/changes/repair_issue_change.hpp"
 
+#include <algorithm>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -149,6 +150,20 @@ ChangeOutcome RepairIssueChange::apply(SaveContext &ctx)
     RepairWriterContext &w = ctx.shared<RepairWriterContext>(
         "repair:" + format.toStdString(),
         [&]() { return std::make_unique<RepairWriterContext>(format, m_path, m_itemCountHint, ctx); });
+
+    // OneLibrary lists a broken entry and not the one to replace it with:
+    // its playlists have nowhere to go. Asked before the first write, so
+    // that only this entry is left as it is, not every other one with it.
+    if (w.hasOneLibrary || w.oneLibrary) {
+        auto &oneLibrary = w.oneLibrary ? *w.oneLibrary : sharedOneLibraryWriter(ctx, root);
+        if (!survivor.filePath.empty() && !oneLibrary.hasTrackAtPath(survivor.filePath)
+            && std::any_of(m_issue.brokenGroup.begin(), m_issue.brokenGroup.end(), [&](const domain::Track &broken) {
+                   return !broken.filePath.empty() && oneLibrary.hasTrackAtPath(broken.filePath);
+               })) {
+            noteLeftUnrepaired(ctx, survivor.title);
+            return ChangeOutcome::skip();
+        }
+    }
 
     if (format == "rekordbox") {
         if (!m_issue.survivorCues.empty()) {

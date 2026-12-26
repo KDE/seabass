@@ -178,6 +178,14 @@ infrastructure::engine::LibdjinteropEngineCueWriter &sharedEngineCueWriter(SaveC
 void useSaveLeadIns(SaveContext &ctx, infrastructure::engine::LibdjinteropEngineCueWriter &writer,
                     const std::string &realEngineLibraryPath);
 
+// An entry Repair All cannot repair in OneLibrary (#444): into the stick's
+// log, and named in the save's warning once the save has landed. For a
+// change that has written nothing yet and is then skipped, so that one such
+// entry does not stop a save of many.
+void noteLeftUnrepaired(SaveContext &ctx, const std::string &title);
+// The same for a group Clean Up cannot clean up there.
+void noteGroupLeft(SaveContext &ctx, const std::string &title);
+
 // Why a change cannot add or remove rows in the Engine library at
 // `enginePath` (the Engine Library folder), or an empty string when it
 // can. Refused: no path, no library there, and Engine 1.x, whose m.db
