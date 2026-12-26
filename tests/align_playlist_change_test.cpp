@@ -1397,6 +1397,7 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
         }
         const auto held = tracksChildrenFurtherDown(PairedPlaylists::read(pathToQString(stick.pioneer), pathToQString(stick.engine)));
         check(held.contains("Crate"), tag + "a check now holds Crate back");
+        const auto engineBefore = stick.enginePaths();
         if (crateFollow && innerFollow) {
             const auto result = stick.saveAll({crateFollow, innerFollow});
             check(result.error.isEmpty(), tag + "the save goes on: " + result.error.toStdString());
@@ -1409,6 +1410,13 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
         check(pdbMembers(stick.pioneer, "Crate/Crate tracks").empty(), tag + "no second Crate tracks in rekordbox");
         check(pdbMembers(stick.pioneer, "Crate/Old/Crate tracks").size() == 2, tag + "the moved one as it was");
         check(pdbMembers(stick.pioneer, "Crate/Inner").size() == 1, tag + "Inner followed in rekordbox");
+        {
+            infrastructure::onelibrary::OneLibraryCueWriter w(pathToUtf8(stick.pioneer));
+            check(w.playlistCountAtPath("Crate/Crate tracks") == 0, tag + "no second Crate tracks in OneLibrary");
+            check(w.playlistContent("Crate/Old/Crate tracks").size() == 2, tag + "OneLibrary's moved one as it was");
+            check(w.playlistContent("Crate/Inner").size() == 1, tag + "Inner followed in OneLibrary");
+        }
+        check(stick.enginePaths() == engineBefore, tag + "Engine's Crate and what it holds as they were");
         fs::remove_all(stick.root);
     }
     // o4. The same save taken back: Undo puts export.pdb back byte for byte,
