@@ -132,6 +132,7 @@
 #include "gui/edit/changes/delete_tracks_change.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
+#include "gui/edit/changes/track_field_edit_change.hpp"
 #include "gui/edit/rekordbox_baseline_ledger.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
@@ -6937,13 +6938,87 @@ void testFolderMadeAgainForARenamePulledAhead()
     std::cout << "folderagain OK\n";
 }
 
+// The mark of a genre edited in Browse (#370) along the path it lives on:
+// the edit, a Sync save about another track that keeps the mark, then an
+// export that brings rekordbox's old genre back. Sync asks, and never ticks
+// the old genre over the edit. The record stays in step throughout, as the
+// saves of this Seabass leave it: nothing in it is forced.
+void testGenreMark()
+{
+    namespace local = seabass::infrastructure::local;
+    const auto stick = makeStick("t73_genremark", "m-after-R3d.db", "rekordbox-baseline-export128.tsv.gz");
+    const std::string b01 = Base + "t73-b01-click-44k-102bpm.flac";
+    const std::string genreKey = d::genreItemKey(b01);
+    const std::string b01File = rekordboxRowOf(stick, "B01").filePath;
+    LibraryEditSession *session = sessionOf(stick);
+    RekordboxExportSyncController page;
+    analyze(page, stick);
+    const auto browseGenre = [&](const std::string &genre) {
+        auto change = std::make_unique<seabass::gui::TrackFieldEditChange>(
+            stick.pioneerPath(), stick.enginePath(), b01File, "B01",
+            seabass::gui::TrackFieldValue{seabass::gui::TrackField::Genre, std::nullopt, genre},
+            seabass::gui::findTrackRows(stick.pioneerPath(), stick.enginePath(), b01File));
+        assert(session->stage(std::move(change)));
+        waitForSave(session, page, false);
+        assert(rekordboxRowOf(stick, "B01").genre == genre);
+    };
+    const auto mark = [&]() -> std::optional<std::string> {
+        std::string error;
+        const auto record = local::readRekordboxBaseline(stick.root, &error);
+        assert(record && error.empty());
+        assert(!record->authorUnknown && "the record is in step: nothing forced");
+        const auto at = record->declined.find(genreKey);
+        return at == record->declined.end() ? std::nullopt : std::optional<std::string>(at->second);
+    };
+    const auto rowIn = [&](Section section) {
+        for (const Row &r : page.rows()->rows()) {
+            if (r.section == section && r.header.key == genreKey) {
+                return true;
+            }
+        }
+        return false;
+    };
+    const auto syncAnotherRating = [&](int stars) {
+        exportRating(stick, "B02", stars);
+        analyze(page, stick);
+        assert(!rowIn(Section::Conflicts) && !rowIn(Section::MetadataToEngine) && !rowIn(Section::EngineOwnKept)
+               && "nothing offered for B01's genre");
+        page.stageSelected();
+        assert(page.errorMessage().isEmpty());
+        waitForSave(session, page, false);
+    };
+    // The genre rekordbox has: set in every library, then levelled by a
+    // Sync save, so the record's companion holds it.
+    browseGenre("House");
+    syncAnotherRating(3);
+    // The DJ edits it in Browse.
+    browseGenre("Deep House");
+    assert(mark() == std::optional<std::string>(d::seabassGenreMarker("Deep House")) && "the record says Seabass wrote it");
+    // A Sync save about another track keeps the mark: rekordbox holds the
+    // genre written.
+    syncAnotherRating(2);
+    assert(mark() == std::optional<std::string>(d::seabassGenreMarker("Deep House"))
+           && "a real Sync save carries the mark");
+    // rekordbox's next export brings its own genre back.
+    {
+        seabass::infrastructure::rekordbox::PdbRowWriter writer(pathToUtf8(stick.pioneer / "rekordbox" / "export.pdb"));
+        assert(writer.setTrackGenre(static_cast<std::uint32_t>(std::stoul(rekordboxRowOf(stick, "B01").sourceId)),
+                                    "House"));
+        assert(writer.commit());
+    }
+    analyze(page, stick);
+    assert(rowIn(Section::Conflicts) && "the old genre back is asked about");
+    assert(!rowIn(Section::MetadataToEngine) && "and never ticked over the edit");
+    std::cout << "genremark: a Browse genre's mark survives a Sync save, and the export's old genre asks OK\n";
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
 {
     seabass::tests::assumeNothingElseRunning();
     if (argc < 3) {
-        std::cerr << "usage: testshark_t73_test <tests/fixtures/testshark_t73> fixture|proposal|save|insync|replay|analysis|create|cuesync|folder|reused|reusedrenamed|renamedparent|conflictedparent|deleteunderunticked|deletechained|deletebesiderenamed|deletebesiderenamedcreate|foldermovedout|folderholdsown|reusedpulled|reusedpath|kindrefused|remembered\n";
+        std::cerr << "usage: testshark_t73_test <tests/fixtures/testshark_t73> fixture|proposal|save|insync|replay|analysis|create|cuesync|folder|reused|reusedrenamed|renamedparent|conflictedparent|deleteunderunticked|deletechained|deletebesiderenamed|deletebesiderenamedcreate|foldermovedout|folderholdsown|reusedpulled|reusedpath|kindrefused|remembered|genremark\n";
         return 2;
     }
     qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
@@ -7027,6 +7102,8 @@ int main(int argc, char **argv)
         testFolderMadeAgainForARenamePulledAhead();
     } else if (which == "ownsaves") {
         testOwnSaves();
+    } else if (which == "genremark") {
+        testGenreMark();
     } else {
         std::cerr << "unknown case " << which << "\n";
         return 2;
