@@ -1434,6 +1434,26 @@ bool FilesystemBackupStore::settleBeforePuttingBack(const fs::path &recordDir, c
     return prepared != infrastructure::PutBackPrepared::Failed;
 }
 
+bool FilesystemBackupStore::libraryAsLastSeen(const fs::path &target, std::string &why)
+{
+    const std::string file = pathToUtf8(target);
+    if (!m_libraryWatch || !infrastructure::isLibraryFile(file)) {
+        return true;
+    }
+    MayReplace may = MayReplace::Yes;
+    (void)retryWhileOpen(file, [&] {
+        may = m_libraryWatch->mayReplace(file, why);
+        return may != MayReplace::NotNow;
+    }, {pathFromUtf8(file + "-wal"), pathFromUtf8(file + "-journal")});
+    // The wait that ended has forgotten why.
+    if (may == MayReplace::Changed) {
+        noteChangedByAnother({file});
+    } else if (may == MayReplace::CannotTell) {
+        noteCouldNotLook();
+    }
+    return may == MayReplace::Yes;
+}
+
 bool FilesystemBackupStore::restoreFromArchive(const fs::path &recordDir, const OpenedArchive &opened,
                                                const std::vector<std::pair<std::string, std::string>> &entries,
                                                std::string *failure, std::size_t *filesWritten,
@@ -1489,11 +1509,25 @@ bool FilesystemBackupStore::restoreFromArchive(const fs::path &recordDir, const 
             return recordStillThere(recordDir) ? whyNotWritten() : "the stick was taken out";
         };
         std::function<MayReplace()> stillSame;
-        if (target.extension() == ".db"
-            && !settleBeforePuttingBack(recordDir, target, contents, why, writtenBeside, stillSame)) {
-            *failure = why;
-            m_lastRestoreUnwritten = {pathToUtf8(target), notWritten()};
-            return false;
+        const bool library = m_libraryWatch && infrastructure::isLibraryFile(pathToUtf8(target));
+        if (library) {
+            stillSame = [&] { return m_libraryWatch->mayReplace(pathToUtf8(target), why); };
+        }
+        if (target.extension() == ".db") {
+            if (!libraryAsLastSeen(target, why)) {
+                m_lastRestoreUnwritten = {pathToUtf8(target), notWritten()};
+                *failure = "could not write " + pathToUtf8(target) + lastReplaceNote() + (why.empty() ? std::string() : ": " + why);
+                return false;
+            }
+            // Settling writes it too, and looks for others' writes itself.
+            if (library) {
+                m_libraryWatch->forget(pathToUtf8(target));
+            }
+            if (!settleBeforePuttingBack(recordDir, target, contents, why, writtenBeside, stillSame)) {
+                *failure = why;
+                m_lastRestoreUnwritten = {pathToUtf8(target), notWritten()};
+                return false;
+            }
         }
         if (!writtenBeside && !writeFileDurablyAtomic(pathToUtf8(target), contents, WhenOpen::Wait, stillSame)) {
             // A write, not a read: the archive was fine, the volume was not.
@@ -1565,6 +1599,9 @@ bool FilesystemBackupStore::restoreFromArchive(const fs::path &recordDir, const 
                     return false;
                 }
             }
+        }
+        if (library) {
+            m_libraryWatch->look(pathToUtf8(target));
         }
         // Said only now, with everything about this file done: its time
         // set back and, for a database, the old -wal, -shm and -journal
@@ -2358,6 +2395,13 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id, bool onlyCha
             beforeRemoveEntryHook()(pathToUtf8(target));
         }
         std::string removeFailure;
+        if (!libraryAsLastSeen(target, removeFailure)) {
+            m_lastRestoreUnwritten = {pathToUtf8(target), recordStillThere(dir) ? whyNotWritten() : "the stick was taken out"};
+            m_lastRestoreError = "could not remove " + pathToUtf8(target) + lastReplaceNote() + ", which the backed-up save created"
+                                 + (removeFailure.empty() ? std::string() : ": " + removeFailure);
+            restored = false;
+            break;
+        }
         if (!retryWhileOpen(pathToUtf8(target), [&] { return infrastructure::removeEntry(target, removeFailure); })) {
             m_lastRestoreError = "could not remove " + pathToUtf8(target) + lastReplaceNote()
                                  + ", which the backed-up save created: " + removeFailure;
@@ -2374,6 +2418,9 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id, bool onlyCha
             break;
         }
         ++filesWritten;
+        if (m_libraryWatch && infrastructure::isLibraryFile(pathToUtf8(target))) {
+            m_libraryWatch->look(pathToUtf8(target));
+        }
         afterFile();
     }
     // Then the moves checked above. Each noted in the pre-restore record

@@ -1,0 +1,156 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+#pragma once
+
+#include <array>
+#include <functional>
+#include <map>
+#include <string>
+#include <string_view>
+#include <utility>
+
+#include "application/path_key.hpp"
+#include "infrastructure/content_stamp.hpp"
+#include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+
+namespace seabass::infrastructure
+{
+
+// A library's own file (a database or export.pdb), or a log beside one: few,
+// where songs and analysis files are many.
+inline bool isLibraryFile(std::string_view file)
+{
+    return file.ends_with(".db") || file.ends_with(".pdb") || file.ends_with(".db-wal") || file.ends_with(".db-journal");
+}
+
+// What the libraries of a stick held when an Undo last compared them, for
+// the question right before each is replaced: the copies made in between can
+// take minutes, and another program may save meanwhile (#500). A library is
+// its file and the two logs beside it, asked about together.
+//
+// Left open: a write between the answer and the replace. For a database
+// settleForPutBack() looks again from there on, except while SQLite writes
+// an old log into it.
+class LibraryWatch
+{
+public:
+    using Since = ContentStamp::Since;
+
+    // `stickGone`: a file that went with the stick is nobody's change.
+    explicit LibraryWatch(std::function<bool()> stickGone) : m_stickGone(std::move(stickGone)) {}
+
+    // From here on the library `file` belongs to is as it is now: at the
+    // start, and after each write of Seabass's own.
+    void look(const std::string &file)
+    {
+        const std::string main = mainFileOf(file);
+        Library now{main, {}};
+        for (std::size_t i = 0; i < Suffixes.size(); ++i) {
+            now.files[i] = ContentStamp::of(pathFromUtf8(main + Suffixes[i]), stampOf(main, i));
+        }
+        m_libraries[application::normalizedPathKey(main)] = std::move(now);
+    }
+    // Seabass is about to write it in steps: what differs is its own work
+    // until the next look().
+    void forget(const std::string &file) { m_libraries.erase(application::normalizedPathKey(mainFileOf(file))); }
+
+    // Whether `file` may be replaced or removed. Yes for one not looked at.
+    // Changed has told noteChangedByAnother(), so no rollback goes over it.
+    MayReplace mayReplace(const std::string &file, std::string &why)
+    {
+        const auto library = m_libraries.find(application::normalizedPathKey(mainFileOf(file)));
+        if (library == m_libraries.end()) {
+            return MayReplace::Yes;
+        }
+        switch (ask(library->second, why)) {
+        case Since::Changed:
+            noteChangedByAnother({library->second.main});
+            return MayReplace::Changed;
+        case Since::CannotTell:
+            return MayReplace::CannotTell;
+        case Since::Held:
+            return MayReplace::NotNow;
+        case Since::Same:
+            break;
+        }
+        return m_stickGone() ? MayReplace::NotNow : MayReplace::Yes;
+    }
+
+    // Before a rollback: each library another program changed is told to
+    // noteChangedByAnother(), also one the Undo never came to.
+    void noteChanged()
+    {
+        for (auto &[key, library] : m_libraries) {
+            std::string why;
+            if (ask(library, why) == Since::Changed) {
+                noteChangedByAnother({library.main});
+            }
+        }
+    }
+
+private:
+    static constexpr std::array<const char *, 3> Suffixes{"", "-wal", "-journal"};
+    struct Library {
+        std::string main;
+        std::array<ContentStamp, 3> files;
+    };
+
+    static std::string mainFileOf(const std::string &file)
+    {
+        for (const std::string_view log : {std::string_view("-wal"), std::string_view("-journal")}) {
+            if (file.ends_with(log)) {
+                return file.substr(0, file.size() - log.size());
+            }
+        }
+        return file;
+    }
+    static StickDatabaseStamp::File stampOf(const std::string &main, std::size_t i)
+    {
+        const auto now = StickDatabaseStamp::fileStamp(pathFromUtf8(main + Suffixes[i]), 100);
+        // A program that only reads may leave an empty log.
+        return i > 0 && now.looked && now.size == 0 ? StickDatabaseStamp::File{} : now;
+    }
+    Since ask(Library &library, std::string &why)
+    {
+        const Since since = compare(library, why);
+        if (since == Since::Same || since == Since::Held) {
+            return since;
+        }
+        // It may be back by the second look.
+        return m_stickGone() ? Since::Same : compare(library, why);
+    }
+    static Since compare(Library &library, std::string &why)
+    {
+        Since found = Since::Same;
+        why.clear();
+        for (std::size_t i = 0; i < Suffixes.size(); ++i) {
+            const auto now = stampOf(library.main, i);
+            ContentStamp &before = library.files[i];
+            Since one = Since::Same;
+            if (now.looked != before.stamp.looked) {
+                one = Since::CannotTell;
+            } else if (now.looked) {
+                one = now.sameAsFarAsRead(before.stamp) ? before.contentSince(pathFromUtf8(library.main + Suffixes[i]), now)
+                                                        : Since::Changed;
+            }
+            if (one == Since::Changed) {
+                return one;
+            }
+            if (one == Since::CannotTell) {
+                why = pathToUtf8(pathFromUtf8(library.main + Suffixes[i]).filename()) + " could not be looked at";
+                found = one;
+            } else if (one == Since::Held && found == Since::Same) {
+                found = one;
+            }
+        }
+        return found;
+    }
+
+    std::function<bool()> m_stickGone;
+    std::map<std::string, Library> m_libraries;  // by normalizedPathKey of the main file
+};
+
+}  // namespace seabass::infrastructure

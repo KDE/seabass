@@ -816,12 +816,20 @@ bool replaceFile(const fs::path &from, const fs::path &target, WhenOpen whenOpen
             return cannotTell || now == before;
         };
     }
-    // `mayReplace` looks at a database's logs too.
+    // `mayReplace` looks at a database and both its logs, whichever of them
+    // is replaced here.
     std::vector<fs::path> logs;
     if (mayReplace) {
+        std::string database = pathToUtf8(target);
+        for (const std::string_view suffix : {std::string_view("-wal"), std::string_view("-journal")}) {
+            if (database.ends_with(suffix)) {
+                database.resize(database.size() - suffix.size());
+                logs.push_back(pathFromUtf8(database));
+                break;
+            }
+        }
         for (const char *suffix : {"-wal", "-journal"}) {
-            logs.push_back(target);
-            logs.back() += suffix;
+            logs.push_back(pathFromUtf8(database + suffix));
         }
     }
     const bool replaced = tryWhileOpen(

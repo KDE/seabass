@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -708,6 +709,95 @@ int main()
         }
     }
     std::cout << "case 16b (a library saved while the undo copies: refused, or asked about) OK\n";
+
+    // 16c. It saves later still, once the undo has put its first file back
+    //      (#500): its work stays, the undo stops, says which library, and
+    //      takes back what it had put back. Also with a database, and when the
+    //      undo stops at another file before it comes to the library.
+    for (const std::string which : {"pdb", "db", "stops before"}) {
+        const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_later");
+        const SavedStick saved(scratch.path);
+        const fs::path backupDir = scratch.path / "Seabass" / "backups";
+        fs::path library = saved.pdb;
+        std::vector<UndoableBackup> backups = saved.backups;
+        const fs::path second = scratch.path / "PIONEER" / "USBANLZ" / "P002" / "ANLZ0000.EXT";
+        FilesystemBackupStore store(seabass::pathToUtf8(backupDir));
+        const auto addRecord = [&](const fs::path &file) {
+            write(file, "before");
+            const std::string id = store.backup({seabass::pathToUtf8(file)}, "one-more").id;
+            write(file, "after");
+            return UndoableBackup{seabass::gui::pathToQString(backupDir), QString::fromStdString(id)};
+        };
+        if (which == "db") {
+            library = scratch.path / "Engine Library" / "Database2" / "m.db";
+            backups.front() = addRecord(library);
+        } else if (which == "stops before") {
+            backups.push_back(addRecord(second));
+        }
+        bool wrote = false;
+        const auto status = [&](const QString &text) {
+            if (!wrote && text.startsWith(QStringLiteral("Putting back file"))) {
+                wrote = true;
+                write(library, "theirs, saved meanwhile");
+                if (which == "stops before") {
+                    write(backupDir / seabass::pathFromUtf8(saved.anlzRecord) / "backup.zip", "damaged");
+                }
+            }
+        };
+        CancellationToken token;
+        SaveContext ctx(token, application::NullProgressReporter::instance(), status, seabass::gui::pathToQString(saved.pioneer), {});
+        const SaveLoopResult result = runSaveLoop({std::make_shared<RestoreBackupsChange>(backups)}, ctx);
+        const bool secondBack = which != "stops before" || read(second) == "after";
+        const bool said = which == "stops before" || result.error.contains(QStringLiteral("another program changed it"));
+        if (!wrote || read(library) != "theirs, saved meanwhile" || read(saved.anlz) != "anlz-after" || !secondBack || !said
+            || result.error.isEmpty()) {
+            std::cerr << "FAILED: a library saved during the undo (" << which << "): wrote " << wrote << " \"" << read(library)
+                      << "\" \"" << read(saved.anlz) << "\" second back " << secondBack << ": " << result.error.toStdString()
+                      << std::endl;
+            return 1;
+        }
+    }
+    std::cout << "case 16c (a library saved while the undo writes is left alone) OK\n";
+
+    // 16d. What the undo wrote itself is nobody else's: one library in two
+    //      backups goes back to the older. Nor is one another program only
+    //      holds for a moment.
+    for (const std::string name : {"export.pdb", "m.db"}) {
+        const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_twice");
+        const SavedStick saved(scratch.path);
+        const fs::path backupDir = scratch.path / "Seabass" / "backups";
+        const fs::path library =
+            name == "m.db" ? scratch.path / "Engine Library" / "Database2" / "m.db" : saved.pdb;
+        FilesystemBackupStore store(seabass::pathToUtf8(backupDir));
+        std::vector<UndoableBackup> backups;
+        for (const std::string generation : {"generation 1", "generation 2"}) {
+            write(library, generation);
+            backups.push_back({seabass::gui::pathToQString(backupDir),
+                               QString::fromStdString(store.backup({seabass::pathToUtf8(library)}, "part").id)});
+        }
+        write(library, "generation 3");
+        std::optional<std::chrono::steady_clock::time_point> until;
+        const auto status = [&](const QString &text) {
+            if (!until && text.startsWith(QStringLiteral("Putting back file"))) {
+                until = std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
+            }
+        };
+        const auto held = [&](const std::string &file) {
+            return until && file == seabass::pathToUtf8(library) && std::chrono::steady_clock::now() < *until;
+        };
+        seabass::infrastructure::fileIsUnreadableForTesting() = held;
+        seabass::infrastructure::fileIsOpenForTesting() = held;
+        CancellationToken token;
+        SaveContext ctx(token, application::NullProgressReporter::instance(), status, seabass::gui::pathToQString(saved.pioneer), {});
+        const SaveLoopResult result = runSaveLoop({std::make_shared<RestoreBackupsChange>(backups)}, ctx);
+        seabass::infrastructure::fileIsUnreadableForTesting() = nullptr;
+        seabass::infrastructure::fileIsOpenForTesting() = nullptr;
+        if (!until || !result.error.isEmpty() || read(library) != "generation 1") {
+            std::cerr << "FAILED: " << name << " in two backups: \"" << read(library) << "\" " << result.error.toStdString() << std::endl;
+            return 1;
+        }
+    }
+    std::cout << "case 16d (a library in two backups, held for a moment, is put back) OK\n";
 
     // 17. Any other change is refused for a damaged file, as before (#292).
     {

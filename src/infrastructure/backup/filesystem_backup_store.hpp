@@ -16,6 +16,7 @@
 
 #include "application/ports/backup_store.hpp"
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/library_watch.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 
 namespace seabass::infrastructure::backup
@@ -273,6 +274,10 @@ public:
     {
         m_restoreProgress = std::move(progress);
     }
+    // What the libraries held when the caller last compared them: restore()
+    // asks it before it replaces or removes one, and tells it of its own
+    // writes (#500). Not owned; it has to outlive the restores.
+    void setLibraryWatch(infrastructure::LibraryWatch *watch) { m_libraryWatch = watch; }
     // Files the person said to put back although they changed since (#418),
     // by application::normalizedPathKey: restore() moves one back from where
     // the save put it whatever its size is now. Any other file of another
@@ -425,6 +430,7 @@ private:
     bool m_lastRestoreLeftMoves = false;
     std::vector<std::string> m_lastRestoreKept;
     std::vector<std::string> m_lastRestoreUncopied;
+    infrastructure::LibraryWatch *m_libraryWatch = nullptr;
     std::set<std::string> m_moveBackChanged;
     std::optional<std::set<std::string>> m_mayReplaceDamaged;
     std::string m_lastRestoreFoundDamaged;
@@ -437,6 +443,10 @@ private:
     // restore() and putBackChanged() (`onlyChanged`) without the catch-all of
     // both; see restore().
     bool restoreUnguarded(const std::string &id, bool onlyChanged);
+    // Whether the library `target` belongs to is as the caller last saw it;
+    // waits while another program holds it. Else `why`, where there is more
+    // to say than whyNotWritten() does.
+    bool libraryAsLastSeen(const std::filesystem::path &target, std::string &why);
     bool restoreCaught(const std::string &id, bool onlyChanged);
     // Leaves only the entries whose files differ from the archive now.
     void keepOnlyChanged(PreparedRestore &record) const;

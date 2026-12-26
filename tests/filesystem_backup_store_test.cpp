@@ -1010,6 +1010,14 @@ int main()
             const bool replaced = seabass::infrastructure::copyFileDurablyAtomic(
                 pathToUtf8(from), pathToUtf8(db), seabass::infrastructure::WhenOpen::Wait,
                 [&] { return Clock::now() < until ? MayReplace::NotNow : MayReplace::Yes; });
+            // And a log that goes back while its database is held.
+            until = Clock::now() + std::chrono::milliseconds(200);
+            heldNow(db);
+            const bool logReplaced = seabass::infrastructure::copyFileDurablyAtomic(
+                pathToUtf8(from), pathToUtf8(log), seabass::infrastructure::WhenOpen::Wait,
+                [&] { return Clock::now() < until ? MayReplace::NotNow : MayReplace::Yes; });
+            assert(logReplaced && readFile(log) == "generation 5");
+            fs::remove(log);
             seabass::infrastructure::fileIsUnreadableForTesting() = nullptr;
             seabass::infrastructure::fileIsOpenForTesting() = nullptr;
             assert(replaced && readFile(db) == "generation 5" && "the log was held, not the database");

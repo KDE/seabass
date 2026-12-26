@@ -14,6 +14,7 @@
 #include "gui/edit/changes/kept_analysis_save.hpp"
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
 #include "infrastructure/cleanup/stick_containment.hpp"
+#include "infrastructure/library_watch.hpp"
 #include "infrastructure/local/kept_rekordbox_analysis_file.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/hashing/sha256.hpp"
@@ -238,13 +239,6 @@ std::string RestoreBackupsChange::stickRootOfBackups() const
 namespace
 {
 // `carryOn`: Carry On's put-back, whose session says the rest of the sentence.
-// A database, or the log beside one: few and mostly small, where songs and
-// analysis files are many.
-bool isLibraryFile(const std::string &file)
-{
-    return file.ends_with(".db") || file.ends_with(".pdb") || file.ends_with(".db-wal") || file.ends_with(".db-journal");
-}
-
 ChangeOutcome cancelledWhileChecking(SaveContext &ctx, bool carryOn = false)
 {
     ctx.log().record("undo: cancelled while comparing the stick, nothing restored");
@@ -339,7 +333,7 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
         }
     }
     if (librariesOnly) {
-        std::erase_if(files, [](const std::string &file) { return !isLibraryFile(file); });
+        std::erase_if(files, [](const std::string &file) { return !infrastructure::isLibraryFile(file); });
     }
     // Each record opened once for the whole check.
     std::vector<std::optional<infrastructure::backup::FilesystemBackupStore::BackedUpReader>> readers(m_backups.size());
@@ -711,7 +705,7 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalOverNewerWork(SaveCont
     // "cannot tell". Analysis files are read whole: cues live in them.
     std::vector<std::string> files = recordFilesOf(m_backups);
     if (librariesOnly) {
-        std::erase_if(files, [](const std::string &file) { return !isLibraryFile(file); });
+        std::erase_if(files, [](const std::string &file) { return !infrastructure::isLibraryFile(file); });
     }
     QElapsedTimer sinceSaid;
     sinceSaid.start();
@@ -1121,9 +1115,21 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
     for (const UndoableBackup &backup : m_backups) {
         ids.push_back(backup.id.toStdString());
     }
-    // The libraries once more, right before the first write: the check above
-    // may have read songs for minutes, and the copying took its time too, and
-    // rekordbox on this computer may have saved to one meanwhile (#491).
+    // What they hold is kept first, for the question before each is replaced:
+    // the backups are checked and one more copy is made until then (#500). A
+    // damaged one has no content to go by.
+    infrastructure::LibraryWatch libraries([folder = m_backups.front().backupDir.toStdString()] {
+        std::error_code ec;
+        return !std::filesystem::exists(pathFromUtf8(folder), ec);
+    });
+    for (const std::string &file : recordFilesOf(m_backups)) {
+        if (infrastructure::isLibraryFile(file) && !uncopied.contains(file)) {
+            libraries.look(file);
+        }
+    }
+    // The libraries once more: the check above may have read songs for
+    // minutes, and the copying took its time too, and rekordbox on this
+    // computer may have saved to one meanwhile (#491).
     if (auto refusal = refusalOverNewerWork(ctx, true)) {
         // After a cut-off run it is a question, asked about everything at once.
         if (m_cutOffMode) {
@@ -1144,6 +1150,18 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
     ctx.log().record(infrastructure::local::RecordNotInStepLogLine);
     ctx.log().sync();
 
+    // Stopped halfway, the save loop puts back what differs from its copy. A
+    // library another program saved to is told of first, also one this undo
+    // never came to, so that its work stays.
+    struct TellOnStop {
+        infrastructure::LibraryWatch *libraries;
+        ~TellOnStop()
+        {
+            if (libraries) {
+                libraries->noteChanged();
+            }
+        }
+    } tellOnStop{&libraries};
     int restored = 0;
     std::size_t kept = 0;
     for (auto it = m_backups.rbegin(); it != m_backups.rend(); ++it) {
@@ -1163,6 +1181,7 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
             saidYesTo.insert(key);
         }
         store.setMoveBackChanged(std::move(saidYesTo));
+        store.setLibraryWatch(&libraries);
         // Nor is a file replaced that turns out damaged only now: the next
         // press asks about it (#428). One replaced by a newer backup of this
         // undo stays so, as at any other stop. A database's logs go with it.
@@ -1334,6 +1353,7 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
         }
         kept += store.lastRestoreKept().size();
     }
+    tellOnStop.libraries = nullptr;
     ctx.log().record("undo: restored " + std::to_string(restored) + " backup(s) of the last save");
     if (kept > 0) {
         ctx.addSummaryNote((kept == 1 ? QStringLiteral("One analysis file stays")
