@@ -19,6 +19,7 @@
 #include "domain/cue_tolerance.hpp"
 #include "domain/engine_update_planning.hpp"
 #include "domain/sync_planning.hpp"
+#include "domain/track_matching.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "infrastructure/engine/engine_import_state.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
@@ -163,6 +164,15 @@ domain::EngineAfterSave engineAfterSave(const RekordboxSide &side, const std::ve
         }
         for (const auto &membership : row.playlists) {
             entries[membership.name].push_back({membership.position, seen++, key});
+        }
+    }
+    // Two tracks of rekordbox's under one key, as the planner has it (#490):
+    // not clear, as a file with two rows is not.
+    for (const auto &key : domain::twinTrackKeys(side.tracks, [&](const domain::Track &track) {
+             return baselinePathKey(baselineStickRelativePath(side.facts.stickRoot, track.filePath));
+         })) {
+        if (const auto it = out.tracks.find(key); it != out.tracks.end()) {
+            ++it->second.rows;
         }
     }
     for (auto &[path, list] : entries) {

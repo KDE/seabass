@@ -42,6 +42,9 @@
 //    next Sync would put the old order over the player's.
 // 13. A 48 kHz track the record does not have yet and the player has not
 //    analysed: recorded with the cue both libraries have (#433).
+// 14. Two rekordbox tracks whose names differ only in how an accent is
+//    stored, Engine with the row of one, its values as that one's (#490):
+//    the record takes neither in, and Sync does not take them for synced.
 
 #include <QCoreApplication>
 
@@ -185,6 +188,33 @@ void reportError(const SaveLoopResult &result, const char *what)
     if (!result.warning.isEmpty()) {
         std::cerr << what << " (warning): " << result.warning.toStdString() << "\n";
     }
+}
+
+// Writes `path` as UTF-16 over the path `was` of an export.pdb's one track
+// row, in the row's own bytes. False where it does not fit, or where `was`
+// is not there exactly once.
+bool setPdbPath(std::string &pdb, const std::string &was, const std::u16string &path)
+{
+    const std::size_t at = pdb.find(was);
+    if (at == std::string::npos || at < 4 || pdb.find(was, at + 1) != std::string::npos) {
+        return false;
+    }
+    const auto byte = [&](std::size_t i) { return static_cast<unsigned char>(pdb[i]); };
+    // A short string's one byte of length, or a long one's four.
+    const bool isShort = byte(at - 1) % 2 == 1;
+    const std::size_t begin = isShort ? at - 1 : at - 4;
+    const std::size_t size = isShort ? byte(at - 1) / 2u : byte(at - 3) + 256u * byte(at - 2);
+    const std::size_t needed = 4 + 2 * path.size();
+    if ((!isShort && byte(begin) != 0x40) || needed > size || size < was.size()) {
+        return false;
+    }
+    std::string text{static_cast<char>(0x90), static_cast<char>(needed % 256), static_cast<char>(needed / 256), '\0'};
+    for (const char16_t c : path) {
+        text += static_cast<char>(c % 256);
+        text += static_cast<char>(c / 256);
+    }
+    pdb.replace(begin, text.size(), text);
+    return true;
 }
 
 // The second track as the planted baseline has it, untouched.
@@ -592,6 +622,74 @@ int main(int argc, char **argv)
             return 1;
         }
         std::cout << "case 13 (a new 48 kHz track with no rate in Engine is recorded with its cue) OK\n";
+    }
+
+    // 14. Two rekordbox tracks one but for an accent's spelling, new to the
+    //     record; Engine's row agrees with the first in rating and comment.
+    {
+        const Planted p = plantedStick(fixture, "ledger_twins", testing::FixtureSequence);
+        const auto readTracks = [&] {
+            return infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(p.stick.pioneer)).readAll();
+        };
+        const std::string root = testing::stickRootOf(p.stick);
+        const std::string pdb = testing::fileBytes(p.stick.pioneer / "rekordbox" / "export.pdb");
+        std::string renamed = pdb;
+        std::vector<domain::Track> twins;
+        for (const auto &t : readTracks()) {
+            const std::string key = testing::keyOf(p.stick, t);
+            if (key != p.k1 && key != p.k2
+                && setPdbPath(renamed, "/" + baselineStickRelativePath(root, t.filePath),
+                              twins.empty() ? u"/Contents/Twin\u00e9.mp3" : u"/Contents/Twine\u0301.mp3")) {
+                twins.push_back(t);
+                if (twins.size() == 2) {
+                    break;
+                }
+            }
+        }
+        assert(twins.size() == 2 && renamed.size() == pdb.size());
+        std::ofstream(p.stick.pioneer / "rekordbox" / "export.pdb", std::ios::binary) << renamed;
+        const std::string firstKey = testing::keyOf(p.stick, twins[0]);
+        const std::string secondKey = testing::keyOf(p.stick, twins[1]);
+        const auto ids = testing::sqlRows(p.stick.db, "SELECT id FROM Track WHERE filename = '"
+                                                          + pathToUtf8(pathFromUtf8(twins[0].filePath).filename()) + "';");
+        assert(ids.size() == 1);
+        const bool set = testing::sqlExec(p.stick.db, "UPDATE Track SET path = '../Contents/Twin\u00e9.mp3', filename = "
+                                                      "'Twin\u00e9.mp3', rating = "
+                                                          + std::to_string(twins[0].rating.value_or(0) * 20) + ", comment = '"
+                                                          + twins[0].comment + "' WHERE id = " + ids[0][0] + ";");
+        assert(set);
+        (void)set;
+        std::string twinKey;
+        int listed = 0;
+        for (const auto &track : readTracks()) {
+            if (track.sourceId == twins[0].sourceId || track.sourceId == twins[1].sourceId) {
+                assert(twinKey.empty() || twinKey == testing::keyOf(p.stick, track));
+                twinKey = testing::keyOf(p.stick, track);
+                std::cout << "  twin: " << track.filePath << "\n";
+                ++listed;
+            }
+        }
+        assert(listed == 2 && twinKey != firstKey && twinKey != secondKey);
+        auto record = *testing::readBaseline(p.stick);
+        record.pdbSequence = testing::pdbSequence(p.stick);
+        std::erase_if(record.tracks, [&](const domain::BaselineTrack &row) {
+            return row.pathKey == firstKey || row.pathKey == secondKey;
+        });
+        testing::plantBaseline(p.stick, record);
+
+        const SaveLoopResult saved = testing::saveChanges(
+            {std::make_shared<CreatePlaylistChange>(p.stick.pioneerPath(), p.stick.enginePath(), "Made in Seabass",
+                                                    QStringList{QStringLiteral("rekordbox")})},
+            p.stick.pioneerPath(), p.stick.enginePath());
+        reportError(saved, "save");
+        assert(saved.error.isEmpty() && saved.appliedIds.size() == 1);
+        const auto b = testing::readBaseline(p.stick);
+        assert(b && b->findTrack(p.k1));
+        if (b->findTrack(twinKey)) {
+            std::cerr << "FAIL: the record took one of two rekordbox tracks for Engine's (#490)\n";
+            return 1;
+        }
+        std::cout << "case 14 (two rekordbox tracks only an accent tells apart: the record takes neither) OK\n";
     }
 #endif
 

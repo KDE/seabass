@@ -56,6 +56,44 @@ std::string normalizeFilename(const std::string &filename)
     return result;
 }
 
+bool accentsWrittenOtherwise(const std::string &a, const std::string &b)
+{
+    // One sign per character, another one for a combining accent (U+0300 to
+    // U+036F, "\xCC\x80" to "\xCD\xAF").
+    const auto accents = [](const std::string &text) {
+        std::string signs;
+        for (std::size_t i = 0; i < text.size(); ++i) {
+            const auto c = static_cast<unsigned char>(text[i]);
+            if ((c & 0xC0) == 0x80) {
+                continue;
+            }
+            const bool combining =
+                c == 0xCC || (c == 0xCD && i + 1 < text.size() && static_cast<unsigned char>(text[i + 1]) < 0xB0);
+            signs.push_back(combining ? '^' : '.');
+        }
+        return signs;
+    };
+    return accents(a) != accents(b);
+}
+
+std::set<std::string> twinTrackKeys(const std::vector<Track> &tracks,
+                                    const std::function<std::string(const Track &)> &keyOf)
+{
+    std::map<std::string, const Track *> first;
+    std::set<std::string> twins;
+    for (const auto &track : tracks) {
+        const std::string key = keyOf(track);
+        if (key.empty()) {
+            continue;
+        }
+        const auto [it, isFirst] = first.emplace(key, &track);
+        if (!isFirst && accentsWrittenOtherwise(it->second->filePath, track.filePath)) {
+            twins.insert(key);
+        }
+    }
+    return twins;
+}
+
 std::optional<std::string> titleArtistKey(const Track &track)
 {
     if (track.title.empty() || track.artist.empty()) {

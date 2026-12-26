@@ -6,6 +6,7 @@
 
 #include <functional>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -23,6 +24,17 @@ namespace seabass::domain
 // Lowercases and strips whitespace, so "Song.mp3" and "song.mp3 " compare
 // equal.
 std::string normalizeFilename(const std::string &filename);
+
+// Whether two spellings of one application::normalizedPathKey differ in how
+// an accent is written: folding a letter's case leaves the characters and
+// the combining accents where they are, composing an accent does not.
+bool accentsWrittenOtherwise(const std::string &a, const std::string &b);
+
+// The keys (`keyOf`, a path without its accents' spelling and capitals)
+// that two of `tracks` share whose paths write an accent otherwise: two
+// tracks, not one listed twice, and the key cannot tell them apart (#490).
+std::set<std::string> twinTrackKeys(const std::vector<Track> &tracks,
+                                    const std::function<std::string(const Track &)> &keyOf);
 
 // Tracks under different filenames are still the same song if title+artist
 // match exactly -- filenames can differ across formats/re-imports (e.g. a

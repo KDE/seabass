@@ -33,7 +33,8 @@ std::string stickRelative(const std::string &filePath)
     return filePath.rfind(StickRoot, 0) == 0 ? filePath.substr(StickRoot.size()) : std::string();
 }
 
-// Lowercase, so a key visibly differs from the path it came from.
+// Lowercase, so a key visibly differs from the path it came from; an e and
+// a combining acute as the one letter, as the real key composes accents.
 std::string lowerKey(const std::string &path)
 {
     std::string key = path;
@@ -41,6 +42,9 @@ std::string lowerKey(const std::string &path)
         if (c >= 'A' && c <= 'Z') {
             c = static_cast<char>(c - 'A' + 'a');
         }
+    }
+    for (std::size_t at = 0; (at = key.find("e\u0301", at)) != std::string::npos;) {
+        key.replace(at, 3, "\u00e9");
     }
     return key;
 }
@@ -3317,6 +3321,129 @@ int main()
         assert(c.rekordboxSide.empty() && c.engineSide.empty());
         assert(p.tracksToAdd.empty() && p.metadataToEngine.empty() && p.tracksToRemove.empty());
         std::cout << "two Engine rows for one file OK\n";
+    }
+
+    // Two rekordbox tracks whose names differ only in how the accent is
+    // stored (#490): one row that says so, and nothing planned for either,
+    // whichever comes first and whichever rows Engine has.
+    {
+        const std::string composed = "Music/Caf\u00e9.mp3";
+        const std::string combining = "Music/Cafe\u0301.mp3";
+        const std::string key = "track:music/caf\u00e9.mp3";
+        const std::string member = "member:1:music/caf\u00e9.mp3";
+        const auto refusals = [&](const EngineUpdateProposal &p) {
+            return std::count_if(p.conflicts.begin(), p.conflicts.end(), [&](const EngineUpdateConflict &c) {
+                return c.header.key == key && c.header.reason == EngineUpdateReason::TwinRekordboxTracks
+                    && c.rekordboxChoice.empty() && c.engineChoice.empty();
+            });
+        };
+        int cases = 0;
+        for (const bool composedFirst : {true, false}) {
+            for (int engineRows = 0; engineRows < 4; ++engineRows) {  // none, composed, combining, both
+                for (const bool withRecord : {false, true}) {
+                    // The stick before the second track came: rated 3, in P
+                    // where Engine has it.
+                    const auto inP = [](int position) {
+                        return std::vector<PlaylistMembership>{{"P", position}};
+                    };
+                    World w;
+                    w.rekordboxPlaylists = {PlaylistInfo{"P", false, 1}};
+                    w.enginePlaylists = {EnginePlaylistInfo{"P", false, 1}};
+                    w.rekordbox = {rb("1", "Music/X.mp3", inP(0))};
+                    w.engine = {en("e1", "Music/X.mp3", inP(0))};
+                    const World without = w;
+                    if (engineRows & 1) {
+                        w.engine.push_back(en("e2", composed, {}, 3));
+                        w.engine.back().cues = {hot(1, 10000)};
+                    }
+                    if (engineRows & 2) {
+                        w.engine.push_back(en("e3", combining, {}, 3));
+                    }
+                    const auto base = baselineOf(without);
+
+                    Track a = rb("2", composedFirst ? composed : combining, inP(1), 5);
+                    Track b = rb("3", composedFirst ? combining : composed, inP(2), 1);
+                    a.cues = {hot(1, 20000)};
+                    b.cues = {hot(2, 30000)};
+                    w.rekordbox.push_back(a);
+                    w.rekordbox.push_back(b);
+                    const auto p = plan(w, withRecord ? std::optional(base) : std::nullopt);
+                    if (refusals(p) != 1 || p.conflicts.size() != 1) {
+                        std::cerr << "FAIL: composed first " << composedFirst << ", Engine rows " << engineRows
+                                  << ", record " << withRecord << ": " << refusals(p) << " refusals of "
+                                  << p.conflicts.size() << " conflicts\n";
+                    }
+                    assert(refusals(p) == 1 && p.conflicts.size() == 1);
+                    assert(p.tracksToAdd.empty() && p.tracksToRemove.empty() && p.notAdded.empty());
+                    assert(p.metadataToEngine.empty() && p.restoresToRekordbox.empty());
+                    assert(p.cuesToEngine.empty() && p.cuesToRekordbox.empty());
+                    assert(p.membership.empty() && p.playlistsToCreate.empty() && p.playlistsToDelete.empty());
+                    assert(p.engineOwnKept.empty());
+
+                    // Saved like that, the record does not take the track
+                    // for synced: with one of the two gone from rekordbox
+                    // it is offered as it would have been before.
+                    const auto record = recordAfterSave(withRecord ? base : RekordboxBaseline{}, w, p);
+                    assert(!record.findTrack("music/caf\u00e9.mp3"));
+                    const BaselinePlaylist *list = record.findPlaylist(1);
+                    assert(!list
+                           || std::count(list->members.begin(), list->members.end(), "music/caf\u00e9.mp3") == 0);
+                    World one = w;
+                    one.rekordbox.pop_back();
+                    const auto next = plan(one, record);
+                    assert(refusals(next) == 0);
+                    if (engineRows == 0) {
+                        assert(next.tracksToAdd.size() == 1 && next.tracksToAdd[0].header.checkedByDefault);
+                        assert(next.tracksToAdd[0].rekordbox.filePath == a.filePath);
+                    }
+                    if (engineRows != 3 && withRecord) {
+                        assert(std::any_of(next.membership.begin(), next.membership.end(), [&](const MembershipEdit &m) {
+                            return m.header.key == member && m.kind == MembershipEdit::Kind::Add;
+                        }));
+                    }
+                    ++cases;
+                }
+            }
+        }
+        assert(cases == 16);
+        std::cout << "two rekordbox tracks one but for an accent's spelling: refused, never recorded (#490) OK\n";
+
+        // Synced once, then the second track came: the record stays as it
+        // was, whatever rekordbox took out of or put into a playlist.
+        World w;
+        w.rekordboxPlaylists = {PlaylistInfo{"P", false, 1}};
+        w.enginePlaylists = {EnginePlaylistInfo{"P", false, 1}};
+        w.rekordbox = {rb("1", "Music/X.mp3", {{"P", 0}}), rb("2", composed, {{"P", 1}}, 3)};
+        w.engine = {en("e1", "Music/X.mp3", {{"P", 0}}), en("e2", composed, {{"P", 1}}, 3)};
+        const auto base = baselineOf(w);
+        assert(plan(w, base).empty());
+        w.rekordbox[1].playlists.clear();
+        w.rekordbox[1].rating = 5;
+        w.rekordbox.push_back(rb("3", combining, {{"Q", 0}}, 1));
+        w.rekordbox[0].playlists.push_back({"Q", 1});
+        w.rekordboxPlaylists.push_back(PlaylistInfo{"Q", false, 2});
+        const auto p = plan(w, base);
+        assert(refusals(p) == 1 && p.conflicts.size() == 1);
+        assert(p.playlistsToCreate.size() == 1 && p.metadataToEngine.empty());
+        assert(p.membership.size() == 1 && p.membership[0].pathKey == "music/x.mp3");
+        const auto record = recordAfterSave(base, w, p);
+        assert(record.findTrack("music/caf\u00e9.mp3") && record.findTrack("music/caf\u00e9.mp3")->rating == 3);
+        assert(record.findPlaylist(1)->members == Deps({"music/x.mp3", "music/caf\u00e9.mp3"}));
+        assert(record.findPlaylist(2)->members == Deps{"music/x.mp3"});
+        World after = w;
+        apply(after, p);
+        after.rekordbox.pop_back();
+        const auto next = plan(after, record);
+        assert(next.conflicts.empty() && next.metadataToEngine.size() == 1);
+        assert(next.membership.size() == 1 && next.membership[0].kind == MembershipEdit::Kind::Remove);
+        std::cout << "a second track beside a synced one: the record keeps the first as it was (#490) OK\n";
+
+        // Capitals only: no accent stored otherwise, as before.
+        World capitals;
+        capitals.rekordbox = {rb("1", "Music/A.mp3", {}, 3), rb("2", "Music/a.mp3", {}, 3)};
+        capitals.engine = {en("e1", "Music/A.mp3", {}, 3)};
+        assert(plan(capitals, std::nullopt).conflicts.empty());
+        std::cout << "two names one but for capitals: no such row OK\n";
     }
 
     // A file rekordbox lists that is not on the stick: refused, said so,

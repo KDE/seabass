@@ -138,6 +138,7 @@ enum class EngineUpdateReason {
     RekordboxPathShared,  // two or more rekordbox playlists at one path: conflict
     EnginePathAmbiguous,  // enginePlaylistCountAtPath != 1
     DuplicateEngineRows,  // two Engine rows for one file: Clean Up first
+    TwinRekordboxTracks,  // two rekordbox tracks, their names one but for an accent's spelling (#490)
     FileNotOnStick,       // rekordbox lists a file the stick does not have
 };
 

@@ -337,7 +337,10 @@ private:
     RekordboxBaseline now;      // rekordbox now, in the baseline's shape
     std::map<std::string, const Track *> rByKey;
     std::map<std::string, std::vector<const Track *>> eByKey;
+    // Two Engine rows, or two rekordbox tracks (twinKeys): nothing of the
+    // file is planned.
     std::set<std::string> duplicateKeys;
+    std::set<std::string> twinKeys;
     std::set<std::string> addedKeys;
     // Engine playlist members by Engine path, in Engine's order.
     std::map<std::string, std::vector<std::string>> eMembers;
@@ -503,6 +506,8 @@ private:
                 duplicateKeys.insert(key);
             }
         }
+        twinKeys = twinTrackKeys(in.rekordbox, [&](const Track &track) { return keyOf(track); });
+        duplicateKeys.insert(twinKeys.begin(), twinKeys.end());
 
         // rekordbox's titles first: a create spells rekordbox's path.
         for (const auto &playlist : in.rekordboxPlaylists) {
@@ -570,6 +575,21 @@ private:
             const std::string state = r ? "track:present:" + relativeOf(r->filePath) : "track:absent";
             const std::string itemKeyText = trackItemKey(key);
 
+            // Engine may have no row of these: ahead of the look at its rows.
+            if (twinKeys.count(key)) {
+                EngineUpdateConflict conflict;
+                conflict.header = makeHeader(itemKeyText, false, true, EngineUpdateReason::TwinRekordboxTracks,
+                                             "rekordbox lists two tracks here whose file names look the same: only an "
+                                             "accent is stored differently. Seabass cannot keep the two apart in "
+                                                 + engineName
+                                                 + ", so it leaves both as they are, with their ratings, comments, "
+                                                   "cues and playlists. To sync the song again, remove one of the two "
+                                                   "tracks in rekordbox and export again",
+                                             state);
+                conflict.pathKey = key;
+                out.conflicts.push_back(std::move(conflict));
+                continue;
+            }
             if (duplicateKeys.count(key)) {
                 const auto &rows = eByKey.at(key);
                 EngineUpdateConflict conflict;
