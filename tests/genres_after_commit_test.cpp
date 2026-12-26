@@ -78,6 +78,13 @@
 //     other's recorded genre is carried, not forgotten.
 // 21. #474 a twin whose partner is gone: its genre, counted under its own
 //     key, is carried to the record's plain key.
+// 22. A save that writes nothing to rekordbox's side (Engine genre only)
+//     on a WAL-mode OneLibrary leaves the PIONEER folder's files as they
+//     were, byte for byte and no new ones (the read-back once opened the
+//     live exportLibrary.db and left -shm and -wal beside it), and the
+//     Engine database folder holds no new file.
+// 23. A save that writes OneLibrary is read back as written, though a copy
+//     of exportLibrary.db was read just before it.
 
 #include <QCoreApplication>
 
@@ -417,6 +424,56 @@ public:
 
 private:
     std::shared_ptr<Caught> m_caught;
+};
+
+// Every file under `dir`, by its path below it, with its bytes.
+std::map<std::string, std::string> filesUnder(const fs::path &dir)
+{
+    std::map<std::string, std::string> out;
+    for (const auto &entry : fs::recursive_directory_iterator(dir)) {
+        if (entry.is_regular_file()) {
+            out[pathToUtf8(fs::relative(entry.path(), dir))] = testing::fileBytes(entry.path());
+        }
+    }
+    return out;
+}
+
+std::set<std::string> namesUnder(const fs::path &dir)
+{
+    std::set<std::string> out;
+    for (const auto &[name, bytes] : filesUnder(dir)) {
+        out.insert(name);
+    }
+    return out;
+}
+
+// Writes a track's genre into OneLibrary and Engine (straight into the
+// files, both backed up first) and says so.
+class BothGenreChange : public EngineGenreChange
+{
+public:
+    BothGenreChange(const GenreStick &s, const Track &track, std::string genre)
+        : EngineGenreChange(QStringLiteral("test:both"), s, track, genre), m_stick(&s), m_track(track),
+          m_genre(std::move(genre))
+    {
+    }
+    QStringList formatsTouched() const override { return {QStringLiteral("engine"), QStringLiteral("rekordbox")}; }
+    std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override
+    {
+        auto targets = EngineGenreChange::filesToBackup(ctx);
+        targets.push_back({pathToUtf8(m_stick->stick.pioneer / "rekordbox" / "exportLibrary.db"), "genre-test"});
+        return targets;
+    }
+    ChangeOutcome apply(SaveContext &ctx) override
+    {
+        setOneLibraryGenre(*m_stick, m_track, m_genre);
+        return EngineGenreChange::apply(ctx);
+    }
+
+private:
+    const GenreStick *m_stick;
+    Track m_track;
+    std::string m_genre;
 };
 
 void report(const SaveLoopResult &result, const char *what)
@@ -1391,6 +1448,69 @@ int main(int argc, char **argv)
         assert(carried == (std::map<GenreTrack, std::string>{{now, "Deep"}})
                && "a twin whose partner is gone keeps its carried genre");
         std::cout << "case 21 (a twin whose partner is gone keeps its genre) OK\n";
+    }
+
+    // 22. A save writing nothing to rekordbox's side leaves PIONEER as it
+    //     was: no -shm or -wal beside a WAL-mode exportLibrary.db.
+    {
+        GenreStick s = genreStick(fixture, "genres_pioneer_untouched");
+        const fs::path db = s.stick.pioneer / "rekordbox" / "exportLibrary.db";
+        // The stick as rekordbox leaves it: no -shm, an empty -wal at most
+        // (left by this test's own setup).
+        for (const char *side : {"-wal", "-shm"}) {
+            const fs::path p = pathFromUtf8(pathToUtf8(db) + side);
+            assert((!fs::exists(p) || std::string(side) == "-shm" || fs::file_size(p) == 0) && "precondition");
+            fs::remove(p);
+        }
+        const auto pioneerBefore = filesUnder(s.stick.pioneer);
+        const fs::path engineDir = pathFromUtf8(s.stick.db).parent_path();
+        const auto engineBefore = namesUnder(engineDir);
+        setEngineGenre(s, s.t, std::string("Old"));
+        auto caught = std::make_shared<Caught>();
+        const SaveLoopResult saved = save(s, {std::make_shared<CatchGenres>(caught),
+                                              std::make_shared<EngineGenreChange>("test:t", s, s.t, s.t.genre)});
+        report(saved, "pioneer untouched");
+        assert(saved.error.isEmpty() && engineGenre(s, s.t) == s.t.genre);
+        assert(caught->ran && agreedOf(caught->genres, s.t) == std::optional<std::string>(s.t.genre)
+               && "precondition: the genres were read back, OneLibrary's too");
+        const auto pioneerAfter = filesUnder(s.stick.pioneer);
+        for (const auto &[name, bytes] : pioneerAfter) {
+            const auto at = pioneerBefore.find(name);
+            if (at == pioneerBefore.end()) {
+                std::cerr << "  new under PIONEER: " << name << " (" << bytes.size() << " bytes)\n";
+            } else if (at->second != bytes) {
+                std::cerr << "  changed under PIONEER: " << name << "\n";
+            }
+        }
+        assert(pioneerAfter == pioneerBefore && "rekordbox's side byte for byte, no new file");
+        const auto engineAfter = namesUnder(engineDir);
+        for (const auto &name : engineAfter) {
+            if (engineBefore.count(name) == 0) {
+                std::cerr << "  new beside m.db: " << name << "\n";
+            }
+        }
+        assert(engineAfter == engineBefore && "no new file beside m.db");
+        std::cout << "case 22 (a save writing nothing to rekordbox leaves PIONEER as it was) OK\n";
+    }
+
+    // 23. A copy of exportLibrary.db read before the save does not hide what
+    //     the save wrote to it.
+    {
+        GenreStick s = genreStick(fixture, "genres_onelibrary_copy_fresh");
+        setEngineGenre(s, s.t, std::string("Old"));
+        setOneLibraryGenre(s, s.t, "Old");
+        const auto copyBefore =
+            infrastructure::onelibrary::OneLibraryReader(pathToUtf8(s.stick.pioneer), infrastructure::ReadFor::Reading)
+                .readTracks();
+        assert(!copyBefore.empty());
+        auto caught = std::make_shared<Caught>();
+        const SaveLoopResult saved =
+            save(s, {std::make_shared<CatchGenres>(caught), std::make_shared<BothGenreChange>(s, s.t, s.t.genre)});
+        report(saved, "onelibrary copy fresh");
+        assert(saved.error.isEmpty() && engineGenre(s, s.t) == s.t.genre);
+        assert(caught->ran && agreedOf(caught->genres, s.t) == std::optional<std::string>(s.t.genre)
+               && "OneLibrary read back as this save wrote it");
+        std::cout << "case 23 (OneLibrary read back as written, a copy read before) OK\n";
     }
 
     std::cout << "genres_after_commit_test: all passed\n";

@@ -76,9 +76,19 @@ GenreLibraries readGenreLibraries(const std::string &stickRoot, const std::strin
         }
         out.oneLibraryOnStick = infrastructure::onelibrary::OneLibraryCueWriter::existsFor(pioneer);
         if (out.oneLibraryOnStick) {
+            // From a read copy, never the live file: a read-only open of a
+            // WAL-mode exportLibrary.db leaves -shm and -wal beside it, on
+            // rekordbox's side of a save that may have written nothing
+            // there. The copy holds this save's commit, though one taken
+            // before the save may still be shared: a copy is used only while
+            // its stamp (size, time and head bytes of the file, its -wal and
+            // -journal) matches the stick, so a commit makes a new one.
+            // Its read hold does not wait for this save: this runs on the
+            // save's worker thread, the registered writer, and
+            // PrefetchRegistry::beginRead lets that thread by.
             try {
                 out.oneLibrary =
-                    infrastructure::onelibrary::OneLibraryReader(pioneer, infrastructure::ReadFor::Writing).readTracks();
+                    infrastructure::onelibrary::OneLibraryReader(pioneer, infrastructure::ReadFor::Reading).readTracks();
             } catch (const std::exception &e) {
                 addError(out.error, std::string("exportLibrary.db could not be read: ") + e.what());
             }
