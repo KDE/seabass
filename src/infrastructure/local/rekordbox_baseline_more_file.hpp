@@ -300,6 +300,18 @@ struct GenresAfterCommit
     // (unread, two spellings, an Engine path tied to two files). Where
     // export.pdb and Engine differ, the recorded genre is carried.
     std::set<std::string> unknownKeys;
+    // The plain pathKeys the stick tells apart into files of their own
+    // (#474: twins, "Café" with é as one character and as e plus an
+    // accent). A track under one goes by its exact path alone: one twin
+    // agreed or unknown says nothing of the other.
+    std::set<std::string> apartKeys;
+    // Every spelling the libraries have of a file under an apartKey; a
+    // record path under one that is none of these is forgotten, as it
+    // cannot be told whose it is.
+    std::set<std::string> apartPaths;
+    // Of those, the spellings of files nothing is carried for, as
+    // unknownKeys says of a plain key.
+    std::set<std::string> unknownPaths;
     // This save changed a genre: the record must move with it (a write, for
     // recordSave). `agreed` alone does not say so, as it lists every track.
     bool changed = false;
@@ -314,6 +326,9 @@ struct GenresAfterCommit
 // - its pathKey in `after.agreed` under another spelling of the path, or
 //   in `after.unknownKeys`: none (forgotten, never the old one carried as
 //   if it still held);
+// - under an `after.apartKeys` key not in `after.unknownKeys`, by its
+//   exact path alone instead: agreed for that path, or forgotten where the
+//   path is in `after.unknownPaths` or not in `after.apartPaths`;
 // - otherwise the genre `counted` before the record was written for its
 //   exact path, under whichever key (#474: a twin's own key, which it
 //   loses once its partner is gone), unless `after.forgetAll`.

@@ -78,6 +78,11 @@ std::set<std::string> writtenGenreKeys(const std::string &stickRoot, const std::
 //   (#473), sharing one Engine path with another file, or with a genre a
 //   library could not read (Track::genreUnread). A file with such a genre
 //   is never agreed either.
+// apartKeys, apartPaths, unknownPaths (#474): a plain key under which the
+//   stick tells two files apart goes into apartKeys, every spelling of
+//   those files into apartPaths, and such a file's unknown comes as its
+//   spellings in unknownPaths, not as the key both share. A key the stick
+//   cannot tell apart stays in unknownKeys.
 // changed: a genre was written (`written` is not empty).
 infrastructure::local::GenresAfterCommit genresFrom(const GenreLibraries &libraries,
                                                     const std::vector<std::string> &written);

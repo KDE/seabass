@@ -543,6 +543,19 @@ std::map<GenreTrack, std::string> genresToRecord(const std::vector<GenreTrack> &
         const auto known = [&](const std::set<std::string> &keys) {
             return keys.count(track.first) != 0 || keys.count(plain.first) != 0;
         };
+        if (after.apartKeys.count(plain.first) != 0 && after.unknownKeys.count(plain.first) == 0) {
+            // One of files the stick tells apart (#474): by its exact path
+            // alone, so its twin agreed or unknown says nothing of it.
+            if (const auto now = after.agreed.find(plain); now != after.agreed.end()) {
+                out[track] = now->second;
+            } else if (after.forgetAll || after.apartPaths.count(track.second) == 0
+                       || after.unknownPaths.count(track.second) != 0) {
+                continue;  // forgotten, as below
+            } else if (const auto before = countedByPath.find(track.second); before != countedByPath.end()) {
+                out[track] = before->second;
+            }
+            continue;
+        }
         if (const auto now = either(after.agreed); now != after.agreed.end()) {
             out[track] = now->second;
         } else if (after.forgetAll || known(agreedKeys) || known(after.unknownKeys)) {

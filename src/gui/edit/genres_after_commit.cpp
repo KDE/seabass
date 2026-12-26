@@ -155,6 +155,7 @@ infrastructure::local::GenresAfterCommit genresFrom(const GenreLibraries &librar
     struct File
     {
         std::string plainKey;  // baselinePathKey of its paths
+        std::set<std::string> spellings;  // every library's stick-relative paths of it
         std::set<std::string> rekordboxSpellings;  // export.pdb's stick-relative paths
         std::vector<const std::string *> rekordbox;  // genres, export.pdb's rows
         std::vector<const std::string *> oneLibrary;  // OneLibrary's rows
@@ -168,6 +169,7 @@ infrastructure::local::GenresAfterCommit genresFrom(const GenreLibraries &librar
         if (file.plainKey.empty()) {
             file.plainKey = baselinePathKey(relative);
         }
+        file.spellings.insert(relative);
         return file;
     };
     std::map<const domain::Track *, std::string> rekordboxKey;
@@ -224,6 +226,17 @@ infrastructure::local::GenresAfterCommit genresFrom(const GenreLibraries &librar
         }
     }
 
+    // Plain keys of files the stick tells apart (#474): handed on by exact
+    // path, so one twin unknown or agreed says nothing of the other.
+    std::map<std::string, int> filesUnder;
+    for (const auto &[key, file] : files) {
+        ++filesUnder[file.plainKey];
+    }
+    for (const auto &[plain, count] : filesUnder) {
+        if (count > 1 && keys.unsure().count(plain) == 0) {
+            out.apartKeys.insert(plain);
+        }
+    }
     // A recorded genre is carried only where the planner, which compares
     // export.pdb with Engine, had something to show: where those two differ
     // (that difference is the question). Not where they agree and OneLibrary
@@ -232,6 +245,17 @@ infrastructure::local::GenresAfterCommit genresFrom(const GenreLibraries &librar
     // as "rekordbox changed it" over a genre set on the player again. Such
     // files are forgotten, written or not.
     for (const auto &[key, file] : files) {
+        const bool apart = out.apartKeys.count(file.plainKey) != 0;
+        if (apart) {
+            out.apartPaths.insert(file.spellings.begin(), file.spellings.end());
+        }
+        const auto unknown = [&] {
+            if (apart) {
+                out.unknownPaths.insert(file.spellings.begin(), file.spellings.end());
+            } else {
+                out.unknownKeys.insert(file.plainKey);
+            }
+        };
         const bool inBoth = !file.rekordbox.empty() && file.engineRows != 0;
         if (file.rekordboxSpellings.size() != 1 || file.engineRows == 0 || file.unread || undecided.count(key) != 0
             || keys.unsure().count(key) != 0) {
@@ -239,7 +263,7 @@ infrastructure::local::GenresAfterCommit genresFrom(const GenreLibraries &librar
             // Engine path tied to two files, or rows the stick cannot tell
             // apart from another file's (#474).
             if (writtenFiles.count(key) != 0 || inBoth) {
-                out.unknownKeys.insert(file.plainKey);
+                unknown();
             }
             continue;
         }
@@ -254,7 +278,7 @@ infrastructure::local::GenresAfterCommit genresFrom(const GenreLibraries &librar
             out.agreed.emplace(infrastructure::local::GenreTrack{file.plainKey, *file.rekordboxSpellings.begin()},
                                *file.rekordbox.front());
         } else {
-            out.unknownKeys.insert(file.plainKey);
+            unknown();
         }
     }
     for (const std::string &key : writtenFiles) {
