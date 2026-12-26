@@ -1079,7 +1079,9 @@ SeabassDialog {
             readonly property real roomHeight: root.bodyRoom - Math.ceil(titleRow.implicitHeight)
                 - Math.ceil(minimap.implicitHeight) - Math.ceil(cuePadBar.implicitHeight) - Math.ceil(footRow.keptHeight)
                 - 4 * popupBody.spacing
-            Layout.preferredHeight: Math.floor(Math.max(Theme.scaled(80), Math.min(area.wantedHeight, area.roomHeight)))
+            // The least is well under what the smallest window leaves: a font
+            // a pixel taller would push the last row over the edge.
+            Layout.preferredHeight: Math.floor(Math.max(Theme.scaled(64), Math.min(area.wantedHeight, area.roomHeight)))
             clip: true
 
             // One lane, or two stacked (both sides): each strip at the

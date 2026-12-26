@@ -945,12 +945,24 @@ TestCase {
             verify(last <= popup.bodyRoom + 0.5, "to " + last + " of " + popup.bodyRoom + ": "
                    + names.map((name) => name + " " + place(part(popup, name)).y + " + " + part(popup, name).height + " ("
                                          + part(popup, name).implicitHeight + ")").join(", ")
-                   + ", the waveform at least " + Theme.scaled(80) + ", the status " + part(popup, "cuePadStatus").implicitHeight
+                   + ", the waveform at least " + Theme.scaled(64) + ", the status " + part(popup, "cuePadStatus").implicitHeight
                    + " in room for " + part(popup, "cuePadStatusRoom").implicitHeight);
             verify(popup.y >= 0 && popup.y + popup.height <= w.height, "inside the window");
         };
         fits();
-        verify(area.height >= Theme.scaled(80), "the waveform keeps " + area.height);
+        verify(area.height >= Theme.scaled(72), "the waveform keeps " + area.height);
+        if (data.tag === "small") {
+            // The desktop's font may be taller than the one here: with as
+            // little room, the waveform gives way and not the last row.
+            const height = w.height;
+            w.height -= Math.round(area.roomHeight - Theme.scaled(76));
+            tryVerify(() => Math.abs(area.roomHeight - Theme.scaled(76)) < 2, 5000, "room for " + area.roomHeight);
+            waitForPolish(w);
+            fits();
+            w.height = height;
+            tryCompare(popup.parent, "height", height);
+            waitForPolish(w);
+        }
         let right = -1;
         let row = -1;
         for (let n = 1; n <= 8; ++n) {
