@@ -511,6 +511,8 @@ private:
     std::vector<std::shared_ptr<PendingChange>> changesReshapingTree(bool reshaping) const;
     // A save waiting for its pulled stick that has written nothing (#229).
     bool waitingForPulledStick() const;
+    // The discard chosen during the wait, in the summary of the save's end.
+    void markDiscardedAfterWrite(QVariantMap &summary) const;
     // Whether a change is in the part being saved (m_savingPart).
     bool inSavingPart(const PendingChange &change) const;
     // The changes of m_changes in the part being saved, in their order.

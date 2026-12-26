@@ -2601,11 +2601,7 @@ void LibraryEditSession::onSaveFinished()
     m_registry->sessionStateChanged();
     m_heldStickLocks.reset();
     qCInfo(lcSave) << "session: emitting saveFinished";
-    if (m_discardAfterWrite || !m_discardPartAfterWrite.isEmpty()) {
-        // Discard Changes was chosen while it waited: said with its end,
-        // since the changes go only after it.
-        m_lastSummary.insert(QStringLiteral("discarded"), true);
-    }
+    markDiscardedAfterWrite(m_lastSummary);
     emit saveFinished(m_lastSummary);
     if (std::exchange(m_discardAfterWrite, false) || dedupLeftOut > 0) {
         // Discard Changes while the save waited for its stick (#229); the
@@ -2990,9 +2986,7 @@ void LibraryEditSession::endCarryOn(const QString &error, bool cancelled, bool r
     m_registry->sessionStateChanged();
     m_heldStickLocks.reset();
     qCInfo(lcSave) << "session: emitting saveFinished (the changes after an interrupted save were not saved)";
-    if (m_discardAfterWrite || !m_discardPartAfterWrite.isEmpty()) {
-        m_lastSummary.insert(QStringLiteral("discarded"), true);
-    }
+    markDiscardedAfterWrite(m_lastSummary);
     emit saveFinished(m_lastSummary);
     if (std::exchange(m_discardAfterWrite, false)) {
         m_discardPartAfterWrite.clear();
@@ -3106,6 +3100,25 @@ void LibraryEditSession::setSaveOwed(bool owed, const QString &droppedBecause)
     m_owedSaveDropped = owed ? QString() : droppedBecause;
     emit stateChanged();
     m_registry->sessionStateChanged();
+}
+
+void LibraryEditSession::markDiscardedAfterWrite(QVariantMap &summary) const
+{
+    // Discard Changes was chosen while it waited: said with its end, since
+    // the changes go only after it. "discarded" only when nothing is left
+    // staged after it; one page's part, the rest staying, is
+    // "discardedPart" (#471).
+    if (m_discardAfterWrite) {
+        summary.insert(QStringLiteral("discarded"), true);
+        return;
+    }
+    if (m_discardPartAfterWrite.isEmpty()) {
+        return;
+    }
+    const bool all = std::all_of(m_changes.begin(), m_changes.end(), [this](const auto &change) {
+        return inPartOf(*change, m_discardPartAfterWrite);
+    });
+    summary.insert(all ? QStringLiteral("discarded") : QStringLiteral("discardedPart"), true);
 }
 
 bool LibraryEditSession::waitingForPulledStick() const

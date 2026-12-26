@@ -308,6 +308,9 @@ ApplicationWindow {
         let last = null;
         let cancelled = false;
         const discarded = [];
+        // Sticks whose one page's part was discarded while the save waited
+        // (#471): the other page's changes are still staged.
+        const partDiscarded = [];
         const toRead = [];
         for (const id in results) {
             const summary = results[id];
@@ -316,6 +319,10 @@ ApplicationWindow {
             const label = session ? session.stickLabel : "";
             if (summary.discarded === true) {
                 discarded.push(label);
+                continue;
+            }
+            if (summary.discardedPart === true) {
+                partDiscarded.push(id);
                 continue;
             }
             // Whoever pressed Cancel wants to stay, also when it came too
@@ -381,14 +388,18 @@ ApplicationWindow {
         for (const one of unsaved) {
             const summary = results[one.libraryId];
             let why = "it was not saved";
-            if (summary !== undefined && (summary.error ?? "").length > 0) {
+            const partGone = partDiscarded.indexOf(one.libraryId) >= 0;
+            if (partGone) {
+                why = "some of its changes were discarded, as you chose while the save waited for the stick. "
+                    + "The rest are still staged.";
+            } else if (summary !== undefined && (summary.error ?? "").length > 0) {
                 why = summary.error.trim();
             } else if (summary !== undefined && summary.cancelled === true) {
                 why = "the save was cancelled";
             } else if ((one.owedSaveDropped ?? "").length > 0) {
                 why = "it was not saved: " + one.owedSaveDropped;
             }
-            if (!/\bdiscard/i.test(why)) {
+            if (partGone || !/\bdiscard/i.test(why)) {
                 retry.push(window.quitStickName(one.stickLabel, false));
             }
             saysStaged = saysStaged || /still staged/i.test(why);
