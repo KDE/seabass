@@ -54,6 +54,21 @@ bool goesIn(const domain::ImportPlanEntry &plan)
         || plan.verdict == ImportVerdict::OfferedTwice;
 }
 
+// Where the plan has the file on the stick already, absolute: the copy
+// it found (AlreadyOnStick), or the file itself used in place (#494).
+// Empty for every other answer, and for one in place without the root.
+std::string stickPathOf(const domain::ImportPlanEntry &plan, const std::string &stickRoot)
+{
+    if (plan.verdict == ImportVerdict::AlreadyOnStick) {
+        return plan.existingPath;
+    }
+    if (plan.verdict == ImportVerdict::Import && plan.inPlace && !stickRoot.empty() && !plan.destination.empty()) {
+        const bool slash = stickRoot.back() == '/';
+        return stickRoot + (slash ? "" : "/") + plan.destination;  // path-ok: a file path on the stick, not a playlist path
+    }
+    return {};
+}
+
 PlaylistImportRow rowOf(const FoundPlaylist &found)
 {
     PlaylistImportRow row;
@@ -184,8 +199,8 @@ void PlaylistImportSection::settle()
             const auto contents = m_stickContents.find(row.stickName);
             if (!row.stickNodeIsFolder && contents != m_stickContents.end() && !row.members.empty()) {
                 row.alreadyOnStick = std::all_of(row.members.begin(), row.members.end(), [&](const PlaylistImportMember &m) {
-                    return m.plan && m.plan->verdict == ImportVerdict::AlreadyOnStick
-                        && contents->second.count(m_pathKey(m.plan->existingPath)) > 0;
+                    const std::string onStick = m.plan ? stickPathOf(*m.plan, m_stickRoot) : std::string();
+                    return !onStick.empty() && contents->second.count(m_pathKey(onStick)) > 0;
                 });
             }
         }
@@ -286,9 +301,11 @@ void PlaylistImportSection::takePlanAnswers(const PlaylistPlanAnswer &answer)
     settle();
 }
 
-void PlaylistImportSection::takeStickPlaylistContents(std::map<std::string, std::set<std::string>> trackKeysByName)
+void PlaylistImportSection::takeStickPlaylistContents(std::map<std::string, std::set<std::string>> trackKeysByName,
+                                                      std::string stickRoot)
 {
     m_stickContents = std::move(trackKeysByName);
+    m_stickRoot = std::move(stickRoot);
     m_contentsGiven = true;
     settle();
 }

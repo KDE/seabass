@@ -550,6 +550,36 @@ void testAlreadyOnStick()
     assert(!s.rows()[0].alreadyOnStick && !s.rows()[0].ticked && s.ready());
 }
 
+// Tracks used where they are on the stick (#494): an Import in place,
+// at the stick's root + destination, counts as on the stick, so a
+// playlist of them that the stick's playlist holds asks nothing.
+void testAlreadyOnStickInPlace()
+{
+    const auto f = facts({"/stick/Music/a.mp3", "/stick/Music/b.mp3"});
+    std::vector<FoundPlaylist> lists;
+    lists.push_back(found("/stick/Music/Set.m3u", {"a.mp3", "b.mp3"}, f));
+    auto s = section(std::move(lists), {{"Set", false}});
+    s.takePlanAnswers([](const std::string &p) {
+        ImportPlanEntry e;
+        e.verdict = ImportVerdict::Import;
+        e.inPlace = true;
+        e.destination = p.substr(std::string("/stick/").size());
+        return std::optional<ImportPlanEntry>(e);
+    });
+    const std::set<std::string> held = {key("/stick/Music/a.mp3"), key("/stick/Music/b.mp3")};
+    // Without the stick's root an in-place track's place is not known.
+    s.takeStickPlaylistContents({{"Set", held}});
+    assert(!s.rows()[0].alreadyOnStick && !s.ready());
+    s.takeStickPlaylistContents({{"Set", held}}, "/stick/");
+    assert(s.rows()[0].alreadyOnStick && !s.rows()[0].ticked && s.ready());
+    assert(s.counts().playlistsAlreadyOnStick == 1);
+    // One of them not in the stick's playlist: it asks.
+    s.takeStickPlaylistContents({{"Set", {key("/stick/Music/a.mp3")}}}, "/stick");
+    assert(!s.rows()[0].alreadyOnStick && s.rows()[0].ticked && !s.ready());
+    // In place but not in the stick's playlist is still a track that goes in.
+    assert(s.counts().tracks == 2 && s.counts().entries == 2);
+}
+
 // ready() waits for both facts: the plan's answers and the stick's
 // playlists, in either order.
 void testReadyWaitsForFacts()
@@ -738,6 +768,7 @@ int main(int argc, char **argv)
         {"testFolderClash", testFolderClash},
         {"testAlreadyOnStick", testAlreadyOnStick},
         {"testNoTracks", testNoTracks},
+        {"testAlreadyOnStickInPlace", testAlreadyOnStickInPlace},
         {"testReadyWaitsForFacts", testReadyWaitsForFacts},
         {"testNothingToAdd", testNothingToAdd},
         {"testNumberedNameAvoidsStick", testNumberedNameAvoidsStick},

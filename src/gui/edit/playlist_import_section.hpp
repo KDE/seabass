@@ -217,10 +217,12 @@ public:
 
     // The tracks of the stick's playlists: per playlist name (as the stick
     // spells it), the pathKey of each audio file it holds, absolute. A row
-    // is already on the stick when every member's plan says AlreadyOnStick
-    // with an existingPath among those. A name not given is not known: the
-    // row asks.
-    void takeStickPlaylistContents(std::map<std::string, std::set<std::string>> trackKeysByName);
+    // is already on the stick when every member is on the stick, among
+    // those: by the plan, AlreadyOnStick at existingPath, or an Import in
+    // place at `stickRoot` + destination. A name not given is not known: the
+    // row asks; so does an in-place member without `stickRoot`.
+    void takeStickPlaylistContents(std::map<std::string, std::set<std::string>> trackKeysByName,
+                                   std::string stickRoot = {});
 
     PlaylistImportCounts counts() const;
     PlaylistImportCounts countsOf(std::size_t row) const;  // all zero out of range
@@ -234,6 +236,7 @@ private:
     std::vector<StickPlaylistNode> m_stick;
     std::vector<std::string> m_baseNames;  // per row: the file's name before any number
     std::map<std::string, std::set<std::string>> m_stickContents;
+    std::string m_stickRoot;
     std::vector<bool> m_userTicked;  // per row: the person's own tick
     bool m_planGiven = false;
     bool m_contentsGiven = false;
