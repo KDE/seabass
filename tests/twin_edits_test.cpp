@@ -25,6 +25,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -44,6 +45,7 @@
 #include "gui/track_edit_controller.hpp"
 #include "infrastructure/local/analysis_backup.hpp"
 #include "infrastructure/local/kept_rekordbox_analysis_file.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
 #include "engine_change_fixture.hpp"
 #include "nothing_else_running.hpp"
 #include "progress_wait.hpp"
@@ -113,6 +115,18 @@ struct Twins
             plant(library, third ? capitals : composed, third ? "Third" : "Chosen");
         }
         level();
+    }
+    // The second file goes, and only `library`'s row of the first is spelled
+    // as the second. The other libraries list both.
+    void loseSecond(const std::string &library)
+    {
+        hideSecond();
+        capitals = decomposed;
+        for (const char *other : {"rekordbox", "onelibrary", "engine"}) {
+            if (other != library) {
+                plant(other, decomposed, "Other");
+            }
+        }
     }
 };
 
@@ -347,8 +361,97 @@ void twoStagedAtOnce()
     }
 }
 
-// The ids of an analysis: its own for each of the two files, one for both
-// spellings of a single file.
+// One track, which rekordbox's libraries and Engine spell in two ways,
+// edited in both views before one Save: one change, marked in both, and the
+// last choice is the one written.
+void stagedInTwoSpellings(const Twins &twins, const std::string &second, const std::string &what)
+{
+    twins.plant("rekordbox", twins.composed, "Chosen");
+    twins.plant("onelibrary", twins.composed, "Chosen");
+    twins.plant("engine", second, "Chosen");
+    twins.level();
+    const QString chosen = QString::fromStdString(twins.file());
+    const QString other = QString::fromStdString(pathToUtf8(twins.at.root / pathFromUtf8(second)));
+    auto *registry = EditSessionRegistry::instance();
+    LibraryEditSession *session = registry->sessionFor(registry->libraryIdForPath(twins.pioneer()));
+    check(session != nullptr, what + ": a session");
+    if (!session) {
+        return;
+    }
+    TrackEditController page;
+    page.lookUpTrack(twins.pioneer(), twins.engine(), chosen);
+    check(seabass::tests::waitFor(&page, &TrackEditController::commentLimitChanged,
+                                  [&] { return page.commentLimit().value(QStringLiteral("known")).toBool(); }),
+          what + ": the stick is read");
+    const auto rate = [&](const QString &file, int stars) {
+        check(page.setRating(twins.pioneer(), twins.engine(), file, QStringLiteral("T"), -1, stars),
+              what + ": rated: " + page.errorMessage().toStdString());
+        check(session->pendingCount() == 1 && page.stagedRating(chosen) == stars && page.stagedRating(other) == stars,
+              what + ": " + std::to_string(stars) + " stars, one change, marked in both spellings: "
+                  + std::to_string(session->pendingCount()) + " changes, " + std::to_string(page.stagedRating(chosen)) + " and "
+                  + std::to_string(page.stagedRating(other)));
+    };
+    rate(chosen, 4);
+    rate(other, 2);
+    page.unstageRating(chosen);
+    check(session->pendingCount() == 0 && !page.hasStagedRating(other), what + ": taken back in the other spelling");
+    rate(chosen, 4);
+    rate(other, 2);
+    rate(chosen, 5);
+
+    // The pads and the analyses are found the same way.
+    const std::string root = pathToUtf8(twins.at.root);
+    const std::string one = "/" + twins.composed;
+    const std::string two = "/" + second;
+    check(padEditStagedOn({CuePadChange::idFor(3, other.toStdString())}, 3, chosen.toStdString())
+              && !padEditStagedOn({CuePadChange::idFor(4, other.toStdString())}, 3, chosen.toStdString()),
+          what + ": a pad staged in the other spelling is the track's");
+    const QString waiting = ReanalyseTrackChange::idFor(two);
+    check(analysisStagedAs({waiting}, ReanalyseTrackChange::idFor(one), one, root) == waiting
+              && analysisStagedAs({waiting}, RestoreAnalysisChange::idFor(one), one, root).isEmpty(),
+          what + ": an analysis waiting in the other spelling is the track's");
+
+    QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+    session->save();
+    check(seabass::tests::waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }),
+          what + ": saved");
+    const auto fields = fieldsOf(twins);
+    for (const auto &[library, spoken] : Libraries) {
+        check(fields.at(library + " Chosen").starts_with("5"),
+              what + ": the last choice is on the stick in " + library + ": " + fields.at(library + " Chosen"));
+    }
+}
+
+// As a Mac, FAT or exFAT has it: both spellings open the one file, which its
+// folder lists once. Two links to one file here, and the listing cut to one.
+void oneStagedInTwoSpellings()
+{
+    const auto twins = twinsOn("one_two_spellings");
+    if (!twins) {
+        return;
+    }
+    fs::remove(twins->at.root / pathFromUtf8(twins->decomposed));
+    const fs::path link = twins->at.root / pathFromUtf8(twins->capitals);
+    fs::create_hard_link(pathFromUtf8(twins->file()), link);
+    infrastructure::paths::setFolderListingRuleForTesting([&](const fs::path &, std::set<std::string> &names) {
+        names.erase(pathToUtf8(link.filename()));
+    });
+    stagedInTwoSpellings(*twins, twins->capitals, "one file");
+    infrastructure::paths::setFolderListingRuleForTesting({});
+}
+
+void missingStagedInTwoSpellings()
+{
+    const auto twins = twinsOn("missing_two_spellings");
+    if (!twins) {
+        return;
+    }
+    fs::remove(pathFromUtf8(twins->file()));
+    fs::remove(twins->at.root / pathFromUtf8(twins->decomposed));
+    stagedInTwoSpellings(*twins, twins->decomposed, "file missing");
+}
+
+// The ids of an analysis: its own for each of the two files.
 void analysisIds()
 {
     const auto twins = twinsOn("ids");
@@ -472,6 +575,30 @@ void playlistsNotTold()
     }
 }
 
+// Two tracks, the other of which has lost its file. One library lists only
+// that one, and alone could be taken to mean the file that is there; the
+// others show it is another track. No edit writes its row.
+void playlistsOfTheOtherAlone()
+{
+    for (const auto &[library, spoken] : Libraries) {
+        auto twins = twinsOn("lists_other_" + library);
+        if (!twins) {
+            return;
+        }
+        twins->loseSecond(library);
+        plantLists(*twins, library);
+        const PlaylistWhereabouts where = playlistWhereabouts(twins->pioneer(), twins->engine(), "Empty", twins->file());
+        check(where.fileNotTold == QStringList{QString::fromStdString(library)} && where.withFile.size() == 2,
+              library + ", the other alone: Browse is told: " + where.fileNotTold.join(QLatin1Char(' ')).toStdString());
+        const auto before = std::pair(listed(*twins, "List"), listed(*twins, "Empty"));
+        for (const auto &change : playlistEdits(*twins)) {
+            const std::string what = library + ", the other alone: " + change->description().toStdString();
+            leftAlone(save(*twins, {change}), change, spoken, what);
+            check(std::pair(listed(*twins, "List"), listed(*twins, "Empty")) == before, what + ": no list changed");
+        }
+    }
+}
+
 // The same edits where the second file is not there, a row in capitals or
 // not: made in every library.
 void playlistsPlain()
@@ -583,15 +710,20 @@ std::string someDat(const Twins &twins)
     return "/PIONEER/USBANLZ/P000/00000000/ANLZ0000.DAT";
 }
 
-// One library has only the row in capitals: each is left alone in all of
-// them at Save, before anything is written.
-void analysesNotTold()
+// One library has only the row in capitals, or, with `missing`, only the row
+// of the other track, which has lost its file and which the others list as a
+// track of its own: each is left alone in all of them at Save, before
+// anything is written.
+void analysesNotTold(bool missing)
 {
     const std::string made = "/PIONEER/USBANLZ/P7FE/0000A001/ANLZ0000.DAT";
     for (const auto &[library, spoken] : Libraries) {
-        const auto twins = twinsOn("analyses_" + library);
+        auto twins = twinsOn((missing ? "analyses_missing_" : "analyses_") + library);
         if (!twins) {
             return;
+        }
+        if (missing) {
+            twins->loseSecond(library);
         }
         // Read for its lead-in, so an MP3.
         fs::copy_file(fixture.parent_path() / "mp3-lead-in" / "lame-cbr-44100.mp3", pathFromUtf8(twins->file()),
@@ -695,11 +827,15 @@ int main(int argc, char **argv)
              {"a rating, one file in another spelling", fieldsPlain},
              {"two of almost one name edited before one Save", twoStagedAtOnce},
              {"ids of two of almost one name", analysisIds},
+             {"one file edited in two spellings", oneStagedInTwoSpellings},
+             {"a missing file edited in two spellings", missingStagedInTwoSpellings},
              {"playlists, the row not told", playlistsNotTold},
+             {"playlists, only the other track's row, its file gone", playlistsOfTheOtherAlone},
              {"playlists, one file in another spelling", playlistsPlain},
              {"a playlist holding a row not told beside the file's", playlistsBeside},
              {"a playlist holding a track without its file", playlistsOfOneMissing},
-             {"analyses, the row not told", analysesNotTold},
+             {"analyses, the row not told", [] { analysesNotTold(false); }},
+             {"analyses, only the other track's row, its file gone", [] { analysesNotTold(true); }},
          }) {
         const int before = failures;
         run();

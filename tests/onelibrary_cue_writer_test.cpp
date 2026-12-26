@@ -353,6 +353,7 @@ int rowsOfAnotherSpelling()
         const fs::path scratch = freshScratch();
         const fs::path pioneerRoot = scratch / "PIONEER";
         createTwinFixture(pioneerRoot);
+        execOn(pioneerRoot, "ALTER TABLE content ADD COLUMN fileName TEXT;");
         execOn(pioneerRoot, "INSERT INTO content (title, path, rating) VALUES ('Row', '/" + twin + "', 3);");
         const std::string first = pathToUtf8(scratch / pathFromUtf8(asked));
         const std::string second = pathToUtf8(scratch / "Contents" / "Moved.mp3");

@@ -123,6 +123,24 @@ void twoFilesOfAlmostOneName(const fs::path &fixture)
     const auto notBack = prepareAnalysisRestore(back, cancel);
     saysWhy(notBack.leftAlone, "restore");
 
+    // Engine lists only the other of two tracks that OneLibrary lists both,
+    // and that one has lost its file: not the first's row.
+    const auto apart = testing::makeTwinFiles(stick.root, "apart");
+    testing::plantRekordboxRow(stick, apart->composed, "Chosen");
+    testing::plantOneLibraryRow(stick, apart->composed, "Chosen");
+    testing::plantOneLibraryRow(stick, apart->decomposed, "Other");
+    testing::plantEngineRowFor(stick, apart->decomposed, "Other");
+    fs::remove(stick.root / pathFromUtf8(apart->decomposed));
+    const fs::path keptApart = infrastructure::local::keptRekordboxAnalysisFile(stick.root, application::normalizedPathKey(apart->composed));
+    fs::create_directories(keptApart.parent_path());
+    std::ofstream(keptApart, std::ios::binary) << "not a kept analysis";
+    again.filePath = back.filePath = full(apart->composed);
+    for (const auto &left : {prepareReanalysis(again, cancel).leftAlone, prepareAnalysisRestore(back, cancel).leftAlone}) {
+        check(left.size() == 1 && left.front().why.find("cannot tell which of them Engine DJ means") != std::string::npos,
+              "only the other's row in Engine, OneLibrary lists both: left alone, and why: "
+                  + (left.empty() ? std::string("nothing said") : left.front().why));
+    }
+
     again.filePath.clear();
     again.playlist = "Both";
     again.playlistTitles = {"Both"};
