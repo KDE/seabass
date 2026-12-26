@@ -1067,10 +1067,26 @@ void MetadataBackupController::setBeatGridsAndWaveforms(bool on)
     if (busy() || on == beatGridsAndWaveforms()) {
         return;
     }
+    bool stored = false;
     {
         QSettings settings = openSeabassSettings();
         settings.setValue(QStringLiteral("metadataBackup/beatGridsAndWaveforms"), on);
         settings.sync();
+        stored = settings.status() == QSettings::NoError;
+        if (!stored) {
+            // The settings of this process share one in-memory copy of the
+            // file: take the unstored value out of it, or every read after
+            // this one still says what the file does not.
+            settings.setValue(QStringLiteral("metadataBackup/beatGridsAndWaveforms"), !on);
+        }
+    }
+    // What a backup will do is what the store says, so what the box shows
+    // is read back from it: a switch that was not stored is no switch.
+    if (!stored || beatGridsAndWaveforms() != on) {
+        setErrorMessage(QStringLiteral("The beat grids and waveforms setting could not be saved, so it stays %1.")
+                            .arg(beatGridsAndWaveforms() ? QStringLiteral("on") : QStringLiteral("off")));
+        emit beatGridsAndWaveformsChanged();
+        return;
     }
     emit beatGridsAndWaveformsChanged();
     if (!detailedWaveformsOffered()) {
