@@ -290,7 +290,7 @@ void testProposalTicksAndAnswers(const fs::path &fixture)
            == QStringLiteral("No earlier record of this stick. What rekordbox has and Engine DJ lacks is taken as added in "
                              "rekordbox and is selected; what Engine DJ has and rekordbox lacks is left for you to "
                              "decide. Anything you leave undecided counts as Engine DJ's own from now on and is not "
-                             "asked again."));
+                             "asked again, except genres, which are asked again."));
     assert(count(controller, "playlists") == FixtureCreates);
     assert(firstRow(controller, Section::Playlists, QStringLiteral("createPlaylist")) >= 0);
     assert(count(controller, "membership") == FixtureMembership);
