@@ -1124,6 +1124,110 @@ int main(int argc, char **argv)
         std::cout << "case 16 (no stick root: recordGenresAlone writes nothing) OK\n";
     }
 
+    // 17. Restore Metadata's genre (#368 S5), as the Restore page plans it:
+    //     the track folded from its rows, so its genre is rekordbox's and the
+    //     Engine row's own is none.
+    {
+        // The proposal the Restore page stages on Engine's row of `track`.
+        const auto restoreOf = [](const GenreStick &s, const Track &track, const std::string &rekordbox,
+                                  const std::string &engine, const std::string &backup, bool unread = false) {
+            domain::MetadataRestoreProposal proposal;
+            proposal.stickTrack.filePath = track.filePath;
+            proposal.stickTrack.title = "Restored";
+            proposal.stickTrack.genre = !rekordbox.empty() ? rekordbox : engine;
+            proposal.stickTrack.catalogRows = {{.format = "rekordbox", .sourceId = "1", .genre = rekordbox},
+                                               {.format = "engine", .sourceId = track.engineId, .genre = engine}};
+            proposal.stickTrack.genreUnread = unread;
+            proposal.genreOffered = true;
+            proposal.genre = backup;
+            return std::make_shared<RestoreMetadataChange>(QStringLiteral("engine"), s.stick.enginePath(),
+                                                           QString::fromStdString(track.engineId), proposal);
+        };
+        const auto notesOf = [](const SaveLoopResult &saved) { return saved.notes.join(QLatin1Char(' ')); };
+
+        // rekordbox has the genre, Engine none: written, in rekordbox's
+        // spelling, and the libraries agree after it.
+        {
+            GenreStick s = genreStick(fixture, "genres_restore_gap");
+            setEngineGenre(s, s.t, std::nullopt);
+            plantGenres(s, {{s.t.genreTrack, ""}});
+            const auto change = restoreOf(s, s.t, s.t.genre, "", s.t.genre);
+            const SaveLoopResult saved = save(s, {change}, false);
+            report(saved, "restore gap");
+            assert(saved.error.isEmpty() && engineGenre(s, s.t) == s.t.genre
+                   && "measured against the Engine row's own genre, not the folded one");
+            assert(!saved.leftAloneIds.contains(change->id()) && change->genresWritten().size() == 1);
+            assert(recorded(s, s.t) == std::optional<std::string>(s.t.genre) && "agreed: recorded");
+        }
+        // Engine got a genre after the page read it: left alone, said so.
+        {
+            GenreStick s = genreStick(fixture, "genres_restore_since");
+            setEngineGenre(s, s.t, std::nullopt);
+            const auto change = restoreOf(s, s.t, s.t.genre, "", s.t.genre);
+            setEngineGenre(s, s.t, std::string("Player"));
+            const SaveLoopResult saved = save(s, {change}, false);
+            report(saved, "restore since");
+            assert(saved.error.isEmpty() && engineGenre(s, s.t) == "Player");
+            assert(saved.leftAloneIds.contains(change->id()) && change->genresWritten().empty());
+            assert(notesOf(saved).contains(QStringLiteral("it changed in Engine DJ after you chose this")));
+        }
+        // Engine's genre could not be read: left alone, and not as changed.
+        {
+            GenreStick s = genreStick(fixture, "genres_restore_unread");
+            setEngineGenre(s, s.t, std::nullopt);
+            const auto change = restoreOf(s, s.t, "", "", "Deep", true);
+            const SaveLoopResult saved = save(s, {change}, false);
+            report(saved, "restore unread");
+            assert(saved.error.isEmpty() && engineGenre(s, s.t) == "<null>");
+            assert(saved.leftAloneIds.contains(change->id()) && change->genresWritten().empty());
+            assert(!notesOf(saved).contains(QStringLiteral("changed in Engine DJ"))
+                   && notesOf(saved).contains(QStringLiteral("could not be read")));
+        }
+        // No genre in rekordbox: the backup's goes into Engine alone. The
+        // libraries differ after it, and the recorded "" is carried (Q5): the
+        // next Sync keeps Engine's genre and ticks nothing. Undo puts back
+        // m.db and the companion.
+        {
+            GenreStick s = genreStick(fixture, "genres_restore_engine_only");
+            plantGenres(s, {{s.u.genreTrack, ""}, {s.v.genreTrack, ""}});
+            const std::string companion = testing::fileBytes(companionOf(s));
+            const auto change = restoreOf(s, s.u, "", "", "Deep");
+            const SaveLoopResult saved = save(s, {change});
+            report(saved, "restore engine only");
+            assert(saved.error.isEmpty() && engineGenre(s, s.u) == "Deep" && change->genresWritten().size() == 1);
+            assert(recorded(s, s.u) == std::optional<std::string>("") && "not forgotten: carried");
+            assert(recorded(s, s.v) == std::optional<std::string>(""));
+            auto facts = infrastructure::local::readEngineUpdateStickFacts(pathToUtf8(s.stick.pioneer), s.stick.engineUtf8());
+            assert(facts.baseline && facts.genresRecorded);
+            facts.baseline->authorUnknown = false;  // as after a Sync that levelled the rest (see 14d)
+            infrastructure::engine::LibdjinteropEngineReader engineReader(s.stick.engineUtf8());
+            const auto plan = domain::EngineUpdatePlanner::plan(application::buildEngineUpdateInput(
+                infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(s.stick.pioneer)).readTracks(),
+                engineReader.readTracks(), std::move(facts)));
+            const std::string itemKey = domain::genreItemKey(s.u.genreTrack.first);
+            assert(std::none_of(plan.metadataToEngine.begin(), plan.metadataToEngine.end(),
+                                [&](const auto &m) { return m.header.key == itemKey; }));
+            for (const auto &c : plan.conflicts) {
+                assert(c.header.key != itemKey);
+                for (const auto &edit : c.rekordboxChoice) {
+                    assert(!std::holds_alternative<domain::MetadataEdit>(edit)
+                           || std::get<domain::MetadataEdit>(edit).header.key != itemKey);
+                }
+            }
+            const auto kept = std::find_if(plan.engineOwnKept.begin(), plan.engineOwnKept.end(),
+                                           [&](const auto &k) { return k.header.key == itemKey; });
+            assert(kept != plan.engineOwnKept.end() && kept->header.reason == domain::EngineUpdateReason::EngineOwn
+                   && kept->header.reasonText.find("on the player") == std::string::npos
+                   && "Engine's own, kept, without a word about the player");
+            const SaveLoopResult undone = testing::undoSave(saved, s.stick.pioneerPath(), s.stick.enginePath());
+            report(undone, "undo restore");
+            assert(undone.error.isEmpty() && engineGenre(s, s.u) == "<null>"
+                   && testing::fileBytes(companionOf(s)) == companion && "Undo puts m.db and the companion back");
+        }
+        std::cout << "case 17 (Restore Metadata's genre: against Engine's own row, left alone when changed or "
+                     "unread, carried when the libraries differ, undone) OK\n";
+    }
+
     std::cout << "genres_after_commit_test: all passed\n";
     return 0;
 }

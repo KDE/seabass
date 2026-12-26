@@ -19,6 +19,7 @@
 #include "domain/engine_cue_translation.hpp"
 #include "domain/junk_cue.hpp"
 #include "domain/playlist_sync.hpp"
+#include "domain/product_names.hpp"
 #include "domain/track_matching.hpp"
 
 namespace seabass::domain
@@ -3875,7 +3876,8 @@ private:
             EngineOwnItem kept;
             kept.engine = e;
             kept.header = makeHeader(genreItemKey(key), false, false, EngineUpdateReason::EngineOwn,
-                                     engineName + " changed the genre after Seabass last recorded the stick",
+                                     "The genre changed in the " + std::string(product_names::kEngineDjLibrary)
+                                         + " after Seabass last recorded the stick",
                                      "genre:" + rf);
             out.engineOwnKept.push_back(std::move(kept));
         } else {

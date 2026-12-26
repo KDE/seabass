@@ -4430,6 +4430,10 @@ int main()
         assert(std::get<MetadataEdit>(b->rekordboxChoice[0]).genre.empty() && b->engineChoice.empty());
         assert(p.engineOwnKept.size() == 1 && p.engineOwnKept[0].header.key == genreItemKey("music/c.mp3")
                && p.engineOwnKept[0].header.reason == EngineUpdateReason::EngineOwn);
+        // Not "on the player": a Restore Metadata writes a gap in Engine's
+        // genre too, and the record carries the genre before it (#368 S5).
+        assert(p.engineOwnKept[0].header.reasonText
+               == "The genre changed in the Engine DJ library after Seabass last recorded the stick");
         const auto *d = genreConflict(p, genreItemKey("music/d.mp3"));
         assert(d && d->header.reason == EngineUpdateReason::BothChanged);
         assert(!genreConflict(p, genreItemKey("music/e.mp3")) && !genreConflict(p, genreItemKey("music/f.mp3")));

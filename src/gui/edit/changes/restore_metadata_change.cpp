@@ -230,6 +230,8 @@ struct AnnotationOutcome
     // the page read, and was left as it is.
     bool genreWritten = false;
     bool genreLeftAlone = false;
+    // The page could not read Engine's genre: never written over.
+    bool genreUnread = false;
     // The genre write or its read threw: not written, why.
     std::string genreFailed;
 };
@@ -247,6 +249,15 @@ AnnotationOutcome applyAnnotation(SaveContext &ctx, RestoreWriterContext &writer
     if (!stars && !comment && !genre) {
         return {};
     }
+    // Engine's genre as the page read it: the row's own on the Restore
+    // page, where the track's folded genre can be rekordbox's; Sync's
+    // proposal is Engine's track itself, without rows.
+    const std::string *genreAsRead = &proposal.stickTrack.genre;
+    for (const auto &row : proposal.stickTrack.catalogRows) {
+        if (row.format == "engine" && row.sourceId == sourceId) {
+            genreAsRead = &row.genre;
+        }
+    }
 
     if (format == "engine") {
         auto *engine = dynamic_cast<infrastructure::engine::LibdjinteropEngineCueWriter *>(writer.writer.get());
@@ -262,7 +273,11 @@ AnnotationOutcome applyAnnotation(SaveContext &ctx, RestoreWriterContext &writer
             // save's copy of m.db; a throw leaves it unwritten, logged.
             try {
                 const std::optional<std::string> now = engine->storedGenre(sourceId);
-                if (!now || *now != proposal.stickTrack.genre || proposal.stickTrack.genreUnread) {
+                if (proposal.stickTrack.genreUnread) {
+                    outcome.genreUnread = true;
+                    ctx.log().record(std::string(LogTag) + ": left the genre of \"" + proposal.stickTrack.title
+                                     + "\" alone: the page could not read it");
+                } else if (!now || *now != *genreAsRead) {
                     outcome.genreLeftAlone = true;
                     ctx.log().record(std::string(LogTag) + ": left the genre of \"" + proposal.stickTrack.title
                                      + "\" alone: Engine's is not the one the page read");
@@ -1034,6 +1049,18 @@ ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
                                           "keeps its own. Check the stick, then sync again.")
                                .arg(QString::fromStdString(title), QString::fromStdString(annotation.genreFailed)));
         // The genre was all it had to write: nothing written, left alone.
+        if (!m_proposal.ratingOffered && !m_proposal.commentOffered && !m_proposal.cuesOffered) {
+            if (wroteIntoWriteRoot) {
+                writer.session.noteItemApplied();
+            }
+            return ChangeOutcome::leaveAlone(LeftAloneReason::Other);
+        }
+    }
+    if (annotation.genreUnread) {
+        const std::string title = track.title.empty() ? track.filename : track.title;
+        ctx.addSummaryNote(QStringLiteral("The genre of \"%1\" was left alone: its genre in Engine DJ could not be "
+                                          "read, and is never written over.")
+                               .arg(QString::fromStdString(title)));
         if (!m_proposal.ratingOffered && !m_proposal.commentOffered && !m_proposal.cuesOffered) {
             if (wroteIntoWriteRoot) {
                 writer.session.noteItemApplied();
