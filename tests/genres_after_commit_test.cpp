@@ -510,6 +510,36 @@ std::string lowerWithBlank(const std::string &text)
 // The fixture's files without a genre anywhere, all paired (see the census).
 constexpr std::size_t AgreeingWithoutGenre = 1149;
 
+// Two files whose names differ only in how an accent is written, in
+// `folder`. A Mac's own disk keeps one entry for both and opens it by either
+// name: there the folder is said to list both, which is what tells two
+// files apart (sameFileOnStick()).
+class TwinsListed
+{
+public:
+    TwinsListed(const fs::path &folder, const char *what)
+        : m_real(std::distance(fs::directory_iterator(folder), fs::directory_iterator()) == 2)
+    {
+        if (m_real) {
+            return;
+        }
+        std::cout << what << ": this disk keeps one file for both forms of an accent; its listing is made to name two\n";
+        infrastructure::paths::setFolderListingRuleForTesting([folder](const fs::path &listed, std::set<std::string> &names) {
+            std::error_code ec;
+            if (fs::equivalent(listed, folder, ec)) {
+                names.insert({"Caf\xc3\xa9.mp3", "Cafe\xcc\x81.mp3"});
+            }
+        });
+    }
+    ~TwinsListed() { infrastructure::paths::setFolderListingRuleForTesting({}); }
+    TwinsListed(const TwinsListed &) = delete;
+    TwinsListed &operator=(const TwinsListed &) = delete;
+    bool real() const { return m_real; }
+
+private:
+    bool m_real;
+};
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -1343,11 +1373,14 @@ int main(int argc, char **argv)
         for (const std::string &file : {composed, decomposed}) {
             std::ofstream(twinRoot / pathFromUtf8(file), std::ios::binary) << file;
         }
-        const auto entries = std::distance(fs::directory_iterator(twinRoot / "Contents"), fs::directory_iterator());
-        if (entries != 2 || fs::exists(twinRoot / pathFromUtf8(capitals))) {
+        const TwinsListed listed(twinRoot / "Contents", "case 19");
+        const bool keepsCase = !fs::exists(twinRoot / pathFromUtf8(capitals));
+#if defined(__linux__)
+        if (!listed.real() || !keepsCase) {
             std::cerr << "FAIL: case 19 needs a disk that keeps both forms of an accent and letter case apart\n";
             return 1;
         }
+#endif
         const std::string stickRoot = pathToUtf8(twinRoot);
         const auto at = [&](const std::string &format, const std::string &relative, const std::string &id) {
             domain::Track t = row(format, relative, "House", id);
@@ -1366,13 +1399,24 @@ int main(int argc, char **argv)
         }
         assert(told.agreed.empty() && "rekordbox's file and Engine's other file are not one track");
 
-        GenreLibraries unsure;
-        unsure.stickRoot = stickRoot;
-        unsure.rekordbox = std::vector<domain::Track>{at("rekordbox", composed, "1")};
-        unsure.engine = std::vector<domain::Track>{at("engine", capitals, "201")};
-        const GenresAfterCommit cannotTell = genresFrom(unsure, {});
-        assert(cannotTell.agreed.empty() && "twins the stick cannot tell apart get no genre");
-        assert(cannotTell.unknownKeys == std::set<std::string>{key(composed)} && "and are forgotten");
+        const auto neitherAgreedNorKept = [&](const std::string &engineFile) {
+            GenreLibraries unsure;
+            unsure.stickRoot = stickRoot;
+            unsure.rekordbox = std::vector<domain::Track>{at("rekordbox", composed, "1")};
+            unsure.engine = std::vector<domain::Track>{at("engine", engineFile, "201")};
+            const GenresAfterCommit cannotTell = genresFrom(unsure, {});
+            assert(cannotTell.agreed.empty() && "twins the stick cannot tell apart get no genre");
+            assert(cannotTell.unknownKeys == std::set<std::string>{key(composed)} && "and are forgotten");
+        };
+        if (keepsCase) {
+            neitherAgreedNorKept(capitals);
+        } else {
+            std::cout << "case 19: this disk takes capitals for the same name, so a spelling that opens nothing is NOT CHECKED here\n";
+        }
+        // The same where the folder does not list: on any disk.
+        infrastructure::paths::setFolderListingRuleForTesting(
+            [](const fs::path &, std::set<std::string> &) { throw std::runtime_error("not listed"); });
+        neitherAgreedNorKept(decomposed);
         fs::remove_all(twinRoot);
         std::cout << "case 19 (no genre agreed across two files of one key, nor where the stick cannot tell) OK\n";
     }
@@ -1391,10 +1435,13 @@ int main(int argc, char **argv)
         for (const std::string &file : {composed, decomposed}) {
             std::ofstream(twinRoot / pathFromUtf8(file), std::ios::binary) << file;
         }
-        if (std::distance(fs::directory_iterator(twinRoot / "Contents"), fs::directory_iterator()) != 2) {
+        const TwinsListed listed(twinRoot / "Contents", "case 20");
+#if defined(__linux__)
+        if (!listed.real()) {
             std::cerr << "FAIL: case 20 needs a disk that keeps both forms of an accent apart\n";
             return 1;
         }
+#endif
         const std::string stickRoot = pathToUtf8(twinRoot);
         const auto at = [&](const std::string &format, const std::string &relative, const std::string &genre,
                             const std::string &id) {
