@@ -15,8 +15,9 @@
 //    reported as saved: the pane must not show a value never written.
 // 8. The comment shown, taken again, stages nothing while the catalogs
 //    agree on it, and stages it while they do not (#108).
-// 8b. A genre (#370) staged, staged again, taken back by the genre shown,
-//    another case an edit, one unit with the rating, saved everywhere.
+// 8b. A genre (#370) staged, staged again, refused when too long, taken
+//    back by the genre shown, another case an edit, one unit with the
+//    rating, saved everywhere.
 // 10 to 22 (#425). An edit a save left alone because the stick changed is
 //    staged again from a fresh read, once, and the message says the stick's
 //    value and the user's; Undo Last Save works right after; not when
@@ -367,6 +368,19 @@ int main(int argc, char **argv)
         assert(genres.setGenre(pioneer, engine, file, QStringLiteral("T"), shown, QStringLiteral("  Deep\nHouse ")));
         assert(session->pendingCount() == 1 && genres.stagedGenre(file) == QStringLiteral("Deep House")
                && "staged again: one change, the latest genre, cleaned");
+        // Longer than Seabass writes (#370 S1), here more than an export.pdb
+        // page holds: refused, and the genre staged stays as it was.
+        {
+            const QString tooLong(MaxGenreLength + 1, QChar(0xe9));
+            assert(!genres.setGenre(pioneer, engine, file, QStringLiteral("T"), shown, tooLong));
+            assert(!genres.setGenre(pioneer, engine, file, QStringLiteral("T"), shown, QString(2100, QChar(0xe9))));
+            assert(genres.errorMessage().contains(QStringLiteral("at most 255 characters")));
+            assert(session->pendingCount() == 1 && genres.stagedGenre(file) == QStringLiteral("Deep House")
+                   && "a genre too long is not staged");
+            assert(genres.setGenre(pioneer, engine, file, QStringLiteral("T"), shown,
+                                   QString(MaxGenreLength, QChar(0xe9)))
+                   && "one at the cap is");
+        }
         assert(genres.setGenre(pioneer, engine, file, QStringLiteral("T"), shown, shown));
         assert(!genres.hasStagedGenre(file) && session->pendingCount() == 0 && "the genre shown takes it back");
         assert(genres.setGenre(pioneer, engine, file, QStringLiteral("T"), QStringLiteral("house"), QStringLiteral("House"))

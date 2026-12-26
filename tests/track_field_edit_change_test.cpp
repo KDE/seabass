@@ -1793,5 +1793,75 @@ int main(int argc, char **argv)
         std::cout << "case 29 (Undo Last Save puts a genre edit back in all three) OK\n";
     }
 
+    // 30. A genre longer than Seabass writes (MaxGenreLength, #370 S1),
+    //     here one that fits no export.pdb page at all: left alone and
+    //     named at Save, before any library is written, so the rating
+    //     staged with it is saved. One at the cap is written everywhere.
+    if (runs(30)) {
+        FixtureStick s(fixture, "seabass_track_edit_genre_too_long");
+        const std::string file = s.threeCatalogTrack().filePath;
+        const std::string other = s.threeCatalogTrack(1).filePath;
+        std::string tooLong;
+        for (int i = 0; i < 2100; ++i) {
+            tooLong += "\xc3\xa9";  // é: 4200 bytes in export.pdb's UTF-16, more than a page
+        }
+        assert(genreTooLong(tooLong));
+        const std::string engineBefore = fileBytes(s.mdb());
+        const auto genre = genreChange(s, file, tooLong);
+        const auto rating = ratingChange(s, other, 5);
+        const auto result = saveChanges({genre, rating}, s.pioneerQ(), s.engineQ());
+        expectLeftAlone(result, genre->id(), false,
+                        QStringLiteral("T was left alone: its new genre is longer than 255 characters"));
+        if (!result.appliedIds.contains(rating->id())) {
+            std::cerr << "applied: " << result.appliedIds.join(QLatin1Char(',')).toStdString() << "\n";
+            assert(false && "the rating staged with it is saved");
+        }
+        expectRatingEverywhere(s, other, 5);
+        assert(genre->genresWritten().empty());
+        for (const auto &[format, t] : s.copiesOf(file)) {
+            assert(t.genre != tooLong);
+        }
+        std::string atCap;
+        for (int i = 0; i < MaxGenreLength; ++i) {
+            atCap += "\xc3\xa9";
+        }
+        assert(!genreTooLong(atCap) && genreTooLong(atCap + "x"));
+        const auto saved = saveChanges({genreChange(s, file, atCap)}, s.pioneerQ(), s.engineQ());
+        assert(saved.error.isEmpty() && saved.leftAloneIds.isEmpty());
+        expectGenreEverywhere(s, file, atCap);
+        std::cout << "case 30 (a genre over the cap is left alone at Save; one at the cap is written) OK\n";
+    }
+
+    // 31. The genre's export.pdb write, the last, cannot be: a non-empty
+    //     folder where its durable replace writes its temporary file. The
+    //     save fails whole; OneLibrary and Engine, given the genre and new
+    //     genre rows before it, are put back byte for byte.
+    if (runs(31)) {
+        FixtureStick s(fixture, "seabass_track_edit_genre_rollback");
+        const std::string file = s.threeCatalogTrack().filePath;
+        const Copies before = s.copiesOf(file);
+        const std::string pdbBefore = fileBytes(s.pdb());
+        const std::string engineBefore = fileBytes(s.mdb());
+        const std::string oneBefore = fileBytes(pathFromUtf8(s.oneLibraryDb()));
+        const fs::path obstacle = pathFromUtf8(pathToUtf8(s.pdb()) + ".tmp-seabass-write");
+        write(obstacle / "in the way", "x");
+        const auto change = genreChange(s, file, "A Genre Nobody Had");
+        const auto result = saveChanges({change}, s.pioneerQ(), s.engineQ());
+        if (result.error.isEmpty() || !result.rolledBack) {
+            std::cerr << "error: \"" << result.error.toStdString() << "\" rolledBack=" << result.rolledBack << "\n";
+        }
+        assert(!result.error.isEmpty() && result.rolledBack && result.error.contains("export.pdb"));
+        fs::remove_all(obstacle);
+        assert(fileBytes(s.pdb()) == pdbBefore && "export.pdb was never written");
+        assert(fileBytes(s.mdb()) == engineBefore && "m.db is back byte for byte");
+        assert(fileBytes(pathFromUtf8(s.oneLibraryDb())) == oneBefore
+               && "exportLibrary.db is back byte for byte, its new genre row gone");
+        const Copies after = s.copiesOf(file);
+        for (const auto &[format, t] : before) {
+            assert(after.at(format).genre == t.genre && "no catalog kept the genre");
+        }
+        std::cout << "case 31 (a genre export.pdb refuses rolls OneLibrary and Engine back) OK\n";
+    }
+
     return 0;
 }

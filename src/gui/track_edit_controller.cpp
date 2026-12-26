@@ -589,6 +589,10 @@ void TrackEditController::stageLeftAloneAgain()
             settle(unreadableRatingNote(edit.name));
             continue;
         }
+        if (field == TrackField::Genre && genreTooLong(edit.value.text)) {
+            settle(genreTooLongNote(edit.name));
+            continue;
+        }
         if (field == TrackField::Genre && (!rows.rekordbox.genresReadable || !rows.oneLibrary.genresReadable)) {
             settle(unreadableGenreNote(edit.name));
             continue;
@@ -828,6 +832,11 @@ bool TrackEditController::setGenre(const QString &rekordboxPath, const QString &
     if (cleaned == original && !disagree) {
         unstage(TrackField::Genre, filePath);
         return true;
+    }
+    if (genreTooLong(cleaned.toStdString())) {
+        m_lastRefusal = QStringLiteral("A genre can be at most %1 characters long.").arg(MaxGenreLength);
+        setErrorMessage(m_lastRefusal);
+        return false;
     }
     TrackRows rows;
     CommentLimit limit;

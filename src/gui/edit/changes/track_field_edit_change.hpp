@@ -99,6 +99,17 @@ QString unreadableRatingNote(const QString &name);
 // The same for a genre a library names and holds no name for (#370).
 QString unreadableGenreNote(const QString &name);
 
+// The longest genre Seabass writes, in UTF-16 code units (#370). A cap,
+// rather than the room a genres row has on an export.pdb page: rekordbox's
+// own tag fields stop at 255, and 255 code units (at most 510 bytes in
+// export.pdb's UTF-16) fit any page. A genre longer than that, found by
+// the export.pdb writer, would fail the save after OneLibrary and Engine,
+// and every save after it.
+inline constexpr int MaxGenreLength = 255;
+bool genreTooLong(const std::string &genre);
+// Why `name`'s staged genre is not written: too long (genreTooLong).
+QString genreTooLongNote(const QString &name);
+
 // The change's id for `field` of the file at `filePath`: one per field and
 // track, so staging the same field again replaces the earlier value.
 QString trackFieldChangeId(TrackField field, const std::string &filePath);

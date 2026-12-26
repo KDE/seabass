@@ -309,6 +309,17 @@ QString unreadableGenreNote(const QString &name)
         + chooseAnewAdvice();
 }
 
+bool genreTooLong(const std::string &genre)
+{
+    return QString::fromStdString(genre).size() > MaxGenreLength;
+}
+
+QString genreTooLongNote(const QString &name)
+{
+    return name + QStringLiteral(" was left alone: its new genre is longer than %1 characters, which Seabass does not write.")
+                      .arg(MaxGenreLength);
+}
+
 QString trackFieldChangeId(TrackField field, const std::string &filePath)
 {
     return QStringLiteral("addcue:track-") + fieldName(field) + QLatin1Char(':')
@@ -612,6 +623,11 @@ void TrackFieldEditChange::beforeSave(SaveContext &ctx)
         return;
     }
     const TrackField field = m_value.field;
+    if (field == TrackField::Genre && genreTooLong(m_value.text)) {
+        m_sinceStaged = 4;
+        m_listingNote = genreTooLongNote(subject());
+        return;
+    }
     // Not known to be "no rating", so not taken for the value chosen
     // against, nor for a change that could be shown beside it. One that was
     // already there when the edit was made is what the user rated over.
