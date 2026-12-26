@@ -52,6 +52,33 @@ void check(bool ok, const std::string &what)
     }
 }
 
+// What the disk the fake sticks are on keeps apart, and where this runs.
+// APFS, a Mac's own disk, stores and lists a name as it was written but opens
+// it by either spelling of an accent, and in either case: there a stick with
+// a name in both spellings cannot be made, and a name written decomposed is
+// also there composed. On a Mac the restore leaves the spelling to macOS,
+// which stores every name on FAT32 and exFAT composed (#489). What only that
+// changes is checked on Linux and Windows and said here on a Mac; its
+// counterpart on a Mac's FAT32 and exFAT is in backup_names_volume_test.
+#if defined(__APPLE__)
+constexpr bool OnAMac = true;
+#else
+constexpr bool OnAMac = false;
+#endif
+bool spellingsApart = true;  // a name written composed is not there decomposed
+bool casesApart = true;      // nor in another case
+const std::string OneFile = "this disk keeps one file under both spellings of an accent";
+const std::string MacSpells = "on a Mac the restore leaves the spelling to macOS";
+
+// False, and says what is not checked and why, where it cannot be.
+bool runsHere(bool runs, const std::string &what, const std::string &why)
+{
+    if (!runs) {
+        std::cout << "not checked here: " << what << ": " << why << "\n";
+    }
+    return runs;
+}
+
 // Composed as the stick has them; decompose() gives them as a Mac lists them.
 const std::string Artist = "Beyonc\xC3\xA9";    // a folder with an accent
 const std::string Song = "Caf\xC3\xA9.mp3";      // a file with an accent, in it
@@ -115,11 +142,25 @@ void checkStickSpelling(const fs::path &root, const std::string &what)
         check(fs::exists(composed) && readFile(composed) == bytes,
               what + ": " + path + " is not where the library looks for it, with its bytes");
     }
+    if (!runsHere(spellingsApart && !OnAMac, what + ": no decomposed name written", spellingsApart ? MacSpells : OneFile)) {
+        return;
+    }
     std::error_code ec;
     for (auto it = fs::recursive_directory_iterator(root, ec); it != fs::recursive_directory_iterator(); it.increment(ec)) {
         const std::string name = seabass::pathToUtf8(it->path().filename());
         check(composedPathSpelling(name) == name, what + ": a decomposed name was written: " + seabass::pathToGenericUtf8(it->path().lexically_relative(root)));
     }
+}
+
+// Whether a disk keeps two names apart: one written, the other not there.
+bool keepsApart(const std::string &one, const std::string &other)
+{
+    const fs::path folder = seabass::testing::scratchRoot() / "seabass_backup_mac_spelling_probe";
+    fs::remove_all(folder);
+    writeFile(folder / seabass::pathFromUtf8(one), "probe", 1'700'000'000);
+    const bool apart = !fs::exists(folder / seabass::pathFromUtf8(other));
+    fs::remove_all(folder);
+    return apart;
 }
 
 // Every file of the music once, under either spelling, with its bytes.
@@ -310,6 +351,9 @@ void checkComposedThere(const fs::path &root, const std::string &what)
 int main()
 {
     seabass::testing::everyScratchFolderIsAStick();  // the fake sticks are bare scratch folders
+    spellingsApart = keepsApart(Song, decompose(Song));
+    casesApart = keepsApart("a.mp3", "A.mp3");
+    std::cout << "the scratch disk keeps two spellings apart: " << spellingsApart << ", two cases: " << casesApart << "\n";
 
     // The walk names an entry as the stick stores it and reads it by the
     // name its folder listed: a Mac's walk of a FAT32 or exFAT stick, through
@@ -359,7 +403,10 @@ int main()
         const RestoreSummary summary = RestoreStickBackup::execute(f.restore(false));
         check(summary.status == RestoreSummary::Status::Restored, "(a) restore onto an empty stick: " + summary.message);
         checkStickSpelling(f.target, "(a) restore onto an empty stick");
-        check(saysSpelling(summary, 4), "(a) restore onto an empty stick: no line says 4 files are under the stick's spelling");
+        // A Mac leaves the spelling to macOS, and counts none.
+        const std::size_t respelled = OnAMac ? 0 : 4;
+        check(saysSpelling(summary, respelled),
+              "(a) restore onto an empty stick: no line says " + std::to_string(respelled) + " files are under the stick's spelling");
         std::cout << "(a) restore onto an empty stick done\n";
     }
 
@@ -383,6 +430,9 @@ int main()
     // kept as it is, and named.
     for (const bool exact : {true, false}) {
         const std::string what = std::string("(b) both spellings on the stick") + (exact ? ", exact" : "");
+        if (!runsHere(spellingsApart && !OnAMac, what, spellingsApart ? MacSpells : OneFile)) {
+            continue;
+        }
         MacBackup f(exact ? "exact-both-on-stick" : "both-on-stick");
         writeStick(f.target, false);
         const std::string song = "Contents/" + Artist + "/" + Song;
@@ -411,7 +461,9 @@ int main()
         const RestoreSummary summary = RestoreStickBackup::execute(f.restore(exact));
         checkComposedThere(f.target, what);
         check(fs::exists(f.target / seabass::pathFromUtf8(decompose("Contents/" + Loose))), what + ": a decomposed copy was removed");
-        check(keptWarnings(summary, what) == 1, what + ": not one warning names the copies kept");
+        if (runsHere(spellingsApart && !OnAMac, what + ": the copies named", spellingsApart ? MacSpells : OneFile)) {
+            check(keptWarnings(summary, what) == 1, what + ": not one warning names the copies kept");
+        }
         std::cout << what << " done\n";
     }
 
@@ -479,8 +531,9 @@ int main()
     }
 
     // Real twins: a backup that holds both spellings, made where both are
-    // files (#478), restores both.
-    {
+    // files (#478), restores both. A Mac refuses them where their bytes
+    // differ (A3-S1).
+    if (runsHere(spellingsApart && !OnAMac, "twins", spellingsApart ? "a Mac keeps one of two spellings, and refuses two files of different bytes" : OneFile)) {
         MacBackup f("twins");
         const std::string song = "Contents/" + Artist + "/" + Song;
         writeFile(f.macListing / seabass::pathFromUtf8(song), "the composed twin", 1'600'000'000);
@@ -514,8 +567,10 @@ int main()
         check(summary.status == RestoreSummary::Status::Restored, "M1 Linux backup onto an empty stick: " + summary.message);
         check(fs::exists(f.target / seabass::pathFromUtf8(Real)) && readFile(f.target / seabass::pathFromUtf8(Real)) == "stored decomposed",
               "M1 Linux backup onto an empty stick: the decomposed name was renamed");
-        check(!fs::exists(f.target / seabass::pathFromUtf8(composedPathSpelling(Real))),
-              "M1 Linux backup onto an empty stick: the decomposed name was written composed");
+        if (runsHere(spellingsApart, "M1 Linux backup onto an empty stick: not written composed", OneFile)) {
+            check(!fs::exists(f.target / seabass::pathFromUtf8(composedPathSpelling(Real))),
+                  "M1 Linux backup onto an empty stick: the decomposed name was written composed");
+        }
         check(summary.filesUnderStickSpelling == 0 && spellingSentence(summary).empty(),
               "M1 Linux backup onto an empty stick: a line says files went under another spelling");
         std::cout << "M1 Linux backup onto an empty stick done\n";
@@ -536,9 +591,10 @@ int main()
         for (const auto &[path, bytes] : music()) {
             const fs::path stored = f.target / seabass::pathFromUtf8(decompose(path));
             check(fs::exists(stored) && readFile(stored) == bytes, "M1 clone: " + path + " is not on the clone as the source stores it");
-            check(decompose(path) == path || !fs::exists(f.target / seabass::pathFromUtf8(path)),
+            check(!spellingsApart || decompose(path) == path || !fs::exists(f.target / seabass::pathFromUtf8(path)),
                   "M1 clone: " + path + " was written composed");
         }
+        runsHere(spellingsApart, "M1 clone: not written composed", OneFile);
         std::cout << "M1 clone done\n";
     }
 
@@ -597,7 +653,7 @@ int main()
 
     // S1: a backup that holds a name composed and in another case
     // decomposed, onto an empty stick: each file under its own name.
-    {
+    if (runsHere(spellingsApart && casesApart, "S1", "this disk keeps one file under two names that differ in case and accent storage")) {
         const std::string upper = "Contents/CAF\xC3\x89.mp3";
         const std::string lower = decompose("Contents/caf\xC3\xA9.mp3");
         MacBackup f("case-and-accent", MacBackup::Made::OnLinux, [&](const fs::path &stick) {
@@ -613,7 +669,7 @@ int main()
 
     // S2: an exact restore keeps a file that differs from one of the backup
     // in accent storage and case.
-    {
+    if (runsHere(spellingsApart && casesApart, "S2", "this disk keeps one file under two names that differ in case and accent storage")) {
         MacBackup f("case-extra");
         writeStick(f.target, false);
         const fs::path folder = f.target / seabass::pathFromUtf8("Contents/" + Artist);
@@ -681,9 +737,11 @@ int main()
         for (const auto &[path, bytes] : music()) {
             const fs::path stored = f.target / seabass::pathFromUtf8(decompose(path));
             check(fs::exists(stored) && readFile(stored) == bytes, what + ": " + path + " is not there as the stick stores it");
-            check(decompose(path) == path || !fs::exists(f.target / seabass::pathFromUtf8(path)), what + ": " + path + " was written composed");
+            check(!spellingsApart || decompose(path) == path || !fs::exists(f.target / seabass::pathFromUtf8(path)),
+                  what + ": " + path + " was written composed");
         }
         check(summary.filesUnderStickSpelling == 0 && spellingSentence(summary).empty(), what + ": a line says files went under another spelling");
+        runsHere(spellingsApart, what + ": not written composed", OneFile);
         std::cout << what << " done\n";
     }
 
@@ -700,9 +758,10 @@ int main()
         check(compacted.status == CompactionOutcome::Status::Compacted, "A-M1 compacted: " + compacted.message);
         RestoreStickBackup::execute(f.restore(false));
         for (const auto &[path, bytes] : music()) {
-            check(decompose(path) == path || !fs::exists(f.target / seabass::pathFromUtf8(path)),
+            check(!spellingsApart || decompose(path) == path || !fs::exists(f.target / seabass::pathFromUtf8(path)),
                   "A-M1 compacted: " + path + " was written composed");
         }
+        runsHere(spellingsApart, "A-M1 compacted: not written composed", OneFile);
         std::cout << "A-M1 compacted done\n";
     }
 
@@ -743,11 +802,16 @@ int main()
         const RestoreSummary summary = RestoreStickBackup::execute(f.restore(false));
         check(summary.status == RestoreSummary::Status::Restored, what + ": " + summary.message);
         checkComposedThere(f.target, what);
-        const bool asStored = fs::exists(f.target / seabass::pathFromUtf8(album));
-        const bool composed = fs::exists(f.target / seabass::pathFromUtf8(composedPathSpelling(album)));
-        check(byName ? composed && !asStored : asStored && !composed,
-              what + (byName ? ": the album was not judged by its name" : ": the album was not written as stored"));
-        check(saysSpelling(summary, byName ? 1 : 0), what + ": the line says " + spellingSentence(summary));
+        check(readFile(f.target / seabass::pathFromUtf8(album)) == "album"
+                  || readFile(f.target / seabass::pathFromUtf8(composedPathSpelling(album))) == "album",
+              what + ": the album is not there");
+        if (runsHere(spellingsApart && !OnAMac, what + ": the album's spelling", spellingsApart ? MacSpells : OneFile)) {
+            const bool asStored = fs::exists(f.target / seabass::pathFromUtf8(album));
+            const bool composed = fs::exists(f.target / seabass::pathFromUtf8(composedPathSpelling(album)));
+            check(byName ? composed && !asStored : asStored && !composed,
+                  what + (byName ? ": the album was not judged by its name" : ": the album was not written as stored"));
+        }
+        check(saysSpelling(summary, byName && !OnAMac ? 1 : 0), what + ": the line says " + spellingSentence(summary));
         std::cout << what << " done\n";
     }
 
@@ -776,10 +840,15 @@ int main()
                   && manifest.generations.size() == (firstRun ? 1u : 2u),
               what + ": setup: not an incomplete backup of " + (firstRun ? "one run" : "two runs") + ": " + outcome.message);
         RestoreStickBackup::execute(f.restore(false));
-        const bool asStored = fs::exists(f.target / seabass::pathFromUtf8(album));
-        const bool composed = fs::exists(f.target / seabass::pathFromUtf8(composedPathSpelling(album)));
-        check(firstRun ? asStored && !composed : composed && !asStored,
-              what + (firstRun ? ": the album was not written as stored" : ": the album was not judged by its name"));
+        check(readFile(f.target / seabass::pathFromUtf8(album)) == "album"
+                  || readFile(f.target / seabass::pathFromUtf8(composedPathSpelling(album))) == "album",
+              what + ": the album is not there");
+        if (runsHere(spellingsApart && !OnAMac, what + ": the album's spelling", spellingsApart ? MacSpells : OneFile)) {
+            const bool asStored = fs::exists(f.target / seabass::pathFromUtf8(album));
+            const bool composed = fs::exists(f.target / seabass::pathFromUtf8(composedPathSpelling(album)));
+            check(firstRun ? asStored && !composed : composed && !asStored,
+                  what + (firstRun ? ": the album was not written as stored" : ": the album was not judged by its name"));
+        }
         std::cout << what << " done\n";
     }
 
@@ -798,8 +867,10 @@ int main()
               "A3-M2: setup: the update did not keep the folder's rows: " + updated.message);
         RestoreStickBackup::execute(f.restore(false));
         for (const auto &[path, bytes] : music()) {
-            check(decompose(path) == path || !fs::exists(f.target / seabass::pathFromUtf8(path)), "A3-M2: " + path + " was written composed");
+            check(!spellingsApart || decompose(path) == path || !fs::exists(f.target / seabass::pathFromUtf8(path)),
+                  "A3-M2: " + path + " was written composed");
         }
+        runsHere(spellingsApart, "A3-M2: not written composed", OneFile);
         std::cout << "A3-M2 done\n";
     }
 
@@ -830,15 +901,18 @@ int main()
     // A3-S1: a backup made where 1.0 restored a Mac's backup holds every
     // accented song and folder twice, as composed and decomposed. On a
     // Mac, the same song twice is written once; only two files of one
-    // name whose content differs are refused. Folders never are.
-    {
+    // name whose content differs are refused. Folders never are: a file in
+    // one of the two alone is written.
+    if (runsHere(spellingsApart, "A3-S1", OneFile)) {
         const std::string differs = "Contents/" + Artist + "/" + Song;
+        const std::string alone = decompose("Contents/" + Artist) + "/alone.mp3";
         MacBackup f("twice-on-a-mac", MacBackup::Made::OnLinux, [&](const fs::path &stick) {
             for (const auto &[path, bytes] : music()) {
                 if (decompose(path) != path) {
                     writeFile(stick / seabass::pathFromUtf8(decompose(path)), path == differs ? "another song" : bytes, 1'650'000'000);
                 }
             }
+            writeFile(stick / seabass::pathFromUtf8(alone), "alone", 1'650'000'000);
         });
         keepsTwoSpellingsAsOneForTesting = true;
         const RestoreSummary summary = RestoreStickBackup::execute(f.restore(false));
@@ -858,6 +932,7 @@ int main()
             const int there = (fs::exists(composed) && readFile(composed) == bytes) + (decompose(path) != path && fs::exists(decomposed) && readFile(decomposed) == bytes);
             check(there == 1, "A3-S1: " + path + " is written " + std::to_string(there) + " times, not once");
         }
+        check(readFile(f.target / seabass::pathFromUtf8(alone)) == "alone", "A3-S1: the file in one of the two folders alone was not written");
         std::cout << "A3-S1 done\n";
     }
 
