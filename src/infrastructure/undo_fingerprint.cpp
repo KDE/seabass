@@ -13,11 +13,13 @@
 #include <chrono>
 #include <fstream>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/absence_check.hpp"
+#include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/unreadable_for_testing.hpp"
 #include "infrastructure/whole_file.hpp"
@@ -265,7 +267,7 @@ UndoFingerprint undoFingerprintOf(const fs::path &file)
     print.present = there && status.type() == fs::file_type::regular;
     if (print.present) {
         print.size = fs::file_size(safe, ec);
-        print.modified = fs::last_write_time(safe, ec);
+        print.modified = lastWriteTime(safe, ec);
         if (ec) {
             print.readable = false;
             return print;
@@ -335,10 +337,35 @@ UndoFingerprint undoFingerprintUnknown()
 bool onlyAZoneShift(fs::file_time_type a, fs::file_time_type b)
 {
     using namespace std::chrono;
-    const auto apart = duration_cast<milliseconds>(a > b ? a - b : b - a).count();
-    const long long quarter = 15LL * 60 * 1000;
-    const long long off = apart % quarter;
-    return std::min(off, quarter - off) <= 2000;
+    using Ticks = fs::file_time_type::duration;
+    const Ticks quarter = duration_cast<Ticks>(minutes(15));
+    const Ticks before = std::min(a, b).time_since_epoch();
+    const Ticks after = std::max(a, b).time_since_epoch();
+    Ticks off = (after - before) % quarter;
+    if (off == Ticks::zero()) {
+        return true;
+    }
+    // Not whole quarters apart: one is then the other as a stick keeps it,
+    // rounded down (Linux) or up (Windows) to its step. Two times that both
+    // keep to that step are not: they are two writes (#491).
+    if (off > quarter / 2) {
+        off = quarter - off;
+    }
+    const auto keepsTo = [&](Ticks step) {
+        return std::pair{a.time_since_epoch() % step == Ticks::zero(), b.time_since_epoch() % step == Ticks::zero()};
+    };
+    // The step, and what the finer of the two must not keep to: a time of
+    // an odd second comes from a stick with steps of one.
+    const Ticks centi = duration_cast<Ticks>(milliseconds(10));
+    const Ticks second = duration_cast<Ticks>(seconds(1));
+    for (const auto &[step, finer] : {std::pair{centi, centi}, std::pair{second, second}, std::pair{second * 2, second}}) {
+        const auto [aKept, bKept] = keepsTo(step);
+        const auto [aCoarse, bCoarse] = keepsTo(finer);
+        if (off < step && ((aKept && !bCoarse) || (bKept && !aCoarse))) {
+            return true;
+        }
+    }
+    return false;
 }
 
 UndoFingerprintVerdict compareUndoFingerprintWithFile(const UndoFingerprint &after, const fs::path &file)

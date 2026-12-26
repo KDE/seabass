@@ -22,6 +22,7 @@
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/file_clock.hpp"
 #include "infrastructure/hashing/sha256.hpp"
+#include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/undo_fingerprint.hpp"
@@ -176,22 +177,32 @@ int main(int argc, char **argv)
         std::cout << "case 3 (Seabass's own reading: the same) OK\n";
     }
 
-    // 4. The time alone: whole quarter hours (time zone, summer time) with
-    //    FAT's two seconds on top are a shift; anything else cannot be told.
+    // 4. The time alone: whole quarter hours (time zone, summer time) are a
+    //    shift, also of the time as FAT rounds it to its two seconds;
+    //    anything else cannot be told.
     {
         const fs::path db = engineCopy(fixture, scratch, "four");
+        // Not a whole second, as the copy may have it from the fixture.
+        const auto now = fs::file_time_type::clock::now().time_since_epoch();
+        fs::last_write_time(db, fs::file_time_type(now - now % std::chrono::seconds(2) + std::chrono::milliseconds(700)));
         const UndoFingerprint after = undoFingerprintOf(db);
         const auto at = fs::last_write_time(db);
         using namespace std::chrono;
+        const auto rounded = fs::file_time_type(floor<duration<long long, std::ratio<2>>>(at.time_since_epoch()));
         for (const auto &[shift, want, what] : std::initializer_list<std::tuple<seconds, Verdict, const char *>>{
                  {hours(1), Verdict::Same, "an hour"},
                  {-hours(2), Verdict::Same, "two hours back"},
-                 {minutes(30) + seconds(2), Verdict::Same, "half an hour and FAT's two seconds"},
-                 {seconds(2), Verdict::Same, "FAT's two seconds"},
+                 {minutes(30) + seconds(2), Verdict::CannotTell, "half an hour and two seconds"},
+                 {seconds(2), Verdict::CannotTell, "two seconds"},
                  {minutes(7), Verdict::CannotTell, "seven minutes"},
                  {hours(1) + seconds(10), Verdict::CannotTell, "an hour and ten seconds"}}) {
             fs::last_write_time(db, at + shift);
             check(verdictOf(after, db) == want, std::string("4: ") + what + ": " + said(verdictOf(after, db)));
+        }
+        for (const seconds shift : {seconds(0), seconds(2), seconds(minutes(30)), seconds(minutes(30)) + seconds(2)}) {
+            fs::last_write_time(db, rounded + shift);
+            check(verdictOf(after, db) == Verdict::Same,
+                  "4: rounded to FAT's two seconds, " + std::to_string(shift.count()) + " s on: " + said(verdictOf(after, db)));
         }
         std::cout << "case 4 (the time rule) OK\n";
     }
@@ -215,6 +226,35 @@ int main(int argc, char **argv)
               "5: counter, size and first page match what the save left (the gap is real)");
         check(compareUndoFingerprintWithFile(after, db) != Verdict::Same,
               std::string("5: refused all the same: ") + said(compareUndoFingerprintWithFile(after, db)));
+        // The same with the times a stick with steps of two seconds gives
+        // them, on any disk (#491): two steps are two writes, however near.
+        using Time = fs::file_time_type;
+        using namespace std::chrono_literals;
+        const Time step = Time(now.modified.time_since_epoch() - now.modified.time_since_epoch() % 2s);
+        const auto at = [&](Time then, Time today) {
+            UndoFingerprint saved = after;
+            saved.modified = then;
+            infrastructure::fileTimeHooksForTesting().time = [&](const fs::path &, Time) { return today; };
+            const Verdict verdict = compareUndoFingerprintWithFile(saved, db);
+            infrastructure::fileTimeHooksForTesting() = {};
+            return verdict;
+        };
+        check(at(step, step + 2s) == Verdict::CannotTell, "5: one step later: refused");
+        check(at(step + 2s, step) == Verdict::CannotTell, "5: one step earlier: refused");
+        check(at(step, step + 1h + 2s) == Verdict::CannotTell, "5: an hour and one step: refused");
+        check(at(step, step - 15min - 2s) == Verdict::CannotTell, "5: a quarter and one step: refused");
+        check(at(step + 1s, step + 2s) == Verdict::CannotTell, "5: steps of one second, one later: refused");
+        check(at(step + 20ms, step + 30ms) == Verdict::CannotTell, "5: steps of 10 ms, one later: refused");
+        check(at(step + 300us, step + 700us) == Verdict::CannotTell, "5: two exact times: refused");
+        check(at(step, step + 1h) == Verdict::Same, "5: an hour, by a zone: the same");
+        // Exact when it was saved, and as the stick keeps it later.
+        for (const auto exact : {step + 700ms, step + 1300ms + 7us}) {
+            check(at(exact, step) == Verdict::Same, "5: rounded down later (Linux): the same");
+            check(at(exact, step + 2s) == Verdict::Same, "5: rounded up later (Windows): the same");
+            check(at(exact, step + 1h + 2s) == Verdict::Same, "5: rounded up, and an hour by a zone: the same");
+            check(at(exact, step + 4s) == Verdict::CannotTell, "5: further than its step: refused");
+        }
+        check(at(step + 1234us, step + 10ms) == Verdict::Same, "5: rounded to 10 ms later (exFAT): the same");
         std::cout << "case 5 (older copy put back and one commit: refused) OK\n";
     }
 
@@ -404,6 +444,27 @@ int main(int argc, char **argv)
         check(undoReadsBack(dir / "m.db") && undoReadsBack(dir / "exportLibrary.db") && !undoReadsBack(dat),
               "12: databases are read back, analysis files are not");
         std::cout << "case 12 (written, not read back) OK\n";
+    }
+
+    // 13. When a file's time may hide another write (#492).
+    {
+        using Time = fs::file_time_type;
+        using namespace std::chrono_literals;
+        const Time now = Time::clock::now();
+        const Time second = Time(now.time_since_epoch() - now.time_since_epoch() % 2s);
+        const auto hides = [&](Time modified, Time clock) {
+            infrastructure::fileTimeHooksForTesting().clock = [clock] { return clock; };
+            const bool may = infrastructure::timeMayHideAWrite(modified);
+            infrastructure::fileTimeHooksForTesting() = {};
+            return may;
+        };
+        check(hides(second, second) && hides(second, second + 1900ms), "13: a whole second, in its step");
+        check(hides(second, second - 1900ms), "13: up to 2 s ahead of the clock, as Windows rounds");
+        check(hides(second, second - 1h), "13: an hour ahead of the clock, by a zone");
+        check(hides(second + 5ms, second - 1h), "13: an exact time ahead of the clock");
+        check(!hides(second, second + 4s) && !hides(second, second + 1h), "13: a whole second long past");
+        check(!hides(second + 5ms, second + 10ms), "13: an exact time just past");
+        std::cout << "case 13 (when a time may hide a write) OK\n";
     }
 
     // 10. What it costs at the end of a save, on this computer's disk

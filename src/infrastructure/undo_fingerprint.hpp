@@ -121,7 +121,10 @@ enum class UndoFingerprintVerdict {
 };
 
 // Whether a time moved only as FAT moves it across time zones or summer
-// time: whole quarter hours, within FAT's two-second steps.
+// time, whole quarter hours, or as a stick keeps it: exact at first and
+// rounded to its step (10 ms, 1 s or 2 s) later. Two times rounded to 2 s
+// and 2 s apart are two writes. Measured: Windows rounds at once, and up.
+// A second write in the very step of the save's cannot be told from it here.
 bool onlyAZoneShift(std::filesystem::file_time_type a, std::filesystem::file_time_type b);
 
 // The SHA-256 of all of `file` (hex), read from the stick (counted in
