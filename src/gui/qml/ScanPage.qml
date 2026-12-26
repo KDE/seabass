@@ -5553,16 +5553,21 @@ Page {
                 // first, then the search field, the combo and the slider
                 // give way: a row that kept its size pushed the library
                 // picker above it out of the window as well.
-                readonly property real searchStart: root.playlistSidebarOpen
-                    ? Math.max(browseColumn.x, sidebarButton.iconOnlyWidth + spacing) : sidebarButton.implicitWidth + spacing
-                readonly property real naturalWidth: searchStart + searchButton.implicitWidth
-                    + (root.searchExpanded ? spacing + searchField.openWidth : 0) + 2 * spacing
-                    + sortByLabel.implicitWidth + spacing + Theme.compactComboWidth + spacing + rowSizeControl.fullWidth
+                //
+                // Each part is rounded up, as the layout does: added up as
+                // they are, a font with fractional widths (a Mac's) put the
+                // slider a pixel out of the page.
+                readonly property real searchStart: Math.ceil(root.playlistSidebarOpen
+                    ? Math.max(browseColumn.x, sidebarButton.iconOnlyWidth + spacing) : sidebarButton.implicitWidth + spacing)
+                readonly property real naturalWidth: searchStart + Math.ceil(searchButton.implicitWidth)
+                    + (root.searchExpanded ? spacing + Math.ceil(searchField.openWidth) : 0) + 2 * spacing
+                    + Math.ceil(sortByLabel.implicitWidth) + spacing + Math.ceil(Theme.compactComboWidth) + spacing
+                    + Math.ceil(rowSizeControl.fullWidth)
                 readonly property bool tight: naturalWidth > headerLayout.width
                 // What is left for the search field once the rest has given
                 // all the way.
-                readonly property real searchRoom: headerLayout.width - searchStart - searchButton.implicitWidth
-                    - 4 * spacing - sortCombo.leastWidth - rowSizeControl.leastWidth
+                readonly property real searchRoom: Math.floor(headerLayout.width) - searchStart - Math.ceil(searchButton.implicitWidth)
+                    - 4 * spacing - Math.ceil(sortCombo.leastWidth) - Math.ceil(rowSizeControl.leastWidth)
                 spacing: 12
                 ToolButton {
                     id: sidebarButton
@@ -5579,7 +5584,7 @@ Page {
                     readonly property real iconOnlyWidth: leftPadding + rightPadding + icon.width + spacing
                     Layout.maximumWidth: root.playlistSidebarOpen
                                          ? Math.max(iconOnlyWidth, browseColumn.x - headerControlsRow.spacing)
-                                         : implicitWidth
+                                         : Math.ceil(implicitWidth)
                     // Closed, a long name gives way to the window's edge too,
                     // but not to nothing: the rest of the row has room to give.
                     Layout.fillWidth: !root.playlistSidebarOpen

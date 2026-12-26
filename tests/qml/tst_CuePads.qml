@@ -941,7 +941,12 @@ TestCase {
                 verify(place(item).y >= last - 0.5, name + " at " + place(item).y + ", under " + last);
                 last = place(item).y + item.height;
             }
-            verify(last <= popup.bodyRoom + 0.5, "to " + last + " of " + popup.bodyRoom);
+            // With each part, for a font there is no trying out here.
+            verify(last <= popup.bodyRoom + 0.5, "to " + last + " of " + popup.bodyRoom + ": "
+                   + names.map((name) => name + " " + place(part(popup, name)).y + " + " + part(popup, name).height + " ("
+                                         + part(popup, name).implicitHeight + ")").join(", ")
+                   + ", the waveform at least " + Theme.scaled(80) + ", the status " + part(popup, "cuePadStatus").implicitHeight
+                   + " in room for " + part(popup, "cuePadStatusRoom").implicitHeight);
             verify(popup.y >= 0 && popup.y + popup.height <= w.height, "inside the window");
         };
         fits();

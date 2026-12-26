@@ -2189,6 +2189,10 @@ TestCase {
                 }
             }
         }
+        // A short playlist's name and a long hint: every part as narrow as it
+        // gets, so the page is filled to the pixel, by widths of a font that
+        // are no whole ones.
+        rows.push({tag: "700, search, longer hint", width: 700, sidebar: false, search: true, wordy: true, short: true, points: 10.5});
         // A Mac's font is 13 points: everything is a third wider there.
         for (const sidebar of [true, false]) {
             rows.push({tag: "700, search, 13 points" + (sidebar ? ", sidebar" : ""), width: 700, sidebar: sidebar, search: true,
@@ -2224,7 +2228,7 @@ TestCase {
         }
         if (data.wordy) {
             const longer = text => text + " " + text.substring(0, Math.ceil(text.length / 2));
-            for (const name of ["playlistSidebarButton", "sortByLabel"]) {
+            for (const name of data.short ? [] : ["playlistSidebarButton", "sortByLabel"]) {
                 const worded = findChild(page, name);
                 worded.text = longer(worded.text);
             }
