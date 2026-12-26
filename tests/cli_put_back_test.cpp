@@ -663,7 +663,7 @@ void syncTwoSticks()
     sameContents(rekordbox, before, "rekordbox's stick");
     sameContents(engine, engineBefore, "Engine's stick");
     for (const Stick *stick : {&rekordbox, &engine}) {
-        check(saysOf(run, "What was written to the stick at ", *stick, " was put back"),
+        check(saysOf(run, "Everything on the stick at ", *stick, " is as it was."),
               "it says so of " + pathToUtf8(stick->root));
         check(stick->records().empty() && !fs::exists(backup::interruptedSaveNote(stick->backups())),
               "and nothing is left of it there");
@@ -684,7 +684,7 @@ void syncTwoSticksOnePutBackFails()
     }
     check(run.exitCode == 1, "it fails, by its exit code too");
     check(saysOf(run, "Not everything could be put back on the stick at ", rekordbox, ": "), "it says which stick to look after");
-    check(saysOf(run, "What was written to the stick at ", engine, " was put back"), "and which one is as it was");
+    check(saysOf(run, "Everything on the stick at ", engine, " is as it was."), "and which one is as it was");
     sameContents(engine, engineBefore, "Engine's stick");
     check(rekordbox.records().size() == 1 && engine.records().empty(), "the backup stays on the one that needs it");
 }

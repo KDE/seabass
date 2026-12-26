@@ -186,7 +186,7 @@ void UndoableWrite::putBack()
             m_outcome += lineBreak + "What was written to " + m_where.library + (stick.empty() ? "" : " on " + stick)
                 + " was put back.";
         } else if (!stick.empty()) {
-            m_outcome += lineBreak + "What was written to " + stick + " was put back: everything on it is as it was.";
+            m_outcome += lineBreak + "Everything on " + stick + " is as it was.";
         } else {
             m_outcome += lineBreak + "What was written before that went back: everything was put back as it was.";
         }
