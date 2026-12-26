@@ -8,6 +8,14 @@
 // cannot be opened; beside A both spellings open A. Neither may be taken for
 // gone: the backup leaves them out and says it is incomplete, an update keeps
 // its copies, and a restore never writes one over the other.
+//
+// #489, in the folder "signs": a name this Mac writes itself, with an accent,
+// is backed up as the stick stores it, composed; names stored as single
+// characters that composing must not replace (Angstrom sign, Ohm sign, U+FA19)
+// and a Korean name stored composed are backed up as stored, or left out and
+// said, never under another name. What macOS lists and opens for each is
+// printed for the record, and so is what becomes of a Hebrew letter Unicode
+// never composes again (N1).
 
 #include <cstdlib>
 #include <filesystem>
@@ -52,6 +60,16 @@ const std::string PlaceholderA = "Cafx.mp3";
 const std::string PlaceholderB = "Cafex.mp3";
 
 using Files = std::map<std::string, std::string>;
+
+// #489: placeholder on the image, the name macos_foreign_names.py gives it.
+const std::pair<const char *, const char *> Signs[] = {
+    {"Angx.mp3", "\xe2\x84\xab.mp3"},              // U+212B
+    {"Ohmx.mp3", "\xe2\x84\xa6.mp3"},              // U+2126
+    {"Fa19x.mp3", "\xef\xa8\x99.mp3"},             // U+FA19
+    {"Hanx.mp3", "\xed\x95\x9c.mp3"},              // U+D55C, composed
+};
+const std::pair<const char *, const char *> NeverComposed = {"Shinx.mp3", "\xef\xac\xac.mp3"};  // U+FB2C
+const std::string WrittenHere = "Contents/Beyonc\xc3\xa9/Caf\xc3\xa9.mp3";
 
 struct Case
 {
@@ -218,6 +236,61 @@ void prepare(const fs::path &volume)
             write(stick / name, content);
         }
     }
+    const fs::path signs = volume / "signs";
+    write(signs / "Contents" / "plain.mp3", "plain");
+    write(signs / pathFromUtf8(WrittenHere), "written here");
+    for (const auto &[placeholder, name] : Signs) {
+        write(signs / "Contents" / placeholder, placeholder);
+    }
+    write(signs / "Contents" / NeverComposed.first, NeverComposed.first);
+}
+
+std::string hex(const std::string &text)
+{
+    static const char digits[] = "0123456789abcdef";
+    std::string out;
+    for (const char c : text) {
+        out += digits[static_cast<unsigned char>(c) >> 4];
+        out += digits[static_cast<unsigned char>(c) & 15];
+        out += ' ';
+    }
+    return out;
+}
+
+// #489 on this Mac's own FAT32 or exFAT.
+void runSigns(const fs::path &volume)
+{
+    const fs::path stick = volume / "signs";
+    std::error_code ec;
+    for (const fs::directory_entry &entry : fs::directory_iterator(stick / "Contents", ec)) {
+        const std::string name = pathToUtf8(entry.path().filename());
+        std::cout << "signs: macOS lists " << hex(name) << "(" << name << "), opens it: " << (read(entry.path()) != "gone" ? "yes" : "no")
+                  << std::endl;
+    }
+    for (const auto &[placeholder, name] : Signs) {
+        std::cout << "signs: opened by the stored name " << hex(name) << ": " << read(stick / "Contents" / pathFromUtf8(name)) << std::endl;
+    }
+    const fs::path archive = archiveFor("signs");
+    const auto made = application::BackupStick::execute(optionsFor(stick, archive));
+    const Held held = holds(archive);
+    report("signs backup", made, held);
+    expect(held.files.count(WrittenHere) == 1 && held.files.at(WrittenHere) == "written here",
+           "signs: a name written here with an accent is backed up composed, as the stick stores it");
+    std::set<std::string> stored{"Contents/plain.mp3", WrittenHere};
+    for (const auto &[placeholder, name] : Signs) {
+        const std::string path = std::string("Contents/") + name;
+        stored.insert(path);
+        const bool kept = held.files.count(path) == 1 && held.files.at(path) == placeholder;
+        expect(kept || made.partOfStickNotRead, "signs: " + hex(name) + "is backed up as stored, or left out and said");
+    }
+    const std::string never = std::string("Contents/") + NeverComposed.second;
+    for (const auto &[path, content] : held.files) {
+        if (content == NeverComposed.first) {
+            std::cout << "signs, N1: U+FB2C is backed up as " << hex(path) << (path == never ? "(as stored)" : "(not as stored)") << std::endl;
+            continue;
+        }
+        expect(stored.count(path) == 1, "signs: the backup holds a name the stick does not: " + hex(path));
+    }
 }
 
 void run(const fs::path &volume)
@@ -315,6 +388,7 @@ void run(const fs::path &volume)
             expect(restored.rejected.empty() && restored.writeErrors.empty() && landed == 1, what + " restore: one file alone is written");
         }
     }
+    runSigns(volume);
 }
 
 void verify(const fs::path &volume)
@@ -324,6 +398,9 @@ void verify(const fs::path &volume)
             const std::string now = read(volume / c.stick / name);
             expect(now == content, std::string(c.stick) + ": on the stick as it was: " + name + " = " + now);
         }
+    }
+    for (const auto &[placeholder, name] : Signs) {
+        expect(read(volume / "signs" / "Contents" / placeholder) == placeholder, std::string("signs: on the stick as it was: ") + placeholder);
     }
 }
 

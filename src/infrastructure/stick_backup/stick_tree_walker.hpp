@@ -49,6 +49,10 @@ struct TreeWalk
     std::set<std::string> unreadableNames;
     // Whether `relativePath` is in one of those places.
     bool couldNotLookAt(std::string_view relativePath) const;
+    // `unreadable` composed, for couldNotLookAt(), and the first and last
+    // place it was composed from: composed again only when those changed.
+    mutable std::vector<std::string> unreadableComposed;
+    mutable std::vector<std::string> unreadableComposedFrom;
     // A restore's leftover transient files (isRestoreLeftover): never in
     // `entries`, so no backup stores one, but listed here so a restore
     // can remove the ones a stopped run left behind.
@@ -111,11 +115,6 @@ bool stickRootReadable(const std::filesystem::path &root, std::error_code &ec);
 // be read at all.
 enum class WalkStep { Open, List, Look, MayRead };
 extern std::function<std::error_code(WalkStep step, const std::string &relativePath)> walkErrorForTesting;
-
-// Test seam, unset in the app: the name a stick stores for one its folder
-// lists, as a Mac on FAT32 and exFAT answers it (#489). Called with the
-// listed name of every entry the walk could look at.
-extern std::function<std::string(const std::string &listed)> storedNameForTesting;
 
 // Test seam, unset in the app: whether the composed spelling of a listed name
 // opens the same entry as the listed one, as macOS answers it for a FAT32 or

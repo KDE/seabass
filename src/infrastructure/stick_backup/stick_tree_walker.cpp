@@ -143,46 +143,27 @@ bool listsNamesDecomposed(const fs::path &root)
     return type == "msdos" || type == "exfat";
 }
 
-// The name as macOS composes it, which is the name the stick stores; the
-// listed one when it cannot be composed.
-std::string composedByMacOs(const std::string &listed)
-{
-    CFStringRef text = CFStringCreateWithBytes(nullptr, reinterpret_cast<const UInt8 *>(listed.data()),
-                                               static_cast<CFIndex>(listed.size()), kCFStringEncodingUTF8, false);
-    if (text == nullptr) {
-        return listed;
-    }
-    CFMutableStringRef composed = CFStringCreateMutableCopy(nullptr, 0, text);
-    CFRelease(text);
-    if (composed == nullptr) {
-        return listed;
-    }
-    CFStringNormalize(composed, kCFStringNormalizationFormC);
-    const CFRange all = CFRangeMake(0, CFStringGetLength(composed));
-    CFIndex bytes = 0;
-    CFStringGetBytes(composed, all, kCFStringEncodingUTF8, 0, false, nullptr, 0, &bytes);
-    std::string name(static_cast<std::size_t>(bytes), '\0');
-    const CFIndex converted = CFStringGetBytes(composed, all, kCFStringEncodingUTF8, 0, false,
-                                               reinterpret_cast<UInt8 *>(name.data()), bytes, &bytes);
-    CFRelease(composed);
-    return converted == all.length ? name : listed;
-}
 #endif
 
 // The name the stick stores for one its folder lists. Only a Mac on FAT32
-// and exFAT lists another (#489).
-std::string storedName(const std::string &listed, [[maybe_unused]] bool listedDecomposed)
+// and exFAT lists another (#489): composed with the table that composes every
+// key, which joins a letter and its marks and never replaces a character by
+// another, and taken only when it opens the entry the folder listed.
+std::string storedName(const fs::path &listedPath, const std::string &listed, bool listedDecomposed)
 {
-    if (storedNameForTesting) {
-        return storedNameForTesting(listed);
+    if (!listedDecomposed || std::none_of(listed.begin(), listed.end(), [](char c) { return static_cast<unsigned char>(c) >= 0x80; })) {
+        return listed;
     }
-#if defined(__APPLE__)
-    if (listedDecomposed
-        && std::any_of(listed.begin(), listed.end(), [](char c) { return static_cast<unsigned char>(c) >= 0x80; })) {
-        return composedByMacOs(listed);
+    const std::string composed = application::composedPathSpelling(listed);
+    if (composed == listed) {
+        return listed;
     }
-#endif
-    return listed;
+    const fs::path composedPath = listedPath.parent_path() / seabass::pathFromUtf8(composed);
+    if (sameEntryForTesting) {
+        return sameEntryForTesting(listedPath, composedPath) ? composed : listed;
+    }
+    std::error_code ec;
+    return fs::equivalent(listedPath, composedPath, ec) && !ec ? composed : listed;
 }
 
 void meetTestError(WalkStep step, const std::string &relativePath, std::error_code &ec)
@@ -195,7 +176,6 @@ void meetTestError(WalkStep step, const std::string &relativePath, std::error_co
 }  // namespace
 
 std::function<std::error_code(WalkStep, const std::string &)> walkErrorForTesting;
-std::function<std::string(const std::string &)> storedNameForTesting;
 std::function<bool(const fs::path &, const fs::path &)> sameEntryForTesting;
 
 bool TreeWalk::couldNotLookAt(std::string_view relativePath) const
@@ -212,10 +192,18 @@ bool TreeWalk::couldNotLookAt(std::string_view relativePath) const
     // holds it as stored (#487); a backup made on a Mac holds it decomposed,
     // and the stick has it composed (#489).
     if (!unreadable.empty()) {
+        // The list only grows during a walk, or is set anew as a whole.
+        if (unreadableComposed.size() != unreadable.size() || unreadableComposedFrom.front() != unreadable.front()
+            || unreadableComposedFrom.back() != unreadable.back()) {
+            unreadableComposedFrom = {unreadable.front(), unreadable.back()};
+            unreadableComposed.clear();
+            for (const std::string &place : unreadable) {
+                unreadableComposed.push_back(application::composedPathSpelling(place));
+            }
+        }
         const std::string composed = application::composedPathSpelling(std::string(relativePath));
-        return std::any_of(unreadable.begin(), unreadable.end(), [&](const std::string &place) {
-            return covers(application::composedPathSpelling(place), composed);
-        });
+        return std::any_of(unreadableComposed.begin(), unreadableComposed.end(),
+                           [&](const std::string &place) { return covers(place, composed); });
     }
     return false;
 }
@@ -329,9 +317,9 @@ TreeWalk walkStickTree(const fs::path &root, application::CancellationToken canc
     // a \\?\ prefix that appears partway down the tree against a root
     // that does not have one.
 #if defined(__APPLE__)
-    const bool listedDecomposed = listsNamesDecomposed(rootNormalized);
+    const bool listedDecomposed = sameEntryForTesting || listsNamesDecomposed(rootNormalized);
 #else
-    const bool listedDecomposed = false;
+    const bool listedDecomposed = static_cast<bool>(sameEntryForTesting);
 #endif
     std::vector<WalkLevel> stack;
     {
@@ -418,7 +406,7 @@ TreeWalk walkStickTree(const fs::path &root, application::CancellationToken canc
             continue;
         }
         // Named as the stick has it, read by the name that was listed.
-        relative = prefix + storedName(name, listedDecomposed);
+        relative = prefix + storedName(full, name, listedDecomposed);
         if (fs::is_symlink(linkStatus)) {
             walk.skipped.push_back(relative + ": symbolic link");
             continue;

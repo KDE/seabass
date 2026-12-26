@@ -6,7 +6,8 @@
 # usage: macos_foreign_names.py out|back exfat|fat32 <raw device of a test image>
 # Writes the names another computer could have written and a Mac cannot: files
 # created as Cafx.mp3 and Cafex.mp3 are renamed in the raw directory entries to
-# "Café.mp3" with the accent composed and decomposed ("back" undoes it, so that
+# "Café.mp3" with the accent composed and decomposed, and the names of #489
+# below PAIRS ("back" undoes it, so that
 # a Mac can open them again to check their bytes). Run only by
 # macos_on_volume.sh, which checks that the device is its own image.
 import os
@@ -14,6 +15,11 @@ import struct
 import sys
 
 PAIRS = {'Cazx.mp3': 'CAF\u00c9.mp3', 'Cafx.mp3': 'Caf\u00e9.mp3', 'Cafex.mp3': 'Cafe\u0301.mp3'}
+# #489: single characters that our table does not compose and CoreFoundation's
+# NFC replaces (Angstrom sign, Ohm sign, a compatibility ideograph), a Korean
+# syllable stored composed, and a Hebrew letter Unicode never composes again.
+PAIRS.update({'Angx.mp3': '\u212b.mp3', 'Ohmx.mp3': '\u2126.mp3', 'Fa19x.mp3': '\ufa19.mp3',
+              'Hanx.mp3': '\ud55c.mp3', 'Shinx.mp3': '\ufb2c.mp3'})
 SIZE = 200 * 1024 * 1024
 
 
