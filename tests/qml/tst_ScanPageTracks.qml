@@ -2181,8 +2181,11 @@ TestCase {
         for (const width of [700, 1100]) {
             for (const sidebar of [true, false]) {
                 for (const search of [false, true]) {
-                    rows.push({tag: width + (sidebar ? ", sidebar" : "") + (search ? ", search" : ""),
-                               width: width, sidebar: sidebar, search: search});
+                    for (const wordy of [false, true]) {
+                        rows.push({tag: width + (sidebar ? ", sidebar" : "") + (search ? ", search" : "")
+                                        + (wordy ? ", longer words" : ""),
+                                   width: width, sidebar: sidebar, search: search, wordy: wordy});
+                    }
                 }
             }
         }
@@ -2190,7 +2193,8 @@ TestCase {
     }
     // Everything in the header is inside the page and beside the next, the
     // library picker whole on the right line. With room for it, nothing is
-    // left out or smaller than it is.
+    // left out or smaller than it is. With words half as long again, as a
+    // translation may have them, it all still fits.
     function test_theHeaderFitsItsWindow(data) {
         const w = createTemporaryObject(headerWindow, testCase, {width: data.width});
         verify(waitForRendering(w.contentItem));
@@ -2209,6 +2213,17 @@ TestCase {
             page.openSearch();
             tryCompare(findChild(page, "searchField"), "shownWidth", findChild(page, "searchField").openWidth);
         }
+        if (data.wordy) {
+            const longer = text => text + " " + text.substring(0, Math.ceil(text.length / 2));
+            for (const name of ["playlistSidebarButton", "sortByLabel"]) {
+                const worded = findChild(page, name);
+                worded.text = longer(worded.text);
+            }
+            const field = findChild(page, "searchField");
+            field.placeholderText = longer(field.placeholderText);
+        }
+        // Whatever has no room at 700, or for longer words, may give way.
+        const givesWay = data.width === 700 || data.wordy;
         waitForPolish(w);
         saveScreenshot(page, "browse-header-" + data.tag.replace(/, /g, "-"));
         const right = page.width - Theme.pageMargin;
@@ -2220,14 +2235,14 @@ TestCase {
                             "rowSizeSlider"]) {
             const item = findChild(page, name);
             if (!item.visible) {
-                verify(name === "searchField" ? !data.search : data.width === 700, name + " is there");
+                verify(name === "searchField" ? !data.search : givesWay, name + " is there");
                 continue;
             }
             const at = item.mapToItem(page, 0, 0).x;
             verify(at >= end && at + item.width <= right + 0.5, name + " from " + at + " to " + (at + item.width) + ", after " + end);
             end = at + item.width;
             const natural = name === "searchField" ? item.openWidth : item.implicitWidth;
-            verify(data.width === 700 ? item.width >= Math.min(natural, 40) : item.width >= natural - 0.5,
+            verify(givesWay ? item.width >= Math.min(natural, 40) : item.width >= natural - 0.5,
                    name + " is " + item.width + " wide of " + natural);
         }
     }

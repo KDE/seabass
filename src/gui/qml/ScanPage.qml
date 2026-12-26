@@ -5541,7 +5541,10 @@ Page {
                     // Grows out of the icon and back into it. Shown from the
                     // moment it opens, so it can take the keyboard then, and
                     // until it has closed all the way.
-                    readonly property real openWidth: Theme.scaled(260)
+                    // In a page 880 wide with the sidebar open the row takes
+                    // some of it back; what is left still holds the whole
+                    // hint in every style.
+                    readonly property real openWidth: Theme.scaled(310)
                     property real shownWidth: root.searchExpanded ? openWidth : 0
                     Behavior on shownWidth {
                         NumberAnimation { duration: Theme.shortTransitionDuration; easing.type: Easing.OutCubic }
