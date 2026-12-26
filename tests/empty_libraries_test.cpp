@@ -398,6 +398,39 @@ void survivesAPull()
               std::string("pull at ") + at + ": nothing is made where the stick was: " + nowhere.errorMessage);
     }
 
+    // Another stick at its place once the rekordbox side has its name: that
+    // one keeps its library.
+    const fs::path first = newStick("swapped");
+    const fs::path other = newStick("other");
+    put(other / "PIONEER" / "rekordbox" / "export.pdb", "somebody's library");
+    const auto others = treeOf(other);
+    infrastructure::local::emptyLibrariesStepForTesting() = [&](const std::string &step) {
+        if (step == "renamed PIONEER/rekordbox") {
+            fs::rename(first, pulled / "swapped away");
+            fs::rename(other, first);
+        }
+    };
+    const EmptyLibrariesResult swapped = create(first);
+    infrastructure::local::emptyLibrariesStepForTesting() = {};
+    check(treeOf(first) == others, "swapped: the other stick is as it was");
+    check(swapped.errorMessage.find("It may still have \"PIONEER/rekordbox\", \"Engine Library.seabass-new\".")
+              != std::string::npos,
+          "swapped: says what the first may have: " + swapped.errorMessage);
+
+    // A file that comes into an empty folder in the way, after the last look.
+    const fs::path late = newStick("late file");
+    fs::create_directories(late / "Engine Library" / "Music");
+    infrastructure::local::emptyLibrariesStepForTesting() = [&](const std::string &step) {
+        if (step == "renamed PIONEER/rekordbox") {
+            put(late / "Engine Library" / "Music" / "late.txt", "mine");
+        }
+    };
+    const EmptyLibrariesResult refused = create(late);
+    infrastructure::local::emptyLibrariesStepForTesting() = {};
+    check(!refused.errorMessage.empty() && fs::exists(late / "Engine Library" / "Music" / "late.txt")
+              && !fs::exists(late / "PIONEER"),
+          "late file: it stays and all of ours goes: " + refused.errorMessage);
+
     // Pulled before Create was pressed: a mount point is no stick.
     const fs::path mountPoint = pulled / "mount point";
     fs::create_directory(mountPoint);

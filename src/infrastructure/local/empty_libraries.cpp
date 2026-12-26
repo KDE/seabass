@@ -158,7 +158,7 @@ std::error_code renameFolder(const fs::path &from, const fs::path &to)
     fs::rename(from, to, ec);
 #ifdef _WIN32
     const auto until = std::chrono::steady_clock::now() + ReplaceRetryFor;
-    while (ec && fs::exists(from) && std::chrono::steady_clock::now() < until) {
+    for (std::error_code gone; ec && fs::exists(from, gone) && std::chrono::steady_clock::now() < until;) {
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
         fs::rename(from, to, ec);
     }
@@ -288,9 +288,20 @@ EmptyLibrariesResult createEmptyLibraries(const std::string &stickRoot, const Em
     bool madePioneer = false;
     // The stick as it was: what got its name goes back beside it first, so
     // that a removal cut short leaves no half library under a real name.
-    // Answers what would not go.
+    // Says what is still there, empty when nothing is.
     const auto takeBack = [&]() -> std::string {
         std::string left;
+        if (!(paths::folderIdentityOf(root) == stick.folder)) {
+            // The stick went, and what is at its place now may be another
+            // one, with a library of its own: nothing is removed there.
+            for (const Side &side : sides) {
+                const bool wasNamed = std::find(named.begin(), named.end(), side.folder) != named.end();
+                left += (left.empty() ? "\"" : ", \"") + side.shown + (wasNamed ? "\"" : std::string(BesideSuffix) + "\"");
+            }
+            return result.stickWritten && !left.empty()
+                       ? "The stick is not there any more, so nothing was removed from it. It may still have " + left + "."
+                       : std::string();
+        }
         for (const Side &side : sides) {
             std::error_code ec;
             const bool wasNamed = std::find(named.begin(), named.end(), side.folder) != named.end();
@@ -307,7 +318,7 @@ EmptyLibrariesResult createEmptyLibraries(const std::string &stickRoot, const Em
             std::error_code ec;
             fs::remove(root / "PIONEER", ec);  // only while it is empty
         }
-        return left;
+        return left.empty() ? left : left + " could not be removed from the stick again.";
     };
 
     reporter.start("Creating the libraries", 3);
@@ -374,11 +385,14 @@ EmptyLibrariesResult createEmptyLibraries(const std::string &stickRoot, const Em
         }
         for (const Side &side : sides) {
             std::error_code ec;
-            // An empty folder in the way goes: remove() takes no other.
+            // Empty folders in the way go. A file that came there since the
+            // last look stays, and its folder with it.
             if (lookAt(side.folder).isFolder()) {
                 std::vector<fs::path> folders{side.folder};
                 for (const auto &entry : fs::recursive_directory_iterator(side.folder)) {
-                    folders.push_back(entry.path());
+                    if (entry.symlink_status().type() == fs::file_type::directory) {
+                        folders.push_back(entry.path());
+                    }
                 }
                 for (auto it = folders.rbegin(); it != folders.rend(); ++it) {
                     fs::remove(*it, ec);
@@ -409,14 +423,13 @@ EmptyLibrariesResult createEmptyLibraries(const std::string &stickRoot, const Em
         const std::string left = takeBack();
         result.cancelled = left.empty();
         if (!left.empty()) {
-            result.errorMessage = "Stopped at your request, but " + left
-                                  + " could not be removed from the stick again. Delete it before you try again.";
+            result.errorMessage = "Stopped at your request. " + left + " Delete it before you try again.";
         }
     } catch (const std::exception &e) {
         const std::string left = takeBack();
         result.errorMessage = e.what();
         if (!left.empty()) {
-            result.errorMessage += " " + left + " could not be removed from the stick again.";
+            result.errorMessage += " " + left;
         }
     }
     return result;
