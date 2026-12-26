@@ -1075,8 +1075,10 @@ SeabassDialog {
             // Taller with both sides, each half a lane of its own; lower in
             // a window that would otherwise cut the pads off (#102).
             readonly property real wantedHeight: root.showingBoth ? Theme.scaled(320) : Theme.scaled(200)
-            readonly property real roomHeight: root.bodyRoom - titleRow.implicitHeight - minimap.implicitHeight
-                - cuePadBar.implicitHeight - footRow.keptHeight - 4 * popupBody.spacing
+            // Each rounded up, as the layout does.
+            readonly property real roomHeight: root.bodyRoom - Math.ceil(titleRow.implicitHeight)
+                - Math.ceil(minimap.implicitHeight) - Math.ceil(cuePadBar.implicitHeight) - Math.ceil(footRow.keptHeight)
+                - 4 * popupBody.spacing
             Layout.preferredHeight: Math.floor(Math.max(Theme.scaled(80), Math.min(area.wantedHeight, area.roomHeight)))
             clip: true
 

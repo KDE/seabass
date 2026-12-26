@@ -5559,6 +5559,10 @@ Page {
                     + (root.searchExpanded ? spacing + searchField.openWidth : 0) + 2 * spacing
                     + sortByLabel.implicitWidth + spacing + Theme.compactComboWidth + spacing + rowSizeControl.fullWidth
                 readonly property bool tight: naturalWidth > headerLayout.width
+                // What is left for the search field once the rest has given
+                // all the way.
+                readonly property real searchRoom: headerLayout.width - searchStart - searchButton.implicitWidth
+                    - 4 * spacing - sortCombo.leastWidth - rowSizeControl.leastWidth
                 spacing: 12
                 ToolButton {
                     id: sidebarButton
@@ -5576,9 +5580,10 @@ Page {
                     Layout.maximumWidth: root.playlistSidebarOpen
                                          ? Math.max(iconOnlyWidth, browseColumn.x - headerControlsRow.spacing)
                                          : implicitWidth
-                    // Closed, a long name gives way to the window's edge too.
+                    // Closed, a long name gives way to the window's edge too,
+                    // but not to nothing: the rest of the row has room to give.
                     Layout.fillWidth: !root.playlistSidebarOpen
-                    Layout.minimumWidth: root.playlistSidebarOpen ? -1 : iconOnlyWidth
+                    Layout.minimumWidth: root.playlistSidebarOpen ? -1 : Math.max(iconOnlyWidth, Math.min(implicitWidth, Theme.scaled(100)))
                     ToolTip.visible: hovered
                     ToolTip.text: root.playlistSidebarOpen ? "Collapse the playlist sidebar" : "Show the playlist sidebar"
                     onClicked: root.playlistSidebarOpen = !root.playlistSidebarOpen
@@ -5637,7 +5642,16 @@ Page {
                     Layout.fillWidth: true
                     Layout.preferredWidth: shownWidth
                     Layout.maximumWidth: shownWidth
-                    Layout.minimumWidth: Math.min(shownWidth, Theme.scaled(120))
+                    // The whole hint for as long as there is room for it, then
+                    // as much as there is: a fixed width here pushed the slider
+                    // out of a narrow window with a large font.
+                    TextMetrics {
+                        id: searchHint
+                        font: searchField.font
+                        text: searchField.placeholderText
+                    }
+                    Layout.minimumWidth: Math.min(shownWidth, Math.max(Theme.scaled(40), Math.min(headerControlsRow.searchRoom,
+                        Math.ceil(searchHint.advanceWidth) + leftPadding + Theme.tightSpacing)))
                     placeholderText: "Search title, artist, album, or genre..."
                     accessibleName: "Search tracks"
                     clearText: "Clear search"
@@ -5687,7 +5701,8 @@ Page {
                     // "Playlis...".
                     Layout.preferredWidth: Theme.compactComboWidth
                     Layout.fillWidth: true
-                    Layout.minimumWidth: Theme.scaled(90)
+                    readonly property real leastWidth: Theme.scaled(90)
+                    Layout.minimumWidth: leastWidth
                     Layout.maximumWidth: Theme.compactComboWidth
                     implicitWidth: Theme.compactComboWidth
                     // As tall as the library picker above it.

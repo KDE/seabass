@@ -19,6 +19,8 @@ RowLayout {
     // The word goes, and then the slider gives way, where there is no room.
     property bool labelShown: true
     readonly property real fullWidth: zoomLabel.implicitWidth + root.spacing + slider.implicitWidth
+    // Without the word, the slider at its shortest.
+    readonly property real leastWidth: slider.Layout.minimumWidth
     spacing: Theme.tightSpacing
 
     Label {
