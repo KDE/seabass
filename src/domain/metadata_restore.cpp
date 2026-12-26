@@ -494,7 +494,7 @@ bool MetadataRestoreProposal::rekordboxTakesCues() const
 
 bool MetadataRestoreProposal::metadataGoes(bool withAnalysis) const
 {
-    if (ratingOffered || commentOffered) {
+    if (ratingOffered || commentOffered || genreOffered) {
         return true;
     }
     const auto &rows = stickTrack.catalogRows;
@@ -688,7 +688,8 @@ int MetadataRestoreProposal::startCuesReplaced() const
 
 std::vector<MetadataRestoreProposal> planMetadataRestore(const std::vector<Track> &stickTracks,
                                                           const std::vector<Track> &storedTracks,
-                                                          std::int64_t stickModifiedAt, bool everyMatch)
+                                                          std::int64_t stickModifiedAt, bool everyMatch,
+                                                          const GenreSame &sameGenre)
 {
     std::vector<MetadataRestoreProposal> proposals;
 
@@ -844,6 +845,37 @@ std::vector<MetadataRestoreProposal> planMetadataRestore(const std::vector<Track
         if (takeIncomingComment(stored->comment, stick->comment, storedAt.comment, stickModifiedAt)) {
             proposal.commentOffered = true;
             proposal.comment = stored->comment;
+        }
+
+        // ---- genre ----
+        // Into Engine alone, and only into a gap (#368): never over a genre
+        // Engine has, so neither a conflict nor anything replaced, and never
+        // where a genre could not be read. Where rekordbox has another, Sync
+        // brings that one.
+        // None backed up and none kept alike leave it: genreUnread has "".
+        if (!stored->genre.empty() && !stick->genreUnread) {
+            const auto same = [&](const std::string &a, const std::string &b) { return sameGenre ? sameGenre(a, b) : a == b; };
+            bool engineRow = false;
+            bool engineHasOne = false;
+            std::vector<const CatalogRowRef *> rekordbox;
+            for (const CatalogRowRef &row : rows) {
+                if (row.format == "engine") {
+                    engineRow = true;
+                    engineHasOne = engineHasOne || !row.genre.empty();
+                } else if (!row.genre.empty()) {
+                    rekordbox.push_back(&row);
+                }
+            }
+            // export.pdb's spelling first, as Sync writes it.
+            std::stable_partition(rekordbox.begin(), rekordbox.end(), [](const CatalogRowRef *row) { return row->format == "rekordbox"; });
+            if (engineRow && !engineHasOne) {
+                if (std::all_of(rekordbox.begin(), rekordbox.end(), [&](const CatalogRowRef *row) { return same(row->genre, stored->genre); })) {
+                    proposal.genreOffered = true;
+                    proposal.genre = rekordbox.empty() ? stored->genre : rekordbox.front()->genre;
+                } else {
+                    proposal.genreToSync = true;
+                }
+            }
         }
 
         if (everyMatch || proposal.offersAnything()) {

@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "domain/cue_origins.hpp"
+#include "domain/metadata_merge.hpp"
 #include "domain/replaced_values.hpp"
 #include "domain/track.hpp"
 
@@ -237,11 +238,17 @@ struct MetadataRestoreProposal
     bool commentOffered = false;
     bool commentConflict = false;
 
-    // The genre to write, "" for none (#368). Set only by Sync after
-    // rekordbox Export so far, and written into Engine alone: a rekordbox
-    // or OneLibrary restore ignores it.
+    // The genre to write, "" for none (#368), into Engine alone: a
+    // rekordbox or OneLibrary restore ignores it. Set by Sync after
+    // Rekordbox Export, and by planMetadataRestore() only to fill a gap:
+    // Engine's row has none and its genre could be read, the backup has
+    // one, and rekordbox has none or the same one (sameGenre), whose very
+    // spelling is then written so the libraries agree byte for byte.
     std::string genre;
     bool genreOffered = false;
+    // The backup has a genre Engine lacks, and rekordbox has another one:
+    // nothing is offered, as bringing rekordbox's is Sync's.
+    bool genreToSync = false;
 
     // Apart from the fields above: filled in, and offered, only once the
     // person chooses beat grids and waveforms.
@@ -374,6 +381,9 @@ struct MetadataRestoreProposal
 // catalogs were last written, in seconds since the epoch (0 if unknown);
 // the stored side brings its own Track::datesOfFields().
 //
+// `sameGenre` is application::sameGenre, by which two genres are one (#368);
+// unset, every other spelling is another genre.
+//
 // Returns only proposals that offer something. A track already carrying
 // everything the store has is not a decision anyone needs to make.
 // An Engine streaming link on the stick is never one: it has no catalog
@@ -384,7 +394,8 @@ struct MetadataRestoreProposal
 // the stick's carry them all the same (offerCuesWhereLost()).
 std::vector<MetadataRestoreProposal> planMetadataRestore(const std::vector<Track> &stickTracks,
                                                           const std::vector<Track> &storedTracks,
-                                                          std::int64_t stickModifiedAt, bool everyMatch = false);
+                                                          std::int64_t stickModifiedAt, bool everyMatch = false,
+                                                          const GenreSame &sameGenre = {});
 
 // ---- narrowing a restore to one stick's backup, or one playlist ------
 //

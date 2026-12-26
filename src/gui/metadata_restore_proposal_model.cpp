@@ -228,7 +228,8 @@ QString restoreSummaryFor(const MetadataRestoreProposal &proposal, int copiesOnS
     for (const auto &row : rows) {
         const QString name = catalogName(row.format);
         const bool written = proposal.ratingOffered || proposal.commentOffered
-                             || (row.format == "engine" ? proposal.cuesGoTo(row, withAnalysis) : rekordboxCues);
+                             || (row.format == "engine" ? proposal.cuesGoTo(row, withAnalysis) || proposal.genreOffered
+                                                        : rekordboxCues);
         if (written && !catalogs.contains(name)) {
             catalogs << name;
         }
@@ -251,6 +252,9 @@ QString restoreSummaryFor(const MetadataRestoreProposal &proposal, int copiesOnS
     }
     if (proposal.commentOffered && commentHasSomewhereToGo) {
         what << QStringLiteral("a comment");
+    }
+    if (proposal.genreOffered) {
+        what << QStringLiteral("the genre “%1”").arg(QString::fromStdString(proposal.genre).simplified());
     }
 
     QString text;
@@ -293,6 +297,15 @@ QString restoreSummaryFor(const MetadataRestoreProposal &proposal, int copiesOnS
     }
     if (proposal.commentOffered && !commentHasSomewhereToGo) {
         text += QStringLiteral(" Its comment stays behind: DeviceLibrary has no room to add one.");
+    }
+    const QString engineName = catalogName("engine");
+    if (proposal.genreOffered && catalogs.size() > 1) {
+        text += QStringLiteral(" The genre goes only to %1.").arg(engineName);
+    }
+    if (proposal.genreToSync) {
+        text += QStringLiteral(" The genre in the backup stays out of %1, as rekordbox has another: Sync after rekordbox "
+                               "Export brings rekordbox's genre.")
+                    .arg(engineName);
     }
     if (copiesOnStick > 1) {
         const int others = copiesOnStick - 1;
@@ -802,6 +815,7 @@ void RestoreProposalListModel::setAnalysisOffers(std::vector<MetadataRestoreProp
             }
             offers[i].ratingOffered = false;
             offers[i].commentOffered = false;
+            offers[i].genreOffered = false;
             m_proposals.push_back(std::move(offers[i]));
             m_stagedChanges.emplace_back();
         }
@@ -859,7 +873,7 @@ void RestoreProposalListModel::landed(int index, bool metadata, bool analysis)
             proposal.cuesOnlyTo.clear();
             proposal.cuesOffered = proposal.cuesOfferedWithAnalysis = proposal.cuesConflict = proposal.cuesFillAGap = false;
         }
-        proposal.ratingOffered = proposal.commentOffered = false;
+        proposal.ratingOffered = proposal.commentOffered = proposal.genreOffered = false;
     }
     if (analysis) {
         for (const auto &row : proposal.stickTrack.catalogRows) {

@@ -1602,5 +1602,78 @@ int main()
         std::cout << "case replaced, names (one that goes is told and holds the row back) OK\n";
     }
 
+    // ---- the genre: into Engine, and only into a gap (#368) ---------------
+    {
+        const seabass::domain::GenreSame same = [](std::string_view a, std::string_view b) {
+            const auto fold = [](std::string_view text) {
+                std::string out;
+                for (const char c : text) {
+                    if (c != ' ') {
+                        out += static_cast<char>(c >= 'A' && c <= 'Z' ? c + 32 : c);
+                    }
+                }
+                return out;
+            };
+            return fold(a) == fold(b);
+        };
+        Track stored = storedTrack("Genre");
+        stored.genre = "House";
+        // The stick's rows: export.pdb, OneLibrary and Engine, with their genres.
+        const auto onStick = [](const std::string &pdb, const std::string &one, const std::string &engine, bool withEngine = true) {
+            Track stick = stickTrack("Genre");
+            stick.catalogRows = {{.format = "rekordbox", .sourceId = "1", .genre = pdb}, {.format = "onelibrary", .sourceId = "2", .genre = one}};
+            if (withEngine) {
+                stick.catalogRows.push_back({.format = "engine", .sourceId = "3", .genre = engine});
+            }
+            stick.genre = !pdb.empty() ? pdb : !one.empty() ? one : engine;
+            return stick;
+        };
+        const auto planned = [&](const Track &stick, const Track &backup) {
+            return planMetadataRestore({stick}, {backup}, StickWrittenRecently, false, same);
+        };
+
+        // No rekordbox genre: the backup's, however old it is, as a gap.
+        auto offer = planned(onStick("", "", ""), stored);
+        assert(offer.size() == 1 && offer[0].genreOffered && offer[0].genre == "House" && !offer[0].genreToSync);
+        assert(offer[0].offersAnything() && offer[0].metadataGoes(false) && offer[0].ticksMetadata()
+               && offer[0].metadataCanBeTicked(false) && offer[0].tickable() && "a genre alone is ticked");
+        assert(!offer[0].replaced(false).any() && !offer[0].replaced(false).conflict && "a gap: Select All takes it");
+        Track noRekordbox = onStick("", "", "");
+        noRekordbox.catalogRows.erase(noRekordbox.catalogRows.begin(), noRekordbox.catalogRows.begin() + 2);
+        assert(planned(noRekordbox, stored).size() == 1 && planned(noRekordbox, stored)[0].genre == "House");
+        // rekordbox has it in another spelling: rekordbox's spelling.
+        offer = planned(onStick("house ", "HOUSE", ""), stored);
+        assert(offer.size() == 1 && offer[0].genreOffered && offer[0].genre == "house " && "export.pdb's very spelling");
+        offer = planned(onStick("", "HOUSE", ""), stored);
+        assert(offer.size() == 1 && offer[0].genre == "HOUSE");
+        Track oneLibraryFirst = onStick("house ", "HOUSE", "");
+        std::swap(oneLibraryFirst.catalogRows[0], oneLibraryFirst.catalogRows[1]);
+        offer = planned(oneLibraryFirst, stored);
+        assert(offer.size() == 1 && offer[0].genre == "house " && "export.pdb's, whichever row comes first");
+        // rekordbox has another: nothing, Sync brings that one.
+        offer = planMetadataRestore({onStick("Techno", "", "")}, {stored}, StickWrittenRecently, true, same);
+        assert(offer.size() == 1 && !offer[0].genreOffered && offer[0].genreToSync && !offer[0].offersAnything());
+        assert(planned(onStick("House", "Techno", ""), stored).empty() && "either of its libraries");
+        // Engine has one: never replaced, whichever.
+        for (const std::string &engines : {"Techno", "House", "house"}) {
+            const auto kept = planMetadataRestore({onStick("", "", engines)}, {stored}, StickWrittenLongAgo, true, same);
+            assert(kept.size() == 1 && !kept[0].genreOffered && !kept[0].genreToSync && !kept[0].replaced(false).any());
+        }
+        // Unknown is never none: not where the stick's genre could not be read,
+        // nor where the backup has none, or none kept; and not without Engine.
+        Track unread = onStick("", "", "");
+        unread.genreUnread = true;
+        assert(planned(unread, stored).empty());
+        Track none = stored;
+        none.genre.clear();
+        assert(planned(onStick("", "", ""), none).empty());
+        none.genreUnread = true;
+        assert(planned(onStick("", "", ""), none).empty());
+        assert(planned(onStick("", "", "", false), stored).empty() && "Engine alone takes a genre");
+        // Unset, the exact spelling: rekordbox's other spelling counts as another.
+        assert(planMetadataRestore({onStick("house", "", "")}, {stored}, StickWrittenRecently).empty());
+        std::cout << "case genre (into Engine, and only into a gap) OK\n";
+    }
+
     return 0;
 }

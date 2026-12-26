@@ -17,6 +17,7 @@
 #include <stdexcept>
 #include <utility>
 
+#include "application/genre_spelling.hpp"
 #include "application/phased_progress.hpp"
 #include "application/use_cases/collapse_catalog_rows.hpp"
 #include "domain/metadata_merge.hpp"
@@ -45,6 +46,12 @@ using infrastructure::local::MetadataStore;
 
 namespace
 {
+
+// Two genres that are one for Sync are one for a restore (#368).
+bool sameGenre(std::string_view a, std::string_view b)
+{
+    return application::sameGenre(a, b);
+}
 
 // The catalogs' rows folded into files first, so a track three catalogs
 // list is one proposal carrying all three rows -- not three proposals,
@@ -260,7 +267,7 @@ MetadataRestoreAnalysisResult runAnalysisTask(QString libraryPath, int stickTrac
         }
         const auto sources = store.stickSourcesByTrackId();
         auto matched = domain::planMetadataRestore(*stickTracks, store.readAll(),
-                                                   catalogsLastModified(libraryPath.toStdString()), true);
+                                                   catalogsLastModified(libraryPath.toStdString()), true, sameGenre);
         infrastructure::local::AnalysisRestorePlanner planner(store, *stickTracks,
                                                               pathFromQString(libraryPath).parent_path(), from, saveWaits);
         result.sticks = store.analysisSticks();
@@ -404,7 +411,7 @@ MetadataRestoreTaskResult runScanTask(QString libraryPath, std::string stick, st
         // where it does the answer turns on it, so it is read from the
         // files rather than assumed.
         result.proposals =
-            domain::planMetadataRestore(stickTracks, storedTracks, catalogsLastModified(libraryPath.toStdString()));
+            domain::planMetadataRestore(stickTracks, storedTracks, catalogsLastModified(libraryPath.toStdString()), false, sameGenre);
 
         // Tracks whose cues genuinely differ from the stored ones,
         // whichever side the rule then chose. How many of those the stick
@@ -1386,6 +1393,8 @@ std::vector<std::unique_ptr<PendingChange>> MetadataRestoreController::changesFo
             forRow.cuesOffered = false;
             forRow.cues.clear();
         }
+        // The genre goes into Engine alone (#368).
+        forRow.genreOffered = forRow.genreOffered && row.format == "engine";
         if (!proposal.writesRow(row) || !forRow.offersAnything()) {
             continue;
         }

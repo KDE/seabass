@@ -540,5 +540,40 @@ int main(int argc, char **argv)
         std::cout << "case 9 (a track changed since it was chosen keeps its mark when read again) OK\n";
     }
 
+    // ---- case 10: a genre goes into Engine DJ alone, and is said so (#368)
+    {
+        MetadataRestoreProposal genre = proposal("11", "Genre.mp3", {"rekordbox", "engine"});
+        genre.genreOffered = true;
+        genre.genre = "Deep House";
+        MetadataRestoreProposal engineOnly = proposal("12", "Engine.mp3", {"engine"});
+        engineOnly.genreOffered = true;
+        engineOnly.genre = "Techno";
+        MetadataRestoreProposal toSync = proposal("13", "Sync.mp3", {"rekordbox", "engine"});
+        toSync.ratingOffered = true;
+        toSync.rating = 3;
+        toSync.genreToSync = true;
+        RestoreProposalListModel model;
+        model.setProposals({genre, engineOnly, toSync});
+        const QString genreSays = summaryAtRow(model, 0);
+        assert(genreSays == QStringLiteral("Restoring puts the genre “Deep House” from the backup on this track, in Engine DJ.")
+               && "a genre alone touches Engine DJ alone");
+        assert(summaryAtRow(model, 1) == QStringLiteral("Restoring puts the genre “Techno” from the backup on this track, in Engine DJ."));
+        genre.ratingOffered = true;
+        genre.rating = 2;
+        model.setProposals({genre});
+        assert(summaryAtRow(model, 0)
+               == QStringLiteral("Restoring puts a 2-star rating and the genre “Deep House” from the backup on this track, "
+                                 "in DeviceLibrary and Engine DJ. The genre goes only to Engine DJ."));
+        model.setProposals({toSync});
+        assert(summaryAtRow(model, 0).endsWith(
+            QStringLiteral(" The genre in the backup stays out of Engine DJ, as rekordbox has another: Sync after rekordbox "
+                           "Export brings rekordbox's genre.")));
+        // Restored, it offers it no more.
+        model.setProposals({engineOnly});
+        model.landed(0, true, false);
+        assert(!model.proposals()[0].genreOffered);
+        std::cout << "case 10 (a genre goes into Engine DJ alone, and is said so) OK\n";
+    }
+
     return 0;
 }
