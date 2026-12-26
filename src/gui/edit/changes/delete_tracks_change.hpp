@@ -7,6 +7,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <set>
@@ -118,6 +119,8 @@ public:
     ChangeOutcome apply(SaveContext &ctx) override;
 
 private:
+    // The directory the stick's libraries are in.
+    std::filesystem::path stickRootPath() const;
     bool has(const std::string &format) const;
 
     QString m_pioneerRoot;

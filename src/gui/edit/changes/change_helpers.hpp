@@ -7,11 +7,13 @@
 #include <QString>
 
 #include <cstdint>
+#include <filesystem>
 #include <map>
 #include <set>
 #include <string>
 #include <vector>
 
+#include "domain/engine_update_planning.hpp"
 #include "domain/library_consistency.hpp"
 #include "domain/track_scope.hpp"
 #include "domain/track.hpp"
@@ -524,5 +526,17 @@ QString rowNotToldAdvice(const QString &then);
 std::string rowNotToldReason(const std::set<std::string> &formats, const QString &then);
 // For an edit that was made, in the file's own rows, beside such a row.
 void noteRowsNotTold(SaveContext &ctx, const QString &title, const std::set<std::string> &formats);
+
+// `tracks` were deleted from the stick: noted there for Sync after
+// rekordbox Export (infrastructure/local/deleted_tracks_record.hpp), under
+// `label`'s undo copy. False, with `why`, when the note cannot be written.
+bool noteThatTheyWereDeleted(SaveContext &ctx, const std::filesystem::path &stickRoot,
+                             const std::vector<domain::DeletedTrack> &tracks, const std::string &label, std::string *why);
+
+// The DJ put the track of `filePath` on the stick, or into Engine, again:
+// such a note of it goes. The stick's notes are read once a save. One that
+// cannot be taken away is logged and fails nothing: Sync asks about a track
+// only while Engine does not have it.
+void forgetThatItWasDeleted(SaveContext &ctx, const std::string &filePath, const std::string &label);
 
 }  // namespace seabass::gui

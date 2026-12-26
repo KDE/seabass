@@ -2271,6 +2271,8 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
                 ctx.log().record(std::string(Label) + ": " + note.toStdString());
             }
         }
+        // Another copy of it at the place of a deleted one, by the DJ's choice.
+        forgetThatItWasDeleted(ctx, destination, Label);
         ctx.log().record(std::string(Label) + ": imported \"" + track.title + "\" from " + pathToUtf8(pathFromUtf8(source).filename()) + " to "
                          + track.stickPath + " (" + std::to_string(copied.bytes) + " bytes): DeviceLibrary id "
                          + std::to_string(m_deviceLibraryId) + ", OneLibrary id " + std::to_string(m_oneLibraryId)

@@ -46,6 +46,7 @@
 #include "gui/edit/changes/add_engine_track_change.hpp"
 #include "infrastructure/engine/engine_import_state.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
+#include "infrastructure/local/deleted_tracks_record.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #if defined(SEABASS_HAVE_TAGLIB)
 #include "infrastructure/audio/taglib_metadata_probe.hpp"
@@ -301,20 +302,32 @@ int main(int argc, char **argv)
                      "file it wrote is gone) OK\n";
     }
 
-    // 3. A stick already level: save and Undo, byte for byte.
+    // 3. A stick already level: save and Undo, byte for byte. The track was
+    //    deleted from the stick once: taken again, the note of that goes,
+    //    another track's stays, and Undo has both back.
     {
         const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, "add_engine_track_level");
         std::string error;
         assert(infrastructure::engine::markRekordboxLibraryImported(stick.engineUtf8(), 15132, &error));
         const std::string before = testing::fileBytes(pathFromUtf8(stick.db));
+        const fs::path companion = infrastructure::paths::stickRekordboxBaselineMore(stick.root);
+        fs::create_directories(companion.parent_path());
+        assert(infrastructure::local::noteTracksDeleted(stick.root,
+                                                        {{"2026-12-25", "Hand Built", "Level", 4, "Music/Level.wav"},
+                                                         {"2026-12-25", "Hand Built", "Other", 4, "Music/Other.wav"}},
+                                                        [](const std::string &) {}, &error));
+        const std::string notesBefore = testing::fileBytes(companion);
         auto change = std::make_shared<AddEngineTrackChange>(stick.enginePath(), rekordboxRow(stick, "Level", false),
                                                              probe, 1);
         const SaveLoopResult saved = testing::saveChanges({change}, stick.pioneerPath(), stick.enginePath());
         assert(saved.error.isEmpty() && saved.appliedIds.size() == 1 && change->createdId() == 1575);
         assert(testing::fileBytes(pathFromUtf8(stick.db)) != before);
+        const auto notes = infrastructure::local::deletedTracks(stick.root);
+        assert(notes.size() == 1 && notes[0].title == "Other");
         const SaveLoopResult undone = testing::undoSave(saved, stick.pioneerPath(), stick.enginePath());
         assert(undone.error.isEmpty());
         assert(testing::fileBytes(pathFromUtf8(stick.db)) == before && "Undo puts m.db back byte for byte");
+        assert(testing::fileBytes(companion) == notesBefore && "and the notes of what was deleted");
         std::cout << "case 3 (on a level stick, Undo restores m.db byte for byte) OK\n";
 
         // A save big enough to go through a scratch copy of m.db: the row

@@ -25,6 +25,7 @@
 #include <string>
 #include <vector>
 
+#include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/local/gzip_text.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "scratch_path.hpp"
@@ -60,7 +61,8 @@ bool holds(const std::vector<domain::DeletedTrack> &tracks, const std::string &p
 
 int main()
 {
-    const fs::path root = testing::uniqueScratchPath("deleted_tracks_record_test");
+    const fs::path root = testing::scratchRoot() / "deleted_tracks_record_test";
+    fs::remove_all(root);
     fs::create_directories(root);
     const fs::path file = infrastructure::paths::stickRekordboxBaselineMore(root);
     std::string error;
@@ -110,7 +112,9 @@ int main()
     // 6.
     const std::string newer = [] {
         std::string problem;
-        return gzipBytes("seabass-rekordbox-baseline-more\t2\t\tSeabass 9\n", &problem).value();
+        const std::string body = "seabass-rekordbox-baseline-more\t2\t\tSeabass 9\n";
+        return gzipBytes(body + "#sha256\t" + infrastructure::hashing::toHex(infrastructure::hashing::Sha256::of(body)) + "\n", &problem)
+            .value();
     }();
     std::ofstream(file, std::ios::binary) << newer;
     writes = 0;

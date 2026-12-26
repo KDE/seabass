@@ -7,8 +7,10 @@
 // exportLibrary.db, Engine's m.db) and a file on "the computer" beside
 // it:
 // 1. the file lands on the stick, byte for byte, and every library's own
-//    reader lists the track with what the one description said;
-// 2. Undo Last Save takes the rows and the file away again;
+//    reader lists the track with what the one description said, and the
+//    note that a track was once deleted from that place goes;
+// 2. Undo Last Save takes the rows and the file away again, and has the
+//    note back;
 // 3. a library that refuses its row after the file was copied and
 //    export.pdb written fails the change, and the save loop puts all of
 //    it back: no file, no row anywhere;
@@ -61,6 +63,7 @@
 #include "infrastructure/engine/engine_cue_timeline.hpp"
 #include "infrastructure/engine/libdjinterop_beat_grid_reader.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
+#include "infrastructure/local/deleted_tracks_record.hpp"
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
@@ -234,6 +237,13 @@ int main(int argc, char **argv)
         assert(before.deviceLibrary > 1000 && before.oneLibrary > 1000 && before.engine > 1000);
         const fs::path destination = stick.root / "Contents" / "Hand Built" / "From Disk" / pathFromUtf8("04 Imported S\xc3\xb6ng.flac");
         assert(!fs::exists(destination));
+        const fs::path companion = infrastructure::paths::stickRekordboxBaselineMore(stick.root);
+        fs::create_directories(companion.parent_path());
+        std::string noteError;
+        assert(infrastructure::local::noteTracksDeleted(
+            stick.root, {{"2026-12-25", "Hand Built", "Imported", 200, stickPath.substr(1)}, {"2026-12-25", "A", "Other", 4, "Contents/Other.mp3"}},
+            [](const std::string &) {}, &noteError));
+        const std::string notesBefore = testing::fileBytes(companion);
 
         auto change = std::make_shared<ImportTrackChange>(pathToUtf8(source), pathToQString(stick.root), stick.pioneerPath(),
                                                           stick.enginePath(), description(stickPath), AllThree, 1);
@@ -298,6 +308,8 @@ int main(int argc, char **argv)
             assert(row[0][5] == std::to_string(sourceBytes.size()) && "the size is the copy's, not a tag's");
             assert(row[0][6] == "../Contents/Hand Built/From Disk/04 Imported S\xc3\xb6ng.flac");
         }
+        const auto notes = infrastructure::local::deletedTracks(stick.root);
+        assert(notes.size() == 1 && notes[0].title == "Other" && "the note of that place is gone, another's stays");
         std::cout << "case 1 (the file on the stick byte for byte; the track in all three libraries, the same in each) OK\n";
 
         const SaveLoopResult undone = testing::undoSave(saved, stick.pioneerPath(), stick.enginePath());
@@ -306,6 +318,7 @@ int main(int argc, char **argv)
         assert(countsOf(stick) == before);
         assert(testing::fileBytes(pdb) == pdbBefore && "export.pdb is its own bytes again");
         assert(testing::fileBytes(source) == sourceBytes);
+        assert(testing::fileBytes(companion) == notesBefore && "and the notes of what was deleted");
         std::cout << "case 2 (Undo: no file on the stick, no row in any library) OK\n";
     }
 

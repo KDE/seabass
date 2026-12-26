@@ -14,8 +14,11 @@
 #include <stdexcept>
 #include <utility>
 
+#include <QDate>
+
 #include "application/path_key.hpp"
 #include "application/use_cases/find_unreferenced_files.hpp"
+#include "application/use_cases/plan_engine_update.hpp"
 #include "application/use_cases/tracks_to_delete.hpp"
 #include "domain/sync_planning.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
@@ -93,6 +96,38 @@ std::string keyOf(ReadersPath &&readersPath)
     } catch (const std::exception &) {
         return {};
     }
+}
+
+// `entry` as the stick had it, for the note that it was deleted: by
+// rekordbox's row where there is one, since rekordbox's next export is what
+// it is held against.
+domain::DeletedTrack deletedTrackOf(const DeleteTracksChange::Entry &entry, const std::string &stickRoot)
+{
+    domain::DeletedTrack track;
+    track.date = QDate::currentDate().toString(Qt::ISODate).toStdString();
+    track.artist = entry.artist;
+    track.title = entry.title;
+    std::string file = entry.filePath;
+    bool read = false;
+    for (const char *format : {"rekordbox", "onelibrary", "engine"}) {
+        for (const domain::Track &row : entry.rows) {
+            const bool standIn = std::find(entry.standIns.begin(), entry.standIns.end(), row.format) != entry.standIns.end();
+            if (row.format != format || standIn || row.filePath.empty()) {
+                continue;
+            }
+            if (!read) {
+                track.artist = row.artist;
+                track.title = row.title;
+                file = row.filePath;
+                read = true;
+            }
+            if (track.lengthSeconds <= 0.0) {
+                track.lengthSeconds = row.durationSeconds;
+            }
+        }
+    }
+    track.stickRelativePath = application::stickRelativePathOf(file, stickRoot);
+    return track;
 }
 
 // The ids `byKey` holds for `key`, none when it holds none.
@@ -231,7 +266,15 @@ std::vector<BackupTarget> DeleteTracksChange::filesToBackup(SaveContext &) const
     if (has("engine")) {
         targets.push_back({engineDbOf(m_enginePath.toStdString()), Label});
     }
+    BackupTarget noted{pathToUtf8(infrastructure::paths::stickRekordboxBaselineMore(stickRootPath())), Label};
+    noted.removeOnRestoreIfAbsent = true;
+    targets.push_back(std::move(noted));
     return targets;
+}
+
+std::filesystem::path DeleteTracksChange::stickRootPath() const
+{
+    return pathFromUtf8((m_pioneerRoot.isEmpty() ? m_enginePath : m_pioneerRoot).toStdString()).parent_path();
 }
 
 void DeleteTracksChange::beforeSave(SaveContext &ctx)
@@ -479,7 +522,7 @@ ChangeOutcome DeleteTracksChange::apply(SaveContext &ctx)
 
         // The pending-deletions list is put back with the databases if this
         // change fails partway.
-        const std::filesystem::path stickRoot = pioneer.empty() ? pathFromUtf8(engine).parent_path() : pathFromUtf8(pioneer).parent_path();
+        const std::filesystem::path stickRoot = stickRootPath();
         const std::string manifestPath = pathToUtf8(infrastructure::paths::stickPendingDeletions(stickRoot));
         ctx.protectForThisChange(manifestPath);
         infrastructure::cleanup::PendingDeletionManifest manifest(manifestPath, pathToUtf8(stickRoot));
@@ -544,6 +587,7 @@ ChangeOutcome DeleteTracksChange::apply(SaveContext &ctx)
             engineSession->noteItemApplied();
         }
 
+        std::vector<domain::DeletedTrack> noted;
         // Each file whose rows actually went, on the list for Delete
         // Orphaned Files, naming the backup of a database it came out of.
         for (size_t i = 0; i < doomed.size(); ++i) {
@@ -572,8 +616,21 @@ ChangeOutcome DeleteTracksChange::apply(SaveContext &ctx)
             }
             deletedFiles.emplace(application::normalizedPathKey(e->filePath), e->filePath);
             ++m_deleted;
+            if (auto track = deletedTrackOf(*e, pathToUtf8(stickRoot)); !track.stickRelativePath.empty()) {
+                noted.push_back(std::move(track));
+            }
             ctx.log().record(std::string(Label) + ": removed \"" + e->title + "\" (" + e->filePath
                              + ") from every library that listed it; the file waits on the pending-deletions list");
+        }
+
+        // For Sync after rekordbox Export, when rekordbox puts them back.
+        // The tracks are deleted either way, so a note that cannot be
+        // written is said and fails nothing.
+        std::string why;
+        if (!noted.empty() && !noteThatTheyWereDeleted(ctx, stickRoot, noted, Label, &why)) {
+            ctx.log().record(std::string(Label) + ": not noted as deleted: " + why);
+            ctx.addSummaryNote(QStringLiteral("Seabass could not note on the stick what you deleted. If rekordbox exports it "
+                                              "again, Sync after rekordbox Export offers it as a new track: untick it there."));
         }
     } catch (const std::exception &e) {
         return ChangeOutcome::failure(QString::fromStdString(e.what()));

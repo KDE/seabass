@@ -31,6 +31,7 @@
 #include "infrastructure/engine/engine_blob_check.hpp"
 #include "infrastructure/engine/engine_cue_timeline.hpp"
 #include "infrastructure/local/cached_sample_rates.hpp"
+#include "infrastructure/local/deleted_tracks_record.hpp"
 #include "infrastructure/paths/presence.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -1198,6 +1199,50 @@ infrastructure::rekordbox::PdbRowWriter &sharedPdbRows(SaveContext &ctx, const F
         held.writer->emplace(pdb);
     }
     return **held.writer;
+}
+
+namespace
+{
+
+constexpr const char *DeletedNotesKey = "deleted-tracks:noted";
+using DeletedNotes = std::vector<domain::DeletedTrack>;
+
+}  // namespace
+
+bool noteThatTheyWereDeleted(SaveContext &ctx, const std::filesystem::path &stickRoot,
+                             const std::vector<domain::DeletedTrack> &tracks, const std::string &label, std::string *why)
+{
+    const auto beforeWrite = [&](const std::string &file) { ctx.backupOnceRemovable(file, label); };
+    if (!infrastructure::local::noteTracksDeleted(stickRoot, tracks, beforeWrite, why)) {
+        return false;
+    }
+    if (auto *notes = ctx.sharedForWholeSaveIfPresent<DeletedNotes>(DeletedNotesKey)) {
+        notes->insert(notes->end(), tracks.begin(), tracks.end());
+    }
+    return true;
+}
+
+void forgetThatItWasDeleted(SaveContext &ctx, const std::string &filePath, const std::string &label)
+{
+    const std::string root = ctx.stickRoot();
+    const std::string relative = application::stickRelativePathOf(filePath, root);
+    if (relative.empty()) {
+        return;
+    }
+    const std::filesystem::path stickRoot = pathFromUtf8(root);
+    const auto &notes = ctx.sharedForWholeSave<DeletedNotes>(DeletedNotesKey, [&] {
+        return std::make_unique<DeletedNotes>(infrastructure::local::deletedTracks(stickRoot));
+    });
+    if (std::none_of(notes.begin(), notes.end(), [&](const domain::DeletedTrack &track) {
+            return infrastructure::local::sameDeletedFile(track.stickRelativePath, relative);
+        })) {
+        return;
+    }
+    std::string why;
+    if (!infrastructure::local::forgetTrackDeleted(
+            stickRoot, relative, [&](const std::string &file) { ctx.backupOnceRemovable(file, label); }, &why)) {
+        ctx.log().record(label + ": still noted as deleted: " + why);
+    }
 }
 
 }  // namespace seabass::gui

@@ -10,6 +10,7 @@
 
 #include "twin_files_fixture.hpp"
 
+#include <QDate>
 #include <QCoreApplication>
 #include <QSignalSpy>
 #include <QString>
@@ -35,6 +36,8 @@
 
 #include "application/path_key.hpp"
 #include "application/ports/cancellation_token.hpp"
+#include "application/use_cases/plan_engine_update.hpp"
+#include "domain/engine_update_planning.hpp"
 #include "domain/rekordbox_baseline.hpp"
 #include "gui/cleanup_controller.hpp"
 #include "gui/edit/changes/delete_tracks_change.hpp"
@@ -49,7 +52,12 @@
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
 #include "infrastructure/cleanup/unused_files_scan.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
+#include "infrastructure/engine/libdjinterop_engine_reader.hpp"
+#include "infrastructure/local/deleted_tracks_record.hpp"
+#include "infrastructure/local/engine_update_stick_facts.hpp"
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
+#include "infrastructure/hashing/sha256.hpp"
+#include "infrastructure/local/gzip_text.hpp"
 #include "infrastructure/local/rekordbox_baseline_more_file.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
@@ -190,6 +198,7 @@ void plantTrack(Stick &stick, const std::string &name, const QStringList &librar
         track.artworkPath = cover;
         track.title = "Title " + name;
         track.date = "2026-12-25";
+        track.durationSeconds = 201;
         pdbId = rows.addTrack(track);
         require(rows.commit(), "export.pdb written");
     }
@@ -200,6 +209,7 @@ void plantTrack(Stick &stick, const std::string &name, const QStringList &librar
         track.imagePath = cover;
         track.title = "Title " + name;
         track.date = "2026-12-25";
+        track.lengthSeconds = 201;
         oneLibraryId = OneLibraryCueWriter(stick.pioneerUtf8()).addTrack(track);
     }
     if (libraries.contains(QStringLiteral("engine"))) {
@@ -1222,8 +1232,8 @@ int main(int argc, char **argv)
     std::cout << "case 16 (a track whose file is missing, beside one of almost its name) OK\n";
 
     // 17. The record's companion (#368): the deleted track's genre goes with
-    //     it, the other track's stays and so does a line of another kind (a
-    //     d line, which nothing here writes yet: kept byte for byte). Undo
+    //     it, the other track's stays and so does the note
+    //     of a track deleted earlier; the deleted one gets its own. Undo
     //     Last Save puts back the record and the companion, every byte. The
     //     planted tracks have no genre in any library, so "" (recorded: no
     //     genre) is what the libraries agree on.
@@ -1253,6 +1263,13 @@ int main(int argc, char **argv)
         const fs::path companion = infrastructure::paths::stickRekordboxBaselineMore(root);
         const std::string recordBefore = testing::fileBytes(testing::baselineFileOf(stick.at));
         const std::string companionBefore = testing::fileBytes(companion);
+        domain::Track rekordboxRow;
+        for (const domain::Track &row : infrastructure::rekordbox::KaitaiRekordboxReader(stick.pioneerUtf8()).readTracks()) {
+            if (row.sourceId == std::to_string(stick.pdb.at(1))) {
+                rekordboxRow = row;
+            }
+        }
+        require(!rekordboxRow.title.empty(), "precondition: rekordbox's row of the track");
 
         const SaveLoopResult result = save(stick, {deleteOne(stick, choose(stick, stick.files[1]))});
         requireLanded(result, "with a companion");
@@ -1264,7 +1281,15 @@ int main(int argc, char **argv)
                 "the other track's genre stays recorded");
         const auto after = infrastructure::local::readRekordboxBaselineMore(root);
         const auto deleted = after.countedLines(infrastructure::local::DeletedKind);
-        require(deleted.size() == 1 && deleted[0].pathKey == "contents/earlier.mp3", "the d line is kept");
+        require(deleted.size() == 2 && deleted[0].pathKey == "contents/earlier.mp3", "the earlier d line is kept");
+        const auto notes = infrastructure::local::deletedTracks(root);
+        require(notes.size() == 1 && notes[0].stickRelativePath == relative1, "the deleted track is noted, by its path");
+        const std::string today = QDate::currentDate().toString(Qt::ISODate).toStdString();
+        require(notes[0].date == today || QDate::currentDate().addDays(-1).toString(Qt::ISODate).toStdString() == notes[0].date,
+                "with the day: " + notes[0].date);
+        require(notes[0].title == rekordboxRow.title && notes[0].artist == rekordboxRow.artist,
+                "and with rekordbox's title and artist: " + notes[0].artist + ", " + notes[0].title);
+        require(std::abs(notes[0].lengthSeconds - rekordboxRow.durationSeconds) <= 0.5, "and its length");
 
         const SaveLoopResult undone = testing::undoSave(result, stick.at.pioneerPath(), stick.at.enginePath());
         require(undone.error.isEmpty(), "the undo: " + undone.error.toStdString());
@@ -1274,6 +1299,83 @@ int main(int argc, char **argv)
                 "undone: the deleted track's genre is recorded again");
     }
     std::cout << "case 17 (the record's companion: the deleted track's genre goes, Undo brings both files back) OK\n";
+
+    // 18. No companion and no record on the stick: the note makes the file,
+    //     and Undo Last Save takes it away again.
+    {
+        Stick stick = freshStick(fixture, "note");
+        const fs::path companion = infrastructure::paths::stickRekordboxBaselineMore(stick.at.root);
+        require(!fs::exists(companion), "precondition: no companion");
+        const SaveLoopResult result = save(stick, {deleteOne(stick, choose(stick, stick.files[1]))});
+        requireLanded(result, "without a companion");
+        require(infrastructure::local::deletedTracks(stick.at.root).size() == 1, "the deleted track is noted");
+        const SaveLoopResult undone = testing::undoSave(result, stick.at.pioneerPath(), stick.at.enginePath());
+        require(undone.error.isEmpty(), "the undo: " + undone.error.toStdString());
+        require(!fs::exists(companion), "undone: no companion again");
+    }
+    std::cout << "case 18 (the note of a deleted track makes the companion, Undo takes it away) OK\n";
+
+    // 19. A companion that a newer Seabass wrote: the track is deleted all
+    //     the same, the file stays as it is, and the summary says what to
+    //     look out for.
+    {
+        Stick stick = freshStick(fixture, "newer");
+        const fs::path companion = infrastructure::paths::stickRekordboxBaselineMore(stick.at.root);
+        fs::create_directories(companion.parent_path());
+        std::string problem;
+        const std::string body = "seabass-rekordbox-baseline-more\t2\t\tSeabass 9\n";
+        const std::string sum = infrastructure::hashing::toHex(infrastructure::hashing::Sha256::of(body));
+        std::ofstream(companion, std::ios::binary)
+            << infrastructure::local::gzipBytes(body + "#sha256\t" + sum + "\n", &problem).value();
+        const std::string before = testing::fileBytes(companion);
+        const SaveLoopResult result = save(stick, {deleteOne(stick, choose(stick, stick.files[1]))});
+        requireLanded(result, "with a newer companion");
+        require(testing::fileBytes(companion) == before, "the newer companion is as it was");
+        const QString notes = result.notes.join(QLatin1Char(' '));
+        require(notes.contains(QStringLiteral("could not note on the stick what you deleted")),
+                "the summary says so: " + notes.toStdString());
+    }
+    std::cout << "case 19 (a newer Seabass's companion: deleted all the same, and said) OK\n";
+
+    // 20. rekordbox exports the stick again, with the deleted track: Sync
+    //     lists it unticked, with why. export.pdb from before the delete
+    //     stands for that export.
+    {
+        Stick stick = freshStick(fixture, "exported-again");
+        const std::string exported = testing::fileBytes(pathFromUtf8(stick.pdbFile));
+        requireLanded(save(stick, {deleteOne(stick, choose(stick, stick.files[1]))}), "before the next export");
+        {
+            std::ofstream out(pathFromUtf8(stick.pdbFile), std::ios::binary | std::ios::trunc);
+            out << exported;
+        }
+        const std::string engineRoot = stick.at.enginePath().toStdString();
+        const auto proposal = domain::EngineUpdatePlanner::plan(application::buildEngineUpdateInput(
+            infrastructure::rekordbox::KaitaiRekordboxReader(stick.pioneerUtf8()).readAll(),
+            infrastructure::engine::LibdjinteropEngineReader(engineRoot).readAll(),
+            infrastructure::local::readEngineUpdateStickFacts(stick.pioneerUtf8(), engineRoot)));
+        const std::string relative = baselineStickRelativePath(pathToUtf8(stick.at.root), stick.files[1]);
+        int listed = 0;
+        for (const auto &add : proposal.tracksToAdd) {
+            if (add.stickRelativePath != relative) {
+                require(add.header.reason != domain::EngineUpdateReason::DeletedBefore, "no other track was deleted");
+                continue;
+            }
+            ++listed;
+            require(!add.header.checkedByDefault && add.header.reasonText.starts_with("You deleted this track on ")
+                        && add.header.reasonText.ends_with(". rekordbox has exported it again."),
+                    "the deleted track is unticked, and why: " + add.header.reasonText);
+        }
+        require(listed == 1, "the deleted track is listed");
+        int places = 0;
+        for (const auto &member : proposal.membership) {
+            if (member.pathKey == baselinePathKey(relative)) {
+                ++places;
+                require(!member.header.checkedByDefault, "its place in " + member.playlistPath + " is unticked");
+            }
+        }
+        require(places > 0, "its places in playlists are listed");
+    }
+    std::cout << "case 20 (rekordbox exports the deleted track again: Sync lists it unticked, and says why) OK\n";
 
     std::cout << "delete_track_from_stick_test: all cases passed\n";
     return 0;

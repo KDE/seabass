@@ -151,6 +151,7 @@ ChangeOutcome AddEngineTrackChange::apply(SaveContext &ctx)
             m_coverProblem = cover.problem.empty() ? std::string("the cover was not written") : cover.problem;
             ctx.log().record(label + ": added \"" + m_track.title + "\" to Engine without its cover: " + m_coverProblem);
         }
+        forgetThatItWasDeleted(ctx, m_track.filePath, label);
         ctx.log().record(label + ": added \"" + m_track.title + "\" (" + m_track.filePath + ") to Engine as track id="
                          + std::to_string(id) + ", " + std::to_string(m_track.cues.size()) + " cue(s) at "
                          + std::to_string(metadata->sampleRate) + " Hz, " + std::to_string(cover.filesWritten.size())
