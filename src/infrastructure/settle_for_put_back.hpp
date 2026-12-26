@@ -52,8 +52,9 @@ enum class PutBackPrepared {
 // takes seconds on a slow stick, and what another program writes meanwhile
 // is not put anything over. It then says Changed and has told
 // noteChangedByAnother(), or NotNow with the reason in `failure`, which has
-// to live as long as it does. It goes by size, time and first bytes: another
-// time on the same bytes counts as changed.
+// to live as long as it does. It goes by size, time and first bytes, and by
+// the whole content while the time may hide a write (ContentStamp, #492):
+// another time on the same bytes counts as changed.
 PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &failure,
                                  std::function<MayReplace()> &stillSame);
 

@@ -38,7 +38,9 @@
 //   back is written beside it: what it wrote stays, and is whole. With the
 //   log set aside, and with a reader and the log settled in a copy. And
 //   where the log was settled, or there was none, for the rollback and for
-//   the restore of the save's backup, which Undo Last Save does.
+//   the restore of the save's backup, which Undo Last Save does. Each also
+//   with every write in one two-second step of the stick, whose times are up
+//   to 2 s ahead of the clock, or an hour (#492).
 // - case 10: a database whose guard compares its bytes is not settled.
 // - case 12: the log can no longer be looked at once the content to put back
 //   is written beside it: no other program is blamed for that.
@@ -47,6 +49,9 @@
 // - case 14: the database can no longer be looked at once the content to put
 //   back is written beside it, nor replaced: it keeps its own log, byte for
 //   byte, and does not get the older one.
+// - case 15: the database's time may hide a write, and at the last look it
+//   cannot be read: nothing is put over it, and that is said. With a time
+//   that hides nothing, not a byte of it is read for that look.
 //
 // Windows runs all but those with another program reading (case 6 and half
 // of case 11), where it refuses to replace the open database at any step, and
@@ -57,6 +62,7 @@
 
 #include <cerrno>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -70,6 +76,7 @@
 #include <string>
 #include <system_error>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 #include "application/path_key.hpp"
@@ -86,7 +93,10 @@
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/undo_fingerprint.hpp"
+#include "infrastructure/whole_file.hpp"
 #include "hang_limit.hpp"
+#include "one_time_step.hpp"
 #include "pulled_stick.hpp"
 #include "scratch_path.hpp"
 #include "unlookable.hpp"
@@ -795,17 +805,26 @@ int main(int argc, char **argv)
         //     its log is set aside, or right after; or before the database
         //     settled in a copy is in place, or right after.
         //     The latter two need a reader, so not on Windows (see case 6).
-        for (const auto &[logIsAside, withReader] : {
-                 std::pair{false, false},
-                 std::pair{true, false},
+        for (const auto &[logIsAside, withReader, inOneStep] : {
+                 std::tuple{false, false, false},
+                 std::tuple{true, false, false},
+                 std::tuple{false, false, true},
+                 std::tuple{true, false, true},
 #if !defined(_WIN32)
-                 std::pair{false, true},
-                 std::pair{true, true},
+                 std::tuple{false, true, false},
+                 std::tuple{true, true, false},
+                 std::tuple{false, true, true},
+                 std::tuple{true, true, true},
 #endif
              }) {
             const std::string what = "case 11 " + kind(encrypted)
                                      + (withReader ? (logIsAside ? ", copy in place" : ", copy beside")
-                                                   : (logIsAside ? ", log aside" : ", log in place"));
+                                                   : (logIsAside ? ", log aside" : ", log in place"))
+                                     + (inOneStep ? ", in one step" : "");
+            std::optional<testing::OneTimeStep> step;
+            if (inOneStep) {
+                step.emplace(std::chrono::seconds(1));
+            }
             const Library library = makeLibrary(scratch / ("eleven-" + kind(encrypted)), encrypted);
             Cuts cuts(library);
             cuts.settling(!withReader);
@@ -856,10 +875,18 @@ int main(int argc, char **argv)
         // 11, where nothing was in the way of the settling, or nothing had to
         // be settled: the whole older database is written beside the one on
         // the stick, and right then the other program writes.
-        for (const auto &[restoring, withLog] :
-             {std::pair{false, true}, std::pair{false, false}, std::pair{true, true}, std::pair{true, false}}) {
+        // Ahead: how far the one step is, in seconds; none for real times.
+        for (const auto &[restoring, withLog, ahead] :
+             {std::tuple{false, true, 0}, std::tuple{false, false, 0}, std::tuple{true, true, 0}, std::tuple{true, false, 0},
+              std::tuple{false, true, 1}, std::tuple{false, false, 1}, std::tuple{true, true, 1}, std::tuple{true, false, 1},
+              std::tuple{false, false, 3600}, std::tuple{true, true, 3600}}) {
             const std::string what = "case 11 " + kind(encrypted) + (restoring ? ", undo" : ", rollback")
-                                     + (withLog ? ", log settled" : ", no log");
+                                     + (withLog ? ", log settled" : ", no log")
+                                     + (ahead > 0 ? ", in one step " + std::to_string(ahead) + " s ahead" : "");
+            std::optional<testing::OneTimeStep> step;
+            if (ahead > 0) {
+                step.emplace(std::chrono::seconds(ahead));
+            }
             const Library library = makeLibrary(scratch / ("eleven-ready-" + kind(encrypted)), encrypted);
             Cuts cuts(library);
             const std::string temp = pathToUtf8(library.db.filename()) + ".tmp-seabass-write";
@@ -921,6 +948,54 @@ int main(int argc, char **argv)
                 check(name.find("seabass") == std::string::npos, what + ": " + name + " stays on the stick");
             }
             std::cout << what << " (another program writes meanwhile: left as it is) done\n";
+        }
+        // 15. The last look reads the database, and cannot; or has no need to.
+        for (const bool hidden : {true, false}) {
+            const std::string what = "case 15 " + kind(encrypted) + (hidden ? ", not readable" : ", an older time");
+            const Library library = makeLibrary(scratch / ("fifteen-" + kind(encrypted)), encrypted);
+            const testing::OneTimeStep step(std::chrono::seconds(hidden ? 1 : -10));
+            Cuts cuts(library);
+            const std::string temp = pathToUtf8(library.db.filename()) + ".tmp-seabass-write";
+            bool reached = false;
+            std::uint64_t readBefore = 0;
+            const Ran ran = save(library, {change("two", library, [&](SaveContext &) {
+                                     {
+                                         Connection connection(library.db, encrypted);
+                                         connection.db.exec(Two);
+                                     }
+                                     readBefore = infrastructure::undoFingerprintBytesRead();
+                                     infrastructure::setDurableStepFailureForTests(
+                                         [&](const std::string &path, infrastructure::DurableStep at) {
+                                             if (!reached && at == infrastructure::DurableStep::Flush
+                                                 && pathToUtf8(pathFromUtf8(path).filename()) == temp) {
+                                                 reached = true;
+                                                 if (hidden) {
+                                                     infrastructure::readStopsAtForTesting() = [&](const std::string &file) {
+                                                         return pathFromUtf8(file) == library.db ? std::optional<std::size_t>(0)
+                                                                                                 : std::nullopt;
+                                                     };
+                                                 }
+                                             }
+                                             return 0;
+                                         });
+                                     return refused();
+                                 })});
+            const std::uint64_t readBytes = infrastructure::undoFingerprintBytesRead() - readBefore;
+            infrastructure::readStopsAtForTesting() = nullptr;
+            infrastructure::setDurableStepFailureForTests(nullptr);
+            const std::string said = ran.result.error.toStdString();
+            std::cout << "  " << what << ": " << stateNow(library) << ", " << readBytes << " bytes read; said: " << said << "\n";
+            check(reached, what + ": the content was written beside it");
+            check(said.find("another program") == std::string::npos, what + ": nobody is blamed: " + said);
+            if (hidden) {
+                check(!ran.result.rolledBack && !ran.result.backups.empty(), what + ": not rolled back, the backup stays");
+                check(said.find("could not check it for changes first") != std::string::npos, what + ": and that is said: " + said);
+                check(stateNow(library) != AsBefore, what + ": nothing is put over it");
+            } else {
+                check(ran.result.rolledBack && stateNow(library) == AsBefore, what + ": rolled back");
+                check(readBytes == 0, what + ": not read for the last look");
+            }
+            std::cout << what << " done\n";
         }
         // 12. SQLite refused, and the log can no longer be looked at.
         {

@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "infrastructure/content_stamp.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/fs_remove.hpp"
@@ -66,7 +67,7 @@ std::vector<fs::path> sidecarsWithContent(const fs::path &database)
 class SinceLooked
 {
 public:
-    enum class Since { Same, Changed, CannotTell };
+    using Since = ContentStamp::Since;
 
     SinceLooked(fs::path database, std::function<bool()> stickGone)
         : m_database(std::move(database)), m_stickGone(std::move(stickGone)), m_before(look())
@@ -76,27 +77,35 @@ public:
     Since ask()
     {
         since = compare();
+        m_wentMeanwhile = false;
         // A stick that went is nobody's change, and it may be back by the
         // second look.
         if (since != Since::Same) {
-            since = m_stickGone() ? Since::Same : compare();
+            m_wentMeanwhile = m_stickGone();
+            since = m_wentMeanwhile ? Since::Same : compare();
         }
         return since;
     }
     bool changedMeanwhile() { return ask() != Since::Same; }
     bool stickGone() const { return m_stickGone(); }
+    // It went while ask() looked, so its Same says nothing.
+    bool wentMeanwhile() const { return m_wentMeanwhile; }
 
     // The database is `its` now, by Seabass's own rename.
-    void nowHolds(const StickDatabaseStamp::File &its) { m_before.front() = its; }
-    const StickDatabaseStamp::File &database() const { return m_before.front(); }
+    void nowHolds(const ContentStamp &its) { m_before.front() = its; }
+    // Its content, where the first look had to read it (ContentStamp).
+    const std::optional<std::string> &wholeDatabase() const { return m_before.front().whole(); }
+    // Whether it is seen to have been written since. Not where it cannot be
+    // told.
+    bool databaseWritten() { return sinceOf(0, StickDatabaseStamp::fileStamp(m_database, 100)) == Since::Changed; }
     // `side` goes by the name `aside` from here on.
     void movedAside(const fs::path &side, const fs::path &aside)
     {
         setAside.emplace_back(side, aside);
         // One that could not be looked at may look otherwise by its new name.
         const std::size_t i = side == beside(m_database, "-wal") ? 1 : 2;
-        if (!m_before[i].looked) {
-            m_before[i] = look()[i];
+        if (!m_before[i].stamp.looked) {
+            m_before[i] = ContentStamp::of(whereIs(i), lookAt(i));
         }
     }
     std::string notLookedAt() const { return pathToUtf8(m_notLookedAt.filename()) + " could not be looked at"; }
@@ -105,32 +114,51 @@ public:
     std::vector<std::pair<fs::path, fs::path>> setAside;
 
 private:
-    std::vector<StickDatabaseStamp::File> look() const
+    static const char *suffixOf(std::size_t i) { return i == 0 ? "" : i == 1 ? "-wal" : "-journal"; }
+    fs::path whereIs(std::size_t i) const
     {
-        std::vector<StickDatabaseStamp::File> now{StickDatabaseStamp::fileStamp(m_database, 100)};
-        for (const char *sidecar : {"-wal", "-journal"}) {
-            const fs::path side = beside(m_database, sidecar);
-            const auto moved =
-                std::find_if(setAside.begin(), setAside.end(), [&](const auto &names) { return names.first == side; });
-            // Where it is now, unless there is a new one in its place.
-            now.push_back(StickDatabaseStamp::fileStamp(
-                moved != setAside.end() && !sidecarHasContent(side) ? moved->second : side, 100));
-            if (now.back().looked && now.back().size == 0) {
-                now.back() = {};  // a program that only reads may leave an empty one
-            }
+        const fs::path file = beside(m_database, suffixOf(i));
+        const auto moved =
+            std::find_if(setAside.begin(), setAside.end(), [&](const auto &names) { return names.first == file; });
+        // Where it is now, unless there is a new one in its place.
+        return moved != setAside.end() && !sidecarHasContent(file) ? moved->second : file;
+    }
+    StickDatabaseStamp::File lookAt(std::size_t i) const
+    {
+        const auto now = StickDatabaseStamp::fileStamp(whereIs(i), 100);
+        // A program that only reads may leave an empty log.
+        return i > 0 && now.looked && now.size == 0 ? StickDatabaseStamp::File{} : now;
+    }
+    std::vector<ContentStamp> look() const
+    {
+        std::vector<ContentStamp> now;
+        for (std::size_t i = 0; i < 3; ++i) {
+            now.push_back(ContentStamp::of(whereIs(i), lookAt(i)));
         }
         return now;
     }
+    Since sinceOf(std::size_t i, const StickDatabaseStamp::File &now)
+    {
+        ContentStamp &before = m_before[i];
+        if (now.looked != before.stamp.looked) {
+            return Since::CannotTell;
+        }
+        if (!now.looked) {
+            return Since::Same;  // neither look says anything
+        }
+        return now.sameAsFarAsRead(before.stamp) ? before.contentSince(whereIs(i), now) : Since::Changed;
+    }
     Since compare()
     {
-        const auto now = look();
         Since found = Since::Same;
-        for (std::size_t i = 0; i < now.size(); ++i) {
-            if (now[i].looked != m_before[i].looked) {
-                found = Since::CannotTell;
-                m_notLookedAt = i == 0 ? m_database : beside(m_database, i == 1 ? "-wal" : "-journal");
-            } else if (now[i].looked && !now[i].sameAsFarAsRead(m_before[i])) {
-                return Since::Changed;
+        for (std::size_t i = 0; i < m_before.size(); ++i) {
+            const Since one = sinceOf(i, lookAt(i));
+            if (one == Since::Changed) {
+                return one;
+            }
+            if (one == Since::CannotTell) {
+                found = one;
+                m_notLookedAt = beside(m_database, suffixOf(i));
             }
         }
         return found;
@@ -138,8 +166,9 @@ private:
 
     fs::path m_database;
     std::function<bool()> m_stickGone;
+    bool m_wentMeanwhile = false;
     fs::path m_notLookedAt;
-    std::vector<StickDatabaseStamp::File> m_before;  // last: look() reads the rest
+    std::vector<ContentStamp> m_before;  // last: look() reads the rest
 };
 
 using Since = SinceLooked::Since;
@@ -187,6 +216,9 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
                 failure = since->notLookedAt();
                 return MayReplace::CannotTell;
             case Since::Same:
+                if (since->wentMeanwhile()) {
+                    return MayReplace::NotNow;
+                }
                 break;
             }
             failure.clear();
@@ -227,7 +259,8 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
     const auto settled = [&] {
         const auto since = ready();
         if (observingDurableWrites() && !puttingBackOnThisThread()) {
-            if (const auto whole = undoWholeHashOfFile(target); whole && !since->changedMeanwhile()) {
+            const auto whole = since->wholeDatabase() ? since->wholeDatabase() : undoWholeHashOfFile(target);
+            if (whole && !since->changedMeanwhile()) {
                 noteSettledInPlace(pathToUtf8(target), *whole);
             }
         }
@@ -264,8 +297,7 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
     // the log is of an older one then, and goes at the next put-back.
     const auto undoSetAside = [&] {
         std::error_code ec;
-        const auto now = StickDatabaseStamp::fileStamp(target, 100);
-        const bool stillItsLog = !now.looked || !since.database().looked || now.sameAsFarAsRead(since.database());
+        const bool stillItsLog = !since.databaseWritten();
         for (const auto &[side, aside] : since.setAside) {
             if (stillItsLog && !sidecarHasContent(side)) {
                 fs::rename(longPathSafe(aside), longPathSafe(side), ec);
@@ -307,11 +339,13 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
         }
         if (copyWhy.empty()) {
             std::error_code ec;
+            // Before the question, not between it and the rename: it may be
+            // read whole.
+            const auto its = ContentStamp::of(restored);
             bool ended = retryWhileOpen(pathToUtf8(target), [&] {
                 if (since.changedMeanwhile()) {
                     return true;
                 }
-                const auto its = StickDatabaseStamp::fileStamp(restored, 100);
                 fs::rename(longPathSafe(restored), longPathSafe(target), ec);
                 if (!ec) {
                     since.nowHolds(its);

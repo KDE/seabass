@@ -5,6 +5,7 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <system_error>
 
 namespace seabass::infrastructure
@@ -31,5 +32,23 @@ std::filesystem::file_time_type lastWriteTime(const std::filesystem::path &file)
 // folder's at all ("Permission denied"). Through a link to what it names.
 void setLastWriteTime(const std::filesystem::path &file, std::filesystem::file_time_type time, std::error_code &ec);
 void setLastWriteTime(const std::filesystem::path &file, std::filesystem::file_time_type time);
+
+// Whether another write to a file last written at `modified` could leave
+// that very time (#492), so that only its content tells: FAT, and exFAT
+// under Windows, keep times in steps of two seconds, HFS+ of one. That is a
+// time of a whole second the clock is not yet well past, and any time ahead
+// of the clock: Windows rounds up, and a stick's local time is an hour
+// ahead after a change of zone or summer time. A time in finer steps, or an
+// older one, changes with every write from now on.
+bool timeMayHideAWrite(std::filesystem::file_time_type modified);
+
+// Tests: the time lastWriteTime() answers for a file instead of `real`, and
+// the clock timeMayHideAWrite() goes by. Set before any thread reads.
+struct FileTimeHooks
+{
+    std::function<std::filesystem::file_time_type(const std::filesystem::path &file, std::filesystem::file_time_type real)> time;
+    std::function<std::filesystem::file_time_type()> clock;
+};
+FileTimeHooks &fileTimeHooksForTesting();
 
 }  // namespace seabass::infrastructure

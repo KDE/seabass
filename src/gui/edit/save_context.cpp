@@ -2519,7 +2519,11 @@ infrastructure::StickDatabaseStamp stampOfSet(const std::string &database)
 
 void SaveContext::beforeScratchCopy(const std::string &liveFile)
 {
-    m_scratchSources[application::normalizedPathKey(liveFile)] = {stampOfSet(liveFile), {}};
+    using infrastructure::ContentStamp;
+    const infrastructure::StickDatabaseStamp before = stampOfSet(liveFile);
+    m_scratchSources[application::normalizedPathKey(liveFile)] = {
+        before, {}, ContentStamp::of(pathFromUtf8(liveFile), before.db), ContentStamp::of(pathFromUtf8(liveFile + "-wal"), before.wal),
+        ContentStamp::of(pathFromUtf8(liveFile + "-journal"), before.journal)};
 }
 
 infrastructure::MayReplace SaveContext::mayReplace(const std::string &path)
@@ -2556,15 +2560,36 @@ infrastructure::MayReplace SaveContext::mayReplace(const std::string &path)
     if (logsSame && now.db.present && !now.db.headRead && infrastructure::fileIsHeldOpen(database)) {
         return MayReplace::NotNow;
     }
-    if (now.sameAsFarAsRead(before)) {
-        return MayReplace::Yes;
+    const bool same = now.sameAsFarAsRead(before);
+    if (same) {
+        using Since = infrastructure::ContentStamp::Since;
+        Since since = Since::Same;
+        for (const auto &[held, file, suffix] : {std::tuple{&source->second.db, &now.db, ""},
+                                                 std::tuple{&source->second.wal, &now.wal, "-wal"},
+                                                 std::tuple{&source->second.journal, &now.journal, "-journal"}}) {
+            const fs::path path = pathFromUtf8(database + suffix);
+            since = held->contentSince(path, *file);
+            if (since == Since::CannotTell) {
+                m_notLookedAt = pathToUtf8(path.filename());
+            }
+            if (since != Since::Same) {
+                break;
+            }
+        }
+        if (since == Since::Same) {
+            return MayReplace::Yes;
+        }
+        if (since == Since::CannotTell) {
+            return settled() ? MayReplace::CannotTell : MayReplace::NotNow;
+        }
     }
     // Another time on the same bytes is no change: FAT rounds it, and the
     // system may set it late.
-    if (logsSame && now.db.present) {
+    if (!same && logsSame && now.db.present) {
         const auto whole = infrastructure::stampWholeFile(pathFromUtf8(database), true).db;
         if (whole.headRead && !whole.head.empty() && whole.head == source->second.hash) {
             before.db = now.db;
+            source->second.db = infrastructure::ContentStamp::holding(now.db, whole.head);
             return MayReplace::Yes;
         }
         if (!whole.headRead && infrastructure::fileIsHeldOpen(database)) {
@@ -2699,8 +2724,12 @@ void SaveContext::noteOwnPutBack(const std::string &path, const std::string &fro
         // Hashed from the local copy it now holds, not read again off the stick.
         source->second.hash =
             from.empty() ? std::string() : infrastructure::stampWholeFile(pathFromUtf8(from), true).db.head;
+        source->second.db = infrastructure::ContentStamp::holding(before.db, source->second.hash);
     } else {
-        (path.ends_with("-wal") ? before.wal : before.journal) = stampOf(path, true);
+        const bool wal = path.ends_with("-wal");
+        infrastructure::StickDatabaseStamp::File &log = wal ? before.wal : before.journal;
+        log = stampOf(path, true);
+        (wal ? source->second.wal : source->second.journal) = infrastructure::ContentStamp::of(pathFromUtf8(path), log);
     }
 }
 

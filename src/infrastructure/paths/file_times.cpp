@@ -4,8 +4,9 @@
 
 #include "infrastructure/paths/file_times.hpp"
 
-#if defined(_WIN32) && defined(__GLIBCXX__)
 #include <chrono>
+
+#if defined(_WIN32) && defined(__GLIBCXX__)
 #include <cstdint>
 #include <limits>
 
@@ -24,6 +25,37 @@ namespace seabass::infrastructure
 {
 
 namespace fs = std::filesystem;
+
+FileTimeHooks &fileTimeHooksForTesting()
+{
+    static FileTimeHooks hooks;
+    return hooks;
+}
+
+bool timeMayHideAWrite(fs::file_time_type modified)
+{
+    using namespace std::chrono;
+    const auto &clock = fileTimeHooksForTesting().clock;
+    const fs::file_time_type now = clock ? clock() : fs::file_time_type::clock::now();
+    if (modified > now) {
+        return true;
+    }
+    // Every file clock's epoch is a whole second of the Unix one.
+    const bool wholeSecond = modified.time_since_epoch() % seconds(1) == fs::file_time_type::duration::zero();
+    // One step, and another for a clock and a stick that do not agree.
+    return wholeSecond && now - modified < seconds(4);
+}
+
+namespace
+{
+
+fs::file_time_type asATestSaysIt(const fs::path &file, fs::file_time_type real)
+{
+    const auto &time = fileTimeHooksForTesting().time;
+    return time ? time(file, real) : real;
+}
+
+}  // namespace
 
 #if defined(_WIN32) && defined(__GLIBCXX__)
 
@@ -85,7 +117,10 @@ bool toFileTime(fs::file_time_type time, FILETIME &out)
 
 }  // namespace
 
-fs::file_time_type lastWriteTime(const fs::path &file, std::error_code &ec)
+namespace
+{
+
+fs::file_time_type readLastWriteTime(const fs::path &file, std::error_code &ec)
 {
     const fs::path path = asked(file);
     WIN32_FILE_ATTRIBUTE_DATA data{};
@@ -113,6 +148,14 @@ fs::file_time_type lastWriteTime(const fs::path &file, std::error_code &ec)
         return fs::last_write_time(file, ec);
     }
     return fromFileTime(written, ec);
+}
+
+}  // namespace
+
+fs::file_time_type lastWriteTime(const fs::path &file, std::error_code &ec)
+{
+    const fs::file_time_type time = readLastWriteTime(file, ec);
+    return ec ? time : asATestSaysIt(file, time);
 }
 
 fs::file_time_type lastWriteTime(const fs::path &file)
@@ -164,12 +207,13 @@ void setLastWriteTime(const fs::path &file, fs::file_time_type time)
 
 fs::file_time_type lastWriteTime(const fs::path &file, std::error_code &ec)
 {
-    return fs::last_write_time(file, ec);
+    const fs::file_time_type time = fs::last_write_time(file, ec);
+    return ec ? time : asATestSaysIt(file, time);
 }
 
 fs::file_time_type lastWriteTime(const fs::path &file)
 {
-    return fs::last_write_time(file);
+    return asATestSaysIt(file, fs::last_write_time(file));
 }
 
 void setLastWriteTime(const fs::path &file, fs::file_time_type time, std::error_code &ec)

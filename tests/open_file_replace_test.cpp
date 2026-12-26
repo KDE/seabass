@@ -46,6 +46,7 @@
 #include "infrastructure/stick_backup/zip64_reader.hpp"
 #include "infrastructure/unreadable_for_testing.hpp"
 #include "infrastructure/whole_file.hpp"
+#include "one_time_step.hpp"
 #include "scratch_path.hpp"
 #include "unlookable.hpp"
 
@@ -964,11 +965,12 @@ int main()
     }
     // Changed after the scratch copy was made, and let go of before the
     // commit: nothing is left to wait for, and it is still theirs (#271).
-    enum class Theirs { Held, Written, SameSizeAndTime, Log, Removed };
+    enum class Theirs { Held, Written, SameSizeAndTime, SameStep, Log, Removed };
     for (const auto &[theirs, what] : std::initializer_list<std::pair<Theirs, std::string>>{
              {Theirs::Held, "held, written and let go before the commit"},
              {Theirs::Written, "written before the commit"},
              {Theirs::SameSizeAndTime, "written before the commit with the same size and time"},
+             {Theirs::SameStep, "written before the commit past its first bytes, in the same two seconds"},
              {Theirs::Log, "a log written before the commit"},
              {Theirs::Removed, "removed before the commit"},
          }) {
@@ -978,6 +980,10 @@ int main()
             const fs::path wal = pathFromUtf8(pathToUtf8(stick.db) + "-wal");
             const std::string sameSize = "theirs" + stick.dbBefore.substr(6);
             std::string expected = "theirs";
+            std::optional<testing::OneTimeStep> step;
+            if (theirs == Theirs::SameStep) {
+                step.emplace(0s);  // the clock in that very second
+            }
             const SaveLoopResult result = stick.save({
                 change(stick.pdb, [&](SaveContext &) { return writes(stick.pdb, "pdb after"); }),
                 change(stick.db, [&, theirs = theirs](SaveContext &ctx) {
@@ -1000,6 +1006,11 @@ int main()
                         fs::last_write_time(stick.db, time);
                         expected = sameSize;
                         break;
+                    case Theirs::SameStep:
+                        // A commit in WAL mode leaves size and header (#492).
+                        expected = stick.dbBefore.substr(0, 5000) + sameSize.substr(0, stick.dbBefore.size() - 5000);
+                        write(stick.db, expected);
+                        break;
                     case Theirs::Log:
                         write(wal, "their log");
                         expected = stick.dbBefore;
@@ -1014,6 +1025,7 @@ int main()
                     return fails ? ChangeOutcome::failure("refused on purpose") : ChangeOutcome::success();
                 }),
             });
+            step.reset();
             if (theirs == Theirs::Removed) {
                 check(!fs::exists(stick.db), when + ", m.db stays removed");
             } else {

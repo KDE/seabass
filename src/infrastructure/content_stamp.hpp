@@ -1,0 +1,127 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+#pragma once
+
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <utility>
+
+#include "infrastructure/database_read_copy.hpp"
+#include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/paths/file_times.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/undo_fingerprint.hpp"
+
+namespace seabass::infrastructure
+{
+
+// What a file on the stick held, for the question right before it is
+// replaced: whether another program wrote it since. Its size, time and
+// first bytes tell, except while its time may hide a write
+// (timeMayHideAWrite(), #492): a commit in WAL mode can leave those three as
+// they were. Only then is the whole file read, now and at the question. It
+// was written a moment ago then, so it mostly comes from the system's
+// memory.
+//
+// Left open: a write in the same step while the question's own read runs, or
+// between that and the replace; and one by a program that had the file open
+// with no sharing at the first look, where only size and time tell.
+class ContentStamp
+{
+public:
+    enum class Since { Same, Changed, CannotTell };
+
+    ContentStamp() = default;
+    static ContentStamp of(const std::filesystem::path &file)
+    {
+        ContentStamp stamp;
+        stamp.stamp = StickDatabaseStamp::fileStamp(file, 100);
+        stamp.readIfHidden(file);
+        return stamp;
+    }
+    // `is` was stamped already, just now.
+    static ContentStamp of(const std::filesystem::path &file, StickDatabaseStamp::File is)
+    {
+        ContentStamp stamp;
+        stamp.stamp = std::move(is);
+        stamp.readIfHidden(file);
+        return stamp;
+    }
+
+    // A file that holds `whole` (hex; empty when not known), nothing read.
+    static ContentStamp holding(StickDatabaseStamp::File is, const std::string &whole)
+    {
+        ContentStamp stamp;
+        stamp.stamp = std::move(is);
+        stamp.m_hidden = stamp.stamp.looked && stamp.stamp.present && timeMayHideAWrite(stamp.stamp.modified);
+        if (!whole.empty()) {
+            stamp.m_whole = whole;
+        }
+        return stamp;
+    }
+
+    // Whether the content of `file` is still this, where `now`, its stamp
+    // taken just now, is the same as far as it goes. Reads nothing once the
+    // time tells.
+    Since contentSince(const std::filesystem::path &file, const StickDatabaseStamp::File &now)
+    {
+        if (!m_hidden || !now.present) {
+            return Since::Same;
+        }
+        // Asked before the read: a write while it runs then has a later time.
+        const bool stillHidden = timeMayHideAWrite(now.modified);
+        const auto whole = undoWholeHashOfFile(file);
+        if (!whole && fileIsHeldOpen(pathToUtf8(file))) {
+            return Since::Same;  // nor can it be replaced: asked again at the next try
+        }
+        const auto after = StickDatabaseStamp::fileStamp(file, 100);
+        if (whole && m_held && after.sameAsFarAsRead(now)) {
+            // Held then and let go now: the first content there is to go by.
+            // Refusing would leave every file a virus scanner had open for a
+            // moment as a failed save left it.
+            m_whole = whole;
+            m_held = false;
+        }
+        if (!whole || !m_whole || !after.looked) {
+            return Since::CannotTell;
+        }
+        if (*whole != *m_whole || !after.sameAsFarAsRead(now)) {
+            return Since::Changed;
+        }
+        m_hidden = stillHidden;
+        return Since::Same;
+    }
+
+    // Its content was asked for and could not be had: another program had it
+    // open with no sharing.
+    bool wasHeld() const { return m_held; }
+
+    // The SHA-256 (hex) of all of it, where it was read.
+    const std::optional<std::string> &whole() const { return m_whole; }
+
+    StickDatabaseStamp::File stamp;
+
+private:
+    void readIfHidden(const std::filesystem::path &file)
+    {
+        m_hidden = stamp.looked && stamp.present && timeMayHideAWrite(stamp.modified);
+        if (!m_hidden) {
+            return;
+        }
+        m_whole = undoWholeHashOfFile(file);
+        m_held = !m_whole && fileIsHeldOpen(pathToUtf8(file));
+        // Written while it was read: what was read is of neither state.
+        if (m_whole && !StickDatabaseStamp::fileStamp(file, 100).sameAsFarAsRead(stamp)) {
+            m_whole.reset();
+        }
+    }
+
+    bool m_hidden = false;
+    bool m_held = false;
+    std::optional<std::string> m_whole;
+};
+
+}  // namespace seabass::infrastructure

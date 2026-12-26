@@ -31,6 +31,7 @@
 
 #include "application/ports/backup_store.hpp"
 #include "infrastructure/backup/stick_space.hpp"
+#include "infrastructure/content_stamp.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "application/ports/cancellation_token.hpp"
@@ -1244,6 +1245,10 @@ private:
     {
         infrastructure::StickDatabaseStamp before;
         std::string hash;  // of all it held
+        // The same three files, for while their times may hide a write (#492).
+        infrastructure::ContentStamp db;
+        infrastructure::ContentStamp wal;
+        infrastructure::ContentStamp journal;
     };
     std::map<std::string, ScratchSource> m_scratchSources;  // normalizedPathKey
     // Whether the database `path` belongs to may be replaced. Yes when it
