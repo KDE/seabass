@@ -4,7 +4,9 @@
 
 #pragma once
 
+#include <functional>
 #include <string>
+#include <system_error>
 
 namespace seabass::infrastructure
 {
@@ -52,7 +54,17 @@ bool copyFileDurablyAtomic(const std::string &sourcePath, const std::string &tar
 // no equivalent gap). Exposed for callers that do their own rename -- the
 // stick backup's compaction replaces a multi-GB archive by rename and
 // cannot go through writeFileDurablyAtomic()'s in-memory buffer.
-void fsyncDirectoryContaining(const std::string &filePath);
+//
+// False, with `error` (when given) saying why, if the folder could not be
+// opened or flushed. Most callers flush the folder as a last step and go
+// on either way.
+bool fsyncDirectoryContaining(const std::string &filePath, std::error_code *error = nullptr);
+
+// For tests only: asked with the folder before each folder flush above; a
+// non-empty answer fails that flush with it, an empty one lets it run.
+// {} takes it away again. Set only while no save runs.
+using DirectorySyncFailureForTests = std::function<std::error_code(const std::string &folder)>;
+void setDirectorySyncFailureForTests(DirectorySyncFailureForTests failure);
 
 // Writes out everything still pending for the filesystem `path` is on, and
 // returns once it is on the device. The durable writes above each flush

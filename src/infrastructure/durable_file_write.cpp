@@ -185,14 +185,46 @@ bool appendDurably(const fs::path &path, const std::string &data)
 
 }  // namespace
 
+namespace
+{
+
+DirectorySyncFailureForTests &directorySyncFailureForTests()
+{
+    static DirectorySyncFailureForTests failure;
+    return failure;
+}
+
+std::error_code injectedDirectorySyncFailure(const std::string &filePath)
+{
+    const DirectorySyncFailureForTests &failure = directorySyncFailureForTests();
+    if (!failure) {
+        return {};
+    }
+    return failure(pathToUtf8(pathFromUtf8(filePath).parent_path()));
+}
+
+}  // namespace
+
+void setDirectorySyncFailureForTests(DirectorySyncFailureForTests failure)
+{
+    directorySyncFailureForTests() = std::move(failure);
+}
+
 #if defined(_WIN32)
 
-void fsyncDirectoryContaining(const std::string &)
+bool fsyncDirectoryContaining(const std::string &filePath, std::error_code *error)
 {
+    if (const std::error_code failed = injectedDirectorySyncFailure(filePath)) {
+        if (error) {
+            *error = failed;
+        }
+        return false;
+    }
     // No direct equivalent needed on Windows: FlushFileBuffers on the
     // file itself already forces the data durable, and MoveFileEx-based
     // renames (what std::filesystem::rename uses here) don't have the
     // same "directory entry update" durability gap POSIX rename does.
+    return true;
 }
 
 #else
@@ -201,17 +233,31 @@ void fsyncDirectoryContaining(const std::string &)
 // isn't enough by itself -- the directory entry the rename just updated
 // also needs to be flushed, or a crash right after a successful rename
 // can still lose that update on some filesystems/media.
-void fsyncDirectoryContaining(const std::string &filePath)
+bool fsyncDirectoryContaining(const std::string &filePath, std::error_code *error)
 {
+    if (const std::error_code failed = injectedDirectorySyncFailure(filePath)) {
+        if (error) {
+            *error = failed;
+        }
+        return false;
+    }
     fs::path dir = pathFromUtf8(filePath).parent_path();
     if (dir.empty()) {
         dir = ".";
     }
     int dirFd = ::open(dir.c_str(), O_RDONLY);
-    if (dirFd >= 0) {
-        ::fsync(dirFd);
-        ::close(dirFd);
+    if (dirFd < 0) {
+        if (error) {
+            *error = std::error_code(errno, std::generic_category());
+        }
+        return false;
     }
+    const bool ok = ::fsync(dirFd) == 0;
+    if (!ok && error) {
+        *error = std::error_code(errno, std::generic_category());
+    }
+    ::close(dirFd);
+    return ok;
 }
 
 #endif

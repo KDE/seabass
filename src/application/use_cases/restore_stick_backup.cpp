@@ -344,26 +344,48 @@ struct RestorePlan
     // The files among them, by size: the candidates an extra could be the same
     // file as (see extraIsBackupFile).
     std::multimap<std::uint64_t, fs::path> backupFilesBySize;
+    // Database sets the backup holds a log of, without the database itself,
+    // while the target has one: the log stays out of its way.
+    std::set<std::string> setsWithoutMain;
+    // Database sets left as they are on the target, with a log the backup
+    // lacks: the backup did not read the whole stick, so it cannot say
+    // that there was none. By main file, the names of the logs.
+    std::map<std::string, std::string> setsLeftWithLog;
+    std::size_t heldBack = 0;  // files that are neither written nor the target's: logs of setsWithoutMain
 };
 
-// Whether `member` is a database's main file with a -wal or -journal
-// beside it on the target that the backup does not hold. The main file may
-// then be the backup's to the byte, and the database is another one all the
-// same: SQLite plays the log into it. A fingerprint knows, but Device
-// Library Plus's database is encrypted and has none.
-bool hasLogTheBackupLacks(const fs::path &targetRoot, const PlannedEntry &member, const std::set<std::string> &backupPaths)
+// A log goes only beside its own database. Beside the one the drive has,
+// SQLite would play it into that.
+bool isHeldBack(const RestorePlan &plan, const PlannedEntry &file)
 {
+    return !file.unchanged && file.databaseMember && plan.setsWithoutMain.count(file.setMainPath) != 0;
+}
+
+// The names of the -wal and -journal beside `member`, a database's main
+// file, on the target that the backup does not hold; empty: none. The main
+// file may then be the backup's to the byte, and the database is another one
+// all the same: SQLite plays the log into it. A fingerprint knows, but Device
+// Library Plus's database is encrypted and has none. An empty log holds
+// nothing to play.
+std::string logsTheBackupLacks(const fs::path &targetRoot, const PlannedEntry &member, const std::set<std::string> &backupPaths)
+{
+    std::string names;
     if (member.setMainPath != member.name) {
-        return false;
+        return names;
     }
     for (const char *suffix : {"-wal", "-journal"}) {
         fs::path log = member.relative;
         log += suffix;
-        if (backupPaths.count(pathToGenericUtf8(log)) == 0 && databaseLogMayBeThere(targetRoot / log)) {
-            return true;
+        if (backupPaths.count(pathToGenericUtf8(log)) != 0 || !databaseLogMayBeThere(targetRoot / log)) {
+            continue;
         }
+        std::error_code ec;
+        if (fs::file_size(longPathSafe(targetRoot / log), ec) == 0 && !ec) {
+            continue;
+        }
+        names += (names.empty() ? "" : " and ") + pathToUtf8(log.filename());
     }
-    return false;
+    return names;
 }
 
 RestorePlan planRestore(const Zip64Reader &reader, const BackupManifest &manifest, const fs::path &targetRoot)
@@ -432,9 +454,38 @@ RestorePlan planRestore(const Zip64Reader &reader, const BackupManifest &manifes
     // changed (or a main file whose fingerprint moved) takes its
     // siblings with it.
     std::set<std::string> setsToWrite;
+    std::set<std::string> mainsInBackup;
     for (const PlannedEntry &member : databaseFiles) {
-        if (!member.unchanged || hasLogTheBackupLacks(targetRoot, member, plan.backupPaths)) {
+        if (member.setMainPath == member.name) {
+            mainsInBackup.insert(member.name);
+        }
+        if (!member.unchanged) {
             setsToWrite.insert(member.setMainPath);
+        }
+    }
+    const bool backupReadAll = manifest.status == infrastructure::stick_backup::BackupStatus::Complete;
+    for (const PlannedEntry &member : databaseFiles) {
+        if (setsToWrite.count(member.setMainPath) != 0) {
+            continue;
+        }
+        if (const std::string logs = logsTheBackupLacks(targetRoot, member, plan.backupPaths); !logs.empty()) {
+            // The database looks like the backup's, and its log may be the
+            // one the backup could not read, which this database needs.
+            if (backupReadAll) {
+                setsToWrite.insert(member.setMainPath);
+            } else {
+                plan.setsLeftWithLog.emplace(member.name, logs);
+            }
+        }
+    }
+    for (const PlannedEntry &member : databaseFiles) {
+        if (mainsInBackup.count(member.setMainPath) != 0) {
+            continue;
+        }
+        const fs::path main = targetRoot / member.relative.parent_path() / seabass::pathFromUtf8(member.setMainPath).filename();
+        std::error_code mainEc;
+        if (fs::symlink_status(longPathSafe(main), mainEc).type() != fs::file_type::not_found) {
+            plan.setsWithoutMain.insert(member.setMainPath);
         }
     }
     for (PlannedEntry &member : databaseFiles) {
@@ -452,6 +503,8 @@ RestorePlan planRestore(const Zip64Reader &reader, const BackupManifest &manifes
     for (const PlannedEntry &file : plan.files) {
         if (file.unchanged) {
             ++plan.unchanged;
+        } else if (isHeldBack(plan, file)) {
+            ++plan.heldBack;
         } else {
             plan.bytesToWrite += file.size;
         }
@@ -536,11 +589,13 @@ using infrastructure::backup::availableBytes;
 // Streams one entry to `destination` via a temporary sibling, verifying
 // both the CRC from the central directory and the SHA-256 from the
 // manifest on what was read, flushing, then renaming into place and
-// restoring the mtime. Returns an error message or empty.
+// restoring the mtime. `logsKeptAside` is set when a database's old logs
+// were left aside because the drive did not confirm the new file. Returns
+// an error message or empty.
 std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, const ManifestRow *row,
                        const fs::path &destination, std::size_t chunkSize,
                        const std::function<void(std::uint64_t)> &progress, std::set<fs::path> *placedIn,
-                       bool replaceSidecars, std::vector<std::string> *warnings)
+                       bool replaceSidecars, std::vector<std::string> *warnings, bool *logsKeptAside = nullptr)
 {
     const CentralEntry &entry = reader.entries()[planned.index];
     if (row == nullptr) {
@@ -690,10 +745,11 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
                 fs::path secondAside = side;
                 secondAside += std::string(infrastructure::stick_backup::RestoreSecondAsideSuffix);
                 std::error_code existsEc;
-                // One the drive will not tell about counts as there: moving
+                // A log the drive will not tell about counts as there: moving
                 // it then fails, and the database is not restored beside it.
-                const fs::file_type sideType = fs::symlink_status(longPathSafe(side), existsEc).type();
-                const bool sideThere = sideType != fs::file_type::not_found;
+                // An -shm holds nothing of the database.
+                const fs::file_status sideStatus = fs::symlink_status(longPathSafe(side), existsEc);
+                const bool sideThere = isLog ? sideStatus.type() != fs::file_type::not_found : fs::exists(sideStatus);
                 const bool asideThere = fs::exists(fs::symlink_status(longPathSafe(aside), existsEc));
                 const bool secondThere = fs::exists(fs::symlink_status(longPathSafe(secondAside), existsEc));
                 if (!isLog) {
@@ -763,14 +819,20 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
                 if (moveEc) {
                     std::string recordFailure;
                     infrastructure::removeEntry(asideRecordPath(to), recordFailure);
+                    if (moveEc == std::errc::no_such_file_or_directory) {
+                        continue;  // it is not there after all
+                    }
                     return refuse(pathToUtf8(side.filename()) + " beside it could not be moved aside ("
-                                  + moveEc.message() + "), and its contents would be replayed over the restored database");
+                                  + moveEc.message() + ")"
+                                  + (isLog ? ", and its contents would be replayed over the restored database" : ""));
                 }
                 movedAside.push_back({side, to, true, true});
                 step();
             }
-            if (!movedAside.empty()) {
-                infrastructure::fsyncDirectoryContaining(pathToUtf8(destination));
+            if (std::error_code flushEc;
+                !movedAside.empty() && !infrastructure::fsyncDirectoryContaining(pathToUtf8(destination), &flushEc)) {
+                // The drive may still have the old log under its own name.
+                return refuse("the drive did not confirm that the files beside it were moved aside (" + flushEc.message() + ")");
             }
         }
         if (replaceSidecars && restoreBeforePlacingMainHookForTesting) {
@@ -796,13 +858,27 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
             }
             return result;
         }
-        if (!movedAside.empty()) {
-            // The new main file is on the drive before the old log goes:
-            // pulled in between, the drive could otherwise hold the old one
-            // with its latest changes gone.
-            infrastructure::fsyncDirectoryContaining(pathToUtf8(destination));
-        }
+        // The new main file is on the drive before the old log goes: pulled
+        // in between, the drive could otherwise hold the old one with its
+        // latest changes gone. The next restore removes a log kept here.
+        std::error_code flushEc;
+        const bool placed = movedAside.empty() || infrastructure::fsyncDirectoryContaining(pathToUtf8(destination), &flushEc);
         step();
+        if (!placed) {
+            std::string names;
+            for (const MovedAside &moved : movedAside) {
+                names += (names.empty() ? "" : ", ") + pathToUtf8(moved.aside.filename());
+            }
+            if (warnings != nullptr) {
+                warnings->push_back(entry.name + ": the drive did not confirm the restored file (" + flushEc.message()
+                                    + "), so what was beside the old one is kept as " + names
+                                    + ". Restore again to finish it");
+            }
+            if (logsKeptAside != nullptr) {
+                *logsKeptAside = true;
+            }
+            movedAside.clear();
+        }
         for (const MovedAside &moved : movedAside) {
             std::string failure;
             if (!removeAsideAndRecord(moved.aside, failure) && warnings != nullptr) {
@@ -949,7 +1025,7 @@ RestorePreview RestoreStickBackup::preview(const RestoreOptions &options)
     preview.entries = plan.directories.size() + plan.files.size();
     preview.bytes = plan.totalBytes;
     preview.filesUnchanged = plan.unchanged;
-    preview.filesToWrite = plan.files.size() - plan.unchanged;
+    preview.filesToWrite = plan.files.size() - plan.unchanged - plan.heldBack;
     preview.bytesToWrite = plan.bytesToWrite;
     preview.rejected = plan.rejected;
     std::error_code ec;
@@ -999,7 +1075,7 @@ void removeRecordTheBackupLacks(const fs::path &targetRoot, const RestorePlan &p
             backupRecord = &file;
             continue;
         }
-        const bool written = !file.unchanged && !(file.databaseMember && setsHeldOnTarget.count(file.setMainPath) != 0);
+        const bool written = !file.unchanged && !isHeldBack(plan, file) && !(file.databaseMember && setsHeldOnTarget.count(file.setMainPath) != 0);
         const std::string library = file.databaseMember ? normalizedPathKey(file.setMainPath) : key;
         writesLibrary = writesLibrary || (written && (databases.count(library) != 0 || library.rfind(analysis, 0) == 0));
     }
@@ -1140,6 +1216,17 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
             setsHeldOnTarget.insert(file.setMainPath);
         }
     }
+    // Neither written nor taken apart: with the sets held above, those whose
+    // log the backup may just not have read, and those the backup has only
+    // the log of.
+    std::set<std::string> setsKept = setsHeldOnTarget;
+    setsKept.insert(plan.setsWithoutMain.begin(), plan.setsWithoutMain.end());
+    for (const auto &[main, logs] : plan.setsLeftWithLog) {
+        setsKept.insert(main);
+        summary.warnings.push_back(main + ": left as it is on this drive, with " + logs + " beside it. The log is not in "
+                                   "the backup, but the backup did not read the whole stick, so Seabass cannot tell whether the "
+                                   "database needs it. Restored onto an empty drive, the database is as the backup holds it.");
+    }
     // Nothing is written before this, the record's removal included: a
     // restore cancelled by now leaves the stick as it was.
     if (options.cancel.cancelled()) {
@@ -1167,28 +1254,24 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
     // and the target's own -wal or -journal is part of the copy being
     // kept: removed, the kept database loses the commits in it, or is
     // left mid-transaction.
-    if (!setsHeldOnTarget.empty()) {
-        std::set<std::string> heldKeys;
-        for (const std::string &main : setsHeldOnTarget) {
-            heldKeys.insert(normalizedPathKey(main));
+    //
+    // Takes the -wal, -journal and -shm of these databases, and the
+    // databases themselves, out of the extras.
+    const auto dropFromExtras = [&extras](const std::set<std::string> &mains) {
+        std::set<std::string> keys;
+        for (const std::string &main : mains) {
+            keys.insert(normalizedPathKey(main));
         }
-        extras.erase(std::remove_if(extras.begin(), extras.end(),
-                                    [&](const std::string &extra) {
-                                        // Stick-relative, forward slashes, UTF-8: split
-                                        // as a string, not through fs::path.
-                                        const std::size_t slash = extra.rfind('/');
-                                        const std::string dir =
-                                            slash == std::string::npos ? std::string() : extra.substr(0, slash + 1);
-                                        const auto main = engine::dbSetMainFile(
-                                            seabass::pathFromUtf8(extra.substr(dir.size())));
-                                        if (!main) {
-                                            return false;
-                                        }
-                                        const std::string mainPath = dir + pathToGenericUtf8(*main);
-                                        return heldKeys.count(normalizedPathKey(mainPath)) != 0;
-                                    }),
-                     extras.end());
-    }
+        std::erase_if(extras, [&keys](const std::string &extra) {
+            // Stick-relative, forward slashes, UTF-8: split as a string, not
+            // through fs::path.
+            const std::size_t slash = extra.rfind('/');  // path-ok: a file path
+            const std::string dir = slash == std::string::npos ? std::string() : extra.substr(0, slash + 1);
+            const auto main = engine::dbSetMainFile(seabass::pathFromUtf8(extra.substr(dir.size())));
+            return main && keys.count(normalizedPathKey(dir + pathToGenericUtf8(*main))) != 0;
+        });
+    };
+    dropFromExtras(setsKept);
 
     // Every directory a file was renamed into, fsynced once before this
     // reports anything as complete.
@@ -1232,12 +1315,13 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
     std::set<std::string> setsNotPlaced;
     // The main files among them that failed: the drive has the old one.
     std::set<std::string> mainsNotWritten;
-    std::set<std::string> mainsInBackup;
-    for (const PlannedEntry &file : plan.files) {
-        if (file.databaseMember && file.setMainPath == file.name) {
-            mainsInBackup.insert(file.name);
-        }
+    // Those that were written, but not confirmed by the drive: the old logs
+    // stay aside for the next restore.
+    std::set<std::string> mainsNotConfirmed;
+    for (const auto &[main, logs] : plan.setsLeftWithLog) {
+        setsNotPlaced.insert(main);
     }
+    std::string setUnderWay;  // the database the last file belongs to
     std::size_t filesPassed = progress.filesAlreadyPresent;
     std::uint64_t bytesPassed = progress.bytesAlreadyPresent;
     auto passFile = [&](const PlannedEntry &file) {
@@ -1251,7 +1335,11 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
     report(RestoreProgress::Phase::Writing);
     reporter.start("Restoring files", progress.filesTotal);
     for (const PlannedEntry &file : plan.files) {
-        if (options.cancel.cancelled()) {
+        // Not between a database and its own log: the one without the other
+        // is an older database, or a damaged one.
+        const bool sameSet = file.databaseMember && file.setMainPath == setUnderWay;
+        setUnderWay = file.databaseMember ? file.setMainPath : std::string();
+        if (!sameSet && options.cancel.cancelled()) {
             reporter.finish();
             flushDirectories();
             summary.status = RestoreSummary::Status::Cancelled;
@@ -1303,22 +1391,16 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
             passFile(file);
             continue;
         }
-        // A log goes only beside its own database. Beside the one the drive
-        // has, SQLite would play it into that.
-        if (file.databaseMember && file.setMainPath != file.name) {
-            const bool mainFailed = mainsNotWritten.count(file.setMainPath) != 0;
-            const fs::path main = destination.parent_path() / seabass::pathFromUtf8(file.setMainPath).filename();
-            std::error_code mainEc;
-            if (mainFailed
-                || (mainsInBackup.count(file.setMainPath) == 0
-                    && fs::symlink_status(longPathSafe(main), mainEc).type() != fs::file_type::not_found)) {
-                summary.warnings.push_back(file.name + ": not restored, because its database "
-                                           + (mainFailed ? "could not be restored."
-                                                         : "is not in the backup, and the one on this drive is another."));
-                ++summary.filesHeldBack;
-                passFile(file);
-                continue;
-            }
+        const bool mainFailed = file.databaseMember && file.setMainPath != file.name && mainsNotWritten.count(file.setMainPath) != 0;
+        if (mainFailed || isHeldBack(plan, file)) {
+            summary.warnings.push_back(file.name
+                                       + (mainFailed ? ": not restored, because its database could not be restored."
+                                                     : ": not restored, because its database is not in the backup. Seabass left "
+                                                       "the database on this drive as it is. A new backup of the original stick "
+                                                       "brings both."));
+            ++summary.filesHeldBack;
+            passFile(file);
+            continue;
         }
         if (row != nullptr && row->salvagedFromSize != 0) {
             std::error_code existsEc;
@@ -1343,13 +1425,17 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
         // database. The set's own -wal or -journal from the backup, if it
         // has one, is written right after the main file.
         const bool replaceSidecars = file.databaseMember && file.setMainPath == file.name;
+        bool logsKeptAside = false;
         std::string error = writeEntry(
             *opened.reader, file, row, destination, options.chunkSize,
             [&](std::uint64_t bytes) {
                 progress.bytesDone = bytesBefore + bytes;
                 report(RestoreProgress::Phase::Writing);
             },
-            &placedIn, replaceSidecars, &summary.warnings);
+            &placedIn, replaceSidecars, &summary.warnings, &logsKeptAside);
+        if (logsKeptAside) {
+            mainsNotConfirmed.insert(normalizedPathKey(file.name));
+        }
         if (!error.empty()) {
             summary.writeErrors.push_back(error);
             progress.bytesDone = bytesBefore;
@@ -1498,6 +1584,9 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
                 continue;  // not a name a restore moves aside: not ours to judge
             }
             const std::string mainPath = sidePath.substr(0, sidePath.size() - logSuffix.size());
+            if (mainsNotConfirmed.count(normalizedPathKey(mainPath)) != 0) {
+                continue;  // said where it was kept
+            }
             if (logSuffix != "-shm" && leftToExtrasRemoval.count(normalizedPathKey(mainPath)) != 0) {
                 continue;
             }
