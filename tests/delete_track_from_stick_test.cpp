@@ -707,7 +707,34 @@ int main(int argc, char **argv)
         requireSameBytes(databases(stick), before, "failed halfway");
         require(!onPendingDeletions(stick, stick.files[1]), "failed halfway: the file is not listed");
     }
-    std::cout << "case 5 (a failure in the last library puts all three back) OK\n";
+    // The first of two deletes is written and its file listed, then the
+    // second fails: the list goes back too, to none and to the line an
+    // earlier delete left on it.
+    {
+        Stick stick = freshStick(fixture, "secondfails");
+        sql(stick, "CREATE TABLE SomethingNew (trackId INTEGER)");
+        sql(stick, "INSERT INTO SomethingNew VALUES (" + std::to_string(stick.engine[2]) + ")");
+        const fs::path waiting = infrastructure::paths::stickPendingDeletions(stick.at.root);
+        for (const bool listedBefore : {false, true}) {
+            const std::string what = listedBefore ? "the second fails, one listed before" : "the second fails";
+            if (listedBefore) {
+                requireLanded(save(stick, {deleteOne(stick, choose(stick, stick.files[3]))}), "an earlier delete");
+                require(onPendingDeletions(stick, stick.files[3]), "precondition: the earlier delete's file is listed");
+            }
+            require(fs::exists(waiting) == listedBefore, "precondition: the list is there only after a delete");
+            const std::string listBefore = listedBefore ? testing::fileBytes(waiting) : std::string();
+            const Bytes before = databases(stick);
+            const SaveLoopResult result = save(stick, {deleteOne(stick, choose(stick, stick.files[1])),
+                                                       deleteOne(stick, choose(stick, stick.files[2]))});
+            require(result.error.contains(QStringLiteral("SomethingNew")), what + ": Engine refuses: " + result.error.toStdString());
+            require(result.rolledBack && result.appliedIds.isEmpty(), what + ": the save went back");
+            requireSameBytes(databases(stick), before, what);
+            require(!onPendingDeletions(stick, stick.files[1]), what + ": the first one's file is not listed");
+            require(fs::exists(waiting) == listedBefore, what + ": the list is there as before");
+            require(!listedBefore || testing::fileBytes(waiting) == listBefore, what + ": the list is as it was");
+        }
+    }
+    std::cout << "case 5 (a failure in the last library puts all three back, and the list) OK\n";
 
     // 6. No room in export.pdb for the playlist's other entries: nothing is
     //    written anywhere, and the message says which playlist and what next.
