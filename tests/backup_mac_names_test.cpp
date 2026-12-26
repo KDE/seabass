@@ -152,6 +152,60 @@ int main()
         std::cout << "M1 done\n";
     }
 
+    // M1 in a folder with an accent of its own, "Björk", which a Mac lists
+    // decomposed and opens composed: the name it cannot read keeps the only
+    // copy the backup has of it (a), and a readable file beside it that
+    // changed is in the backup once, as it is now (b).
+    {
+        const fs::path root = fresh("m1-folder");
+        const fs::path stick = root / "stick";
+        const fs::path archive = root / "Seabass Backups" / "STICK.zip";
+        const std::string folder = "Bj\xC3\xB6rk";
+        const std::string folderOnAMac = "Bjo\xCC\x88rk";
+        const std::string stored = "\xC3\xAA\xCC\xA3";          // U+00EA U+0323
+        const std::string onAMac = "e\xCC\xA3\xCC\x82";         // U+0065 U+0323 U+0302
+        const std::string unread = "Contents/" + folder + "/" + stored + ".mp3";
+        const std::string changed = "Contents/" + folder + "/a.mp3";
+        const std::map<std::string, std::string> files{
+            {"Contents/plain.mp3", "plain"},
+            {unread, "the only copy"},
+            {changed, "old a"},
+        };
+        std::int64_t time = 1'700'000'000;
+        for (const auto &[path, bytes] : files) {
+            writeFile(stick / seabass::pathFromUtf8(path), bytes, ++time);
+        }
+        const BackupStickOutcome first = BackupStick::execute(backupOf(stick, archive));
+        check(first.status == BackupOutcomeStatus::Complete && held(archive) == files,
+              "M1 folder: setup: the Linux backup is not whole: " + first.message);
+        // The stick as a Mac lists it, a.mp3 changed since.
+        fs::rename(stick / seabass::pathFromUtf8(unread), stick / seabass::pathFromUtf8("Contents/" + folder + "/" + onAMac + ".mp3"));
+        fs::rename(stick / seabass::pathFromUtf8("Contents/" + folder), stick / seabass::pathFromUtf8("Contents/" + folderOnAMac));
+        writeFile(stick / seabass::pathFromUtf8("Contents/" + folderOnAMac + "/a.mp3"), "new a, longer", 1'800'000'000);
+        // macOS opens the folder by its composed name too: a link stands in
+        // for that here (the walk passes over a link).
+        fs::create_directory_symlink(folderOnAMac, stick / seabass::pathFromUtf8("Contents/" + folder));
+        sameEntryForTesting = [&](const fs::path &, const fs::path &composed) { return seabass::pathToUtf8(composed.filename()) == folder; };
+        walkErrorForTesting = [&](WalkStep step, const std::string &path) {
+            return step == WalkStep::Look && path.find(onAMac) != std::string::npos ? std::make_error_code(std::errc::no_such_file_or_directory)
+                                                                                     : std::error_code();
+        };
+        const BackupStickOutcome update = BackupStick::execute(backupOf(stick, archive));
+        sameEntryForTesting = nullptr;
+        walkErrorForTesting = nullptr;
+        const std::map<std::string, std::string> now = held(archive);
+        check(now.count(unread) == 1 && now.at(unread) == "the only copy", "M1 folder (a): the only copy of the name a Mac cannot read was dropped: " + listed(now));
+        std::size_t copies = 0;
+        for (const auto &[path, bytes] : now) {
+            copies += path.ends_with("/a.mp3") ? 1 : 0;
+        }
+        check(copies == 1 && now.count(changed) == 1 && now.at(changed) == "new a, longer",
+              "M1 folder (b): the changed file beside it is not in the backup once, as it is now: " + listed(now));
+        check(update.partOfStickNotRead, "M1 folder: the update does not say a part was not read: " + update.message);
+        fs::remove_all(root);
+        std::cout << "M1 folder done\n";
+    }
+
     // M2: "CAFÉ.mp3" stored composed and "café.mp3" decomposed, and two
     // folders so spelled. A Mac lists two names and, as its drivers ignore
     // case, may open the first by both: then neither is read, and an update
