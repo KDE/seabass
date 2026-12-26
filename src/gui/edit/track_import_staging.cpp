@@ -21,7 +21,9 @@
 #ifdef SEABASS_HAVE_TAGLIB
 #include "infrastructure/audio/taglib_metadata_probe.hpp"
 #endif
+#include "infrastructure/fs_remove.hpp"
 #include "infrastructure/long_paths.hpp"
+#include "infrastructure/paths/twin_names.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
 namespace seabass::gui
@@ -180,6 +182,7 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
         QString title;
     };
     std::vector<Entered> entered;
+    infrastructure::NameListings namesListed;
     const auto allLibraries = [&](const QStringList &some) {
         return std::all_of(target.libraries.begin(), target.libraries.end(),
                            [&](const QString &library) { return some.contains(library); });
@@ -262,6 +265,12 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
             if (entry.inPlace) {
                 if (!infrastructure::lookAt(place).isFile()) {
                     leave("/" + entry.destination + " is no longer on the stick");
+                    continue;
+                }
+                // Of two names a Mac opens as one, what was read may be the
+                // other file, and the row would name this one.
+                if (const std::error_code doubt = infrastructure::doubtAboutName(place, &namesListed)) {
+                    leave(doubt.message());
                     continue;
                 }
             } else if (std::filesystem::symlink_status(infrastructure::longPathSafe(place), ec).type() != std::filesystem::file_type::not_found) {

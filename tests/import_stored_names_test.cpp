@@ -32,9 +32,11 @@
 #include "gui/library_catalog_cache.hpp"
 #include "gui/qt_path.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
+#include "infrastructure/fs_remove.hpp"
 #include "infrastructure/local/empty_libraries.hpp"
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/paths/stored_name.hpp"
+#include "infrastructure/paths/twin_names.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 
@@ -132,6 +134,22 @@ void run(const fs::path &root, bool onVolume)
             return true;
         };
     }
+    if (!onVolume) {
+        // A Mac that lists two names it opens as one: what it read may be the
+        // other file, so this one gets no row.
+        infrastructure::doubtAboutNameForTesting = [](const fs::path &path) {
+            return path.filename() == pathFromUtf8(NameComposed) ? infrastructure::nameTroubleCode(infrastructure::NameTrouble::Twins)
+                                                                 : std::error_code();
+        };
+        const PreparedImport doubted = offer(root, file);
+        check(importsOf(doubted).empty() && doubted.notImported.size() == 1
+                  && doubted.notImported[0].why.find("cannot tell them apart") != std::string::npos,
+              "one of two names a Mac takes for one is left out, and why: "
+                  + (doubted.notImported.empty() ? std::string("taken") : doubted.notImported[0].why));
+        infrastructure::doubtAboutNameForTesting = nullptr;
+        fs::remove_all(stored);
+    }
+
     // Taken where it is. On the volume offered as its folder too, so by what
     // the walk of it says; elsewhere only the listed name opens the file.
     PreparedImport prepared = offer(root, onVolume ? root / "Music" : file);

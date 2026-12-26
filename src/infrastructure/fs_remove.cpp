@@ -82,7 +82,7 @@ void tryOtherSpellings(const fs::path &target, Act act)
 
 }  // namespace
 
-std::error_code doubtAboutName([[maybe_unused]] const fs::path &target)
+std::error_code doubtAboutName([[maybe_unused]] const fs::path &target, [[maybe_unused]] NameListings *listings)
 {
     // Only a Mac has two spellings that open one entry; elsewhere the two are
     // two files.
@@ -90,7 +90,7 @@ std::error_code doubtAboutName([[maybe_unused]] const fs::path &target)
         return doubtAboutNameForTesting(target);
     }
 #ifdef __APPLE__
-    return troubleWithNames(target);
+    return troubleWithNames(target, listings);
 #else
     return {};
 #endif
