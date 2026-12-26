@@ -657,6 +657,7 @@ add_library(seabass_core STATIC
     src/infrastructure/rekordbox/anlz_path_index.cpp
     src/infrastructure/rekordbox/cue_list_check.cpp
     src/infrastructure/rekordbox/legacy_memory_list_audit.cpp
+    src/infrastructure/rekordbox/empty_export_pdb.cpp
     src/infrastructure/rekordbox/pdb_row_encoding.cpp
     src/infrastructure/rekordbox/pdb_row_writer.cpp
     src/infrastructure/rekordbox/rekordbox_cleanup_writer.cpp
@@ -972,6 +973,7 @@ add_library(seabass_core_testing STATIC
     src/infrastructure/rekordbox/cue_list_check.cpp
     src/infrastructure/rekordbox/legacy_memory_list_audit.cpp
     src/infrastructure/rekordbox/pdb_lookup.cpp
+    src/infrastructure/rekordbox/empty_export_pdb.cpp
     src/infrastructure/rekordbox/pdb_row_encoding.cpp
     src/infrastructure/rekordbox/pdb_row_writer.cpp
     src/infrastructure/rekordbox/rekordbox_cue_writer.cpp
@@ -990,6 +992,7 @@ add_library(seabass_core_testing STATIC
     # (database_read_copy.hpp).
     src/infrastructure/system/process_liveness.cpp
     src/infrastructure/system/available_memory.cpp
+    src/infrastructure/onelibrary/empty_export_library.cpp
     src/infrastructure/onelibrary/onelibrary_key.cpp
     src/infrastructure/hashing/sha512.cpp
     src/infrastructure/onelibrary/onelibrary_reader.cpp
@@ -1128,6 +1131,7 @@ endif()
 # --- and degrade gracefully if it's missing. ---
 
 target_sources(seabass_core PRIVATE
+    src/infrastructure/onelibrary/empty_export_library.cpp
     src/infrastructure/onelibrary/onelibrary_key.cpp
     src/infrastructure/hashing/sha512.cpp
     src/infrastructure/onelibrary/sqlcipher_dyn.cpp
@@ -8600,6 +8604,15 @@ add_executable(pdb_row_encoding_test tests/pdb_row_encoding_test.cpp)
 target_link_libraries(pdb_row_encoding_test PRIVATE seabass_core_testing)
 target_include_directories(pdb_row_encoding_test PRIVATE src tests)
 add_test(NAME pdb_row_encoding_test COMMAND pdb_row_encoding_test ${CMAKE_SOURCE_DIR}/tests/fixtures)
+
+# The empty export.pdb and exportLibrary.db (#367) against rekordbox's own.
+add_executable(empty_export_test tests/empty_export_test.cpp)
+target_link_libraries(empty_export_test PRIVATE seabass_core_testing)
+target_include_directories(empty_export_test PRIVATE src tests)
+if(NOT WIN32)
+    target_link_libraries(empty_export_test PRIVATE ${CMAKE_DL_LIBS})
+endif()
+add_test(NAME empty_export_test COMMAND empty_export_test ${CMAKE_SOURCE_DIR}/tests/fixtures/testshark_t73)
 
 add_executable(onelibrary_add_track_test tests/onelibrary_add_track_test.cpp)
 target_link_libraries(onelibrary_add_track_test PRIVATE seabass_core_testing ZLIB::ZLIB)
