@@ -11,6 +11,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -30,6 +31,12 @@ std::string &writerCommit()
 std::string timestampNow()
 {
     return utcTimestamp(std::chrono::system_clock::now(), "%Y-%m-%dT%H:%M:%S");
+}
+
+bool endsInsideALine(const std::filesystem::path &file)
+{
+    std::ifstream in(file, std::ios::binary | std::ios::ate);
+    return in && in.tellg() > 0 && in.seekg(-1, std::ios::end).get() != '\n';
 }
 
 }  // namespace
@@ -69,12 +76,14 @@ void FileOperationLog::holdRootAsGiven()
 
 void FileOperationLog::record(const std::string &message)
 {
+    bool cutShort = false;
     if (m_out.is_open() && !m_out) {
         // The last line did not go in: the stick was full. Free Up Space
         // makes room on it, and what it deletes has to be in the log (#471).
         // So has the line itself: savedSinceRecordInStep() reads them.
         m_out.close();
         m_out.clear();
+        cutShort = endsInsideALine(pathFromUtf8(m_logFilePath));
     }
     if (!m_out.is_open()) {
         // The log lives under <stick>/Seabass now: ofstream will not
@@ -104,7 +113,7 @@ void FileOperationLog::record(const std::string &message)
         text = timestampNow() + "  " + writerLine() + "\n";
     }
     text += timestampNow() + "  " + message + "\n";
-    m_out << text;
+    m_out << (cutShort ? "\n" + text : text);
     m_out.flush();
     if (m_out) {
         m_headed = true;
