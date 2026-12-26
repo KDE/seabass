@@ -1143,6 +1143,10 @@ int main(int argc, char **argv)
                 paths::FolderNames one;
                 require(paths::isRowOfFile(at(third), at(composed), one) == std::optional<bool>(true),
                         "14: beside one file it is that file's");
+                listsOnly = {composed, decomposed};
+                write(folder / "new.mp3", "the folder's time moves");
+                require(!paths::isRowOfFile(at(third), at(composed), one),
+                        "14: and once the other is there, it cannot be answered any more");
                 paths::setFolderListingRuleForTesting({});
             } else {
                 std::cout << "case 14: SKIPPED the accents on a disk that takes both forms for one name\n";

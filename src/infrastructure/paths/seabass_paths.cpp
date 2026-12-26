@@ -305,12 +305,33 @@ const std::optional<std::set<std::string>> &FolderNames::of(const fs::path &fold
         if (known != m_names.end()) {
             known->second.names = std::move(names);
             known->second.listedAt = listedAt;
+            known->second.byKey.reset();
             return known->second.names;
         }
-        return m_names.emplace(key, Listing{std::move(names), listedAt}).first->second.names;
+        return m_names.emplace(key, Listing{std::move(names), listedAt, std::nullopt}).first->second.names;
     } catch (...) {
         return none;
     }
+}
+
+const std::vector<std::string> &FolderNames::ofKey(const fs::path &folder, const std::string &key)
+{
+    static const std::vector<std::string> none;
+    const auto known = m_names.find(pathToGenericUtf8(folder));
+    if (known == m_names.end() || !known->second.names) {
+        return none;
+    }
+    Listing &listing = known->second;
+    if (!listing.byKey) {
+        std::unordered_map<std::string, std::vector<std::string>> byKey;
+        byKey.reserve(listing.names->size());
+        for (const std::string &name : *listing.names) {
+            byKey[application::normalizedPathKey(name)].push_back(name);
+        }
+        listing.byKey = std::move(byKey);
+    }
+    const auto found = listing.byKey->find(key);
+    return found == listing.byKey->end() ? none : found->second;
 }
 
 std::optional<bool> sameFileOnStick(const std::string &a, const std::string &b, FolderNames &folders)
@@ -358,13 +379,11 @@ std::optional<bool> sameFileOnStick(const std::string &a, const std::string &b, 
             // other spelling would change.
             bool listsOne = false;
             bool listsOther = false;
-            const std::set<std::string> *listing = nullptr;
             for (const bool again : {false, true}) {
                 const auto &names = folders.of(folder, again);
                 if (!names) {
                     return std::nullopt;
                 }
-                listing = &*names;
                 listsOne = names->count(one) > 0;
                 listsOther = names->count(other) > 0;
                 if (listsOne && listsOther) {
@@ -377,20 +396,11 @@ std::optional<bool> sameFileOnStick(const std::string &a, const std::string &b, 
                 // asked as "Artist" and "artist" on a disk folding case):
                 // both are the folder's one entry of that key, where it
                 // has exactly one.
-                const std::string key = application::normalizedPathKey(one);
-                const std::string *entry = nullptr;
-                for (const std::string &name : *listing) {
-                    if (application::normalizedPathKey(name) == key) {
-                        if (entry != nullptr) {
-                            return std::nullopt;
-                        }
-                        entry = &name;
-                    }
-                }
-                if (entry == nullptr) {
+                const std::vector<std::string> &entries = folders.ofKey(folder, application::normalizedPathKey(one));
+                if (entries.size() != 1) {
                     return std::nullopt;
                 }
-                folder /= pathFromUtf8(*entry);
+                folder /= pathFromUtf8(entries.front());
                 continue;
             }
             // One entry, which the other spelling, there as well, opens.
@@ -480,10 +490,8 @@ std::optional<bool> isRowOfFile(const std::string &rowFile, const std::string &f
                     below.push_back(folder / ours[depth]);
                     continue;
                 }
-                for (const std::string &name : *names) {
-                    if (name == one || name == other || application::normalizedPathKey(name) == key) {
-                        below.push_back(folder / pathFromUtf8(name));
-                    }
+                for (const std::string &name : folders.ofKey(folder, key)) {
+                    below.push_back(folder / pathFromUtf8(name));
                 }
             }
             held = std::move(below);

@@ -12,6 +12,8 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <unordered_map>
+#include <vector>
 
 // Every location Seabass writes to, in one place.
 //
@@ -145,6 +147,11 @@ public:
     // cannot be: a listing is whole or none. Never throws.
     const std::optional<std::set<std::string>> &of(const fs::path &folder, bool again = false);
 
+    // Of the names of() last gave for `folder`, those whose
+    // application::normalizedPathKey is `key`; none where it gave nothing.
+    // Every name is keyed once per listing, on the first question.
+    const std::vector<std::string> &ofKey(const fs::path &folder, const std::string &key);
+
 private:
     struct Listing
     {
@@ -154,6 +161,7 @@ private:
         // than this by the margin above; a change in the same tick as the
         // read leaves the folder's time within it.
         std::chrono::system_clock::time_point listedAt;
+        std::optional<std::unordered_map<std::string, std::vector<std::string>>> byKey;  // `names`, once asked for
     };
     std::map<std::string, Listing> m_names;
 };
