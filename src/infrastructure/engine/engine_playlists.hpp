@@ -120,6 +120,8 @@ struct EngineTrackRow
     // Its stars by LibdjinteropEngineCueWriter::storedAnnotation()'s rule
     // (Track.rating / 20 when above 0): nullopt for none.
     std::optional<int> rating;
+    // Track.genre, empty for NULL (#370).
+    std::string genre;
 };
 std::vector<EngineTrackRow> engineTrackRows(const std::string &databaseRoot);
 

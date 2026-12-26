@@ -15,6 +15,8 @@
 //    reported as saved: the pane must not show a value never written.
 // 8. The comment shown, taken again, stages nothing while the catalogs
 //    agree on it, and stages it while they do not (#108).
+// 8b. A genre (#370) staged, staged again, taken back by the genre shown,
+//    another case an edit, one unit with the rating, saved everywhere.
 // 10 to 22 (#425). An edit a save left alone because the stick changed is
 //    staged again from a fresh read, once, and the message says the stick's
 //    value and the user's; Undo Last Save works right after; not when
@@ -345,6 +347,70 @@ int main(int argc, char **argv)
         registry->discardAll();
         QThreadPool::globalInstance()->waitForDone();
         std::cout << "case 8 (the comment shown stages only where the catalogs disagree) OK\n";
+    }
+
+    // 8b. The genre (#370): staged, staged again (one change, the latest
+    //     value), back to the genre shown (taken back), another case (an
+    //     edit), cleaned as a comment is; one unit with the track's rating;
+    //     saved into every library and reported as "genre".
+    {
+        registry->discardAll();
+        TrackEditController genres;
+        genres.lookUpTrack(pioneer, engine, file);
+        assert(waitFor(&genres, &TrackEditController::commentLimitChanged,
+                       [&] { return genres.commentLimit().value(QStringLiteral("known")).toBool(); }));
+        const TrackRows rows = buildStickPathIndex(pioneer, engine).rowsFor(file.toStdString());
+        assert(!rows.genresDisagree() && "the fixture's track has no genre anywhere");
+        const QString shown = QString::fromStdString(track.genre);
+        assert(genres.setGenre(pioneer, engine, file, QStringLiteral("T"), shown, QStringLiteral("House")));
+        assert(genres.hasStagedGenre(file) && genres.stagedGenre(file) == QStringLiteral("House"));
+        assert(genres.setGenre(pioneer, engine, file, QStringLiteral("T"), shown, QStringLiteral("  Deep\nHouse ")));
+        assert(session->pendingCount() == 1 && genres.stagedGenre(file) == QStringLiteral("Deep House")
+               && "staged again: one change, the latest genre, cleaned");
+        assert(genres.setGenre(pioneer, engine, file, QStringLiteral("T"), shown, shown));
+        assert(!genres.hasStagedGenre(file) && session->pendingCount() == 0 && "the genre shown takes it back");
+        assert(genres.setGenre(pioneer, engine, file, QStringLiteral("T"), QStringLiteral("house"), QStringLiteral("House"))
+               && genres.hasStagedGenre(file) && "another case is an edit");
+        assert(genres.setRating(pioneer, engine, file, QStringLiteral("T"), original, stars));
+        assert(session->pendingCount() == 2);
+        const QString genreId = trackFieldChangeId(TrackField::Genre, file.toStdString());
+        const QString ratingId = trackFieldChangeId(TrackField::Rating, file.toStdString());
+        const auto changeOf = [&](const QString &changeId) -> const TrackFieldEditChange * {
+            for (const auto &change : session->pendingChanges()) {
+                if (change->id() == changeId) {
+                    return dynamic_cast<const TrackFieldEditChange *>(change.get());
+                }
+            }
+            return nullptr;
+        };
+        const auto *genreChange = changeOf(genreId);
+        const auto *ratingChange = changeOf(ratingId);
+        assert(genreChange && ratingChange && genreChange->unitKeys() == ratingChange->unitKeys()
+               && "a track's genre and rating are one edit of it");
+        assert(genres.setGenre(pioneer, engine, file, QStringLiteral("T"), shown, QStringLiteral("Deep House")));
+        QSignalSpy savedGenre(&genres, &TrackEditController::fieldSaved);
+        QSignalSpy wrote(session, &LibraryEditSession::saveFinished);
+        session->save();
+        assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !wrote.isEmpty(); }));
+        assert(wrote.takeFirst().at(0).toMap().value(QStringLiteral("error")).toString().isEmpty());
+        bool saidGenre = false;
+        for (const auto &signal : savedGenre) {
+            saidGenre = saidGenre
+                || (signal.at(1).toString() == QStringLiteral("genre") && signal.at(3).toString() == QStringLiteral("Deep House"));
+        }
+        assert(saidGenre && "the pane hears the genre is on the stick");
+        const TrackRows after = buildStickPathIndex(pioneer, engine).rowsFor(file.toStdString());
+        for (const CatalogRows *catalog : {&after.rekordbox, &after.oneLibrary, &after.engine}) {
+            if (catalog->state == CatalogRows::State::Listed) {
+                assert(!catalog->genres.empty());
+                for (const auto &genre : catalog->genres) {
+                    assert(genre == "Deep House");
+                }
+            }
+        }
+        registry->discardAll();
+        QThreadPool::globalInstance()->waitForDone();
+        std::cout << "case 8b (a genre staged, staged again, taken back, saved everywhere) OK\n";
     }
 
     // 9. A save or an unplugged stick (invalidate()) while the read of the

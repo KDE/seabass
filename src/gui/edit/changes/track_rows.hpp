@@ -70,6 +70,11 @@ struct CatalogRows
     // False when a listed row stores a rating Seabass cannot read (text, or
     // above 5 stars), which `ratings` has as none (#425).
     bool ratingsReadable = true;
+    // Each listed row's genre, empty for none, the same way (#370).
+    std::vector<std::string> genres;
+    // False when a listed row names a genre the catalog has no row for:
+    // `genres` has it as none, but it is not known to be none.
+    bool genresReadable = true;
 };
 
 // The file's rows in each catalog of the stick.
@@ -83,6 +88,9 @@ struct TrackRows
     // blanks at either end aside: choosing any one of them is then an
     // edit, though it is the one shown (#108).
     bool commentsDisagree() const;
+    // The same for the genre, spelled exactly: a genre in other capitals
+    // is another spelling to write (#370).
+    bool genresDisagree() const;
     // The libraries with a row beside the file's that may be another's
     // (CatalogRows::besideNotTold), for noteRowsNotTold().
     std::set<std::string> besideNotTold() const;

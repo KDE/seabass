@@ -105,6 +105,7 @@
 #include "application/use_cases/plan_engine_update.hpp"
 #include "gui/edit/changes/owned_change.hpp"
 #include "gui/edit/changes/restore_metadata_change.hpp"
+#include "gui/edit/changes/track_field_edit_change.hpp"
 #include "gui/edit/changes/record_rekordbox_baseline_change.hpp"
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/progress_reporter.hpp"
@@ -496,6 +497,60 @@ std::optional<std::string> agreedOf(const GenresAfterCommit &genres, const Track
 {
     const auto at = genres.agreed.find(track.genreTrack);
     return at == genres.agreed.end() ? std::nullopt : std::optional<std::string>(at->second);
+}
+
+// The fixture's Engine rows name their files from the Engine library's
+// folder ("Contents/..."), where no file is: a Browse edit (#370) finds a
+// row by where its file is, so the track's row is pointed at the stick's.
+void pointEngineRowAtStick(const GenreStick &s, const Track &track)
+{
+    const bool set = testing::sqlExec(s.stick.db, "UPDATE Track SET path = '../' || path WHERE id = " + track.engineId
+                                                      + " AND path NOT LIKE '../%';");
+    assert(set);
+    (void)set;
+    assert(findTrackRows(s.stick.pioneerPath(), s.stick.enginePath(), track.filePath).engine.state
+           == CatalogRows::State::Listed);
+}
+
+// The plan of Sync after rekordbox Export for the stick as it is, over a
+// record trusted as after a Sync that levelled the rest (a Browse save is
+// no Sync, and leaves it out of step).
+domain::EngineUpdateProposal planOf(const GenreStick &s)
+{
+    auto facts = infrastructure::local::readEngineUpdateStickFacts(pathToUtf8(s.stick.pioneer), s.stick.engineUtf8());
+    assert(facts.baseline && facts.genresRecorded);
+    facts.baseline->authorUnknown = false;
+    infrastructure::engine::LibdjinteropEngineReader engineReader(s.stick.engineUtf8());
+    return domain::EngineUpdatePlanner::plan(application::buildEngineUpdateInput(
+        infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(s.stick.pioneer)).readTracks(),
+        engineReader.readTracks(), std::move(facts)));
+}
+
+// Whether `plan` ticks, asks about or keeps as Engine's the item `key`.
+struct Planned
+{
+    bool ticked = false;
+    bool asked = false;
+    bool kept = false;
+};
+Planned plannedFor(const domain::EngineUpdateProposal &plan, const std::string &key)
+{
+    Planned p;
+    for (const auto &m : plan.metadataToEngine) {
+        p.ticked = p.ticked || m.header.key == key;
+    }
+    for (const auto &c : plan.conflicts) {
+        p.asked = p.asked || c.header.key == key;
+        for (const auto &edit : c.rekordboxChoice) {
+            if (const auto *m = std::get_if<domain::MetadataEdit>(&edit)) {
+                p.asked = p.asked || m->header.key == key;
+            }
+        }
+    }
+    for (const auto &k : plan.engineOwnKept) {
+        p.kept = p.kept || k.header.key == key;
+    }
+    return p;
 }
 
 std::string lowerWithBlank(const std::string &text)
@@ -1558,6 +1613,39 @@ int main(int argc, char **argv)
         assert(caught->ran && agreedOf(caught->genres, s.t) == std::optional<std::string>(s.t.genre)
                && "OneLibrary read back as this save wrote it");
         std::cout << "case 23 (OneLibrary read back as written, a copy read before) OK\n";
+    }
+
+    // 24. A genre edited in Browse (#370, TrackFieldEditChange) goes into
+    //     every library, its genresWritten() has the record's companion
+    //     take it, and the next Sync plans nothing for the track's genre.
+    {
+        GenreStick s = genreStick(fixture, "genres_browse_edit");
+        setEngineGenre(s, s.t, s.t.genre);
+        pointEngineRowAtStick(s, s.t);
+        plantGenres(s, {{s.t.genreTrack, s.t.genre}, {s.u.genreTrack, ""}});
+        const std::string itemKey = domain::genreItemKey(s.t.genreTrack.first);
+        {
+            const Planned before = plannedFor(planOf(s), itemKey);
+            assert(!before.ticked && !before.asked && !before.kept && "precondition: in step");
+        }
+        const std::string edited = "Edited In Browse";
+        auto caught = std::make_shared<Caught>();
+        const SaveLoopResult saved =
+            save(s, {std::make_shared<CatchGenres>(caught),
+                     std::make_shared<TrackFieldEditChange>(
+                         s.stick.pioneerPath(), s.stick.enginePath(), s.t.filePath, "T",
+                         TrackFieldValue{TrackField::Genre, std::nullopt, edited},
+                         findTrackRows(s.stick.pioneerPath(), s.stick.enginePath(), s.t.filePath))});
+        report(saved, "browse edit");
+        assert(saved.error.isEmpty() && saved.appliedIds.size() == 2);
+        assert(caught->ran && caught->genres.changed && agreedOf(caught->genres, s.t) == std::optional<std::string>(edited)
+               && "the change says it wrote the genre, and the record writers are handed it");
+        assert(engineGenre(s, s.t) == edited);
+        assert(recorded(s, s.t) == std::optional<std::string>(edited) && "the companion has the genre written");
+        assert(recorded(s, s.u) == std::optional<std::string>("") && "the others stay");
+        const Planned after = plannedFor(planOf(s), itemKey);
+        assert(!after.ticked && !after.asked && !after.kept && "the next Sync has nothing for it");
+        std::cout << "case 24 (a genre edited in Browse is recorded, and the next Sync plans nothing) OK\n";
     }
 
     std::cout << "genres_after_commit_test: all passed\n";

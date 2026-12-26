@@ -268,6 +268,10 @@ public:
         // The rating byte as trackRating() reads it, from the same walk:
         // asking trackRating() per row walks the table again each time.
         int ratingByte = 0;
+        // The genre its genre_id names, as the reader reads it (#370): empty
+        // for id 0; empty and not readable for an id no present genres row has.
+        std::string genre;
+        bool genreReadable = true;
     };
     std::vector<TrackPathRow> trackPathRows() const;
 

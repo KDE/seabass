@@ -2711,11 +2711,27 @@ std::set<uint32_t> PdbRowWriter::playlistsHolding(uint32_t trackId) const
 std::vector<PdbRowWriter::TrackPathRow> PdbRowWriter::trackPathRows() const
 {
     std::vector<TrackPathRow> rows;
+    std::vector<uint32_t> genreIds;  // each row's genre_id, named once the genres are read
+    std::map<uint32_t, std::string> genres;
     const bool newPagePossible = m_format == Format::Export && canStartPage(TracksTableType);
     std::istringstream iss(m_buffer);
     kaitai::kstream ks(&iss);
     Pdb pdb(false, &ks);
     for (const auto &table : *pdb.tables()) {
+        if (table->type() == Pdb::PAGE_TYPE_GENRES) {
+            countWalk();
+            forEachDataPage(*table, [&](Pdb::page_t *page) {
+                for (const auto &group : *page->row_groups()) {
+                    for (const auto &row : *group->rows()) {
+                        countRow();
+                        if (auto *g = row->present() ? dynamic_cast<Pdb::genre_row_t *>(row->body()) : nullptr) {
+                            genres.emplace(g->id(), sqlText(g->name()));
+                        }
+                    }
+                }
+            });
+            continue;
+        }
         if (table->type() != Pdb::PAGE_TYPE_TRACKS) {
             continue;
         }
@@ -2733,10 +2749,19 @@ std::vector<PdbRowWriter::TrackPathRow> PdbRowWriter::trackPathRows() const
                         rows.push_back({t->id(), sqlText(t->file_path()), commentCapacityOfRow(body, newPagePossible),
                                         sqlText(t->comment()),
                                         static_cast<int>(static_cast<unsigned char>(m_buffer.at(body + TrackRatingOffset)))});
+                        genreIds.push_back(t->genre_id());
                     }
                 }
             }
         });
+    }
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        if (genreIds[i] == 0) {
+            continue;
+        }
+        const auto named = genres.find(genreIds[i]);
+        rows[i].genreReadable = named != genres.end();
+        rows[i].genre = rows[i].genreReadable ? named->second : std::string();
     }
     return rows;
 }

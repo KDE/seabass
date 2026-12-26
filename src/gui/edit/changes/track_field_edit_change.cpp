@@ -36,7 +36,15 @@ constexpr const char *Label = "track-edit";
 
 QString fieldName(TrackField field)
 {
-    return field == TrackField::Rating ? QStringLiteral("rating") : QStringLiteral("comment");
+    switch (field) {
+    case TrackField::Rating:
+        return QStringLiteral("rating");
+    case TrackField::Comment:
+        return QStringLiteral("comment");
+    case TrackField::Genre:
+        break;
+    }
+    return QStringLiteral("genre");
 }
 
 // Engine's rows with their comments, for the index, without touching the
@@ -72,10 +80,13 @@ struct IndexedCatalog
     std::vector<std::string> comments;
     std::vector<std::optional<int>> ratings;
     std::vector<bool> ratingsReadable;
+    std::vector<std::string> genres;
+    std::vector<bool> genresReadable;
     std::unordered_map<std::string, std::vector<std::size_t>> byKey;
 
     void add(std::int64_t id, const std::string &stored, const std::function<std::string(const std::string &)> &join,
-             const std::string &comment, std::optional<int> rating, bool ratingReadable = true)
+             const std::string &comment, std::optional<int> rating, bool ratingReadable, const std::string &genre,
+             bool genreReadable)
     {
         if (stored.empty()) {
             return;
@@ -86,6 +97,8 @@ struct IndexedCatalog
         comments.push_back(comment);
         ratings.push_back(rating);
         ratingsReadable.push_back(ratingReadable);
+        genres.push_back(genre);
+        genresReadable.push_back(genreReadable);
     }
 
     CatalogRows find(const std::string &file, const WhoseRows &whose) const
@@ -111,6 +124,8 @@ struct IndexedCatalog
             out.comments.push_back(comments[i]);
             out.ratings.push_back(ratings[i]);
             out.ratingsReadable = out.ratingsReadable && ratingsReadable[i];
+            out.genres.push_back(genres[i]);
+            out.genresReadable = out.genresReadable && genresReadable[i];
             out.spelling = rows[i].second;
         }
         if (spellings.size() > 1) {
@@ -119,6 +134,7 @@ struct IndexedCatalog
             out.ids.clear();
             out.comments.clear();
             out.ratings.clear();
+            out.genres.clear();
             out.spelling.clear();
         } else if (!spellings.empty()) {
             out.state = CatalogRows::State::Listed;
@@ -172,7 +188,8 @@ StickPathIndex buildStickPathIndex(const QString &pioneerRoot, const QString &en
             for (const auto &row : pdb.trackPathRows()) {
                 // The reader's rule: a rating byte of 0 is no stars.
                 data.rekordbox.add(row.id, row.filePath, join, row.commentText,
-                                   row.ratingByte > 0 ? std::optional<int>(row.ratingByte) : std::nullopt);
+                                   row.ratingByte > 0 ? std::optional<int>(row.ratingByte) : std::nullopt, true,
+                                   row.genre, row.genreReadable);
                 data.comments[row.id] = row.comment;
             }
         });
@@ -181,7 +198,8 @@ StickPathIndex buildStickPathIndex(const QString &pioneerRoot, const QString &en
         reading("OneLibrary database", [&] {
             data.oneLibrary.present = true;
             for (const auto &row : infrastructure::onelibrary::oneLibraryContentRows(pioneer)) {
-                data.oneLibrary.add(row.id, row.path, join, row.comment, row.rating, row.ratingReadable);
+                data.oneLibrary.add(row.id, row.path, join, row.comment, row.rating, row.ratingReadable, row.genre,
+                                    row.genreReadable);
             }
         });
     }
@@ -192,7 +210,7 @@ StickPathIndex buildStickPathIndex(const QString &pioneerRoot, const QString &en
             data.engine.present = true;
             const auto engineJoined = engineJoin(engine);
             for (const auto &row : engineRowsUntouched(engine)) {
-                data.engine.add(row.id, row.path, engineJoined, row.comment, row.rating);
+                data.engine.add(row.id, row.path, engineJoined, row.comment, row.rating, true, row.genre, true);
             }
         });
     }
@@ -284,6 +302,13 @@ QString unreadableRatingNote(const QString &name)
         + chooseAnewAdvice();
 }
 
+QString unreadableGenreNote(const QString &name)
+{
+    return name
+        + QStringLiteral(" was left alone: a library names a genre for it that Seabass cannot read. ")
+        + chooseAnewAdvice();
+}
+
 QString trackFieldChangeId(TrackField field, const std::string &filePath)
 {
     return QStringLiteral("addcue:track-") + fieldName(field) + QLatin1Char(':')
@@ -326,6 +351,11 @@ QString TrackFieldEditChange::description() const
             .arg(subject())
             .arg(*m_value.rating)
             .arg(*m_value.rating == 1 ? QString() : QStringLiteral("s"));
+    }
+    if (m_value.field == TrackField::Genre) {
+        return m_value.text.empty()
+            ? QStringLiteral("Clear the genre of \"%1\"").arg(subject())
+            : QStringLiteral("Set the genre of \"%1\" to \"%2\"").arg(subject(), QString::fromStdString(m_value.text));
     }
     if (m_value.text.empty()) {
         return QStringLiteral("Clear the comment on \"%1\"").arg(subject());
@@ -395,7 +425,7 @@ std::vector<BackupTarget> TrackFieldEditChange::filesToBackup(SaveContext &ctx) 
 // from it and Sync asks rather than copying it over the edit (#108).
 std::vector<RekordboxWrite> TrackFieldEditChange::rekordboxWrites() const
 {
-    if (!m_wroteRekordboxSide) {
+    if (!m_wroteRekordboxSide || m_value.field == TrackField::Genre) {
         return {};
     }
     RekordboxWrite write;
@@ -406,6 +436,11 @@ std::vector<RekordboxWrite> TrackFieldEditChange::rekordboxWrites() const
         write.comment = m_value.text;
     }
     return {std::move(write)};
+}
+
+std::vector<std::string> TrackFieldEditChange::genresWritten() const
+{
+    return m_wroteGenre ? std::vector<std::string>{m_filePath} : std::vector<std::string>{};
 }
 
 namespace
@@ -468,6 +503,14 @@ bool sameSinceStaged(const CatalogRows &then, const CatalogRows &now, TrackField
             }
             // Set on the player to what the edit writes: nothing is lost.
             if (now.ratings[j] != then.ratings[i] && now.ratings[j] != target.rating) {
+                return false;
+            }
+        } else if (field == TrackField::Genre) {
+            if (i >= then.genres.size() || j >= now.genres.size()) {
+                continue;
+            }
+            // Exactly: another case is another genre written over.
+            if (now.genres[j] != then.genres[i] && now.genres[j] != target.text) {
                 return false;
             }
         } else {
@@ -575,6 +618,14 @@ void TrackFieldEditChange::beforeSave(SaveContext &ctx)
         m_listingNote = unreadableRatingNote(subject());
         return;
     }
+    // The same for a genre_id that names no genre row (#370).
+    if (field == TrackField::Genre
+        && ((!now.rekordbox.genresReadable && m_rows.rekordbox.genresReadable)
+            || (!now.oneLibrary.genresReadable && m_rows.oneLibrary.genresReadable))) {
+        m_sinceStaged = 4;
+        m_listingNote = unreadableGenreNote(subject());
+        return;
+    }
     if (!sameSinceStaged(m_rows.rekordbox, now.rekordbox, field, m_value)
         || !sameSinceStaged(m_rows.oneLibrary, now.oneLibrary, field, m_value)
         || !sameSinceStaged(m_rows.engine, now.engine, field, m_value)) {
@@ -592,6 +643,8 @@ ChangeOutcome TrackFieldEditChange::apply(SaveContext &ctx)
 {
     using State = CatalogRows::State;
     m_wroteRekordboxSide = false;
+    m_wroteGenre = false;
+    const bool genre = m_value.field == TrackField::Genre;
     const std::string pioneer = m_pioneerRoot.toStdString();
     const std::string engine = m_enginePath.toStdString();
     const bool rating = m_value.field == TrackField::Rating;
@@ -689,7 +742,7 @@ ChangeOutcome TrackFieldEditChange::apply(SaveContext &ctx)
             return leftAlone();
         }
         besideNotTold = now.besideNotTold();
-        if (pdb && !rating
+        if (pdb && m_value.field == TrackField::Comment
             && commentHasNoRoom(limitOf(now.rekordbox.ids, [&](std::int64_t id) {
                    return pdb->trackCommentCapacity(static_cast<uint32_t>(id));
                }))) {
@@ -705,7 +758,9 @@ ChangeOutcome TrackFieldEditChange::apply(SaveContext &ctx)
         if (oneLibrary) {
             // By the catalog's own spelling: its rows, and only them.
             const std::string path = rekordboxJoin(pioneer)(now.oneLibrary.spelling);
-            if (rating) {
+            if (genre) {
+                oneLibrary->writeGenreForPath(path, m_value.text);
+            } else if (rating) {
                 oneLibrary->writeAnnotationForPath(path, m_value.rating.value_or(0), std::nullopt);
             } else {
                 oneLibrary->writeAnnotationForPath(path, std::nullopt, m_value.text);
@@ -715,7 +770,9 @@ ChangeOutcome TrackFieldEditChange::apply(SaveContext &ctx)
         if (engineSession) {
             infrastructure::engine::LibdjinteropEngineCueWriter writer(engineSession->writeRoot());
             for (const auto id : now.engine.ids) {
-                if (rating) {
+                if (genre) {
+                    writer.writeGenre(std::to_string(id), m_value.text);
+                } else if (rating) {
                     writer.writeRating(std::to_string(id), m_value.rating);
                 } else {
                     writer.writeAnnotation(std::to_string(id), std::nullopt, m_value.text);
@@ -727,7 +784,13 @@ ChangeOutcome TrackFieldEditChange::apply(SaveContext &ctx)
         if (pdb) {
             for (const auto id : now.rekordbox.ids) {
                 const auto row = static_cast<uint32_t>(id);
-                if (rating) {
+                if (genre) {
+                    if (!pdb->setTrackGenre(row, m_value.text)) {
+                        return ChangeOutcome::failure(
+                            QStringLiteral("The genre of \"%1\" cannot be written into export.pdb: its row has gone.")
+                                .arg(title));
+                    }
+                } else if (rating) {
                     // 0 is how export.pdb says "no stars": the byte has no
                     // other value for it.
                     pdb->setTrackRating(row, m_value.rating.value_or(0));
@@ -764,6 +827,7 @@ ChangeOutcome TrackFieldEditChange::apply(SaveContext &ctx)
         return ChangeOutcome::failure(
             QStringLiteral("No catalog on the stick lists \"%1\" any more, so nothing was written.").arg(title));
     }
+    m_wroteGenre = genre;
     noteRowsNotTold(ctx, title, besideNotTold);
     ctx.log().record(std::string(Label) + ": " + description().toStdString() + " in "
                      + written.join(QStringLiteral(", ")).toStdString());

@@ -169,8 +169,10 @@ std::vector<EngineTrackRow> engineTrackRows(const std::string &databaseRoot)
     };
     const bool hasComment = hasColumn("comment");
     const bool hasRating = hasColumn("rating");
+    const bool hasGenre = hasColumn("genre");
     const std::string query = std::string("SELECT id, path, ") + (hasComment ? "comment" : "NULL") + ", "
-                              + (hasRating ? "rating" : "NULL") + " FROM Track WHERE path IS NOT NULL AND path <> ''";
+                              + (hasRating ? "rating" : "NULL") + ", " + (hasGenre ? "genre" : "NULL")
+                              + " FROM Track WHERE path IS NOT NULL AND path <> ''";
     if (sqlite3_prepare_v2(db, query.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
         failure = sqlite3_errmsg(db);
     } else {
@@ -185,6 +187,7 @@ std::vector<EngineTrackRow> engineTrackRows(const std::string &databaseRoot)
             if (sqlite3_column_type(stmt, 3) != SQLITE_NULL && sqlite3_column_int64(stmt, 3) > 0) {
                 row.rating = static_cast<int>(sqlite3_column_int64(stmt, 3) / 20);
             }
+            row.genre = text(4);
             rows.push_back(std::move(row));
         }
         if (rc != SQLITE_DONE) {

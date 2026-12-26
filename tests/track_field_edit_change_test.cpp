@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
-// A track's rating and comment edited in Browse (#105), written through
+// A track's rating, comment (#105) and genre (#370) edited in Browse, written through
 // the real save loop into every catalog of a copy of the fixture, read
 // back by the repo's readers and by the raw columns, undone, and rolled
 // back when the last catalog cannot be written.
@@ -423,6 +423,36 @@ std::shared_ptr<TrackFieldEditChange> commentChange(const FixtureStick &s, const
     return std::make_shared<TrackFieldEditChange>(root, s.engineQ(), file, "T",
                                                   TrackFieldValue{TrackField::Comment, std::nullopt, text},
                                                   findTrackRows(root, s.engineQ(), file));
+}
+
+std::shared_ptr<TrackFieldEditChange> genreChange(const FixtureStick &s, const std::string &file, const std::string &genre)
+{
+    return std::make_shared<TrackFieldEditChange>(s.pioneerQ(), s.engineQ(), file, "T",
+                                                  TrackFieldValue{TrackField::Genre, std::nullopt, genre},
+                                                  findTrackRows(s.pioneerQ(), s.engineQ(), file));
+}
+
+// Every reader reads `genre` for the file (#370), and below them none is
+// stored as each format's none: NULL in OneLibrary and Engine.
+void expectGenreEverywhere(const FixtureStick &s, const std::string &file, const std::string &genre)
+{
+    const Copies copies = s.copiesOf(file);
+    assert(copies.size() == 3);
+    for (const auto &[format, t] : copies) {
+        if (t.genre != genre || t.genreUnread) {
+            std::cerr << format << " reads genre \"" << t.genre << "\", expected \"" << genre << "\"\n";
+            assert(false && "every reader reads the written genre");
+        }
+    }
+    const auto engineRaw = seabass::testing::sqlRows(pathToUtf8(s.mdb()), "SELECT genre FROM Track WHERE id = "
+                                                                             + copies.at("engine").sourceId + ";");
+    assert(engineRaw.size() == 1 && engineRaw[0][0] == (genre.empty() ? std::string("<null>") : genre));
+    infrastructure::onelibrary::SqlCipherLibrary lib;
+    infrastructure::onelibrary::SqlCipherDb db(lib, s.oneLibraryDb(), true);
+    db.exec(infrastructure::onelibrary::oneLibraryKeyPragma(s.oneLibraryDb()));
+    infrastructure::onelibrary::SqlCipherStatement st(db, "SELECT genre_id FROM content WHERE content_id = "
+                                                              + copies.at("onelibrary").sourceId);
+    assert(st.step() && st.columnIsNull(0) == genre.empty());
 }
 
 void expectRatingEverywhere(const FixtureStick &s, const std::string &file, std::optional<int> stars)
@@ -1614,6 +1644,151 @@ int main(int argc, char **argv)
         assert(staged->rekordboxWrites().empty());
         expectRatingEverywhere(s, file, 5);
         std::cout << "case 25 (a comment whose room went earlier in the save is left alone) OK\n";
+    }
+
+    // 26. A genre (#370) set, set again in other capitals, cleared and set
+    //     anew lands in all three catalogs and every reader reads it back;
+    //     the change says it wrote the file's genre (for the record), and
+    //     nothing for the rating and comment ledger.
+    if (runs(26)) {
+        FixtureStick s(fixture, "seabass_track_edit_genre");
+        const std::string file = s.threeCatalogTrack().filePath;
+        const std::string utf8 = "D\xc3\xbcster \xe9\x9f\xb3\xe6\xa5\xbd";
+        for (const std::string &genre : {std::string("Deep House"), std::string("deep house"), std::string(), utf8}) {
+            const auto change = genreChange(s, file, genre);
+            assert(change->id() == trackFieldChangeId(TrackField::Genre, file));
+            assert(change->genresWritten().empty() && "nothing before the save");
+            const auto result = saveChanges({change}, s.pioneerQ(), s.engineQ());
+            if (!result.error.isEmpty()) {
+                std::cerr << result.error.toStdString() << "\n";
+            }
+            assert(result.error.isEmpty() && result.appliedIds == QStringList{change->id()});
+            expectGenreEverywhere(s, file, genre);
+            assert(change->genresWritten() == std::vector<std::string>{file});
+            assert(change->rekordboxWrites().empty() && "a genre is no rating or comment for the ledger");
+        }
+        assert(genreChange(s, file, "x")->description() == QStringLiteral("Set the genre of \"T\" to \"x\""));
+        assert(genreChange(s, file, "")->description() == QStringLiteral("Clear the genre of \"T\""));
+        std::cout << "case 26 (a genre set, recased, cleared and set again in all three catalogs) OK\n";
+    }
+
+    // 27. A genre changed on the stick after it was staged (a player, a
+    //     re-export) is left alone and named, with nothing written; one
+    //     that now holds the very genre staged is no reason to.
+    if (runs(27)) {
+        const auto notesOf = [](const SaveLoopResult &r) { return r.notes.join(QLatin1Char(' ')); };
+        FixtureStick s(fixture, "seabass_track_edit_genre_since_staged");
+        const std::string file = s.threeCatalogTrack().filePath;
+        assert(saveChanges({genreChange(s, file, "Staged On")}, s.pioneerQ(), s.engineQ()).error.isEmpty());
+        const std::string pdbBefore = fileBytes(s.pdb());
+        const auto change = genreChange(s, file, "Ours");
+        const std::string engineId = s.copiesOf(file).at("engine").sourceId;
+        assert(seabass::testing::sqlExec(pathToUtf8(s.mdb()),
+                                         "UPDATE Track SET genre = 'staged on' WHERE id = " + engineId + ";"));
+        const auto result = saveChanges({change}, s.pioneerQ(), s.engineQ());
+        if (!result.error.isEmpty() || result.leftAloneIds != QStringList{change->id()}
+            || !notesOf(result).contains(QStringLiteral(" was left alone: its genre changed"))) {
+            std::cerr << "error \"" << result.error.toStdString() << "\", notes \"" << notesOf(result).toStdString()
+                      << "\"\n";
+            assert(false && "a genre recased on the stick after staging leaves the edit alone");
+        }
+        assert(result.changedSinceStagedIds == QStringList{change->id()});
+        assert(change->genresWritten().empty() && "nothing written, nothing said written");
+        assert(fileBytes(s.pdb()) == pdbBefore);
+        assert(s.copiesOf(file).at("engine").genre == "staged on" && s.copiesOf(file).at("onelibrary").genre == "Staged On");
+        // The very genre staged, set on the stick since: written all the same.
+        const auto target = genreChange(s, file, "Target");
+        assert(seabass::testing::sqlExec(pathToUtf8(s.mdb()), "UPDATE Track SET genre = 'Target' WHERE id = " + engineId + ";"));
+        const auto second = saveChanges({target}, s.pioneerQ(), s.engineQ());
+        assert(second.error.isEmpty() && second.leftAloneIds.isEmpty());
+        expectGenreEverywhere(s, file, "Target");
+        std::cout << "case 27 (a genre changed on the stick after staging is left alone) OK\n";
+    }
+
+    // 28. OneLibrary names a genre for the track that it has no row for, or
+    //     export.pdb does, after the edit was staged: what the edit would
+    //     write over is not known, so it is left alone with a note.
+    if (runs(28)) {
+        for (const bool pdbSide : {false, true}) {
+            FixtureStick s(fixture, pdbSide ? "seabass_track_edit_genre_unread_pdb" : "seabass_track_edit_genre_unread");
+            const std::string file = s.threeCatalogTrack().filePath;
+            const Copies copies = s.copiesOf(file);
+            const auto change = genreChange(s, file, "Ours");
+            assert(change->genresWritten().empty());
+            if (pdbSide) {
+                // A genre_id no genres row has, put in the row by hand: the
+                // track row (subtype 0x24, id at 72) given genre_id 9999 at 60.
+                const auto id = static_cast<uint32_t>(std::stoul(copies.at("rekordbox").sourceId));
+                {
+                    infrastructure::rekordbox::PdbRowWriter pdb(pathToUtf8(s.pdb()));
+                    assert(pdb.setTrackGenre(id, "Doomed"));
+                    assert(pdb.commit());
+                }
+                std::string bytes = fileBytes(s.pdb());
+                const auto u4 = [&](std::size_t at) {
+                    std::uint32_t v = 0;
+                    for (int i = 3; i >= 0; --i) {
+                        v = (v << 8) | static_cast<unsigned char>(bytes[at + static_cast<std::size_t>(i)]);
+                    }
+                    return v;
+                };
+                std::size_t row = std::string::npos;
+                for (std::size_t at = 0; at + 76 <= bytes.size(); ++at) {
+                    if (bytes[at] == '\x24' && bytes[at + 1] == '\0' && u4(at + 72) == id && u4(at + 60) != 0) {
+                        assert(row == std::string::npos && "one row matches");
+                        row = at;
+                    }
+                }
+                assert(row != std::string::npos);
+                bytes[row + 60] = '\x0f';
+                bytes[row + 61] = '\x27';
+                bytes[row + 62] = '\0';
+                bytes[row + 63] = '\0';
+                write(s.pdb(), bytes);
+            } else {
+                oneLibraryExec(s, "UPDATE content SET genre_id = 999999 WHERE content_id = " + copies.at("onelibrary").sourceId);
+            }
+            const TrackRows now = buildStickPathIndex(s.pioneerQ(), s.engineQ()).rowsFor(file);
+            assert(!(pdbSide ? now.rekordbox.genresReadable : now.oneLibrary.genresReadable));
+            const auto result = saveChanges({change}, s.pioneerQ(), s.engineQ());
+            expectLeftAlone(result, change->id(), false,
+                            QStringLiteral("T was left alone: a library names a genre for it that Seabass cannot read."));
+            assert(change->genresWritten().empty());
+            assert(s.copiesOf(file).at("engine").genre != "Ours");
+        }
+        std::cout << "case 28 (a genre a library cannot read leaves the edit alone) OK\n";
+    }
+
+    // 29. Undo Last Save puts all three back byte for byte after a genre
+    //     that made new genre rows in export.pdb and OneLibrary.
+    if (runs(29)) {
+        FixtureStick s(fixture, "seabass_track_edit_genre_undo");
+        const std::string file = s.threeCatalogTrack().filePath;
+        {
+            const auto state = infrastructure::engine::readRekordboxImportState(pathToUtf8(s.engine), pathToUtf8(s.pioneer));
+            assert(state.error.empty());
+            std::string error;
+            assert(infrastructure::engine::markRekordboxLibraryImported(pathToUtf8(s.engine), state.librarySequence,
+                                                                         &error));
+        }
+        const std::string pdbBefore = fileBytes(s.pdb());
+        const std::string engineBefore = fileBytes(s.mdb());
+        const std::string oneBefore = fileBytes(pathFromUtf8(s.oneLibraryDb()));
+        const Copies before = s.copiesOf(file);
+        const auto saved = saveChanges({genreChange(s, file, "A Genre Nobody Had")}, s.pioneerQ(), s.engineQ());
+        assert(saved.error.isEmpty());
+        expectGenreEverywhere(s, file, "A Genre Nobody Had");
+        assert(fileBytes(s.pdb()) != pdbBefore);
+        const auto undone = undoSave(saved, s.pioneerQ(), s.engineQ());
+        assert(undone.error.isEmpty());
+        assert(fileBytes(s.pdb()) == pdbBefore && "export.pdb is back byte for byte, its new genres row gone");
+        assert(fileBytes(s.mdb()) == engineBefore && "m.db is back byte for byte");
+        assert(fileBytes(pathFromUtf8(s.oneLibraryDb())) == oneBefore && "exportLibrary.db is back byte for byte");
+        const Copies after = s.copiesOf(file);
+        for (const auto &[format, t] : before) {
+            assert(after.at(format).genre == t.genre);
+        }
+        std::cout << "case 29 (Undo Last Save puts a genre edit back in all three) OK\n";
     }
 
     return 0;

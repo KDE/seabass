@@ -24,7 +24,8 @@ namespace seabass::gui
 
 class LibraryEditSession;
 
-// Browse's track details editing a track's rating and comment (#105):
+// Browse's track details editing a track's rating, comment (#105) and
+// genre (#370):
 // each edit is staged into the stick's edit session as one
 // TrackFieldEditChange, written by the page's Save into every catalog on
 // the stick that lists the file, backed up first and undoable.
@@ -134,18 +135,28 @@ public:
     // Refused when the file's comment limit does not allow it.
     Q_INVOKABLE bool setComment(const QString &rekordboxPath, const QString &enginePath, const QString &filePath,
                                 const QString &title, const QString &original, const QString &text);
+    // The genre as typed, cleaned as setComment() cleans a comment and
+    // otherwise written exactly: letter case is the user's (#370). Empty
+    // clears it everywhere. `original` is the genre shown; taken again it
+    // is no edit, unless the libraries hold different genres.
+    Q_INVOKABLE bool setGenre(const QString &rekordboxPath, const QString &enginePath, const QString &filePath,
+                              const QString &title, const QString &original, const QString &genre);
     Q_INVOKABLE bool hasStagedRating(const QString &filePath) const;
     // -1 for "no stars".
     Q_INVOKABLE int stagedRating(const QString &filePath) const;
     Q_INVOKABLE bool hasStagedComment(const QString &filePath) const;
     Q_INVOKABLE QString stagedComment(const QString &filePath) const;
+    Q_INVOKABLE bool hasStagedGenre(const QString &filePath) const;
+    Q_INVOKABLE QString stagedGenre(const QString &filePath) const;
     // For an edit staged again after a save left it alone, what the stick
     // holds for that field now ("On the stick now: 3 stars"); else empty.
     // Changes with pendingRevision.
     Q_INVOKABLE QString stickRatingNow(const QString &filePath) const;
     Q_INVOKABLE QString stickCommentNow(const QString &filePath) const;
+    Q_INVOKABLE QString stickGenreNow(const QString &filePath) const;
     Q_INVOKABLE void unstageRating(const QString &filePath);
     Q_INVOKABLE void unstageComment(const QString &filePath);
+    Q_INVOKABLE void unstageGenre(const QString &filePath);
     // What setComment() makes of `text`.
     Q_INVOKABLE static QString cleanComment(const QString &text);
 
@@ -164,8 +175,8 @@ signals:
     // A save wrote at least one of these edits, or found the stick holding
     // something else: the page should rescan.
     void tracksSaved();
-    // One edit is on the stick now: `field` "rating" (stars, -1 for none)
-    // or "comment" (text), for a pane showing the track.
+    // One edit is on the stick now: `field` "rating" (stars, -1 for none),
+    // "comment" or "genre" (text), for a pane showing the track.
     void fieldSaved(const QString &filePath, const QString &field, int stars, const QString &text);
     // The stick's session is about to save: an edit still open in a field
     // is to be staged now (LibraryEditSession::aboutToSave).

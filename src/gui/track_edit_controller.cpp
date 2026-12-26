@@ -47,6 +47,10 @@ QString valueText(TrackField field, const CatalogRows &rows, std::size_t row)
         const QString comment = row < rows.comments.size() ? QString::fromStdString(rows.comments[row]).trimmed() : QString();
         return comment.isEmpty() ? QStringLiteral("no comment") : comment;
     }
+    if (field == TrackField::Genre) {
+        const QString genre = row < rows.genres.size() ? QString::fromStdString(rows.genres[row]) : QString();
+        return genre.isEmpty() ? QStringLiteral("no genre") : genre;
+    }
     const int stars = row < rows.ratings.size() ? rows.ratings[row].value_or(0) : 0;
     return stars == 0 ? QStringLiteral("no rating")
         : stars == 1 ? QStringLiteral("1 star")
@@ -120,6 +124,15 @@ QString bothValuesText(const TrackFieldValue &value, const TrackRows &rows)
         mine = stars == 0 ? QStringLiteral("your choice of no rating is")
             : stars == 1 ? QStringLiteral("your 1 star is")
                          : QStringLiteral("your %1 stars are").arg(stars);
+    } else if (value.field == TrackField::Genre) {
+        const QString text = QString::fromStdString(value.text);
+        mine = text.isEmpty() ? QStringLiteral("your choice of no genre is")
+                              : QStringLiteral("your genre \"") + text + QStringLiteral("\" is");
+        for (auto &[genre, libraries] : held) {
+            if (genre != QStringLiteral("no genre")) {
+                genre = QStringLiteral("the genre \"") + genre + QLatin1Char('"');
+            }
+        }
     } else {
         const QString text = QString::fromStdString(value.text).trimmed();
         // Two that read the same once cut are said whole.
@@ -154,11 +167,13 @@ QString bothValuesText(const TrackFieldValue &value, const TrackRows &rows)
 bool heldEverywhere(const TrackFieldValue &value, const TrackRows &rows)
 {
     for (const CatalogRows *catalog : {&rows.rekordbox, &rows.oneLibrary, &rows.engine}) {
+        const auto sameText = [&](const std::vector<std::string> &held) {
+            return std::all_of(held.begin(), held.end(), [&](const auto &text) { return text == value.text; });
+        };
         const bool same = value.field == TrackField::Rating
             ? std::all_of(catalog->ratings.begin(), catalog->ratings.end(),
                           [&](const auto &rating) { return rating.value_or(0) == value.rating.value_or(0); })
-            : std::all_of(catalog->comments.begin(), catalog->comments.end(),
-                          [&](const auto &comment) { return comment == value.text; });
+            : sameText(value.field == TrackField::Genre ? catalog->genres : catalog->comments);
         if (!same) {
             return false;
         }
@@ -457,8 +472,9 @@ bool TrackEditController::attachSession(const QString &rekordboxPath, const QStr
                 // Off the list either way; shown as saved only when written.
                 if (!m_session->lastSkippedIds().contains(changeId)) {
                     emit fieldSaved(file,
-                                    value.field == TrackField::Rating ? QStringLiteral("rating")
-                                                                      : QStringLiteral("comment"),
+                                    value.field == TrackField::Rating  ? QStringLiteral("rating")
+                                    : value.field == TrackField::Genre ? QStringLiteral("genre")
+                                                                       : QStringLiteral("comment"),
                                     value.rating.value_or(-1), QString::fromStdString(value.text));
                     ++m_applied;
                 }
@@ -555,7 +571,9 @@ void TrackEditController::stageLeftAloneAgain()
         if (!rows.refusal().empty()) {
             continue;
         }
-        const QString what = field == TrackField::Rating ? QStringLiteral("rating") : QStringLiteral("comment");
+        const QString what = field == TrackField::Rating  ? QStringLiteral("rating")
+                             : field == TrackField::Genre ? QStringLiteral("genre")
+                                                          : QStringLiteral("comment");
         const QString start = edit.name + QStringLiteral(" was left alone: ");
         const QString advice = chooseAnewAdvice();
         const auto note = std::find_if(notes.begin(), notes.end(), [&](const QString &line) {
@@ -569,6 +587,10 @@ void TrackEditController::stageLeftAloneAgain()
         };
         if (field == TrackField::Rating && !rows.oneLibrary.ratingsReadable) {
             settle(unreadableRatingNote(edit.name));
+            continue;
+        }
+        if (field == TrackField::Genre && (!rows.rekordbox.genresReadable || !rows.oneLibrary.genresReadable)) {
+            settle(unreadableGenreNote(edit.name));
             continue;
         }
         if (heldEverywhere(edit.value, rows)) {
@@ -791,6 +813,62 @@ bool TrackEditController::setComment(const QString &rekordboxPath, const QString
     }
     return stage(rekordboxPath, enginePath, filePath, title,
                  TrackFieldValue{TrackField::Comment, std::nullopt, comment.toStdString()}, rows);
+}
+
+bool TrackEditController::setGenre(const QString &rekordboxPath, const QString &enginePath, const QString &filePath,
+                                   const QString &title, const QString &original, const QString &genre)
+{
+    setErrorMessage({});
+    m_lastRefusal.clear();
+    const QString cleaned = cleanComment(genre);
+    // As for a comment: the genre shown taken again is no edit, unless the
+    // libraries hold different genres (then it writes that one to all).
+    const bool disagree = m_indexState == IndexState::Ready
+                          && m_index.rowsFor(filePath.toStdString()).genresDisagree();
+    if (cleaned == original && !disagree) {
+        unstage(TrackField::Genre, filePath);
+        return true;
+    }
+    TrackRows rows;
+    CommentLimit limit;
+    QString why;
+    if (!answer(filePath, rows, limit, why)) {
+        m_lastRefusal = why;
+        setErrorMessage(m_indexState == IndexState::Failed ? why : why + QStringLiteral(" Try again in a moment."));
+        return false;
+    }
+    if (const std::string refusal = rows.refusal(); !refusal.empty()) {
+        m_lastRefusal = QStringLiteral("This genre cannot be changed: %1.").arg(QString::fromStdString(refusal));
+        setErrorMessage(m_lastRefusal);
+        return false;
+    }
+    if (!attachSession(rekordboxPath, enginePath, true)) {
+        return false;
+    }
+    return stage(rekordboxPath, enginePath, filePath, title,
+                 TrackFieldValue{TrackField::Genre, std::nullopt, cleaned.toStdString()}, rows);
+}
+
+bool TrackEditController::hasStagedGenre(const QString &filePath) const
+{
+    return editOf(m_staged, trackFieldChangeId(TrackField::Genre, filePath.toStdString()), filePath.toStdString()) != m_staged.end();
+}
+
+QString TrackEditController::stagedGenre(const QString &filePath) const
+{
+    const auto it = editOf(m_staged, trackFieldChangeId(TrackField::Genre, filePath.toStdString()), filePath.toStdString());
+    return it != m_staged.end() ? QString::fromStdString(it->second.text) : QString();
+}
+
+QString TrackEditController::stickGenreNow(const QString &filePath) const
+{
+    const auto it = editOf(m_stagedAgain, trackFieldChangeId(TrackField::Genre, filePath.toStdString()), filePath.toStdString());
+    return it != m_stagedAgain.end() ? it->second : QString();
+}
+
+void TrackEditController::unstageGenre(const QString &filePath)
+{
+    unstage(TrackField::Genre, filePath);
 }
 
 bool TrackEditController::hasStagedRating(const QString &filePath) const

@@ -208,6 +208,10 @@ struct OneLibraryContentRow
     // False for a stored rating that is no number of stars from 0 to 5: the
     // rule above reads it as none, but it is not known to be none (#425).
     bool ratingReadable = true;
+    // Its genre as OneLibraryReader reads it (#370): empty for none; empty
+    // and not readable for a genre_id no genre row has.
+    std::string genre;
+    bool genreReadable = true;
 };
 std::vector<OneLibraryContentRow> oneLibraryContentRows(const std::string &pioneerRoot);
 

@@ -2239,11 +2239,23 @@ std::vector<OneLibraryContentRow> oneLibraryContentRows(const std::string &pione
         SqlCipherStatement probe(opened, "SELECT count(*) FROM pragma_table_info('content') WHERE name = 'djComment'");
         hasComment = probe.step() && probe.columnInt64(0) > 0;
     }
+    // The reader's genre rule (OneLibraryReader): NULL or 0 is none, and so
+    // is an empty name; an id no genre row has is none, unread.
+    bool hasGenre = false;
+    {
+        SqlCipherStatement probe(opened, "SELECT (SELECT count(*) FROM pragma_table_info('content') WHERE name = "
+                                         "'genre_id') * (SELECT count(*) FROM pragma_table_info('genre'))");
+        hasGenre = probe.step() && probe.columnInt64(0) > 0;
+    }
     std::vector<OneLibraryContentRow> rows;
-    SqlCipherStatement scan(opened, std::string("SELECT content_id, path, ")
-                                        + (hasComment ? "djComment" : "NULL")
-                                        + ", rating, typeof(rating) FROM content WHERE path IS NOT NULL ORDER BY "
-                                          "content_id");
+    SqlCipherStatement scan(opened, std::string("SELECT c.content_id, c.path, ")
+                                        + (hasComment ? "c.djComment" : "NULL") + ", c.rating, typeof(c.rating), "
+                                        + (hasGenre ? "g.name, (c.genre_id IS NOT NULL AND c.genre_id != 0 AND "
+                                                      "g.genre_id IS NULL)"
+                                                    : "NULL, 0")
+                                        + " FROM content c"
+                                        + (hasGenre ? " LEFT JOIN genre g ON g.genre_id = c.genre_id" : "")
+                                        + " WHERE c.path IS NOT NULL ORDER BY c.content_id");
     while (scan.step()) {
         OneLibraryContentRow row{scan.columnInt64(0), scan.columnText(1), scan.columnText(2), std::nullopt};
         // annotations()' rule: 0, NULL or past 5 is no stars.
@@ -2253,6 +2265,8 @@ std::vector<OneLibraryContentRow> oneLibraryContentRows(const std::string &pione
         const std::string type = scan.columnText(4);
         row.ratingReadable = type == "null"
             || (type == "integer" && scan.columnInt64(3) >= 0 && scan.columnInt64(3) <= 5);
+        row.genre = scan.columnText(5);
+        row.genreReadable = scan.columnInt64(6) == 0;
         rows.push_back(std::move(row));
     }
     return rows;

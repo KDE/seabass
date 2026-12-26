@@ -288,6 +288,17 @@ bool TrackRows::commentsDisagree() const
     return held.size() > 1;
 }
 
+bool TrackRows::genresDisagree() const
+{
+    std::set<std::string> held;
+    for (const CatalogRows *rows : {&rekordbox, &oneLibrary, &engine}) {
+        if (rows->state == CatalogRows::State::Listed) {
+            held.insert(rows->genres.begin(), rows->genres.end());
+        }
+    }
+    return held.size() > 1;
+}
+
 std::set<std::string> TrackRows::besideNotTold() const
 {
     std::set<std::string> formats;

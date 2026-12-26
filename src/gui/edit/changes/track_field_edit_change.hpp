@@ -22,7 +22,7 @@ namespace seabass::gui
 {
 
 // One authored field of a track, as Browse's track details edit it (#105).
-// Rating and comment today. Another field (title, artist, genre) is one
+// Rating, comment and genre (#370). Another field (title, artist) is one
 // more value here, its words in fieldName()/describe, and its write per
 // catalog in TrackFieldEditChange::apply(), next to these two: the
 // staging, the lookup of the track's rows in each catalog, the backups,
@@ -31,6 +31,7 @@ enum class TrackField
 {
     Rating,
     Comment,
+    Genre,
 };
 
 struct TrackFieldValue
@@ -38,7 +39,7 @@ struct TrackFieldValue
     TrackField field = TrackField::Rating;
     // Rating: 1 to 5 stars, or nullopt for none.
     std::optional<int> rating;
-    // Comment: the text, UTF-8, empty for none.
+    // Comment and genre: the text, UTF-8, empty for none.
     std::string text;
 };
 
@@ -95,6 +96,8 @@ TrackRows findTrackRows(const QString &pioneerRoot, const QString &enginePath, c
 // for it that Seabass cannot read: it is not known what an edit would
 // replace, so the edit is left alone (#425).
 QString unreadableRatingNote(const QString &name);
+// The same for a genre a library names and holds no name for (#370).
+QString unreadableGenreNote(const QString &name);
 
 // The change's id for `field` of the file at `filePath`: one per field and
 // track, so staging the same field again replaces the earlier value.
@@ -133,6 +136,9 @@ public:
     QStringList targetPaths() const override { return {m_pioneerRoot, m_enginePath}; }
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
     std::vector<RekordboxWrite> rekordboxWrites() const override;
+    // The file, once the last apply() wrote its genre (#370): the save
+    // reads the genres back for the record, so the next Sync asks nothing.
+    std::vector<std::string> genresWritten() const override;
     // Counts the save's track edits, so the first one opens each
     // catalog's write session knowing how many writes are coming (one
     // whole-file replace of export.pdb for a large batch, not one each).
@@ -170,6 +176,8 @@ private:
     TrackRows m_rows;
     // The last apply() wrote the rating into export.pdb or OneLibrary.
     bool m_wroteRekordboxSide = false;
+    // The last apply() wrote the genre into a library.
+    bool m_wroteGenre = false;
     // What beforeSave() found (#424): 0 nothing in the way, 1 the field
     // changed on the stick since staging, 2 it could not be read again, 3 a
     // library no longer lists the file, or not by one spelling (#425), 4
