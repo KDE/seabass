@@ -41,5 +41,8 @@ TrackDeletePlan planTrackDelete(const QString &rekordboxPath, const QString &eng
 
 // Why the track is not deleted, or "".
 QString trackDeleteRefusal(const TrackDeletePlan &plan, const QString &title);
+// That refusal is for want of knowing which file is meant, and every library
+// was read: a decision to leave the track, not something that went wrong.
+bool trackDeleteUnsure(const TrackDeletePlan &plan);
 
 }  // namespace seabass::gui

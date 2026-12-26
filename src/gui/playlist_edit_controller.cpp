@@ -3173,12 +3173,12 @@ bool PlaylistEditController::lookUpTrackDelete(const QString &rekordboxPath, con
     Lookup lookup{rekordboxPath, enginePath, std::string(), std::string(), std::string(),
                   [=, this, then = std::move(then)](const PlaylistWhereabouts &where, const PlaylistWhereabouts &) {
                       // Asked again: more may be staged by now.
-                      QString refusal = trackDeleteBlocked(filePath, title);
-                      if (refusal.isEmpty()) {
-                          refusal = trackDeleteRefusal(*where.trackDelete, title);
-                      }
-                      if (!refusal.isEmpty()) {
+                      if (const QString refusal = trackDeleteBlocked(filePath, title); !refusal.isEmpty()) {
                           setErrorMessage(refusal);
+                          return;
+                      }
+                      if (const QString refusal = trackDeleteRefusal(*where.trackDelete, title); !refusal.isEmpty()) {
+                          setErrorMessage(refusal, trackDeleteUnsure(*where.trackDelete));
                           return;
                       }
                       then(*where.trackDelete);
@@ -4797,7 +4797,7 @@ bool PlaylistEditController::isRemovalStaged(const QString &playlist, const QStr
     });
 }
 
-void PlaylistEditController::setErrorMessage(const QString &message)
+void PlaylistEditController::setErrorMessage(const QString &message, bool trackStays)
 {
     // A kept call's refusal is gathered into one report at the end, not
     // shown one by one.
@@ -4807,8 +4807,9 @@ void PlaylistEditController::setErrorMessage(const QString &message)
         }
         return;
     }
-    if (m_errorMessage != message) {
+    if (m_errorMessage != message || m_trackStays != trackStays) {
         m_errorMessage = message;
+        m_trackStays = trackStays;
         emit errorMessageChanged();
     }
 }

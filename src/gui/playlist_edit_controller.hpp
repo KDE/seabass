@@ -41,6 +41,9 @@ class PlaylistEditController : public QObject
     Q_OBJECT
     QML_ELEMENT
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY errorMessageChanged)
+    // errorMessage says why a track is not deleted although nothing went
+    // wrong: Seabass cannot tell which file is meant (trackDeleteUnsure()).
+    Q_PROPERTY(bool trackStays READ trackStays NOTIFY errorMessageChanged)
     // Bumps whenever what is staged changes, so QML re-reads the queries.
     Q_PROPERTY(int pendingRevision READ pendingRevision NOTIFY pendingChanged)
     // The playlists staged to be created, in the order asked for: the
@@ -86,6 +89,7 @@ public:
     ~PlaylistEditController() override;
 
     QString errorMessage() const { return m_errorMessage; }
+    bool trackStays() const { return m_trackStays; }
     int pendingRevision() const { return m_pendingRevision; }
     QStringList newPlaylists() const { return m_newPlaylists; }
     QVariantMap pendingAdditions() const;
@@ -593,7 +597,7 @@ private:
     // The same for a save that touched one folder or playlist, in a
     // sentence about it: Folder "Sub" deleted from "Track IDs".
     QString describeAppliedOne(const QString &subject) const;
-    void setErrorMessage(const QString &message);
+    void setErrorMessage(const QString &message, bool trackStays = false);
     // stagedWithNote(message), unless kept calls are being made again.
     void notify(const QString &message);
     void unstage(const QString &changeId);
@@ -923,6 +927,7 @@ private:
     int m_pendingRevision = 0;
     QString m_libraryShown;
     QString m_errorMessage;
+    bool m_trackStays = false;
 
     // The call that staged each change, by its id: what the snapshot
     // holds. A change staged again (the same id) holds its last call.

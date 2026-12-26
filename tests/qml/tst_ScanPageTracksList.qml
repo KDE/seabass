@@ -1478,6 +1478,48 @@ TestCase {
         }
     }
 
+    // Which file a row means cannot be told: the track stays, said as a
+    // decision. What went wrong or is not to be done keeps the error's look.
+    function test_aTrackInDoubtStaysAndIsNotAnError() {
+        const t = leftOverCopy();
+        realAppSettings.experimentalFeaturesEnabled = false;
+        // One file of two no library names, and a row in capitals of no file.
+        const composed = stickFixture.plantEnginePlaylistWithItsOwnTrack(t.stick, ["Twins"], "Caf\u00e9.mp3");
+        verify(composed.length > 0);
+        const other = composed.replace("Caf\u00e9", "Cafe\u0301");
+        if (stickFixture.fileExists(other) || stickFixture.fileExists(composed.replace("Caf\u00e9", "CAF\u00c9"))) {
+            return; // one name on this disk (macOS, Windows): there are no two files
+        }
+        const capitals = stickFixture.plantEnginePlaylistWithItsOwnTrack(t.stick, ["Twins too"], "CAF\u00c9.mp3");
+        verify(capitals.length > 0);
+        verify(stickFixture.removePath(capitals));
+        verify(stickFixture.writeText(other, "another"));
+        const page = leftOverPage(t);
+        const browse = page.playlistEditController;
+        const message = findChild(page, "playlistEditMessage");
+
+        verify(browse.planDeleteTrack(t.pioneer, t.engine, composed, "Twin"), browse.errorMessage);
+        tryCompare(message, "opened", true, 60000);
+        verify(browse.errorMessage.indexOf("\"Twin\" is not deleted") === 0, browse.errorMessage);
+        compare(browse.trackStays, true);
+        compare(message.title, "This track stays on the stick");
+        compare(message.severity, SeabassDialog.Info);
+        compare(message.headline, browse.errorMessage);
+        compare(findChild(page, "deleteTrackDialog").visible, false, "nothing is asked");
+        message.close();
+        tryCompare(message, "visible", false);
+
+        // One no library lists: that did not work.
+        verify(browse.planDeleteTrack(t.pioneer, t.engine, t.stick + "/Contents/nowhere.mp3", "Nowhere"), browse.errorMessage);
+        tryCompare(message, "opened", true, 60000);
+        verify(browse.errorMessage.indexOf("no library on the stick lists it") > 0, browse.errorMessage);
+        compare(browse.trackStays, false);
+        compare(message.title, "That did not work");
+        compare(message.severity, SeabassDialog.Error);
+        message.close();
+        tryCompare(message, "visible", false);
+    }
+
     function test_aSaveThatWritesEverythingLeavesNoBatch() {
         const t = leftOverCopy();
         realAppSettings.experimentalFeaturesEnabled = false;

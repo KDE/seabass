@@ -1598,15 +1598,23 @@ TestCase {
         compare(JSON.stringify(fake.calls), JSON.stringify([["planTrack"].concat(paths)]), "read first, nothing staged");
         tryCompare(dialog, "opened", true);
         compare(findChild(dialog, "deleteTrackHeadline").text, "Delete \"A Track\" from this stick?");
+        const deletes = findChild(dialog, "deleteTrackButton");
+        const cancels = findChild(dialog, "deleteTrackCancelButton");
+        compare(deletes.text, "Delete");
+        compare(cancels.text, "Cancel");
+        tryCompare(cancels, "activeFocus", true, 5000, "Return cancels");
+        compare(cancels.highlighted, true);
+        compare(deletes.highlighted, false);
         waitForRendering(page);
         saveScreenshot(page, "browse_delete_track_dialog");
-        dialog.reject();
+        keyClick(Qt.Key_Return);
         tryCompare(dialog, "visible", false);
         compare(fake.calls.length, 1, "Cancel stages nothing");
 
         fake.planDeleteTrack(...paths);
         tryCompare(dialog, "opened", true);
-        dialog.accept();
+        mouseClick(deletes);
+        compare(fake.calls.length, 3, "Delete stages it, once");
         compare(JSON.stringify(fake.calls[2]), JSON.stringify(["deleteTrack"].concat(paths, [["Peak"]])),
                 "with the playlists it named");
         tryCompare(dialog, "visible", false);

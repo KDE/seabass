@@ -723,7 +723,11 @@ Page {
         }
         function onErrorMessageChanged() {
             if (root.playlistEditController.errorMessage.length > 0) {
-                playlistEditMessage.show(root.playlistEditController.errorMessage, true);
+                // Seabass kept a track it could have deleted wrongly: that
+                // is a decision, and nothing went wrong.
+                const stays = root.playlistEditController.trackStays === true;
+                playlistEditMessage.show(root.playlistEditController.errorMessage, !stays,
+                                         stays ? qsTr("This track stays on the stick") : "");
                 // Refused: nothing is coming to take the held place.
                 root.settled();
             }
@@ -2728,8 +2732,8 @@ Page {
     }
 
     // What deleting one track comes to, as the controller read it from
-    // every library on the stick (deleteTrackPlanned). OK stages it.
-    SeabassDialog {
+    // every library on the stick (deleteTrackPlanned). Delete stages it.
+    MessageDialog {
         id: deleteTrackDialog
         objectName: "deleteTrackDialog"
         property var plan: ({})
@@ -2760,7 +2764,10 @@ Page {
             qsTr("If rekordbox still has the track, its next export can bring it back."),
             qsTr("Nothing changes until you Save.")
         ].join(" ")
-        standardButtons: Dialog.Ok | Dialog.Cancel
+        acceptText: qsTr("Delete")
+        destructive: true
+        acceptObjectName: "deleteTrackButton"
+        rejectObjectName: "deleteTrackCancelButton"
         onAccepted: root.playlistEditController.deleteTrack(root.rekordboxPath, root.enginePath, plan.filePath,
                                                             plan.title, plan.named ?? [])
     }

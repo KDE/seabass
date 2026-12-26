@@ -86,6 +86,11 @@ TrackDeletePlan planTrackDelete(const QString &rekordboxPath, const QString &eng
     return plan;
 }
 
+bool trackDeleteUnsure(const TrackDeletePlan &plan)
+{
+    return plan.unreadable.isEmpty() && !plan.having.isEmpty() && !plan.streaming && plan.fileUnsure;
+}
+
 QString trackDeleteRefusal(const TrackDeletePlan &plan, const QString &title)
 {
     if (!plan.unreadable.isEmpty()) {

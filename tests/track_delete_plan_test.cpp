@@ -54,11 +54,14 @@ struct Reader
     }
 };
 
-void requireRefusal(const TrackDeletePlan &plan, const QString &holds)
+// `unsure`: refused for want of knowing which file is meant, not because
+// something went wrong or cannot be done.
+void requireRefusal(const TrackDeletePlan &plan, const QString &holds, bool unsure)
 {
     const QString said = trackDeleteRefusal(plan, QStringLiteral("A Track"));
     require(said.startsWith(QStringLiteral("\"A Track\" is not deleted")) && said.contains(holds),
             "expected \"" + holds.toStdString() + "\", got: " + said.toStdString());
+    require(trackDeleteUnsure(plan) == unsure, said.toStdString() + (unsure ? ": is a decision" : ": is not a decision"));
 }
 
 }  // namespace
@@ -108,12 +111,12 @@ int main(int argc, char **argv)
         require(plan.entry.standIns.empty() && plan.entry.rows.size() >= 3, "a row of each");
         require(plan.playlists.count(playlist) == 1, "its playlist is named: " + playlist);
         require(plan.bytes > 0, "its size is known");
-        require(trackDeleteRefusal(plan, QStringLiteral("A Track")).isEmpty(), "nothing to refuse");
+        require(trackDeleteRefusal(plan, QStringLiteral("A Track")).isEmpty() && !trackDeleteUnsure(plan), "nothing to refuse");
     }
     std::cout << "case 1 (a track in all three libraries) OK\n";
 
     // One no library lists, as a track an import still waits to copy.
-    requireRefusal(reader.plan(pathToUtf8(stick.root / "Contents" / "not there.mp3")), QStringLiteral("no library on the stick lists it"));
+    requireRefusal(reader.plan(pathToUtf8(stick.root / "Contents" / "not there.mp3")), QStringLiteral("no library on the stick lists it"), false);
     std::cout << "case 2 (not on the stick yet) OK\n";
 
     // A streaming row of Engine's.
@@ -122,7 +125,7 @@ int main(int argc, char **argv)
         require(testing::sqlExec(stick.db, "UPDATE Track SET streamingSource = 'Tidal' WHERE " + row), "made streaming");
         const TrackDeletePlan plan = reader.plan(file);
         require(plan.streaming, "Engine's row is a streaming track");
-        requireRefusal(plan, QStringLiteral("streaming track"));
+        requireRefusal(plan, QStringLiteral("streaming track"), false);
         require(testing::sqlExec(stick.db, "UPDATE Track SET streamingSource = NULL WHERE " + row), "made plain again");
     }
     std::cout << "case 3 (a streaming track) OK\n";
@@ -160,7 +163,7 @@ int main(int argc, char **argv)
         });
         for (const std::string &chosen : {composed, decomposed}) {
             // Both open, so there is no missing file to settle first.
-            requireRefusal(reader.plan(chosen), QStringLiteral("two files on the stick have almost the same name"));
+            requireRefusal(reader.plan(chosen), QStringLiteral("two files on the stick have almost the same name"), true);
         }
         infrastructure::paths::setFolderListingRuleForTesting({});
         std::cout << "case 4 (two files under one path key) OK\n";
@@ -175,7 +178,8 @@ int main(int argc, char **argv)
         for (const std::string &chosen : {twins->composed, third}) {
             const TrackDeletePlan plan = reader.plan(pathToUtf8(stick.root / pathFromUtf8(chosen)));
             require(plan.fileUnsure, chosen + ": beside a file no library names, it is not known which is meant");
-            requireRefusal(plan, plan.twoFiles ? QStringLiteral("two files on the stick") : QStringLiteral("more than one file of this name"));
+            requireRefusal(plan, plan.twoFiles ? QStringLiteral("two files on the stick") : QStringLiteral("more than one file of this name"),
+                           true);
         }
         // As exFAT has it: the third spelling opens as one of the two, and
         // the folder lists only those. No library names a missing file.
@@ -193,7 +197,7 @@ int main(int argc, char **argv)
             fs::remove(opens);
         }
         require(plan.fileUnsure && plan.twoFiles, "two files that are there: the plan says so");
-        requireRefusal(plan, QStringLiteral("\n1. Rename or remove one of them on your computer.\n2. Check the stick again"));
+        requireRefusal(plan, QStringLiteral("\n1. Rename or remove one of them on your computer.\n2. Check the stick again"), true);
         std::cout << "case 5 (a third spelling beside a file no library names) OK\n";
     }
 
@@ -203,7 +207,11 @@ int main(int argc, char **argv)
         const TrackDeletePlan plan = reader.plan(file);
         require(plan.unreadable == QStringList{QStringLiteral("engine")},
                 "Engine is unreadable: " + plan.unreadable.join(QLatin1Char(' ')).toStdString());
-        requireRefusal(plan, QStringLiteral("Engine DJ on this stick could not be read"));
+        requireRefusal(plan, QStringLiteral("Engine DJ on this stick could not be read"), false);
+        // Also when the file is in doubt: the library comes first.
+        TrackDeletePlan both = plan;
+        both.fileUnsure = true;
+        requireRefusal(both, QStringLiteral("Engine DJ on this stick could not be read"), false);
     }
     std::cout << "case 6 (a library that cannot be read) OK\n";
 
