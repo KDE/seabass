@@ -16,6 +16,11 @@ namespace seabass::infrastructure::stick_backup
 {
 
 inline constexpr std::string_view ManifestEntryName = "SEABASS-MANIFEST.tsv";
+// The comment at the end of an archive whose names are as the stick stores
+// them (#489). A backup a Mac made before held every accented name
+// decomposed, whatever the stick had. Seabass 1.0 reads past it and writes
+// none, so its update takes it away.
+inline constexpr std::string_view NamesAsStoredMark = "Seabass: names as stored";
 
 // Written into a backup only when the run that made it could not read
 // everything off the stick: what was lost, and why. Plain text, readable

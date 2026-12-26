@@ -1096,6 +1096,22 @@ struct PendingBackup::Impl
     BackupStickOutcome partial;  // counts so far
     bool firstBackup = false;
     bool decided = false;
+    // What the walk found on the stick, by the name it stores.
+    std::set<std::string> walked;
+
+    // The comment the archive ends with: the mark that its names are as the
+    // stick stores them (#489), unless a row keeps a decomposed name this
+    // run did not find on the stick by that very name. Such a row may be
+    // one a Mac before #489 backed up, and a restore then judges it itself.
+    std::string_view endComment() const
+    {
+        for (const ManifestRow &row : manifest.rows) {
+            if (composedPathSpelling(row.path) != row.path && walked.count(row.path) == 0) {
+                return {};
+            }
+        }
+        return infrastructure::stick_backup::NamesAsStoredMark;
+    }
 
     // After a failed write: what the run added goes at once, or it would
     // fill the disk until the next run.
@@ -1360,7 +1376,7 @@ BackupStickOutcome PendingBackup::keep()
         if (m_impl->hadWholeLibrary()) {
             m_impl->manifest.markWholeLibrary();
         }
-        m_impl->updater->commit(m_impl->manifest);
+        m_impl->updater->commit(m_impl->manifest, m_impl->endComment());
     } catch (const ArchiveDiskFullError &e) {
         outcome = m_impl->rollBack(e);
         m_impl->lock.reset();
@@ -1813,6 +1829,9 @@ BackupStickOutcome BackupStick::executeRun(const BackupStickOptions &options, Pr
         }
     }
     impl->notLookedAt.unreadable = plan.walk.unreadable;
+    for (const auto &entry : plan.walk.entries) {
+        impl->walked.insert(entry.relativePath);
+    }
 
     // Carried entries and their manifest rows come straight from the
     // previous generation.
@@ -2425,7 +2444,7 @@ BackupStickOutcome BackupStick::executeRun(const BackupStickOptions &options, Pr
     reporter.start("Writing index", 0);
     try {
         report(BackupProgress::Phase::Verifying);
-        updater.commit(manifest);
+        updater.commit(manifest, impl->endComment());
     } catch (const ArchiveDiskFullError &e) {
         reporter.finish();
         return impl->rollBack(e);

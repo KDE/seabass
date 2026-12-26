@@ -119,11 +119,11 @@ Zip64Reader Zip64Reader::open(const ArchiveFile &file)
         throw ArchiveFormatError("file too small to be an archive");
     }
 
-    // The EOCD is the last thing in the file; we never write a comment,
-    // so it must end exactly at EOF. Tolerate a comment (scan backward)
-    // only as far as the format allows, and insist the comment length
-    // agrees with the distance to EOF -- that is what rejects a stray
-    // signature inside entry data.
+    // The EOCD is the last thing in the file but for its comment, which is
+    // only ever NamesAsStoredMark. Tolerate a comment (scan backward) only
+    // as far as the format allows, and insist the comment length agrees
+    // with the distance to EOF -- that is what rejects a stray signature
+    // inside entry data.
     const std::size_t tailLength =
         static_cast<std::size_t>(std::min<std::uint64_t>(fileSize, EndOfCentralDirectorySize + MaxCommentLength));
     const std::uint64_t tailStart = fileSize - tailLength;
@@ -295,7 +295,10 @@ Zip64Reader Zip64Reader::open(const ArchiveFile &file)
         throw ArchiveFormatError("central directory size does not match its entries");
     }
 
-    return Zip64Reader(file, layout, std::move(entries));
+    Zip64Reader reader(file, layout, std::move(entries));
+    const std::size_t commentAt = *eocdInTail + EndOfCentralDirectorySize;
+    reader.m_endComment.assign(reinterpret_cast<const char *>(tail.data()) + commentAt, tail.size() - commentAt);
+    return reader;
 }
 
 std::optional<std::size_t> Zip64Reader::findEntry(std::string_view name) const

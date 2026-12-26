@@ -154,7 +154,8 @@ CompactionResult compactArchive(const Zip64Reader &source, const BackupManifest 
         copied += written.size;
         ++result.entries;
     }
-    writer.finish(manifest.serialize(), std::string(ManifestEntryName), manifest.createdAtUnix);
+    // The same names, so the same mark.
+    writer.finish(manifest.serialize(), std::string(ManifestEntryName), manifest.createdAtUnix, source.endComment());
     result.bytesAfter = destination.size();
     return result;
 }

@@ -396,7 +396,8 @@ std::string extrasStayReason(const infrastructure::stick_backup::BackupManifest 
 // when both are 0.
 std::string repairedSentence(const RestoreSummary &summary);
 
-// "4 files with accents in the name are under the spelling the stick uses.",
+// "4 files with accents in the name were written the way a stick normally
+// stores them.",
 // or empty when filesUnderStickSpelling is 0.
 std::string spellingSentence(const RestoreSummary &summary);
 

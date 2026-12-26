@@ -72,12 +72,6 @@ std::string normalizedPathKey(const std::string &path);
 // are the same entry.
 std::string composedPathSpelling(const std::string &path);
 
-// Whether `text` holds a letter that is one code point for a letter and its
-// mark, as composing makes it ("é", a Korean syllable). A Mac lists every
-// such name on FAT32 and exFAT decomposed, so a stick backup a Mac made before
-// #489 holds none.
-bool holdsComposedLetter(const std::string &text);
-
 // Text with its combining marks composed and its letters lowercased, the
 // way normalizedPathKey folds a path's, and nothing else done to it: for
 // a search that ignores case ("ahmed" finds "Ahmed", "ö" finds "Ö").

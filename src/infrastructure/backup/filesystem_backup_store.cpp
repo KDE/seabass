@@ -480,10 +480,12 @@ std::optional<std::uint64_t> recordedLength(const stick_backup::ArchiveFile &fil
             }
             std::array<std::byte, 2> commentLength{};
             file.readAt(p + 20, commentLength);
-            if (readU16(commentLength, 0) != 0) {
-                continue;  // never written with a comment
+            // Only the mark of names as stored is ever written as a comment.
+            const std::uint64_t end = p + EndOfCentralDirectorySize + readU16(commentLength, 0);
+            if (end >= size) {
+                continue;
             }
-            ArchivePrefix prefix(file, p + EndOfCentralDirectorySize);
+            ArchivePrefix prefix(file, end);
             std::optional<stick_backup::Zip64Reader> reader = stick_backup::Zip64Reader::tryOpen(prefix);
             if (!reader) {
                 continue;
@@ -493,7 +495,7 @@ std::optional<std::uint64_t> recordedLength(const stick_backup::ArchiveFile &fil
             // it), so if it lacks a manifest entry they all do, and
             // parsing them would only cost time before the same refusal.
             if (namesEvery(*reader, entries)) {
-                return p + EndOfCentralDirectorySize;
+                return end;
             }
             return std::nullopt;
         }

@@ -129,7 +129,7 @@ void ArchiveUpdater::returnTo(const Mark &mark, const std::vector<CentralEntry> 
     m_carriedCount += carried.size();
 }
 
-ArchiveUpdater::CommitResult ArchiveUpdater::commit(const BackupManifest &manifest)
+ArchiveUpdater::CommitResult ArchiveUpdater::commit(const BackupManifest &manifest, std::string_view endComment)
 {
     requireBegun();
     // Barrier 1: every entry's bytes are on the medium before anything
@@ -140,7 +140,7 @@ ArchiveUpdater::CommitResult ArchiveUpdater::commit(const BackupManifest &manife
 
     CommitResult result;
     step = benchStart();
-    result.boundaries = m_writer.finish(manifest.serialize(), std::string(ManifestEntryName), manifest.createdAtUnix);
+    result.boundaries = m_writer.finish(manifest.serialize(), std::string(ManifestEntryName), manifest.createdAtUnix, endComment);
     benchAdd(&BackupStepTimes::commitCentralDirectory, step);
     // Barrier 2: the new trailer is durable; from here on the file reads
     // as the new archive.

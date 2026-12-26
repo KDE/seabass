@@ -52,6 +52,8 @@ public:
 
     const std::vector<CentralEntry> &entries() const { return m_entries; }
     const ArchiveLayout &layout() const { return m_layout; }
+    // The comment of the end record: NamesAsStoredMark, or nothing.
+    const std::string &endComment() const { return m_endComment; }
     std::optional<std::size_t> findEntry(std::string_view name) const;
 
     // Offset of the entry's first data byte; reads and validates the local
@@ -127,6 +129,7 @@ private:
     const ArchiveFile *m_file;
     ArchiveLayout m_layout;
     std::vector<CentralEntry> m_entries;
+    std::string m_endComment;
     std::unordered_map<std::string, std::size_t> m_indexByName;
     mutable std::vector<std::optional<std::uint64_t>> m_dataOffsets;
 };

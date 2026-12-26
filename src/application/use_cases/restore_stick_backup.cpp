@@ -589,19 +589,12 @@ std::set<std::string> spelledTwice(const Zip64Reader &reader)
     return twice;
 }
 
-// A backup a Mac made before #489 on FAT32 or exFAT: it has decomposed names
-// and not one composed accented letter, which that Mac could not list. Any
-// other backup holds a decomposed name because the stick stored it so.
-bool madeOnMacBeforeStoredNames(const Zip64Reader &reader)
+// A backup that says its names are as the stick stores them (#489). One
+// without the mark may be one a Mac made before, which holds every accented
+// name decomposed, whatever the stick had.
+bool namesAsStored(const Zip64Reader &reader)
 {
-    bool decomposed = false;
-    for (const CentralEntry &entry : reader.entries()) {
-        if (holdsComposedLetter(entry.name)) {
-            return false;
-        }
-        decomposed = decomposed || composedPathSpelling(entry.name) != entry.name;
-    }
-    return decomposed;
+    return reader.endComment() == infrastructure::stick_backup::NamesAsStoredMark;
 }
 
 // The names in a folder of the target; empty when it is not there, nothing
@@ -621,12 +614,13 @@ std::optional<std::vector<std::string>> namesInFolder(const fs::path &folder)
     return ec ? std::nullopt : std::optional<std::vector<std::string>>(std::move(names));
 }
 
-// Where a name the backup holds decomposed goes on the target, part by part.
-// From a backup a Mac made before #489 (`oldMac`): composed, the name the
-// stick stores, and the target's other spellings of it go into `kept`. From
-// any other: as the backup has it, unless the target has that part composed
-// and in no other spelling. `listings` keeps the target's folders as read.
-std::string spellingOnTarget(const fs::path &targetRoot, const std::string &path, bool oldMac,
+// Where a name a backup without the mark of names as stored holds
+// decomposed goes on the target, part by part: composed, the name a stick
+// normally stores, and the target's other spellings of it go into `kept`.
+// Judged name by name: an update that could not read every file keeps old
+// decomposed rows beside new composed ones. `listings` keeps the target's
+// folders as read.
+std::string spellingOnTarget(const fs::path &targetRoot, const std::string &path,
                              std::map<std::string, std::optional<std::vector<std::string>>> &listings, std::set<std::string> &kept)
 {
     std::string spelled;
@@ -646,15 +640,11 @@ std::string spellingOnTarget(const fs::path &targetRoot, const std::string &path
                     same.push_back(name);
                 }
             }
-            if (oldMac) {
-                chosen = composed;
-                for (const std::string &name : same) {
-                    if (name != composed) {
-                        kept.insert(spelled + name);
-                    }
+            chosen = composed;
+            for (const std::string &name : same) {
+                if (name != composed) {
+                    kept.insert(spelled + name);
                 }
-            } else if (same.size() == 1 && same.front() == composed) {
-                chosen = composed;
             }
         }
         spelled += chosen;
@@ -691,7 +681,7 @@ std::string keptSpellingsWarning(const std::set<std::string> &kept)
         said += " and " + std::to_string(names.size() - 3) + " more";
     }
     return said + (names.size() == 1 ? " was kept: another file here has" : " were kept: for each, another file here has")
-           + " the same name with its accents stored differently. Listen to both and delete the one you do not need.";
+           + " the same name with its accents stored differently. Leave both where they are: your library may use either one.";
 }
 
 // The entries of the backup that go under another name than the archive's,
@@ -700,7 +690,9 @@ std::string keptSpellingsWarning(const std::set<std::string> &kept)
 std::map<std::size_t, std::string> respellings(const Zip64Reader &reader, const fs::path &targetRoot, std::set<std::string> &kept)
 {
     std::map<std::size_t, std::string> respelled;
-    const bool oldMac = madeOnMacBeforeStoredNames(reader);
+    if (namesAsStored(reader)) {
+        return respelled;
+    }
     const std::set<std::string> twice = spelledTwice(reader);
     std::map<std::string, std::optional<std::vector<std::string>>> listings;
     std::map<std::string, int> uses;  // folded name on the target -> entries
@@ -724,7 +716,7 @@ std::map<std::size_t, std::string> respellings(const Zip64Reader &reader, const 
                 twin = twice.count(foldedText(asStored.substr(0, at))) != 0;
             }
             if (!twin) {
-                onTarget = spellingOnTarget(targetRoot, asStored, oldMac, listings, kept);
+                onTarget = spellingOnTarget(targetRoot, asStored, listings, kept);
             }
             if (onTarget != asStored) {
                 respelled.emplace(i, onTarget);
@@ -1728,8 +1720,9 @@ std::string spellingSentence(const RestoreSummary &summary)
         return {};
     }
     return summary.filesUnderStickSpelling == 1
-               ? "1 file with accents in the name is under the spelling the stick uses."
-               : std::to_string(summary.filesUnderStickSpelling) + " files with accents in the name are under the spelling the stick uses.";
+               ? "1 file with accents in the name was written the way a stick normally stores it."
+               : std::to_string(summary.filesUnderStickSpelling)
+                     + " files with accents in the name were written the way a stick normally stores them.";
 }
 
 std::string repairedSentence(const RestoreSummary &summary)

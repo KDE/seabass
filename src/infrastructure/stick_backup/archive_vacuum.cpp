@@ -797,7 +797,8 @@ VacuumResult vacuumArchive(const Zip64Reader &source, const BackupManifest &mani
         result.cancelled = true;
         return result;
     }
-    writer.finish(updated.serialize(), std::string(ManifestEntryName), manifest.createdAtUnix);
+    // The same names, so the same mark.
+    writer.finish(updated.serialize(), std::string(ManifestEntryName), manifest.createdAtUnix, source.endComment());
     result.bytesAfter = destination.size();
     return result;
 }

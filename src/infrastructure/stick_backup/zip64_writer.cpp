@@ -464,9 +464,13 @@ std::string Zip64Writer::centralDirectoryEntry(const CentralEntry &entry)
     return out;
 }
 
-WriterBoundaries Zip64Writer::finish(std::string_view manifestBytes, std::string manifestName, std::int64_t manifestMtimeUnix)
+WriterBoundaries Zip64Writer::finish(std::string_view manifestBytes, std::string manifestName, std::int64_t manifestMtimeUnix,
+                                     std::string_view endComment)
 {
     requireNoOpenSink();
+    if (endComment.size() > MaxCommentLength) {
+        throw std::logic_error("Zip64Writer: end comment too long");
+    }
     WriterBoundaries boundaries;
 
     boundaries.manifestOffset = m_file.size();
@@ -513,7 +517,8 @@ WriterBoundaries Zip64Writer::finish(std::string_view manifestBytes, std::string
     putU32(eocd, centralDirectorySize >= Max32 ? Max32 : static_cast<std::uint32_t>(centralDirectorySize));
     putU32(eocd, boundaries.centralDirectoryOffset >= Max32 ? Max32
                                                               : static_cast<std::uint32_t>(boundaries.centralDirectoryOffset));
-    putU16(eocd, 0);  // comment length
+    putU16(eocd, static_cast<std::uint16_t>(endComment.size()));
+    eocd += endComment;
     appendToFile(m_file, eocd);
 
     boundaries.endOffset = m_file.size();

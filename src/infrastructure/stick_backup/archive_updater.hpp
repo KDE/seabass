@@ -100,7 +100,8 @@ public:
     // Throws ArchiveFormatError if the freshly written archive does not
     // read back correctly; the journal is then left in place on purpose,
     // so the next open rolls the update back.
-    CommitResult commit(const BackupManifest &manifest);
+    // `endComment`: see Zip64Writer::finish().
+    CommitResult commit(const BackupManifest &manifest, std::string_view endComment = {});
     void abort();
 
     // A cancelled backup waits, between entries, for keep (commit) or

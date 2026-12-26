@@ -166,7 +166,10 @@ public:
     // Appends the manifest as the last entry, then the central directory
     // (carried + new entries), ZIP64 EOCD, locator and EOCD. The writer is
     // spent afterwards.
-    WriterBoundaries finish(std::string_view manifestBytes, std::string manifestName, std::int64_t manifestMtimeUnix);
+    // `endComment`: the comment of the end record, at most MaxCommentLength
+    // bytes (NamesAsStoredMark, or nothing).
+    WriterBoundaries finish(std::string_view manifestBytes, std::string manifestName, std::int64_t manifestMtimeUnix,
+                            std::string_view endComment = {});
 
     // What the calls above lay down, measured without writing -- for
     // predicting an archive's exact size (see compactedArchiveSize()). A
