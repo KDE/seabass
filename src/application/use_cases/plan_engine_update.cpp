@@ -7,7 +7,9 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <map>
 #include <optional>
+#include <set>
 #include <system_error>
 #include <utility>
 
@@ -79,6 +81,26 @@ void settleEngineUpdateTrackKeys(const std::vector<domain::Track> &rekordbox, co
     facts.trackKeys = std::make_shared<const StickTrackKeys>(facts.stickRoot, library, recorded);
     if (facts.baseline) {
         facts.baseline = domain::rekeyed(std::move(*facts.baseline), trackKeyFunction(facts.trackKeys));
+    }
+    // The companion's genres under the same keys as the record's tracks
+    // (#368, #474): each is one exact path's, so it goes with that file,
+    // under its own key where it has one, also from an older companion that
+    // has the plain key. Two genres that land on one track count for none.
+    if (!facts.recordedGenres.empty()) {
+        const auto keyOf = trackKeyFunction(facts.trackKeys);
+        std::map<std::pair<std::string, std::string>, std::string> genres;
+        std::set<std::pair<std::string, std::string>> twice;
+        for (auto &[track, genre] : facts.recordedGenres) {
+            std::pair<std::string, std::string> keyed{keyOf(track.second), track.second};
+            if (keyed.first.empty() || twice.count(keyed) != 0) {
+                continue;
+            }
+            if (!genres.emplace(keyed, genre).second) {
+                genres.erase(keyed);
+                twice.insert(std::move(keyed));
+            }
+        }
+        facts.recordedGenres = std::move(genres);
     }
 }
 

@@ -71,7 +71,7 @@ struct EngineUpdateStickFacts
     // And the renamed ones (#445), for the planner.
     std::vector<domain::RenamedTracksPlaylist> tracksChildrenRenamed;
     // Set by settleEngineUpdateTrackKeys: the keys of the stick's tracks,
-    // which `baseline` then goes by too.
+    // which `baseline` and `recordedGenres` then go by too.
     std::shared_ptr<const StickTrackKeys> trackKeys;
 };
 
