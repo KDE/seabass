@@ -867,6 +867,29 @@ StaleBackupsPruneResult runPruneStaleBackupsTask(QString path, std::set<std::str
     return result;
 }
 
+// The groups the scan held back for a row that names no file: which, and
+// what to do.
+QString withoutPathText(const std::vector<domain::Track> &rows)
+{
+    const domain::Track &row = rows.front();
+    QString name = QStringLiteral("\"%1\"").arg(QString::fromStdString(row.title));
+    if (!row.artist.empty()) {
+        name += QStringLiteral(" by %1").arg(QString::fromStdString(row.artist));
+    }
+    if (rows.size() > 1) {
+        name += QStringLiteral(" (the first of %1 such tracks)").arg(rows.size());
+    }
+    const bool engine = row.format == "engine";
+    return QStringLiteral("The file path of %1 in the %2 library on this stick could not be read, so %3 not offered. "
+                          "Remove that track and add it again in %4, then scan again.")
+        .arg(name,
+             engine                         ? QStringLiteral("Engine DJ")
+                 : row.format == "onelibrary" ? QStringLiteral("OneLibrary")
+                                              : QStringLiteral("rekordbox"),
+             rows.size() == 1 ? QStringLiteral("its group of copies is") : QStringLiteral("their groups of copies are"),
+             engine ? QStringLiteral("Engine DJ Desktop") : QStringLiteral("rekordbox"));
+}
+
 CleanupTaskResult runRescanTask(QString format, QString path, QString playlistName, QString searchQuery,
                                  std::shared_ptr<QtProgressReporter> reporter,
                                 application::CancellationToken cancel)
@@ -983,6 +1006,15 @@ CleanupTaskResult runRescanTask(QString format, QString path, QString playlistNa
 
         std::vector<domain::DuplicateCleanupPlan> plans;
         for (const auto &group : domain::DuplicateTrackFinder::find(tracks, probeForFinder)) {
+            // A row whose path could not be read is not offered, nor kept as
+            // the one the others go into: which file it names is unknown,
+            // and its empty path would win as the shortest (#427).
+            const auto noPath = std::find_if(group.tracks.begin(), group.tracks.end(),
+                                             [](const domain::Track &t) { return t.filePath.empty(); });
+            if (noPath != group.tracks.end()) {
+                result.withoutPath.push_back(*noPath);
+                continue;
+            }
             auto plan = domain::DuplicateCleanupPlanner::plan(group);
             if (plan.toRemove.empty()) {
                 continue;
@@ -1093,6 +1125,11 @@ CleanupTaskResult runManualMergeTask(QString format, QString path, QString sourc
         }
         if (!trackA->streamingSource.empty() || !trackB->streamingSource.empty()) {
             result.errorMessage = "A streaming track (no local file) can't be merged.";
+            return result;
+        }
+        if (trackA->filePath.empty() || trackB->filePath.empty()) {
+            result.errorMessage = "The file name of one of these tracks could not be read from the library, so which "
+                                  "file it is is unknown. They were left as they are.";
             return result;
         }
 
@@ -1371,6 +1408,12 @@ void CleanupController::onRescanFinished(CleanupTaskResult &&result)
         }
     } else {
         m_audioComparisonNote.clear();
+    }
+    if (!result.withoutPath.empty()) {
+        if (!m_audioComparisonNote.isEmpty()) {
+            m_audioComparisonNote += QLatin1Char(' ');
+        }
+        m_audioComparisonNote += withoutPathText(result.withoutPath);
     }
     m_model.setPlans(std::move(result.plans));
     // Groups staged before this rescan keep their mark if they are still

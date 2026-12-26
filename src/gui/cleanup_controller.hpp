@@ -258,6 +258,9 @@ struct CleanupTaskResult
     // the others hold -- see runRescanTask() for why that forbids
     // collapsing rather than merely reducing what is found.
     bool collapsedAcrossCatalogs = false;
+
+    // Of each group held back for it, the row that names no file.
+    std::vector<domain::Track> withoutPath;
 };
 
 // Result of a background pending-deletion apply task, see
