@@ -224,6 +224,24 @@ private:
     std::string m_to;
 };
 
+// A change of the save that writes nothing and runs `look` when the save
+// asks it to look at the stick: a test's hook between the other changes'
+// looks and the first write.
+class LookHook : public PendingChange
+{
+public:
+    explicit LookHook(std::function<void()> look) : m_look(std::move(look)) {}
+    QString id() const override { return QStringLiteral("test:look-hook"); }
+    QString description() const override { return QStringLiteral("look hook"); }
+    QString unit() const override { return QStringLiteral("hooks"); }
+    QStringList formatsTouched() const override { return {}; }
+    void beforeSave(SaveContext &) override { m_look(); }
+    ChangeOutcome apply(SaveContext &) override { return ChangeOutcome::success(); }
+
+private:
+    std::function<void()> m_look;
+};
+
 // 11. #361: Follow Engine for an Engine playlist that holds tracks and
 //     playlists at once, which a Pioneer library has as a folder or not at
 //     all. Read by the app's readers and planned by the domain, as Library
@@ -1595,6 +1613,8 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
     int engineReads = 0;
     bool alwaysStale = false;
     std::int64_t tick = 0;
+    // Run once, right after Engine's tracks are read.
+    std::function<void()> afterEngineRead;
     LibraryCatalogCache readCounted(
         [&, real = LibraryCatalogCache::realStageForTesting()](
             LibraryCatalogCache::Detail stage, const std::string &format, const std::string &path,
@@ -1611,6 +1631,9 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
                 }
             }
             real(stage, format, path, tracks, notes, progress, cancel);
+            if (format == "engine" && stage == LibraryCatalogCache::Detail::Tracks && afterEngineRead) {
+                std::exchange(afterEngineRead, nullptr)();
+            }
         },
         [&, real = LibraryCatalogCache::realMtimeForTesting()](const std::string &format, const std::string &path) {
             return alwaysStale ? LibraryCatalogCache::CatalogStamp(std::chrono::system_clock::time_point(std::chrono::seconds(++tick)))
@@ -1671,6 +1694,48 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
         check(result.error.isEmpty(), tag + "the save goes on: " + result.error.toStdString());
         check(result.skippedIds == QStringList({m.inside[0]->id(), m.inside[1]->id()}), tag + "both rows left alone");
         check(reads == 1, tag + "Engine's tracks read once, not " + std::to_string(reads) + " times");
+        fs::remove_all(m.stick->root);
+    }
+    // o10. Every library's tracks read, then the pairing file, or OneLibrary's
+    //     exportLibrary.db for its playlists, does not: a folder in the way
+    //     from right after the tracks until every change has looked. It cannot
+    //     tell, so the row is held, saying so, and the other row is written:
+    //     not a save that stopped halfway.
+    for (const char *what : {"pairs", "onelibrary"}) {
+        const std::string tag = std::string("o10 ") + what + ": ";
+        InsideMoved m = insideMoved(std::string("inside_moved_unread_") + what, 1);
+        const fs::path file = std::string_view(what) == "pairs" ? m.stick->pairsFile()
+                                                                : m.stick->pioneer / "rekordbox" / "exportLibrary.db";
+        const fs::path aside = fs::path(file).concat(".aside");
+        bool wasInTheWay = false;
+        alwaysStale = true;
+        afterEngineRead = [&] {
+            fs::rename(file, aside);
+            fs::create_directory(file);
+            wasInTheWay = true;
+        };
+        const auto putBack = std::make_shared<LookHook>([&] {
+            if (wasInTheWay) {
+                fs::remove_all(file);
+                fs::rename(aside, file);
+            }
+        });
+        SaveLoopResult result;
+        try {
+            result = m.stick->saveAll({m.inside.front(), m.other, putBack});
+        } catch (const std::exception &e) {
+            check(false, tag + "the save loop let out " + e.what());
+        }
+        alwaysStale = false;
+        afterEngineRead = nullptr;
+        check(wasInTheWay, tag + "the file was in the way while the save looked");
+        check(result.error.isEmpty(), tag + "the save goes on: " + result.error.toStdString());
+        check(result.skippedIds == QStringList{m.inside.front()->id()}, tag + "Crate/New's row is left alone");
+        check(result.appliedIds.contains(m.other->id()) && !result.skippedIds.contains(m.other->id()), tag + "Other's row is written");
+        check(result.notes.join(QLatin1Char('\n')).contains(QStringLiteral("could not check")),
+              tag + "the summary says it could not tell: " + result.notes.join(QLatin1Char('|')).toStdString());
+        const auto paths = m.stick->enginePaths();
+        check(!paths.contains("Crate") && paths.contains("F/Crate") && paths.contains("Other"), tag + "no second Crate in Engine");
         fs::remove_all(m.stick->root);
     }
     LibraryCatalogCache::setInstanceForTesting(nullptr);
