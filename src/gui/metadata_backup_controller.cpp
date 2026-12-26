@@ -1083,7 +1083,8 @@ void MetadataBackupController::setBeatGridsAndWaveforms(bool on)
     // What a backup will do is what the store says, so what the box shows
     // is read back from it: a switch that was not stored is no switch.
     if (!stored || beatGridsAndWaveforms() != on) {
-        setErrorMessage(QStringLiteral("The beat grids and waveforms setting could not be saved, so it stays %1.")
+        setErrorMessage(QStringLiteral("The beat grids and waveforms setting could not be saved, so it stays %1. "
+                                           "Seabass could not write its settings file. Check that this computer's disk is not full, then try again.")
                             .arg(beatGridsAndWaveforms() ? QStringLiteral("on") : QStringLiteral("off")));
         emit beatGridsAndWaveformsChanged();
         return;
