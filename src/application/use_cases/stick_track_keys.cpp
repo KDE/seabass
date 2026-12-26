@@ -273,6 +273,38 @@ bool StickTrackKeys::twoFiles(const std::string &a, const std::string &b) const
     return !m_ownKeys.empty() && keyOf(a) != keyOf(b) && normalizedPathKey(a) == normalizedPathKey(b);
 }
 
+std::set<std::string> keysOfTwoTracks(const std::string &stickRoot, const std::vector<std::vector<std::string>> &libraries,
+                                      const StickTrackKeys &keys)
+{
+    // As a save asks it (#479): AskWhoseRow learns them, library by library.
+    infrastructure::paths::AskWhoseRow ask;
+    const auto root = pathFromUtf8(stickRoot);
+    std::map<std::string, std::string> pathOf;  // the stick-relative path, by what ofTwoTracks holds
+    for (const std::vector<std::string> &library : libraries) {
+        std::vector<std::string> files;
+        for (const std::string &path : library) {
+            if (path.empty()) {
+                continue;
+            }
+            try {
+                const std::filesystem::path file = (root / pathFromUtf8(path)).lexically_normal();
+                files.push_back(pathToUtf8(file));
+                pathOf.emplace(pathToGenericUtf8(file), path);
+            } catch (const std::exception &) {
+                // Not UTF-8: no accent to tell apart.
+            }
+        }
+        infrastructure::paths::learnTwoTracks(files, ask);
+    }
+    std::set<std::string> out;
+    for (const std::string &file : ask.ofTwoTracks) {
+        if (const auto it = pathOf.find(file); it != pathOf.end()) {
+            out.insert(keys.keyOf(it->second));
+        }
+    }
+    return out;
+}
+
 std::function<std::string(const std::string &)> trackKeyFunction(std::shared_ptr<const StickTrackKeys> keys)
 {
     return [keys = std::move(keys)](const std::string &stickRelativePath) {

@@ -88,6 +88,7 @@ ChangeOutcome EngineMembershipChange::apply(SaveContext &ctx)
     m_added = 0;
     m_removed = 0;
     m_alreadyDone = 0;
+    m_leftAlone = 0;
     if (const QString refusal = engineRowWriteRefusal(m_enginePath); !refusal.isEmpty()) {
         return ChangeOutcome::failure(refusal);
     }
@@ -96,6 +97,9 @@ ChangeOutcome EngineMembershipChange::apply(SaveContext &ctx)
         FormatWriteSession &session =
             sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), m_itemCountHint, label);
         const std::string root = session.writeRoot();
+        // The save's rekordbox library, whose rows also tell two tracks of
+        // almost one name apart (learnTwoTracks()).
+        const std::string pioneer = ctx.rekordboxPath().toStdString();
         // The playlist is found once, before any write, and written by its
         // id from then on (#324). The titles, when they spell the path,
         // tell two playlists that spell one path apart; without them a
@@ -132,10 +136,18 @@ ChangeOutcome EngineMembershipChange::apply(SaveContext &ctx)
         }
         const std::int64_t listId = found.front();
         // The one row of a file, nothing when it has none, a failure
-        // message when it has more.
+        // message when it has more. Asked (#488): a row in another spelling
+        // only where the stick says it is the file's, with what every
+        // library shows of two tracks of almost one name learnt first;
+        // `notTold` says when one was left out because it cannot say.
         QString ambiguity;
+        bool notTold = false;
         const auto onlyRow = [&](const std::string &file) -> std::optional<std::int64_t> {
-            const auto ids = sharedEngineTrackFiles(ctx, session).idsForFile(file);
+            learnTwoTracks(ctx, pioneer, m_enginePath.toStdString(), file);
+            auto &ask = askWhoseRow(ctx);
+            infrastructure::engine::EngineTrackFileIndex::Spellings spellings;
+            const auto ids = sharedEngineTrackFiles(ctx, session).idsForFile(file, spellings, &ask);
+            notTold = ask.unsure;
             if (ids.size() > 1) {
                 ambiguity = QStringLiteral("Engine has %1 rows for %2; Clean Up can merge them first.")
                                 .arg(ids.size())
@@ -151,7 +163,9 @@ ChangeOutcome EngineMembershipChange::apply(SaveContext &ctx)
                 return ChangeOutcome::failure(QStringLiteral("\"%1\" is not an Engine track id.")
                                                   .arg(QString::fromStdString(r.engineSourceId)));
             }
-            const auto rows = sharedEngineTrackFiles(ctx, session).idsForFile(r.filePath);
+            learnTwoTracks(ctx, pioneer, m_enginePath.toStdString(), r.filePath);
+            infrastructure::engine::EngineTrackFileIndex::Spellings spellings;
+            const auto rows = sharedEngineTrackFiles(ctx, session).idsForFile(r.filePath, spellings, &askWhoseRow(ctx));
             if (rows.empty()) {
                 ++m_alreadyDone;
                 ctx.log().record(label + ": \"" + r.title + "\" has no Engine row any more; nothing to take out of \""
@@ -176,6 +190,20 @@ ChangeOutcome EngineMembershipChange::apply(SaveContext &ctx)
             if (!ambiguity.isEmpty()) {
                 return ChangeOutcome::failure(ambiguity);
             }
+            if (!id && notTold) {
+                // Its only row may be another file's: the track is left
+                // out of the playlist, the rest goes on, the summary says why.
+                ++m_leftAlone;
+                const QString note = QStringLiteral("\"%1\" was not put into %2 in Engine: %3.")
+                                         .arg(QString::fromStdString(a.title), quotedPath(m_playlist),
+                                              QString::fromStdString(rowNotToldReason({"engine"}, QStringLiteral("sync again"))));
+                if (!ctx.summaryNotes().contains(note)) {
+                    ctx.addSummaryNote(note);
+                }
+                ctx.log().record(label + ": \"" + a.title + "\" left out of \"" + m_playlist
+                                 + "\": the stick does not tell which file its Engine row means");
+                continue;
+            }
             if (!id) {
                 return ChangeOutcome::failure(
                     QStringLiteral("Engine has no row for %1 to put into %2; its track has to be added first.")
@@ -187,7 +215,8 @@ ChangeOutcome EngineMembershipChange::apply(SaveContext &ctx)
             } else {
                 // A missing anchor (no row for its file, or a row not in
                 // the playlist) appends: insertIntoEnginePlaylistById does
-                // the second itself.
+                // the second itself. A row the stick cannot tell to be the
+                // anchor's is no anchor (#488).
                 const auto anchor = onlyRow(*a.afterFilePath);
                 if (!ambiguity.isEmpty()) {
                     return ChangeOutcome::failure(ambiguity);
@@ -205,9 +234,9 @@ ChangeOutcome EngineMembershipChange::apply(SaveContext &ctx)
     }
     ctx.log().record(label + ": \"" + m_playlist + "\" in Engine: " + std::to_string(m_added) + " entr(ies) added, "
                      + std::to_string(m_removed) + " taken out, " + std::to_string(m_alreadyDone)
-                     + " already as asked");
+                     + " already as asked, " + std::to_string(m_leftAlone) + " left alone");
     if (m_added + m_removed == 0) {
-        return ChangeOutcome::skip();
+        return m_leftAlone > 0 ? ChangeOutcome::leaveAlone() : ChangeOutcome::skip();
     }
     // Counted once the whole change has landed; a rolled-back one is not.
     if (auto *session = existingFormatWriteSession(ctx, "engine", m_enginePath.toStdString())) {

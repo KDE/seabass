@@ -124,6 +124,16 @@ domain::EngineUpdateInput buildEngineUpdateInput(std::vector<domain::Track> reko
             in.tracksChildren.push_back(pair);
         }
     }
+    std::vector<std::vector<std::string>> libraries;
+    for (const auto *rows : {&rekordbox, &engine}) {
+        auto &library = libraries.emplace_back();
+        for (const auto &track : *rows) {
+            if (track.streamingSource.empty()) {
+                library.push_back(stickRelativePathOf(track.filePath, facts.stickRoot));
+            }
+        }
+    }
+    in.twoTracksKeys = keysOfTwoTracks(facts.stickRoot, libraries, *facts.trackKeys);
     in.tracksChildrenGone = std::move(facts.tracksChildrenGone);
     in.tracksChildrenRenamed = std::move(facts.tracksChildrenRenamed);
     in.rekordbox = std::move(rekordbox);

@@ -65,6 +65,15 @@ private:
     std::map<std::string, std::string> m_recordedApart;
 };
 
+// The keys, as `keys` gives them, under which a library lists two tracks of
+// almost one name, one of them without its file (#488), as a save learns
+// them (infrastructure::paths::learnTwoTracks(), #479): a row of another
+// library under that key may be either one's. `libraries`: each library's
+// stick-relative paths, one list a library. A name without an accent costs
+// no look at the stick.
+std::set<std::string> keysOfTwoTracks(const std::string &stickRoot, const std::vector<std::vector<std::string>> &libraries,
+                                      const StickTrackKeys &keys);
+
 // keyOf() as the function the planner and the record take; normalizedPathKey
 // for none.
 std::function<std::string(const std::string &)> trackKeyFunction(std::shared_ptr<const StickTrackKeys> keys);

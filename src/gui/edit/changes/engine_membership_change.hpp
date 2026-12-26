@@ -25,7 +25,14 @@ namespace seabass::gui
 // lists them (the save's EngineTrackFileIndex, sharedEngineTrackFiles(),
 // in its write root), never by an id from the scan, so an add staged
 // after an AddEngineTrackChange of the same save finds the row that
-// change made.
+// change made. Each lookup asks (askWhoseRow(), #488), with what every
+// library of the save's stick shows of two tracks of almost one name, one of
+// them without its file, learnt first (learnTwoTracks()): a row is taken only
+// where the stick says it is the file's. An add whose file has no row but
+// one the stick cannot tell is left alone, the others going on, with a
+// summary note saying why (rowNotToldReason()); the change is left alone
+// when nothing else was written. An anchor so left out is missing. The plan refuses such an add before it
+// gets here (EngineUpdateInput::twoTracksKeys).
 //
 // An add goes right after its anchor, the member before it in rekordbox's
 // playlist that Engine holds (insertIntoEnginePlaylistById), or first when it
@@ -99,6 +106,10 @@ public:
     // Adds already in the playlist and removes already out of it (or of
     // the library): nothing to write for them.
     int entriesAlreadyDone() const { return m_alreadyDone; }
+    // Adds left out because the stick cannot tell which file their only
+    // Engine row means (#488); each with a summary note.
+    int entriesLeftAlone() const { return m_leftAlone; }
+    bool notesWhyLeftAlone() const override { return true; }
 
 private:
     QString m_enginePath;
@@ -111,6 +122,7 @@ private:
     int m_added = 0;
     int m_removed = 0;
     int m_alreadyDone = 0;
+    int m_leftAlone = 0;
 };
 
 }  // namespace seabass::gui

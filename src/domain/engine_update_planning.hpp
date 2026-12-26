@@ -153,7 +153,8 @@ enum class EngineUpdateReason {
     // takes it out; never a remove of its own.
     TracksChildGone,
     // The stick holds more than one file of nearly this name and does not
-    // say which of them rekordbox and Engine mean (#474): a refusal.
+    // say which of them rekordbox and Engine mean (#474): a refusal. Also a
+    // playlist's add whose one Engine row may be another track's (#488).
     FilesNotTold,
     // rekordbox dropped the recorded file, and Engine's row may be of
     // another one of nearly that name, or the record has two such tracks and
@@ -629,6 +630,12 @@ struct EngineUpdateInput
     // blanks do not count, #368 Q2): the planner compares the folded
     // texts. Unset means exact spelling.
     std::function<std::string(std::string_view)> foldGenre;
+    // Keys under which one library lists two tracks of almost one name, one
+    // of them without its file (#488; application::keysOfTwoTracks()):
+    // Engine's one row there goes into a playlist of rekordbox's only where
+    // it is spelled as each of rekordbox's rows of the key in that playlist.
+    // Otherwise the add is refused, with the reason (FilesNotTold).
+    std::set<std::string> twoTracksKeys;
 };
 
 // #361: Engine's playlist that holds tracks and playlists at once is a

@@ -3107,6 +3107,26 @@ private:
             const std::string notKnownText = "Seabass cannot tell which of the files with nearly the same name was in "
                 + quoted(path) + " at the last sync";
 
+            // #488: one library lists two tracks of this key, one without its
+            // file, and Engine's one row of it is not spelled as each of
+            // rekordbox's rows of the key in this playlist: it may be the
+            // other track's. A row the add makes is the file's own.
+            const auto rowNotTold = [&](const std::string &key) {
+                const Track *row = engineRow(key);
+                if (!row || addedKeys.count(key) || !in.twoTracksKeys.count(key)) {
+                    return false;
+                }
+                const std::string rowPath = relativeOf(row->filePath);
+                return std::any_of(in.rekordbox.begin(), in.rekordbox.end(), [&](const Track &track) {
+                    // By id; one the reader does not know may be this one.
+                    const bool member = std::any_of(track.playlists.begin(), track.playlists.end(),
+                                                    [&](const PlaylistMembership &m) {
+                                                        return m.playlistId == 0 || m.playlistId == r.id;
+                                                    });
+                    return member && keyOf(track) == key && relativeOf(track.filePath) != rowPath;
+                });
+            };
+
             // rekordbox's state of a member: in or out, and after which.
             const auto memberState = [&](const std::string &key) {
                 const auto it = std::find(r.members.begin(), r.members.end(), key);
@@ -3235,6 +3255,30 @@ private:
                     continue;
                 }
                 addSet.insert(key);
+            }
+
+            // Engine's one row may be another track's (#488): never put in.
+            // A refusal, no buttons, the reason says what to do; the record
+            // keeps the member as it was.
+            for (const auto &key : rm) {
+                if (!addSet.count(key) || !rowNotTold(key)) {
+                    continue;
+                }
+                addSet.erase(key);
+                const std::string itemKeyText = memberItemKey(r.id, key);
+                heldBack.insert(itemKeyText);
+                EngineUpdateConflict conflict;
+                conflict.header = makeHeader(
+                    itemKeyText, false, true, EngineUpdateReason::FilesNotTold,
+                    "rekordbox's " + quoted(path) + " holds this track and " + engineName
+                        + "'s does not. rekordbox lists two tracks with almost this file name, one of them missing its "
+                          "file, and Seabass cannot tell which of them "
+                        + engineName
+                        + "'s only entry is. The playlist stays as it is. If one of the two files is missing, copy it "
+                          "back to its folder, export again from rekordbox and sync then",
+                    memberState(key), st.deps);
+                conflict.pathKey = key;
+                out.conflicts.push_back(std::move(conflict));
             }
 
             // The order of the members both keep.
