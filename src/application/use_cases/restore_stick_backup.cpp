@@ -32,7 +32,6 @@
 #include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
-#include "infrastructure/paths/twin_names.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/archive_journal.hpp"
 #include "infrastructure/stick_backup/archive_recovery.hpp"
@@ -423,16 +422,54 @@ std::set<std::string> heldTwice(const Zip64Reader &reader)
     return twice;
 }
 
-// Whether `path`, or a folder on the way, is one of `twice`.
-bool atOrBelowOneOf(const std::set<std::string> &twice, const std::string &path)
+// Two files of the backup a Mac would keep as one (#478), by entry index:
+// `refused` where their content differs, by size or SHA-256, as the second
+// would be written over the first; `skipped` where it is the same song
+// twice, as a restore by Seabass 1.0 of a Mac's backup left it, and written
+// once. Folders are never a conflict: each file below one is judged by its
+// own whole name, normalizedPathKey() of it.
+struct KeptAsOne
 {
-    for (std::size_t at = 0; !twice.empty() && at != std::string::npos;) {
-        at = path.find('/', at + 1);  // path-ok: a stick-relative path
-        if (twice.count(normalizedPathKey(path.substr(0, at))) != 0) {
-            return true;
+    std::set<std::size_t> refused;
+    std::set<std::size_t> skipped;
+};
+
+KeptAsOne namesKeptAsOne(const Zip64Reader &reader, const std::map<std::string, const ManifestRow *> &rowsByPath)
+{
+    KeptAsOne kept;
+    std::map<std::string, std::vector<std::size_t>> files;
+    for (std::size_t i = 0; i < reader.entries().size(); ++i) {
+        const CentralEntry &entry = reader.entries()[i];
+        if (!entry.isDirectory && !entry.name.ends_with('/')) {
+            files[normalizedPathKey(entry.name)].push_back(i);
         }
     }
-    return false;
+    const auto same = [&](const CentralEntry &a, const CentralEntry &b) {
+        const auto ra = rowsByPath.find(a.name);
+        const auto rb = rowsByPath.find(b.name);
+        return ra != rowsByPath.end() && rb != rowsByPath.end() && ra->second->size == rb->second->size
+            && ra->second->sha256 == rb->second->sha256;
+    };
+    for (const auto &[key, indices] : files) {
+        const CentralEntry &first = reader.entries()[indices.front()];
+        const bool twoSpellings = std::any_of(indices.begin() + 1, indices.end(), [&](std::size_t i) {
+            const std::string &name = reader.entries()[i].name;
+            return name != first.name && (composedPathSpelling(name) != name || composedPathSpelling(first.name) != first.name);
+        });
+        if (!twoSpellings) {
+            continue;
+        }
+        const bool conflict = std::any_of(indices.begin() + 1, indices.end(),
+                                          [&](std::size_t i) { return !same(first, reader.entries()[i]); });
+        for (std::size_t n = 0; n < indices.size(); ++n) {
+            if (conflict) {
+                kept.refused.insert(indices[n]);
+            } else if (n > 0) {
+                kept.skipped.insert(indices[n]);
+            }
+        }
+    }
+    return kept;
 }
 
 // A backup made on a Mac holds every accented name decomposed, though the
@@ -488,9 +525,9 @@ RestorePlan planRestore(const Zip64Reader &reader, const BackupManifest &manifes
     const std::set<std::string> twice = heldTwice(reader);
     const std::map<std::size_t, std::string> spelled = stickSpellings(reader, targetRoot, twice);
 #if defined(__APPLE__)
-    const bool keptAsOne = true;
+    const KeptAsOne keptAsOne = namesKeptAsOne(reader, rowsByPath);
 #else
-    const bool keptAsOne = keepsTwoSpellingsAsOneForTesting;
+    const KeptAsOne keptAsOne = keepsTwoSpellingsAsOneForTesting ? namesKeptAsOne(reader, rowsByPath) : KeptAsOne{};
 #endif
     for (std::size_t i = 0; i < reader.entries().size(); ++i) {
         const CentralEntry &entry = reader.entries()[i];
@@ -504,9 +541,17 @@ RestorePlan planRestore(const Zip64Reader &reader, const BackupManifest &manifes
             plan.rejected.emplace_back(entry.name, reason);
             continue;
         }
-        // Two files of the backup a Mac would write into one (#478).
-        if (keptAsOne && atOrBelowOneOf(twice, pathToGenericUtf8(*relative))) {
-            plan.rejected.emplace_back(entry.name, infrastructure::nameTroubleCode(infrastructure::NameTrouble::Twins).message());
+        // Two files of the backup a Mac would write into one (#478). In the
+        // backup either way, so neither is an extra.
+        if (keptAsOne.skipped.count(i) != 0) {
+            plan.backupPaths.insert(pathToGenericUtf8(*relative));
+            continue;
+        }
+        if (keptAsOne.refused.count(i) != 0) {
+            plan.backupPaths.insert(pathToGenericUtf8(*relative));
+            plan.rejected.emplace_back(entry.name, "the backup holds two names here that differ only in how an accent is "
+                                                   "stored, and this Mac can keep only one. Restore on a Windows or Linux "
+                                                   "computer");
             continue;
         }
         if (const auto onStick = spelled.find(i); onStick != spelled.end()) {
