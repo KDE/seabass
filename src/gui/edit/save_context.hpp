@@ -149,6 +149,7 @@ public:
     void noteAsBeforeSave();
     // The save goes on without an undo copy, to make room (#471).
     void goOnWithoutUndoCopy() { m_withoutUndoCopy = true; }
+    bool wentWithoutUndoCopy() const { return m_withoutUndoCopy; }
     // Called by such a save before it removes something for good; does
     // nothing in one that has its copy, whose note names it already. An
     // earlier save that never finished is not offered from here on: its undo

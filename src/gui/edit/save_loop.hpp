@@ -111,6 +111,8 @@ struct SaveLoopResult
     // SaveContext::removedWithoutUndoCopy(): no earlier save is offered for
     // undo after this one, however it ended.
     bool removedWithoutUndoCopy = false;
+    // SaveContext::wentWithoutUndoCopy(), whether it removed anything or not.
+    bool wentWithoutUndoCopy = false;
     // SaveContext::replacedUnreadableNote(), for the click's next save.
     bool replacedUnreadableNote = false;
     std::vector<UndoableBackup> backups;

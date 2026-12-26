@@ -1726,6 +1726,7 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
             }
             result.replacedUnreadableNote = ctx->replacedUnreadableNote();
             result.removedWithoutUndoCopy = ctx->removedWithoutUndoCopy();
+            result.wentWithoutUndoCopy = ctx->wentWithoutUndoCopy();
             save_activity::stage(QStringLiteral("worker: loop returned"));
             // Here, not in onSaveFinished(): the prefetches this save kept
             // out run again as soon as `reads` lets go, and must find the
@@ -1890,9 +1891,12 @@ void LibraryEditSession::onSaveFinished()
     // a save in progress with it; one that did not leaves it, so a session
     // opened after the stick comes back can still offer the undo.
     const bool finished = result.error.isEmpty();
-    // Cancelled before its first change: the stick, its note and the last
-    // save's undo are as they were.
-    const bool nothingRun = finished && result.cancelled && result.appliedIds.isEmpty();
+    // Cancelled before its first change, or gone without an undo copy and
+    // then nothing removed (#471): the stick, its note and the last save's
+    // undo are as they were.
+    const bool nothingRun = finished
+        && ((result.cancelled && result.appliedIds.isEmpty())
+            || (result.wentWithoutUndoCopy && !result.removedWithoutUndoCopy && result.backups.empty()));
     if (finished && !nothingRun) {
         const std::string backupDir = stickBackupDir();
         if (!backupDir.empty()) {
