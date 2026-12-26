@@ -239,10 +239,15 @@ Page {
         }
     }
     // Leaving with that save: nothing is staged again behind the user.
-    Binding {
-        target: root.hasTrackEditing && ("leavingAfterSave" in root.trackEditController) ? root.trackEditController : null
-        property: "leavingAfterSave"
-        value: editHost.leavingAfterSave
+    // Not a Binding: asking whether the controller has the property reads it,
+    // and Qt 6.8 then sees the target depend on what is written to it.
+    Connections {
+        target: editHost
+        function onLeavingAfterSaveChanged() {
+            if (root.hasTrackEditing && ("leavingAfterSave" in root.trackEditController)) {
+                root.trackEditController.leavingAfterSave = editHost.leavingAfterSave;
+            }
+        }
     }
 
     // Playlist editing (out of the experimental setting since 2026-11-19):

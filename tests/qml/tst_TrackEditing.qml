@@ -1190,7 +1190,9 @@ TestCase {
 
     // Leaving with the save that runs reaches the controller, which then
     // stages nothing again.
+    // Without the binding loop that Qt 6.8 found there.
     function test_18e_leavingWithTheSaveIsToldToTheController() {
+        failOnWarning(/Binding loop/);
         const t = starsPage();
         const pioneer = t.env.stick + "/PIONEER";
         const engine = t.env.stick + "/Engine Library";
@@ -1206,6 +1208,7 @@ TestCase {
         compare(left, 0, "the save runs first");
         compare(t.controller.leavingAfterSave, true);
         tryVerify(() => left === 1, 120000, "left once it is done");
+        compare(t.controller.leavingAfterSave, false, "and it is over");
     }
 
     // The real controller's side of it: rateTrack leaves errorMessage
