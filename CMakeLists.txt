@@ -1654,6 +1654,8 @@ if(SEABASS_GUI AND Qt6_FOUND)
         src/gui/edit/carry_on_check.cpp
         src/gui/edit/carry_on_check_sqlite.cpp
         src/gui/edit/track_import_staging.cpp
+        src/gui/edit/playlist_import_section.hpp
+        src/gui/edit/playlist_import_section.cpp
         src/gui/edit/rekordbox_baseline_ledger.hpp
         src/gui/edit/rekordbox_baseline_ledger.cpp
         src/gui/edit/genres_after_commit.hpp
@@ -3306,6 +3308,14 @@ add_executable(playlist_file_test tests/playlist_file_test.cpp)
 target_link_libraries(playlist_file_test PRIVATE seabass_core_testing)
 target_include_directories(playlist_file_test PRIVATE src)
 add_test(NAME playlist_file_test COMMAND playlist_file_test)
+
+# The playlist section of a Track Import: pure, so it is compiled in here
+# rather than pulling seabass_edit, which lists it for the app.
+add_executable(playlist_import_section_test tests/playlist_import_section_test.cpp
+    src/gui/edit/playlist_import_section.cpp)
+target_link_libraries(playlist_import_section_test PRIVATE seabass_core_testing)
+target_include_directories(playlist_import_section_test PRIVATE src)
+add_test(NAME playlist_import_section_test COMMAND playlist_import_section_test)
 
 # XSPF through QXmlStreamReader and the disk facts of the playlist import:
 # Qt lives here, in infrastructure, never in seabass_core.
