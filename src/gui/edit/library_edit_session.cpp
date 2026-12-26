@@ -942,20 +942,19 @@ void LibraryEditSession::save(const QString &requested)
         handler();
         return;
     }
-    // The handler's caller saving the Save it took names no part: the
-    // part is the one that was pressed.
-    const bool owedSave = requested.isEmpty() && m_saveOwed;
     // Free Up Space's changes beside another page's: the part of the page
     // whose Save it is (#471). The other part stays staged, and is no part
     // of this save's refusals, reads or summary. Set here and kept to the
-    // save's end.
-    m_savingPart = owedSave ? m_owedPart : requested;
+    // save's end. Only what the call names: the handler's caller running
+    // the Save it took names owedPart(), and a save naming none (Undo Last
+    // Save, Save on quit) saves everything, owed or not.
+    m_savingPart = requested;
     const std::vector<std::shared_ptr<PendingChange>> inPart = changesInSavingPart();
     if (inPart.empty()) {
         // That page has nothing staged: nothing is saved, and a Save owed
         // for it is owed no longer.
         m_savingPart.clear();
-        if (owedSave) {
+        if (m_saveOwed && requested == m_owedPart) {
             setSaveOwed(false);
         }
         return;

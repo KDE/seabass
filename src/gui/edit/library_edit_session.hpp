@@ -387,8 +387,9 @@ public:
     // (setSaveOwed(false, why), why saying so on screen).
     bool saveOwed() const { return m_saveOwed; }
     // The part the owed Save was pressed for, "" for everything (two
-    // pages' Saves pressed, or one that named none): a save() that names no
-    // part while one is owed saves this one.
+    // pages' Saves pressed, or one that named none): the handler's caller
+    // names it when it runs that Save. A save() naming no part is never
+    // taken for it.
     QString owedPart() const { return m_saveOwed ? m_owedPart : QString(); }
     QString owedSaveDropped() const { return m_owedSaveDropped; }
     void setSaveOwed(bool owed, const QString &droppedBecause = QString());

@@ -2583,8 +2583,9 @@ void TrackImportController::runOwedSave()
         m_session->setSaveOwed(false);
         return;
     }
-    // A copy started since holds the stick: this is a Save pressed to it.
-    m_session->save();
+    // A copy started since holds the stick: this is a Save pressed to it,
+    // for the part it was pressed for (#471).
+    m_session->save(m_session->owedPart());
 }
 
 void TrackImportController::holdSaves(bool on)
