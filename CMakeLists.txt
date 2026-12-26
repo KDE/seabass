@@ -6269,7 +6269,13 @@ if(TARGET seabass_edit)
     add_test(NAME game_arguments_test COMMAND game_arguments_test)
 
     # The real binary: `seabass --justplay` opens the game window and QML loads clean.
-    add_test(NAME justplay_start_test COMMAND ${CMAKE_SOURCE_DIR}/tests/justplay_start_test.sh $<TARGET_FILE:seabass>)
+    # Through bash by name: Windows starts no .sh file by itself.
+    if(SEABASS_BASH)
+        add_test(NAME justplay_start_test
+            COMMAND ${SEABASS_BASH} ${CMAKE_SOURCE_DIR}/tests/justplay_start_test.sh $<TARGET_FILE:seabass>)
+    else()
+        message(STATUS "bash not found: seabass --justplay is not tested by ctest")
+    endif()
 
     add_executable(game_store_test tests/game_store_test.cpp src/gui/game_store.cpp)
     target_include_directories(game_store_test PRIVATE src)
