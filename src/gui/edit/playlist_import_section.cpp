@@ -4,6 +4,8 @@
 
 #include "gui/edit/playlist_import_section.hpp"
 
+#include "application/path_key.hpp"
+
 #include <algorithm>
 #include <map>
 #include <stdexcept>
@@ -124,14 +126,24 @@ PlaylistImportSection::PlaylistImportSection(std::vector<FoundPlaylist> found, s
     }
     std::sort(order.begin(), order.end());
     std::set<std::string> wanted;
+    std::set<std::string> wantedOrOnStick;
+    for (const StickPlaylistNode &node : m_stick) {
+        wantedOrOnStick.insert(node.name);
+    }
     m_rows.reserve(found.size());
     m_baseNames.reserve(found.size());
     for (const auto &[depth, fileKey, file, i] : order) {
         PlaylistImportRow row = rowOf(found[i]);
-        const std::string base = readableName(found[i].resolved.name);
+        // Composed: a Mac's FAT or exFAT lists names decomposed, and a
+        // decomposed "Café" would be a second playlist that looks like the
+        // stick's own.
+        const std::string base = readableName(application::composedPathSpelling(found[i].resolved.name));
         if (row.refusal.empty()) {
-            row.wantedName = domain::uniquePlaylistName(base, wanted, sameName);
+            // A number only this import needs is one the stick has not got
+            // either: "Set (2)" never asks to be added to the stick's own.
+            row.wantedName = wanted.count(base) == 0 ? base : domain::uniquePlaylistName(base, wantedOrOnStick, sameName);
             wanted.insert(row.wantedName);
+            wantedOrOnStick.insert(row.wantedName);
             for (const StickPlaylistNode &node : m_stick) {
                 if (node.name == row.wantedName) {
                     row.stickName = node.name;
@@ -139,6 +151,7 @@ PlaylistImportSection::PlaylistImportSection(std::vector<FoundPlaylist> found, s
                 }
             }
         }
+        m_userTicked.push_back(row.ticked);
         m_rows.push_back(std::move(row));
         m_baseNames.push_back(base);
     }
@@ -164,29 +177,27 @@ void PlaylistImportSection::settle()
         if (!row.refusal.empty()) {
             continue;
         }
+        row.alreadyOnStick = false;
+        if (!row.stickName.empty()) {
+            row.secondName = domain::uniquePlaylistName(m_baseNames[i], taken, sameName);
+            taken.insert(row.secondName);
+            const auto contents = m_stickContents.find(row.stickName);
+            if (!row.stickNodeIsFolder && contents != m_stickContents.end() && !row.members.empty()) {
+                row.alreadyOnStick = std::all_of(row.members.begin(), row.members.end(), [&](const PlaylistImportMember &m) {
+                    return m.plan && m.plan->verdict == ImportVerdict::AlreadyOnStick
+                        && contents->second.count(m_pathKey(m.plan->existingPath)) > 0;
+                });
+            }
+        }
+        // The person's own tick, unless the row cannot be ticked now.
+        row.ticked = m_userTicked[i] && canTick(row);
+        row.nothingToAdd = std::none_of(row.members.begin(), row.members.end(), [](const PlaylistImportMember &m) {
+            return m.ticked && m.plan && goesIn(*m.plan);
+        });
+
         if (row.stickName.empty()) {
             row.name = row.wantedName;
-            continue;
-        }
-        row.secondName = domain::uniquePlaylistName(m_baseNames[i], taken, sameName);
-        taken.insert(row.secondName);
-
-        const bool wasAlready = row.alreadyOnStick;
-        row.alreadyOnStick = false;
-        const auto contents = m_stickContents.find(row.stickName);
-        if (!row.stickNodeIsFolder && contents != m_stickContents.end() && !row.members.empty()) {
-            row.alreadyOnStick = std::all_of(row.members.begin(), row.members.end(), [&](const PlaylistImportMember &m) {
-                return m.plan && m.plan->verdict == ImportVerdict::AlreadyOnStick
-                    && contents->second.count(m_pathKey(m.plan->existingPath)) > 0;
-            });
-        }
-        if (row.alreadyOnStick) {
-            row.ticked = false;
-        } else if (wasAlready) {
-            row.ticked = true;
-        }
-
-        if (row.alreadyOnStick || row.answer == StickClashAnswer::AddMissing) {
+        } else if (row.alreadyOnStick || row.answer == StickClashAnswer::AddMissing) {
             row.name = row.stickName;
         } else if (row.answer == StickClashAnswer::NewName) {
             row.name = row.secondName;
@@ -206,7 +217,8 @@ bool PlaylistImportSection::setPlaylistTicked(std::size_t row, bool ticked)
     if (row >= m_rows.size() || !canTick(m_rows[row])) {
         return false;
     }
-    m_rows[row].ticked = ticked;
+    m_userTicked[row] = ticked;
+    settle();
     return true;
 }
 
@@ -216,6 +228,7 @@ bool PlaylistImportSection::setMemberTicked(std::size_t row, std::size_t member,
         return false;
     }
     m_rows[row].members[member].ticked = ticked;
+    settle();
     return true;
 }
 
@@ -235,8 +248,8 @@ bool PlaylistImportSection::setStickAnswer(std::size_t row, StickClashAnswer ans
 
 bool PlaylistImportSection::ready() const
 {
-    return std::none_of(m_rows.begin(), m_rows.end(), [](const PlaylistImportRow &r) {
-        return r.ticked && !r.stickName.empty() && r.answer == StickClashAnswer::Ask;
+    return m_planGiven && m_contentsGiven && std::none_of(m_rows.begin(), m_rows.end(), [](const PlaylistImportRow &r) {
+        return r.ticked && !r.nothingToAdd && !r.stickName.empty() && r.answer == StickClashAnswer::Ask;
     });
 }
 
@@ -269,12 +282,14 @@ void PlaylistImportSection::takePlanAnswers(const PlaylistPlanAnswer &answer)
             m.plan = it->second;
         }
     }
+    m_planGiven = true;
     settle();
 }
 
 void PlaylistImportSection::takeStickPlaylistContents(std::map<std::string, std::set<std::string>> trackKeysByName)
 {
     m_stickContents = std::move(trackKeysByName);
+    m_contentsGiven = true;
     settle();
 }
 
@@ -309,13 +324,14 @@ PlaylistImportCounts PlaylistImportSection::countsOver(const std::vector<std::si
     for (const std::size_t i : rows) {
         const PlaylistImportRow &row = m_rows[i];
         c.playlistsRefused += row.refusal.empty() ? 0 : 1;
-        c.playlistsNoTracks += row.refusal.empty() && row.members.empty() ? 1 : 0;
+        const bool made = row.ticked && !row.nothingToAdd;
+        c.playlistsNoTracks += row.refusal.empty() && row.nothingToAdd && (row.members.empty() || row.ticked) ? 1 : 0;
         c.playlistsAlreadyOnStick += row.alreadyOnStick ? 1 : 0;
-        c.playlistsTicked += row.ticked ? 1 : 0;
+        c.playlistsTicked += made ? 1 : 0;
         if (!row.ticked && !unticked) {
             continue;
         }
-        if (!row.stickName.empty()) {
+        if (made && !row.stickName.empty()) {
             ++c.clashes;
             c.clashesOpen += row.answer == StickClashAnswer::Ask ? 1 : 0;
         }
@@ -339,7 +355,7 @@ PlaylistImportCounts PlaylistImportSection::countsOver(const std::vector<std::si
     for (const auto &[path, f] : files) {
         c.outsideFolder += f.outside ? 1 : 0;
         c.outsideTicked += f.outside && f.ticked ? 1 : 0;
-        c.needsCheck += f.check ? 1 : 0;
+        c.needsCheck += f.check && f.ticked ? 1 : 0;
         if (!f.ticked) {
             c.tracksUnticked += f.outside ? 0 : 1;
         } else if (!*f.plan) {

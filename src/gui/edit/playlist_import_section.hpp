@@ -30,9 +30,10 @@
 //
 // Names are compared as the stick's playlist editing compares them
 // ("There is already a playlist or folder that reads ..."): title for
-// title, byte for byte, folders counted. Two kinds of clash are kept
-// apart. Two files of one name in this import: the later becomes
-// "Name (2)" by itself. A name the stick has already: the row asks "Add
+// title, byte for byte, folders counted; a name made from a file name is
+// composed first (NFC). Two kinds of clash are kept apart. Two files of
+// one name in this import: the later becomes "Name (2)" by itself, with a
+// number the stick has not got either. A name the stick has already: the row asks "Add
 // the missing tracks to it" or "Make a second one: Name (2)", with no
 // default, and ready() is false until every ticked row that asks is
 // answered.
@@ -99,15 +100,19 @@ struct PlaylistImportProblem
 struct PlaylistImportRow
 {
     std::string file;  // the playlist file, absolute
-    // The file's name (FallbackPlaylistName when blank), "(2)" ... against
-    // the other files of this import only: the name the row wants.
+    // The file's name, composed (FallbackPlaylistName when blank), with
+    // "(2)" ... when an earlier file of this import has it, the number
+    // free of the stick's names too: the name the row wants.
     std::string wantedName;
     // On the stick: wantedName; the stick's playlist (AddMissing, or
     // already on the stick); secondName (NewName); empty while it asks.
     std::string name;
-    std::string refusal;  // non-empty: the file could not be read
+    // Non-empty: the file could not be read. Its row has no name then:
+    // the dialog shows `file`.
+    std::string refusal;
     // False and fixed for a refused file, one with no members ("no tracks
-    // found") and one already on the stick.
+    // found") and one already on the stick; otherwise the person's own
+    // tick, kept while the row is on the stick and given back after.
     bool ticked = true;
     // The stick's node of wantedName; empty: no clash with the stick.
     std::string stickName;
@@ -119,6 +124,10 @@ struct PlaylistImportRow
     // Every member is in the stick's playlist of that name already
     // (takeStickPlaylistContents, takePlanAnswers): nothing to ask or do.
     bool alreadyOnStick = false;
+    // Ticked, but no ticked member the plan puts in (unticked, unanswered,
+    // not imported): the playlist is not made, counted as no tracks found,
+    // and asks nothing. Also true for a file with no member.
+    bool nothingToAdd = false;
     std::vector<PlaylistImportMember> members;
     std::vector<PlaylistImportProblem> problems;  // file order
     std::size_t duplicates = 0;          // entries naming a member again
@@ -132,9 +141,10 @@ struct PlaylistImportRow
 struct PlaylistImportCounts
 {
     std::size_t playlists = 0;
-    std::size_t playlistsTicked = 0;
+    std::size_t playlistsTicked = 0;  // ticked and made: something to add
     std::size_t playlistsRefused = 0;
-    std::size_t playlistsNoTracks = 0;  // readable, but no member
+    // Readable, but no member, or ticked with nothing to add.
+    std::size_t playlistsNoTracks = 0;
     std::size_t playlistsAlreadyOnStick = 0;
     std::size_t clashes = 0;      // ticked rows that clash with the stick
     std::size_t clashesOpen = 0;  // of those, not answered yet
@@ -148,9 +158,12 @@ struct PlaylistImportCounts
     std::size_t tracksNotImported = 0;
     // Files of the import folder ticked in none of the ticked playlists.
     std::size_t tracksUnticked = 0;
-    std::size_t outsideFolder = 0;  // files outside the import folder
+    // Files outside the import folder, ticked or not: what the box "Also
+    // copy the tracks outside the folder" offers, which start unticked.
+    std::size_t outsideFolder = 0;
     std::size_t outsideTicked = 0;  // of those, ticked in a ticked playlist
-    std::size_t needsCheck = 0;     // files marked, outside ones included
+    // Files marked and ticked in a ticked playlist, outside ones included.
+    std::size_t needsCheck = 0;
     std::size_t missing = 0;
     std::size_t unsure = 0;
     std::size_t streams = 0;
@@ -167,7 +180,8 @@ class PlaylistImportSection
 public:
     // Rows go shallowest file first, then by pathKey of the file, then by
     // the file as spelled. A name an earlier row wants already becomes
-    // "Name (2)", "Name (3)" ...; a refused file takes no name. A row whose
+    // "Name (2)", "Name (3)" ..., the first that neither the rows nor the
+    // stick have; a refused file takes no name. A row whose
     // wantedName is among `stickTopLevel` clashes with the stick.
     // `pathKey` (normalizedPathKey) orders the files and compares the
     // stick's track paths. Throws std::invalid_argument without it.
@@ -185,11 +199,16 @@ public:
     // on the stick, or AddMissing against a folder.
     bool setStickAnswer(std::size_t row, StickClashAnswer answer);
 
-    // True when every ticked row that clashes with the stick is answered.
+    // True once takePlanAnswers() and takeStickPlaylistContents() have
+    // both been given, and every ticked row that has something to add and
+    // clashes with the stick is answered.
     bool ready() const;
 
     // The ticked members of the ticked playlists, each file once, in the
-    // order the rows first name them: what the import is offered.
+    // order the rows first name them: what the import is offered. Not
+    // filtered by the plan's answers (it is what the plan is asked about):
+    // the caller writing a playlist takes, per row, only the ticked members
+    // whose plan puts them in, and makes no row with nothingToAdd.
     std::vector<std::string> offeredPaths() const;
 
     // Asks `answer` once per distinct member path, of every row, and keeps
@@ -215,6 +234,9 @@ private:
     std::vector<StickPlaylistNode> m_stick;
     std::vector<std::string> m_baseNames;  // per row: the file's name before any number
     std::map<std::string, std::set<std::string>> m_stickContents;
+    std::vector<bool> m_userTicked;  // per row: the person's own tick
+    bool m_planGiven = false;
+    bool m_contentsGiven = false;
 };
 
 }  // namespace seabass::gui

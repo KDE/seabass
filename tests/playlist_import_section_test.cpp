@@ -83,6 +83,14 @@ void importAll(PlaylistImportSection &s)
     });
 }
 
+// The plan imports every file, and the stick's playlists hold nothing:
+// both facts given, so ready() can be true.
+void giveFacts(PlaylistImportSection &s)
+{
+    importAll(s);
+    s.takeStickPlaylistContents({});
+}
+
 // Every playlist at the top level under its file's name; the shallowest
 // file keeps the plain name, a later file of that name gets a number by
 // itself. All ticked, none asks.
@@ -96,7 +104,8 @@ void testNamesAndOrder()
     lists.push_back(found("/imp/Mix.m3u8", {"a.mp3"}, f));
     lists.push_back(found("/imp/Friday; Set.m3u", {"a.mp3"}, f));
     lists.push_back(found("/imp/mix.m3u", {"a.mp3"}, f));
-    const auto s = section(std::move(lists), {{"Something else", false}});
+    auto s = section(std::move(lists), {{"Something else", false}});
+    giveFacts(s);
     const auto &r = s.rows();
     assert(r.size() == 6);
     const std::vector<std::pair<std::string, std::string>> want = {
@@ -204,7 +213,8 @@ void testMembersAndProblems()
     const auto c = s.counts();
     assert(c.entries == 2 && c.tracks == 2 && c.tracksUnanswered == 0 && c.tracksNotImported == 0);
     assert(c.tracksUnticked == 0);
-    assert(c.outsideFolder == 1 && c.outsideTicked == 0 && c.needsCheck == 1);
+    // The outside file is offered in the box, but marked only once ticked.
+    assert(c.outsideFolder == 1 && c.outsideTicked == 0 && c.needsCheck == 0);
     assert(c.missing == 1 && c.streams == 1 && c.nested == 1 && c.duplicates == 1 && c.unsure == 0);
 }
 
@@ -287,6 +297,9 @@ void testTicks()
     assert((s.offeredPaths() == std::vector<std::string>{"/imp/c.mp3", "/imp/a.mp3"}));
     const auto c = s.counts();
     assert(c.playlistsTicked == 1 && c.entries == 2 && c.tracks == 2 && c.outsideFolder == 1 && c.outsideTicked == 0);
+    // The unticked playlist's own counts, for its row.
+    const auto own = s.countsOf(0);
+    assert(own.playlistsTicked == 0 && own.entries == 3 && own.tracks == 3 && own.outsideTicked == 1);
 
     assert(!s.setPlaylistTicked(2, true));
     assert(!s.setMemberTicked(1, 3, true));
@@ -307,6 +320,12 @@ void testTicks()
     const auto c2 = s.counts();
     assert(c2.tracks == 2 && c2.entries == 2 && c2.tracksUnticked == 1);
     assert(s.countsOf(0).tracksUnticked == 2 && s.countsOf(0).entries == 0);
+    // z.mp3 unticked in the first playlist, ticked in the second: in, and
+    // marked, once.
+    assert(s.setMemberTicked(1, 2, true));
+    const auto c3 = s.counts();
+    assert(c3.outsideTicked == 1 && c3.needsCheck == 1 && c3.tracks == 3 && c3.tracksUnticked == 1);
+    assert(s.countsOf(0).needsCheck == 0 && s.countsOf(1).needsCheck == 1);
 }
 
 // One outside file twice in one playlist, and one file spelled two ways
@@ -324,9 +343,26 @@ void testOneFileTwice()
     assert(r[1].members.size() == 2 && r[1].members[0].path == "/imp/Song.mp3");
     assert(r[1].members[0].match == EntryMatch::Folded);
     const auto c = s.counts();
-    assert(c.outsideFolder == 1 && c.needsCheck == 1 && c.duplicates == 1);
+    assert(c.outsideFolder == 1 && c.needsCheck == 0 && c.duplicates == 1);
     assert(c.tracks == 1 && c.entries == 2);
     assert(s.offeredPaths() == std::vector<std::string>{"/imp/Song.mp3"});
+}
+
+// A file name stored decomposed (FAT or exFAT on a Mac, an old Mac's
+// disk) gives the composed name: it clashes with the stick's "Café", and
+// the libraries get the composed bytes.
+void testDecomposedFileName()
+{
+    const auto f = facts({"/imp/a.mp3"});
+    std::vector<FoundPlaylist> lists;
+    lists.push_back(found("/imp/Cafe\xcc\x81.m3u", {"a.mp3"}, f));
+    auto s = section(std::move(lists), {{"Caf\xc3\xa9", false}});
+    const auto &r = s.rows()[0];
+    assert(r.wantedName == "Caf\xc3\xa9");
+    assert(r.stickName == "Caf\xc3\xa9" && r.answer == StickClashAnswer::Ask && r.name.empty());
+    assert(r.secondName == "Caf\xc3\xa9 (2)");
+    assert(!s.ready());
+    assert(s.setStickAnswer(0, StickClashAnswer::AddMissing) && s.rows()[0].name == "Caf\xc3\xa9");
 }
 
 // What the plan does not take is counted apart, never as in.
@@ -380,6 +416,7 @@ void testStickClash()
     lists.push_back(found("/imp/Warm up.m3u", {"a.mp3"}, f));
     lists.push_back(found("/imp/Set.m3u", {"a.mp3"}, f));
     auto s = section(std::move(lists), {{"Warm up", false}, {"Warm up (3)", false}, {"Warm Up", false}});
+    giveFacts(s);
     const auto &r = s.rows();
     assert(r[0].wantedName == "Set" && r[0].stickName.empty() && r[0].name == "Set");
     assert(r[1].wantedName == "Warm up" && r[1].stickName == "Warm up");
@@ -412,26 +449,29 @@ void testAnswerOrder()
     const auto build = [&]() {
         std::vector<FoundPlaylist> lists;
         lists.push_back(found("/imp/Mix.m3u", {"a.mp3"}, f));
-        lists.push_back(found("/imp/sub/Mix.m3u", {"../a.mp3"}, f));
-        return section(std::move(lists), {{"Mix", false}, {"Mix (2)", false}, {"Mix (4)", false}});
+        lists.push_back(found("/imp/Mix (2).m3u", {"a.mp3"}, f));
+        auto s = section(std::move(lists), {{"Mix", false}, {"Mix (2)", false}, {"Mix (4)", false}});
+        giveFacts(s);
+        return s;
     };
     auto one = build();
     auto two = build();
-    assert(one.rows()[0].stickName == "Mix" && one.rows()[1].stickName == "Mix (2)");
+    assert(one.rows()[0].wantedName == "Mix (2)" && one.rows()[1].wantedName == "Mix");
+    assert(one.rows()[0].stickName == "Mix (2)" && one.rows()[1].stickName == "Mix");
     assert(one.setStickAnswer(0, StickClashAnswer::NewName) && one.setStickAnswer(1, StickClashAnswer::NewName));
     assert(two.setStickAnswer(1, StickClashAnswer::NewName) && two.setStickAnswer(0, StickClashAnswer::NewName));
     for (const auto *s : {&one, &two}) {
         assert(s->ready());
-        assert(s->rows()[0].name == "Mix (3)");
-        assert(s->rows()[1].name == "Mix (5)");
+        assert(s->rows()[0].name == "Mix (2) (2)");
+        assert(s->rows()[1].name == "Mix (3)");
     }
     auto three = build();
     auto four = build();
-    assert(three.setStickAnswer(0, StickClashAnswer::AddMissing) && three.setStickAnswer(1, StickClashAnswer::NewName));
-    assert(four.setStickAnswer(1, StickClashAnswer::NewName) && four.setStickAnswer(0, StickClashAnswer::AddMissing));
+    assert(three.setStickAnswer(1, StickClashAnswer::AddMissing) && three.setStickAnswer(0, StickClashAnswer::NewName));
+    assert(four.setStickAnswer(0, StickClashAnswer::NewName) && four.setStickAnswer(1, StickClashAnswer::AddMissing));
     for (const auto *s : {&three, &four}) {
         assert(s->ready());
-        assert(s->rows()[0].name == "Mix" && s->rows()[1].name == "Mix (5)");
+        assert(s->rows()[1].name == "Mix" && s->rows()[0].name == "Mix (2) (2)");
     }
 }
 
@@ -443,6 +483,7 @@ void testFolderClash()
     std::vector<FoundPlaylist> lists;
     lists.push_back(found("/imp/Set.m3u", {"a.mp3"}, f));
     auto s = section(std::move(lists), {{"Set", true}});
+    giveFacts(s);
     assert(s.rows()[0].stickName == "Set" && s.rows()[0].stickNodeIsFolder);
     assert(s.rows()[0].answer == StickClashAnswer::Ask && s.rows()[0].secondName == "Set (2)");
     assert(!s.ready());
@@ -498,6 +539,105 @@ void testAlreadyOnStick()
     plan["/imp/b.mp3"].verdict = ImportVerdict::Import;
     s.takePlanAnswers(answer);
     assert(!s.rows()[0].alreadyOnStick && s.rows()[0].ticked && !s.ready());
+
+    // The person's own untick is kept through a turn on the stick and back.
+    assert(s.setPlaylistTicked(0, false) && s.ready());
+    plan["/imp/b.mp3"].verdict = ImportVerdict::AlreadyOnStick;
+    s.takePlanAnswers(answer);
+    assert(s.rows()[0].alreadyOnStick && !s.rows()[0].ticked);
+    plan["/imp/b.mp3"].verdict = ImportVerdict::Import;
+    s.takePlanAnswers(answer);
+    assert(!s.rows()[0].alreadyOnStick && !s.rows()[0].ticked && s.ready());
+}
+
+// ready() waits for both facts: the plan's answers and the stick's
+// playlists, in either order.
+void testReadyWaitsForFacts()
+{
+    const auto f = facts({"/imp/a.mp3"});
+    for (const bool planFirst : {true, false}) {
+        std::vector<FoundPlaylist> lists;
+        lists.push_back(found("/imp/Set.m3u", {"a.mp3"}, f));
+        auto s = section(std::move(lists));
+        assert(!s.ready());
+        if (planFirst) {
+            importAll(s);
+        } else {
+            s.takeStickPlaylistContents({});
+        }
+        assert(!s.ready());
+        if (planFirst) {
+            s.takeStickPlaylistContents({});
+        } else {
+            importAll(s);
+        }
+        assert(s.ready());
+    }
+}
+
+// A ticked playlist left with no track to add is not made: it counts as
+// one with no tracks found and asks nothing.
+void testNothingToAdd()
+{
+    const auto f = facts({"/imp/a.mp3", "/imp/b.mp3"});
+    std::vector<FoundPlaylist> lists;
+    lists.push_back(found("/imp/Set.m3u", {"a.mp3", "b.mp3"}, f));
+    auto s = section(std::move(lists), {{"Set", false}});
+    std::map<std::string, ImportVerdict> verdicts = {{"/imp/a.mp3", ImportVerdict::DoesNotFit}};
+    const auto answer = [&](const std::string &p) -> std::optional<ImportPlanEntry> {
+        const auto it = verdicts.find(p);
+        if (it == verdicts.end()) {
+            return std::nullopt;
+        }
+        ImportPlanEntry e;
+        e.verdict = it->second;
+        return e;
+    };
+    s.takePlanAnswers(answer);
+    s.takeStickPlaylistContents({});
+    // a.mp3 does not fit, b.mp3 has no answer.
+    assert(s.rows()[0].ticked && s.rows()[0].nothingToAdd);
+    assert(s.ready());
+    auto c = s.counts();
+    assert(c.playlistsTicked == 0 && c.playlistsNoTracks == 1 && c.clashes == 0);
+    assert(c.tracksNotImported == 1 && c.tracksUnanswered == 1);
+
+    verdicts["/imp/a.mp3"] = ImportVerdict::Import;
+    s.takePlanAnswers(answer);
+    assert(!s.rows()[0].nothingToAdd && !s.ready());
+    c = s.counts();
+    assert(c.playlistsTicked == 1 && c.playlistsNoTracks == 0 && c.clashes == 1);
+
+    // Its one track unticked by the person: nothing to add again.
+    assert(s.setMemberTicked(0, 0, false));
+    assert(s.rows()[0].nothingToAdd && s.ready());
+    assert(s.counts().playlistsNoTracks == 1 && s.counts().playlistsTicked == 0);
+    assert(s.setMemberTicked(0, 0, true));
+    assert(!s.rows()[0].nothingToAdd && !s.ready());
+}
+
+// A name numbered only because of a second file of that name in this
+// import never takes a number the stick has: it gets the next free one
+// and asks nothing.
+void testNumberedNameAvoidsStick()
+{
+    const auto f = facts({"/imp/a.mp3"});
+    std::vector<FoundPlaylist> lists;
+    lists.push_back(found("/imp/Set.m3u", {"a.mp3"}, f));
+    lists.push_back(found("/imp/sub/Set.m3u", {"../a.mp3"}, f));
+    auto s = section(std::move(lists), {{"Set (2)", false}});
+    giveFacts(s);
+    assert(s.rows()[0].wantedName == "Set" && s.rows()[0].stickName.empty());
+    assert(s.rows()[1].wantedName == "Set (3)" && s.rows()[1].stickName.empty() && s.rows()[1].name == "Set (3)");
+    assert(s.ready());
+
+    std::vector<FoundPlaylist> again;
+    again.push_back(found("/imp/Set.m3u", {"a.mp3"}, f));
+    again.push_back(found("/imp/sub/Set.m3u", {"../a.mp3"}, f));
+    auto t = section(std::move(again), {{"Set", false}, {"Set (2)", false}});
+    giveFacts(t);
+    assert(t.rows()[0].stickName == "Set" && t.rows()[0].secondName == "Set (4)");
+    assert(t.rows()[1].wantedName == "Set (3)" && t.rows()[1].stickName.empty());
 }
 
 // A readable file of which no entry is found: "no tracks found", greyed.
@@ -507,6 +647,7 @@ void testNoTracks()
     std::vector<FoundPlaylist> lists;
     lists.push_back(found("/imp/Gone.m3u", {"x.mp3", "y.mp3"}, f));
     auto s = section(std::move(lists), {{"Gone", false}});
+    giveFacts(s);
     assert(!s.rows()[0].ticked && s.rows()[0].problems.size() == 2);
     assert(!s.setPlaylistTicked(0, true));
     assert(s.ready());
@@ -591,11 +732,15 @@ int main(int argc, char **argv)
         {"testBlankAndAccentedNames", testBlankAndAccentedNames},
         {"testOneFileTwice", testOneFileTwice},
         {"testPlanCounts", testPlanCounts},
+        {"testDecomposedFileName", testDecomposedFileName},
         {"testStickClash", testStickClash},
         {"testAnswerOrder", testAnswerOrder},
         {"testFolderClash", testFolderClash},
         {"testAlreadyOnStick", testAlreadyOnStick},
         {"testNoTracks", testNoTracks},
+        {"testReadyWaitsForFacts", testReadyWaitsForFacts},
+        {"testNothingToAdd", testNothingToAdd},
+        {"testNumberedNameAvoidsStick", testNumberedNameAvoidsStick},
         {"testNeedsPathKey", testNeedsPathKey},
         {"testWithoutFile", testWithoutFile},
     };
