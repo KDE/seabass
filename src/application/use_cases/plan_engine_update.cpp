@@ -162,7 +162,11 @@ void settleEngineUpdateTwinRows(std::vector<domain::Track> &rekordbox, const std
     }
     facts.twoTracksKeys = keysOfTwoTracks(facts.stickRoot, libraries, keys);
     if (facts.oneLibraryNotRead) {
-        facts.twoTracksKeys.insert(writtenOtherwise.begin(), writtenOtherwise.end());
+        for (const auto &key : writtenOtherwise) {
+            if (facts.twoTracksKeys.insert(key).second) {
+                facts.oneLibraryUnreadKeys.insert(key);
+            }
+        }
     }
     for (const auto &key : facts.twoTracksKeys) {
         const auto rows = rekordboxOfKey.find(key);
@@ -224,6 +228,7 @@ domain::EngineUpdateInput buildEngineUpdateInput(std::vector<domain::Track> reko
     }
     settleEngineUpdateTwinRows(rekordbox, engine, facts);
     in.twoTracksKeys = facts.twoTracksKeys;
+    in.oneLibraryUnreadKeys = facts.oneLibraryUnreadKeys;
     in.tracksChildrenGone = std::move(facts.tracksChildrenGone);
     in.tracksChildrenRenamed = std::move(facts.tracksChildrenRenamed);
     in.rekordbox = std::move(rekordbox);

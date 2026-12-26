@@ -35,6 +35,12 @@ const std::string NotToldWhatToDo =
     "On a Windows or Linux computer, copy the missing file back to its folder, or remove that track in rekordbox. "
     "Then export again from rekordbox and sync";
 
+// Where only OneLibrary could have told (#488 round 4, S3): the stick's
+// exportLibrary.db did not open.
+const std::string OneLibraryUnread = "OneLibrary on this stick could not be read, and without it Seabass cannot tell";
+const std::string OneLibraryUnreadWhatToDo =
+    "Export again from rekordbox, so that the stick gets a OneLibrary that opens, and sync again";
+
 std::string parentPath(const std::string &path)
 {
     const auto slash = path.rfind('/');  // path-ok: fallback only, where no reader gave titles that spell the path
@@ -986,13 +992,15 @@ private:
 
             if (notToldKeys.count(key)) {
                 EngineUpdateConflict conflict;
-                conflict.header = makeHeader(itemKeyText, false, true, EngineUpdateReason::FilesNotTold,
-                                             "The stick lists two tracks with almost this file name, and Seabass "
-                                             "cannot tell which of them "
-                                                 + engineName
-                                                 + "'s only entry is. Nothing is copied to that entry or from it. "
-                                                 + NotToldWhatToDo,
-                                             state);
+                const std::string why = in.oneLibraryUnreadKeys.count(key)
+                    ? OneLibraryUnread + " whether " + engineName
+                        + "'s entry of almost this file name is this track. Nothing is copied to that entry or from "
+                          "it. "
+                        + OneLibraryUnreadWhatToDo
+                    : "The stick lists two tracks with almost this file name, and Seabass cannot tell which of them "
+                        + engineName + "'s only entry is. Nothing is copied to that entry or from it. " + NotToldWhatToDo;
+                conflict.header =
+                    makeHeader(itemKeyText, false, true, EngineUpdateReason::FilesNotTold, why, state);
                 conflict.pathKey = key;
                 out.conflicts.push_back(std::move(conflict));
                 continue;
@@ -1596,18 +1604,18 @@ private:
         }
         const std::string engineName = catalogDisplayName("engine");
         EngineUpdateConflict conflict;
+        const bool unread = in.oneLibraryUnreadKeys.count(key) > 0;
+        const std::string cannotTell =
+            unread ? OneLibraryUnread : "The stick lists two tracks with almost this file name, and Seabass cannot tell";
         const std::string what = remove
-            ? "rekordbox took this track out of " + quoted(path) + " and " + engineName
-                  + "'s still holds it. The stick lists two tracks with almost this file name, and Seabass cannot "
-                    "tell whether "
-                  + engineName + "'s entry is the one taken out, so it stays."
-            : "rekordbox's " + quoted(path) + " holds this track and " + engineName
-                  + "'s does not. The stick lists two tracks with almost this file name, and Seabass cannot tell "
-                    "which of them "
-                  + engineName + "'s only entry is, so it is not put in.";
+            ? "rekordbox took this track out of " + quoted(path) + " and " + engineName + "'s still holds it. "
+                  + cannotTell + " whether " + engineName + "'s entry is the one taken out, so it stays."
+            : "rekordbox's " + quoted(path) + " holds this track and " + engineName + "'s does not. " + cannotTell
+                  + (unread ? " whether " + engineName + "'s entry of almost this file name is this track"
+                            : " which of them " + engineName + "'s only entry is")
+                  + ", so it is not put in.";
         conflict.header = makeHeader(itemKeyText, false, true, EngineUpdateReason::FilesNotTold,
-                                     what + " " + NotToldWhatToDo,
-                                     state, deps);
+                                     what + " " + (unread ? OneLibraryUnreadWhatToDo : NotToldWhatToDo), state, deps);
         conflict.pathKey = key;
         out.conflicts.push_back(std::move(conflict));
     }

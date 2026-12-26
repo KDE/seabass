@@ -639,6 +639,10 @@ struct EngineUpdateInput
     // with none so spelled, nothing is planned for the key, and a
     // FilesNotTold row says why.
     std::set<std::string> twoTracksKeys;
+    // Of those, the keys that count only because the stick's OneLibrary
+    // could not be read (#488 round 4, S3): their rows say that, not that
+    // the stick lists two tracks.
+    std::set<std::string> oneLibraryUnreadKeys;
 };
 
 // #361: Engine's playlist that holds tracks and playlists at once is a

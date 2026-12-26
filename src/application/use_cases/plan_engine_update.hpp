@@ -86,11 +86,12 @@ struct EngineUpdateStickFacts
     // Set by settleEngineUpdateTwinRows: that OneLibrary was asked and
     // could not be read; the keys under which one library lists two tracks
     // of almost one name (and, OneLibrary unread, every key whose rekordbox
-    // and Engine rows write an accent otherwise); of those, the ones whose
-    // one Engine row is none of rekordbox's tracks for certain; and that it
-    // ran.
+    // and Engine rows write an accent otherwise); of those, the ones that
+    // count only because OneLibrary was not read; the ones whose one Engine
+    // row is none of rekordbox's tracks for certain; and that it ran.
     bool oneLibraryNotRead = false;
     std::set<std::string> twoTracksKeys;
+    std::set<std::string> oneLibraryUnreadKeys;
     std::set<std::string> notToldKeys;
     bool twinRowsSettled = false;
 };
