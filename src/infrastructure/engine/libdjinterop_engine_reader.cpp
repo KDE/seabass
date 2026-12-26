@@ -826,6 +826,20 @@ void LibdjinteropEngineReader::fillCues(std::vector<domain::Track> &tracks)
     m_progress->finish();
 }
 
+namespace
+{
+
+// A lock is not about one row: every one after it would fail as well.
+void failOnLock(const std::exception &e)
+{
+    if (std::string_view(e.what()).find("locked") != std::string_view::npos) {
+        throw std::runtime_error(std::string("the Engine Library on this stick is being written right now (") + e.what()
+                                 + "); try again once that has finished");
+    }
+}
+
+}  // namespace
+
 void LibdjinteropEngineReader::fillRatesFromSource(std::vector<domain::Track> &tracks)
 {
     if (!m_sampleRateSource) {
@@ -842,59 +856,55 @@ void LibdjinteropEngineReader::fillRatesFromSource(std::vector<domain::Track> &t
     if (cued.empty()) {
         return;
     }
+    // As readTracks(): load_database() opens m.db read-write, so a journal a
+    // pulled stick left is recovered first, and a database still being
+    // written is not opened. A library that cannot be asked fails the stage:
+    // cues left at the guess here would go back to it as if they were at the
+    // file's rate, 9% late in a 48 kHz file (#433).
+    const std::string busy = recoverEnginePendingJournals(m_engineLibraryPath, std::chrono::seconds(10));
+    if (!busy.empty()) {
+        throw std::runtime_error("the Engine Library on this stick is being written right now (" + busy
+                                 + " is locked); try again once that has finished");
+    }
     int failures = 0;
-    try {
-        // As readTracks(): load_database() opens m.db read-write, so a
-        // journal a pulled stick left is recovered first, and a database
-        // still being written is not opened. Neither fails the stage: the
-        // cues keep the rate they were read at.
-        const std::string busy = recoverEnginePendingJournals(m_engineLibraryPath, std::chrono::seconds(10));
-        if (!busy.empty()) {
-            m_progress->warn("the sample rates of unanalysed tracks were not looked up: " + busy + " is locked");
-            return;
+    auto db = djinterop::engine::load_database(m_engineLibraryPath);
+    for (domain::Track *track : cued) {
+        m_cancel.throwIfCancelled();
+        std::int64_t id = 0;
+        try {
+            id = std::stoll(track->sourceId);
+        } catch (const std::logic_error &) {
+            continue;  // not a row id: not a track of this catalog
         }
-        auto db = djinterop::engine::load_database(m_engineLibraryPath);
-        for (domain::Track *track : cued) {
-            m_cancel.throwIfCancelled();
-            std::int64_t id = 0;
-            try {
-                id = std::stoll(track->sourceId);
-            } catch (const std::logic_error &) {
-                continue;  // not a row id: not a track of this catalog
+        try {
+            const auto row = db.track_by_id(id);
+            if (!row) {
+                continue;
             }
+            std::optional<double> stored;
             try {
-                const auto row = db.track_by_id(id);
-                if (!row) {
-                    continue;
-                }
-                std::optional<double> stored;
-                try {
-                    stored = row->sample_rate();
-                } catch (const std::exception &) {
-                    // Unreadable is no rate, as readTracks() takes it.
-                }
-                if (stored && *stored > 0.0) {
-                    continue;
-                }
-                const auto fileRate = rateFromSource(*track);
-                if (!fileRate) {
-                    continue;
-                }
-                track->cues = cuesOfRow(row->hot_cues(), row->loops(), row->main_cue(), *fileRate);
-                // Read again as Engine stores them: fillCues() puts the
-                // lead-in shift back on.
-                track->cueTimelineShiftMs = 0.0;
-            } catch (const application::OperationCancelled &) {
-                throw;
-            } catch (const std::exception &) {
-                ++failures;
+                stored = row->sample_rate();
+            } catch (const std::exception &e) {
+                failOnLock(e);
+                // Unreadable is no rate, as readTracks() takes it.
             }
+            if (stored && *stored > 0.0) {
+                continue;
+            }
+            const auto fileRate = rateFromSource(*track);
+            if (!fileRate) {
+                continue;
+            }
+            track->cues = cuesOfRow(row->hot_cues(), row->loops(), row->main_cue(), *fileRate);
+            // Read again as Engine stores them: fillCues() puts the
+            // lead-in shift back on.
+            track->cueTimelineShiftMs = 0.0;
+        } catch (const application::OperationCancelled &) {
+            throw;
+        } catch (const std::exception &e) {
+            failOnLock(e);
+            ++failures;
         }
-    } catch (const application::OperationCancelled &) {
-        throw;
-    } catch (const std::exception &e) {
-        m_progress->warn(std::string("the sample rates of unanalysed tracks were not looked up: ") + e.what());
-        return;
     }
     if (failures > 0) {
         m_progress->warn(std::to_string(failures)

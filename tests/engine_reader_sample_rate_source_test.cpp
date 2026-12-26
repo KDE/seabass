@@ -33,6 +33,8 @@
 #include <string>
 #include <vector>
 
+#include <sqlite3.h>
+
 #include <djinterop/djinterop.hpp>
 
 #include "application/ports/progress_reporter.hpp"
@@ -227,6 +229,40 @@ int main()
         assert(warnings.warnings.size() == 1);
     }
     std::cout << "case 3 (fillCues over a source-less read asks the same 4 rows and gives the same times) OK\n";
+
+    // 4. A library that cannot be asked fails the read of the cues. Left at
+    //    the guess, they would be written back at the file's rate (#433).
+    const auto fails = [&] {
+        LibdjinteropEngineReader cues(pathToUtf8(root));
+        cues.setSampleRateSource(source);
+        auto tracks = guessed;
+        try {
+            cues.fillCues(tracks);
+        } catch (const std::exception &e) {
+            std::cout << "  it says: " << e.what() << "\n";
+            return true;
+        }
+        return false;
+    };
+    const fs::path db = root / "Database2" / "m.db";
+    {
+        sqlite3 *writer = nullptr;
+        const bool locked = sqlite3_open(pathToUtf8(db).c_str(), &writer) == SQLITE_OK
+            && sqlite3_exec(writer, "BEGIN EXCLUSIVE; UPDATE Track SET title = title;", nullptr, nullptr, nullptr) == SQLITE_OK;
+        const bool failed = locked && fails();
+        sqlite3_exec(writer, "ROLLBACK;", nullptr, nullptr, nullptr);
+        sqlite3_close(writer);
+        if (!locked || !failed) {
+            std::cerr << "FAIL: cues of a locked library stay at the 44.1 kHz guess, and nothing fails\n";
+            return 1;
+        }
+    }
+    fs::rename(db, stick / "aside.db");
+    if (!fails()) {
+        std::cerr << "FAIL: cues of a library that cannot be opened stay at the 44.1 kHz guess, and nothing fails\n";
+        return 1;
+    }
+    std::cout << "case 4 (a locked library, and one that cannot be opened, fail the read of the cues) OK\n";
 
     fs::remove_all(stick);
     std::cout << "engine_reader_sample_rate_source_test: all cases passed\n";
