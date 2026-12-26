@@ -32,6 +32,7 @@
 #include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/paths/twin_names.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/archive_journal.hpp"
 #include "infrastructure/stick_backup/archive_recovery.hpp"
@@ -401,13 +402,10 @@ std::string logsTheBackupLacks(const fs::path &targetRoot, const PlannedEntry &m
     return names;
 }
 
-// A backup made on a Mac holds every accented name decomposed, though the
-// stick has it composed (#489). Where the target has a part of such a name
-// composed, and not as the backup has it, the name goes under the target's
-// spelling. Not below a name the backup holds in two spellings, upper and
-// lower case alike, as a stick does not tell them apart: those are two files,
-// each restored as it is.
-std::map<std::size_t, std::string> stickSpellings(const Zip64Reader &reader, const fs::path &targetRoot)
+// The names a backup holds in two spellings, one of them decomposed, by
+// normalizedPathKey(): upper and lower case alike, as a stick does not tell
+// them apart.
+std::set<std::string> heldTwice(const Zip64Reader &reader)
 {
     std::map<std::string, std::string> seen;
     std::set<std::string> twice;
@@ -417,10 +415,34 @@ std::map<std::size_t, std::string> stickSpellings(const Zip64Reader &reader, con
             name.pop_back();
         }
         const auto [first, fresh] = seen.emplace(normalizedPathKey(name), name);
-        if (!fresh && first->second != name) {
+        if (!fresh && first->second != name
+            && (composedPathSpelling(name) != name || composedPathSpelling(first->second) != first->second)) {
             twice.insert(first->first);
         }
     }
+    return twice;
+}
+
+// Whether `path`, or a folder on the way, is one of `twice`.
+bool atOrBelowOneOf(const std::set<std::string> &twice, const std::string &path)
+{
+    for (std::size_t at = 0; !twice.empty() && at != std::string::npos;) {
+        at = path.find('/', at + 1);  // path-ok: a stick-relative path
+        if (twice.count(normalizedPathKey(path.substr(0, at))) != 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// A backup made on a Mac holds every accented name decomposed, though the
+// stick has it composed (#489). Where the target has a part of such a name
+// composed, and not as the backup has it, the name goes under the target's
+// spelling. Not below a name the backup holds in two spellings (`twice`):
+// those are two files, each restored as it is.
+std::map<std::size_t, std::string> stickSpellings(const Zip64Reader &reader, const fs::path &targetRoot,
+                                                  const std::set<std::string> &twice)
+{
     std::map<std::size_t, std::string> spelled;
     for (std::size_t i = 0; i < reader.entries().size(); ++i) {
         std::string reason;
@@ -463,7 +485,13 @@ RestorePlan planRestore(const Zip64Reader &reader, const BackupManifest &manifes
     for (const ManifestRow &row : manifest.rows) {
         rowsByPath.emplace(row.path, &row);
     }
-    const std::map<std::size_t, std::string> spelled = stickSpellings(reader, targetRoot);
+    const std::set<std::string> twice = heldTwice(reader);
+    const std::map<std::size_t, std::string> spelled = stickSpellings(reader, targetRoot, twice);
+#if defined(__APPLE__)
+    const bool keptAsOne = true;
+#else
+    const bool keptAsOne = keepsTwoSpellingsAsOneForTesting;
+#endif
     for (std::size_t i = 0; i < reader.entries().size(); ++i) {
         const CentralEntry &entry = reader.entries()[i];
         if (infrastructure::stick_backup::isArchiveMetadataEntry(entry.name)) {
@@ -474,6 +502,11 @@ RestorePlan planRestore(const Zip64Reader &reader, const BackupManifest &manifes
         std::optional<fs::path> relative = sanitizeEntryName(entry.name, hostTargetOs(), &reason, &isDirectory);
         if (!relative) {
             plan.rejected.emplace_back(entry.name, reason);
+            continue;
+        }
+        // Two files of the backup a Mac would write into one (#478).
+        if (keptAsOne && atOrBelowOneOf(twice, pathToGenericUtf8(*relative))) {
+            plan.rejected.emplace_back(entry.name, infrastructure::nameTroubleCode(infrastructure::NameTrouble::Twins).message());
             continue;
         }
         if (const auto onStick = spelled.find(i); onStick != spelled.end()) {
