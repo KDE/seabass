@@ -751,6 +751,38 @@ int main()
         std::cout << what << " done\n";
     }
 
+    // A4-S1: a backup 1.0 made on Linux or Windows in one run that could
+    // not read every file has its names as stored all the same: no Mac ran
+    // before it. With an earlier run, it still goes name by name.
+    for (const bool firstRun : {true, false}) {
+        const std::string what = std::string("A4-S1 1.0's incomplete backup on Linux, ") + (firstRun ? "its first run" : "an update");
+        MacBackup f(firstRun ? "incomplete-first" : "incomplete-update", MacBackup::Made::OnLinux,
+                    [&](const fs::path &stick) {
+                        writeFile(stick / seabass::pathFromUtf8(album), "album", 1'600'000'000);
+                        writeFile(stick / "Contents" / "unread.mp3", "unread", 1'600'000'000);
+                    },
+                    "ABCD-1234");
+        if (firstRun) {
+            fs::remove(f.archive);
+        }
+        walkErrorForTesting = [](WalkStep step, const std::string &path) {
+            return step == WalkStep::Look && path == "Contents/unread.mp3" ? std::make_error_code(std::errc::io_error) : std::error_code();
+        };
+        const BackupStickOutcome outcome = BackupStick::execute(f.backupOf(f.macListing));
+        walkErrorForTesting = nullptr;
+        withoutMark(f.archive);
+        const BackupManifest manifest = manifestOf(f.archive);
+        check(outcome.status != BackupOutcomeStatus::Failed && manifest.status != BackupStatus::Complete
+                  && manifest.generations.size() == (firstRun ? 1u : 2u),
+              what + ": setup: not an incomplete backup of " + (firstRun ? "one run" : "two runs") + ": " + outcome.message);
+        RestoreStickBackup::execute(f.restore(false));
+        const bool asStored = fs::exists(f.target / seabass::pathFromUtf8(album));
+        const bool composed = fs::exists(f.target / seabass::pathFromUtf8(composedPathSpelling(album)));
+        check(firstRun ? asStored && !composed : composed && !asStored,
+              what + (firstRun ? ": the album was not written as stored" : ": the album was not judged by its name"));
+        std::cout << what << " done\n";
+    }
+
     // A3-M2: an update of a marked backup that cannot look into one
     // folder with a decomposed name keeps the mark: its rows are as stored.
     {
