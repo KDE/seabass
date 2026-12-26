@@ -2792,6 +2792,13 @@ function(seabass_cli_test name)
     set_tests_properties(${name} PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
 endfunction()
 
+# backups --clean on a scratch stick whose last save did not finish (#429).
+add_test(NAME cli_backups_clean_unfinished
+    COMMAND ${CMAKE_COMMAND} "-DCLI=$<TARGET_FILE:seabass-cli>"
+            "-DSCRATCH=${CMAKE_BINARY_DIR}/test-scratch/cli_backups_clean_unfinished"
+            -P ${CMAKE_SOURCE_DIR}/tests/cli_backups_clean_unfinished.cmake)
+set_tests_properties(cli_backups_clean_unfinished PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
+
 seabass_cli_test(cli_help EXIT 0 ARGS --help
     EXPECT "Usage" "seabass-cli scan .--rekordbox" "seabass-cli sync --rekordbox"
            "seabass-cli sync-after-export .--rekordbox" "  sync-after-export  Compares")

@@ -144,6 +144,7 @@ void printUsage()
     Console::info("           below). With --clean, deletes the oldest ones so at most --keep");
     Console::info("           N remain (default " + std::to_string(DefaultKeepBackups) +
                    "), freeing space on the stick.");
+    Console::info("           The backups of a save that did not finish are kept as well.");
     Console::info("  export-xml  Writes a rekordbox collection XML (the DJ_PLAYLISTS file");
     Console::info("           rekordbox imports on a computer) covering every catalog given,");
     Console::info("           with their cues merged. This is the one route into rekordbox's own");
@@ -938,9 +939,25 @@ int runBackupsCommand(bool wantRekordbox, bool wantEngine, const std::optional<s
             Console::error(e.what());
             return 1;
         }
+        if (pruned.noteUnreadable) {
+            Console::error(std::string("no backup was removed: Seabass's note of a save that did not finish ")
+                           + (pruned.noteReadFailed ? "could not be read" : "is damaged")
+                           + ", so Seabass cannot tell which backups Undo Last Save needs. "
+                           + (pruned.noteReadFailed
+                                  ? "Take the stick out and plug it in again, then run this again."
+                                  : "Saving a change to this stick in Seabass replaces the note, and then you can run "
+                                    "this again. After that, Undo Last Save cannot undo the save that did not finish "
+                                    "any more."));
+            return 1;
+        }
         Console::info("freed " + humanSize(pruned.bytesFreed) + " from " + std::to_string(pruned.removed) +
                        " backup(s) (kept up to " + std::to_string(keepCount) +
                        " most recent automatic backup(s), and every backup you made yourself)");
+        if (pruned.keptForUndo > 0) {
+            Console::info("also kept " + std::to_string(pruned.keptForUndo) +
+                           " older backup(s): the last save to this stick did not finish, and Undo Last Save needs "
+                           "them. Press Undo Last Save in Seabass, then run this again.");
+        }
         if (pruned.failed > 0) {
             // Said out loud rather than folded into the byte count: the
             // space the user asked for is still gone, and a backup that

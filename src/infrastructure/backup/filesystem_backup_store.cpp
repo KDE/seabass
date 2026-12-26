@@ -5,6 +5,7 @@
 #include "infrastructure/backup/filesystem_backup_store.hpp"
 
 #include "infrastructure/backup/cluster_growth.hpp"
+#include "infrastructure/backup/interrupted_save.hpp"
 #include "infrastructure/backup/stick_space.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/fs_remove.hpp"
@@ -864,10 +865,21 @@ std::vector<BackupRecord> FilesystemBackupStore::staleAutomaticRecords(const std
 
 application::PruneResult FilesystemBackupStore::prune(size_t keepCount)
 {
+    application::PruneResult result;
+    // The backups of a save that did not finish are the only way back (#429).
+    const InterruptedSaveNote unfinished = readInterruptedSaveNote(pathToUtf8(m_baseDirectory));
+    if (unfinished.unreadable) {
+        result.noteUnreadable = true;
+        result.noteReadFailed = unfinished.readFailed;
+        return result;
+    }
     sweepDeadRecords(m_baseDirectory);
     const std::vector<BackupRecord> automatic = pruneCandidates(keepCount);
-    application::PruneResult result;
     for (const BackupRecord &record : automatic) {
+        if (std::find(unfinished.ids.begin(), unfinished.ids.end(), record.id) != unfinished.ids.end()) {
+            result.keptForUndo++;
+            continue;
+        }
         std::error_code ec;
         fs::remove_all(pathFromUtf8(record.path), ec);
         // remove_all() answers "how many did I remove", and 0 with no
