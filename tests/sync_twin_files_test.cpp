@@ -224,6 +224,52 @@ int main()
             require(listed.membership.size() == 1 && listed.membership[0].track.sourceId == "1",
                     "a playlist takes its own one of them" + way);
         }
+        // A record with both under one key, and that key in a playlist: which
+        // of them was in it is not known, so neither is put in or taken out
+        // on its word.
+        {
+            RekordboxBaseline before = recordOf({ours, theirs}, 1);
+            before.tracks[0].rating = 5;
+            before.tracks[1].rating = 2;
+            before.playlists = {{7, 0, false, "Peak", {before.tracks[0].pathKey}}};
+            const std::vector<PlaylistInfo> peak = {{"Peak", false, 7}};
+            const Track listed = row("rekordbox", "1", ours, 5, {{"Peak", 1, 7}});
+            const Track r2 = row("rekordbox", "2", theirs, 2);
+            const Track e2 = row("engine", "11", ours, 5);
+            const std::string words = "cannot tell which of the files";
+
+            // The DJ took it out in Engine, or rekordbox put it in.
+            const auto in = inputOf({listed, r2}, {e, e2}, before, peak);
+            const auto p = EngineUpdatePlanner::plan(in);
+            require(p.membership.size() == 1 && p.membership[0].kind == MembershipEdit::Kind::Add
+                        && p.membership[0].track.sourceId == "1",
+                    "the track Engine's playlist lacks is offered" + way);
+            require(!p.membership[0].header.checkedByDefault, "but not ticked" + way);
+            require(p.membership[0].header.reasonText.find(words) != std::string::npos, "and the row says why" + way);
+
+            // Left as it is, it is no surer the next time.
+            const std::string item = p.membership[0].header.key;
+            const auto left = nextBaseline(&*in.baseline, {listed, r2}, peak, 6, {item}, {}, {}, in.stickRelativeOf, in.pathKeyOf);
+            const auto again = EngineUpdatePlanner::plan(inputOf({listed, r2}, {e, e2}, left, peak));
+            require(again.membership.size() == 1 && !again.membership[0].header.checkedByDefault,
+                    "nor is it ticked at the sync after" + way);
+            // Put in, the record knows, and a later change is an ordinary one.
+            const auto put = nextBaseline(&*in.baseline, {listed, r2}, peak, 6, {item}, {item}, {}, in.stickRelativeOf, in.pathKeyOf);
+            const auto out = EngineUpdatePlanner::plan(
+                inputOf({row("rekordbox", "1", ours, 5), r2}, {e, row("engine", "11", ours, 5, {{"Peak", 1, 1}})}, put, peak));
+            require(out.membership.size() == 1 && out.membership[0].kind == MembershipEdit::Kind::Remove
+                        && out.membership[0].header.checkedByDefault,
+                    "once put in, it is known" + way);
+
+            // rekordbox took it out, or the DJ put it in in Engine.
+            const auto theirsOnly = EngineUpdatePlanner::plan(
+                inputOf({row("rekordbox", "1", ours, 5), r2}, {e, row("engine", "11", ours, 5, {{"Peak", 1, 1}})}, before, peak));
+            const auto asked = std::find_if(theirsOnly.conflicts.begin(), theirsOnly.conflicts.end(),
+                                            [&item](const EngineUpdateConflict &c) { return c.header.key == item; });
+            require(theirsOnly.membership.empty() && asked != theirsOnly.conflicts.end()
+                        && !asked->header.checkedByDefault && asked->rekordboxChoice.size() == 1 && says(theirsOnly, words),
+                    "a track only Engine's playlist has is asked about" + way);
+        }
         // The record made after such a sync holds both, and reads as level.
         {
             const Track r2 = row("rekordbox", "2", theirs, 2);

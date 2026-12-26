@@ -729,10 +729,20 @@ void testRekeyed()
     assert((apart.declined
             == std::map<std::string, std::string>{{"track:own One", "b"},
                                                   {"member:7:own One", "c"},
+                                                  {"member:7:own Twin", "not known"},
+                                                  {"member:7:own tWin", "not known"},
                                                   {"analysis:grid:own One", "d"},
                                                   {"order:7", "f"},
                                                   {"cue:hot:2:own One", "g"},
                                                   {"rating:elsewhere", "h"}}));
+
+    // A membership that was declined may have been declined for either.
+    RekordboxBaseline answered = record;
+    answered.playlists[0].members = {"one"};
+    answered.declined = {{"member:7:twin", "a"}};
+    const auto either = seabass::domain::rekeyed(answered, [](const std::string &path) { return "own " + path; });
+    assert((either.declined
+            == std::map<std::string, std::string>{{"member:7:own Twin", "not known"}, {"member:7:own tWin", "not known"}}));
 
     // And back, once one of them is gone and the key is shared again.
     const auto back = seabass::domain::rekeyed(apart, lowerKey);
