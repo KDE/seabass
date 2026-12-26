@@ -130,6 +130,44 @@ private:
     domain::Track m_file;
 };
 
+// Points OneLibrary's and Engine's rows at a file whose name only stores an
+// accent another way (#501), several tracks in one change. Each is looked at
+// again at the save, by application::findAccentRespellings() on the rows as
+// they are then: one that no longer qualifies is left out and named, and the
+// others go on. An error while writing fails the save, as anywhere.
+class RespellAccentsChange : public PendingChange
+{
+public:
+    struct Item
+    {
+        domain::MovedFileFinding finding;  // AccentRespelling::finding, as offered
+        // A person said it is this file although the sizes do not show it.
+        bool confirmed = false;
+    };
+    RespellAccentsChange(QString pioneerRoot, QString enginePath, std::vector<Item> items);
+
+    static QString changeId() { return QStringLiteral("library-health:accents"); }
+    QString id() const override { return changeId(); }
+    QString description() const override;
+    QString unit() const override { return QStringLiteral("tracks"); }
+    QString verb() const override { return QStringLiteral("put right"); }
+    int unitsWritten() const override { return static_cast<int>(m_items.size()); }
+    int unitsSkipped() const override { return m_skipped; }
+    bool notesWhyLeftAlone() const override { return true; }
+    QStringList formatsTouched() const override;
+    QStringList targetPaths() const override { return {m_pioneerRoot, m_enginePath}; }
+    std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
+    ChangeOutcome apply(SaveContext &ctx) override;
+
+    const std::vector<Item> &items() const { return m_items; }
+
+private:
+    QString m_pioneerRoot;
+    QString m_enginePath;
+    std::vector<Item> m_items;
+    int m_skipped = 0;
+};
+
 // Why pointing the catalogs at `newPath` cannot be offered for this
 // finding, or empty when it can: export.pdb and OneLibrary take only a
 // file on the stick, export.pdb only plain ASCII, and

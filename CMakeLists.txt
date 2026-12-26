@@ -6752,6 +6752,19 @@ endif()
         endforeach()
     endif()
 
+    # #501: accents stored another way, put right by one save. Not on a Mac,
+    # where the two spellings are one file on the disk the test runs on.
+    if(NOT APPLE)
+        add_executable(respell_accents_save_test tests/respell_accents_save_test.cpp)
+        target_include_directories(respell_accents_save_test PRIVATE src tests)
+        target_link_libraries(respell_accents_save_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB DjInterop SQLite::SQLite3)
+        if(NOT WIN32)
+            target_link_libraries(respell_accents_save_test PRIVATE ${CMAKE_DL_LIBS})
+        endif()
+        add_test(NAME respell_accents_save_test COMMAND respell_accents_save_test
+            ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
+    endif()
+
     # #478: accented names on FAT32 and exFAT, on a disk image the script makes
     # and removes. macOS only: the behaviour is its filesystem drivers'.
     if(APPLE)

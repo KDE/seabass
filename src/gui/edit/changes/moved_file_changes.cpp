@@ -16,6 +16,7 @@
 #include <string>
 
 #include "application/path_key.hpp"
+#include "application/use_cases/find_accent_respellings.hpp"
 #include "application/use_cases/plan_engine_update.hpp"
 #include "gui/edit/changes/analysis_ledger_record.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
@@ -33,7 +34,9 @@
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/local/cue_origins_file.hpp"
 #include "infrastructure/local/kept_engine_analysis_file.hpp"
+#include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
+#include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
@@ -879,6 +882,189 @@ ChangeOutcome RelinkMovedFileChange::apply(SaveContext &ctx)
     ctx.log().record(label + ": pointed " + std::to_string(pointed) + " row(s) for \"" + m_finding.title() + "\" at "
                      + newPath + " (was " + oldPath + ")" + carriedWords);
     return ChangeOutcome::success();
+}
+
+// ---- An accent stored another way (#501) --------------------------------
+
+namespace
+{
+
+constexpr const char *RespellLabel = "accents";
+
+// The player's kept analysis is recognised by its row's Track.path as well as
+// by the key, which stays: it is given the new spelling, or the original
+// could not be restored any more. Never at the cost of the row.
+void respellKeptEngineAnalysis(SaveContext &ctx, const std::string &engine, const std::string &root, const std::string &file)
+{
+    const std::string key = trackKeyOf(file, root);
+    try {
+        auto &store = saveKeptEngineStore(ctx, root);
+        const auto found = store.find(key);
+        if (found.status != application::KeptEngineAnalysisLookup::Status::Found) {
+            return;
+        }
+        FormatWriteSession &session = sharedFormatWriteSession(ctx, "engine", engine, 0, RespellLabel);
+        for (const auto &[id, path] : infrastructure::engine::engineTrackPaths(session.writeRoot())) {
+            if (id == found.entry.trackId && path != found.entry.trackFile
+                && application::normalizedPathKey(path) == application::normalizedPathKey(found.entry.trackFile)) {
+                application::KeptEngineAnalysis entry = found.entry;
+                entry.trackFile = path;
+                store.keep(entry);
+            }
+        }
+    } catch (const std::exception &e) {
+        ctx.log().record(std::string(RespellLabel) + ": the player's kept analysis of " + file
+                         + " keeps the old spelling: " + e.what());
+    }
+}
+
+}  // namespace
+
+RespellAccentsChange::RespellAccentsChange(QString pioneerRoot, QString enginePath, std::vector<Item> items)
+    : m_pioneerRoot(std::move(pioneerRoot)), m_enginePath(std::move(enginePath)), m_items(std::move(items))
+{
+}
+
+QString RespellAccentsChange::description() const
+{
+    return m_items.size() == 1 ? QStringLiteral("Put an accent in the library's name for \"%1\" right").arg(nameOf(m_items.front().finding))
+                               : QStringLiteral("Put accents in the library's names for %1 tracks right").arg(m_items.size());
+}
+
+QStringList RespellAccentsChange::formatsTouched() const
+{
+    QStringList formats;
+    for (const Item &item : m_items) {
+        for (const QString &format : formatsOf(item.finding)) {
+            if (!formats.contains(format)) {
+                formats << format;
+            }
+        }
+    }
+    return formats;
+}
+
+std::vector<BackupTarget> RespellAccentsChange::filesToBackup(SaveContext &ctx) const
+{
+    std::vector<BackupTarget> targets;
+    std::set<std::string> named;
+    for (const Item &item : m_items) {
+        for (BackupTarget &target :
+             RelinkMovedFileChange(m_pioneerRoot, m_enginePath, item.finding, {}).filesToBackup(ctx)) {
+            if (named.insert(target.file).second) {
+                targets.push_back(std::move(target));
+            }
+        }
+    }
+    return targets;
+}
+
+ChangeOutcome RespellAccentsChange::apply(SaveContext &ctx)
+{
+    m_skipped = 0;
+    const std::string pioneer = m_pioneerRoot.toStdString();
+    const std::string engine = m_enginePath.toStdString();
+    const std::string root =
+        infrastructure::paths::normalStickRootForCatalogPath(m_pioneerRoot.isEmpty() ? engine : pioneer);
+
+    // The libraries as this save has left them so far.
+    std::map<std::string, std::set<std::string>> formatsByKey;
+    std::set<std::string> formats;
+    for (const Item &item : m_items) {
+        for (const domain::Track &row : item.finding.rows) {
+            formatsByKey[application::normalizedPathKey(row.filePath)].insert(row.format);
+            formats.insert(row.format);
+        }
+    }
+    application::CatalogTracks catalogs;
+    try {
+        if (formats.contains("onelibrary")) {
+            // Live once this save has written to it, else from a read copy.
+            const auto purpose = existingOneLibraryWriter(ctx, pioneer) ? infrastructure::ReadFor::Writing
+                                                                        : infrastructure::ReadFor::Reading;
+            catalogs.oneLibrary = infrastructure::onelibrary::OneLibraryReader(pioneer, purpose).readTracks();
+        }
+        if (formats.contains("engine")) {
+            FormatWriteSession &session = sharedFormatWriteSession(ctx, "engine", engine, static_cast<int>(m_items.size()), RespellLabel);
+            infrastructure::engine::LibdjinteropEngineReader reader(session.writeRoot());
+            reader.setAudioRoot(session.realRoot());
+            catalogs.engine = reader.readTracks();
+        }
+    } catch (const application::OperationCancelled &) {
+        throw;
+    } catch (const std::exception &e) {
+        return ChangeOutcome::failure(QString::fromUtf8(e.what()));
+    }
+    std::vector<domain::Track> rows;
+    for (const auto *catalog : {&catalogs.oneLibrary, &catalogs.engine}) {
+        if (!*catalog) {
+            continue;
+        }
+        for (const domain::Track &row : **catalog) {
+            const auto asked = formatsByKey.find(application::normalizedPathKey(row.filePath));
+            if (asked != formatsByKey.end() && asked->second.contains(row.format)) {
+                rows.push_back(row);
+            }
+        }
+    }
+    std::map<std::string, application::AccentRespelling> now;
+    for (auto &one : application::findAccentRespellings(rows, catalogs, root)) {
+        const std::string key = application::normalizedPathKey(one.finding.expectedPath);
+        now.emplace(key, std::move(one));
+    }
+
+    int done = 0;
+    QString firstLeft;
+    const auto leave = [&](const Item &item, const std::string &why) {
+        if (m_skipped++ == 0) {
+            firstLeft = QStringLiteral("\"%1\": %2").arg(nameOf(item.finding), QString::fromStdString(why));
+        }
+        ctx.log().record(std::string(RespellLabel) + ": left alone, " + why + " -> " + item.finding.expectedPath);
+    };
+    for (const Item &item : m_items) {
+        const auto found = now.find(application::normalizedPathKey(item.finding.expectedPath));
+        if (found == now.end()) {
+            leave(item, "the library or the stick has it otherwise now");
+            continue;
+        }
+        const application::AccentRespelling &one = found->second;
+        const auto *offered = item.finding.only();
+        const auto *file = one.finding.only();
+        if (!one.offered() || file == nullptr) {
+            leave(item, one.whyNot);
+            continue;
+        }
+        if (offered == nullptr || offered->file.filePath != file->file.filePath
+            || offered->file.fileSizeBytes != file->file.fileSizeBytes) {
+            leave(item, "the file has changed since the check");
+            continue;
+        }
+        if (!one.finding.oneClick() && !item.confirmed) {
+            leave(item, file->reason);
+            continue;
+        }
+        const ChangeOutcome outcome =
+            RelinkMovedFileChange(m_pioneerRoot, m_enginePath, one.finding, file->file).apply(ctx);
+        if (!outcome.ok) {
+            return outcome;
+        }
+        if (outcome.skipped) {
+            leave(item, "the file is no longer there");
+            continue;
+        }
+        ++done;
+        if (std::any_of(one.finding.rows.begin(), one.finding.rows.end(),
+                        [](const domain::Track &row) { return row.format == "engine"; })) {
+            respellKeptEngineAnalysis(ctx, engine, root, file->file.filePath);
+        }
+    }
+    if (m_skipped > 0) {
+        const QString left = m_skipped == 1
+            ? QStringLiteral("1 track with an accented letter written another way was left alone. ")
+            : QString::number(m_skipped) + QStringLiteral(" tracks with an accented letter written another way were left alone. The first: ");
+        ctx.addSummaryNote(left + firstLeft + QStringLiteral(". Check the library again to see what it holds."));
+    }
+    return done == 0 ? ChangeOutcome::leaveAlone() : ChangeOutcome::success();
 }
 
 }  // namespace seabass::gui
