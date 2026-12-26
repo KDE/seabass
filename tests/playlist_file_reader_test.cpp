@@ -88,6 +88,7 @@ void testXspfBasics(const fs::path &root)
     const ParsedPlaylist p = parseXspf(text);
     assert(p.refusal.empty());
     assert(p.titleTag == "Friday & more");
+    assert(p.entriesWithoutFile == 1);
     assert(p.entries.size() == 2);
     assert(p.entries[0].location == "../music/a b.mp3");  // percent-decoded, first location only
     assert(p.entries[0].displayTitle == "First");
@@ -315,6 +316,173 @@ void testNeverElsewhere(const fs::path &root)
     std::cout << "case 6 (nothing else read, network never asked) OK\n";
 }
 
+std::string xspfRaw(const std::string &encodingDecl, const std::string &body)
+{
+    return "<?xml version=\"1.0\" encoding=\"" + encodingDecl + "\"?>\n<playlist version=\"1\"><trackList>" + body + "</trackList></playlist>\n";
+}
+
+// Case 7: the built-in entities, a numeric one, CDATA, declared encodings.
+void testXmlText()
+{
+    ParsedPlaylist p = parseXspf(xspf("", {"/a&amp;b&lt;c&gt;d&quot;e&apos;f&#233;.mp3"}));
+    assert(p.refusal.empty() && p.entries.size() == 1);
+    assert(p.entries[0].location == "/a&b<c>d\"e'f\xC3\xA9.mp3");
+    p = parseXspf(xspf("T &amp; U &#233;", {"/a.mp3"}));
+    assert(p.refusal.empty() && p.titleTag == "T & U \xC3\xA9");
+    // CDATA: in a location and in titles; its content is taken as written.
+    p = parseXspf(xspfRaw("UTF-8", "<track><location><![CDATA[/a&b<c>.mp3]]></location><title><![CDATA[x & <y>]]></title></track>"));
+    assert(p.refusal.empty() && p.entries.size() == 1);
+    assert(p.entries[0].location == "/a&b<c>.mp3" && p.entries[0].displayTitle == "x & <y>");
+    // A declared encoding other than UTF-8 is honoured.
+    p = parseXspf(xspfRaw("ISO-8859-1", "<track><location>/caf\xE9.mp3</location></track>"));
+    assert(p.refusal.empty() && p.entries.size() == 1);
+    assert(p.entries[0].location == "/caf\xC3\xA9.mp3");
+    // An unknown one is refused with a sentence, never guessed at.
+    p = parseXspf(xspfRaw("x-no-such-charset", "<track><location>/a.mp3</location></track>"));
+    assert(!p.refusal.empty() && p.entries.empty());
+    // A track without a location is counted, not an entry.
+    p = parseXspf(xspfRaw("UTF-8", "<track><title>a</title></track><track><location>/a.mp3</location></track><track/><track><location></location></track>"));
+    assert(p.refusal.empty() && p.entries.size() == 1 && p.entriesWithoutFile == 3);
+    std::cout << "case 7 (xml text, cdata, encodings, tracks without a file) OK\n";
+}
+
+// Case 8: odd locations: an escaped UNC stays network; bare device names.
+void testOddEntries(const fs::path &root)
+{
+    const fs::path tree = root / "tree8";
+    writeFile(tree / "a.mp3");
+    const fs::path pl = tree / "odd.xspf";
+    writeFile(pl, xspf("", {"%5C%5Cserver%5Cshare%5Cx.mp3", "%2F%2Fserver%2Fshare%2Fy.mp3", "CON", "NUL", "a.mp3"}));
+    const ParsedPlaylist parsed = readPlaylistFile(u8(pl));
+    assert(parsed.refusal.empty() && parsed.entries.size() == 5);
+    assert(parsed.entries[0].location == "\\\\server\\share\\x.mp3");
+    std::vector<std::string> asked;
+    const ResolvedPlaylist r = resolveOnDisk(pl, parsed, {u8(tree / "a.mp3")}, tree, &asked);
+    for (const std::string &q : asked) {
+        assert(q.find("server") == std::string::npos && "an escaped network path was asked about");
+    }
+    assert(!entryIsOrdinary(r.entries[0].match) && !entryIsOrdinary(r.entries[1].match));
+    assert(r.entries[2].match == EntryMatch::Missing && r.entries[3].match == EntryMatch::Missing);
+    assert(r.entries[4].match == EntryMatch::Exact);
+    assert(r.members().size() == 1);
+    // The same two names in an m3u.
+    writeFile(tree / "odd.m3u", "CON\nNUL\nnul.mp3\n");
+    const ParsedPlaylist m = readPlaylistFile(u8(tree / "odd.m3u"));
+    assert(m.refusal.empty() && m.entries.size() == 3);
+    const ResolvedPlaylist rm = resolveOnDisk(tree / "odd.m3u", m, {u8(tree / "a.mp3")}, tree);
+    for (const auto &e : rm.entries) {
+        assert(e.match == EntryMatch::Missing);
+    }
+    std::cout << "case 8 (escaped network path, CON and NUL) OK\n";
+}
+
+// Case 9: sizes at the edge: a file of exactly 16 MiB, one that grows past it,
+// a line of exactly the cap (in bytes), the title cap.
+void testEdges(const fs::path &root)
+{
+    fs::create_directories(root);
+    const fs::path exact = root / "exact.xspf";
+    {
+        std::string text = xspf("", {"/a.mp3"});
+        text += std::string(MaxPlaylistFileBytes - text.size(), ' ');
+        writeFile(exact, text);
+    }
+    assert(fs::file_size(exact) == MaxPlaylistFileBytes);
+    ParsedPlaylist p = readPlaylistFile(u8(exact));
+    assert(p.refusal.empty() && p.entries.size() == 1);
+    // It grows past the cap while it is read.
+    p = readPlaylistFile(u8(exact), [&] {
+        std::ofstream out(exact, std::ios::binary | std::ios::app);
+        out << ' ';
+    });
+    assert(!p.refusal.empty() && p.entries.empty());
+    fs::remove(exact);
+    const fs::path exactM3u = root / "exact.m3u";
+    writeFile(exactM3u, "/a.mp3\n" + std::string(MaxPlaylistFileBytes - 7, '\n'));
+    assert(fs::file_size(exactM3u) == MaxPlaylistFileBytes);
+    p = readPlaylistFile(u8(exactM3u));
+    assert(p.refusal.empty() && p.entries.size() == 1);
+    p = readPlaylistFile(u8(exactM3u), [&] {
+        std::ofstream out(exactM3u, std::ios::binary | std::ios::app);
+        out << '\n';
+    });
+    assert(!p.refusal.empty() && p.entries.empty());
+    fs::remove(exactM3u);
+
+    // A line of exactly 32,768 characters is fine, one more is refused.
+    const std::string atCap = "/" + std::string(MaxPlaylistLineBytes - 1, 'a');
+    assert(atCap.size() == MaxPlaylistLineBytes);
+    p = parseM3u(atCap + "\n", PlaylistFormat::M3u);
+    assert(p.refusal.empty() && p.entries.size() == 1);
+    p = parseM3u(atCap + "a\n", PlaylistFormat::M3u);
+    assert(!p.refusal.empty());
+    p = parseXspf(xspf("", {atCap}));
+    assert(p.refusal.empty() && p.entries.size() == 1);
+    p = parseXspf(xspf("", {atCap + "a"}));
+    assert(!p.refusal.empty());
+    // The cap counts bytes, as the m3u reader does: 16,384 two-byte letters fit, one more does not.
+    const std::string twoByte = "\xC3\xA9";
+    std::string wide;
+    for (std::size_t i = 0; i < MaxPlaylistLineBytes / 2; ++i) {
+        wide += twoByte;
+    }
+    p = parseXspf(xspf("", {wide}));
+    assert(p.refusal.empty() && p.entries.size() == 1);
+    p = parseXspf(xspf("", {wide + twoByte}));
+    assert(!p.refusal.empty());
+    // The title cap: the playlist title and a track title, at the cap and one over.
+    const std::string titleAt(MaxPlaylistLineBytes, 't');
+    p = parseXspf(xspf(titleAt, {"/a.mp3"}));
+    assert(p.refusal.empty() && p.titleTag == titleAt);
+    p = parseXspf(xspf(titleAt + "t", {"/a.mp3"}));
+    assert(!p.refusal.empty());
+    p = parseXspf(xspfRaw("UTF-8", "<track><location>/a.mp3</location><title>" + titleAt + "</title></track>"));
+    assert(p.refusal.empty() && p.entries.size() == 1 && p.entries[0].displayTitle == titleAt);
+    p = parseXspf(xspfRaw("UTF-8", "<track><location>/a.mp3</location><title>" + titleAt + "t</title></track>"));
+    assert(!p.refusal.empty());
+    std::cout << "case 9 (16 MiB, 32,768 line, title cap) OK\n";
+}
+
+// Case 10: a missing folder is asked once, not once per entry in it.
+void testFolderAskedOnce(const fs::path &root)
+{
+    const fs::path tree = root / "tree10";
+    writeFile(tree / "here" / "a.mp3");
+    std::vector<std::string> locations;
+    for (int i = 0; i < 1000; ++i) {
+        locations.push_back("gone/song" + std::to_string(i) + ".mp3");
+    }
+    locations.push_back("here/a.mp3");
+    locations.push_back("here/b.mp3");
+    const fs::path pl = tree / "many.xspf";
+    writeFile(pl, xspf("", locations));
+    const ParsedPlaylist parsed = readPlaylistFile(u8(pl));
+    assert(parsed.refusal.empty() && parsed.entries.size() == 1002);
+    std::vector<std::string> asked;
+    const ResolvedPlaylist r = resolveOnDisk(pl, parsed, {u8(tree / "here" / "a.mp3")}, tree, &asked);
+    const std::string gone = u8(tree / "gone");
+    std::size_t aboutGone = 0;
+    for (const std::string &q : asked) {
+        if (q.rfind(gone, 0) == 0) {
+            ++aboutGone;
+        }
+    }
+    assert(aboutGone == 1 && "the missing folder was asked about more than once");
+    assert(r.entries[1000].match == EntryMatch::Exact);
+    assert(r.entries[0].match == EntryMatch::Missing && r.entries[999].match == EntryMatch::Missing);
+    assert(r.entries[1001].match == EntryMatch::Missing);
+    assert(r.members().size() == 1);
+    // The facts directly: one question for a folder, whichever of the three is asked.
+    asked.clear();
+    auto facts = diskResolveFacts({}, {}, lower, [&](const std::string &q) { asked.push_back(q); });
+    for (int i = 0; i < 1000; ++i) {
+        const std::string f = gone + "/f" + std::to_string(i) + ".mp3";
+        assert(!facts.exists(f) && facts.canonical(f).empty() && facts.sizeOf(f) == 0);
+    }
+    assert(asked.size() == 1 && asked[0] == gone);
+    std::cout << "case 10 (a missing folder is asked once) OK\n";
+}
+
 }  // namespace
 
 int main()
@@ -328,6 +496,10 @@ int main()
     testChanging(root / "c4");
     testLinks(root / "c5");
     testNeverElsewhere(root / "c6");
+    testXmlText();
+    testOddEntries(root / "c8");
+    testEdges(root / "c9");
+    testFolderAskedOnce(root / "c10");
     fs::remove_all(root);
     std::cout << "playlist_file_reader_test: all passed\n";
     return 0;

@@ -69,6 +69,9 @@ struct ParsedPlaylist {
     bool encodingGuessed = false;
     std::string titleTag;                    // #PLAYLIST or xspf <title>, display only
     std::vector<PlaylistEntryText> entries;  // file order (pls: by N)
+    // Items the file lists that name no file at all (an xspf track without
+    // a location). They are not entries; the count lets the import say so.
+    std::size_t entriesWithoutFile = 0;
     // Non-empty: the whole file is refused, with a sentence a person can
     // read (too large, a line too long, too many entries, an internet
     // stream, no entries). Entries are empty then.

@@ -7,6 +7,9 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <map>
+#include <memory>
+#include <mutex>
 
 #include <QByteArray>
 #include <QString>
@@ -88,6 +91,9 @@ domain::ParsedPlaylist parseXspf(std::string_view bytes)
     if (bytes.size() > domain::MaxPlaylistFileBytes) {
         return refusedXspf(TooBigText);
     }
+    // Element names are matched by local name: XML namespaces and xml:base are
+    // not interpreted, and a relative location is always relative to the
+    // playlist file itself, never to an xml:base.
     QXmlStreamReader xml;
     xml.addData(QByteArray(bytes.data(), static_cast<qsizetype>(bytes.size())));
 
@@ -101,7 +107,8 @@ domain::ParsedPlaylist parseXspf(std::string_view bytes)
     bool inTrack = false;
     bool haveTitleTag = false;
 
-    const auto tooLong = [](const QString &text) { return static_cast<std::size_t>(text.size()) > domain::MaxPlaylistLineBytes; };
+    // Bytes of UTF-8, the unit the m3u and pls readers count in, not UTF-16 units.
+    const auto tooLong = [](const QString &text) { return static_cast<std::size_t>(text.toUtf8().size()) > domain::MaxPlaylistLineBytes; };
 
     while (!xml.atEnd()) {
         const QXmlStreamReader::TokenType token = xml.readNext();
@@ -170,6 +177,8 @@ domain::ParsedPlaylist parseXspf(std::string_view bytes)
                             return refusedXspf(TooManyText);
                         }
                         out.entries.push_back(std::move(current));
+                    } else {
+                        ++out.entriesWithoutFile;
                     }
                 }
             }
@@ -260,8 +269,36 @@ domain::ResolveFacts diskResolveFacts(std::vector<std::string> candidates, std::
     facts.roots = std::move(roots);
     facts.pathKey = std::move(pathKey);
     const auto isNetwork = [](const std::string &p) { return p.rfind("//", 0) == 0 || p.rfind("\\\\", 0) == 0; };
-    facts.exists = [asked, isNetwork](const std::string &p) {
-        if (isNetwork(p)) {
+    // A missing folder is asked once, not once per entry in it: that keeps a
+    // sleeping disk or an automount from being asked 10,000 times. The answer
+    // is shared by the three questions below.
+    struct FolderMemory {
+        std::mutex lock;
+        std::map<std::string, bool> present;
+    };
+    const auto folders = std::make_shared<FolderMemory>();
+    // False: the folder holding p is known to be missing, so p is too.
+    const auto folderHolds = [asked, folders](const std::string &p) {
+        const std::size_t cut = p.find_last_of("/\\");
+        if (cut == std::string::npos || cut == 0) {
+            return true;  // no folder part to ask about
+        }
+        const std::string folder = p.substr(0, cut);
+        const std::lock_guard<std::mutex> guard(folders->lock);
+        const auto known = folders->present.find(folder);
+        if (known != folders->present.end()) {
+            return known->second;
+        }
+        if (asked) {
+            asked(folder);
+        }
+        std::error_code ec;
+        const bool here = fs::is_directory(longPathSafe(pathFromUtf8(folder)), ec);
+        folders->present.emplace(folder, here);
+        return here;
+    };
+    facts.exists = [asked, isNetwork, folderHolds](const std::string &p) {
+        if (isNetwork(p) || !folderHolds(p)) {
             return false;
         }
         if (asked) {
@@ -269,8 +306,8 @@ domain::ResolveFacts diskResolveFacts(std::vector<std::string> candidates, std::
         }
         return isRegularFile(pathFromUtf8(p));
     };
-    facts.canonical = [asked, isNetwork](const std::string &p) -> std::string {
-        if (isNetwork(p)) {
+    facts.canonical = [asked, isNetwork, folderHolds](const std::string &p) -> std::string {
+        if (isNetwork(p) || !folderHolds(p)) {
             return {};
         }
         if (asked) {
@@ -280,8 +317,8 @@ domain::ResolveFacts diskResolveFacts(std::vector<std::string> candidates, std::
         const fs::path resolved = linkResolved(longPathSafe(pathFromUtf8(p)), ec);
         return ec ? std::string() : pathToGenericUtf8(resolved);
     };
-    facts.sizeOf = [asked, isNetwork](const std::string &p) -> std::uint64_t {
-        if (isNetwork(p)) {
+    facts.sizeOf = [asked, isNetwork, folderHolds](const std::string &p) -> std::uint64_t {
+        if (isNetwork(p) || !folderHolds(p)) {
             return 0;
         }
         if (asked) {
