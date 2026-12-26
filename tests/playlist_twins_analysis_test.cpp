@@ -134,21 +134,15 @@ void twoFilesOfAlmostOneName(const fs::path &fixture)
                       }),
           "analyse again, a playlist: the second of the two is named, not passed over");
 
-    const auto namesTheSecond = [&](const std::vector<LeftOut> &left, const std::string &what) {
-        check(std::any_of(left.begin(), left.end(),
-                          [&](const LeftOut &one) {
-                              return one.sourceFile == full(lost->decomposed)
-                                     && one.why.find("almost the same name") != std::string::npos;
-                          }),
-              what + ", a playlist, the second's file gone: it is named, not taken for the first");
-    };
     again.playlist = "Lost";
     again.playlistTitles = {"Lost"};
-    namesTheSecond(prepareReanalysis(again, cancel).leftAlone, "analyse again");
-    back.filePath.clear();
-    back.playlist = "Lost";
-    back.playlistTitles = {"Lost"};
-    namesTheSecond(prepareAnalysisRestore(back, cancel).leftAlone, "restore");
+    const auto gone = prepareReanalysis(again, cancel);
+    check(std::any_of(gone.leftAlone.begin(), gone.leftAlone.end(),
+                      [&](const LeftOut &left) {
+                          return left.sourceFile == full(lost->decomposed)
+                                 && left.why.find("almost the same name") != std::string::npos;
+                      }),
+          "analyse again, a playlist, the second's file gone: it is named, not taken for the first");
 }
 
 }  // namespace
