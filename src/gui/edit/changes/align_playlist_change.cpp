@@ -22,6 +22,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 
 namespace seabass::gui
@@ -227,7 +228,13 @@ void AlignPlaylistChange::beforeSave(SaveContext &ctx)
             "align-playlist-held:" + m_pioneerRoot.toStdString() + "|" + m_enginePath.toStdString(),
             [this] { return std::make_unique<PairedPlaylists>(PairedPlaylists::read(m_pioneerRoot, m_enginePath)); });
         try {
-            m_heldAtSave = heldBackFromFollowing(stick, m_pioneerRoot, m_enginePath, m_playlist, ctx.cancel());
+            std::optional<MovedPlaylistsNow> moved;
+            m_heldAtSave = heldBackFromFollowing(stick, m_playlist, [&]() -> const MovedPlaylistsNow & {
+                if (!moved) {
+                    moved = movedPlaylistsNow(m_pioneerRoot, m_enginePath, ctx.cancel());
+                }
+                return *moved;
+            });
         } catch (const application::OperationCancelled &) {
             // Kept in: out of here it would end the save as one that stopped
             // halfway. Nothing is written yet, and the loop sees the cancel

@@ -310,18 +310,8 @@ std::vector<AccentConflict> accentConflicts(const std::vector<std::string> &diff
 // #421: what Library Health says of a playlist inside `moved` (its row's
 // name), which is not in the same place in every library.
 QString insideMovedPlaylistText(const std::string &moved);
-// #443: why Library Health's check of `stick` gives the playlist `path`
-// no row to follow, or empty: the tracks playlist Seabass made moved
-// further down (tracksChildrenFurtherDown), a paired folder above it that
-// is not in the same place in every library (movedPlaylists, over every
-// library's tracks from LibraryCatalogCache, read only where a pairing
-// says it may be so), or a name stored in two ways (accentConflicts). A
-// follow staged before the stick changed asks it again at Save. Not
-// asked: tracksChildConflicts' playlists held. A library that cannot be
-// read holds nothing back here.
-QString heldBackFromFollowing(const PairedPlaylists &stick, const QString &pioneerRoot, const QString &enginePath,
-                              const std::string &path, application::CancellationToken cancel);
-// Whether the stick under `pioneerRoot` can hold `path` back in that way
+// Whether the stick under `pioneerRoot` can hold `path` back as
+// heldBackFromFollowing() asks it
 // at all: its name holds accents, or Seabass paired a tracks playlist
 // there (or that is not known). Without it the stick is not read.
 bool mayBeHeldBackFromFollowing(const QString &pioneerRoot, const std::string &path);
@@ -430,8 +420,32 @@ struct MovedPlaylist
 // node there; and no library has anything else at another's place. The rest
 // is compared by its paths, as ever. Not those `unsure` names: they are a
 // conflict (#411).
+// `unread`, when given, is set where it cannot tell: the pairings, a
+// playlist tree or a library on the stick that did not read.
 std::vector<MovedPlaylist> movedPlaylists(const std::vector<domain::PlaylistCatalog> &catalogs, const std::string &pioneerPath,
-                                          const std::string &enginePath, const std::vector<domain::UnsureTracksChild> &unsure);
+                                          const std::string &enginePath, const std::vector<domain::UnsureTracksChild> &unsure,
+                                          bool *unread = nullptr);
+
+// #443: movedPlaylists() of the stick as it is now, from every library's
+// tracks as the check reads them (LibraryCatalogCache), folded as it folds
+// them. `unknown`: it cannot tell, a library, a playlist tree or the
+// pairings did not read. Throws application::OperationCancelled.
+struct MovedPlaylistsNow
+{
+    std::vector<MovedPlaylist> moved;
+    bool unknown = false;
+};
+MovedPlaylistsNow movedPlaylistsNow(const QString &pioneerRoot, const QString &enginePath, application::CancellationToken cancel);
+// #443: why Library Health's check of `stick` gives the playlist `path`
+// no row to follow, or empty: the tracks playlist Seabass made moved
+// further down (tracksChildrenFurtherDown), a paired folder above it that
+// is not in the same place in every library (`movedNow`, asked only where
+// a pairing says a folder and its Engine playlist are apart; when it
+// cannot tell, that holds it back too), or a name stored in two ways
+// (accentConflicts). A follow staged before the stick changed asks it
+// again at Save. Not asked: tracksChildConflicts' playlists held.
+QString heldBackFromFollowing(const PairedPlaylists &stick, const std::string &path,
+                              const std::function<const MovedPlaylistsNow &()> &movedNow);
 
 // What a folder these titles name holds, in every library on the stick,
 // read now: what a delete of it would take along. Slow on a stick (each
