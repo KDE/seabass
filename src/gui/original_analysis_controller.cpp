@@ -799,6 +799,28 @@ KeptAnalysisSpaceController::Listing KeptAnalysisSpaceController::listKept(const
     return listing;
 }
 
+bool KeptAnalysisSpaceController::neededByStagedChange(const infrastructure::local::KeptAnalysisFileInfo &file) const
+{
+    return m_session
+           && (m_session->stagedChangeNeeds(QString::fromStdString(file.file))
+               || (!file.record.empty() && m_session->stagedChangeNeeds(QString::fromStdString(file.record))));
+}
+
+int KeptAnalysisSpaceController::neededIn(const Group &group) const
+{
+    return static_cast<int>(std::count_if(group.files.begin(), group.files.end(),
+                                          [this](const auto &file) { return neededByStagedChange(file); }));
+}
+
+std::uint64_t KeptAnalysisSpaceController::removableBytes(const Group &group) const
+{
+    std::uint64_t sum = 0;
+    for (const auto &file : group.files) {
+        sum += neededByStagedChange(file) ? 0 : file.bytes;
+    }
+    return sum;
+}
+
 QVariantList KeptAnalysisSpaceController::groups() const
 {
     QVariantList rows;
@@ -809,7 +831,10 @@ QVariantList KeptAnalysisSpaceController::groups() const
                             {QStringLiteral("bytes"), static_cast<qlonglong>(group.bytes())},
                             {QStringLiteral("sizeHuman"), humanSize(group.bytes())},
                             {QStringLiteral("included"), group.included},
-                            {QStringLiteral("damaged"), group.damaged}};
+                            {QStringLiteral("damaged"), group.damaged},
+                            // Of `count`, the files a change staged on another
+                            // page needs, which stay (#471).
+                            {QStringLiteral("needed"), neededIn(group)}};
     }
     return rows;
 }
@@ -836,7 +861,8 @@ int KeptAnalysisSpaceController::includedCount() const
 {
     int n = 0;
     for (const Group &group : m_groups) {
-        n += group.included ? static_cast<int>(group.files.size()) : 0;
+        // Not the ones a staged change needs: they stay (#471).
+        n += group.included ? static_cast<int>(group.files.size()) - neededIn(group) : 0;
     }
     return n;
 }
@@ -850,7 +876,7 @@ qlonglong KeptAnalysisSpaceController::includedBytes() const
 {
     std::uint64_t sum = 0;
     for (const Group &group : m_groups) {
-        sum += group.included ? group.bytes() : 0;
+        sum += group.included ? removableBytes(group) : 0;
     }
     return static_cast<qlonglong>(sum);
 }
@@ -974,10 +1000,9 @@ bool KeptAnalysisSpaceController::restage()
             continue;
         }
         for (const auto &file : group.files) {
-            // One a change staged on another page restores from stays
-            // (#471); a group with nothing else is shown unticked.
-            if (m_session->stagedChangeNeeds(QString::fromStdString(file.file))
-                || (!file.record.empty() && m_session->stagedChangeNeeds(QString::fromStdString(file.record)))) {
+            // One a change staged on another page needs stays (#471), and
+            // its row says so (groups(): "needed").
+            if (neededByStagedChange(file)) {
                 continue;
             }
             entries.push_back({group.kind, group.gone, file});

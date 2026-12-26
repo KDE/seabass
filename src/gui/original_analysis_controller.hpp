@@ -235,6 +235,12 @@ public:
         bool damaged = false;
         std::uint64_t bytes() const;
     };
+    // Whether a change staged on another page needs the file or its record
+    // (LibraryEditSession::stagedChangeNeeds): it stays (#471).
+    bool neededByStagedChange(const infrastructure::local::KeptAnalysisFileInfo &file) const;
+    int neededIn(const Group &group) const;
+    // The group's bytes but the needed files'.
+    std::uint64_t removableBytes(const Group &group) const;
     struct Listing
     {
         std::vector<Group> groups;

@@ -45,8 +45,9 @@ ColumnLayout {
     function includedWhere(test) {
         let n = 0;
         for (const group of keptController.groups) {
+            // Not the ones a staged change needs: they stay (#471).
             if (group.included && test(group)) {
-                n += group.count;
+                n += group.count - (group.needed || 0);
             }
         }
         return n;
@@ -175,22 +176,47 @@ ColumnLayout {
             required property int index
             Layout.fillWidth: true
             spacing: 8
+            // How many of the group a change staged on another page needs
+            // (#471): those stay, and a group of nothing else is no tick.
+            readonly property int needed: groupRow.modelData.needed || 0
+            readonly property bool allNeeded: groupRow.needed > 0 && groupRow.needed >= groupRow.modelData.count
             SeabassCheckBox {
                 objectName: "keptAnalysisGroupCheck"
-                checked: groupRow.modelData.included
-                enabled: !keptController.busy && section.canTick
+                Layout.alignment: Qt.AlignTop
+                checked: groupRow.modelData.included && !groupRow.allNeeded
+                enabled: !keptController.busy && section.canTick && !groupRow.allNeeded
                 onToggled: {
                     keptController.setIncluded(groupRow.index, checked);
                     // The session may have refused: the tick shows what is staged.
-                    checked = Qt.binding(() => groupRow.modelData.included);
+                    checked = Qt.binding(() => groupRow.modelData.included && !groupRow.allNeeded);
+                }
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 2
+                Label {
+                    text: section.groupText(groupRow.modelData)
+                    elide: Text.ElideRight
+                    Layout.fillWidth: true
+                }
+                Label {
+                    objectName: "keptAnalysisNeededLabel"
+                    visible: groupRow.needed > 0
+                    text: groupRow.allNeeded
+                        ? (groupRow.needed === 1
+                           ? "A change you haven't saved yet needs this file. Save or discard that first."
+                           : "A change you haven't saved yet needs these files. Save or discard that first.")
+                        : (groupRow.needed === 1
+                           ? "A change you haven't saved yet needs 1 of these, which stays."
+                           : "A change you haven't saved yet needs " + groupRow.needed + " of these, which stay.")
+                    color: Theme.warnText
+                    font.pointSize: Theme.fontSmall
+                    wrapMode: Text.WordWrap
+                    Layout.fillWidth: true
                 }
             }
             Label {
-                text: section.groupText(groupRow.modelData)
-                elide: Text.ElideRight
-                Layout.fillWidth: true
-            }
-            Label {
+                Layout.alignment: Qt.AlignTop
                 text: groupRow.modelData.sizeHuman
                 color: Theme.textMuted
                 Layout.preferredWidth: 70
