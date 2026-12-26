@@ -27,6 +27,8 @@
 // 8. A sync onto Engine that meets a damaged Engine row is skipped, and
 //    so is the change staged with it as one unit: neither landed, and
 //    both tracks keep their previous record whole, rating and cue.
+// 15. #488: a member an answer's row left alone keeps its previous record,
+//     though the row was credited with the conflict's key alone.
 
 #include <QCoreApplication>
 
@@ -117,6 +119,21 @@ public:
 
 private:
     QStringList m_keys;
+};
+
+// A change of the page's that lands but leaves some of its items alone, as
+// a membership change does with an add it cannot tell (#488).
+class LeavesItems final : public OwnedChange
+{
+public:
+    LeavesItems(std::unique_ptr<PendingChange> inner, std::vector<std::string> keys)
+        : OwnedChange(rekordboxExportSyncOwner(), std::move(inner)), m_keys(std::move(keys))
+    {
+    }
+    std::vector<std::string> itemKeysLeftAlone() const override { return m_keys; }
+
+private:
+    std::vector<std::string> m_keys;
 };
 
 // What the genre planner's save will do after the record (#368): write
@@ -781,6 +798,41 @@ int main(int argc, char **argv)
         after.rekordboxWrites.push_back({});
         assert(rekordboxWrittenBy(after));
         std::cout << "case 14 (agreed genres alone are not a write; a changed genre is) OK\n";
+    }
+
+    // 15. #488 round 4, S1: an answer's row is staged under the conflict's
+    //     key and reports a member's key as left alone. That member keeps
+    //     the previous record (not in the playlist), although the change was
+    //     credited with the conflict's key only; the rest of the answer lands.
+    {
+        const auto stick = testing::makeEngineChangeStick(fixture, "record_member_left");
+        testing::levelImportCounter(stick);
+        const auto tracks = testing::rekordboxTracks(stick, 2);
+        const std::string k1 = testing::keyOf(stick, tracks[0]);
+        const std::string k2 = testing::keyOf(stick, tracks[1]);
+        domain::RekordboxBaseline previous;
+        previous.pdbSequence = 100;
+        previous.tracks = {testing::baselineRow(stick, tracks[0], 1, ValueOrigin::Rekordbox, 4000.0),
+                           testing::baselineRow(stick, tracks[1], 1, ValueOrigin::Rekordbox, 4000.0)};
+        previous.playlists = {domain::BaselinePlaylist{7, 0, false, "Set", {k2}}};
+        testing::plantBaseline(stick, previous);
+
+        domain::RekordboxBaseline next = previous;
+        next.playlists = {domain::BaselinePlaylist{7, 0, false, "Peak", {k1, k2}}};
+        const SaveLoopResult saved = testing::saveChanges(
+            {std::make_shared<LeavesItems>(testing::syncOntoEngine(stick),
+                                           std::vector<std::string>{domain::memberItemKey(7, k1)}),
+             record(stick, next, {{SyncOntoEngineId.toStdString(), {domain::playlistItemKey(7)}}})},
+            stick.pioneerPath(), stick.enginePath());
+        reportError(saved, "save");
+        assert(saved.error.isEmpty() && saved.warning.isEmpty());
+        const auto recorded = testing::readBaseline(stick);
+        const domain::BaselinePlaylist *set = recorded ? recorded->findPlaylist(7) : nullptr;
+        if (!set || set->path != "Peak" || set->members != std::vector<std::string>{k2}) {
+            std::cerr << "FAIL: a member an answer left alone is recorded as in the playlist\n";
+            return 1;
+        }
+        std::cout << "case 15 (a member an answer left alone keeps the previous record) OK\n";
     }
 
     std::cout << "record_rekordbox_baseline_change_test: all passed\n";
