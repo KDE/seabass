@@ -246,8 +246,10 @@ struct Pair
     {
         return model->issues().at(static_cast<std::size_t>(rowOf(format, t)));
     }
-    static bool ends(const std::string &path, const std::string &tail)
+    // `tail` has forward slashes; a reader's path has the platform's own.
+    static bool ends(const std::string &filePath, const std::string &tail)
     {
+        const std::string path = seabass::pathToGenericUtf8(seabass::pathFromUtf8(filePath));
         return path.size() >= tail.size() && path.compare(path.size() - tail.size(), tail.size(), tail) == 0;
     }
     bool keeps(const std::string &format, int t, int c) const
