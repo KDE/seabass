@@ -808,6 +808,9 @@ public:
         }
         if (!m_canonBuilt) {
             for (const std::string &c : m_facts.candidates) {
+                if (c.rfind("//", 0) == 0) {  // path-ok: file path on disk, not a playlist path
+                    continue;                 // a network share is never asked about
+                }
                 m_canon.emplace(m_facts.canonical(c), c);  // first candidate wins
             }
             m_canonBuilt = true;
@@ -872,8 +875,11 @@ ResolvedPlaylist resolvePlaylist(const std::string &playlistFile, const ParsedPl
             const std::string path = rel ? lexicallyJoined(folder, loc.path) : normalizedAbsolute(loc.path);
             paths[i] = path;
             absolute[i] = !rel;
-            if (!resolver.lookup(path, re) && !resolver.viaLink(path, re)) {
-                if (facts.exists && facts.exists(path)) {
+            // A network path is matched against the offered files in memory only: asking the
+            // disk about \\server can hang, or hand the person's login to that server.
+            const bool network = loc.kind == LocationKind::Unc;
+            if (!resolver.lookup(path, re) && (network || !resolver.viaLink(path, re))) {
+                if (!network && facts.exists && facts.exists(path)) {
                     re.match = EntryMatch::Outside;
                     re.sourceFile = path;
                     re.sizeBytes = facts.sizeOf ? facts.sizeOf(path) : 0;

@@ -541,6 +541,40 @@ void testLocationOddities()
     assert(r.entries[1].match != EntryMatch::Folded);
 }
 
+void testUncNeverAsked()
+{
+    // A network path is never asked about: a stat on \\server can hang, or send the
+    // person's login to that server. The in-memory candidates still match it.
+    std::vector<std::string> asked;
+    auto facts = baseFacts({"//nas/music/in.mp3"});
+    facts.exists = [&](const std::string &p) {
+        asked.push_back(p);
+        return true;
+    };
+    facts.canonical = [&](const std::string &p) {
+        asked.push_back(p);
+        return p;
+    };
+    facts.sizeOf = [&](const std::string &p) {
+        asked.push_back(p);
+        return std::uint64_t(1);
+    };
+    const auto r = resolvePlaylist("/lists/a.m3u",
+                                   listOf({"\\\\server\\share\\a.mp3", "//server/share/b.mp3", "file://server/share/c.mp3",
+                                           "//nas/music/in.mp3", "/local/d.mp3"}),
+                                   facts);
+    assert(r.entries.size() == 5);
+    assert(r.entries[0].match == EntryMatch::Missing);
+    assert(r.entries[1].match == EntryMatch::Missing);
+    assert(r.entries[2].match == EntryMatch::Missing);
+    assert(r.entries[3].match == EntryMatch::Exact);
+    for (const std::string &p : asked) {
+        assert(p.rfind("//", 0) != 0);  // path-ok: file path on disk, not a playlist path
+    }
+    // The control: the seam is used for the local path, so the empty list above means something.
+    assert(!asked.empty());
+}
+
 void testLimitsWhileReading()
 {
     // The entry cap holds for pls numbers too, not only for the entries that come out.
@@ -624,6 +658,7 @@ int main(int argc, char **argv)
         {"testRebaseDeepPaths", testRebaseDeepPaths},
         {"testRebaseLastPartsAlike", testRebaseLastPartsAlike},
         {"testLocationOddities", testLocationOddities},
+        {"testUncNeverAsked", testUncNeverAsked},
         {"testLimitsWhileReading", testLimitsWhileReading},
         {"testNulPaths", testNulPaths},
         {"testBomAndHints", testBomAndHints},
