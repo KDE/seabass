@@ -10,7 +10,6 @@
 #include "domain/playlist_file.hpp"
 
 #include <cassert>
-#include <chrono>
 #include <iostream>
 #include <map>
 #include <set>
@@ -484,6 +483,7 @@ void testRebaseTies()
 void testRebaseDeepPaths()
 {
     // 100 lines of a 1000 folder deep path: the work per line must not grow with the square of the depth.
+    // The work is counted, not timed: every key the resolver asks for, and the bytes of those keys.
     std::string deep;
     for (int i = 0; i < 1000; ++i) {
         deep += "/a";
@@ -492,11 +492,53 @@ void testRebaseDeepPaths()
     for (int i = 0; i < 100; ++i) {
         lines.push_back(deep + "/" + std::to_string(i) + ".mp3");
     }
-    const auto started = std::chrono::steady_clock::now();
-    const auto r = resolvePlaylist("/lists/a.m3u", listOf(lines), baseFacts({"/mnt/music/a/0.mp3", "/mnt/music/a/1.mp3"}, {"/mnt/music"}));
-    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
+    std::size_t keyCalls = 0;
+    std::size_t keyBytes = 0;
+    auto facts = baseFacts({"/mnt/music/a/0.mp3", "/mnt/music/a/1.mp3"}, {"/mnt/music"});
+    facts.pathKey = [&](const std::string &p) {
+        ++keyCalls;
+        keyBytes += p.size();
+        return seabass::application::normalizedPathKey(p);
+    };
+    const auto r = resolvePlaylist("/lists/a.m3u", listOf(lines), facts);
     assert(r.entries.size() == 100);
-    assert(ms < 1000);
+    // Linear: a handful of keys per line (measured about 6) and a few long ones. The
+    // quadratic code asks about 1000 keys per line, hundreds of megabytes in all.
+    assert(keyCalls < 100 * 30);
+    assert(keyBytes < 8u * 1024 * 1024);
+}
+
+void testRebaseLastPartsAlike()
+{
+    // Two different foreign prefixes whose files are alike in their last 8 parts: they
+    // disagree about where they came from, so neither is guessed.
+    const std::string tail = "/x1/x2/x3/x4/x5/x6/x7/f.mp3";
+    const auto r = resolvePlaylist("/lists/a.m3u", listOf({"/A" + tail, "/B" + tail}),
+                                   baseFacts({"/mnt/music" + tail}, {"/mnt/music"}));
+    assert(r.entries.size() == 2);
+    assert(r.entries[0].match == EntryMatch::Missing);
+    assert(r.entries[1].match == EntryMatch::Missing);
+}
+
+void testLocationOddities()
+{
+    // One slash after the scheme is still a scheme: a stream, not a folder called "http:".
+    assert(classifyLocation("http:/x").kind == LocationKind::Stream);
+    assert(classifyLocation("spotify:track:4uLU6hMCjMI75M1A2tKUQC").kind == LocationKind::Stream);
+    // A drive path is a drive, with either slash.
+    const Location d = classifyLocation("C:\\Music\\a.mp3");
+    assert(d.kind == LocationKind::WindowsDrive);
+    assert(d.path == "C:/Music/a.mp3");
+    assert(classifyLocation("C:/Music/a.mp3").kind == LocationKind::WindowsDrive);
+    // A plain path is never percent decoded, so "%2e%2e" is a name and cannot climb.
+    const Location dots = classifyLocation("/m/%2e%2e/a.mp3");
+    assert(dots.path == "/m/%2e%2e/a.mp3");
+    const auto r = resolvePlaylist("/m/lists/a.m3u", listOf({"%2e%2e/a.mp3", "file:///m/%2e%2e/a.mp3"}),
+                                   baseFacts({"/m/a.mp3"}));
+    assert(r.entries[0].match == EntryMatch::Missing);
+    // In a file: URL the escape is decoded and the dots collapse to /a.mp3, which is not the candidate.
+    assert(r.entries[1].match != EntryMatch::Exact);
+    assert(r.entries[1].match != EntryMatch::Folded);
 }
 
 void testLimitsWhileReading()
@@ -580,6 +622,8 @@ int main(int argc, char **argv)
         {"testUniqueName", testUniqueName},
         {"testRebaseTies", testRebaseTies},
         {"testRebaseDeepPaths", testRebaseDeepPaths},
+        {"testRebaseLastPartsAlike", testRebaseLastPartsAlike},
+        {"testLocationOddities", testLocationOddities},
         {"testLimitsWhileReading", testLimitsWhileReading},
         {"testNulPaths", testNulPaths},
         {"testBomAndHints", testBomAndHints},

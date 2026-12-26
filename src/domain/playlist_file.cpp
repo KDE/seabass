@@ -638,6 +638,20 @@ std::string lexicallyJoined(std::string_view folder, std::string_view relative)
     return joinPath(split.root, kept, 0, kept.size());
 }
 
+namespace {
+bool isSlashlessScheme(const std::string &lower)
+{
+    static const char *const known[] = {"file", "http", "https", "rtsp", "rtmp", "mms", "mmsh", "ftp", "ftps", "sftp",
+                                        "spotify", "tidal", "deezer", "soundcloud", "qobuz", "icy", "udp", "tcp"};
+    for (const char *k : known) {
+        if (lower == k) {
+            return true;
+        }
+    }
+    return false;
+}
+}  // namespace
+
 Location classifyLocation(std::string_view raw)
 {
     Location out;
@@ -654,9 +668,10 @@ Location classifyLocation(std::string_view raw)
             ++i;
         }
         if (i >= 2 && i < raw.size() && raw[i] == ':' && !(i + 1 < raw.size() && (raw[i + 1] == ' ' || raw[i + 1] == '\t'))) {
-            // Only "file" may omit the slashes; "AC:DC/x.mp3" is a folder name.
+            // Only "file" and the well known stream schemes may omit the slashes
+            // ("http:/x", "spotify:track:..."); "AC:DC/x.mp3" is a folder name.
             const bool slashes = raw.substr(i + 1, 2) == "//";
-            if (slashes || lowerAscii(raw.substr(0, i)) == "file") {
+            if (slashes || isSlashlessScheme(lowerAscii(raw.substr(0, i)))) {
                 schemeEnd = i;
             }
         }
