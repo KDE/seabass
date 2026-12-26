@@ -56,10 +56,12 @@
 //                          genre, and a file asked under another spelling
 //                          than the one recorded (FAT: "É" and "é") has no
 //                          line, so it is not recorded, never "no genre".
-//   d f pathKey date artist title length
-//                       -- reserved for the deleted-tracks record of
-//                          another branch; its meaning is not read here,
-//                          its lines are kept like an unknown kind's.
+//   d f pathKey date artist title length stickRelativePath
+//                       -- a track the DJ deleted from the stick, on that
+//                          day (2026-12-25), its length in whole seconds
+//                          ("0": not known). Free: rekordbox's next export
+//                          puts the track back, and Sync then says so.
+//                          deleted_tracks_record.hpp reads and writes it.
 //
 // THE INVARIANT a writer of g keeps (and the planner relies on): a bound g
 // line says the genre of the LAST STATE IN WHICH BOTH LIBRARIES AGREED on

@@ -163,6 +163,27 @@ enum class EngineUpdateReason {
     // not say which (MemberNotKnown): putting it in is offered unticked,
     // taking it out is a conflict.
     RecordedFileUnsure,
+    // rekordbox lists a track the DJ deleted from the stick in Seabass, or
+    // one that may be it (EngineUpdateInput::deletedBefore): offered
+    // unticked.
+    DeletedBefore,
+};
+
+// A track the DJ deleted from the stick, as it was then.
+struct DeletedTrack
+{
+    std::string date;  // the day, "2026-12-25"
+    std::string artist;
+    std::string title;
+    double lengthSeconds = 0.0;  // 0: not known
+    std::string stickRelativePath;
+};
+
+// What that says of a track rekordbox lists now.
+struct DeletedBefore
+{
+    std::string day;    // "25 December", empty: not known
+    bool sure = false;  // the same track; else it only may be
 };
 
 // One cue item a cue row covers (rekordbox_baseline.hpp's cue keys).
@@ -643,6 +664,10 @@ struct EngineUpdateInput
     // could not be read (#488 round 4, S3): their rows say that, not that
     // the stick lists two tracks.
     std::set<std::string> oneLibraryUnreadKeys;
+    // The tracks rekordbox lists that the DJ deleted from the stick, or
+    // may have, by exact stick-relative path. An add of one is unticked,
+    // and so is what needs it.
+    std::map<std::string, DeletedBefore> deletedBefore;
 };
 
 // #361: Engine's playlist that holds tracks and playlists at once is a
