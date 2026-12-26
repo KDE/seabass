@@ -655,6 +655,14 @@ void testAnalysisFilesOnly(const fs::path &fixture)
     fs::remove_all(analysisOnly);
     fs::create_directories(analysisOnly / "PIONEER");
     fs::copy(stick.pioneer / "USBANLZ", analysisOnly / "PIONEER" / "USBANLZ", fs::copy_options::recursive);
+    // With the times they have on the stick: fs::copy gives a file the time of
+    // the copy, and then every one of them looks changed.
+    for (const auto &entry : fs::recursive_directory_iterator(stick.pioneer / "USBANLZ")) {
+        if (entry.is_regular_file()) {
+            fs::last_write_time(analysisOnly / "PIONEER" / fs::relative(entry.path(), stick.pioneer),
+                                entry.last_write_time());
+        }
+    }
     const fs::path archive = testing::scratchRoot() / "restore_record_476_analysis_only_backups" / "STICK.zip";
     fs::remove_all(archive.parent_path());
     backUp(analysisOnly, archive);
