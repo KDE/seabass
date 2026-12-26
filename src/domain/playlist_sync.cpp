@@ -247,6 +247,7 @@ std::vector<PlaylistDifference> findPlaylistDifferences(const PlaylistIndex &ind
         }
         if (unsureSets.size() > 1) {
             difference.unsureTracks = static_cast<int>(unsureTracks.size());
+            difference.unsurePaths.assign(unsureTracks.begin(), unsureTracks.end());
         }
         if (differs || difference.unsureTracks > 0) {
             differences.push_back(std::move(difference));

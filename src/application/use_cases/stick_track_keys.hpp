@@ -45,6 +45,9 @@ public:
     // Keys whose rows may be of more than one file: nothing can be planned
     // for them.
     const std::set<std::string> &unsure() const { return m_unsure; }
+    // Whether `path` is under one of those and every spelling the libraries
+    // have of it opens a file: two files, and none is missing.
+    bool unsureAndAllThere(const std::string &path) const;
     // Keys whose recorded track may have been another file than the one the
     // libraries have: what the record says of it is no reason to remove it.
     const std::set<std::string> &recordUnsure() const { return m_recordUnsure; }
@@ -55,6 +58,7 @@ public:
 private:
     std::unordered_map<std::string, std::string> m_ownKeys;  // by path, where it is not normalizedPathKey
     std::set<std::string> m_unsure;
+    std::set<std::string> m_allThere;  // of m_unsure
     std::set<std::string> m_recordUnsure;
     std::set<std::string> m_recordedApart;
 };

@@ -43,6 +43,8 @@ namespace
 
 int failed = 0;
 
+const std::string ThereThird = "Contents/Twins/THERE\xC3\xA9.mp3";  // never listed
+
 void check(bool ok, const std::string &what)
 {
     if (!ok) {
@@ -72,6 +74,14 @@ void plantPlaylists(const testing::EngineChangeStick &stick)
     testing::plantRekordboxRow(stick, doubt->composed, "Doubt composed", "Twin Unsure");
     testing::plantEngineRowFor(stick, doubt->decomposed, "Doubt decomposed");
     testing::plantEngineRowFor(stick, "Contents/Twins/DOUBT\xC3\xA9.mp3", "Doubt third");
+    // The same, and the third opens too, as exFAT does it: none is missing.
+    const auto there = testing::makeTwinFiles(stick.root, "there");
+    testing::plantRekordboxRow(stick, there->composed, "There composed", "Twin There");
+    testing::plantEngineRowFor(stick, there->decomposed, "There decomposed");
+    testing::plantEngineRowFor(stick, ThereThird, "There third");
+    if (const auto third = stick.root / pathFromUtf8(ThereThird); !std::filesystem::exists(third)) {
+        std::ofstream(third, std::ios::binary) << "the composed one";
+    }
     // One file, spelled in two ways.
     const std::string single = "Contents/Twins/single\xC3\xA9.mp3";
     std::ofstream(stick.root / pathFromUtf8(single), std::ios::binary) << "the only one";
@@ -97,7 +107,7 @@ std::pair<QVariantMap, QVariantMap> followingRekordbox(const gui::LibraryConsist
     return {};
 }
 
-void checkPlaylists(const gui::LibraryConsistencyController &health)
+void checkPlaylists(const gui::LibraryConsistencyController &health, bool folds)
 {
     {
         const auto [difference, follow] = followingRekordbox(health, QStringLiteral("Twin Follow"));
@@ -115,6 +125,13 @@ void checkPlaylists(const gui::LibraryConsistencyController &health)
         check(follow["adds"].toInt() == 0 && follow["creates"].toStringList().isEmpty(),
               "nothing is made of a file that cannot be told from another");
         check(difference["unsureTracks"].toInt() == 1, "and the finding says there is one");
+        check(difference["twoFiles"].toInt() == (folds ? 1 : 0), "beside a missing file it is not two that are there");
+    }
+    {
+        const auto [difference, follow] = followingRekordbox(health, QStringLiteral("Twin There"));
+        check(follow["adds"].toInt() == 0 && follow["creates"].toStringList().isEmpty(), "nor with every file there");
+        check(difference["unsureTracks"].toInt() == 1 && difference["twoFiles"].toInt() == 1,
+              "and the finding says that none is missing");
     }
     {
         const auto [difference, follow] = followingRekordbox(health, QStringLiteral("Twin Single"));
@@ -154,6 +171,7 @@ int main(int argc, char **argv)
     }
     infrastructure::paths::setFolderListingRuleForTesting([&](const std::filesystem::path &, std::set<std::string> &names) {
         names.erase(pathToUtf8(pairThirdFile.filename()));
+        names.erase(ThereThird.substr(ThereThird.rfind('/') + 1));  // path-ok: a file's name
     });
     for (const auto &[relative, title] : {std::pair{both->composed, "Both composed"}, {both->decomposed, "Both decomposed"}}) {
         testing::plantRekordboxRow(stick, relative, title);
@@ -186,7 +204,7 @@ int main(int argc, char **argv)
     QCoreApplication::processEvents();
     requireTwin(health.errorMessage().isEmpty(), "the scan reads: " + health.errorMessage().toStdString());
     requireTwin(health.stickHasPlaylists(), "the stick has playlists");
-    checkPlaylists(health);
+    checkPlaylists(health, folds);
 
     // Each planted file's line: its path, and the libraries listing it.
     std::map<std::string, std::pair<QString, QString>> listed;

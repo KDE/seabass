@@ -272,6 +272,8 @@ int main()
         assert(only.unsureTracks == 1 && only.side("rekordbox")->members == 1 && only.side("rekordbox")->hasPlaylist);
         assert(alignTo(only, "rekordbox", unsure, unsureKey).empty() && "no playlist is made for a track it cannot tell");
         const PlaylistDifference &both = found[1];
+        assert((both.unsurePaths == std::vector<std::string>{"/stick/Contents/either.mp3", "/stick/Contents/either2.mp3"})
+               && "and says which");
         assert(both.unsureTracks == 2 && both.side("engine")->members == 2 && both.side("engine")->hasPlaylist);
         const auto followed = alignTo(both, "rekordbox", unsure, unsureKey);
         assert(followed.size() == 1 && !followed[0].create && "Engine has the playlist, if only with what cannot be told");

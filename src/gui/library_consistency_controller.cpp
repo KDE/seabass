@@ -1087,6 +1087,9 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                         finding.byReference[side.format] = std::move(kept);
                         finding.leftOutByReference[side.format] = leftOut;
                     }
+                    finding.twoFiles = static_cast<int>(
+                        std::count_if(difference.unsurePaths.begin(), difference.unsurePaths.end(),
+                                      [&trackKeys](const std::string &file) { return trackKeys.unsureAndAllThere(file); }));
                     finding.difference = std::move(difference);
                     result.playlistFindings.push_back(std::move(finding));
                 }
@@ -3278,6 +3281,7 @@ QVariantList LibraryConsistencyController::playlistDifferences() const
         m["conflict"] = finding.conflict;
         m["heldBy"] = finding.heldBy;
         m["unsureTracks"] = d.unsureTracks;
+        m["twoFiles"] = finding.twoFiles;
         QVariantList sides;
         for (const auto &side : d.sides) {
             QVariantMap sm;

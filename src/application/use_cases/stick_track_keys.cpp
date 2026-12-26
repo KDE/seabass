@@ -144,8 +144,17 @@ StickTrackKeys::StickTrackKeys(const std::string &stickRoot, const std::vector<s
         }
         const std::vector<SpelledFile> told =
             files.size() > 1 ? tellFilesApart(files, sameFile, rowOf) : std::vector<SpelledFile>(1);
-        if (std::any_of(told.begin(), told.end(), [](const SpelledFile &s) { return s.unsure; })) {
+        const auto cannotTell = [&, &key = key] {
             m_unsure.insert(key);
+            // Also in a folder that can be listed: else that is why.
+            if (std::all_of(files.begin(), files.end(), [&folders](const std::string &file) {
+                    return opens(file) && folders.of(pathFromUtf8(file).parent_path()).has_value();
+                })) {
+                m_allThere.insert(key);
+            }
+        };
+        if (std::any_of(told.begin(), told.end(), [](const SpelledFile &s) { return s.unsure; })) {
+            cannotTell();
             continue;
         }
         // Each file's spellings, and the one of them that opens it.
@@ -165,7 +174,7 @@ StickTrackKeys::StickTrackKeys(const std::string &stickRoot, const std::vector<s
             mayBeAnother = mayBeAnother || (files[i] != opened && rowOf(files[i], opened) != std::optional<bool>(true));
         }
         if (mayBeAnother) {
-            m_unsure.insert(key);
+            cannotTell();
             continue;
         }
         if (byFile.size() == 1) {
@@ -252,6 +261,11 @@ std::string StickTrackKeys::keyOf(const std::string &stickRelativePath) const
         }
     }
     return normalizedPathKey(stickRelativePath);
+}
+
+bool StickTrackKeys::unsureAndAllThere(const std::string &path) const
+{
+    return !m_allThere.empty() && m_allThere.contains(normalizedPathKey(path));
 }
 
 bool StickTrackKeys::twoFiles(const std::string &a, const std::string &b) const

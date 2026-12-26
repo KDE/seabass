@@ -193,6 +193,28 @@ TestCase {
         verify(summary.text.indexOf("each says why, and what you can do.") > 0, summary.text);
     }
 
+    // With both files on the stick nothing is missing: the way out is to
+    // give one of them another name, step by step.
+    function test_aTrackWithBothFilesThereSaysTheSteps() {
+        const controller = createTemporaryObject(controllerComponent, testCase);
+        const differs = controller.playlistDifferences[0];
+        controller.playlistDifferences = [Object.assign({}, differs, {unsureTracks: 1, twoFiles: 1}),
+            Object.assign({}, differs, {name: "Peak", unsureTracks: 3, twoFiles: 2})];
+        const page = createTemporaryObject(pageComponent, testCase, {sharedController: controller});
+        waitForRendering(page);
+        const rows = findChild(page, "playlistDifferences");
+        const one = findChild(rows.itemAt(0), "unsureTracksNote");
+        verify(one.visible, "the note shows");
+        compare(one.text, "1 track stays as it is: two files on the stick have almost the same name, and Seabass cannot tell "
+                + "which one it means.\n1. Rename or remove one of them on your computer.\n"
+                + "2. Check the stick again, settle what Library Health lists as missing, and Save.\n"
+                + "3. Then follow the library again.");
+        const some = findChild(rows.itemAt(1), "unsureTracksNote").text;
+        compare(some.indexOf("1 track stays as it is: the stick may have more than one file of this name"), 0, some);
+        verify(some.indexOf("\n2 tracks stay as they are: for each, two files") > 0, some);
+        verify(some.indexOf("\u2014") < 0 && some.indexOf("--") < 0, "no dashes on screen");
+    }
+
     // Tracks whose file cannot be told from another stay as they are (#475):
     // the row says so, and where that is all, nothing is there to pick.
     function test_aTrackThatCannotBeToldStaysAndSaysWhy() {

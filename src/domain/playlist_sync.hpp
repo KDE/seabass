@@ -70,6 +70,7 @@ struct PlaylistDifference
     // same ones: counted once each by path, in no side's lists, and never
     // added or taken out.
     int unsureTracks = 0;
+    std::vector<std::string> unsurePaths;  // those
     // The playlist exists in only some of the libraries on the stick.
     bool missingSomewhere() const;
     const PlaylistSide *side(const std::string &format) const;

@@ -291,15 +291,34 @@ HealthCheckPage {
                     // stored, and a library that could mean either (#475).
                     Label {
                         objectName: "unsureTracksNote"
-                        readonly property int tracks: playlistRow.modelData.unsureTracks ?? 0
-                        visible: tracks > 0
+                        readonly property int twoFiles: playlistRow.modelData.twoFiles ?? 0
+                        // The rest, whose way out is in Library Health.
+                        readonly property int tracks: (playlistRow.modelData.unsureTracks ?? 0) - twoFiles
+                        visible: tracks + twoFiles > 0
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         color: Theme.warnText
-                        text: (tracks === 1 ? "1 track stays as it is" : tracks + " tracks stay as they are")
-                            + ": the stick may have more than one file of " + (tracks === 1 ? "this name" : "their names")
-                            + ", with other accents or capitals, and Seabass cannot tell which one each library means. "
-                            + "Settle the missing files in Library Health and Save, then check the library again."
+                        text: {
+                            const lines = [];
+                            if (tracks > 0) {
+                                lines.push((tracks === 1 ? "1 track stays as it is" : tracks + " tracks stay as they are")
+                                    + ": the stick may have more than one file of " + (tracks === 1 ? "this name" : "their names")
+                                    + ", with other accents or capitals, and Seabass cannot tell which one each library means. "
+                                    + "Settle the missing files in Library Health and Save, then check the library again.");
+                            }
+                            // As ScanPage says it before a delete.
+                            if (twoFiles > 0) {
+                                lines.push((twoFiles === 1
+                                        ? "1 track stays as it is: two files on the stick have almost the same name, and Seabass "
+                                            + "cannot tell which one it means.\n1. Rename or remove one of them on your computer."
+                                        : twoFiles + " tracks stay as they are: for each, two files on the stick have almost the same "
+                                            + "name, and Seabass cannot tell which one it means.\n"
+                                            + "1. Rename or remove one of the two on your computer.")
+                                    + "\n2. Check the stick again, settle what Library Health lists as missing, and Save."
+                                    + "\n3. Then follow the library again.");
+                            }
+                            return lines.join("\n");
+                        }
                     }
                     // A playlist missing somewhere used to say Seabass
                     // could not create it (#61, before Browse could, #62)
