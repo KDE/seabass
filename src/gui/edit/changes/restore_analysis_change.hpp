@@ -184,6 +184,9 @@ public:
     QString verb() const override;
     QStringList unitKeys() const override;
     QStringList formatsTouched() const override;
+    // The kept originals it puts back: Free Up Space leaves them while it
+    // is staged (#471).
+    QStringList stickPlacesNeeded() const override;
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
     ChangeOutcome apply(SaveContext &ctx) override;
     std::vector<RekordboxWrite> rekordboxWrites() const override;

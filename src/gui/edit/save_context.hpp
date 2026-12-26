@@ -266,6 +266,11 @@ public:
     // backups inside this save must leave alone. Set before the save runs.
     void setBackupsUndoMayNeed(std::vector<std::string> ids) { m_undoMayNeed = std::move(ids); }
     const std::vector<std::string> &backupsUndoMayNeed() const { return m_undoMayNeed; }
+    // The places on the stick a change staged beside Free Up Space reads
+    // when it is saved (PendingChange::stickPlacesNeeded), read when Save
+    // is pressed: Free Up Space removes nothing at or under one (#471).
+    void setPlacesStagedChangesNeed(std::vector<std::string> places) { m_stagedNeed = std::move(places); }
+    bool stagedChangeNeeds(const std::string &place) const;
     // Whether the stick went away since the save began to write (#232):
     // what is still to be done on it is not done, and a change that may
     // skip says so instead of counting the files it could not reach as
@@ -1129,6 +1134,7 @@ private:
     UndoAsked m_undoAsk;
     bool m_wentOverAYes = false;
     std::vector<std::string> m_undoMayNeed;       // setBackupsUndoMayNeed()
+    std::vector<std::string> m_stagedNeed;        // setPlacesStagedChangesNeed()
     std::function<bool()> m_stickWentAway;        // setStickWentAway()
     std::function<std::optional<QString>(const QString &)> m_stickIdentityLookup;
     std::function<bool()> m_unitBegun;

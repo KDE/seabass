@@ -570,6 +570,26 @@ std::string RestoreAnalysisChange::ledgerKey() const
     return relative.empty() ? std::string() : application::normalizedPathKey(relative);
 }
 
+QStringList RestoreAnalysisChange::stickPlacesNeeded() const
+{
+    QStringList places;
+    const std::string stickRoot = ledgerStickRoot();
+    std::vector<std::string> kept;
+    if (!m_keptDatPaths.empty()) {
+        kept.push_back(keptRekordboxAnalysisFileOf(stickRoot, ledgerKey()));
+        kept.push_back(keptRekordboxRecordFileOf(stickRoot, ledgerKey()));
+    }
+    if (!m_enginePath.isEmpty()) {
+        kept.push_back(keptEngineAnalysisFileOf(stickRoot, ledgerKey()));
+    }
+    for (const std::string &file : kept) {
+        if (!file.empty()) {
+            places << QString::fromStdString(file);
+        }
+    }
+    return places;
+}
+
 std::vector<BackupTarget> RestoreAnalysisChange::filesToBackup(SaveContext &) const
 {
     std::vector<BackupTarget> targets;

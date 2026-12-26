@@ -66,6 +66,16 @@ QString pulledNote(const QString &left, const QString &rest)
         .arg(left, rest);
 }
 
+// The note of items left alone because a change staged on another page
+// reads them when it is saved (#471): `left`, already counted ("1 file
+// was"), and `them`, what that change needs ("it" or "them").
+QString neededNote(int n, const char *one, const char *many)
+{
+    return QStringLiteral("%1 left alone. A change you haven't saved yet needs %2: save or discard that change, "
+                          "then free up the space again.")
+        .arg(count(n, one, many), n == 1 ? QStringLiteral("it") : QStringLiteral("them"));
+}
+
 // A library's name as the app says it.
 QString libraryName(const std::string &format)
 {
@@ -334,11 +344,20 @@ ChangeOutcome DeletePendingFilesChange::apply(SaveContext &ctx)
     }
     std::vector<infrastructure::cleanup::PendingDeletion> stillListed;
     int notListed = 0;
+    int needed = 0;
     for (const auto &staged : m_files) {
         const auto it = listedByPath.find(staged.filePath);
         if (it == listedByPath.end()) {
             ++notListed;
             ctx.log().record("cleanup: not on the stick's list of files waiting to be deleted any more, left alone -> "
+                             + staged.filePath);
+            continue;
+        }
+        // Asked again at Save (#471): a change staged since the tick may
+        // read it, the file a moved-file repair takes back say.
+        if (ctx.stagedChangeNeeds(staged.filePath)) {
+            ++needed;
+            ctx.log().record("cleanup: a change staged and not saved yet reads this file, left alone -> "
                              + staged.filePath);
             continue;
         }
@@ -459,7 +478,7 @@ ChangeOutcome DeletePendingFilesChange::apply(SaveContext &ctx)
     }
     const int stillUsed = static_cast<int>(resolution.stillReferenced.size());
     const int elsewhere = static_cast<int>(resolution.notOnThisStick.size());
-    m_skipped = notListed + stillUsed + elsewhere + otherNamed + failed + notReached + pulledLeft;
+    m_skipped = notListed + needed + stillUsed + elsewhere + otherNamed + failed + notReached + pulledLeft;
 
     if (removed > 0) {
         for (const QString &sentence : freeUpSpaceCannotBeUndone(removed, freed, 0, 0, 0, 0)) {
@@ -473,6 +492,9 @@ ChangeOutcome DeletePendingFilesChange::apply(SaveContext &ctx)
                                .arg(notListed == 1 ? QStringLiteral("1 file is") : QStringLiteral("%1 files are").arg(notListed),
                                     notListed == 1 ? QStringLiteral("it was") : QStringLiteral("they were"),
                                     notListed == 1 ? QStringLiteral("it") : QStringLiteral("them")));
+    }
+    if (needed > 0) {
+        ctx.addSummaryNote(neededNote(needed, "file was", "files were"));
     }
     if (stillUsed > 0) {
         ctx.addSummaryNote(QStringLiteral("%1 in use again by a track on the stick, so %2 left alone: still on "
@@ -629,6 +651,7 @@ ChangeOutcome PruneStaleBackupsChange::apply(SaveContext &ctx)
 
     int removed = 0;
     int stillNeeded = 0;
+    int stagedNeeds = 0;
     int failed = 0;
     int notReached = 0;
     int pulledLeft = 0;
@@ -649,6 +672,12 @@ ChangeOutcome PruneStaleBackupsChange::apply(SaveContext &ctx)
             ctx.log().record("cleanup: backup from an earlier save is needed for undo now, left alone -> " + id);
             continue;
         }
+        // A record a change staged on another page reads from (#471).
+        if (ctx.stagedChangeNeeds(pathToUtf8(pathFromUtf8(backupDir) / pathFromUtf8(id)))) {
+            ++stagedNeeds;
+            ctx.log().record("cleanup: a change staged and not saved yet reads this backup, left alone -> " + id);
+            continue;
+        }
         ctx.status(QStringLiteral("Deleting backup %1 of %2").arg(i + 1).arg(total));
         ctx.aboutToRemoveForGood();
         if (store.remove(id)) {
@@ -665,7 +694,7 @@ ChangeOutcome PruneStaleBackupsChange::apply(SaveContext &ctx)
             ctx.log().record("cleanup: failed to delete backup from an earlier save -> " + id);
         }
     }
-    m_skipped = stillNeeded + failed + notReached + pulledLeft;
+    m_skipped = stillNeeded + stagedNeeds + failed + notReached + pulledLeft;
     if (removed > 0) {
         for (const QString &sentence : freeUpSpaceCannotBeUndone(0, 0, removed, freed, 0, 0)) {
             ctx.addSummaryNote(sentence);
@@ -675,6 +704,9 @@ ChangeOutcome PruneStaleBackupsChange::apply(SaveContext &ctx)
         ctx.addSummaryNote(QStringLiteral("%1 kept, because Undo Last Save may need %2 now.")
                                .arg(count(stillNeeded, "backup was", "backups were"),
                                     stillNeeded == 1 ? QStringLiteral("it") : QStringLiteral("them")));
+    }
+    if (stagedNeeds > 0) {
+        ctx.addSummaryNote(neededNote(stagedNeeds, "backup was", "backups were"));
     }
     if (failed > 0) {
         ctx.addSummaryNote(QStringLiteral("%1 could not be deleted and %2 still on the stick. Another program may "
@@ -736,6 +768,7 @@ ChangeOutcome RemoveKeptAnalysisChange::apply(SaveContext &ctx)
     const fs::path engineLibrary = m_enginePath.isEmpty() ? root / "Engine Library" : pathFromUtf8(m_enginePath.toStdString());
     int removed = 0;
     int back = 0;
+    int needed = 0;
     int unknown = 0;
     std::string firstUnknown;
     int mended = 0;
@@ -761,6 +794,14 @@ ChangeOutcome RemoveKeptAnalysisChange::apply(SaveContext &ctx)
         if (ctx.cancel().cancelled()) {
             notReached = total - static_cast<int>(i);
             break;
+        }
+        // One a staged restore puts back (#471).
+        if (ctx.stagedChangeNeeds(entry.info.file)
+            || (!entry.info.record.empty() && ctx.stagedChangeNeeds(entry.info.record))) {
+            ++needed;
+            ctx.log().record("free up space: kept analysis left alone, a change staged and not saved yet reads it -> "
+                             + entry.info.file);
+            continue;
         }
         // A track gone when the page listed it may be back: its kept
         // analysis is then one to restore from, not to lose.
@@ -861,11 +902,14 @@ ChangeOutcome RemoveKeptAnalysisChange::apply(SaveContext &ctx)
     }
     // The playlist and row menus go by the kept folders' names and records.
     noteKeptAnalysisFilesChanged(root, touched);
-    m_skipped = back + unknown + mended + unreadNow + failed + notReached + pulledLeft;
+    m_skipped = back + needed + unknown + mended + unreadNow + failed + notReached + pulledLeft;
     if (removed > 0) {
         for (const QString &sentence : freeUpSpaceCannotBeUndone(0, 0, 0, 0, removed, freed)) {
             ctx.addSummaryNote(sentence);
         }
+    }
+    if (needed > 0) {
+        ctx.addSummaryNote(neededNote(needed, "kept original analysis was", "kept original analyses were"));
     }
     if (back > 0) {
         ctx.addSummaryNote(QStringLiteral("%1 kept, because %2 on the stick again under the name it was kept for.")

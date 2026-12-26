@@ -255,6 +255,11 @@ public:
     // library is refused while that stick is being saved, and the
     // stick's own save while this one reads it (saveRefusal).
     virtual QStringList libraryReadPaths() const { return {}; }
+    // The places on its own stick this change reads when it is saved: the
+    // file a moved-file repair takes back, the kept analysis a restore puts
+    // back. Free Up Space leaves them alone while the change is staged
+    // (#471). Empty for a change that reads nothing Free Up Space removes.
+    virtual QStringList stickPlacesNeeded() const { return {}; }
 
     // Every file this change will overwrite, if it can say so before it
     // runs. The save loop backs all of them up in one pass BEFORE the

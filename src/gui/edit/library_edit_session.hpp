@@ -60,6 +60,14 @@ class LibraryEditSession : public QObject
     // The page that owns the staged batch, "" when nothing is staged. No
     // other page may stage into this library until it is clean again.
     Q_PROPERTY(QString editorOwner READ editorOwner NOTIFY pendingChanged)
+    // Every page with changes staged, in order: Free Up Space's beside
+    // another page's (#471), each saved and discarded as a part of its own.
+    Q_PROPERTY(QStringList stagedOwners READ stagedOwners NOTIFY pendingChanged)
+    // The page whose changes the next save() takes, set at the press of a
+    // page's Save and used up by it, as backgroundTag is. With Free Up
+    // Space's changes staged beside another page's, that page's part alone
+    // is saved; "" or with one page's staged, everything is (#471).
+    Q_PROPERTY(QString partToSave READ partToSave WRITE setPartToSave)
     Q_PROPERTY(bool writing READ writing NOTIFY stateChanged)
     // The save running now was started by saveInBackground(): the page
     // that started it shows its progress itself, and the modal write
@@ -137,6 +145,17 @@ public:
     QString state() const;
     bool dirty() const { return !m_changes.empty(); }
     QString editorOwner() const { return m_editorOwner; }
+    QStringList stagedOwners() const;
+    QString partToSave() const { return m_partToSave; }
+    void setPartToSave(const QString &owner) { m_partToSave = owner; }
+    // Whether a staged change of a page other than Free Up Space reads
+    // `place` on the stick, or something under it, when it is saved
+    // (PendingChange::stickPlacesNeeded, sourcePaths): Free Up Space's row
+    // for it cannot be ticked (#471).
+    Q_INVOKABLE bool stagedChangeNeeds(const QString &place) const;
+    // How many of the staged changes the page `owner` saves or discards:
+    // its part beside the other (#471), else all of them.
+    Q_INVOKABLE int pendingCountOf(const QString &owner) const;
     bool writing() const { return m_writing; }
     bool writingPassively() const { return m_writingPassively; }
     QString backgroundTag() const { return m_backgroundTag; }
@@ -368,6 +387,9 @@ public:
     QString owedSaveDropped() const { return m_owedSaveDropped; }
     void setSaveOwed(bool owed, const QString &droppedBecause = QString());
     Q_INVOKABLE void discard();
+    // One page's part of what is staged, the rest staying (#471): all of
+    // it when only that page has changes staged.
+    Q_INVOKABLE void discardPart(const QString &owner);
     Q_INVOKABLE void cancelWrite();
     // Stages one change that restores every backup the last save made,
     // then saves -- so undo gets the lock, the progress and the summary
@@ -426,7 +448,8 @@ signals:
 private:
     bool acquireLock();
     void releaseLock();
-    void clearOwnerIfClean();
+    void updateOwner();
+    bool ownerRefused(const QString &owner) const;
     void onSaveFinished();
     // Why the save of `changes` may not start now (no library path is
     // checked by save()): the stick is not this session's, a change names
@@ -468,6 +491,15 @@ private:
     // The changes of m_changes that reshape the playlist tree (true) or do
     // not (false), in their order.
     std::vector<std::shared_ptr<PendingChange>> changesReshapingTree(bool reshaping) const;
+    // Whether a change is in the part being saved (m_savingPart).
+    bool inSavingPart(const PendingChange &change) const;
+    // The changes of m_changes in the part being saved, in their order.
+    std::vector<std::shared_ptr<PendingChange>> changesInSavingPart() const;
+    // Whether Free Up Space's changes are staged beside another page's.
+    bool stagedInParts() const;
+    // The places on the stick the staged changes other than Free Up
+    // Space's read when they are saved (stagedChangeNeeds()).
+    std::vector<std::string> placesStagedChangesNeed() const;
     // One summary of the two halves of a save, the first saved: `second`
     // as the second half ended (or was refused).
     QVariantMap bothHalvesSummary(const QVariantMap &first, const QVariantMap &second) const;
@@ -623,6 +655,11 @@ private:
     // None: one save of everything, as when only one kind waits.
     enum class SaveHalf { None, First, Second };
     SaveHalf m_savingHalf = SaveHalf::None;
+    // Free Up Space's changes staged beside another page's are saved as a
+    // part of their own (#471): the page whose part this save takes, ""
+    // for a save of everything. The halves above split within the part.
+    QString m_partToSave;
+    QString m_savingPart;
     // A save of this click replaced an earlier unfinished save's note that
     // could not be read: the click's next one deletes no backup either.
     bool m_replacedUnreadableNote = false;

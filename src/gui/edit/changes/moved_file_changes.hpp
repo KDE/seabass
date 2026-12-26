@@ -44,6 +44,8 @@ public:
     // The file it moves, found on the stick. Not the path the rows expect:
     // that is spelled as the catalog wrote it, maybe on another computer.
     QStringList targetPaths() const override { return {QString::fromStdString(m_file.filePath)}; }
+    // Free Up Space lists an unused file a moved file may well be (#471).
+    QStringList stickPlacesNeeded() const override { return {QString::fromStdString(m_file.filePath)}; }
     ChangeOutcome apply(SaveContext &ctx) override;
 
 private:
@@ -93,6 +95,8 @@ public:
     QString verb() const override;
     QStringList formatsTouched() const override;
     QStringList targetPaths() const override { return {m_pioneerRoot, m_enginePath}; }
+    // The file the rows are pointed at, unused until then (#471).
+    QStringList stickPlacesNeeded() const override { return {QString::fromStdString(m_file.filePath)}; }
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
     ChangeOutcome apply(SaveContext &ctx) override;
 

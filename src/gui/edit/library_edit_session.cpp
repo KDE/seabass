@@ -31,6 +31,7 @@
 #include <set>
 #include <utility>
 
+#include "gui/edit/changes/free_up_space_changes.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
 #include "gui/edit/changes/restore_backups_change.hpp"
 #include "application/path_key.hpp"
@@ -435,12 +436,38 @@ void LibraryEditSession::release()
 }
 
 // The batch is owned by one page only while it has changes in it; once it
-// is empty any page may start a new batch.
-void LibraryEditSession::clearOwnerIfClean()
+// is empty any page may start a new batch. Free Up Space's ticks stage
+// beside another page's changes (#471), so the owner is the other page
+// while it has any, else Free Up Space.
+void LibraryEditSession::updateOwner()
 {
-    if (m_changes.empty()) {
-        m_editorOwner.clear();
+    m_editorOwner.clear();
+    for (const auto &change : m_changes) {
+        const QString owner = change->owner();
+        if (owner != FreeUpSpaceOwner) {
+            m_editorOwner = owner;
+            return;
+        }
+        m_editorOwner = owner;
     }
+}
+
+// Whether a change of this page's would be refused, as one library is
+// edited by one page at a time. Free Up Space is the exception (#471): its
+// ticks remove files no change reads and write no library, so they stage
+// beside another page's changes, and another page's beside them, each
+// saved and discarded as a part of its own. Never beside Undo Last Save,
+// which is staged alone.
+bool LibraryEditSession::ownerRefused(const QString &owner) const
+{
+    if (m_changes.empty() || m_editorOwner.isEmpty() || owner == m_editorOwner) {
+        return false;
+    }
+    const QString undo = QStringLiteral("undo");
+    if (owner == FreeUpSpaceOwner) {
+        return m_editorOwner == undo;
+    }
+    return m_editorOwner != FreeUpSpaceOwner || owner == undo;
 }
 
 bool LibraryEditSession::editsBrowsedBackup() const
@@ -481,7 +508,7 @@ bool LibraryEditSession::stage(std::unique_ptr<PendingChange> change, bool annou
     // Checked before the lock is taken, so a refused attempt leaves no
     // trace: one library is edited by one page at a time, full stop.
     const QString owner = change->owner();
-    if (!m_changes.empty() && !m_editorOwner.isEmpty() && owner != m_editorOwner) {
+    if (ownerRefused(owner)) {
         emit editorConflict(m_editorOwner, owner);
         return false;
     }
@@ -493,7 +520,6 @@ bool LibraryEditSession::stage(std::unique_ptr<PendingChange> change, bool annou
     if (m_stickIdentity.isEmpty()) {
         m_stickIdentity = m_registry->strongStickIdentityAt(stickRoot());
     }
-    m_editorOwner = owner;
     const QString id = change->id();
     m_stagedAgainIds.erase(id);
     bool wasDirty = dirty();
@@ -517,6 +543,7 @@ bool LibraryEditSession::stage(std::unique_ptr<PendingChange> change, bool annou
         const auto last = std::find_if(m_changes.begin(), m_changes.end(), [](const auto &c) { return c->appliesLast(); });
         m_changes.insert(last, std::shared_ptr<PendingChange>(std::move(change)));
     }
+    updateOwner();
     emit pendingChanged();
     if (!wasDirty) {
         emit stateChanged();
@@ -528,8 +555,7 @@ bool LibraryEditSession::stage(std::unique_ptr<PendingChange> change, bool annou
 bool LibraryEditSession::stageAgain(std::unique_ptr<PendingChange> change)
 {
     // Another page's edits, or this one's staged by the user since, stay.
-    if (!change || hasChange(change->id())
-        || (!m_changes.empty() && !m_editorOwner.isEmpty() && change->owner() != m_editorOwner)) {
+    if (!change || hasChange(change->id()) || ownerRefused(change->owner())) {
         return false;
     }
     const QString id = change->id();
@@ -576,14 +602,13 @@ bool LibraryEditSession::stageAll(std::vector<std::shared_ptr<PendingChange>> ch
         return false;
     }
     const QString owner = (*first)->owner();
-    if (!m_changes.empty() && !m_editorOwner.isEmpty() && owner != m_editorOwner) {
+    if (ownerRefused(owner)) {
         emit editorConflict(m_editorOwner, owner);
         return false;
     }
     if (!acquireLock()) {
         return false;
     }
-    m_editorOwner = owner;
     const bool wasDirty = dirty();
     // By id, so replacing an already-staged one stays what it was in
     // stage() without turning the batch into a scan per change.
@@ -607,6 +632,7 @@ bool LibraryEditSession::stageAll(std::vector<std::shared_ptr<PendingChange>> ch
     // As stage() keeps it: the changes that are written last stay at the
     // end, each kind in the order it was staged.
     std::stable_partition(m_changes.begin(), m_changes.end(), [](const auto &c) { return !c->appliesLast(); });
+    updateOwner();
     emit pendingChanged();
     if (!wasDirty) {
         emit stateChanged();
@@ -627,7 +653,7 @@ void LibraryEditSession::unstageAll(const QStringList &changeIds)
         return;
     }
     m_changes.erase(it, m_changes.end());
-    clearOwnerIfClean();
+    updateOwner();
     emit pendingChanged();
     if (m_changes.empty()) {
         emit stateChanged();
@@ -646,7 +672,7 @@ void LibraryEditSession::unstage(const QString &changeId)
         return;
     }
     m_changes.erase(it, m_changes.end());
-    clearOwnerIfClean();
+    updateOwner();
     emit pendingChanged();
     if (m_changes.empty()) {
         emit stateChanged();
@@ -901,6 +927,7 @@ void LibraryEditSession::save()
     }
     // Used up by this call, whatever comes of it.
     const bool carryOnConfirmed = std::exchange(m_carryOnConfirmed, false);
+    const QString part = std::exchange(m_partToSave, {});
     if (m_writing || m_changes.empty()) {
         return;
     }
@@ -932,7 +959,7 @@ void LibraryEditSession::save()
             // Offered again by its button, as one that failed is: no edit
             // left to save or discard.
             m_changes.clear();
-            clearOwnerIfClean();
+            updateOwner();
             emit pendingChanged();
             emit stateChanged();
             m_registry->sessionStateChanged();
@@ -947,7 +974,16 @@ void LibraryEditSession::save()
         refuse(QStringLiteral("no library path is known for this session"));
         return;
     }
-    if (const QString refusal = saveRefusal(m_changes); !refusal.isEmpty()) {
+    // Free Up Space's changes beside another page's: the part of the page
+    // whose Save it is (#471). The other part stays staged, and is no part
+    // of this save's refusals or reads.
+    m_savingPart = stagedInParts() && !part.isEmpty() ? part : QString();
+    if (changesInSavingPart().empty()) {
+        m_savingPart.clear();
+        return;
+    }
+    if (const QString refusal = saveRefusal(changesInSavingPart()); !refusal.isEmpty()) {
+        m_savingPart.clear();
         refuse(refusal);
         return;
     }
@@ -960,6 +996,8 @@ void LibraryEditSession::save()
     // All on quit, a background save, the sync baseline -- puts nothing
     // back.
     if (!undoing && saveFinishesInterruptedFirst()) {
+        // Carry On saves everything staged, as the cut-off save did.
+        m_savingPart.clear();
         if (!carryOnConfirmed) {
             refuse(QStringLiteral("The last save to this stick did not finish. Nothing was written. Open the page "
                                   "with your changes and press Carry On: Seabass then puts back what that save "
@@ -974,6 +1012,7 @@ void LibraryEditSession::save()
     beginSave();
     if (!m_writing) {
         m_libraryReads.reset();
+        m_savingPart.clear();
     }
 }
 
@@ -994,7 +1033,7 @@ void LibraryEditSession::holdLibraryReads()
     // Taken before writing is set, both on this thread: no other save's
     // refusal runs in between.
     QStringList reads;
-    for (const auto &change : m_changes) {
+    for (const auto &change : changesInSavingPart()) {
         reads.append(change->libraryReadPaths());
     }
     m_libraryReads = reads.isEmpty() ? nullptr
@@ -1003,12 +1042,13 @@ void LibraryEditSession::holdLibraryReads()
 
 void LibraryEditSession::beginSave()
 {
-    m_savingUnit = countedFirst(m_changes).unit();
-    m_savingVerb = countedFirst(m_changes).verb();
-    m_savingOwner = m_changes.front()->owner();
+    const std::vector<std::shared_ptr<PendingChange>> part = changesInSavingPart();
+    m_savingUnit = countedFirst(part).unit();
+    m_savingVerb = countedFirst(part).verb();
+    m_savingOwner = part.front()->owner();
     // Undo Last Save is staged alone (undoLastSave() refuses while
     // anything else is pending), so the first change says what the save is.
-    m_savingUndo = m_changes.front()->id() == QLatin1String("undo:last-save");
+    m_savingUndo = part.front()->id() == QLatin1String("undo:last-save");
     m_writeCancel = application::CancellationToken();
     m_cancelRequested = false;
     // Tree edits beside other edits: two saves, the other edits first
@@ -1016,7 +1056,7 @@ void LibraryEditSession::beginSave()
     std::vector<std::shared_ptr<PendingChange>> others = changesReshapingTree(false);
     m_barFrom = 0;
     m_barTo = 0;
-    if (!m_savingUndo && !others.empty() && others.size() < m_changes.size()) {
+    if (!m_savingUndo && !others.empty() && others.size() < part.size()) {
         m_savingHalf = SaveHalf::First;
         m_firstHalfSummary.clear();
         m_firstHalfSkippedIds.clear();
@@ -1029,7 +1069,10 @@ void LibraryEditSession::beginSave()
         for (const auto &change : others) {
             firstUnits += change->unitsWritten();
         }
-        const int treeUnits = 1 + pendingUnits() - (firstUnits - 1);
+        int treeUnits = 1;
+        for (const auto &change : part) {
+            treeUnits += change->reshapesPlaylistTree() ? change->unitsWritten() : 0;
+        }
         m_barTo = std::clamp(static_cast<int>(static_cast<qint64>(kBothHalvesBar) * firstUnits
                                               / std::max(1, firstUnits + treeUnits)),
                              1, kBothHalvesBar - 1);
@@ -1037,7 +1080,7 @@ void LibraryEditSession::beginSave()
         startSave(std::move(others));
     } else {
         m_savingHalf = SaveHalf::None;
-        startSave(m_changes);
+        startSave(part);
     }
 }
 
@@ -1148,11 +1191,98 @@ std::vector<std::shared_ptr<PendingChange>> LibraryEditSession::changesReshaping
 {
     std::vector<std::shared_ptr<PendingChange>> out;
     for (const auto &change : m_changes) {
-        if (change->reshapesPlaylistTree() == reshaping) {
+        if (inSavingPart(*change) && change->reshapesPlaylistTree() == reshaping) {
             out.push_back(change);
         }
     }
     return out;
+}
+
+bool LibraryEditSession::inSavingPart(const PendingChange &change) const
+{
+    return m_savingPart.isEmpty() || (change.owner() == FreeUpSpaceOwner) == (m_savingPart == FreeUpSpaceOwner);
+}
+
+std::vector<std::shared_ptr<PendingChange>> LibraryEditSession::changesInSavingPart() const
+{
+    std::vector<std::shared_ptr<PendingChange>> out;
+    std::copy_if(m_changes.begin(), m_changes.end(), std::back_inserter(out),
+                 [this](const auto &change) { return inSavingPart(*change); });
+    return out;
+}
+
+bool LibraryEditSession::stagedInParts() const
+{
+    const auto freeUp = [](const auto &change) { return change->owner() == FreeUpSpaceOwner; };
+    return std::any_of(m_changes.begin(), m_changes.end(), freeUp)
+           && !std::all_of(m_changes.begin(), m_changes.end(), freeUp);
+}
+
+QStringList LibraryEditSession::stagedOwners() const
+{
+    QStringList owners;
+    for (const auto &change : m_changes) {
+        if (const QString owner = change->owner(); !owners.contains(owner)) {
+            owners << owner;
+        }
+    }
+    return owners;
+}
+
+std::vector<std::string> LibraryEditSession::placesStagedChangesNeed() const
+{
+    std::vector<std::string> places;
+    for (const auto &change : m_changes) {
+        if (change->owner() == FreeUpSpaceOwner) {
+            continue;
+        }
+        for (const QString &place : change->stickPlacesNeeded() + change->sourcePaths()) {
+            if (!place.isEmpty()) {
+                places.push_back(place.toStdString());
+            }
+        }
+    }
+    return places;
+}
+
+bool LibraryEditSession::stagedChangeNeeds(const QString &place) const
+{
+    if (place.isEmpty()) {
+        return false;
+    }
+    const std::vector<std::string> needed = placesStagedChangesNeed();
+    return std::any_of(needed.begin(), needed.end(), [&](const std::string &path) {
+        return application::pathIsAtOrUnder(path, place.toStdString());
+    });
+}
+
+int LibraryEditSession::pendingCountOf(const QString &owner) const
+{
+    if (!stagedInParts()) {
+        return pendingCount();
+    }
+    return static_cast<int>(std::count_if(m_changes.begin(), m_changes.end(), [&](const auto &change) {
+        return (change->owner() == FreeUpSpaceOwner) == (owner == FreeUpSpaceOwner);
+    }));
+}
+
+void LibraryEditSession::discardPart(const QString &owner)
+{
+    if (!stagedInParts()) {
+        discard();
+        return;
+    }
+    QStringList ids;
+    for (const auto &change : m_changes) {
+        if ((change->owner() == FreeUpSpaceOwner) == (owner == FreeUpSpaceOwner)) {
+            ids << change->id();
+        }
+    }
+    const int before = static_cast<int>(m_changes.size());
+    unstageAll(ids);
+    if (static_cast<int>(m_changes.size()) != before) {
+        emit changesDiscarded();
+    }
 }
 
 void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> changes)
@@ -1257,6 +1387,9 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
     for (const UndoableBackup &backup : m_lastBackups) {
         undoMayNeed.push_back(backup.id.toStdString());
     }
+    // What the changes staged beside Free Up Space read, as Save is
+    // pressed: its part leaves those places alone (#471).
+    const std::vector<std::string> stagedNeed = placesStagedChangesNeed();
     const bool undoing = m_savingUndo;
     const bool secondHalf = m_savingHalf == SaveHalf::Second;
     const bool mayFollowUnfinished = !undoing && m_carryOn == CarryOn::None && !secondHalf;
@@ -1286,6 +1419,7 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                                            spare,
                                            noteReplaced,
                                            undoMayNeed,
+                                           stagedNeed,
                                            notice,
                                            undoing,
                                            secondHalf,
@@ -1356,6 +1490,7 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                 ctx->spareBackupsOfThisClick(spare);
                 ctx->setReplacedUnreadableNote(noteReplaced);
                 ctx->setBackupsUndoMayNeed(undoMayNeed);
+                ctx->setPlacesStagedChangesNeed(stagedNeed);
                 ctx->checkBeforeWriting(checkFirst);
                 if (writeCosts) {
                     ctx->setStickWriteCosts(*writeCosts);
@@ -1837,6 +1972,10 @@ void LibraryEditSession::onSaveFinished()
     };
     int treeUnitsWaiting = 0;
     for (const auto &change : m_changes) {
+        // The other part (#471) waits staged, no part of this save at all.
+        if (!inSavingPart(*change)) {
+            continue;
+        }
         if (!inThisSave(*change)) {
             treeUnitsWaiting += change->unitsWritten();
             continue;
@@ -1883,7 +2022,7 @@ void LibraryEditSession::onSaveFinished()
         // are the user's, and wait for it.)
         m_changes.clear();
     }
-    clearOwnerIfClean();
+    updateOwner();
 
     // The worker tells the catalog cache what it wrote unless it stopped
     // before it got there: it then wrote nothing, or failed, and whatever
@@ -2168,8 +2307,9 @@ void LibraryEditSession::onSaveFinished()
     if (m_savingHalf == SaveHalf::First) {
         // The tree edits run only over the other edits all saved: they name
         // playlists as those leave the tree.
-        const bool otherEditsLeft = std::any_of(m_changes.begin(), m_changes.end(),
-                                                [](const auto &c) { return !c->reshapesPlaylistTree(); });
+        const bool otherEditsLeft = std::any_of(m_changes.begin(), m_changes.end(), [this](const auto &c) {
+            return inSavingPart(*c) && !c->reshapesPlaylistTree();
+        });
         const bool stopped = result.cancelled || m_cancelRequested || m_discardAfterWrite;
         if (finished && !stopped && !otherEditsLeft) {
             m_firstHalfSummary = summary;
@@ -2267,6 +2407,7 @@ void LibraryEditSession::onSaveFinished()
         m_firstHalfReorderedIds.clear();
     }
     m_savingHalf = SaveHalf::None;
+    m_savingPart.clear();
     m_barFrom = 0;
     m_barTo = 0;
     // Where a note that says "the log" points: the stick's own, which the
@@ -2905,7 +3046,7 @@ void LibraryEditSession::discard()
     // Discarded after a return that could not be trusted: if the stick at
     // the root now verifies as this one, the page can stage again.
     reverifyReturn();
-    clearOwnerIfClean();
+    updateOwner();
     if (hadChanges) {
         emit pendingChanged();
         emit stateChanged();
@@ -3005,13 +3146,13 @@ void LibraryEditSession::undoLastSave()
     m_undoAsked.clear();
     // The undo is staged alone; the dropped ones come back when it cannot be.
     std::vector<std::shared_ptr<PendingChange>> dropped = std::exchange(m_changes, {});
-    clearOwnerIfClean();
+    updateOwner();
     if (stage(std::move(restore))) {
         m_droppedForUndo = static_cast<int>(dropped.size());
         save();
     } else if (!dropped.empty()) {
-        m_editorOwner = dropped.front()->owner();
         m_changes = std::move(dropped);
+        updateOwner();
     }
 }
 

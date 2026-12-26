@@ -64,6 +64,7 @@ public:
     QStringList unitKeys() const override;
     QStringList formatsTouched() const override;
     QStringList targetPaths() const override { return m_inner->targetPaths(); }
+    QStringList stickPlacesNeeded() const override { return m_inner->stickPlacesNeeded(); }
     QString owner() const override;
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
     void imagesForEngineDatabase(std::map<std::string, std::uint64_t> &images) const override

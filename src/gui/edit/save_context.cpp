@@ -606,6 +606,13 @@ void SaveContext::noteChangeMeasured(double seconds)
     }
 }
 
+bool SaveContext::stagedChangeNeeds(const std::string &place) const
+{
+    return !place.empty() && std::any_of(m_stagedNeed.begin(), m_stagedNeed.end(), [&](const std::string &needed) {
+               return application::pathIsAtOrUnder(needed, place);
+           });
+}
+
 std::uint64_t SaveContext::releaseAutomaticBackupsIfTight()
 {
     if (m_spaceForTesting) {
