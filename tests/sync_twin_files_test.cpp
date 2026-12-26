@@ -6,7 +6,8 @@
 // "Café" with é as one character, and as e plus an accent. Each is a track of
 // its own, whichever of them rekordbox, Engine and the record of the last
 // export name; one file in two spellings stays one track; and where the stick
-// cannot tell, it is asked and nothing is ticked. On real files, so it skips
+// cannot tell, it is asked and nothing is ticked. A record with both says they
+// were two tracks, also once one of the files is gone. On real files, so it skips
 // itself where the disk takes both forms for one name.
 
 #include "application/path_key.hpp"
@@ -27,6 +28,7 @@
 #include <set>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 using namespace seabass;
@@ -141,6 +143,23 @@ bool nothingTicked(const EngineUpdateProposal &p)
     };
     return none(p.tracksToAdd) && none(p.tracksToRemove) && none(p.metadataToEngine) && none(p.cuesToEngine)
         && none(p.cuesToRekordbox) && none(p.membership) && none(p.restoresToRekordbox) && none(p.conflicts);
+}
+
+// The one conflict takes Engine's row `id` out, or keeps it.
+bool asksToRemove(const EngineUpdateProposal &p, const std::string &id)
+{
+    if (p.conflicts.size() != 1 || p.conflicts[0].rekordboxChoice.size() != 1 || !p.conflicts[0].engineChoice.empty()) {
+        return false;
+    }
+    const auto *remove = std::get_if<TrackToRemove>(&p.conflicts[0].rekordboxChoice.front());
+    return remove && remove->engine.sourceId == id;
+}
+
+bool says(const EngineUpdateProposal &p, const std::string &words)
+{
+    return std::any_of(p.conflicts.begin(), p.conflicts.end(), [&words](const EngineUpdateConflict &c) {
+        return c.header.reasonText.find(words) != std::string::npos;
+    });
 }
 
 }  // namespace
@@ -264,6 +283,82 @@ int main()
         const auto p = EngineUpdatePlanner::plan(inputOf({}, {row("engine", "10", Composed, 2)}, recordOf({Capitals}, 1)));
         require(p.tracksToRemove.size() == 1 && p.tracksToRemove[0].header.checkedByDefault,
                 "a dropped track in another letter case is removed as before");
+    }
+
+    // e. Both files are in the record, and the audio of one is gone.
+    for (const auto &[gone, there] : {std::pair(Composed, Decomposed), std::pair(Decomposed, Composed)}) {
+        const std::string way = gone == Composed ? " (the composed one is gone)" : " (the decomposed one is gone)";
+        for (const std::vector<std::string> &files : {std::vector<std::string>{there, Alone}, std::vector<std::string>{Alone}}) {
+            putFiles(files);
+            const std::string at = way + (files.size() == 1 ? ", and so is the other" : "");
+            const RekordboxBaseline both = recordOf({gone, there}, 2);
+            const Track r = row("rekordbox", "1", there, 2);
+            const Track e = row("engine", "11", there, 2);
+            const Track old = row("engine", "10", gone, 2);
+
+            // rekordbox dropped the gone one, and Engine still lists both.
+            const auto p = EngineUpdatePlanner::plan(inputOf({r}, {old, e}, both));
+            require(!says(p, "Clean Up"), "two tracks are not one to clean up" + at);
+            require(nothingTicked(p) && nothingCrosses(p) && p.tracksToAdd.empty() && p.tracksToRemove.empty(),
+                    "nothing is planned that is not sure" + at);
+            require(asksToRemove(p, "10") && says(p, "two tracks"), "the dropped one is asked about, and why" + at);
+
+            // Out of Engine too: the other one's rating is Engine's own
+            // change, whatever the record has for the one that is gone.
+            RekordboxBaseline rated = both;
+            rated.tracks[0].rating = 5;
+            rated.tracks[0].comment = "comment of 11";
+            rated.tracks[1].rating = 3;
+            const auto edited = EngineUpdatePlanner::plan(
+                inputOf({row("rekordbox", "1", there, 3)}, {row("engine", "11", there, 5)}, rated));
+            require(edited.metadataToEngine.empty(), "a change made in Engine is not overwritten" + at);
+            require(std::none_of(edited.conflicts.begin(), edited.conflicts.end(),
+                                 [](const auto &c) { return c.header.key.rfind("rating:", 0) == 0; }),
+                    "nor asked about" + at);
+
+            // rekordbox lists one of them, Engine the other. Or it is one
+            // file, which an older Seabass had recorded twice.
+            for (const auto &[ours, theirs] : {std::pair(gone, there), std::pair(there, gone)}) {
+                const auto crossed = EngineUpdatePlanner::plan(
+                    inputOf({row("rekordbox", "1", ours, 5)}, {row("engine", "10", theirs, 1)}, both));
+                require(nothingTicked(crossed) && nothingCrosses(crossed) && crossed.tracksToAdd.empty()
+                            && crossed.tracksToRemove.empty(),
+                        "one in each library: nothing is ticked" + at);
+                require(asksToRemove(crossed, "10") && says(crossed, "two tracks"), "and Engine's is asked about" + at);
+            }
+
+            // Both in both: nothing to do, and nothing to clean up.
+            Track r2 = row("rekordbox", "2", gone, 2);
+            r2.comment = r.comment;  // as recorded
+            const auto level = EngineUpdatePlanner::plan(inputOf({r, r2}, {old, e}, both));
+            require(level.conflicts.empty() && level.tracksToRemove.empty() && nothingTicked(level),
+                    "both in both libraries are level" + at);
+
+            // The one still listed, dropped as well, is that one.
+            const auto dropped = EngineUpdatePlanner::plan(inputOf({}, {e}, both));
+            require(dropped.tracksToRemove.size() == 1 && dropped.tracksToRemove[0].header.checkedByDefault,
+                    "a recorded track rekordbox dropped is removed" + at);
+        }
+        // Without the record they may be one file or two: both ways on.
+        putFiles({there, Alone});
+        const auto p = EngineUpdatePlanner::plan(inputOf({row("rekordbox", "1", there, 2)},
+                                                         {row("engine", "10", gone, 2), row("engine", "11", there, 2)},
+                                                         recordOf({there}, 2)));
+        require(p.conflicts.size() == 1 && nothingTicked(p) && says(p, "Library Health") && says(p, "Clean Up"),
+                "two rows that may be two tracks say what to do for either" + way);
+    }
+    // In another letter case they were one track, recorded twice: as before.
+    putFiles({Composed, Alone});
+    {
+        const RekordboxBaseline twice = recordOf({Capitals, Composed}, 2);
+        const Track r = row("rekordbox", "1", Composed, 2);
+        const auto p = EngineUpdatePlanner::plan(inputOf({r}, {row("engine", "10", Capitals, 2), row("engine", "11", Composed, 2)}, twice));
+        require(p.conflicts.size() == 1 && p.conflicts[0].header.reason == EngineUpdateReason::DuplicateEngineRows
+                    && p.tracksToRemove.empty() && nothingTicked(p),
+                "one file listed twice in other capitals is one to clean up");
+        const auto paired = EngineUpdatePlanner::plan(inputOf({r}, {row("engine", "10", Capitals, 2)}, twice));
+        require(paired.conflicts.empty() && paired.tracksToRemove.empty() && paired.tracksToAdd.empty(),
+                "and one in each library is one track");
     }
 
     // A path spelled the same everywhere costs no look at the stick, also
