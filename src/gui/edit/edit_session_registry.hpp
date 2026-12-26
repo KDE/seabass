@@ -60,6 +60,9 @@ public:
     bool anyEditing() const;
     bool anyWriting() const;
     bool anyDirty() const;
+    // Why the stick with that library id must not be ejected now: a save, a
+    // backup, a restore or another write has it. Empty when nothing has.
+    QString ejectRefusal(const QString &libraryId, const QString &label) const;
     // Every session with changes not saved: {libraryId, stickLabel}, for
     // the window to name after Save on quit.
     Q_INVOKABLE QVariantList dirtySessions() const;

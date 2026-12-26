@@ -456,6 +456,39 @@ int main(int argc, char **argv)
         std::cout << "case 10 (a pulled stick flags the session with work in it, and only that one) OK\n";
     }
 
+    // Case 10b: a stick a write has (a backup, a restore) is not ejected,
+    // and the page says why; another stick's eject is not refused.
+    {
+        seabass::gui::MediaController media;
+        EditSessionRegistry registry(lockStoreIn(locks));
+        registry.setMediaController(&media);
+        std::vector<seabass::application::DetectedStick> sticks(2);
+        for (size_t i = 0; i < 2; ++i) {
+            const std::string name = i == 0 ? "BUSY" : "FREE";
+            sticks[i].devicePath = "/dev/seabass-test-no-such-device-" + name;
+            sticks[i].mountPoint = seabass::pathToUtf8(scratch / name);
+            sticks[i].label = name;
+            sticks[i].mounted = true;
+            sticks[i].identity.filesystemUuid = "uuid-" + name;
+        }
+        const QString device = QString::fromStdString(sticks[0].devicePath);
+        const QString busyId = QString::fromStdString(sticks[0].identity.libraryId());
+        const QString otherId = QString::fromStdString(sticks[1].identity.libraryId());
+        media.sticksModel()->setSticks(sticks);
+
+        assert(registry.ejectRefusal(busyId, QStringLiteral("BUSY")).isEmpty());
+        assert(!registry.enterDirectWrite(busyId, QStringLiteral("BUSY")).has_value());
+        media.unmountStick(device);
+        if (media.busy() || !media.errorMessage().contains(QStringLiteral("USB stick BUSY is not ejected"))) {
+            std::cerr << "FAIL: the eject of a stick being written went ahead: " << media.errorMessage().toStdString() << "\n";
+            return 1;
+        }
+        assert(registry.ejectRefusal(otherId, QStringLiteral("FREE")).isEmpty());
+        registry.leaveDirectWrite(busyId);
+        assert(registry.ejectRefusal(busyId, QStringLiteral("BUSY")).isEmpty());
+        std::cout << "case 10b (a stick being written is not ejected) OK\n";
+    }
+
     // Case 11: where a library path puts the stick root, and the quit
     // flag's signal.
     {

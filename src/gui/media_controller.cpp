@@ -1062,8 +1062,27 @@ void MediaController::mountStick(const QString &devicePath)
     enqueue(devicePath, true, false, true);
 }
 
+QString MediaController::ejectRefusalFor(const QString &devicePath) const
+{
+    if (!m_ejectGuard) {
+        return {};
+    }
+    for (const application::DetectedStick &stick : m_model.sticks()) {
+        if (stick.mounted && QString::fromStdString(stick.devicePath) == devicePath) {
+            return m_ejectGuard(QString::fromStdString(stick.identity.libraryId()), QString::fromStdString(stick.label));
+        }
+    }
+    return {};
+}
+
 void MediaController::unmountStick(const QString &devicePath)
 {
+    // Between two files nothing on the stick is open, so the system would
+    // unmount it in the middle of a backup, a restore or a save.
+    if (const QString refusal = ejectRefusalFor(devicePath); !refusal.isEmpty()) {
+        setErrorMessage(refusal);
+        return;
+    }
     m_userUnmounted.insert(devicePath);
     enqueue(devicePath, false, false, true);
 }
@@ -1087,7 +1106,15 @@ void MediaController::processQueue()
     if (m_busy || m_taskQueue.isEmpty()) {
         return;
     }
-    startTask(m_taskQueue.takeFirst());
+    const PendingTask task = m_taskQueue.takeFirst();
+    // An eject that waited its turn: the stick may be in use by now.
+    if (const QString refusal = task.mount ? QString() : ejectRefusalFor(task.devicePath); !refusal.isEmpty()) {
+        m_userUnmounted.remove(task.devicePath);
+        processQueue();
+        setErrorMessage(refusal);
+        return;
+    }
+    startTask(task);
 }
 
 void MediaController::startTask(const PendingTask &task)

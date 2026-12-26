@@ -66,6 +66,9 @@ EditSessionRegistry::EditSessionRegistry(std::unique_ptr<application::LibraryEdi
 
 EditSessionRegistry::~EditSessionRegistry()
 {
+    if (m_mediaController) {
+        m_mediaController->setEjectGuard({});
+    }
     for (auto &[id, count] : m_directWrites) {
         if (count > 0) {
             m_store->release(id.toStdString(), m_instanceId);
@@ -99,6 +102,17 @@ bool EditSessionRegistry::anyWriting() const
         }
     }
     return false;
+}
+
+QString EditSessionRegistry::ejectRefusal(const QString &libraryId, const QString &label) const
+{
+    const auto direct = m_directWrites.find(libraryId);
+    const LibraryEditSession *session = findSession(libraryId);
+    if (!(direct != m_directWrites.end() && direct->second > 0) && !(session && session->writing())) {
+        return {};
+    }
+    return QStringLiteral("%1 is not ejected: Seabass is still working on it. Eject it when that is done.")
+        .arg(label.isEmpty() ? QStringLiteral("The USB stick") : QStringLiteral("USB stick ") + label);
 }
 
 QVariantList EditSessionRegistry::dirtySessions() const
@@ -135,9 +149,11 @@ void EditSessionRegistry::setMediaController(QObject *controller)
     }
     if (m_mediaController) {
         disconnect(m_mediaController, nullptr, this, nullptr);
+        m_mediaController->setEjectGuard({});
     }
     m_mediaController = media;
     if (m_mediaController) {
+        m_mediaController->setEjectGuard([this](const QString &id, const QString &label) { return ejectRefusal(id, label); });
         connect(m_mediaController, &MediaController::stickRemoved, this, &EditSessionRegistry::onStickRemoved);
         connect(m_mediaController, &MediaController::stickReturned, this, &EditSessionRegistry::onStickReturned);
         // A landed save may have levelled the player's import record with
