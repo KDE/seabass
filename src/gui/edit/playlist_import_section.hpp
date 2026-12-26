@@ -194,6 +194,12 @@ public:
     // row that cannot be ticked (see PlaylistImportRow::ticked).
     bool setPlaylistTicked(std::size_t row, bool ticked);
     bool setMemberTicked(std::size_t row, std::size_t member, bool ticked);
+    // Every member from outside the import folder, of every row, at once
+    // (the dialog's outside box): one settle for them all. False when none.
+    bool setOutsideTicked(bool ticked);
+    // How often the names and ticks were worked out again: for a test to
+    // see that a batch is settled once.
+    std::size_t settleCount() const { return m_settles; }
 
     // False, and nothing changes, for a row without a clash, one already
     // on the stick, or AddMissing against a folder.
@@ -240,6 +246,7 @@ private:
     std::vector<bool> m_userTicked;  // per row: the person's own tick
     bool m_planGiven = false;
     bool m_contentsGiven = false;
+    std::size_t m_settles = 0;
 };
 
 }  // namespace seabass::gui

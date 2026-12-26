@@ -9,6 +9,7 @@
 #include <QString>
 
 #include <optional>
+#include <vector>
 
 #include "gui/edit/playlist_import_section.hpp"
 
@@ -79,10 +80,16 @@ signals:
     void changed();
 
 private:
+    // The counts and what each row shows, worked out once a change, not
+    // per data() call.
+    void recount();
     void refresh();
 
     std::optional<PlaylistImportSection> m_section;
     QString m_refusal;
+    PlaylistImportCounts m_counts;
+    std::vector<int> m_outsideOfRow;
+    qint64 m_outsideBytes = 0;
 };
 
 }  // namespace seabass::gui

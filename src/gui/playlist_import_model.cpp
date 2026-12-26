@@ -44,8 +44,7 @@ QVariant PlaylistImportModel::data(const QModelIndex &index, int role) const
     case TracksRole:
         return static_cast<int>(row.members.size());
     case OutsideRole:
-        return static_cast<int>(std::count_if(row.members.begin(), row.members.end(),
-                                              [](const PlaylistImportMember &m) { return m.outsideFolder; }));
+        return m_outsideOfRow[static_cast<std::size_t>(index.row())];
     case ProblemsRole:
         return static_cast<int>(row.problems.size());
     case ClashRole:
@@ -89,12 +88,38 @@ void PlaylistImportModel::setLook(std::optional<PlaylistImportSection> section, 
     beginResetModel();
     m_section = std::move(section);
     m_refusal = refusal;
+    recount();
     endResetModel();
     emit changed();
 }
 
+void PlaylistImportModel::recount()
+{
+    m_counts = m_section ? m_section->counts() : PlaylistImportCounts{};
+    m_outsideOfRow.clear();
+    m_outsideBytes = 0;
+    if (!m_section) {
+        return;
+    }
+    std::set<std::string> seen;
+    for (const PlaylistImportRow &row : m_section->rows()) {
+        int outside = 0;
+        for (const PlaylistImportMember &member : row.members) {
+            if (!member.outsideFolder) {
+                continue;
+            }
+            ++outside;
+            if (row.ticked && member.plan && seen.insert(member.path).second) {
+                m_outsideBytes += static_cast<qint64>(member.plan->offered.file.fileSizeBytes);
+            }
+        }
+        m_outsideOfRow.push_back(outside);
+    }
+}
+
 void PlaylistImportModel::refresh()
 {
+    recount();
     // A tick or an answer may change any row: the names, the clash rows'
     // second names, the counts.
     if (count() > 0) {
@@ -128,15 +153,9 @@ void PlaylistImportModel::setOutsideTicked(bool ticked)
     if (!m_section) {
         return;
     }
-    const std::vector<PlaylistImportRow> &rows = m_section->rows();
-    for (std::size_t r = 0; r < rows.size(); ++r) {
-        for (std::size_t m = 0; m < rows[r].members.size(); ++m) {
-            if (rows[r].members[m].outsideFolder) {
-                m_section->setMemberTicked(r, m, ticked);
-            }
-        }
+    if (m_section->setOutsideTicked(ticked)) {
+        refresh();
     }
-    refresh();
 }
 
 bool PlaylistImportModel::ready() const
@@ -146,36 +165,17 @@ bool PlaylistImportModel::ready() const
 
 int PlaylistImportModel::outsideCount() const
 {
-    return m_section ? m_section->counts().outsideFolder : 0;
+    return m_counts.outsideFolder;
 }
 
 qint64 PlaylistImportModel::outsideBytes() const
 {
-    if (!m_section) {
-        return 0;
-    }
-    std::set<std::string> seen;
-    qint64 bytes = 0;
-    for (const PlaylistImportRow &row : m_section->rows()) {
-        if (!row.ticked) {
-            continue;
-        }
-        for (const PlaylistImportMember &member : row.members) {
-            if (member.outsideFolder && member.plan && seen.insert(member.path).second) {
-                bytes += static_cast<qint64>(member.plan->offered.file.fileSizeBytes);
-            }
-        }
-    }
-    return bytes;
+    return m_outsideBytes;
 }
 
 bool PlaylistImportModel::outsideTicked() const
 {
-    if (!m_section) {
-        return false;
-    }
-    const PlaylistImportCounts counts = m_section->counts();
-    return counts.outsideFolder > 0 && counts.outsideTicked == counts.outsideFolder;
+    return m_counts.outsideFolder > 0 && m_counts.outsideTicked == m_counts.outsideFolder;
 }
 
 }  // namespace seabass::gui

@@ -178,6 +178,7 @@ PlaylistImportSection::PlaylistImportSection(std::vector<FoundPlaylist> found, s
 // row order, so they come out the same whatever order the answers come in.
 void PlaylistImportSection::settle()
 {
+    ++m_settles;
     std::set<std::string> taken;
     for (const StickPlaylistNode &node : m_stick) {
         taken.insert(node.name);
@@ -245,6 +246,23 @@ bool PlaylistImportSection::setMemberTicked(std::size_t row, std::size_t member,
     m_rows[row].members[member].ticked = ticked;
     settle();
     return true;
+}
+
+bool PlaylistImportSection::setOutsideTicked(bool ticked)
+{
+    bool any = false;
+    for (std::size_t r = 0; r < m_rows.size(); ++r) {
+        for (std::size_t m = 0; m < m_rows[r].members.size(); ++m) {
+            if (m_rows[r].members[m].outsideFolder) {
+                m_rows[r].members[m].ticked = ticked;
+                any = true;
+            }
+        }
+    }
+    if (any) {
+        settle();
+    }
+    return any;
 }
 
 bool PlaylistImportSection::setStickAnswer(std::size_t row, StickClashAnswer answer)

@@ -747,6 +747,29 @@ void testWithoutFile()
     assert(s.rows()[0].entriesWithoutFile == 2 && s.counts().withoutFile == 2);
 }
 
+// The outside box on 5,000 outside members: settled once, not per member.
+void testOutsideTickedSettlesOnce()
+{
+    ResolveFacts f = facts({"/imp/a.mp3"});
+    f.exists = [](const std::string &p) { return p.starts_with("/far/"); };
+    std::vector<std::string> entries{"a.mp3"};
+    for (int i = 0; i < 5000; ++i) {
+        entries.push_back("/far/t" + std::to_string(i) + ".mp3");
+    }
+    std::vector<FoundPlaylist> lists;
+    lists.push_back(found("/imp/big.m3u8", entries, f));
+    auto s = section(std::move(lists));
+    giveFacts(s);
+    assert(s.counts().outsideFolder == 5000 && s.counts().outsideTicked == 0);
+    const std::size_t before = s.settleCount();
+    assert(s.setOutsideTicked(true));
+    assert(s.settleCount() == before + 1);
+    assert(s.counts().outsideTicked == 5000);
+    assert(s.setOutsideTicked(false) && s.settleCount() == before + 2 && s.counts().outsideTicked == 0);
+    auto none = section({});
+    assert(!none.setOutsideTicked(true));
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -774,6 +797,7 @@ int main(int argc, char **argv)
         {"testNumberedNameAvoidsStick", testNumberedNameAvoidsStick},
         {"testNeedsPathKey", testNeedsPathKey},
         {"testWithoutFile", testWithoutFile},
+        {"testOutsideTickedSettlesOnce", testOutsideTickedSettlesOnce},
     };
     if (argc > 1) {
         bool found = false;
