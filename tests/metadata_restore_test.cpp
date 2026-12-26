@@ -1727,6 +1727,28 @@ int main()
         lost.genreOffered = false;
         assert(!lost.analysisComesAlong(false) && !beforeGenre(lost) && "a rating as before the genre");
         std::cout << "case genre (into Engine, and only into a gap) OK\n";
+
+        // #474: two files that share a path key, which nothing tells apart
+        // here, get no genre and no tick. Rows of a file the stick could not
+        // tell from another (collapseCatalogRows: spellingUnsure) stay apart,
+        // so the track cannot see the genre the other's rows hold.
+        Track unsure = onStick("", "", "");
+        unsure.spellingUnsure = true;
+        const auto unsureOffer = planned(unsure, stored);
+        assert((unsureOffer.empty() || (!unsureOffer[0].genreOffered && !unsureOffer[0].tickable()))
+               && "a track the stick cannot tell from another: no genre, no tick");
+        // Two files of one song beside each other ("Café" with é as one
+        // character and as e plus an accent), and a backup that keeps no
+        // path: it cannot say which of them its genre was the genre of.
+        Track composed = onStick("", "", "");
+        composed.filePath = "/media/RV2/Contents/Caf\xc3\xa9.mp3";
+        Track decomposed = onStick("", "", "");
+        decomposed.filePath = "/media/RV2/Contents/Cafe\xcc\x81.mp3";
+        decomposed.sourceId = "43";
+        const auto twins = planMetadataRestore({composed, decomposed}, {stored}, StickWrittenRecently, false, same);
+        assert(std::none_of(twins.begin(), twins.end(), [](const MetadataRestoreProposal &p) { return p.genreOffered; })
+               && "one backed-up track for two files: neither gets its genre");
+        std::cout << "case genre twins (#474: no genre for files nothing tells apart) OK\n";
     }
 
     return 0;
