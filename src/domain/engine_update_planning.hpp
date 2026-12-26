@@ -598,8 +598,9 @@ struct EngineUpdateInput
     std::set<std::string> unsureKeys;
     std::set<std::string> recordUnsureKeys;
     // Those two tracks only by the record, one of their files gone: what
-    // rekordbox no longer lists of them is asked about too.
-    std::set<std::string> recordedApartKeys;
+    // rekordbox no longer lists of them is asked about too. Each with the
+    // key that they share.
+    std::map<std::string, std::string> recordedApartKeys;
 };
 
 // #361: Engine's playlist that holds tracks and playlists at once is a

@@ -327,6 +327,7 @@ public:
         planMetadata();
         planCues();
         suppressDeclined();
+        untickDeclinedForEither();
         out.declinedBefore = out.declinedSuppressed.size();
         askWhereAuthorUnknown();
         holdWhatIsRefused();
@@ -1003,17 +1004,30 @@ private:
             remove.pathKey = key;
             remove.playlistCount = static_cast<int>(e->playlists.size());
             if (base) {
-                const bool recordedApart = in.recordedApartKeys.count(key) > 0;
+                const auto apart = in.recordedApartKeys.find(key);
+                const bool recordedApart = apart != in.recordedApartKeys.end();
+                // It may be one file: then this row is Engine's only one of it.
+                const bool otherOnlyInRekordbox = recordedApart
+                    && std::any_of(in.recordedApartKeys.begin(), in.recordedApartKeys.end(), [&](const auto &other) {
+                           return other.second == apart->second && other.first != key && rByKey.count(other.first)
+                               && !eByKey.count(other.first);
+                       });
                 if (b && (recordedApart || in.recordUnsureKeys.count(key))) {
                     remove.header = makeHeader(itemKeyText, true, false, EngineUpdateReason::RecordedFileUnsure,
                                                "Remove it from " + engineName, state);
                     EngineUpdateConflict conflict;
                     conflict.header = makeHeader(itemKeyText, false, true, EngineUpdateReason::RecordedFileUnsure,
                                                  recordedApart
-                                                     ? "rekordbox no longer lists this track. When Seabass last "
-                                                       "recorded the stick, it was one of two tracks with almost the "
-                                                       "same file name, and the stick no longer has both files. "
-                                                       "Remove it if you no longer want it, or keep it"
+                                                     ? std::string("rekordbox no longer lists this track. When Seabass "
+                                                                   "last recorded the stick, it was one of two tracks "
+                                                                   "with almost the same file name, and the stick no "
+                                                                   "longer has both files. ")
+                                                         + (otherOnlyInRekordbox
+                                                                ? "rekordbox still lists the other one. If both are "
+                                                                  "the same file, this is "
+                                                                      + engineName
+                                                                      + "'s only entry for it: then keep it"
+                                                                : "Remove it if you no longer want it, or keep it")
                                                      : changer() + " removed a track with almost this file name" + since()
                                                            + ". Seabass cannot tell whether it was this one",
                                                  state);
@@ -3280,8 +3294,12 @@ private:
                     orderReason = EngineUpdateReason::NoBaselineOrder;
                 }
             }
-            const std::string orderText =
-                wholeOrder ? describeOrderDifference(rm, em, rc, ec, moved, engineName) : std::string();
+            // A track of theirs the record cannot place: then nothing says who
+            // changed the order, and Engine's stays unless the DJ ticks it.
+            const bool orderUnsure = !moved.empty() && std::any_of(rc.begin(), rc.end(), notKnown);
+            const std::string orderText = wholeOrder
+                ? describeOrderDifference(rm, em, rc, ec, moved, engineName) + (orderUnsure ? ". " + notKnownText : "")
+                : std::string();
             // The playlist's order, as rekordbox has it: the order item's
             // state, so a declined order stays out until rekordbox's moves.
             std::string orderState = "order:";
@@ -3342,9 +3360,11 @@ private:
                         adds.push_back(std::move(add));
                     } else if (!wholeOrder) {
                         auto remove = removeEdit(key, memberItemKey(r.id, key));
-                        const std::string text = changer() + " moved this track within " + quoted(path) + since();
-                        finish(remove, true, orderReason, text, key);
-                        finish(add, true, orderReason, text, key);
+                        const std::string text = orderUnsure
+                            ? "This track has another place in " + quoted(path) + " in rekordbox. " + notKnownText
+                            : changer() + " moved this track within " + quoted(path) + since();
+                        finish(remove, !orderUnsure, orderReason, text, key);
+                        finish(add, !orderUnsure, orderReason, text, key);
                         removes.push_back(std::move(remove));
                         adds.push_back(std::move(add));
                     } else {
@@ -3354,7 +3374,7 @@ private:
                         add.header.key = orderItemKey(r.id);
                         for (auto *edit : {&remove, &add}) {
                             auto deps = std::move(edit->header.dependsOn);
-                            edit->header = makeHeader(edit->header.key, true, false, orderReason, orderText, orderState,
+                            edit->header = makeHeader(edit->header.key, !orderUnsure, false, orderReason, orderText, orderState,
                                                       std::move(deps));
                         }
                         removes.push_back(std::move(remove));
@@ -4459,6 +4479,34 @@ private:
             }
             out.conflicts.push_back(std::move(conflict));
         }
+    }
+
+    // What the DJ declined for this track or for another of nearly its name,
+    // the record cannot say which (rekeyed): offered again, without a tick,
+    // while rekordbox's state of it is the one declined.
+    void untickDeclinedForEither()
+    {
+        if (!base || base->declined.empty()) {
+            return;
+        }
+        const auto maybeDeclined = [&](const std::string &key, const std::string &state) {
+            const auto it = base->declined.find(key);
+            return it != base->declined.end() && it->second == declinedForEither(state) && !declinedForTheOldItem(key);
+        };
+        eachDecidable(out, [&](auto &rows) {
+            for (auto &row : rows) {
+                const auto &items = row.header.cueItems;
+                if (row.header.checkedByDefault
+                    && (items.empty() ? maybeDeclined(row.header.key, row.header.rekordboxState)
+                                      : std::any_of(items.begin(), items.end(), [&](const CueItemState &item) {
+                                            return maybeDeclined(item.key, item.rekordboxState);
+                                        }))) {
+                    row.header.checkedByDefault = false;
+                    row.header.reasonText += ". You left this out at an earlier sync, for this track or for another "
+                                             "with nearly the same file name";
+                }
+            }
+        });
     }
 
     // Declined items stay out while rekordbox's state of them is the one

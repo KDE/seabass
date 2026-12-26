@@ -233,6 +233,16 @@ RekordboxBaseline baselineFrom(const std::vector<Track> &rekordbox, const std::v
     return baseline;
 }
 
+namespace
+{
+const std::string ForEither = "not known ";
+}
+
+std::string declinedForEither(const std::string &state)
+{
+    return ForEither + state;
+}
+
 RekordboxBaseline rekeyed(RekordboxBaseline record,
                           const std::function<std::string(const std::string &)> &pathKeyOf)
 {
@@ -285,6 +295,15 @@ RekordboxBaseline rekeyed(RekordboxBaseline record,
                 const std::string was = std::exchange(item->pathKey, keyNow(item->pathKey));
                 if (item->pathKey.empty() && item->kind == ItemKey::Kind::Member) {
                     noteNotKnown(item->playlistId, was);
+                } else if (item->pathKey.empty() && state.rfind("kept ", 0) != 0) {
+                    // Not Engine's rating kept over rekordbox's
+                    // (keptRatingAnswer): it writes by itself, so it asks anew.
+                    const bool either = state.rfind("written ", 0) != 0 && state.rfind(ForEither, 0) != 0;
+                    for (const std::string &own : keysNow.at(was)) {
+                        item->pathKey = own;
+                        notKnown.emplace(itemKey(*item), either ? declinedForEither(state) : state);
+                    }
+                    item->pathKey.clear();
                 }
                 renamed = item->pathKey.empty() ? std::string() : itemKey(*item);
             }

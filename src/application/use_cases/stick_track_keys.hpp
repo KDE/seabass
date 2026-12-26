@@ -5,6 +5,7 @@
 #pragma once
 
 #include <functional>
+#include <map>
 #include <memory>
 #include <set>
 #include <string>
@@ -52,15 +53,16 @@ public:
     // libraries have: what the record says of it is no reason to remove it.
     const std::set<std::string> &recordUnsure() const { return m_recordUnsure; }
     // Keys told apart by the record alone, where the libraries have more than
-    // one of them: two tracks, or one file that was recorded twice.
-    const std::set<std::string> &recordedApart() const { return m_recordedApart; }
+    // one of them: two tracks, or one file that was recorded twice. Each with
+    // the normalizedPathKey they share.
+    const std::map<std::string, std::string> &recordedApart() const { return m_recordedApart; }
 
 private:
     std::unordered_map<std::string, std::string> m_ownKeys;  // by path, where it is not normalizedPathKey
     std::set<std::string> m_unsure;
     std::set<std::string> m_allThere;  // of m_unsure
     std::set<std::string> m_recordUnsure;
-    std::set<std::string> m_recordedApart;
+    std::map<std::string, std::string> m_recordedApart;
 };
 
 // keyOf() as the function the planner and the record take; normalizedPathKey

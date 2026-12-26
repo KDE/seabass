@@ -186,7 +186,7 @@ StickTrackKeys::StickTrackKeys(const std::string &stickRoot, const std::vector<s
                     m_ownKeys[path] = own;
                 }
                 if (listed > 1 && track.listed) {
-                    m_recordedApart.insert(own);
+                    m_recordedApart.emplace(own, key);
                 }
             }
             if (!tracks.empty()) {

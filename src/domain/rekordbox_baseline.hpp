@@ -164,13 +164,20 @@ struct RekordboxBaseline
 // equal to a state hash, so it is not taken for a decline.
 inline constexpr const char *MemberNotKnown = "not known";
 
+// The declined entry of an item that was declined with rekordbox's `state`
+// (its hash), for this track or for another of nearly its name: it is offered
+// again, unticked. Never equal to a state hash.
+std::string declinedForEither(const std::string &state);
+
 // `record` with each track under the key `pathKeyOf` gives its
 // stickRelativePath, and its playlists' members and its declines with it
 // (#474): two files whose paths once shared a key have one each. Where one
 // old key becomes several, a member and a decline under it could be any of
 // them and are left out: the record then does not know, and nothing is
-// removed on its word. For a membership each of them gets a declined entry
-// MemberNotKnown instead. A row without a path keeps its key.
+// removed on its word. Each of them gets a declined entry instead:
+// MemberNotKnown for a membership, declinedForEither() for a decline of the
+// track or of a value of it. A comment Seabass wrote stays marked for each,
+// as the marker names the text. A row without a path keeps its key.
 RekordboxBaseline rekeyed(RekordboxBaseline record,
                           const std::function<std::string(const std::string &)> &pathKeyOf);
 
