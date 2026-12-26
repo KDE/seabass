@@ -292,6 +292,105 @@ void testFileExistsUnder()
     fs::remove_all(root);
 }
 
+// A track the DJ deleted, which rekordbox exported again: unticked with the
+// reason, and with it its place in a playlist; another track at its path is
+// a new one, and what may be it is unticked too.
+void testDeletedBefore()
+{
+    const std::string path = "Contents/A/a.mp3";
+    const DeletedTrack gone{"2001-12-25", "Artist", "a.mp3", 201.0, path};
+    const auto ask = [&](const DeletedTrack &deleted, const Track &now, const std::string &at) {
+        return application::deletedBefore({deleted}, now, at);
+    };
+    const Track same = track("rekordbox", "1", "/media/me/STICK/" + path);
+    const auto it = ask(gone, same, path);
+    assert(it && it->sure && it->day == "25 December 2001");
+    const auto today = std::chrono::year_month_day{std::chrono::floor<std::chrono::days>(std::chrono::system_clock::now())};
+    DeletedTrack thisYear = gone;
+    thisYear.date = std::to_string(static_cast<int>(today.year())) + "-03-07";
+    assert(ask(thisYear, same, path)->day == "7 March");
+    thisYear.date = "soon";
+    assert(ask(thisYear, same, path)->sure && ask(thisYear, same, path)->day.empty());
+
+    // Another path is another track, whatever its tags say.
+    assert(!ask(gone, same, "Contents/A/b.mp3"));
+    // Nothing of it but the path: another track.
+    Track other = same;
+    other.title = "Other";
+    other.artist = "Someone";
+    other.durationSeconds = 320.0;
+    assert(!ask(gone, other, path));
+    // Anything between may be it.
+    for (int fits = 0; fits < 3; ++fits) {
+        Track some = other;
+        (fits == 0 ? some.title : some.artist) = fits == 0 ? same.title : same.artist;
+        if (fits == 2) {
+            some.artist = other.artist;
+            some.durationSeconds = same.durationSeconds;
+        }
+        const auto may = ask(gone, some, path);
+        assert(may && !may->sure);
+    }
+    Track unknown = same;
+    unknown.durationSeconds = 0.0;
+    assert(ask(gone, unknown, path) && !ask(gone, unknown, path)->sure);
+    // The accent written otherwise: its twin, or it.
+    DeletedTrack accent = gone;
+    accent.stickRelativePath = "Contents/Caf\xC3\xA9.mp3";
+    assert(ask(accent, same, "Contents/Caf\xC3\xA9.mp3")->sure);
+    assert(!ask(accent, same, "Contents/Cafe\xCC\x81.mp3")->sure);
+
+    const std::string root = "/media/me/STICK";
+    const std::vector<Track> rekordbox = {track("rekordbox", "1", root + "/" + path, {{"List", 0}}),
+                                          track("rekordbox", "2", root + "/Contents/B/b.mp3", {{"List", 1}}),
+                                          track("rekordbox", "3", root + "/Contents/C/c.mp3", {{"List", 2}})};
+    EngineUpdateStickFacts facts;
+    facts.stickRoot = root;
+    facts.rekordboxPlaylists = {{"List", false, 7}};
+    facts.currentSequence = 15132;
+    DeletedTrack maybe = gone;
+    maybe.stickRelativePath = "Contents/B/b.mp3";
+    facts.deletedTracks = {gone, maybe};
+    const auto check = [&](const EngineUpdateProposal &p) {
+        assert(p.tracksToAdd.size() == 3);
+        for (const auto &add : p.tracksToAdd) {
+            const std::string &why = add.header.reasonText;
+            if (add.rekordbox.sourceId == "1") {
+                assert(!add.header.checkedByDefault && add.header.reason == EngineUpdateReason::DeletedBefore);
+                assert(why == "You deleted this track on 25 December 2001. rekordbox has exported it again.");
+            } else if (add.rekordbox.sourceId == "2") {
+                assert(!add.header.checkedByDefault && add.header.reason == EngineUpdateReason::DeletedBefore);
+                assert(why == "You deleted a track with this file name on 25 December 2001. Seabass cannot tell whether "
+                              "this is the same one.");
+            } else {
+                assert(add.header.checkedByDefault && add.header.reason != EngineUpdateReason::DeletedBefore);
+            }
+        }
+        // Its place in the playlist goes with the track, or the save would
+        // bring it along; the playlist and the third track stay ticked.
+        assert(p.membership.size() == 3);
+        for (const auto &member : p.membership) {
+            assert(member.header.checkedByDefault == (member.track.sourceId == "3"));
+        }
+        assert(p.playlistsToCreate.size() == 1 && p.playlistsToCreate[0].header.checkedByDefault);
+    };
+    check(EngineUpdatePlanner::plan(buildEngineUpdateInput(rekordbox, {}, facts)));
+
+    // A record from before the delete lists the track in both libraries:
+    // Engine lacks it because the DJ deleted it, not by a choice in Engine.
+    RekordboxBaseline record;
+    record.pdbSequence = 15000;
+    BaselineTrack was;
+    was.pathKey = "contents/a/a.mp3";
+    was.stickRelativePath = path;
+    record.tracks = {was};
+    facts.baseline = record;
+    check(EngineUpdatePlanner::plan(buildEngineUpdateInput(rekordbox, {}, facts)));
+    facts.deletedTracks.clear();
+    const auto without = EngineUpdatePlanner::plan(buildEngineUpdateInput(rekordbox, {}, facts));
+    assert(without.tracksToAdd.size() == 2 && without.engineOwnKept.size() == 1);
+}
+
 }  // namespace
 
 int main()
@@ -302,6 +401,7 @@ int main()
     testTwinCopyPairsWithItsOwnRow();
     testTracksChildrenFold();
     testFileExistsUnder();
+    testDeletedBefore();
     std::cout << "plan_engine_update_test: all passed\n";
     return 0;
 }

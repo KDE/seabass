@@ -6,6 +6,10 @@
 #include "domain/product_names.hpp"
 
 #include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <map>
 #include <optional>
@@ -14,7 +18,9 @@
 #include <utility>
 
 #include "application/genre_spelling.hpp"
+#include "application/path_key.hpp"
 #include "application/use_cases/sync_libraries.hpp"
+#include "domain/matching_policy.hpp"
 #include "domain/track_matching.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -206,6 +212,58 @@ void settleEngineUpdateTwinRows(std::vector<domain::Track> &rekordbox, const std
     }
 }
 
+namespace
+{
+
+// "2026-12-25" as "25 December", with the year when it is not this one;
+// empty for anything else.
+std::string dayText(const std::string &date)
+{
+    static constexpr std::array<const char *, 12> Months{"January", "February", "March",     "April",   "May",      "June",
+                                                         "July",    "August",   "September", "October", "November", "December"};
+    int year = 0;
+    int month = 0;
+    int day = 0;
+    char rest = 0;
+    if (std::sscanf(date.c_str(), "%4d-%2d-%2d%c", &year, &month, &day, &rest) != 3 || month < 1 || month > 12 || day < 1
+        || day > 31) {
+        return {};
+    }
+    const auto today = std::chrono::year_month_day{std::chrono::floor<std::chrono::days>(std::chrono::system_clock::now())};
+    const std::string text = std::to_string(day) + " " + Months[static_cast<std::size_t>(month - 1)];
+    return year == static_cast<int>(today.year()) ? text : text + " " + std::to_string(year);
+}
+
+}  // namespace
+
+std::optional<domain::DeletedBefore> deletedBefore(const std::vector<domain::DeletedTrack> &deleted,
+                                                   const domain::Track &rekordbox, const std::string &stickRelativePath)
+{
+    std::optional<domain::DeletedBefore> found;
+    if (deleted.empty() || stickRelativePath.empty()) {
+        return found;
+    }
+    const std::string key = normalizedPathKey(stickRelativePath);
+    for (const domain::DeletedTrack &track : deleted) {
+        if (normalizedPathKey(track.stickRelativePath) != key) {
+            continue;
+        }
+        const bool bothLengths = track.lengthSeconds > 0.0 && rekordbox.durationSeconds > 0.0;
+        const bool lengthFits = bothLengths
+            && std::abs(track.lengthSeconds - rekordbox.durationSeconds) <= domain::MatchingPolicy::exactMatchSeconds();
+        const auto differs = [](const std::string &a, const std::string &b) { return !a.empty() && !b.empty() && a != b; };
+        if (bothLengths && !lengthFits && differs(track.artist, rekordbox.artist) && differs(track.title, rekordbox.title)) {
+            continue;
+        }
+        const bool sure = lengthFits && track.artist == rekordbox.artist && track.title == rekordbox.title
+            && !domain::accentsWrittenOtherwise(track.stickRelativePath, stickRelativePath);
+        if (!found || (sure && !found->sure)) {
+            found = domain::DeletedBefore{dayText(track.date), sure};
+        }
+    }
+    return found;
+}
+
 domain::EngineUpdateInput buildEngineUpdateInput(std::vector<domain::Track> rekordbox,
                                                  std::vector<domain::Track> engine, EngineUpdateStickFacts facts)
 {
@@ -231,6 +289,14 @@ domain::EngineUpdateInput buildEngineUpdateInput(std::vector<domain::Track> reko
     in.oneLibraryUnreadKeys = facts.oneLibraryUnreadKeys;
     in.tracksChildrenGone = std::move(facts.tracksChildrenGone);
     in.tracksChildrenRenamed = std::move(facts.tracksChildrenRenamed);
+    if (!facts.deletedTracks.empty()) {
+        for (const auto &track : rekordbox) {
+            const std::string relative = stickRelativePathOf(track.filePath, facts.stickRoot);
+            if (const auto before = deletedBefore(facts.deletedTracks, track, relative)) {
+                in.deletedBefore.emplace(relative, *before);
+            }
+        }
+    }
     in.rekordbox = std::move(rekordbox);
     in.engine = std::move(engine);
     in.rekordboxPlaylists = std::move(facts.rekordboxPlaylists);

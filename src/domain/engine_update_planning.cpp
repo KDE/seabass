@@ -340,6 +340,7 @@ public:
         askTracksChildrenGone();
         planMetadata();
         planCues();
+        untickWhatNeedsADeletedTrack();
         suppressDeclined();
         untickDeclinedForEither();
         out.declinedBefore = out.declinedSuppressed.size();
@@ -1048,7 +1049,11 @@ private:
             const BaselineTrack *b = base ? base->findTrack(key) : nullptr;
 
             if (r) {
-                if (base && b) {
+                const auto deletedAt = in.deletedBefore.find(relativeOf(r->filePath));
+                const DeletedBefore *deleted = deletedAt == in.deletedBefore.end() ? nullptr : &deletedAt->second;
+                // Deleted in Seabass, Engine lacks it for that reason,
+                // whatever an older record says.
+                if (base && b && !(deleted && deleted->sure)) {
                     EngineOwnItem kept;
                     kept.header = makeHeader(itemKeyText, false, false, EngineUpdateReason::EngineOwn,
                                              engineName
@@ -1072,7 +1077,15 @@ private:
                     out.notAdded.push_back(std::move(add));
                     continue;
                 }
-                if (base) {
+                if (deleted) {
+                    const std::string when = deleted->day.empty() ? " earlier" : " on " + deleted->day;
+                    add.header = makeHeader(itemKeyText, false, false, EngineUpdateReason::DeletedBefore,
+                                            deleted->sure
+                                                ? "You deleted this track" + when + ". rekordbox has exported it again."
+                                                : "You deleted a track with this file name" + when
+                                                    + ". Seabass cannot tell whether this is the same one.",
+                                            state);
+                } else if (base) {
                     add.header = makeHeader(itemKeyText, true, false, EngineUpdateReason::RekordboxAdded,
                                             changer() + " added this track" + since(), state);
                 } else {
@@ -4870,6 +4883,34 @@ private:
                 }
             }
         });
+    }
+
+    // A deleted track that rekordbox exported again is offered unticked:
+    // so is its place in a playlist, or the save would bring it along.
+    void untickWhatNeedsADeletedTrack()
+    {
+        std::set<std::string> unticked;
+        for (const auto &add : out.tracksToAdd) {
+            if (add.header.reason == EngineUpdateReason::DeletedBefore) {
+                unticked.insert(add.header.key);
+            }
+        }
+        for (bool grew = !unticked.empty(); grew;) {
+            grew = false;
+            eachDecidable(out, [&](auto &rows) {
+                for (auto &row : rows) {
+                    if (unticked.count(row.header.key) != 0) {
+                        // Rows of one key are one item.
+                        row.header.checkedByDefault = false;
+                    } else if (std::any_of(row.header.dependsOn.begin(), row.header.dependsOn.end(),
+                                           [&](const std::string &dep) { return unticked.count(dep) != 0; })) {
+                        unticked.insert(row.header.key);
+                        row.header.checkedByDefault = false;
+                        grew = true;
+                    }
+                }
+            });
+        }
     }
 
     // Declined items stay out while rekordbox's state of them is the one

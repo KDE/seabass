@@ -52,6 +52,9 @@ struct EngineUpdateStickFacts
     // EngineUpdateInput::genresRecorded and recordedGenres).
     bool genresRecorded = false;
     std::map<std::pair<std::string, std::string>, std::string> recordedGenres;
+    // The tracks the DJ deleted from the stick in Seabass
+    // (infrastructure::local::deletedTracks).
+    std::vector<domain::DeletedTrack> deletedTracks;
     // export.pdb's sequence now.
     std::uint64_t currentSequence = 0;
     // Track.pdbImportKey by Engine sourceId (engine::readEnginePdbImportKeys).
@@ -126,6 +129,13 @@ void settleEngineUpdateTrackKeys(const std::vector<domain::Track> &rekordbox, co
 // it for everyone else.
 void settleEngineUpdateTwinRows(std::vector<domain::Track> &rekordbox, const std::vector<domain::Track> &engine,
                                 EngineUpdateStickFacts &facts);
+
+// What `deleted` says of the track rekordbox lists now, at
+// `stickRelativePath`: the same one when the path, artist, title and length
+// all fit; nullopt for another track, at another path or with nothing of
+// the deleted one's; anything between may be it.
+std::optional<domain::DeletedBefore> deletedBefore(const std::vector<domain::DeletedTrack> &deleted,
+                                                   const domain::Track &rekordbox, const std::string &stickRelativePath);
 
 // `filePath` relative to `stickRoot`, with forward slashes, worked out
 // on the strings alone (no filesystem access, so it answers the same for

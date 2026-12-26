@@ -8,6 +8,7 @@
 
 #include "infrastructure/engine/engine_import_state.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
+#include "infrastructure/local/deleted_tracks_record.hpp"
 #include "infrastructure/local/playlist_tracks_children_file.hpp"
 #include "infrastructure/local/rekordbox_baseline_file.hpp"
 #include "infrastructure/local/rekordbox_baseline_more_file.hpp"
@@ -60,6 +61,8 @@ application::EngineUpdateStickFacts readEngineUpdateStickFacts(const std::string
         const RecordedGenres genres = recordedGenres(more);
         facts.genresRecorded = genres.recorded;
         facts.recordedGenres = genres.byTrack;
+        // Free lines: they count whatever the record is.
+        facts.deletedTracks = deletedTracks(more);
     }
     if (facts.baseline && !facts.baseline->authorUnknown) {
         facts.baseline->authorUnknown = savedSinceRecordInStep(pathFromUtf8(facts.stickRoot));
