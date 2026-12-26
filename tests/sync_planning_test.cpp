@@ -1686,6 +1686,41 @@ int main()
         std::cout << "case (Engine's pads stay where rekordbox holds none, whoever wins, no tempo, #332) OK\n";
     }
 
+    // #332 review: rekordbox holds a memory cue and a memory loop at one
+    // place; Engine holds the cue (cue point and pad 1) and pad 2 300 ms
+    // later, without a tempo. rekordbox holds nothing on pad 2, so Engine's
+    // pad 2 stays whoever wins; the memory loop takes another pad. With
+    // every pad taken the loop stays off Engine, and the question says so.
+    for (const bool full : {false, true}) {
+        CuePoint memoryLoop = memory(10000.0);
+        memoryLoop.isLoop = true;
+        memoryLoop.loopEndMs = 14000.0;
+        std::vector<CuePoint> rc{memory(10000.0), memoryLoop};
+        std::vector<CuePoint> ec{memory(10000.0), hot(1, 10000.0), hot(2, 10300.0)};
+        for (int pad = 3; full && pad <= 8; ++pad) {
+            rc.push_back(hot(pad, 20000.0 + 1000.0 * pad));
+            ec.push_back(hot(pad, 20200.0 + 1000.0 * pad));
+        }
+        const SyncPlan plan = SyncPlanner::plan(SyncMatch{side("rekordbox", 0.0, rc), side("engine", 0.0, ec)}, now, now);
+        assert(plan.needsChoice && "the DJ is asked");
+        const auto keepsPad2 = [](const std::vector<CuePoint> &onto) {
+            return std::any_of(onto.begin(), onto.end(), [](const CuePoint &c) {
+                return c.kind == CuePoint::Kind::Hot && c.hotCueNumber == 2 && !c.isLoop && c.positionMs == 10300.0;
+            });
+        };
+        assert(keepsPad2(plan.cuesIfAWins) && "rekordbox winning keeps Engine's pad 2");
+        assert((full || keepsPad2(plan.cuesIfBWins)) && "Engine winning keeps its pad 2");
+        const bool loopWritten = std::any_of(plan.cuesIfAWins.begin(), plan.cuesIfAWins.end(), [](const CuePoint &c) {
+            return c.kind == CuePoint::Kind::Hot && c.hotCueNumber != 2 && c.isLoop && c.positionMs == 10000.0
+                && c.loopEndMs == 14000.0;
+        });
+        assert(loopWritten != full && "the memory loop goes onto a free pad, and onto none where all are taken");
+        assert((plan.reasonText.find("no pad is left for its memory loop at 0:10.000") != std::string::npos) == full
+               && "the question names the loop that stays off Engine");
+        std::cout << "case (an imported memory loop never takes Engine's pad, " << (full ? "none free" : "one free")
+                  << ", no tempo, #332) OK\n";
+    }
+
     // #333: rekordbox holds pads 1 and 2 at one place and a memory cue
     // 300 ms later; Engine holds pad 1 there and a loop on pad 4, without a
     // tempo. Engine winning takes rekordbox's pad 2 off: the question names
