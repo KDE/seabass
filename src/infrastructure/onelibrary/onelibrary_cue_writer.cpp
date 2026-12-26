@@ -4485,6 +4485,70 @@ void OneLibraryCueWriter::writeAnnotationForPath(const std::string &filePath, co
     refreshStalenessBaseline();
 }
 
+void OneLibraryCueWriter::writeGenreForPath(const std::string &filePath, const std::string &genre)
+{
+    if (!domain::isStorableText(genre)) {
+        throw std::invalid_argument("onelibrary: the genre \"" + genre + "\" is not UTF-8, or ends in a blank");
+    }
+    checkNotStale();
+
+    const std::string contentPath = toContentPath(m_stickRoot, filePath);
+    SqlCipherDb &db = writeConnection();
+    const std::vector<int64_t> contentIds = contentIdsOfFile(db, contentPath);
+    if (contentIds.empty()) {
+        throw OneLibraryRowMissing("onelibrary: no content row for path " + contentPath);
+    }
+    if (columnsOf(db, "content").count("genre_id") == 0) {
+        throw std::runtime_error("onelibrary: the content table has no genre_id; not writing a genre");
+    }
+    if (!genre.empty()) {
+        requireColumns(db, "genre", {"genre_id", "name"});
+    }
+
+    std::optional<int64_t> genreId;
+    db.exec("BEGIN IMMEDIATE;");
+    try {
+        std::vector<MadeRow> made;
+        genreId = lookupRow(db, "genre", "genre_id", "name", genre, made);
+        for (int64_t contentId : contentIds) {
+            SqlCipherStatement set(db, "UPDATE content SET genre_id = ? WHERE content_id = ?");
+            if (genreId) {
+                set.bindInt64(1, *genreId);
+            } else {
+                set.bindNull(1);
+            }
+            set.bindInt64(2, contentId);
+            set.run();
+        }
+        db.exec("COMMIT;");
+    } catch (...) {
+        try {
+            db.exec("ROLLBACK;");
+        } catch (...) {
+        }
+        throw;
+    }
+
+    // Read back through the verify connection before the staleness
+    // baseline moves, for the reason writeAnnotationForPath gives.
+    (void)runReadBack([&] {
+        for (int64_t contentId : contentIds) {
+            ReadBackStatement verify(readBackConnection(), "SELECT c.genre_id, g.name FROM content c LEFT JOIN genre g ON "
+                                                          "g.genre_id = c.genre_id WHERE c.content_id = ?");
+            verify.bindInt64(1, contentId);
+            const bool landed = verify.step()
+                && (genreId ? !verify.columnIsNull(0) && verify.columnInt64(0) == *genreId && verify.columnText(1) == genre
+                            : verify.columnIsNull(0));
+            if (!landed) {
+                throw std::runtime_error("onelibrary: post-write verification failed, genre did not land for "
+                                         + contentPath);
+            }
+        }
+    });
+
+    refreshStalenessBaseline();
+}
+
 OneLibraryCueWriter::RatingSinceRead OneLibraryCueWriter::writeRatingForPathIfAsRead(
     const std::string &filePath, int stars, const OneLibraryRatingsAsRead &asRead, OneLibraryRatingsAsRead *found)
 {

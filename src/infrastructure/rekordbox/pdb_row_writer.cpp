@@ -91,6 +91,8 @@ constexpr uint32_t IndexEmptySlot = 0x1FFFFFF8;
 constexpr size_t TrackArtworkIdOffset = 28;
 constexpr size_t TrackKeyIdOffset = 32;
 constexpr size_t TrackTempoOffset = 56;
+// track_row.genre_id, the u4 right after tempo in the count below.
+constexpr size_t TrackGenreIdOffset = 60;
 // track_row.rating, a u1 counted straight off specs/rekordbox_pdb.ksy's
 // seq: subtype(2) index_shift(2) bitmask(4) sample_rate(4)
 // composer_id(4) file_size(4) +4 +2 +2 artwork_id(4) key_id(4)
@@ -3588,6 +3590,106 @@ bool PdbRowWriter::putBackTrackTempoAndKey(uint32_t trackId, const TrackTempoAnd
         throw;
     }
     endUndo();
+    return true;
+}
+
+bool PdbRowWriter::setTrackGenre(uint32_t trackId, const std::string &genre)
+{
+    if (m_format != Format::Export) {
+        throw std::logic_error("tracks live in export.pdb");
+    }
+    if (!domain::isStorableText(genre)) {
+        throw std::invalid_argument("export.pdb: the genre \"" + genre + "\" is not UTF-8, or ends in a blank");
+    }
+    if (!m_indexed) {
+        return setTrackGenreUnindexed(trackId, genre);
+    }
+    const auto findTrack = [&] {
+        return findRow(m_buffer, Pdb::PAGE_TYPE_TRACKS, [&](kaitai::kstruct *body) {
+            auto *t = dynamic_cast<Pdb::track_row_t *>(body);
+            return t != nullptr && t->id() == trackId;
+        });
+    };
+    if (!findTrack()) {
+        return false;
+    }
+    beginUndo();
+    try {
+        uint32_t genreId = 0;
+        if (!genre.empty()) {
+            const NameTableIndex &genres = nameIndex(GenresTableType);
+            const auto named = genres.idByName.find(genre);
+            genreId = named == genres.idByName.end() ? 0 : named->second;
+            if (genreId == 0) {
+                genreId = idAfter(genres.highestId, "lookup");
+                addRow(GenresTableType, [&](uint32_t) { return encodePdbNameRow(genreId, genre); });
+            }
+        }
+        // Found after the genres row is placed: addRow() may grow the
+        // buffer by a page, and an offset taken before is not trusted.
+        const auto row = findTrack();
+        if (!row) {
+            throw std::logic_error("export.pdb: the track row went while its genre was added");
+        }
+        keepPageForUndo(row->pageIndex);
+        writeU32LE(m_buffer, row->rowBodyOffset + TrackGenreIdOffset, genreId);
+        markEdited(row->pageIndex);
+    } catch (...) {
+        undo();
+        throw;
+    }
+    endUndo();
+    return true;
+}
+
+// setTrackGenre() without the row index, the way
+// setTrackTempoAndKeyUnindexed() is kept: the genres table walked for the
+// name, the whole buffer copied to undo a refusal. For the tests that hold
+// the indexed answers against it; the checks of its arguments are the
+// caller's.
+bool PdbRowWriter::setTrackGenreUnindexed(uint32_t trackId, const std::string &genre)
+{
+    const auto findTrack = [&] {
+        return findRow(m_buffer, Pdb::PAGE_TYPE_TRACKS, [&](kaitai::kstruct *body) {
+            auto *t = dynamic_cast<Pdb::track_row_t *>(body);
+            return t != nullptr && t->id() == trackId;
+        });
+    };
+    if (!findTrack()) {
+        return false;
+    }
+    const std::string bufferBefore = m_buffer;
+    workDone.bytesCopied += m_buffer.size();
+    const std::set<uint32_t> editedBefore = m_editedPageIndices;
+    const std::set<uint32_t> appendedBefore = m_appendedPages;
+    const auto rowsAddedBefore = m_rowsAdded;
+    try {
+        uint32_t genreId = 0;
+        if (!genre.empty()) {
+            forEachPresentRow(m_buffer, Pdb::PAGE_TYPE_GENRES, [&](kaitai::kstruct *body) {
+                auto *row = dynamic_cast<Pdb::genre_row_t *>(body);
+                if (row && row->id() != 0 && sqlText(row->name()) == genre && (genreId == 0 || row->id() < genreId)) {
+                    genreId = row->id();
+                }
+            });
+            if (genreId == 0) {
+                genreId = idAfter(highestIdEverIn(m_buffer, GenresTableType, 0), "lookup");
+                addRow(GenresTableType, [&](uint32_t) { return encodePdbNameRow(genreId, genre); });
+            }
+        }
+        const auto row = findTrack();
+        if (!row) {
+            throw std::logic_error("export.pdb: the track row went while its genre was added");
+        }
+        writeU32LE(m_buffer, row->rowBodyOffset + TrackGenreIdOffset, genreId);
+        m_editedPageIndices.insert(row->pageIndex);
+    } catch (...) {
+        m_buffer = bufferBefore;
+        m_editedPageIndices = editedBefore;
+        m_appendedPages = appendedBefore;
+        m_rowsAdded = rowsAddedBefore;
+        throw;
+    }
     return true;
 }
 

@@ -560,6 +560,16 @@ public:
     void writeAnnotationForPath(const std::string &filePath, const std::optional<int> &stars,
                                  const std::optional<std::string> &comment);
 
+    // Every content row listing `filePath` given the genre `genre` (#370):
+    // content.genre_id set to the genre row spelled exactly so, made where
+    // there is none as addTrack() makes one; an empty genre is NULL, as
+    // addTrack() stores none. A genre row no track names any more stays.
+    // In one transaction, read back before it is trusted. Throws
+    // std::invalid_argument for a genre that is not storable text,
+    // OneLibraryRowMissing when no row lists the file, and on any other
+    // failure.
+    void writeGenreForPath(const std::string &filePath, const std::string &genre);
+
     // Every content row's rating and comment as they are now, by
     // content_id, read as OneLibraryReader reads them into domain::Track
     // (1 to 5 stars, nothing otherwise; djComment, empty for NULL).

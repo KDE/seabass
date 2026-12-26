@@ -178,6 +178,16 @@ public:
     // when no present track row has this id.
     bool putBackTrackTempoAndKey(uint32_t trackId, const TrackTempoAndKeyPutBack &values);
 
+    // A track row's genre (#370): genre_id set to the genres row spelled
+    // exactly `genre`, made where there is none the way addTrack() makes
+    // one; an empty genre is none (id 0). A row of another spelling, case
+    // aside, is not reused, and a genres row no track names any more stays.
+    // One u4 overwritten in place. All or nothing: a genres row that cannot
+    // be placed leaves the buffer as it was, and throws what addRow()
+    // throws. Returns false when no present track row has this id. Throws
+    // std::invalid_argument for a genre that is not storable text.
+    bool setTrackGenre(uint32_t trackId, const std::string &genre);
+
     // A track's free-text fields, to be written into the row's existing
     // device_sql_string spans in place -- see overwriteTrackText()'s own
     // doc comment for how each is fit into its field's fixed byte budget.
@@ -888,6 +898,7 @@ private:
     RowAt addRow(uint32_t tableType, const std::function<std::string(uint32_t rowIndex)> &rowAt);
     uint32_t addTrackUnindexed(const NewTrack &track);
     bool setTrackTempoAndKeyUnindexed(uint32_t trackId, double bpm, const std::string &key, bool *keyWritten);
+    bool setTrackGenreUnindexed(uint32_t trackId, const std::string &genre);
 
     // The rows appendRowsToPage() wrote since the last commit(), by table
     // type, less those deleted again: what commit() makes sure its table's
