@@ -101,6 +101,9 @@
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
+#include "domain/engine_update_planning.hpp"
+#include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "infrastructure/local/engine_update_stick_facts.hpp"
 #include "infrastructure/paths/track_path_hook.hpp"
 #include "rekordbox_baseline_fixture.hpp"
 
@@ -508,7 +511,11 @@ int main(int argc, char **argv)
         assert(!at("Contents/OnlyEngineHas.mp3") && "a genre one library alone has");
         assert(!at("Contents/NoEngine.mp3") && "not in Engine: nothing to agree with");
         assert(genres.agreed.size() == 4);
-        assert(genres.unknownKeys.empty() && !genres.changed);
+        // export.pdb and Engine agree, OneLibrary not: forgotten, not
+        // carried, written or not (round 2 MUST). Where export.pdb and
+        // Engine differ (Apart, EngineSplit, PdbSplit) the recorded genre is
+        // carried.
+        assert(genres.unknownKeys == std::set<std::string>{key("Contents/OneLibraryApart.mp3")} && !genres.changed);
 
         // Without a OneLibrary on the stick the rest decide.
         GenreLibraries noOneLibrary = libs;
@@ -577,8 +584,9 @@ int main(int argc, char **argv)
             assert(none.agreed.empty() && none.unknownKeys == everyWritten && none.changed);
         }
         const GenresAfterCommit listed = genresFrom(libs, {});
-        assert(!listed.changed && listed.unknownKeys.empty() && !listed.agreed.empty()
-               && "nothing written: listed, not changed");
+        assert(!listed.changed && !listed.agreed.empty() && "nothing written: listed, not changed");
+        assert(listed.unknownKeys == std::set<std::string>{key(cafeComposed)}
+               && "in both and not compared (two spellings): forgotten, written or not; Apart carried");
         std::cout << "case 2 (unknownKeys: not read back, twins, a library unreadable; changed) OK\n";
     }
 
@@ -928,6 +936,58 @@ int main(int argc, char **argv)
                && "and the summary says so");
         assert(recorded(s, s.t) == std::optional<std::string>("Old") && "the record keeps what Engine has");
         std::cout << "case 14c (a genre write that fails: not written, left alone, said) OK\n";
+    }
+
+    // 14d. export.pdb and Engine agree after the save, OneLibrary does not
+    //      (rekordbox exported the Device Library only): the recorded genre
+    //      is not carried, or the DJ setting the old genre again on the
+    //      player would read as "rekordbox changed it" and be ticked over.
+    {
+        GenreStick s = genreStick(fixture, "genres_onelibrary_behind");
+        setEngineGenre(s, s.t, std::string("Old"));
+        setOneLibraryGenre(s, s.t, "Old");
+        plantGenres(s, {{s.t.genreTrack, "Old"}, {s.u.genreTrack, ""}});
+        auto caught = std::make_shared<Caught>();
+        const SaveLoopResult saved = save(s, {std::make_shared<CatchGenres>(caught),
+                                              std::make_shared<EngineGenreChange>("test:t", s, s.t, s.t.genre)});
+        report(saved, "onelibrary behind");
+        assert(saved.error.isEmpty() && engineGenre(s, s.t) == s.t.genre);
+        const GenresAfterCommit &g = caught->genres;
+        assert(caught->ran && !agreedOf(g, s.t));
+        std::cerr << "  recorded after the save: "
+                  << (recorded(s, s.t) ? "\"" + *recorded(s, s.t) + "\"" : std::string("none")) << "\n";
+        assert(g.unknownKeys.count(s.t.genreTrack.first) == 1 && "export.pdb and Engine agree, OneLibrary not");
+        assert(!recorded(s, s.t) && "the old genre is not carried");
+        assert(recorded(s, s.u) == std::optional<std::string>("") && "the others carried");
+        // The DJ sets the old genre again on the player: a question, never
+        // a tick of rekordbox's genre over it.
+        setEngineGenre(s, s.t, std::string("Old"));
+        auto facts = infrastructure::local::readEngineUpdateStickFacts(pathToUtf8(s.stick.pioneer), s.stick.engineUtf8());
+        // A record trusted, as after a Sync that levelled the rest; this
+        // test's own change is no Sync and leaves it out of step.
+        assert(facts.baseline && facts.genresRecorded);
+        facts.baseline->authorUnknown = false;
+        infrastructure::engine::LibdjinteropEngineReader engineReader(s.stick.engineUtf8());
+        const auto plan = domain::EngineUpdatePlanner::plan(application::buildEngineUpdateInput(
+            infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(s.stick.pioneer)).readTracks(),
+            engineReader.readTracks(), std::move(facts)));
+        const std::string itemKey = domain::genreItemKey(s.t.genreTrack.first);
+        const bool ticked = std::any_of(plan.metadataToEngine.begin(), plan.metadataToEngine.end(),
+                                        [&](const auto &m) { return m.header.key == itemKey; });
+        bool asked = false;
+        for (const auto &c : plan.conflicts) {
+            if (c.header.key == itemKey) {
+                asked = true;
+            }
+            if (c.header.key == domain::UnrecordedGenresItemKey) {
+                for (const auto &edit : c.rekordboxChoice) {
+                    asked = asked || std::get<domain::MetadataEdit>(edit).header.key == itemKey;
+                }
+            }
+        }
+        assert(!ticked && asked && "asked, not ticked over the player's genre");
+        std::cout << "case 14d (export.pdb and Engine agree, OneLibrary behind: not carried; the old genre set again "
+                     "is asked about) OK\n";
     }
 
     // 15. A genre a library could not read.

@@ -1057,7 +1057,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                     after.genres = genresFrom(libraries, genresWritten);
                     ctx.log().record("save: genres read back: " + std::to_string(after.genres.agreed.size())
                                      + " file(s) every library agrees on, "
-                                     + std::to_string(after.genres.unknownKeys.size()) + " written and not read back"
+                                     + std::to_string(after.genres.unknownKeys.size()) + " forgotten (written and not read back, or not compared)"
                                      + (after.genres.changed ? ", genres written" : "")
                                      + (libraries.error.empty() ? std::string() : " (" + libraries.error + ")"));
                 }

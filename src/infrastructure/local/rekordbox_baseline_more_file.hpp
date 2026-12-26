@@ -293,8 +293,12 @@ struct GenresAfterCommit
     // its exact path, not only the ones this save changed: a Sync passes
     // all of them. A genre one library alone holds is never here.
     std::map<GenreTrack, std::string> agreed;
-    // The pathKeys whose genre this save changed and could not read back
-    // from both libraries after the commit: nothing is carried for them.
+    // The pathKeys nothing is carried for: a genre this save changed and
+    // could not read back from both libraries after the commit; and,
+    // written or not, a file whose export.pdb and Engine rows agree while
+    // OneLibrary's does not, or that is in both and could not be compared
+    // (unread, two spellings, an Engine path tied to two files). Where
+    // export.pdb and Engine differ, the recorded genre is carried.
     std::set<std::string> unknownKeys;
     // This save changed a genre: the record must move with it (a write, for
     // recordSave). `agreed` alone does not say so, as it lists every track.

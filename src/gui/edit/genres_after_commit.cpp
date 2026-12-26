@@ -121,7 +121,8 @@ infrastructure::local::GenresAfterCommit genresFrom(const GenreLibraries &librar
     {
         std::set<std::string> rekordboxSpellings;  // export.pdb's stick-relative paths
         std::vector<const std::string *> rekordbox;  // genres, export.pdb's rows
-        std::vector<const std::string *> others;     // OneLibrary's and Engine's rows
+        std::vector<const std::string *> oneLibrary;  // OneLibrary's rows
+        std::vector<const std::string *> engine;      // Engine's rows
         std::size_t engineRows = 0;
         bool unread = false;  // a row's genre could not be read (Track::genreUnread)
     };
@@ -141,7 +142,7 @@ infrastructure::local::GenresAfterCommit genresFrom(const GenreLibraries &librar
         for (const domain::Track &row : *libraries.oneLibrary) {
             if (const std::string key = keyOf(row.filePath); !key.empty()) {
                 File &file = files[key];
-                file.others.push_back(&row.genre);
+                file.oneLibrary.push_back(&row.genre);
                 file.unread = file.unread || row.genreUnread;
             }
         }
@@ -171,25 +172,41 @@ infrastructure::local::GenresAfterCommit genresFrom(const GenreLibraries &librar
         }
         if (!key.empty()) {
             File &file = files[key];
-            file.others.push_back(&row.genre);
+            file.engine.push_back(&row.genre);
             ++file.engineRows;
             file.unread = file.unread || row.genreUnread;
         }
     }
 
+    // A recorded genre is carried only where the planner, which compares
+    // export.pdb with Engine, had something to show: where those two differ
+    // (that difference is the question). Not where they agree and OneLibrary
+    // does not (rekordbox exported the Device Library only), nor where they
+    // could not be compared: carried there, the old genre would later read
+    // as "rekordbox changed it" over a genre set on the player again. Such
+    // files are forgotten, written or not.
     for (const auto &[key, file] : files) {
+        const bool inBoth = !file.rekordbox.empty() && file.engineRows != 0;
         if (file.rekordboxSpellings.size() != 1 || file.engineRows == 0 || file.unread || undecided.count(key) != 0) {
-            if (writtenKeys.count(key) != 0) {
+            // In both and still not compared: unread, two spellings, or an
+            // Engine path tied to two files.
+            if (writtenKeys.count(key) != 0 || inBoth) {
                 out.unknownKeys.insert(key);
             }
             continue;
         }
         const std::string folded = application::foldedGenre(*file.rekordbox.front());
         const auto same = [&](const std::string *genre) { return application::foldedGenre(*genre) == folded; };
-        if (std::all_of(file.rekordbox.begin(), file.rekordbox.end(), same)
-            && std::all_of(file.others.begin(), file.others.end(), same)) {
+        const bool rekordboxAndEngine = std::all_of(file.rekordbox.begin(), file.rekordbox.end(), same)
+            && std::all_of(file.engine.begin(), file.engine.end(), same);
+        if (!rekordboxAndEngine) {
+            continue;  // export.pdb and Engine differ: the recorded genre is carried
+        }
+        if (std::all_of(file.oneLibrary.begin(), file.oneLibrary.end(), same)) {
             out.agreed.emplace(infrastructure::local::GenreTrack{key, *file.rekordboxSpellings.begin()},
                                *file.rekordbox.front());
+        } else {
+            out.unknownKeys.insert(key);
         }
     }
     for (const std::string &key : writtenKeys) {
