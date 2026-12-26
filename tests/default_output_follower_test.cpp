@@ -43,10 +43,15 @@ bool waitFor(const std::function<bool()> &condition, int timeoutMs = seabass::te
 {
     QElapsedTimer timer;
     timer.start();
-    while (!condition() && timer.elapsed() < timeoutMs) {
+    // The answer that ends the wait is the one that counts: asked again, it
+    // may be another one, while the player gets its output anew.
+    while (!condition()) {
+        if (timer.elapsed() >= timeoutMs) {
+            return false;
+        }
         QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
     }
-    return condition();
+    return true;
 }
 
 // The rest of the test stands on what a wait waited for, and each of them
@@ -238,10 +243,8 @@ void run()
         check(player.position() >= position, "it did not start over");
         const qint64 back = player.position();
         await([&] { return player.position() > back + 500; }, "and goes on from there");
+        await([] { return streamIsOn("one"); }, "still on one");
     };
-    // On a busy machine with Qt's PulseAudio backend 2 of 150 runs failed
-    // here: the position stood still for good, with one stream on "one".
-    // Not explained yet (#483).
     playsOnOneFrom(moved);
 
     // Gone and back before anybody here looks: pactl is waited for without
