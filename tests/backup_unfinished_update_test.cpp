@@ -1014,6 +1014,11 @@ void firstBackupInAPartlyListedFolder()
     for (const bool readOnly : {false, true}) {
         Fixture f;
         writeFile(f.stick / one, std::string(4'000, 'o'));
+        // The database alone in its folder: the listing breaks off after
+        // the first entry, and which entry comes first is the filesystem's
+        // choice (on miro btrfs lists export.pdb first, tmpfs the newer
+        // exportLibrary.db).
+        fs::remove(f.stick / "PIONEER" / "rekordbox" / "export.pdb");
         int calls = 0;
         walkErrorForTesting = [&calls](WalkStep step, const std::string &path) {
             return step == WalkStep::List && path == "PIONEER/rekordbox/" && ++calls == 2
