@@ -1659,6 +1659,9 @@ TestCase {
                      + "Its file (12 MB) stays until you run Free Up Space. " + end},
             {tag: "no playlist, no size", plan: {libraries: ["Engine DJ"], playlists: [], megabytes: 0},
              detail: "It is taken out of Engine DJ. Its file stays until you run Free Up Space. " + end},
+            {tag: "one of two files of almost the same name", plan: {libraries: ["Engine DJ"], playlists: [], megabytes: 12, twin: true},
+             detail: "It is taken out of Engine DJ. Its file (12 MB) stays for now: another track has almost the same file name, "
+                     + "and Free Up Space keeps both files while that track is on the stick. " + end},
         ];
     }
     function test_theDeleteTrackQuestionSaysWhatGoes(data) {

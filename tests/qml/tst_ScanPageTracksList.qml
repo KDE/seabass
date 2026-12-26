@@ -1375,6 +1375,36 @@ TestCase {
         }
     }
 
+    // One of two files of almost the same name: Free Up Space keeps its file
+    // beside the other, so neither the question nor the summary says it goes.
+    function test_theFileOfOneOfTwoTwinsStaysForNow() {
+        const t = leftOverCopy();
+        const twins = stickFixture.plantTwinTracks(t.stick);
+        if (twins.length === 0) {
+            return;  // this disk takes both names for one file
+        }
+        const page = leftOverPage(t);
+        const browse = page.playlistEditController;
+        const dialog = findChild(page, "deleteTrackDialog");
+        verify(browse.planDeleteTrack(t.pioneer, t.engine, twins[0], "Twin"), browse.errorMessage);
+        tryCompare(dialog, "opened", true, 60000);
+        compare(dialog.plan.twin, true);
+        verify(findChild(dialog, "deleteTrackDetail").text.indexOf(" stays for now: another track has almost the same") > 0,
+               findChild(dialog, "deleteTrackDetail").text);
+        dialog.accept();
+        tryCompare(browse, "busy", false, 60000);
+        compare(browse.errorMessage, "");
+        const session = leftOverSession(t);
+        let summary = null;
+        const done = (result) => { summary = result; };
+        session.saveFinished.connect(done);
+        session.save();
+        tryVerify(() => summary !== null, 120000, "the save finishes");
+        session.saveFinished.disconnect(done);
+        compare(summary.error, "", JSON.stringify(summary));
+        compare(browse.lastSavedSummary, "\"Twin\" deleted from the stick, its file stays for now");
+    }
+
     // "Delete from Stick..." on one track, with the real controller: asked,
     // staged behind its other edits, taken back, kept over a crash, saved.
     function test_aTrackDeletedFromARealStick() {

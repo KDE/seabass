@@ -2759,8 +2759,10 @@ Page {
         headline: qsTr("Delete \"%1\" from this stick?").arg(plan.title ?? "")
         detailText: [
             qsTr("It is taken out of %1%2.").arg(deleteWithTracksDialog.names(plan.libraries ?? [])).arg(outOf),
-            (plan.megabytes ?? 0) > 0 ? qsTr("Its file (%1 MB) stays until you run Free Up Space.").arg(plan.megabytes)
-                                      : qsTr("Its file stays until you run Free Up Space."),
+            ((plan.megabytes ?? 0) > 0 ? qsTr("Its file (%1 MB)").arg(plan.megabytes) : qsTr("Its file"))
+                + ((plan.twin ?? false)
+                    ? qsTr(" stays for now: another track has almost the same file name, and Free Up Space keeps both files while that track is on the stick.")
+                    : qsTr(" stays until you run Free Up Space.")),
             qsTr("If rekordbox still has the track, its next export can bring it back."),
             qsTr("Nothing changes until you Save.")
         ].join(" ")

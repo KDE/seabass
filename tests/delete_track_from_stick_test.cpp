@@ -1103,6 +1103,8 @@ int main(int argc, char **argv)
 
             const SaveLoopResult result = save(stick, {deleteOne(stick, one)});
             requireLanded(result, "one of two");
+            require(result.info.join(QLatin1Char(' ')).contains(QStringLiteral("stays on the stick for now")),
+                    "one of two: Free Up Space keeps its file beside the other");
             const auto left = testing::rowsOnStick(stick.at);
             require(left == testing::withoutTitle(rows, "Composed") && left.size() + 3 == rows.size(),
                     "one of two: its three rows go, and no other");

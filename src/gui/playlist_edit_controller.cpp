@@ -488,6 +488,7 @@ bool PlaylistEditController::attachSession(const QString &rekordboxPath, const Q
                 m_appliedAlreadyIn.clear();
                 m_appliedReordered.clear();
                 m_appliedTrackDeletes.clear();
+                m_appliedTwinDelete = false;
                 if (m_lastSavedSummary != described) {
                     m_lastSavedSummary = described;
                     emit lastSavedSummaryChanged();
@@ -3231,6 +3232,8 @@ bool PlaylistEditController::planDeleteTrack(const QString &rekordboxPath, const
                                  {QStringLiteral("libraries"), libraries},
                                  {QStringLiteral("playlists"), shown},
                                  {QStringLiteral("named"), named},
+                                 // Beside which Free Up Space keeps the file.
+                                 {QStringLiteral("twin"), !plan.entry.otherFiles.empty()},
                                  {QStringLiteral("megabytes"), static_cast<int>((plan.bytes + 1024 * 1024 - 1) / (1024 * 1024))}});
     });
 }
@@ -4340,6 +4343,8 @@ void PlaylistEditController::noteApplied(const QString &changeId)
         if (const auto it = m_requests.find(changeId);
             it != m_requests.end() && !(m_session && m_session->lastSkippedIds().contains(changeId))) {
             m_appliedTrackDeletes << it->second.title;
+            const std::string file = it->second.file.toStdString();
+            m_appliedTwinDelete = m_appliedTwinDelete || changeId == DeleteTracksChange::idForTrack(file, true);
         }
         return;
     }
@@ -4484,10 +4489,10 @@ QString PlaylistEditController::describeApplied() const
     if (n == 0) {
         return playlists;
     }
+    const QString until = m_appliedTwinDelete ? QStringLiteral("for now") : QStringLiteral("until you run Free Up Space");
     const QString deleted =
-        n == 1 ? QStringLiteral("\"%1\" deleted from the stick, its file stays until you run Free Up Space")
-                     .arg(m_appliedTrackDeletes.front())
-               : QStringLiteral("%1 tracks deleted from the stick, their files stay until you run Free Up Space").arg(n);
+        n == 1 ? QStringLiteral("\"%1\" deleted from the stick, its file stays %2").arg(m_appliedTrackDeletes.front(), until)
+               : QStringLiteral("%1 tracks deleted from the stick, their files stay %2").arg(n).arg(until);
     return playlists.isEmpty() ? deleted : playlists + QStringLiteral("; ") + deleted;
 }
 

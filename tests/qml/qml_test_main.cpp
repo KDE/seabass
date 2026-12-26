@@ -177,6 +177,7 @@
 #include <sqlite3.h>
 #include <iterator>
 #include "../engine_rates_fixture.hpp"
+#include "../twin_files_fixture.hpp"
 #include "infrastructure/long_paths.hpp"
 // Last: on Windows it brings in windows.h's macros, which the headers
 // above need not meet.
@@ -3140,6 +3141,25 @@ public:
             qWarning() << "addOneLibraryRow:" << e.what();
         }
         return false;
+    }
+
+    // Two files whose names differ only in how the accent is written, each
+    // a track of export.pdb: their paths. Empty where the disk takes both
+    // names for one.
+    Q_INVOKABLE QStringList plantTwinTracks(const QString &stickRoot)
+    {
+        namespace testing = seabass::testing;
+        testing::EngineChangeStick stick;
+        stick.root = seabass::gui::pathFromQString(stickRoot);
+        stick.pioneer = stick.root / "PIONEER";
+        QStringList files;
+        if (const auto twins = testing::makeTwinFiles(stick.root, "twin")) {
+            for (const std::string &relative : {twins->composed, twins->decomposed}) {
+                testing::plantRekordboxRow(stick, relative, "Twin");
+                files << seabass::gui::pathToQString(stick.root / seabass::pathFromUtf8(relative));
+            }
+        }
+        return files;
     }
 
     // A playlist entry for `file` in export.pdb's playlist `name` alone,

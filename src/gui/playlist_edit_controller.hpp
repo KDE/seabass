@@ -792,6 +792,9 @@ private:
     std::set<QString> m_appliedReordered;
     // The titles of the tracks deleteTrack() took off the stick.
     QStringList m_appliedTrackDeletes;
+    // One of them has a twin: another file of almost the same name, beside
+    // which Free Up Space keeps it.
+    bool m_appliedTwinDelete = false;
     QString describeReordered(const QString &leaving) const;
     void noteWhere(const QString &kind, const QString &subject, const QString &ownName, const QString &parentTitles);
     QString m_lastSavedSummary;

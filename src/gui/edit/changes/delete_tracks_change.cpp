@@ -561,7 +561,12 @@ ChangeOutcome DeleteTracksChange::apply(SaveContext &ctx)
                                               : removedFrom[i] == "onelibrary" ? infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer)
                                                                                 : exportPdbOf(pioneer));
             manifest.append(pending);
-            if (deletedFiles.empty() && m_playlistsNamed) {
+            if (deletedFiles.empty() && m_playlistsNamed && !e->otherFiles.empty()) {
+                // Free Up Space goes by the path key, which the two share.
+                ctx.addSummaryInfo(QStringLiteral("The file of a deleted track stays on the stick for now: Free Up Space keeps "
+                                                  "it while another track has almost the same file name."),
+                                   QStringLiteral("the file stays for now"));
+            } else if (deletedFiles.empty() && m_playlistsNamed) {
                 ctx.addSummaryInfo(QStringLiteral("The file of a deleted track stays on the stick until you run Free Up Space."),
                                    QStringLiteral("the file stays until you run Free Up Space"));
             }
