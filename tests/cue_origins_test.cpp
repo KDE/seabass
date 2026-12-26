@@ -1858,6 +1858,84 @@ void skippedWritesNothing(const std::string &name, const Stick &stick, const Pat
     check(!fs::exists(recordFile), name + ": and nothing is recorded");
 }
 
+// Records the move of the row's cues through a save, as Align does.
+class RecordMoveForTest : public AlignCuesChange
+{
+public:
+    RecordMoveForTest(std::string catalog, Track row, std::vector<CuePoint> before, std::vector<CuePoint> after)
+        : AlignCuesChange(QString::fromStdString(catalog), row, {}, 0.0, 1)
+        , m_catalog(std::move(catalog))
+        , m_row(std::move(row))
+        , m_before(std::move(before))
+        , m_after(std::move(after))
+    {
+    }
+    QString id() const override { return QStringLiteral("record-move"); }
+    std::vector<BackupTarget> filesToBackup(SaveContext &) const override { return {}; }
+    QStringList formatsTouched() const override { return {QStringLiteral("rekordbox")}; }
+    ChangeOutcome apply(SaveContext &ctx) override
+    {
+        recordCueMoves(ctx, m_catalog, m_row, "rekordbox", m_before, m_after, "align-cues");
+        return ChangeOutcome::success();
+    }
+
+private:
+    std::string m_catalog;
+    Track m_row;
+    std::vector<CuePoint> m_before;
+    std::vector<CuePoint> m_after;
+};
+
+// #487: the path key composes a Korean name a Mac lists in jamo since
+// 2fc51b528. The record a Seabass before it kept of such a name, under the
+// old key and in that key's file, is the name's record all the same: a save
+// and a sync go on from it, where the cue was first, and a save leaves it
+// under today's key only.
+void koreanOldKey()
+{
+    const std::string jamo = "\xE1\x84\x92\xE1\x85\xA1\xE1\x86\xAB";  // "한" as a Mac lists it
+    for (const bool throughSave : {true, false}) {
+        const std::string what = std::string("korean old key, ") + (throughSave ? "a save" : "a sync");
+        const Stick stick = freshStick(throughSave ? "korean_old_key_save" : "korean_old_key_sync");
+        Track row;
+        row.format = "rekordbox";
+        row.filePath = stick.str() + "/Contents/" + jamo + ".mp3";
+        row.analysisFile = "/PIONEER/USBANLZ/P000/0000/ANLZ0000.DAT";
+        const std::string key = cueOriginsKeyOf(stick.pioneer(), row);
+        const std::string oldKey = "contents/" + jamo + ".mp3";
+        if (key == oldKey) {
+            return check(false, what + ": setup: the key does not compose jamo");
+        }
+        local::StickCueOriginsStore(stick.root)
+            .keep(domain::withCueMoves(CueOrigins{oldKey, "/Contents/" + jamo + ".mp3", {}},
+                                       throughSave ? std::string("rekordbox") : cueOriginsLibraryOf(row.format, row.analysisFile),
+                                       {hot(1, 1000.0)}, {hot(1, 1004.0)}, "align-cues", 1));
+        if (throughSave) {
+            const SaveLoopResult result =
+                save(stick, {std::make_shared<RecordMoveForTest>(stick.pioneer(), row, std::vector{hot(1, 1004.0)},
+                                                                 std::vector{hot(1, 1010.0)})});
+            check(result.error.isEmpty(), what + ": the save failed: " + result.error.toStdString());
+        } else {
+            local::recordCueMovesNow(stick.pioneer(), row, {hot(1, 1004.0)}, {hot(1, 1010.0)}, "sync");
+        }
+        const local::CueOriginsLookup now = local::StickCueOriginsStore(stick.root).find(key);
+        // A sync keeps both places until the cue is written (cueOriginsAhead()).
+        check(now.status == local::CueOriginsLookup::Status::Found && !now.record.cues.empty()
+                  && (now.record.cues.size() == 1 || !throughSave)
+                  && std::all_of(now.record.cues.begin(), now.record.cues.end(),
+                                 [](const CueOrigin &line) { return line.origin.positionMs == 1000.0; }),
+              what + ": the record does not go on from where the cue was first: "
+                  + (now.status == local::CueOriginsLookup::Status::Found ? describe(now.record) : now.error));
+        if (throughSave) {
+            const fs::path oldFile = local::cueOriginsFile(stick.root, oldKey);
+            const bool oldGone = !fs::exists(oldFile)
+                || local::lookupCueOrigins(local::parseCueOriginsFile(readAll(oldFile)), oldKey).status
+                       == local::CueOriginsLookup::Status::None;
+            check(oldGone, what + ": the record under the old key is still there");
+        }
+    }
+}
+
 // Has the save write Engine's m.db in a scratch copy, as one of many
 // changes to a small library does.
 class ScratchCopyForTest : public AlignCuesChange
@@ -4780,6 +4858,8 @@ int main(int argc, char **argv)
         beforeByDat();
     } else if (which == "file") {
         file();
+    } else if (which == "korean-old-key") {
+        koreanOldKey();
     } else if (which == "align-rekordbox") {
         alignRekordbox();
     } else if (which == "align-engine") {
