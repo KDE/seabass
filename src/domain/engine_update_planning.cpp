@@ -931,10 +931,21 @@ private:
             }
             if (duplicateKeys.count(key)) {
                 const auto &rows = eByKey.at(key);
+                const bool maybeTwoTracks = std::any_of(rows.begin(), rows.end(), [&rows](const Track *row) {
+                    return accentsWrittenOtherwise(rows.front()->filePath, row->filePath);
+                });
                 EngineUpdateConflict conflict;
                 conflict.header = makeHeader(itemKeyText, false, true, EngineUpdateReason::DuplicateEngineRows,
-                                             engineName + " lists this file " + std::to_string(rows.size())
-                                                 + " times: Clean Up first",
+                                             engineName + " lists "
+                                                 + (maybeTwoTracks
+                                                        ? std::to_string(rows.size())
+                                                              + " tracks with almost this file name, and Seabass cannot "
+                                                                "tell whether they are one track. If one of them is "
+                                                                "missing its file, settle that in Library Health and "
+                                                                "Save. If it is one track listed twice, use Clean Up. "
+                                                                "Then sync again"
+                                                        : "this file " + std::to_string(rows.size())
+                                                              + " times: Clean Up first"),
                                              state);
                 conflict.pathKey = key;
                 // A refusal: no buttons, the reason says what to do.
@@ -992,13 +1003,19 @@ private:
             remove.pathKey = key;
             remove.playlistCount = static_cast<int>(e->playlists.size());
             if (base) {
-                if (b && in.recordUnsureKeys.count(key)) {
+                const bool recordedApart = in.recordedApartKeys.count(key) > 0;
+                if (b && (recordedApart || in.recordUnsureKeys.count(key))) {
                     remove.header = makeHeader(itemKeyText, true, false, EngineUpdateReason::RecordedFileUnsure,
                                                "Remove it from " + engineName, state);
                     EngineUpdateConflict conflict;
                     conflict.header = makeHeader(itemKeyText, false, true, EngineUpdateReason::RecordedFileUnsure,
-                                                 changer() + " removed a track with almost this file name" + since()
-                                                     + ". Seabass cannot tell whether it was this one",
+                                                 recordedApart
+                                                     ? "rekordbox no longer lists this track. When Seabass last "
+                                                       "recorded the stick, it was one of two tracks with almost the "
+                                                       "same file name, and the stick no longer has both files. "
+                                                       "Remove it if you no longer want it, or keep it"
+                                                     : changer() + " removed a track with almost this file name" + since()
+                                                           + ". Seabass cannot tell whether it was this one",
                                                  state);
                     conflict.pathKey = key;
                     conflict.rekordboxSide = "Remove this track from " + engineName;

@@ -29,7 +29,7 @@ struct Spellings
 {
     std::vector<std::string> library;
     std::vector<std::string> recordOnly;
-    bool libraryRecorded = false;  // the record has one of the library's too
+    std::vector<std::string> recordedToo;  // those of the library's the record has
 };
 
 bool opens(const std::string &file)
@@ -39,6 +39,55 @@ bool opens(const std::string &file)
     } catch (const std::exception &) {
         return false;
     }
+}
+
+struct RecordedTrack
+{
+    std::vector<std::string> paths;
+    bool listed = false;  // a library has it
+};
+
+// The tracks the record has under one key, where the forms of an accent say
+// they are several, each with the libraries' spellings of it. None where two
+// of them open, which are then one file; nor where a library has a form that
+// the record lacks.
+std::vector<RecordedTrack> tracksOfRecord(const Spellings &spellings,
+                                          const std::function<std::string(const std::string &)> &onStick)
+{
+    std::vector<RecordedTrack> tracks;
+    const auto trackOf = [&tracks](const std::string &path) {
+        return std::find_if(tracks.begin(), tracks.end(), [&path](const RecordedTrack &track) {
+            return !domain::accentsWrittenOtherwise(track.paths.front(), path);
+        });
+    };
+    for (const auto *recorded : {&spellings.recordedToo, &spellings.recordOnly}) {
+        for (const std::string &path : *recorded) {
+            if (const auto track = trackOf(path); track != tracks.end()) {
+                track->paths.push_back(path);
+            } else {
+                tracks.push_back(RecordedTrack{{path}, false});
+            }
+        }
+    }
+    if (tracks.size() < 2) {
+        return {};
+    }
+    const auto there = std::count_if(tracks.begin(), tracks.end(), [&onStick](const RecordedTrack &track) {
+        return std::any_of(track.paths.begin(), track.paths.end(),
+                           [&onStick](const std::string &path) { return opens(onStick(path)); });
+    });
+    if (there > 1) {
+        return {};
+    }
+    for (const std::string &path : spellings.library) {
+        const auto track = trackOf(path);
+        if (track == tracks.end()) {
+            return {};
+        }
+        track->paths.push_back(path);
+        track->listed = true;
+    }
+    return tracks;
 }
 
 }  // namespace
@@ -54,13 +103,13 @@ StickTrackKeys::StickTrackKeys(const std::string &stickRoot, const std::vector<s
         }
     }
     std::unordered_set<std::string> seenRecorded;
-    std::vector<std::string> recordedToo;
+    std::vector<std::string> inBoth;
     for (const std::string &path : recorded) {
         if (path.empty() || !seenRecorded.insert(path).second) {
             continue;
         }
         if (seen.count(path)) {
-            recordedToo.push_back(path);
+            inBoth.push_back(path);
         } else if (const auto it = byKey.find(normalizedPathKey(path)); it != byKey.end()) {
             it->second.recordOnly.push_back(path);
         }
@@ -71,9 +120,9 @@ StickTrackKeys::StickTrackKeys(const std::string &stickRoot, const std::vector<s
     if (byKey.empty()) {
         return;
     }
-    for (const std::string &path : recordedToo) {
+    for (const std::string &path : inBoth) {
         if (const auto it = byKey.find(normalizedPathKey(path)); it != byKey.end()) {
-            it->second.libraryRecorded = true;
+            it->second.recordedToo.push_back(path);
         }
     }
 
@@ -119,6 +168,22 @@ StickTrackKeys::StickTrackKeys(const std::string &stickRoot, const std::vector<s
             m_unsure.insert(key);
             continue;
         }
+        if (byFile.size() == 1) {
+            const std::vector<RecordedTrack> tracks = tracksOfRecord(spellings, onStick);
+            const auto listed = std::count_if(tracks.begin(), tracks.end(), [](const RecordedTrack &t) { return t.listed; });
+            for (const RecordedTrack &track : tracks) {
+                const std::string &own = *std::min_element(track.paths.begin(), track.paths.end());
+                for (const std::string &path : track.paths) {
+                    m_ownKeys[path] = own;
+                }
+                if (listed > 1 && track.listed) {
+                    m_recordedApart.insert(own);
+                }
+            }
+            if (!tracks.empty()) {
+                continue;
+            }
+        }
         const auto keyOfFile = [&byFile](std::size_t file) {
             const auto &paths = byFile.at(file);
             return *std::min_element(paths.begin(), paths.end());
@@ -154,8 +219,12 @@ StickTrackKeys::StickTrackKeys(const std::string &stickRoot, const std::vector<s
                 notTold || (domain::accentsWrittenOtherwise(file, there) && !opens(file) && opens(there));
             if (!maybeAnother) {
                 recordedAlike.push_back(path);
-            } else if (!spellings.libraryRecorded) {
+            } else if (spellings.recordedToo.empty()) {
                 m_recordUnsure.insert(key);
+            } else {
+                // The libraries' one has a record of its own.
+                m_ownKeys[path] = path;
+                apart = true;
             }
         }
         if (!apart) {

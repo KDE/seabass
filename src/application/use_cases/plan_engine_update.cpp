@@ -115,6 +115,7 @@ domain::EngineUpdateInput buildEngineUpdateInput(std::vector<domain::Track> reko
     };
     in.unsureKeys = facts.trackKeys->unsure();
     in.recordUnsureKeys = facts.trackKeys->recordUnsure();
+    in.recordedApartKeys = facts.trackKeys->recordedApart();
     in.pathKeyOf = trackKeyFunction(std::move(facts.trackKeys));
     in.fileExists = std::move(facts.fileExists);
     in.stickFiles = &SyncLibraries::stickFiles();

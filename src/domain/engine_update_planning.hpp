@@ -156,8 +156,9 @@ enum class EngineUpdateReason {
     // say which of them rekordbox and Engine mean (#474): a refusal.
     FilesNotTold,
     // rekordbox dropped the recorded file, and Engine's row may be of
-    // another one of nearly that name: conflict, the row stays unless the
-    // DJ takes it out.
+    // another one of nearly that name, or the record has two such tracks and
+    // the stick not both files: conflict, the row stays unless the DJ takes
+    // it out.
     RecordedFileUnsure,
 };
 
@@ -594,6 +595,9 @@ struct EngineUpdateInput
     // planned.
     std::set<std::string> unsureKeys;
     std::set<std::string> recordUnsureKeys;
+    // Those two tracks only by the record, one of their files gone: what
+    // rekordbox no longer lists of them is asked about too.
+    std::set<std::string> recordedApartKeys;
 };
 
 // #361: Engine's playlist that holds tracks and playlists at once is a

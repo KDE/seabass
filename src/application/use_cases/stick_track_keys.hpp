@@ -22,7 +22,8 @@ namespace seabass::application
 // each, the path as it is spelled. The stick is asked only about a key that
 // is spelled in more than one way, once; a library spelled alike everywhere
 // costs no look at it. A file that is not there, or that only one spelling
-// opens, stays one track.
+// opens, stays one track, unless the record has it in both forms of an accent
+// and not both open: it had two files then, and each keeps a key of its own.
 //
 // Where the stick cannot tell, the key stays the shared one and is listed in
 // unsure(), or in recordUnsure() when only the record is spelled otherwise.
@@ -47,11 +48,15 @@ public:
     // Keys whose recorded track may have been another file than the one the
     // libraries have: what the record says of it is no reason to remove it.
     const std::set<std::string> &recordUnsure() const { return m_recordUnsure; }
+    // Keys told apart by the record alone, where the libraries have more than
+    // one of them: two tracks, or one file that was recorded twice.
+    const std::set<std::string> &recordedApart() const { return m_recordedApart; }
 
 private:
     std::unordered_map<std::string, std::string> m_ownKeys;  // by path, where it is not normalizedPathKey
     std::set<std::string> m_unsure;
     std::set<std::string> m_recordUnsure;
+    std::set<std::string> m_recordedApart;
 };
 
 // keyOf() as the function the planner and the record take; normalizedPathKey
