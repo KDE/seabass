@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
+#include "infrastructure/paths/track_path_hook.hpp"
 
 #include <chrono>
 #include <filesystem>
@@ -313,8 +314,12 @@ std::vector<Track> OneLibraryReader::readCatalog(application::ProgressReporter &
             // throw for bytes that are not valid UTF-8. One track with an
             // undecodable path must not take down the whole scan.
             try {
+                if (pathUnreadableForTesting && pathUnreadableForTesting("onelibrary", track.sourceId)) {
+                    throw std::runtime_error("made unreadable");
+                }
                 track.filePath = rekordbox::trackFilePathOnStick(stickRoot, relPath);
             } catch (const std::exception &e) {
+                track.pathUnread = true;
                 m_progress->warn("content_id=" + track.sourceId + ": file path unreadable (" + e.what() + ")");
             }
         }

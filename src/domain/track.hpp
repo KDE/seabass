@@ -159,6 +159,9 @@ struct Track
     // malformed), which is counted, never passed as agreeing.
     enum class CueListsCheck { NotChecked, Examined, Disagree, Unreadable };
     CueListsCheck cueLists = CueListsCheck::NotChecked;
+    // The row names a file but its path could not be read, so filePath is
+    // empty. No file may be deleted as unneeded while such a row exists.
+    bool pathUnread = false;
     // Non-empty (e.g. "TIDAL") if this track is a streaming-service link
     // rather than a local file, Engine only, set via a raw-SQL read of
     // Track.streamingSource (libdjinterop's public API doesn't expose

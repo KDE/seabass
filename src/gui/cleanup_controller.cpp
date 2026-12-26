@@ -636,8 +636,18 @@ namespace
 // confirms is genuinely orphaned, and clears exactly those from the
 // pending-deletions manifest. Entries still referenced are left
 // untouched on disk and in the manifest either way.
+// A library's name as the app says it.
+QString libraryName(const std::string &format)
+{
+    return format == "engine"  ? QStringLiteral("Engine DJ")
+        : format == "rekordbox" ? QStringLiteral("rekordbox")
+                                : QStringLiteral("OneLibrary");
+}
+
+// librariesSeen: the formats on the stick when the page read it.
 PendingDeletionApplyResult runDeletePendingTask(QString format, QString path,
                                                  std::vector<infrastructure::cleanup::PendingDeletion> selected,
+                                                 std::vector<std::string> librariesSeen,
                                                  std::shared_ptr<QtProgressReporter> reporter,
                                                  application::CancellationToken cancel)
 {
@@ -670,11 +680,34 @@ PendingDeletionApplyResult runDeletePendingTask(QString format, QString path,
                                              readUnits ? *readUnits + selected.size() : 0);
         auto stickCatalogs = readAllStickCatalogs(path.toStdString(), progress, cancel);
         if (!stickCatalogs.failed.empty()) {
+            const auto unlookable = stickCatalogs.whyUnlookable.find(stickCatalogs.failed.front());
+            const QString why = unlookable == stickCatalogs.whyUnlookable.end()
+                ? QString()
+                : QStringLiteral(" (%1)").arg(QString::fromStdString(unlookable->second));
             result.errorMessage =
-                QString("Can't safely delete: this stick has a %1 library that could not be read, so there is no "
+                QString("Can't safely delete: this stick has a %1 library that could not be read%2, so there is no "
                         "way to tell whether it still needs these files. Nothing was deleted.")
-                    .arg(QString::fromStdString(stickCatalogs.failed.front()));
+                    .arg(libraryName(stickCatalogs.failed.front()), why);
             return result;
+        }
+        const std::vector<std::string> partly = stickCatalogs.catalogs.withUnreadPaths();
+        if (!partly.empty()) {
+            result.errorMessage =
+                QString("Can't safely delete: not every file path in the %1 library on this stick could be read, so "
+                        "there is no way to tell whether it still needs these files. Nothing was deleted.")
+                    .arg(libraryName(partly.front()));
+            return result;
+        }
+        const std::vector<std::string> present = stickCatalogs.catalogs.present();
+        for (const std::string &seen : librariesSeen) {
+            if (std::find(present.begin(), present.end(), seen) == present.end()) {
+                result.errorMessage =
+                    QString("Can't safely delete: the %1 library was on this stick when this page was opened and is "
+                            "not there now, so there is no way to tell whether it still needs these files. Nothing "
+                            "was deleted.")
+                        .arg(libraryName(seen));
+                return result;
+            }
         }
 
         const std::string deletionRoot = infrastructure::paths::stickRootForCatalogPath(path.toStdString());
@@ -1235,6 +1268,7 @@ void CleanupController::scan(const QString &format, const QString &path, const Q
 {
     m_format = format;
     m_path = path;
+    m_librariesAtLoad = stickLibrariesPresent(path.toStdString());
     m_playlistName = playlistName;
     m_searchQuery = searchQuery;
     attachSession();
@@ -1250,6 +1284,7 @@ void CleanupController::loadPendingDeletionsOnly(const QString &format, const QS
 {
     m_format = format;
     m_path = path;
+    m_librariesAtLoad = stickLibrariesPresent(path.toStdString());
     attachSession();
     refreshPendingDeletions();  // which lists the stale backups too
 }
@@ -1270,6 +1305,7 @@ void CleanupController::planManualMerge(const QString &format, const QString &pa
     }
     m_format = format;
     m_path = path;
+    m_librariesAtLoad = stickLibrariesPresent(path.toStdString());
     attachSession();
     setErrorMessage({});
     // Also cleared here (unlike rescan(), which never needs to): a
@@ -1890,9 +1926,9 @@ void CleanupController::deleteSelectedPendingFiles()
     // Awake while files are deleted from the stick: see SleepInhibitor.
     auto keepAwake = SleepInhibitor::hold(QStringLiteral("Deleting files from a USB stick"));
     m_pendingWriteWatcher.setFuture(QtConcurrent::run(
-        [keepAwake, format = m_format, path = m_path, selected = std::move(selected), reporter = makeReporter([] { return true; }),
+        [keepAwake, format = m_format, path = m_path, selected = std::move(selected), seen = m_librariesAtLoad, reporter = makeReporter([] { return true; }),
          cancel = m_pendingDeleteCancel]() mutable {
-            return runDeletePendingTask(format, path, std::move(selected), reporter, cancel);
+            return runDeletePendingTask(format, path, std::move(selected), seen, reporter, cancel);
         }));
 }
 

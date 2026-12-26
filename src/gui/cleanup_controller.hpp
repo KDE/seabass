@@ -605,6 +605,7 @@ private:
     bool m_pruning = false;
     bool m_listingStaleBackups = false;
     QString m_format;
+    std::vector<std::string> m_librariesAtLoad;  // stickLibrariesPresent()
     QString m_playlistName;
     QStringList m_playlistNames;
     QString m_searchQuery;

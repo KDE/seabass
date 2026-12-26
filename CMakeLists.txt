@@ -600,6 +600,7 @@ add_library(seabass_core STATIC
     src/infrastructure/engine/libdjinterop_engine_anonymizer.cpp
     src/infrastructure/media/media_factory.cpp
     src/infrastructure/media/stick_root_scan.cpp
+    src/infrastructure/paths/absence_check.cpp
     src/infrastructure/paths/read_access.cpp
     src/infrastructure/backup/filesystem_backup_store.cpp
     src/infrastructure/backup/stick_space.cpp
@@ -3178,6 +3179,19 @@ if(TARGET seabass_edit)
     target_link_libraries(cleanup_prune_stale_backups_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core Qt6::Concurrent Qt6::Qml Qt6::Test)
     add_test(NAME cleanup_prune_stale_backups_test COMMAND cleanup_prune_stale_backups_test)
     set_tests_properties(cleanup_prune_stale_backups_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
+
+    # Free Up Space's delete with a library not there, not looked at or not
+    # read whole.
+    add_executable(free_up_space_unread_library_test
+        src/gui/cleanup_controller.cpp
+        src/gui/stick_catalogs.cpp
+        tests/free_up_space_unread_library_test.cpp
+    )
+    target_include_directories(free_up_space_unread_library_test PRIVATE src tests)
+    target_link_libraries(free_up_space_unread_library_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core Qt6::Concurrent Qt6::Qml Qt6::Test)
+    add_test(NAME free_up_space_unread_library_test
+        COMMAND free_up_space_unread_library_test ${CMAKE_SOURCE_DIR}/tests/fixtures/one_stick_two_catalogs)
+    set_tests_properties(free_up_space_unread_library_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
 
     # Clean Up never keeps or offers a row that names no file (#427).
     add_executable(cleanup_row_without_path_test

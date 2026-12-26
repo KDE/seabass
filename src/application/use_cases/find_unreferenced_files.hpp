@@ -47,6 +47,10 @@ struct CatalogTracks
 
     // Names of the catalogs actually supplied, in a fixed order.
     std::vector<std::string> present() const;
+
+    // Names of the catalogs with a row whose file path could not be read:
+    // what they need is known only in part.
+    std::vector<std::string> withUnreadPaths() const;
 };
 
 struct UnreferencedFileScan

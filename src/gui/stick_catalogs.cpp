@@ -11,6 +11,7 @@
 #include "gui/library_catalog_cache.hpp"
 #include "infrastructure/engine/engine_library_layout.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
+#include "infrastructure/paths/presence.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/library_catalog_mtime.hpp"
 #include "infrastructure/stick_backup/stick_tree_walker.hpp"
@@ -20,6 +21,41 @@ namespace seabass::gui
 {
 
 namespace fs = std::filesystem;
+
+namespace
+{
+
+// A database that cannot be looked at (an I/O error) is not one that is not
+// there: std::filesystem::exists() says false for both.
+infrastructure::Looked lookForLibrary(const std::string &format, const fs::path &root)
+{
+    const fs::path rekordbox = root / "PIONEER" / "rekordbox";
+    infrastructure::Looked looked = infrastructure::lookAt(
+        format == "rekordbox" ? rekordbox / "export.pdb"
+            : format == "engine" ? infrastructure::engine::engineMainDatabasePath(root)
+                                 : rekordbox / "exportLibrary.db");
+    // As OneLibraryCueWriter::existsFor(): only a file is a OneLibrary.
+    if (format == "onelibrary" && !looked.isFile() && !looked.cannotTell()) {
+        looked.presence = infrastructure::Presence::NotThere;
+    }
+    return looked;
+}
+
+}  // namespace
+
+std::vector<std::string> stickLibrariesPresent(const std::string &libraryPath)
+{
+    std::vector<std::string> present;
+    if (libraryPath.empty()) {
+        return present;
+    }
+    for (const char *format : {"rekordbox", "engine", "onelibrary"}) {
+        if (!lookForLibrary(format, pathFromUtf8(libraryPath).parent_path()).notThere()) {
+            present.emplace_back(format);
+        }
+    }
+    return present;
+}
 
 StickCatalogRead readAllStickCatalogs(const std::string &libraryPath, application::ProgressReporter &progress,
                                         const application::CancellationToken &cancel)
@@ -43,14 +79,22 @@ StickCatalogRead readAllStickCatalogs(const std::string &libraryPath, applicatio
         }
     };
 
-    std::error_code ec;
-    if (fs::exists(pioneerRoot / "rekordbox" / "export.pdb", ec)) {
+    auto there = [&](const char *format) {
+        const infrastructure::Looked looked = lookForLibrary(format, root);
+        if (looked.cannotTell()) {
+            result.failed.emplace_back(format);
+            result.whyUnlookable[format] = looked.error.message();
+        }
+        return looked.presence == infrastructure::Presence::There;
+    };
+
+    if (there("rekordbox")) {
         read("rekordbox", pathToUtf8(pioneerRoot), result.catalogs.rekordbox);
     }
-    if (fs::exists(infrastructure::engine::engineMainDatabasePath(root), ec)) {
+    if (there("engine")) {
         read("engine", pathToUtf8(infrastructure::engine::engineLibraryPath(root)), result.catalogs.engine);
     }
-    if (infrastructure::onelibrary::OneLibraryCueWriter::existsFor(pathToUtf8(pioneerRoot))) {
+    if (there("onelibrary")) {
         read("onelibrary", pathToUtf8(pioneerRoot), result.catalogs.oneLibrary);
     }
     return result;

@@ -11,6 +11,7 @@
 #include "infrastructure/hashing/sha1.hpp"
 #include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/paths/track_path_hook.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
 #include <algorithm>
@@ -1016,6 +1017,7 @@ std::vector<domain::Track> LibdjinteropEngineReader::readTracks()
         // 53,000 such stats and 0.6 s of a warm read. snapshot() reads
         // the row once and hands every field back.
         djinterop::track_snapshot snap;
+        bool byGetters = false;
         try {
             snap = tr.snapshot();
         } catch (const std::exception &e) {
@@ -1027,6 +1029,11 @@ std::vector<domain::Track> LibdjinteropEngineReader::readTracks()
             // only itself.
             m_progress->warn("track id=" + std::to_string(id) + ": read field by field (" + e.what() + ")");
             snap = snapshotFromGetters(*m_progress, tr);
+            byGetters = true;
+        }
+        if (pathUnreadableForTesting && pathUnreadableForTesting("engine", std::to_string(id))) {
+            snap.relative_path.reset();
+            byGetters = true;
         }
         domain::Track track;
         track.sourceId = std::to_string(id);
@@ -1052,6 +1059,8 @@ std::vector<domain::Track> LibdjinteropEngineReader::readTracks()
             auto resolved = pathFromUtf8(m_engineLibraryPath) / pathFromUtf8(relative);
             return pathToUtf8(resolved.lexically_normal());
         });
+        track.pathUnread = track.filePath.empty()
+            && (!snap.relative_path.value_or("").empty() || (byGetters && !snap.relative_path));
         // No size: Engine does not record one, and a stat per audio file
         // is a stage of its own (application::fillFileSizes).
         track.bpm = snap.bpm.value_or(0.0);

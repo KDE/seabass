@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -27,7 +28,14 @@ struct StickCatalogRead
     // protects". A caller about to delete files must refuse on a
     // non-empty list rather than proceed with partial knowledge.
     std::vector<std::string> failed;
+
+    // Why, by format, for those whose database could not even be looked at.
+    std::map<std::string, std::string> whyUnlookable;
 };
+
+// The formats whose database is on the stick, or may be: rekordbox, engine,
+// onelibrary. Looks only, reads nothing.
+std::vector<std::string> stickLibrariesPresent(const std::string &libraryPath);
 
 // Reads every catalog present on the stick that `libraryPath` belongs
 // to -- rekordbox, Engine and OneLibrary alike -- regardless of which
