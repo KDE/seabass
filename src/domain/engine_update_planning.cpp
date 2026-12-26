@@ -3815,14 +3815,20 @@ private:
             c.rekordboxSide = r.genre.empty()
                 ? "Clear the genre in " + engineName + " (rekordbox has none)"
                 : "Set the genre in " + engineName + " to " + shortQuoted(r.genre) + " (rekordbox's)";
-            c.engineSide = e.genreUnread  ? "Leave " + engineName + "'s genre as it is"
-                : e.genre.empty() ? "Leave " + engineName + " without a genre"
-                                  : "Keep " + engineName + "'s genre " + shortQuoted(e.genre);
+            c.engineSide = e.genre.empty() ? "Leave " + engineName + " without a genre"
+                                           : "Keep " + engineName + "'s genre " + shortQuoted(e.genre);
             c.rekordboxChoice.emplace_back(genreToEngine(key, r, e, true, reason, c.rekordboxSide));
             out.conflicts.push_back(std::move(c));
         };
+        // Engine's genre unread: the save writes only over the genre the
+        // page read (RestoreMetadataChange), so there is nothing to offer.
         if (e.genreUnread) {
-            ask(EngineUpdateReason::OriginUnknown, engineName + "'s genre of this track could not be read");
+            EngineOwnItem kept;
+            kept.engine = e;
+            kept.header = makeHeader(genreItemKey(key), false, false, EngineUpdateReason::OriginUnknown,
+                                     engineName + "'s genre of this track could not be read, and is left as it is",
+                                     "genre:" + rf);
+            out.engineOwnKept.push_back(std::move(kept));
             return;
         }
         std::optional<std::string> recorded;

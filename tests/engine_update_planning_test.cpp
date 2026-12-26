@@ -4515,8 +4515,9 @@ int main()
         declinedA.declined[genreItemKey("music/a.mp3")] = a->header.rekordboxState;
         assert(genreRows(planGenres(w, declinedA, true, recorded).metadataToEngine) == 0);
 
-        // A genre a library could not read: never ticked. Engine's asks;
-        // rekordbox's gives nothing to write.
+        // A genre a library could not read: never ticked. Engine's is not
+        // asked about either: Sync never writes over a genre it could not
+        // read, so it is kept and said; rekordbox's gives nothing to write.
         World unread = w;
         unread.engine[0].genre.clear();
         unread.engine[0].genreUnread = true;
@@ -4524,9 +4525,12 @@ int main()
         unread.rekordbox[3].genreUnread = true;
         const auto ur = planGenres(unread, base, true, recorded);
         assert(genreRows(ur.metadataToEngine) == 0);
-        const auto *uA = genreConflict(ur, genreItemKey("music/a.mp3"));
-        assert(uA && uA->header.reason == EngineUpdateReason::OriginUnknown && !uA->header.checkedByDefault
-               && uA->header.reasonText == "Engine DJ's genre of this track could not be read");
+        assert(!genreConflict(ur, genreItemKey("music/a.mp3")) && "Engine's unread: nothing to ask");
+        const auto keptA = std::find_if(ur.engineOwnKept.begin(), ur.engineOwnKept.end(), [](const auto &k) {
+            return k.header.key == genreItemKey("music/a.mp3");
+        });
+        assert(keptA != ur.engineOwnKept.end()
+               && keptA->header.reasonText == "Engine DJ's genre of this track could not be read, and is left as it is");
         assert(!genreConflict(ur, genreItemKey("music/d.mp3")) && "rekordbox's unread: nothing planned");
         std::cout << "genres: every branch of the rule, the one question, authorUnknown, unread (#368) OK\n";
     }
