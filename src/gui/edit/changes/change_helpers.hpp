@@ -493,9 +493,10 @@ infrastructure::paths::AskWhoseRow &askWhoseRow(SaveContext &ctx);
 // know every two tracks of almost one name that some library of the stick
 // lists, one of them without its file (paths::learnTwoTracks()), for a
 // library that lists only the other one of them (#479). Read once a save,
-// and only for a name that can have such a twin. A library that does not
-// read is passed over: the change meets that itself. In track_rows.cpp,
-// with the other looks at whole catalogs.
+// and only for a name that can have such a twin. After a library that does
+// not read, a row in the other accent form is not told
+// (AskWhoseRow::libraryNotRead). In track_rows.cpp, with the other looks
+// at whole catalogs.
 void learnTwoTracks(SaveContext &ctx, const std::string &pioneer, const std::string &engine, const std::string &file);
 // The same question of catalogs read whole, for what is prepared before a
 // save: whether the row naming `rowFile` is `file`'s, for two paths of one

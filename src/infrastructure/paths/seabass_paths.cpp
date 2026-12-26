@@ -462,10 +462,10 @@ std::vector<bool> mayBeAnotherTracks(const std::vector<std::string> &rows, const
             }
         }
     }
-    if (ask.ofTwoTracks.empty()) {
+    if (ask.ofTwoTracks.empty() && !ask.libraryNotRead) {
         return anothers;
     }
-    const bool fileOfTwo = ask.ofTwoTracks.contains(plain(file));
+    const bool fileOfTwo = ask.libraryNotRead || ask.ofTwoTracks.contains(plain(file));
     for (std::size_t i = 0; i < rows.size(); ++i) {
         anothers[i] = anothers[i] || ask.ofTwoTracks.contains(plain(rows[i]))
             || (fileOfTwo && domain::accentsWrittenOtherwise(rows[i], file)

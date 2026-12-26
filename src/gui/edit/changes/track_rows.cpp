@@ -237,6 +237,7 @@ void learnTwoTracks(SaveContext &ctx, const std::string &pioneer, const std::str
             try {
                 library();
             } catch (const std::exception &e) {
+                ask.libraryNotRead = true;
                 ctx.log().record(std::string("two tracks of almost one name: a library was not read: ") + e.what());
             }
         };

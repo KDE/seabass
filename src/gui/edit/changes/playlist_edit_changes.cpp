@@ -2681,9 +2681,12 @@ PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QStrin
                                .idsForFile(filePath, spellings, &ask)
                                .empty();
                 }
+            } catch (const infrastructure::onelibrary::OneLibraryRowMissing &) {
+                // No row: not one the add would reach.
             } catch (const std::exception &) {
-                // No row (OneLibraryRowMissing) or a library that will not
-                // read: either way not one the add would reach.
+                // Nor is a library that will not read, but it may list two
+                // tracks the others do not show.
+                ask.libraryNotRead = true;
             }
             if (has) {
                 where.withFile << library;
@@ -2692,9 +2695,10 @@ PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QStrin
             }
         };
         std::for_each(where.onStick.begin(), where.onStick.end(), look);
-        if (!ask.ofTwoTracks.empty()) {
-            // Two tracks in one library: asked again, now that the others'
-            // rows are looked at with that known (#479).
+        if (!ask.ofTwoTracks.empty() || ask.libraryNotRead) {
+            // Two tracks in one library, or one that may list two: asked
+            // again, now that the others' rows are looked at with that
+            // known (#479).
             where.withFile.clear();
             where.fileNotTold.clear();
             std::for_each(where.onStick.begin(), where.onStick.end(), look);

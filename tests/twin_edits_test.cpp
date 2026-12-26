@@ -599,6 +599,41 @@ void playlistsOfTheOtherAlone()
     }
 }
 
+// The same, where Engine alone lists both tracks and the edit leaves Engine
+// out. Whether Engine reads or not, OneLibrary's row is not taken for the
+// file's; rekordbox, which has the file's own row, is edited as ever.
+void playlistsLibraryNotRead()
+{
+    auto twins = twinsOn("lists_not_read");
+    if (!twins) {
+        return;
+    }
+    twins->hideSecond();
+    twins->capitals = twins->decomposed;
+    twins->plant("engine", twins->decomposed, "Other");
+    plantLists(*twins, "onelibrary");
+    const auto add = [&](const QStringList &libraries) {
+        return std::make_shared<AddToPlaylistChange>(twins->pioneer(), twins->engine(), "Empty", twins->file(),
+                                                     QStringLiteral("Chosen"), libraries);
+    };
+    const QStringList withoutEngine{QStringLiteral("rekordbox"), QStringLiteral("onelibrary")};
+    for (const bool reads : {true, false}) {
+        const std::string what = reads ? "Engine left out: " : "Engine not read: ";
+        if (!reads) {
+            std::ofstream(twins->at.db, std::ios::binary | std::ios::trunc) << std::string(8192, 'x');
+        }
+        const PlaylistWhereabouts where = playlistWhereabouts(twins->pioneer(), twins->engine(), "Empty", twins->file());
+        check(where.fileNotTold == QStringList{QStringLiteral("onelibrary")}
+                  && where.withFile.contains(QStringLiteral("rekordbox")),
+              what + "Browse is told: " + where.fileNotTold.join(QLatin1Char(' ')).toStdString());
+        const auto change = add(withoutEngine);
+        leftAlone(save(*twins, {change}), change, QStringLiteral("OneLibrary"), what + "add");
+    }
+    const SaveLoopResult result = save(*twins, {add({QStringLiteral("rekordbox")})});
+    check(result.error.isEmpty() && landed(result), "Engine not read: rekordbox's own row is added: " + result.error.toStdString()
+                                                        + result.notes.join(QLatin1Char(' ')).toStdString());
+}
+
 // The same edits where the second file is not there, a row in capitals or
 // not: made in every library.
 void playlistsPlain()
@@ -831,6 +866,7 @@ int main(int argc, char **argv)
              {"a missing file edited in two spellings", missingStagedInTwoSpellings},
              {"playlists, the row not told", playlistsNotTold},
              {"playlists, only the other track's row, its file gone", playlistsOfTheOtherAlone},
+             {"playlists, only the other track's row, a library not read", playlistsLibraryNotRead},
              {"playlists, one file in another spelling", playlistsPlain},
              {"a playlist holding a row not told beside the file's", playlistsBeside},
              {"a playlist holding a track without its file", playlistsOfOneMissing},

@@ -245,6 +245,10 @@ struct AskWhoseRow
     // which one has lost its file (mayBeAnotherTracks()), "/" between
     // their parts.
     std::set<std::string> ofTwoTracks;
+    // A library of the stick was not read, so it may list two such tracks
+    // that nothing here knows of. A row whose accents are written otherwise
+    // than the file's is then not told either, unless both open one file.
+    bool libraryNotRead = false;
 };
 
 // The same, with what other libraries showed (`ask.ofTwoTracks`), which it
