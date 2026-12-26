@@ -226,7 +226,14 @@ void AlignPlaylistChange::beforeSave(SaveContext &ctx)
         const PairedPlaylists &stick = ctx.sharedForWholeSave<PairedPlaylists>(
             "align-playlist-held:" + m_pioneerRoot.toStdString() + "|" + m_enginePath.toStdString(),
             [this] { return std::make_unique<PairedPlaylists>(PairedPlaylists::read(m_pioneerRoot, m_enginePath)); });
-        m_heldAtSave = heldBackFromFollowing(stick, m_pioneerRoot, m_enginePath, m_playlist, ctx.cancel());
+        try {
+            m_heldAtSave = heldBackFromFollowing(stick, m_pioneerRoot, m_enginePath, m_playlist, ctx.cancel());
+        } catch (const application::OperationCancelled &) {
+            // Kept in: out of here it would end the save as one that stopped
+            // halfway. Nothing is written yet, and the loop sees the cancel
+            // right after and lands nothing.
+            m_heldAtSave.clear();
+        }
     }
 }
 
