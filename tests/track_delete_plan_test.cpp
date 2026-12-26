@@ -159,7 +159,8 @@ int main(int argc, char **argv)
             }
         });
         for (const std::string &chosen : {composed, decomposed}) {
-            requireRefusal(reader.plan(chosen), QStringLiteral("more than one file of this name"));
+            // Both open, so there is no missing file to settle first.
+            requireRefusal(reader.plan(chosen), QStringLiteral("two files on the stick have almost the same name"));
         }
         infrastructure::paths::setFolderListingRuleForTesting({});
         std::cout << "case 4 (two files under one path key) OK\n";
