@@ -409,6 +409,20 @@ void testDeletedBefore()
     const auto without = EngineUpdatePlanner::plan(buildEngineUpdateInput(rekordbox, {}, facts));
     assert(without.tracksToAdd.size() == 2 && without.engineOwnKept.size() == 1);
 
+    // Without a day: it may only have been left out of a Sync.
+    facts.baseline.reset();
+    facts.deletedTracks = {gone, maybe};
+    for (auto &one : facts.deletedTracks) {
+        one.date.clear();
+    }
+    for (const auto &add : EngineUpdatePlanner::plan(buildEngineUpdateInput(rekordbox, {}, facts)).tracksToAdd) {
+        const std::string &id = add.rekordbox.sourceId;
+        assert(id != "1" || add.header.reasonText == "You deleted this track or left it out in an earlier Sync. Tick it to have it "
+                                                    "in Engine DJ.");
+        assert(id != "2" || add.header.reasonText.rfind("You deleted or left out a track with this file name in an earlier Sync. ", 0) == 0);
+        assert(add.header.checkedByDefault == (id == "3"));
+    }
+
     // A playlist of nothing but deleted tracks is unticked with them, and so
     // is the folder that holds only that; one that rekordbox keeps empty is
     // created as ever.

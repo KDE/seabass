@@ -14,6 +14,7 @@
 #include "gui/edit/rekordbox_baseline_ledger.hpp"
 #include "gui/edit/save_context.hpp"
 #include "infrastructure/engine/engine_import_state.hpp"
+#include "infrastructure/local/deleted_tracks_record.hpp"
 #include "infrastructure/local/rekordbox_baseline_file.hpp"
 #include "infrastructure/local/rekordbox_baseline_more_file.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
@@ -115,6 +116,7 @@ void RecordRekordboxBaselineChange::beforeSave(SaveContext &ctx)
         std::set<std::string> notLanded;
         std::set<std::string> landed;
         std::size_t changesNotLanded = 0;
+        bool stoppedHalfway = false;
         for (const auto &[changeId, keys] : m_appliedBy) {
             // A change left alone as still to do did not land: its items
             // keep their previous values, so the next analysis offers them
@@ -122,6 +124,7 @@ void RecordRekordboxBaselineChange::beforeSave(SaveContext &ctx)
             const QString id = QString::fromStdString(changeId);
             if (!after.appliedIds.contains(id) || after.leftAloneIds.contains(id)) {
                 ++changesNotLanded;
+                stoppedHalfway = stoppedHalfway || !after.appliedIds.contains(id);
                 notLanded.insert(keys.begin(), keys.end());
             } else {
                 landed.insert(keys.begin(), keys.end());
@@ -237,6 +240,16 @@ void RecordRekordboxBaselineChange::beforeSave(SaveContext &ctx)
                          + " change(s) that did not land kept as before; " + std::to_string(writes.size() - unlisted.size())
                          + " of Seabass's own write(s) merged");
         ctx.noteRecordInStep(!next.authorUnknown);
+        // Not after a save that stopped halfway: the page comes back. A
+        // change that left its track alone stopped nothing.
+        std::string lostError;
+        if (m_leftOut && !stoppedHalfway
+            && !infrastructure::local::settleLostDeletions(
+                pathFromUtf8(m_stickRoot), *m_leftOut,
+                [&](const std::string &path) { ctx.backupOnceRemovable(path, label); }, &lostError)) {
+            // Nothing is lost by it: new tracks stay unticked once more.
+            ctx.log().record("rekordbox baseline: the new tracks left out were not noted: " + lostError);
+        }
         if (!genresRecorded) {
             ctx.log().record("rekordbox baseline: genres not recorded: " + genresError);
             throw std::runtime_error("Your changes are saved and recorded, but the genres both libraries agree on "

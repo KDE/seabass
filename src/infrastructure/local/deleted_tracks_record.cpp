@@ -155,4 +155,11 @@ bool forgetTrackDeleted(const std::filesystem::path &stickRoot, const std::strin
     return writeRekordboxBaselineMoreKind(stickRoot, DeletedKind, lines, beforeWrite, error);
 }
 
+bool settleLostDeletions(const std::filesystem::path &stickRoot, const std::vector<domain::DeletedTrack> &leftOut,
+                         const std::function<void(const std::string &)> &beforeWrite, std::string *error)
+{
+    return (leftOut.empty() || noteTracksDeleted(stickRoot, leftOut, beforeWrite, error))
+        && writeRekordboxBaselineMoreKind(stickRoot, DeletionsLostKind, {}, beforeWrite, error);
+}
+
 }  // namespace seabass::infrastructure::local

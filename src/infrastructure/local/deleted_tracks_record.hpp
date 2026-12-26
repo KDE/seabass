@@ -57,4 +57,11 @@ bool noteTracksDeleted(const std::filesystem::path &stickRoot, const std::vector
 bool forgetTrackDeleted(const std::filesystem::path &stickRoot, const std::string &stickRelativePath,
                         const std::function<void(const std::string &)> &beforeWrite, std::string *error);
 
+// After a Sync that could not read which tracks were deleted (the
+// companion's x line): `leftOut`, the new tracks the DJ left unticked there,
+// are noted, without a date, and later new tracks are taken as new again.
+// Cut off in between, the x line stays.
+bool settleLostDeletions(const std::filesystem::path &stickRoot, const std::vector<domain::DeletedTrack> &leftOut,
+                         const std::function<void(const std::string &)> &beforeWrite, std::string *error);
+
 }  // namespace seabass::infrastructure::local

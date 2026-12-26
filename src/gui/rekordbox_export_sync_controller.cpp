@@ -2696,6 +2696,24 @@ void RekordboxExportSyncController::stageSelected()
     if (analysis.baseline && analysis.baseline->authorUnknown) {
         ownRecord->replacesRecordNotInStep();
     }
+    if (analysis.proposal.deletionNotes == domain::DeletionNotes::Unreadable) {
+        bool shown = false;
+        std::vector<domain::DeletedTrack> leftOut;
+        for (const Row &row : rows) {
+            const auto *add = row.edit ? std::get_if<domain::TrackToAdd>(&*row.edit) : nullptr;
+            if (!add || row.header.reason != domain::EngineUpdateReason::DeletionsUnread) {
+                continue;
+            }
+            shown = true;
+            if (!row.included) {
+                const domain::Track &track = add->rekordbox;
+                leftOut.push_back({{}, track.artist, track.title, track.durationSeconds, add->stickRelativePath});
+            }
+        }
+        if (shown) {
+            ownRecord->settlesLostDeletions(std::move(leftOut));
+        }
+    }
     std::unique_ptr<PendingChange> recordChange = std::move(ownRecord);
     std::vector<QStringList> leftOutForPage = analysisLeftOut;
     if (!analysisLeftOut.empty()) {

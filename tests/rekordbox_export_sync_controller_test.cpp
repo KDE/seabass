@@ -2040,6 +2040,53 @@ void testCancelUnits(const fs::path &fixture)
         assert(testing::rootPlaylistTracks(stick.db, leafOf(playlistPath)).size() == holding.size()
                && "the added track is in its playlist");
         sessionOf(stick)->unstageAll(sessionOf(stick)->pendingIds());
+
+        // Taken out of Engine again, with no record, and the stick's note
+        // of the deleted tracks damaged: the track is listed unticked, with
+        // why. Left out of a Sync that is saved, it is noted: still unticked
+        // the next time, for that, and new tracks are taken as new again.
+        {
+            const std::string name = pathToUtf8(
+                pathFromUtf8(std::get<seabass::domain::TrackToAdd>(*rowsOf(controller)[static_cast<std::size_t>(add)].edit)
+                                 .rekordbox.filePath)
+                    .filename());
+            assert(testing::sqlExec(stick.db, "DELETE FROM Track WHERE path LIKE '%/" + name + "';"));
+            fs::remove(seabass::infrastructure::paths::stickRekordboxBaseline(pathFromUtf8(testing::stickRootOf(stick))));
+            const auto companion = seabass::infrastructure::paths::stickRekordboxBaselineMore(
+                pathFromUtf8(testing::stickRootOf(stick)));
+            fs::create_directories(companion.parent_path());
+            std::ofstream(companion, std::ios::binary) << "damaged";
+            const auto addRow = [](RekordboxExportSyncController &page) {
+                const int at = firstRow(page, Section::TracksToAdd);
+                assert(at >= 0);
+                return rowsOf(page)[static_cast<std::size_t>(at)];
+            };
+            RekordboxExportSyncController again;
+            analyze(again, stick);
+            assert(!addRow(again).included
+                   && addRow(again).header.reason == seabass::domain::EngineUpdateReason::DeletionsUnread);
+            untickAll(again);
+            bool cues = false;
+            for (std::size_t i = 0; i < rowsOf(again).size() && !cues; ++i) {
+                if (rowsOf(again)[i].section == Section::CuesToEngine && rowsOf(again)[i].fromConflictUid < 0) {
+                    again.setIncluded(static_cast<int>(i), true);
+                    cues = true;
+                }
+            }
+            assert(cues);
+            const auto changes = stagedChanges(again, stick);
+            const auto saved =
+                testing::saveChanges(changes, stick.pioneerPath(), stick.enginePath());
+            if (!saved.error.isEmpty()) {
+                std::cerr << saved.error.toStdString() << "\n";
+            }
+            assert(saved.error.isEmpty());
+            sessionOf(stick)->unstageAll(sessionOf(stick)->pendingIds());
+            RekordboxExportSyncController next;
+            analyze(next, stick);
+            assert(!addRow(next).included
+                   && addRow(next).header.reasonText.rfind("You deleted this track or left it out in an earlier Sync.", 0) == 0);
+        }
     }
 
     // A conflict's chosen cues and the track's other cue write, and a

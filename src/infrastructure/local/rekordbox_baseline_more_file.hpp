@@ -59,14 +59,17 @@
 //   d f pathKey date artist title length stickRelativePath
 //                       -- a track the DJ deleted from the stick, on that
 //                          day (2026-12-25), its length in whole seconds
-//                          ("0": not known). Free: rekordbox's next export
+//                          ("0": not known). No date: deleted, or left out
+//                          of the Sync that settled an x line. Free: rekordbox's next export
 //                          puts the track back, and Sync then says so.
 //                          deleted_tracks_record.hpp reads and writes it.
 //   x f (no pathKey)    -- a damaged companion was replaced by this one, and
 //                          with it went d lines nobody could read. Written
 //                          by the write that replaces it, whatever its kind,
-//                          and kept from then on: Sync takes no new track
-//                          for one the DJ surely did not delete.
+//                          and kept until a Sync is saved in which the DJ saw
+//                          each new track unticked and why
+//                          (settleLostDeletions): until then Sync takes no
+//                          new track for one the DJ surely did not delete.
 //
 // THE INVARIANT a writer of g keeps (and the planner relies on): a bound g
 // line says the genre of the LAST STATE IN WHICH BOTH LIBRARIES AGREED on

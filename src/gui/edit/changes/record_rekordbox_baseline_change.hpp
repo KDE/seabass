@@ -8,11 +8,13 @@
 #include <QStringList>
 
 #include <functional>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "domain/engine_update_planning.hpp"
 #include "domain/rekordbox_baseline.hpp"
 #include "gui/edit/pending_change.hpp"
 
@@ -87,6 +89,11 @@ public:
         m_pathKeyOf = std::move(pathKeyOf);
     }
 
+    // The page could not tell which tracks were deleted and showed every new
+    // one unticked, with why: once a save of it went to its end, that is settled
+    // with these, the ones left unticked (settleLostDeletions).
+    void settlesLostDeletions(std::vector<domain::DeletedTrack> leftOut) { m_leftOut = std::move(leftOut); }
+
     static QString idString();
 
     QString id() const override;
@@ -106,6 +113,7 @@ private:
     AppliedBy m_appliedBy;
     std::set<std::string> m_reusedIds;
     bool m_replacesRecordNotInStep = false;
+    std::optional<std::vector<domain::DeletedTrack>> m_leftOut;
     std::function<std::string(const std::string &)> m_pathKeyOf;
 };
 

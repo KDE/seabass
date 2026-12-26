@@ -34,6 +34,7 @@
 
 #include <cassert>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <map>
 #include <optional>
@@ -46,6 +47,7 @@
 #include "gui/edit/changes/record_rekordbox_baseline_change.hpp"
 #include "gui/edit/rekordbox_baseline_ledger.hpp"
 #include "gui/edit/changes/restore_backups_change.hpp"
+#include "infrastructure/local/deleted_tracks_record.hpp"
 #include "infrastructure/local/rekordbox_baseline_more_file.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "onelibrary_rows_fixture.hpp"
@@ -784,6 +786,66 @@ int main(int argc, char **argv)
         assert(genreOn(stick, k2) == std::optional<std::string>("") && "both libraries agree on none now");
         std::cout << "case 13 (a record write carries the genres that counted where the libraries differ) OK\n";
     }
+
+    // 13b. The note of deleted tracks was lost (the companion's x line): a
+    //      save the page staged settles it with the tracks left out, once
+    //      all of it landed; one that stopped halfway does not, and Undo
+    //      brings the line back.
+    for (const bool stopped : {false, true}) {
+        const auto stick = testing::makeEngineChangeStick(fixture, stopped ? "record_lost_stopped" : "record_lost");
+        testing::levelImportCounter(stick);
+        const auto tracks = testing::rekordboxTracks(stick, 1);
+        const fs::path root = pathFromUtf8(testing::stickRootOf(stick));
+        domain::RekordboxBaseline previous;
+        previous.pdbSequence = 100;
+        previous.tracks = {testing::baselineRow(stick, tracks[0], 1, ValueOrigin::Rekordbox, 4000.0)};
+        testing::plantBaseline(stick, previous);
+        std::ofstream(companionFileOf(stick), std::ios::binary) << "damaged";
+        const auto lost = [&] {
+            return infrastructure::local::readRekordboxBaselineMore(root)
+                .countedLines(infrastructure::local::DeletionsLostKind).size();
+        };
+        const auto save = [&](bool settles) {
+            domain::RekordboxBaseline next;
+            next.tracks = {testing::baselineRow(stick, tracks[0], 3, ValueOrigin::Unknown, 4000.0)};
+            const QString failId = QStringLiteral("rekordbox-export-sync:fail");
+            auto own = std::make_shared<RecordRekordboxBaselineChange>(
+                testing::stickRootOf(stick), next,
+                RecordRekordboxBaselineChange::AppliedBy{{SyncOntoEngineId.toStdString(), {"a"}},
+                                                         {failId.toStdString(), {"b"}}});
+            if (!stopped || !settles) {
+                own = std::make_shared<RecordRekordboxBaselineChange>(
+                    testing::stickRootOf(stick), next,
+                    RecordRekordboxBaselineChange::AppliedBy{{SyncOntoEngineId.toStdString(), {"a"}}});
+            }
+            if (settles) {
+                own->settlesLostDeletions({{"", "Artist", "Left Out", 200.0, "Contents/left.mp3"}});
+            }
+            std::vector<std::shared_ptr<PendingChange>> changes{owned(testing::syncOntoEngine(stick))};
+            if (stopped && settles) {
+                changes.push_back(std::make_shared<CancellingChange>(QStringLiteral("rekordbox-export-sync:stop")));
+                changes.push_back(std::make_shared<testing::FailingChange>(failId));
+            }
+            changes.push_back(own);
+            const SaveLoopResult saved = testing::saveChanges(changes, stick.pioneerPath(), stick.enginePath());
+            reportError(saved, "save");
+            assert(saved.error.isEmpty() && saved.warning.isEmpty() && saved.cancelled == (stopped && settles));
+            return saved;
+        };
+        save(false);
+        assert(lost() == 1 && "a save that settles nothing replaced the damaged companion, and says so");
+        const SaveLoopResult saved = save(true);
+        const auto noted = infrastructure::local::deletedTracks(root);
+        if (stopped) {
+            assert(lost() == 1 && noted.empty() && "stopped halfway: not settled");
+            continue;
+        }
+        assert(lost() == 0 && noted.size() == 1 && noted[0].date.empty() && noted[0].title == "Left Out");
+        const SaveLoopResult undone = testing::undoSave(saved, stick.pioneerPath(), stick.enginePath());
+        reportError(undone, "undo");
+        assert(undone.error.isEmpty() && lost() == 1 && infrastructure::local::deletedTracks(root).empty());
+    }
+    std::cout << "case 13b (a lost note of deleted tracks is settled by a whole Sync, not by half of one; Undo) OK\n";
 
     // 14. What makes the record move (#368 S3 review): a Sync hands on
     //     EVERY track whose genres agree, so the agreed genres alone are

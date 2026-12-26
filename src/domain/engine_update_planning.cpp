@@ -1079,11 +1079,16 @@ private:
                     continue;
                 }
                 if (deleted) {
-                    const std::string when = deleted->day.empty() ? " earlier" : " on " + deleted->day;
+                    // Without a day it may only have been left out of a Sync
+                    // (settleLostDeletions).
+                    const bool dated = !deleted->day.empty();
+                    const std::string when = dated ? " on " + deleted->day : " in an earlier Sync";
                     add.header = makeHeader(itemKeyText, false, false, EngineUpdateReason::DeletedBefore,
-                                            (deleted->sure ? "You deleted this track" + when
-                                                                 + ". rekordbox has exported it again."
-                                                           : std::string("You deleted a track with this ")
+                                            (deleted->sure ? (dated ? "You deleted this track" + when
+                                                                          + ". rekordbox has exported it again."
+                                                                    : "You deleted this track or left it out" + when + ".")
+                                                           : std::string(dated ? "You deleted" : "You deleted or left out")
+                                                                 + " a track with this "
                                                                  + (deleted->elsewhere ? "artist and title" : "file name") + when
                                                                  + ". Seabass cannot tell whether this is the same one.")
                                                 + " Tick it to have it in " + engineName + ".",

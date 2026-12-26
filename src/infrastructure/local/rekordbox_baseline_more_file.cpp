@@ -427,7 +427,7 @@ bool writeRekordboxBaselineMoreKind(const std::filesystem::path &stickRoot, std:
             out += '\n';
         }
     }
-    if (said.replacedDamaged) {
+    if (said.replacedDamaged && kind != DeletionsLostKind) {
         BaselineMoreLine lost;
         lost.kind = std::string(DeletionsLostKind);
         out += serializeLine(lost);
