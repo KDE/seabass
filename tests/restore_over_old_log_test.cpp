@@ -10,7 +10,9 @@
 // whole and hold what the backup holds. Plain SQLite stands for Engine's
 // m.db, SQLCipher for Device Library Plus's exportLibrary.db. The same
 // for a clone, for a backup that has a log of its own, for a restore
-// stopped at any step, and for a log that cannot be moved out of the way.
+// stopped at any step, for a log that cannot be moved out of the way, for
+// a drive that does not confirm what was done, and for a backup that could
+// not read the log.
 
 // Before sqlite3.h, whose macros have the names of its constants.
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
@@ -21,6 +23,8 @@
 #include <filesystem>
 #include <iostream>
 #include <memory>
+#include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -28,6 +32,8 @@
 #include "application/use_cases/backup_stick.hpp"
 #include "application/use_cases/clone_stick.hpp"
 #include "application/use_cases/restore_stick_backup.hpp"
+#include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "scratch_path.hpp"
 #include "stick_fixture.hpp"
@@ -332,7 +338,14 @@ void restoreOver(const Kind &kind, Stick stick, How how, const std::string &what
         summary = CloneStick::execute(clone).restore;
     } else {
         c.backUp();
+        RestoreOptions options;
+        options.archivePath = c.backup.archivePath;
+        options.targetRoot = c.target;
+        const std::size_t toWrite = RestoreStickBackup::preview(options).filesToWrite;
         summary = c.restore(c.target, how == How::Exact);
+        expect(toWrite == 2 && summary.filesWritten == 2,
+               kind.name + ", " + what + ": the preview counts the database (" + std::to_string(toWrite) + ", written "
+                   + std::to_string(summary.filesWritten) + ")");
     }
     const std::vector<std::string> after = c.on(c.target);
     const bool right = after == c.backedUp;
@@ -366,6 +379,37 @@ void backupHasTheLog(const Kind &kind)
                kind.name + ", the backup has a log, the stick " + (sameDatabase ? "the same database without it" : "one of its own")
                    + ": the backup's content (" + summaryOf(c.on(c.target)) + ")");
     }
+}
+
+// A program opens the database of the stopped restore, whatever it is, and
+// leaves a log of its own. Restoring again takes that one away too.
+void newLogAfterStop(const Case &c, const fs::path &stopped, const std::string &label)
+{
+    const fs::path stick = c.root / "stopped, then used";
+    fs::remove_all(stick);
+    fs::copy(stopped, stick, fs::copy_options::recursive);
+    const fs::path work = c.root / "work" / "used.db";
+    for (const char *suffix : {"", "-wal", "-journal", "-shm"}) {
+        fs::remove(fs::path(work).concat(suffix));
+        if (fs::exists((stick / c.kind.relative).concat(suffix))) {
+            fs::copy_file((stick / c.kind.relative).concat(suffix), fs::path(work).concat(suffix));
+        }
+    }
+    try {
+        const auto db = c.kind.open(work);
+        db->query("PRAGMA journal_mode = WAL;");
+        db->query("PRAGMA wal_autocheckpoint = 0;");
+        db->exec("UPDATE t SET name = 'after the stop ' || id;");
+        for (const char *suffix : {"-wal", "-journal", "-shm"}) {
+            fs::remove((stick / c.kind.relative).concat(suffix));
+        }
+        c.copyOpen(work, stick, "-wal");
+    } catch (const std::exception &) {
+        return;  // a database without its hot journal: no program works on it
+    }
+    const RestoreSummary again = c.restore(stick);
+    expect(c.on(stick) == c.backedUp && again.status == RestoreSummary::Status::Restored && !hasLeftovers(stick),
+           label + "used, then restored again (" + summaryOf(c.on(stick)) + ")");
 }
 
 // The stick is pulled at every step of putting the database in place: what
@@ -410,6 +454,9 @@ void stoppedAtEveryStep(const Kind &kind, Stick stick, bool withLog, const std::
             expect(main == newMain, label + "it is the old database or the backup's");
             expect(logThere ? now == c.backedUp : (withLog || now == c.backedUp), label + "the backup's database has no other log");
         }
+        if (!withLog) {
+            newLogAfterStop(c, stopped, label);
+        }
         const RestoreSummary again = c.restore(stopped);
         expect(c.on(stopped) == c.backedUp && again.status == RestoreSummary::Status::Restored && !hasLeftovers(stopped),
                label + "restoring again finishes it (" + summaryOf(c.on(stopped)) + ")");
@@ -451,6 +498,225 @@ void onlyTheLogInTheBackup(const Kind &kind)
            kind.name + ", only the log is in the backup: the stick's database is as it was (" + summaryOf(c.on(c.target)) + ")");
 }
 
+bool saysAbout(const std::vector<std::string> &lines, const std::string &what)
+{
+    for (const std::string &line : lines) {
+        if (line.find(what) != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Everything the backup has is on the stick already, but for one thing beside the database.
+void besideAnEqualDatabase(const Kind &kind)
+{
+    const auto equal = [&kind](Case &c) {
+        c.makeSource(true, false);
+        c.backUp();
+        fs::remove_all(c.target);
+        fs::copy(c.source, c.target, fs::copy_options::recursive);
+        for (const fs::path &file : {kind.relative, fs::path("Contents") / "a.mp3"}) {
+            fs::last_write_time(c.target / file, fs::last_write_time(c.source / file));
+        }
+    };
+    const auto preview = [](const Case &c) {
+        RestoreOptions options;
+        options.archivePath = c.backup.archivePath;
+        options.targetRoot = c.target;
+        return RestoreStickBackup::preview(options).filesToWrite;
+    };
+    {
+        Case c(kind);
+        equal(c);
+        writeFile((c.target / kind.relative).concat("-shm"), std::string(32'768, 's'), Mtime);
+        const std::size_t toWrite = preview(c);
+        const RestoreSummary summary = c.restore(c.target);
+        expect(toWrite == 0 && summary.filesWritten == 0 && summary.status == RestoreSummary::Status::Restored && c.on(c.target) == c.backedUp,
+               kind.name + ", only an -shm beside it: nothing to write");
+    }
+    for (const char *log : {"-wal", "-journal"}) {
+        Case c(kind);
+        equal(c);
+        writeFile((c.target / kind.relative).concat(log), "", Mtime);
+        const std::size_t toWrite = preview(c);
+        const RestoreSummary summary = c.restore(c.target);
+        // m.db's fingerprint knows of the empty log, and takes it for a change.
+        expect((!kind.encrypted || (toWrite == 0 && summary.filesWritten == 0)) && summary.status == RestoreSummary::Status::Restored
+                   && c.on(c.target) == c.backedUp,
+               kind.name + ", an empty " + log + " beside it: as the backup holds it");
+    }
+    {
+        // A link to itself: asking whether a file is there fails.
+        Case c(kind);
+        equal(c);
+        const fs::path log = (c.target / kind.relative).concat("-wal");
+        std::error_code ec;
+        fs::create_symlink(log.filename(), log, ec);
+        if (!ec) {
+            const std::size_t toWrite = preview(c);
+            const RestoreSummary summary = c.restore(c.target);
+            expect(toWrite == 1 && summary.filesWritten == 1 && !fs::exists(fs::symlink_status(log)) && c.on(c.target) == c.backedUp
+                       && summary.status == RestoreSummary::Status::Restored,
+                   kind.name + ", the drive does not say whether a -wal is there: the database is written and the name is free");
+        }
+    }
+}
+
+// An exact restore stopped with the database in place, a program left a log since, then Carry On.
+void carryOnWithANewLog(const Kind &kind)
+{
+    Case c(kind);
+    c.makeSource(true, false);
+    c.backUp();
+    c.makeTarget(Stick::OnlyTheLogIsNewer);
+    writeFile(c.target / "added.txt", "since", Mtime);
+    RestoreOptions options;
+    options.archivePath = c.backup.archivePath;
+    options.targetRoot = c.target;
+    options.exact = true;
+    options.targetPartlyRestored = true;
+    options.removableExtras = std::set<std::string>{};
+    const RestoreSummary summary = RestoreStickBackup::execute(options);
+    const std::string log = seabass::pathToGenericUtf8(kind.relative) + "-wal";
+    expect(c.on(c.target) == c.backedUp && !fs::exists(c.target / (log)), kind.name + ", Carry On with a new log: the backup's content");
+    expect(summary.keptAddedAfterStop == std::vector<std::string>{"added.txt"} && summary.keptChangedAfterStop.empty()
+               && summary.keptWithChangedDatabase.empty(),
+           kind.name + ", Carry On with a new log: only the file that is still there is named as kept ("
+               + std::to_string(summary.keptAddedAfterStop.size()) + ")");
+    expect(saysAbout(summary.extrasFound.value_or(std::vector<std::string>{}), log), kind.name + ", Carry On with a new log: the log was found");
+}
+
+// The backup did not read the whole stick. A log it lacks may be one it could not read.
+void incompleteBackup(const Kind &kind)
+{
+    for (const bool exact : {false, true}) {
+        const std::string how = exact ? ", exact" : "";
+        {
+            Case c(kind);
+            c.makeSource(false, false);
+            c.makeTarget(Stick::HotJournal);
+            for (const char *suffix : {"", "-journal"}) {
+                const fs::path from = (c.target / kind.relative).concat(suffix);
+                const fs::path to = (c.source / kind.relative).concat(suffix);
+                fs::copy_file(from, to, fs::copy_options::overwrite_existing);
+                fs::last_write_time(to, fs::last_write_time(from));
+            }
+            c.backup.readLimitForTesting = [](const std::string &path) {
+                return path.ends_with("-journal") ? std::optional<std::uint64_t>(100) : std::nullopt;
+            };
+            expect(!BackupStick::execute(c.backup).warnings.empty(), kind.name + ": the backup could not read everything");
+            const RestoreSummary summary = c.restore(c.target, exact);
+            expect(c.on(c.target) == c.before, kind.name + ", the backup could not read its -journal" + how
+                       + ": the stick's database is as it was (" + summaryOf(c.on(c.target)) + ")");
+            // m.db is backed up with its log or not at all.
+            expect(!kind.encrypted || (saysAbout(summary.warnings, "left as it is on this drive") && summary.status != RestoreSummary::Status::Restored),
+                   kind.name + ", the backup could not read its -journal" + how + ": said");
+        }
+        {
+            Case c(kind);
+            c.makeSource(true, false);
+            c.makeTarget(Stick::OnlyTheLogIsNewer);
+            c.backup.readLimitForTesting = [](const std::string &path) {
+                return path.ends_with(".mp3") ? std::optional<std::uint64_t>(100) : std::nullopt;
+            };
+            expect(!BackupStick::execute(c.backup).warnings.empty(), kind.name + ": the backup could not read everything");
+            const RestoreSummary summary = c.restore(c.target, exact);
+            // m.db's fingerprint says that it had no log. Device Library Plus's has none.
+            expect(c.on(c.target) == (kind.encrypted ? c.before : c.backedUp)
+                       && saysAbout(summary.warnings, "left as it is on this drive") == kind.encrypted,
+                   kind.name + ", the backup could not read a track" + how + ": " + summaryOf(c.on(c.target)));
+        }
+    }
+}
+
+// A log that is held back writes nothing: the last Sync's record stays, and the preview counts no file.
+void heldBackLogWritesNothing(const Kind &kind)
+{
+    for (const bool exact : {false, true}) {
+        Case c(kind);
+        c.makeSource(true, true);
+        c.makeTarget(Stick::MovedOn);
+        fs::copy(c.source / "Contents", c.target / "Contents", fs::copy_options::recursive);
+        fs::last_write_time(c.target / "Contents" / "a.mp3", fs::last_write_time(c.source / "Contents" / "a.mp3"));
+        fs::remove(c.source / kind.relative);
+        BackupStick::execute(c.backup);
+        const fs::path record = seabass::infrastructure::paths::stickRekordboxBaseline(c.target);
+        writeFile(record, "the last Sync", Mtime);
+        RestoreOptions options;
+        options.archivePath = c.backup.archivePath;
+        options.targetRoot = c.target;
+        const RestorePreview preview = RestoreStickBackup::preview(options);
+        const RestoreSummary summary = c.restore(c.target, exact);
+        const std::string label = kind.name + ", only the log is in the backup" + (exact ? ", exact: " : ": ");
+        expect(c.on(c.target) == c.before, label + "the stick's database and its log are as they were");
+        expect(preview.filesToWrite == 0 && preview.bytesToWrite == 0 && summary.filesWritten == 0, label + "nothing to write ("
+                   + std::to_string(preview.filesToWrite) + ")");
+        // An exact restore removes it as a file the backup does not have.
+        expect(exact || fs::exists(record), label + "the record of the last Sync stays");
+        expect(saysAbout(summary.warnings, "A new backup of the original stick brings both"), label + "said what to do");
+    }
+}
+
+// The drive does not confirm that the old log was moved, or that the new database is in its place.
+void driveDoesNotConfirm(const Kind &kind, Stick stick)
+{
+    const std::string log = stick == Stick::HotJournal ? "-journal" : "-wal";
+    for (const bool placed : {false, true}) {
+        Case c(kind);
+        c.makeSource(false, false);
+        c.backUp();
+        c.makeTarget(stick);
+        const std::string newMain = readFile(c.source / kind.relative);
+        const fs::path main = c.target / kind.relative;
+        const fs::path aside = fs::path(main).concat(log).concat(".seabass-restore-aside");
+        bool failed = false;
+        seabass::infrastructure::setDirectorySyncFailureForTests([&](const std::string &folder) -> std::error_code {
+            if (failed || folder != pathToUtf8(main.parent_path()) || !fs::exists(aside) || fs::exists(fs::path(main).concat(log))
+                || (readFile(main) == newMain) != placed) {
+                return {};
+            }
+            failed = true;
+            return std::make_error_code(std::errc::io_error);
+        });
+        const RestoreSummary summary = c.restore(c.target);
+        seabass::infrastructure::setDirectorySyncFailureForTests({});
+        const std::string label = kind.name + ", its " + log + ", the drive does not confirm " + (placed ? "the new database: " : "the moved log: ");
+        expect(failed, label + "it was asked");
+        expect(summary.status != RestoreSummary::Status::Restored, label + "not called restored");
+        if (placed) {
+            expect(c.on(c.target) == c.backedUp && fs::exists(aside) && saysAbout(summary.warnings, "did not confirm") && summary.warnings.size() == 1,
+                   label + "the old log is kept aside, and said once (" + std::to_string(summary.warnings.size()) + ")");
+        } else {
+            expect(c.on(c.target) == c.before && !hasLeftovers(c.target) && saysAbout(summary.writeErrors, "did not confirm"),
+                   label + "the stick's database is as it was, and said (" + summaryOf(c.on(c.target)) + ")");
+        }
+        const RestoreSummary again = c.restore(c.target);
+        expect(c.on(c.target) == c.backedUp && again.status == RestoreSummary::Status::Restored && !hasLeftovers(c.target),
+               label + "restoring again finishes it");
+    }
+}
+
+// Cancelled while the database is written: its own log still follows, the next file does not.
+void cancelledInTheSet(const Kind &kind)
+{
+    Case c(kind);
+    c.makeSource(true, true);
+    const fs::path next = kind.relative.parent_path() / "zz.db";
+    fs::copy_file(c.source / kind.relative, c.source / next);
+    c.backUp();
+    c.makeTarget(Stick::MovedOn);
+    RestoreOptions options;
+    options.archivePath = c.backup.archivePath;
+    options.targetRoot = c.target;
+    options.cancel = CancellationToken();
+    restoreDatabaseStepHookForTesting = [&](const fs::path &) { options.cancel.cancel(); };
+    const RestoreSummary summary = RestoreStickBackup::execute(options);
+    restoreDatabaseStepHookForTesting = nullptr;
+    expect(c.on(c.target) == c.backedUp, kind.name + ", cancelled while it was written: it has its own log (" + summaryOf(c.on(c.target)) + ")");
+    expect(summary.status == RestoreSummary::Status::Cancelled && !fs::exists(c.target / next), kind.name + ", cancelled while it was written: stopped after it");
+}
+
 }  // namespace
 
 int main()
@@ -475,6 +741,13 @@ int main()
         }
         stoppedAtEveryStep(kind, Stick::OnlyTheLogIsNewer, false, "only the -wal is newer");
         onlyTheLogInTheBackup(kind);
+        besideAnEqualDatabase(kind);
+        carryOnWithANewLog(kind);
+        incompleteBackup(kind);
+        heldBackLogWritesNothing(kind);
+        driveDoesNotConfirm(kind, Stick::MovedOn);
+        driveDoesNotConfirm(kind, Stick::HotJournal);
+        cancelledInTheSet(kind);
     }
     if (failures > 0) {
         std::cout << failures << " failed\n";
