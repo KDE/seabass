@@ -50,6 +50,7 @@
 #include "infrastructure/cleanup/unused_files_scan.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
+#include "infrastructure/local/rekordbox_baseline_more_file.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/track_path_hook.hpp"
@@ -1219,6 +1220,60 @@ int main(int argc, char **argv)
         }
     }
     std::cout << "case 16 (a track whose file is missing, beside one of almost its name) OK\n";
+
+    // 17. The record's companion (#368): the deleted track's genre goes with
+    //     it, the other track's stays and so does a line of another kind (a
+    //     d line, which nothing here writes yet: kept byte for byte). Undo
+    //     Last Save puts back the record and the companion, every byte. The
+    //     planted tracks have no genre in any library, so "" (recorded: no
+    //     genre) is what the libraries agree on.
+    {
+        Stick stick = freshStick(fixture, "companion");
+        plantSyncRecord(stick);
+        const fs::path root = stick.at.root;
+        const std::string relative0 = baselineStickRelativePath(pathToUtf8(root), stick.files[0]);
+        const std::string relative1 = baselineStickRelativePath(pathToUtf8(root), stick.files[1]);
+        const infrastructure::local::GenreTrack kept{baselinePathKey(relative0), relative0};
+        const infrastructure::local::GenreTrack gone{baselinePathKey(relative1), relative1};
+        std::string error;
+        require(infrastructure::local::writeRekordboxBaselineMoreKind(
+                    root, infrastructure::local::DeletedKind,
+                    {{"d", false, "contents/earlier.mp3", {"2026-12-24", "Artist", "Earlier", "1000"}, {}}},
+                    [](const std::string &) {}, &error),
+                "a d line is planted: " + error);
+        require(infrastructure::local::writeRekordboxBaselineGenres(root, {{kept, ""}, {gone, ""}},
+                                                                    [](const std::string &) {}, &error),
+                "the genres are planted: " + error);
+        const auto genres = [&] {
+            return infrastructure::local::recordedGenres(infrastructure::local::readRekordboxBaselineMore(root));
+        };
+        require(genres().genreOf(gone.first, gone.second) == std::optional<std::string>("")
+                    && genres().genreOf(kept.first, kept.second) == std::optional<std::string>(""),
+                "precondition: both genres recorded");
+        const fs::path companion = infrastructure::paths::stickRekordboxBaselineMore(root);
+        const std::string recordBefore = testing::fileBytes(testing::baselineFileOf(stick.at));
+        const std::string companionBefore = testing::fileBytes(companion);
+
+        const SaveLoopResult result = save(stick, {deleteOne(stick, choose(stick, stick.files[1]))});
+        requireLanded(result, "with a companion");
+        const auto record = testing::readBaseline(stick.at);
+        require(record && !record->findTrack(gone.first) && record->findTrack(kept.first),
+                "the record moves on without the deleted track");
+        require(!genres().genreOf(gone.first, gone.second), "the deleted track's genre goes with it");
+        require(genres().genreOf(kept.first, kept.second) == std::optional<std::string>(""),
+                "the other track's genre stays recorded");
+        const auto after = infrastructure::local::readRekordboxBaselineMore(root);
+        const auto deleted = after.countedLines(infrastructure::local::DeletedKind);
+        require(deleted.size() == 1 && deleted[0].pathKey == "contents/earlier.mp3", "the d line is kept");
+
+        const SaveLoopResult undone = testing::undoSave(result, stick.at.pioneerPath(), stick.at.enginePath());
+        require(undone.error.isEmpty(), "the undo: " + undone.error.toStdString());
+        require(testing::fileBytes(testing::baselineFileOf(stick.at)) == recordBefore, "undone: the record, every byte");
+        require(testing::fileBytes(companion) == companionBefore, "undone: the companion, every byte (d and g)");
+        require(genres().genreOf(gone.first, gone.second) == std::optional<std::string>(""),
+                "undone: the deleted track's genre is recorded again");
+    }
+    std::cout << "case 17 (the record's companion: the deleted track's genre goes, Undo brings both files back) OK\n";
 
     std::cout << "delete_track_from_stick_test: all cases passed\n";
     return 0;
