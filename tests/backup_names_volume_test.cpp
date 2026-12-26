@@ -22,7 +22,16 @@
 // once, and folders of two spellings made one, each file landing in it. An
 // exact restore of a Mac's earlier backup onto a stick holding both
 // spellings removes neither and writes over neither.
+//
+// #489 and #487 on a stick made on Linux, in folders of their own: "casepair"
+// holds CAFE.mp3 with a composed capital E acute beside cafe.mp3 with a
+// decomposed small one, which this Mac's case-blind drivers cannot keep apart;
+// "dotbelow" holds U+00EA U+0323, which this Mac lists and cannot open. No
+// song is lost or taken for another: the backup leaves out what it cannot
+// read and says so, an update keeps the earlier copies, and a restore refuses
+// the two that would land on one file.
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -31,6 +40,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -77,6 +87,14 @@ const std::pair<const char *, const char *> Signs[] = {
     {"Hanx.mp3", "\xed\x95\x9c.mp3"},              // U+D55C, composed
 };
 const std::pair<const char *, const char *> NeverComposed = {"Shinx.mp3", "\xef\xac\xac.mp3"};  // U+FB2C
+// Stored composed in capitals, and decomposed in small letters.
+const std::string CaseUpper = "CAF\xc3\x89.mp3";
+const std::string CaseLower = "cafe\xcc\x81.mp3";
+const std::string CaseUpperPlaceholder = "Cazx.mp3";
+const std::string CaseLowerPlaceholder = "Cazex.mp3";
+// U+00EA U+0323: composed, with a mark the composed letter does not hold.
+const std::string DotBelow = "\xc3\xaa\xcc\xa3.mp3";
+const std::string DotBelowPlaceholder = "Edotx.mp3";
 const std::string WrittenHere = "Contents/Beyonc\xc3\xa9/Caf\xc3\xa9.mp3";
 // A sign our table composes, as "=" and U+0338, which a Mac is thought not to
 // list decomposed: written here, it is backed up as the stick stores it.
@@ -277,6 +295,13 @@ void prepare(const fs::path &volume)
         write(signs / "Contents" / placeholder, placeholder);
     }
     write(signs / "Contents" / NeverComposed.first, NeverComposed.first);
+    for (const char *name : {"casepair", "dotbelow"}) {
+        write(volume / name / "Contents" / "plain.mp3", "plain");
+        write(volume / name / "PIONEER" / "rekordbox" / "export.pdb", "pdb");
+    }
+    write(volume / "casepair" / "Contents" / CaseUpperPlaceholder, "upper's bytes");
+    write(volume / "casepair" / "Contents" / CaseLowerPlaceholder, "lower's bytes");
+    write(volume / "dotbelow" / "Contents" / DotBelowPlaceholder, "dot below");
 }
 
 std::string hex(const std::string &text)
@@ -327,6 +352,128 @@ void runSigns(const fs::path &volume)
         }
         expect(stored.count(path) == 1, "signs: the backup holds a name the stick does not: " + hex(path));
     }
+}
+
+// What macOS lists in a stick's Contents, and whether it opens each, for the
+// record.
+void listForTheRecord(const std::string &what, const fs::path &contents)
+{
+    std::error_code ec;
+    for (const fs::directory_entry &entry : fs::directory_iterator(contents, ec)) {
+        const std::string name = pathToUtf8(entry.path().filename());
+        std::cout << what << ": macOS lists " << hex(name) << "(" << name << "), opens it: " << read(entry.path()) << std::endl;
+    }
+}
+
+// The warnings about a path, matched without case or the way its accent is
+// stored, that say to make the backup elsewhere.
+std::size_t warningsNaming(const application::BackupStickOutcome &outcome, const std::string &path)
+{
+    std::size_t count = 0;
+    for (const std::string &warning : outcome.warnings) {
+        const std::size_t colon = warning.find(": ");
+        count += colon != std::string::npos && application::foldedText(warning.substr(0, colon)) == application::foldedText(path)
+                && warning.find("Windows or Linux") != std::string::npos
+            ? 1
+            : 0;
+    }
+    return count;
+}
+
+// (a) CAFE.mp3 and cafe.mp3, the accent composed in one and decomposed in the
+// other. macOS lists both decomposed and opens a name by its composed
+// spelling, ignoring case, so both names may open the composed one.
+void runCasePair(const fs::path &volume)
+{
+    const fs::path stick = volume / "casepair";
+    const std::string upper = "Contents/" + CaseUpper;
+    const std::string lower = "Contents/" + CaseLower;
+    listForTheRecord("casepair", stick / "Contents");
+
+    // The walk: both names open one entry, and both are left out
+    // (leaveOutNamesListedTwice); or the small one is not found, and is left
+    // out alone (isListedButNotFoundOnThisSystem), the capital one read as it
+    // is.
+    const fs::path first = archiveFor("casepair-first");
+    const auto made = application::BackupStick::execute(optionsFor(stick, first));
+    const Held a = holds(first);
+    report("casepair first", made, a);
+    const bool upperRead = a.files.count(upper) == 1;
+    std::cout << "casepair first: " << (upperRead ? "the capital one was read, the small one left out" : "both left out")
+              << std::endl;
+    for (const auto &[path, content] : a.files) {
+        expect(path == "Contents/plain.mp3" || (path == upper && content == "upper's bytes"),
+               "casepair first: nothing under another's name or bytes: " + hex(path) + "= " + content);
+    }
+    expect(made.partOfStickNotRead && a.status == BackupStatus::PartialSkipped, "casepair first: incomplete");
+    expect(warningsNaming(made, lower) >= (upperRead ? 1u : 2u),
+           "casepair first: what was left out is named, with what to do");
+
+    // An update over a Linux computer's backup keeps both earlier copies.
+    const Files linux{{"Contents/plain.mp3", "plain"}, {upper, "upper's bytes"}, {lower, "lower's bytes"}};
+    const fs::path update = archiveFor("casepair-update");
+    backupFromElsewhere(update, linux);
+    const auto updated = application::BackupStick::execute(optionsFor(stick, update));
+    const Held b = holds(update);
+    report("casepair update", updated, b);
+    expect(b.files == linux, "casepair update: the earlier copies are kept: " + listed(b.files));
+    expect(updated.partOfStickNotRead && b.status == BackupStatus::PartialSkipped, "casepair update: incomplete");
+
+    // That backup restored onto an empty stick: the two would be one file
+    // here, and are refused (namesKeptAsOne), the plain file written.
+    const fs::path out = volume / "out" / "casepair";
+    fs::create_directories(out);
+    const fs::path whole = archiveFor("casepair-whole");
+    backupFromElsewhere(whole, linux);
+    application::RestoreOptions options;
+    options.archivePath = whole;
+    options.targetRoot = out;
+    const auto restored = application::RestoreStickBackup::execute(options);
+    std::cout << "casepair restore: " << restored.rejected.size() << " refused, " << restored.writeErrors.size()
+              << " errors; " << restored.message << std::endl;
+    for (const auto &[name, reason] : restored.rejected) {
+        std::cout << "  refused: " << hex(name) << ": " << reason << std::endl;
+    }
+    for (const std::string &error : restored.writeErrors) {
+        std::cout << "  error: " << error << std::endl;
+    }
+    std::set<std::string> refused;
+    for (const auto &[name, reason] : restored.rejected) {
+        refused.insert(name);
+    }
+    expect(refused == std::set<std::string>{upper, lower} && restored.writeErrors.empty(), "casepair restore: both refused, and said");
+    expect(read(out / "Contents" / "plain.mp3") == "plain" && musicBelow(out / "Contents") == 1,
+           "casepair restore: only the plain file is written: " + std::to_string(musicBelow(out / "Contents")) + " entries");
+}
+
+// (b) U+00EA U+0323, which macOS lists decomposed and then does not find.
+void runDotBelow(const fs::path &volume)
+{
+    const fs::path stick = volume / "dotbelow";
+    const std::string stored = "Contents/" + DotBelow;
+    listForTheRecord("dotbelow", stick / "Contents");
+
+    const fs::path first = archiveFor("dotbelow-first");
+    const auto made = application::BackupStick::execute(optionsFor(stick, first));
+    const Held a = holds(first);
+    report("dotbelow first", made, a);
+    expect(a.files == Files{{"Contents/plain.mp3", "plain"}}, "dotbelow first: only what could be read: " + listed(a.files));
+    expect(made.partOfStickNotRead && a.status == BackupStatus::PartialSkipped, "dotbelow first: incomplete");
+    expect(std::any_of(made.warnings.begin(), made.warnings.end(),
+                       [](const std::string &w) {
+                           return w.starts_with("Contents/") && w.find("this Mac cannot open it") != std::string::npos
+                               && w.find("Windows or Linux") != std::string::npos;
+                       }),
+           "dotbelow first: it is named, with what to do");
+
+    const Files linux{{"Contents/plain.mp3", "plain"}, {stored, "dot below"}};
+    const fs::path update = archiveFor("dotbelow-update");
+    backupFromElsewhere(update, linux);
+    const auto updated = application::BackupStick::execute(optionsFor(stick, update));
+    const Held b = holds(update);
+    report("dotbelow update", updated, b);
+    expect(b.files == linux, "dotbelow update: the earlier copy is kept: " + listed(b.files));
+    expect(updated.partOfStickNotRead && b.status == BackupStatus::PartialSkipped, "dotbelow update: incomplete");
 }
 
 // #478 on this Mac's own FAT32 or exFAT: a backup made on Linux, restored
@@ -508,6 +655,8 @@ void run(const fs::path &volume)
     }
     runSigns(volume);
     runRestoreOnly(volume);
+    runCasePair(volume);
+    runDotBelow(volume);
 }
 
 void verify(const fs::path &volume)
@@ -520,6 +669,12 @@ void verify(const fs::path &volume)
     }
     for (const auto &[placeholder, name] : Signs) {
         expect(read(volume / "signs" / "Contents" / placeholder) == placeholder, std::string("signs: on the stick as it was: ") + placeholder);
+    }
+    for (const auto &[stick, placeholder, content] :
+         {std::tuple{"casepair", CaseUpperPlaceholder, "upper's bytes"}, std::tuple{"casepair", CaseLowerPlaceholder, "lower's bytes"},
+          std::tuple{"dotbelow", DotBelowPlaceholder, "dot below"}}) {
+        expect(read(volume / stick / "Contents" / placeholder) == content,
+               std::string(stick) + ": on the stick as it was: " + placeholder);
     }
 }
 

@@ -20,6 +20,9 @@ PAIRS = {'Cazx.mp3': 'CAF\u00c9.mp3', 'Cafx.mp3': 'Caf\u00e9.mp3', 'Cafex.mp3': 
 # syllable stored composed, and a Hebrew letter Unicode never composes again.
 PAIRS.update({'Angx.mp3': '\u212b.mp3', 'Ohmx.mp3': '\u2126.mp3', 'Fa19x.mp3': '\ufa19.mp3',
               'Hanx.mp3': '\ud55c.mp3', 'Shinx.mp3': '\ufb2c.mp3'})
+# #489, #487: beside CAF\u00c9.mp3, the same name in small letters with the
+# accent decomposed, and U+00EA U+0323, which a Mac lists and cannot open.
+PAIRS.update({'Cazex.mp3': 'cafe\u0301.mp3', 'Edotx.mp3': '\u00ea\u0323.mp3'})
 SIZE = 200 * 1024 * 1024
 
 
