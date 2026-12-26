@@ -18,6 +18,7 @@
 #include <string>
 #include <thread>
 #include <tuple>
+#include <vector>
 
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/file_clock.hpp"
@@ -199,7 +200,15 @@ int main(int argc, char **argv)
             fs::last_write_time(db, at + shift);
             check(verdictOf(after, db) == want, std::string("4: ") + what + ": " + said(verdictOf(after, db)));
         }
-        for (const seconds shift : {seconds(0), seconds(2), seconds(minutes(30)), seconds(minutes(30)) + seconds(2)}) {
+        // Up a step only where this disk kept the 0.7 s: on FAT or exFAT the
+        // save's own time is a whole step, so one a step on is another write.
+        std::vector<seconds> shifts{seconds(0), seconds(minutes(30))};
+        if (at != rounded) {
+            shifts.insert(shifts.end(), {seconds(2), seconds(minutes(30)) + seconds(2)});
+        } else {
+            std::cout << "  case 4: NOT CHECKED here: rounded up to FAT's step, as this disk keeps no finer times itself\n";
+        }
+        for (const seconds shift : shifts) {
             fs::last_write_time(db, rounded + shift);
             check(verdictOf(after, db) == Verdict::Same,
                   "4: rounded to FAT's two seconds, " + std::to_string(shift.count()) + " s on: " + said(verdictOf(after, db)));
