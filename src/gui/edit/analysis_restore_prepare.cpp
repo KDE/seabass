@@ -125,13 +125,14 @@ StickPlaylist readPlaylist(const AnalysisRestoreRequest &request, bool full, con
     std::vector<std::string> order;
     std::map<std::string, PlaylistFile> files;
     // For telling two spellings of a path apart.
-    infrastructure::paths::FolderNames folders;
+    RowOwners whose;
     // One track: its rows, wherever they are listed.
     const std::string oneFile = request.filePath.empty() ? std::string() : application::normalizedPathKey(request.filePath);
     // Two playlists of the stick can have this path (#324).
     domain::PlaylistChoice choice(request.playlist, request.playlistTitles);
     for (const auto &[library, catalog] : byLibrary) {
         if (*catalog) {
+            whose.read(library, **catalog);
             for (const domain::Track &row : **catalog) {
                 std::for_each(row.playlists.begin(), row.playlists.end(), [&](const auto &m) { choice.see(m); });
             }
@@ -153,7 +154,7 @@ StickPlaylist readPlaylist(const AnalysisRestoreRequest &request, bool full, con
             }
             if (!oneFile.empty()) {
                 if (application::normalizedPathKey(row.filePath) == oneFile
-                    && infrastructure::paths::isRowOfFile(row.filePath, request.filePath, folders).value_or(false)) {
+                    && whose.isRowOf(library, row.filePath, request.filePath).value_or(false)) {
                     listed.emplace(0, &row);
                 }
                 continue;
@@ -168,7 +169,7 @@ StickPlaylist readPlaylist(const AnalysisRestoreRequest &request, bool full, con
             const std::string key = application::normalizedPathKey(row->filePath);
             if (files.emplace(key, PlaylistFile{row->filePath, row->title, row->artist, {}, std::nullopt, 0.0, {}, {}, {}, {}}).second) {
                 order.push_back(key);
-            } else if (!infrastructure::paths::isRowOfFile(row->filePath, files.at(key).filePath, folders).value_or(false)
+            } else if (!whose.isRowOf(library, row->filePath, files.at(key).filePath).value_or(false)
                        && std::find(out.twins.begin(), out.twins.end(), row->filePath) == out.twins.end()) {
                 out.twins.push_back(row->filePath);
             }
@@ -185,7 +186,7 @@ StickPlaylist readPlaylist(const AnalysisRestoreRequest &request, bool full, con
                 continue;
             }
             // Not another file's of almost the same name (#479).
-            const auto itsRow = infrastructure::paths::isRowOfFile(row.filePath, file->second.filePath, folders);
+            const auto itsRow = whose.isRowOf(library, row.filePath, file->second.filePath);
             if (!itsRow.value_or(false)) {
                 if (!itsRow) {
                     file->second.notTold.insert(library);

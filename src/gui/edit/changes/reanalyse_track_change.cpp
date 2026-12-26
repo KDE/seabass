@@ -1270,7 +1270,6 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
         return ChangeOutcome::skip();
     };
 
-
     try {
         // Engine's rows, read from the save's own copy of m.db (a scratch
         // copy in a large save), and what the writer would do to each.

@@ -9,6 +9,7 @@
 #include <cerrno>
 #endif
 #include "application/path_key.hpp"
+#include "domain/track_matching.hpp"
 #include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/presence.hpp"
 #include "infrastructure/file_clock.hpp"
@@ -411,6 +412,26 @@ std::optional<bool> sameFileOnStick(const std::string &a, const std::string &b, 
         // A path that is not UTF-8, or no memory to spell it.
         return std::nullopt;
     }
+}
+
+std::vector<bool> mayBeAnotherTracks(const std::vector<std::string> &rows, const std::string &file, bool listed,
+                                     FolderNames &folders)
+{
+    const auto two = [&](const std::string &a, const std::string &b) {
+        return domain::accentsWrittenOtherwise(a, b) && sameFileOnStick(a, b, folders) != std::optional<bool>(true);
+    };
+    std::vector<bool> anothers(rows.size(), false);
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        anothers[i] = anothers[i] || (listed && two(rows[i], file));
+        for (std::size_t j = i + 1; j < rows.size(); ++j) {
+            if (two(rows[i], rows[j])) {
+                // With a row of its own spelling, only what differs from it.
+                anothers[i] = anothers[i] || !listed;
+                anothers[j] = anothers[j] || !listed;
+            }
+        }
+    }
+    return anothers;
 }
 
 std::optional<bool> isRowOfFile(const std::string &rowFile, const std::string &file, FolderNames &folders)

@@ -4170,6 +4170,8 @@ std::vector<uint32_t> PdbRowWriter::trackIdsForFile(const std::string &pioneerRo
     }
     // A row found by its key, unless it is one of those already or the
     // filesystem says its spelling and the file's are two files.
+    const bool listed = !ids.empty();
+    std::vector<std::pair<uint32_t, std::string>> otherwise;  // with `ask`: taken in another spelling
     const auto take = [&](uint32_t id, const std::string &joined, paths::FolderNames &folders) {
         if (std::find(ids.begin(), ids.end(), id) != ids.end()) {
             return;
@@ -4184,8 +4186,28 @@ std::vector<uint32_t> PdbRowWriter::trackIdsForFile(const std::string &pioneerRo
             if (same && !*same) {
                 return;
             }
+            if (ask) {
+                otherwise.emplace_back(id, joined);
+            }
         }
         ids.push_back(id);
+    };
+    // Of those, the ones that may be another track's, which has lost its file.
+    const auto leaveAnotherTracks = [&]() {
+        if (otherwise.empty()) {
+            return;
+        }
+        std::vector<std::string> spelled;
+        for (const auto &[id, path] : otherwise) {
+            spelled.push_back(path);
+        }
+        const std::vector<bool> anothers = paths::mayBeAnotherTracks(spelled, file, listed, ask->folders);
+        for (std::size_t i = 0; i < otherwise.size(); ++i) {
+            if (anothers[i]) {
+                ask->unsure = true;
+                std::erase(ids, otherwise[i].first);
+            }
+        }
     };
     if (m_indexed && m_format == Format::Export) {
         TrackTableIndex &tracks = trackIndex();
@@ -4198,6 +4220,7 @@ std::vector<uint32_t> PdbRowWriter::trackIdsForFile(const std::string &pioneerRo
                 take(id, joined, tracks.byFileKey.folders);
             }
         }
+        leaveAnotherTracks();
         return ids;
     }
     for (const auto &[id, path] : trackFilePaths()) {
@@ -4205,6 +4228,7 @@ std::vector<uint32_t> PdbRowWriter::trackIdsForFile(const std::string &pioneerRo
             take(id, joined, m_walkFolders);
         }
     }
+    leaveAnotherTracks();
     return ids;
 }
 

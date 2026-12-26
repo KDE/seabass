@@ -211,6 +211,15 @@ std::optional<bool> sameFileOnStick(const std::string &a, const std::string &b, 
 // without a look. Never throws.
 std::optional<bool> isRowOfFile(const std::string &rowFile, const std::string &file, FolderNames &folders);
 
+// Which of `rows`, rows of ONE library that isRowOfFile() takes for the
+// file `file`'s, may be another file's all the same (#479): two paths that
+// write an accent in another way (domain::accentsWrittenOtherwise()) and
+// that the stick does not say are one. A program lists a file once, so they
+// are two tracks, of which one has lost its file. `file` counts as one of
+// the paths only when the library has it: `listed`. One answer per row.
+std::vector<bool> mayBeAnotherTracks(const std::vector<std::string> &rows, const std::string &file, bool listed,
+                                     FolderNames &folders);
+
 // What a change hands the lookups of a file's rows (#473, #479): a row in
 // another spelling is then taken only while isRowOfFile() says it is the
 // file's, and one it cannot tell is left out and sets `unsure`, also beside

@@ -374,6 +374,7 @@ std::vector<std::int64_t> EngineTrackFileIndex::idsForFile(const std::string &fi
     std::set<std::int64_t> alike;
     std::set<std::int64_t> elsewhere;
     std::set<std::int64_t> leftOut;  // with `ask`: not the file's, or not told
+    std::vector<std::pair<std::int64_t, std::string>> otherwise;  // with `ask`: taken in another spelling
     const std::string wanted = keyOf(filePath);
     if (!wanted.empty()) {
         if (const auto kept = m_idsByKey.find(wanted); kept != m_idsByKey.end()) {
@@ -399,6 +400,9 @@ std::vector<std::int64_t> EngineTrackFileIndex::idsForFile(const std::string &fi
                             leftOut.insert(id);
                             return;
                         }
+                        if (ask) {
+                            otherwise.emplace_back(id, joined);
+                        }
                         if (same != std::optional<bool>(false)) {
                             ids.insert(id);
                         }
@@ -406,6 +410,23 @@ std::vector<std::int64_t> EngineTrackFileIndex::idsForFile(const std::string &fi
                             elsewhere.insert(id);
                         }
                     });
+            }
+        }
+    }
+
+    if (!otherwise.empty()) {
+        std::vector<std::string> spelled;
+        for (const auto &[id, path] : otherwise) {
+            spelled.push_back(path);
+        }
+        const std::vector<bool> anothers = paths::mayBeAnotherTracks(spelled, filePath, !alike.empty(), ask->folders);
+        for (std::size_t i = 0; i < otherwise.size(); ++i) {
+            if (anothers[i]) {
+                const std::int64_t id = otherwise[i].first;
+                ask->unsure = true;
+                ids.erase(id);
+                elsewhere.erase(id);
+                leftOut.insert(id);
             }
         }
     }

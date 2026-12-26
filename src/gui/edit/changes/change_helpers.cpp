@@ -22,10 +22,10 @@
 #include <stdexcept>
 
 #include "application/path_key.hpp"
-#include "domain/sync_planning.hpp"
 #include "application/use_cases/plan_engine_update.hpp"
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/track_metadata_probe.hpp"
+#include "domain/sync_planning.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/qt_path.hpp"
 #include "infrastructure/engine/engine_blob_check.hpp"
@@ -1101,6 +1101,39 @@ infrastructure::paths::AskWhoseRow &askWhoseRow(SaveContext &ctx)
     return ask;
 }
 
+void RowOwners::read(const std::string &library, const std::vector<domain::Track> &rows)
+{
+    std::map<std::string, std::set<std::string>> byKey;
+    for (const domain::Track &row : rows) {
+        if (!row.filePath.empty()) {
+            byKey[application::normalizedPathKey(row.filePath)].insert(row.filePath);
+        }
+    }
+    std::set<std::string> &ofTwo = m_ofTwoTracks[library];
+    for (const auto &[key, spelled] : byKey) {
+        if (spelled.size() < 2) {
+            continue;
+        }
+        const std::vector<std::string> paths(spelled.begin(), spelled.end());
+        const std::vector<bool> two = infrastructure::paths::mayBeAnotherTracks(paths, {}, false, folders);
+        for (std::size_t i = 0; i < paths.size(); ++i) {
+            if (two[i]) {
+                ofTwo.insert(paths[i]);
+            }
+        }
+    }
+}
+
+std::optional<bool> RowOwners::isRowOf(const std::string &library, const std::string &rowFile, const std::string &file)
+{
+    const std::optional<bool> told = infrastructure::paths::isRowOfFile(rowFile, file, folders);
+    if (told == std::optional<bool>(true) && m_ofTwoTracks[library].contains(rowFile)
+        && !infrastructure::paths::spelledAlike(rowFile, file)) {
+        return std::nullopt;
+    }
+    return told;
+}
+
 namespace
 {
 // "rekordbox", "rekordbox and OneLibrary", "rekordbox, OneLibrary and
@@ -1126,8 +1159,9 @@ QString rowNotToldWhy(const std::set<std::string> &formats)
 
 QString rowNotToldAdvice(const QString &then)
 {
-    return QStringLiteral("Rename or remove one of them on your computer. Then check the stick again, settle what Library "
-                          "Health lists as missing, Save, and %1.")
+    return QStringLiteral("If one of the two files is missing, copy it back to its folder. Otherwise rename or remove one of "
+                          "them on your computer. Then check the stick again, settle what Library Health lists as missing, "
+                          "Save, and %1.")
         .arg(then);
 }
 

@@ -84,6 +84,13 @@ void twoFilesOfAlmostOneName(const fs::path &fixture)
     testing::plantEngineRowFor(stick, both->composed, "First", "Both");
     testing::plantEngineRowFor(stick, both->decomposed, "Second", "Both");
 
+    // Listed likewise, and the second's file is gone since: its row is no
+    // second row of the first.
+    const auto lost = testing::makeTwinFiles(stick.root, "lost");
+    testing::plantEngineRowFor(stick, lost->composed, "Third", "Lost");
+    testing::plantEngineRowFor(stick, lost->decomposed, "Fourth", "Lost");
+    fs::remove(stick.root / pathFromUtf8(lost->decomposed));
+
     const auto full = [&](const std::string &relative) { return pathToUtf8(stick.root / pathFromUtf8(relative)); };
     const fs::path kept = infrastructure::local::keptRekordboxAnalysisFile(stick.root, application::normalizedPathKey(untold->composed));
     fs::create_directories(kept.parent_path());
@@ -93,7 +100,7 @@ void twoFilesOfAlmostOneName(const fs::path &fixture)
     const auto saysWhy = [&](const std::vector<LeftOut> &left, const std::string &what) {
         check(left.size() == 1 && left.front().sourceFile == full(untold->composed)
                   && left.front().why.find("cannot tell which of them rekordbox means") != std::string::npos
-                  && left.front().why.find("Rename or remove one of them") != std::string::npos
+                  && left.front().why.find("rename or remove one of them") != std::string::npos
                   && !left.front().why.ends_with("."),
               what + ": left alone, and why: " + (left.empty() ? std::string("nothing said") : left.front().why));
     };
@@ -126,6 +133,22 @@ void twoFilesOfAlmostOneName(const fs::path &fixture)
                                  && left.why.find("almost the same name") != std::string::npos;
                       }),
           "analyse again, a playlist: the second of the two is named, not passed over");
+
+    const auto namesTheSecond = [&](const std::vector<LeftOut> &left, const std::string &what) {
+        check(std::any_of(left.begin(), left.end(),
+                          [&](const LeftOut &one) {
+                              return one.sourceFile == full(lost->decomposed)
+                                     && one.why.find("almost the same name") != std::string::npos;
+                          }),
+              what + ", a playlist, the second's file gone: it is named, not taken for the first");
+    };
+    again.playlist = "Lost";
+    again.playlistTitles = {"Lost"};
+    namesTheSecond(prepareReanalysis(again, cancel).leftAlone, "analyse again");
+    back.filePath.clear();
+    back.playlist = "Lost";
+    back.playlistTitles = {"Lost"};
+    namesTheSecond(prepareAnalysisRestore(back, cancel).leftAlone, "restore");
 }
 
 }  // namespace

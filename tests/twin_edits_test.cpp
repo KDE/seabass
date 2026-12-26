@@ -163,7 +163,7 @@ SaveLoopResult save(const Twins &twins, const std::vector<std::shared_ptr<Pendin
 void saysWhy(const QString &text, const QString &library, const std::string &what)
 {
     for (const QString &words : {library, QStringLiteral("cannot tell"), QStringLiteral("almost the same name"),
-                                 QStringLiteral("Rename or remove one of them")}) {
+                                 QStringLiteral("rename or remove one of them")}) {
         check(text.contains(words), what + ": says \"" + words.toStdString() + "\": " + text.toStdString());
     }
     check(!text.contains(QStringLiteral("--")) && !text.contains(QChar(0x2014)) && !text.contains(QStringLiteral("..")),
@@ -458,6 +458,39 @@ void playlistsBeside()
     }
 }
 
+// Two tracks of a list, by their own names, of which the other has lost its
+// file: a take out or a move of the one leaves the other where it is.
+void playlistsOfOneMissing()
+{
+    const auto twins = twinsOn("lists_missing");
+    if (!twins) {
+        return;
+    }
+    twins->hideSecond();
+    plantLists(*twins, {});
+    std::map<std::string, std::string> other;
+    std::map<std::string, std::string> chosen;
+    for (const auto &[library, spoken] : Libraries) {
+        twins->plant(library, twins->decomposed, "Other");
+        other[library] = twins->decomposed;
+        chosen[library] = twins->composed;
+    }
+    list(*twins, "Both", {other, chosen});
+    twins->level();
+    const auto before = listed(*twins, "Both");
+    const SaveLoopResult result = save(*twins, {std::make_shared<RemoveFromPlaylistChange>(
+                                                   twins->pioneer(), twins->engine(), "Both", twins->file(),
+                                                   QStringLiteral("Chosen"), All)});
+    check(result.error.isEmpty() && landed(result), "one missing, taken out: " + result.error.toStdString()
+              + result.notes.join(QLatin1Char('|')).toStdString());
+    const auto after = listed(*twins, "Both");
+    for (const auto &[library, spoken] : Libraries) {
+        check(before.at(library).size() == 2 && after.contains(library)
+                  && after.at(library) == std::vector<std::int64_t>{before.at(library).at(0)},
+              "one missing: the other track stays in " + library);
+    }
+}
+
 // --- Analyse again, and the two that put an analysis back ------------------
 
 // The stick path of some track's .DAT in the fixture.
@@ -585,6 +618,7 @@ int main(int argc, char **argv)
              {"playlists, the row not told", playlistsNotTold},
              {"playlists, one file in another spelling", playlistsPlain},
              {"a playlist holding a row not told beside the file's", playlistsBeside},
+             {"a playlist holding a track without its file", playlistsOfOneMissing},
              {"analyses, the row not told", analysesNotTold},
          }) {
         const int before = failures;

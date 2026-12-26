@@ -489,6 +489,22 @@ infrastructure::engine::EngineTrackFileIndex &sharedEngineTrackFiles(SaveContext
 // next. A wrong answer from a listing that went stale can be undone; a
 // delete, which cannot, lists its own.
 infrastructure::paths::AskWhoseRow &askWhoseRow(SaveContext &ctx);
+// The same question of catalogs read whole, for what is prepared before a
+// save: whether the row of `library` naming `rowFile` is `file`'s, for two
+// paths of one normalizedPathKey. As paths::isRowOfFile(), and nullopt also
+// for a row that library has beside another track of the key, one of them
+// without its file (paths::mayBeAnotherTracks()), unless spelled as `file`.
+class RowOwners
+{
+public:
+    void read(const std::string &library, const std::vector<domain::Track> &rows);
+    std::optional<bool> isRowOf(const std::string &library, const std::string &rowFile, const std::string &file);
+    infrastructure::paths::FolderNames folders;
+
+private:
+    std::map<std::string, std::set<std::string>> m_ofTwoTracks;  // by library
+};
+
 // Why such a row is left alone, and with it an edit in which some library
 // has no other row for the file: "the stick may have two files of almost
 // the same name, and Seabass cannot tell which of them rekordbox means".
