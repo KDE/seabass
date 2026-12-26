@@ -27,9 +27,11 @@
 #include "infrastructure/file_clock.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/settle_for_put_back.hpp"
+#include "infrastructure/unreadable_for_testing.hpp"
 
 #include "folder_link.hpp"
 #include "names_path.hpp"
+#include "one_time_step.hpp"
 #include "scratch_path.hpp"
 #include "whole_stick.hpp"
 
@@ -939,6 +941,29 @@ int main()
         assert(store.restore(record.id) && readFile(db) == "generation 1");
         assert(!fs::exists(leftWhole) && !fs::exists(leftHalf) && "the leftovers of a cut-off put-back are gone");
         std::cout << "case: a restore removes what a cut-off one left beside the database OK\n";
+
+        // Another program has it open with no sharing at the look right
+        // before the replace: not now, and not that it is the same (#492).
+        {
+            using seabass::infrastructure::MayReplace;
+            const seabass::testing::OneTimeStep step(std::chrono::seconds(0));
+            seabass::infrastructure::DatabasePutBack here;
+            here.target = db;
+            here.stickGone = [] { return false; };
+            std::function<MayReplace()> mayReplace;
+            assert(seabass::infrastructure::settleForPutBack(here, failure, mayReplace)
+                   == seabass::infrastructure::PutBackPrepared::Ready);
+            assert(mayReplace() == MayReplace::Yes);
+            const auto holds = [&](const std::string &file) { return file == pathToUtf8(db); };
+            seabass::infrastructure::fileIsUnreadableForTesting() = holds;
+            seabass::infrastructure::fileIsOpenForTesting() = holds;
+            const MayReplace whileHeld = mayReplace();
+            seabass::infrastructure::fileIsUnreadableForTesting() = nullptr;
+            seabass::infrastructure::fileIsOpenForTesting() = nullptr;
+            assert(whileHeld == MayReplace::NotNow);
+            assert(mayReplace() == MayReplace::Yes && "let go and not written");
+            std::cout << "case: a database held with no sharing is not replaced yet OK\n";
+        }
     }
 
     // And a sidecar it could NOT remove fails the restore rather than
