@@ -512,6 +512,21 @@ std::map<GenreTrack, std::string> genresToRecord(const std::vector<GenreTrack> &
     for (const auto &[track, genre] : after.agreed) {
         agreedKeys.insert(track.first);
     }
+    // What was counted, by exact path alone (#474): a genre is one exact
+    // path's, whichever key it was counted under, the plain one or a twin's
+    // own, which the file loses again once its partner is gone. A path
+    // counted with two genres counts for none.
+    std::map<std::string, std::string> countedByPath;
+    std::set<std::string> countedTwice;
+    for (const auto &[track, genre] : counted) {
+        if (track.second.empty() || countedTwice.count(track.second) != 0) {
+            continue;
+        }
+        if (const auto [at, first] = countedByPath.emplace(track.second, genre); !first && at->second != genre) {
+            countedByPath.erase(at);
+            countedTwice.insert(track.second);
+        }
+    }
     std::map<GenreTrack, std::string> out;
     for (const GenreTrack &track : recordTracks) {
         // `after` speaks of the plain key, which every track of the stick
@@ -532,8 +547,10 @@ std::map<GenreTrack, std::string> genresToRecord(const std::vector<GenreTrack> &
             out[track] = now->second;
         } else if (after.forgetAll || known(agreedKeys) || known(after.unknownKeys)) {
             continue;  // forgotten: what was counted before may no longer hold
-        } else if (const auto before = either(counted); before != counted.end()) {
+        } else if (const auto before = countedByPath.find(track.second); before != countedByPath.end()) {
             out[track] = before->second;
+        } else if (const auto pathless = counted.find(track); track.second.empty() && pathless != counted.end()) {
+            out[track] = pathless->second;
         }
     }
     return out;

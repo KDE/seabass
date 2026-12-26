@@ -314,8 +314,9 @@ struct GenresAfterCommit
 // - its pathKey in `after.agreed` under another spelling of the path, or
 //   in `after.unknownKeys`: none (forgotten, never the old one carried as
 //   if it still held);
-// - otherwise the genre `counted` before the record was written, if any,
-//   unless `after.forgetAll`.
+// - otherwise the genre `counted` before the record was written for its
+//   exact path, under whichever key (#474: a twin's own key, which it
+//   loses once its partner is gone), unless `after.forgetAll`.
 // A track the record does not list gets no line. A track is asked by its
 // own (pathKey, path) and by the plain key of its path (#474: two files
 // that share a key have keys of their own in the record, while `after`
