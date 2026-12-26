@@ -8392,6 +8392,13 @@ target_include_directories(backup_mac_spelling_test PRIVATE src)
 target_link_libraries(backup_mac_spelling_test PRIVATE ZLIB::ZLIB SQLite::SQLite3)
 add_test(NAME backup_mac_spelling_test COMMAND backup_mac_spelling_test)
 
+# #487: records that store path keys fold the keys they read again.
+add_executable(stored_path_keys_test tests/stored_path_keys_test.cpp)
+target_link_libraries(stored_path_keys_test PRIVATE seabass_core_testing)
+target_include_directories(stored_path_keys_test PRIVATE src tests)
+target_link_libraries(stored_path_keys_test PRIVATE ZLIB::ZLIB SQLite::SQLite3)
+add_test(NAME stored_path_keys_test COMMAND stored_path_keys_test)
+
 # #486, #487: names a Mac lists and cannot read, through seams that stand in for macOS.
 add_executable(backup_mac_names_test tests/backup_mac_names_test.cpp)
 target_link_libraries(backup_mac_names_test PRIVATE seabass_core_testing)
