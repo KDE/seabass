@@ -11,6 +11,8 @@
 
 #include <cassert>
 #include <chrono>
+#include <map>
+#include <optional>
 #include <set>
 #include <cstdio>
 #include <filesystem>
@@ -503,12 +505,21 @@ int main()
 
     // A file that is open, which Windows doesn't delete: Seabass's own
     // player is asked to let go of it, another program is waited for, and
-    // one that keeps it is named. A stick pulled during the wait has no file
-    // to remove, and nothing counts as deleted.
+    // one that keeps it is named. Somebody else may delete it meanwhile. A
+    // stick pulled during the wait has no file to remove either, and the
+    // file stays listed. All in a save, which waits without a limit of its
+    // own.
+    const seabass::infrastructure::WaitForOpenFiles aSaveWaits([](const std::string &) { return true; }, [] {});
+    using Clock = std::chrono::steady_clock;
+    const auto apply = [&](PendingDeletionManifest &manifest, const seabass::application::CancellationToken &cancel, int limitMs) {
+        return applyPendingDeletions(manifest.list(), pathToUtf8(root), manifest, cancel, {}, nullptr,
+                                     std::chrono::milliseconds(limitMs));
+    };
+    using Status = PendingDeletionOutcome::Status;
     {
-        using Clock = std::chrono::steady_clock;
-        enum class Ends { PlayerLetsGo, OtherLetsGo, Never, Pulled };
-        for (const Ends ends : {Ends::PlayerLetsGo, Ends::OtherLetsGo, Ends::Never, Ends::Pulled}) {
+        const fs::path away = pathFromUtf8(pathToUtf8(root) + "-away");
+        enum class Ends { PlayerLetsGo, OtherLetsGo, Never, DeletedByAnother, Pulled };
+        for (const Ends ends : {Ends::PlayerLetsGo, Ends::OtherLetsGo, Ends::Never, Ends::DeletedByAnother, Ends::Pulled}) {
             // The case before may have left its file listed.
             fs::remove(root / "held.tsv");
             PendingDeletionManifest manifest(pathToUtf8(root / "held.tsv"));
@@ -528,33 +539,135 @@ int main()
             };
             seabass::infrastructure::fileIsOpenForTesting() = [&](const std::string &path) {
                 if (path == name && open && Clock::now() - start > std::chrono::milliseconds(200)) {
-                    if (ends == Ends::Pulled) {
+                    if (ends == Ends::DeletedByAnother) {
                         fs::remove(file);
+                    } else if (ends == Ends::Pulled) {
+                        fs::rename(root, away);
                     }
-                    open = ends == Ends::Never;
+                    open = ends == Ends::Never || ends == Ends::PlayerLetsGo;
                 }
                 return path == name && open;
             };
-            const auto outcomes = applyPendingDeletions(manifest.list(), pathToUtf8(root), manifest);
+            const auto outcomes = apply(manifest, seabass::application::CancellationToken::none(), 600);
             seabass::infrastructure::letGoOfFile() = nullptr;
             seabass::infrastructure::fileIsOpenForTesting() = nullptr;
+            if (fs::exists(away)) {
+                fs::rename(away, root);
+            }
             assert(outcomes.size() == 1 && asked > 0);
-            using Status = PendingDeletionOutcome::Status;
-            const Status wanted = ends == Ends::Never ? Status::Failed
-                : ends == Ends::Pulled                ? Status::AlreadyAbsent
-                                                      : Status::Deleted;
-            if (outcomes[0].status != wanted) {
+            const bool stays = ends == Ends::Never || ends == Ends::Pulled;
+            const Status wanted = stays           ? Status::Failed
+                : ends == Ends::DeletedByAnother ? Status::AlreadyAbsent
+                                                 : Status::Deleted;
+            const std::string why = ends == Ends::Never ? "another program has it open"
+                : ends == Ends::Pulled                  ? "the stick was taken out"
+                                                        : "";
+            if (outcomes[0].status != wanted || outcomes[0].failureReason != why) {
                 std::cerr << "held file, case " << static_cast<int>(ends) << ": status " << static_cast<int>(outcomes[0].status)
                           << " " << outcomes[0].failureReason << "\n";
             }
-            assert(outcomes[0].status == wanted);
-            assert(fs::exists(file) == (ends == Ends::Never));
-            assert(ends != Ends::Never || outcomes[0].failureReason == "another program has it open");
-            assert(manifest.list().size() == (ends == Ends::Never ? 1u : 0u));
+            assert(outcomes[0].status == wanted && outcomes[0].failureReason == why);
+            assert(fs::exists(file) == stays);
+            assert(manifest.list().size() == (stays ? 1u : 0u));
             fs::remove(file);
         }
         std::cout << "case: a file that is open is let go of or waited for, and named when it stays open OK\n";
     }
+
+    // Files that stay open hold up nobody: one limit for all of them, and
+    // the others go. Cancel ends the wait at once.
+    for (const bool cancelled : {false, true}) {
+        fs::remove(root / "held.tsv");
+        PendingDeletionManifest manifest(pathToUtf8(root / "held.tsv"));
+        for (const std::string name : {"held 1.mp3", "held 2.mp3", "held 3.mp3", "free.mp3"}) {
+            touch(root / "Contents" / name);
+            PendingDeletion entry;
+            entry.filePath = pathToUtf8(root / "Contents" / name);
+            manifest.append(entry);
+        }
+        seabass::application::CancellationToken cancel;
+        const auto start = Clock::now();
+        std::map<std::string, int> asks;
+        seabass::infrastructure::fileIsOpenForTesting() = [&](const std::string &path) {
+            if (cancelled && Clock::now() - start > std::chrono::milliseconds(200)) {
+                cancel.cancel();
+            }
+            const bool held = path.find("held ") != std::string::npos;
+            asks[path] += held ? 1 : 0;
+            return held;
+        };
+        std::vector<std::string> saidWaiting;
+        const auto outcomes = applyPendingDeletions(manifest.list(), pathToUtf8(root), manifest, cancel, {}, nullptr,
+                                                    std::chrono::milliseconds(cancelled ? 60000 : 1300),
+                                                    [&](const std::string &file) { saidWaiting.push_back(file); });
+        seabass::infrastructure::fileIsOpenForTesting() = nullptr;
+        const auto took = Clock::now() - start;
+        assert(outcomes.size() == (cancelled ? 1u : 4u));
+        for (const auto &outcome : outcomes) {
+            const bool held = outcome.entry.filePath.find("held ") != std::string::npos;
+            assert(outcome.status == (held ? Status::Failed : Status::Deleted));
+            assert(outcome.failureReason == (held ? "another program has it open" : ""));
+        }
+        // One try is two looks: before it, and why it failed.
+        assert(cancelled || asks[pathToUtf8(root / "Contents" / "held 3.mp3")] <= 2);
+        // Said once, for the one that was waited for longer than a second.
+        assert(saidWaiting
+               == (cancelled ? std::vector<std::string>{}
+                             : std::vector<std::string>{pathToUtf8(root / "Contents" / "held 1.mp3")}));
+        assert(manifest.list().size() == (cancelled ? 4u : 3u));
+        assert(took < std::chrono::seconds(4) && "never the time of a save's own wait");
+        for (const std::string name : {"held 1.mp3", "held 2.mp3", "held 3.mp3", "free.mp3"}) {
+            fs::remove(root / "Contents" / name);
+        }
+    }
+    std::cout << "case: files that stay open hold up no other, and Cancel ends the wait OK\n";
+
+    // With the time used up, a song in Seabass's own player still goes: it is
+    // let go of a moment after it was asked for. And the list is written as
+    // everywhere in a save: whoever has it open for a while is waited for.
+    {
+        fs::remove(root / "held.tsv");
+        const std::string list = pathToUtf8(root / "held.tsv");
+        PendingDeletionManifest manifest(list);
+        const std::string held = pathToUtf8(root / "Contents" / "held.mp3");
+        const std::string playing = pathToUtf8(root / "Contents" / "playing.mp3");
+        for (const std::string &name : {held, playing}) {
+            touch(pathFromUtf8(name));
+            PendingDeletion entry;
+            entry.filePath = name;
+            manifest.append(entry);
+        }
+        const auto entries = manifest.list();
+        std::optional<Clock::time_point> asked;
+        std::optional<Clock::time_point> listAsked;
+        seabass::infrastructure::letGoOfFile() = [&](const std::string &path) {
+            if (path == playing) {
+                asked = asked.value_or(Clock::now());
+            }
+        };
+        seabass::infrastructure::fileIsOpenForTesting() = [&](const std::string &path) {
+            if (path == list) {
+                listAsked = listAsked.value_or(Clock::now());
+                return Clock::now() - *listAsked < std::chrono::milliseconds(700);
+            }
+            return path == held || (path == playing && (!asked || Clock::now() - *asked < std::chrono::milliseconds(100)));
+        };
+        std::string notUpdated;
+        const auto outcomes = applyPendingDeletions(entries, pathToUtf8(root), manifest,
+                                                    seabass::application::CancellationToken::none(), {}, &notUpdated,
+                                                    std::chrono::milliseconds(300));
+        seabass::infrastructure::letGoOfFile() = nullptr;
+        seabass::infrastructure::fileIsOpenForTesting() = nullptr;
+        everyEntryReportedOnce(entries, outcomes, false);
+        assert(outcomes.size() == 2);
+        assert(outcomes[0].status == Status::Failed && outcomes[0].failureReason == "another program has it open");
+        assert(outcomes[1].status == Status::Deleted && "the player had let go of it");
+        assert(!fs::exists(pathFromUtf8(playing)) && fs::exists(pathFromUtf8(held)));
+        assert(listAsked && notUpdated.empty() && "the list has the save's own wait");
+        assert(manifest.list().size() == 1);
+        fs::remove(pathFromUtf8(held));
+    }
+    std::cout << "case: with the time used up, the player's song still goes and the list is written OK\n";
 
     std::cout << "all cases passed\n";
     return 0;

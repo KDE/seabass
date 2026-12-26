@@ -5,6 +5,7 @@
 #include "gui/product_names.hpp"
 #include "gui/edit/changes/free_up_space_changes.hpp"
 
+#include <chrono>
 #include <cstdio>
 #include <exception>
 #include <iterator>
@@ -385,7 +386,10 @@ ChangeOutcome DeletePendingFilesChange::apply(SaveContext &ctx)
             }
             ctx.status(QStringLiteral("Deleted %1 of %2 files").arg(done).arg(toDelete));
         },
-        &manifestNotUpdated);
+        &manifestNotUpdated, std::chrono::seconds(8), [&ctx](const std::string &file) {
+            ctx.status(QStringLiteral("Waiting for %1, which another program has open")
+                           .arg(pathToQString(pathFromUtf8(file).filename())));
+        });
     // Asked after each file, so only the last one tried may have met the
     // stick gone: unless it was deleted (unlinked: it was there), it is
     // counted with the ones not reached.

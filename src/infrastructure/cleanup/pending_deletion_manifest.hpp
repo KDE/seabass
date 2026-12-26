@@ -95,6 +95,9 @@ public:
     // not on it) asks here rather than through list().
     [[nodiscard]] bool readAll(std::vector<PendingDeletion> &entries) const;
 
+    // Whether its file is there: with the list on the stick, whether that is.
+    [[nodiscard]] bool isThere() const;
+
     // readAll()'s parse and its verdict on the stream, apart from the
     // file: false when the stream stopped anywhere but a clean end.
     // Separate so that verdict can be tested with a stream that fails on

@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <functional>
 #include <set>
 #include <string>
@@ -67,9 +68,15 @@ struct PendingDeletionOutcome
 // The entries stay in the manifest in that case, which a later pass
 // reads as "already absent" and clears, so nothing is lost as long as
 // somebody is told to look again.
+// waitLimit: how long files another program has open are waited for, all of
+// them together. A file goes on what the scan found, and the waiting makes
+// that no older than this. onWaiting: called with a file once it has been
+// waited for a second.
 std::vector<PendingDeletionOutcome> applyPendingDeletions(
     const std::vector<PendingDeletion> &safeToDelete, const std::string &stickRoot, PendingDeletionManifest &manifest,
     const application::CancellationToken &cancel = application::CancellationToken::none(),
-    const std::function<void(size_t done)> &onFileProcessed = {}, std::string *manifestNotUpdated = nullptr);
+    const std::function<void(size_t done)> &onFileProcessed = {}, std::string *manifestNotUpdated = nullptr,
+    std::chrono::milliseconds waitLimit = std::chrono::seconds(8),
+    const std::function<void(const std::string &file)> &onWaiting = {});
 
 }  // namespace seabass::infrastructure::cleanup
