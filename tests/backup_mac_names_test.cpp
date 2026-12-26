@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <set>
 #include <string>
@@ -246,7 +247,35 @@ int main()
                 writeFile(stick / seabass::pathFromUtf8(path), bytes, ++time);
             }
         };
+        // A disk that keeps the two spellings as one entry (APFS: the
+        // second file is written into the first) cannot hold this stick.
+        // Only on a Mac is that the disk's way; the image tests check the
+        // case on FAT32 and exFAT there. Anywhere else it fails below.
+        bool tookBoth = true;
+        {
+            const fs::path probe = fresh("m2-probe") / "stick";
+            stickWith(probe);
+            const auto listing = fs::directory_iterator(probe / "Contents");
+            const auto entries = std::distance(fs::begin(listing), fs::end(listing));
+            for (const auto &[path, bytes] : files) {
+                tookBoth = tookBoth && readFile(probe / seabass::pathFromUtf8(path)) == bytes;
+            }
+            tookBoth = tookBoth && entries == 5;
+            fs::remove_all(probe.parent_path());
+        }
+#if defined(__APPLE__)
+        constexpr bool OnAMac = true;
+#else
+        constexpr bool OnAMac = false;
+#endif
+        if (OnAMac && !tookBoth) {
+            std::cout << "not checked on this disk: M2, as it keeps CAF\xC3\x89.mp3 and caf\xC3\xA9.mp3 as one file; "
+                         "backup_names_fat32_test and backup_names_exfat_test check it on a Mac\n";
+        }
         for (const bool oneFile : {true, false}) {
+            if (OnAMac && !tookBoth) {
+                break;
+            }
             const std::string what = std::string("M2, the Mac opens ") + (oneFile ? "the first by both names" : "each by its own name");
             const fs::path root = fresh(oneFile ? "m2-one" : "m2-two");
             const fs::path stick = root / "stick";
