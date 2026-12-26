@@ -350,6 +350,13 @@ private:
     std::map<std::string, std::vector<const Track *>> eByKey;
     std::set<std::string> duplicateKeys;
     std::set<std::string> addedKeys;
+    // Every rekordbox row of a key, in rekordbox's order.
+    std::map<std::string, std::vector<const Track *>> rRowsByKey;
+    // #490: keys of EngineUpdateInput::twoTracksKeys whose one Engine row
+    // is spelled as none of rekordbox's rows of the key: whose it is is not
+    // known, so nothing is planned for it (they are in duplicateKeys too)
+    // and planTracks() says why.
+    std::set<std::string> notToldKeys;
     // Engine playlist members by Engine path, in Engine's order.
     std::map<std::string, std::vector<std::string>> eMembers;
     std::map<std::string, int> eCount;
@@ -817,6 +824,7 @@ private:
             const std::string key = keyOf(track);
             if (!key.empty()) {
                 rByKey.emplace(key, &track);  // two rows for one file: the first, as the baseline does
+                rRowsByKey[key].push_back(&track);
             }
         }
 
@@ -851,6 +859,29 @@ private:
         }
         // Held back everywhere, as two rows of one file are.
         duplicateKeys.insert(in.unsureKeys.begin(), in.unsureKeys.end());
+        // #490: where one library lists two tracks of a key, Engine's one row
+        // of it is paired with rekordbox's row spelled as it, never with
+        // whichever rekordbox lists first: a rating, comment, cue, grid or
+        // waveform of the one track would otherwise go onto the other's row,
+        // or back. Spelled as none of them, it may be either's: nothing is
+        // planned for the key.
+        for (const auto &key : in.twoTracksKeys) {
+            const auto rows = rRowsByKey.find(key);
+            const auto eRows = eByKey.find(key);
+            if (rows == rRowsByKey.end() || eRows == eByKey.end() || eRows->second.size() != 1
+                || duplicateKeys.count(key)) {
+                continue;
+            }
+            const std::string spelled = relativeOf(eRows->second.front()->filePath);
+            const auto same = std::find_if(rows->second.begin(), rows->second.end(),
+                                           [&](const Track *track) { return relativeOf(track->filePath) == spelled; });
+            if (same != rows->second.end()) {
+                rByKey[key] = *same;
+            } else {
+                notToldKeys.insert(key);
+                duplicateKeys.insert(key);
+            }
+        }
 
         // rekordbox's titles first: a create spells rekordbox's path.
         for (const auto &playlist : in.rekordboxPlaylists) {
@@ -921,6 +952,20 @@ private:
             const std::string state = r ? "track:present:" + relativeOf(r->filePath) : "track:absent";
             const std::string itemKeyText = trackItemKey(key);
 
+            if (notToldKeys.count(key)) {
+                EngineUpdateConflict conflict;
+                conflict.header = makeHeader(itemKeyText, false, true, EngineUpdateReason::FilesNotTold,
+                                             "rekordbox lists two tracks with almost this file name, and Seabass "
+                                             "cannot tell which of them "
+                                                 + engineName
+                                                 + "'s only entry is. Nothing is copied to that entry or from it. "
+                                                   "Copy a missing file back to its folder, or remove that track "
+                                                   "in rekordbox. Then export again from rekordbox and sync",
+                                             state);
+                conflict.pathKey = key;
+                out.conflicts.push_back(std::move(conflict));
+                continue;
+            }
             if (in.unsureKeys.count(key)) {
                 EngineUpdateConflict conflict;
                 conflict.header = makeHeader(itemKeyText, false, true, EngineUpdateReason::FilesNotTold,

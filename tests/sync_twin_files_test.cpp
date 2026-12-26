@@ -584,6 +584,25 @@ int main()
             require(!pairs(p, "1", "10"), "nothing of the track with its file goes onto Engine's other row, or back" + at);
             require(pairs(p, "2", "10"), "Engine's row is the one spelled as it" + at);
         }
+        // rekordbox's two are spelled otherwise than Engine's row, the
+        // second in capitals with the accent stored unlike the first's: it
+        // may be either's, nothing is planned for it, and a row says why.
+        {
+            const std::string otherSpelling = there == Composed ? "Contents/CAFE\xCC\x81.mp3" : Capitals;
+            Track engineRow = row("engine", "10", gone, 0);
+            engineRow.comment.clear();
+            engineRow.cues.clear();
+            const auto p = EngineUpdatePlanner::plan(
+                inputOf({row("rekordbox", "1", there, 5), row("rekordbox", "2", otherSpelling, 2)}, {engineRow}));
+            require(!pairs(p, "1", "10") && !pairs(p, "2", "10"), "no rekordbox row is paired with Engine's" + way);
+            const auto said = std::find_if(p.conflicts.begin(), p.conflicts.end(), [](const EngineUpdateConflict &c) {
+                return c.header.reason == EngineUpdateReason::FilesNotTold && c.header.key.rfind("track:", 0) == 0;
+            });
+            require(said != p.conflicts.end() && said->rekordboxChoice.empty() && said->engineChoice.empty()
+                        && said->header.reasonText.find("cannot tell which of them") != std::string::npos
+                        && said->header.reasonText.find("remove that track in rekordbox") != std::string::npos,
+                    "and the row says why" + way);
+        }
     }
 
     // A path spelled the same everywhere costs no look at the stick, also

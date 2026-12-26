@@ -634,7 +634,10 @@ struct EngineUpdateInput
     // of them without its file (#488; application::keysOfTwoTracks()):
     // Engine's one row there goes into a playlist of rekordbox's only where
     // it is spelled as each of rekordbox's rows of the key in that playlist.
-    // Otherwise the add is refused, with the reason (FilesNotTold).
+    // Otherwise the add is refused, with the reason (FilesNotTold). And
+    // Engine's one row is paired with rekordbox's row spelled as it (#490);
+    // with none so spelled, nothing is planned for the key, and a
+    // FilesNotTold row says why.
     std::set<std::string> twoTracksKeys;
 };
 
