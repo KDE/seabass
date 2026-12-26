@@ -654,7 +654,11 @@ Location classifyLocation(std::string_view raw)
             ++i;
         }
         if (i >= 2 && i < raw.size() && raw[i] == ':' && !(i + 1 < raw.size() && (raw[i + 1] == ' ' || raw[i + 1] == '\t'))) {
-            schemeEnd = i;
+            // Only "file" may omit the slashes; "AC:DC/x.mp3" is a folder name.
+            const bool slashes = raw.substr(i + 1, 2) == "//";
+            if (slashes || lowerAscii(raw.substr(0, i)) == "file") {
+                schemeEnd = i;
+            }
         }
     }
     std::string path;
