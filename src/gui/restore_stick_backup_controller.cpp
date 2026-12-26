@@ -42,6 +42,8 @@ namespace seabass::gui
 
 namespace fs = std::filesystem;
 using application::DetectedStick;
+using application::logNoteSentence;
+using application::RestoreLogNote;
 using application::RestoreOptions;
 using application::RestorePreview;
 using application::RestoreProgress;
@@ -577,6 +579,17 @@ void RestoreStickBackupController::onAnalyzeFinished(const std::shared_ptr<Analy
             preview["enoughFreeSpace"] = p.enoughFreeSpace;
             preview["rollsBackUnfinishedUpdate"] = p.rollsBackUnfinishedUpdate;
             preview["extrasStay"] = QString::fromStdString(p.extrasStay);
+            // #499: what the restore does with each library left with
+            // unfinished changes, as an overlay and as an exact restore.
+            QVariantList logNotes;
+            for (const RestoreLogNote &note : p.logNotes) {
+                QVariantMap entry;
+                entry["database"] = QString::fromStdString(note.database);
+                entry["text"] = QString::fromStdString(logNoteSentence(note, false));
+                entry["textExact"] = QString::fromStdString(logNoteSentence(note, true));
+                logNotes.append(entry);
+            }
+            preview["logNotes"] = logNotes;
         }
         m_preview = preview;
         if (result->targetGiven) {

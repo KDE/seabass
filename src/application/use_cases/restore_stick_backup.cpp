@@ -410,6 +410,9 @@ struct RestorePlan
     // lacks: the backup did not read the whole stick, so it cannot say
     // that there was none. By main file, the names of the logs.
     std::map<std::string, std::string> setsLeftWithLog;
+    // Database sets written over a log on the target the backup lacks: the
+    // log goes with the old database. By main file, the names of the logs.
+    std::map<std::string, std::string> setsWrittenOverLog;
     std::size_t heldBack = 0;  // files neither written nor known to be the target's: see isHeldBack()
     // Of the names the backup holds decomposed, those that go under another
     // spelling (respellings()), files and folders, and the
@@ -499,20 +502,14 @@ bool makesCoversLabelProof(const RestoreOptions &options, const BackupManifest &
     return targetIsStick && !infrastructure::engine::sameStickLabel(options.targetLabel, manifest.stickLabel);
 }
 
-// The names of the -wal and -journal beside `member`, a database's main
-// file, on the target that the backup does not hold; empty: none. The main
-// file may then be the backup's to the byte, and the database is another one
-// all the same: SQLite plays the log into it. A fingerprint knows, but Device
-// Library Plus's database is encrypted and has none. An empty log holds
-// nothing to play.
-std::string logsTheBackupLacks(const fs::path &targetRoot, const PlannedEntry &member, const std::set<std::string> &backupPaths)
+// The names of the -wal and -journal beside `main`, a database's main file
+// relative to the target, on the target that are not among `backupPaths`;
+// empty: none. An empty log holds nothing to play.
+std::string logsBeside(const fs::path &targetRoot, const fs::path &main, const std::set<std::string> &backupPaths)
 {
     std::string names;
-    if (member.setMainPath != member.name) {
-        return names;
-    }
     for (const char *suffix : {"-wal", "-journal"}) {
-        fs::path log = member.relative;
+        fs::path log = main;
         log += suffix;
         if (backupPaths.count(pathToGenericUtf8(log)) != 0 || !databaseLogMayBeThere(targetRoot / log)) {
             continue;
@@ -524,6 +521,15 @@ std::string logsTheBackupLacks(const fs::path &targetRoot, const PlannedEntry &m
         names += (names.empty() ? "" : " and ") + pathToUtf8(log.filename());
     }
     return names;
+}
+
+// The logs beside `member`, a database's main file, that the backup does not
+// hold. The main file may then be the backup's to the byte, and the database
+// is another one all the same: SQLite plays the log into it. A fingerprint
+// knows, but Device Library Plus's database is encrypted and has none.
+std::string logsTheBackupLacks(const fs::path &targetRoot, const PlannedEntry &member, const std::set<std::string> &backupPaths)
+{
+    return member.setMainPath == member.name ? logsBeside(targetRoot, member.relative, backupPaths) : std::string();
 }
 
 // Two files of the backup a Mac would keep as one, made where an accented
@@ -891,14 +897,15 @@ RestorePlan planRestore(const Zip64Reader &reader, const BackupManifest &manifes
         return notRead->names(main) || notRead->names(main + "-wal") || notRead->names(main + "-journal");
     };
     for (const PlannedEntry &member : databaseFiles) {
-        if (setsToWrite.count(member.setMainPath) != 0 || plan.setsAsRestored.count(member.setMainPath) != 0) {
+        if (plan.setsAsRestored.count(member.setMainPath) != 0) {
             continue;
         }
         if (const std::string logs = logsTheBackupLacks(targetRoot, member, plan.backupPaths); !logs.empty()) {
             // The database looks like the backup's, and its log may be the
             // one the backup could not read, which this database needs.
-            if (backupReadAll || !mayHaveMissed(member)) {
+            if (setsToWrite.count(member.setMainPath) != 0 || backupReadAll || !mayHaveMissed(member)) {
                 setsToWrite.insert(member.setMainPath);
+                plan.setsWrittenOverLog.emplace(member.name, logs);
             } else {
                 plan.setsLeftWithLog.emplace(member.name, logs);
             }
@@ -1021,7 +1028,11 @@ bool compareContent(RestorePlan &plan, const Zip64Reader &reader, const BackupMa
     for (PlannedEntry &file : plan.files) {
         if (file.databaseMember && setsToWrite.count(file.setMainPath) != 0) {
             file.unchanged = false;
-            plan.setsLeftWithLog.erase(file.setMainPath);  // another database after all
+            // Another database after all, written over its log.
+            if (const auto left = plan.setsLeftWithLog.find(file.setMainPath); left != plan.setsLeftWithLog.end()) {
+                plan.setsWrittenOverLog.insert(*left);
+                plan.setsLeftWithLog.erase(left);
+            }
         }
     }
     countPlan(plan);
@@ -1883,6 +1894,99 @@ int RestoreStickBackup::countArchives(const fs::path &directory)
     return count;
 }
 
+namespace
+{
+std::string asciiLower(std::string text)
+{
+    std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return text;
+}
+
+// The first folder of a stick-relative path, in lower case: "engine library"
+// for Engine DJ's libraries, "pioneer" for rekordbox's.
+std::string topFolder(const std::string &path)
+{
+    return asciiLower(path.substr(0, path.find('/')));  // path-ok: a stick-relative path
+}
+
+// The libraries on the target with a log beside them that the backup does
+// not have, and what the restore does with each (#499). The plan already
+// found those beside the databases the backup holds; `extras` (before the
+// databases left alone are taken out) has the others.
+std::vector<RestoreLogNote> logNotesOf(const fs::path &targetRoot, const RestorePlan &plan, const std::vector<std::string> &extras,
+                                       const std::string &extrasStay)
+{
+    std::vector<RestoreLogNote> notes;
+    const auto add = [&notes](const std::string &main, const std::string &logs, RestoreLogNote::Fate fate) -> RestoreLogNote * {
+        const std::string top = topFolder(main);
+        if (logs.empty() || (top != "engine library" && top != "pioneer")) {
+            return nullptr;
+        }
+        RestoreLogNote &note = notes.emplace_back();
+        note.database = main;
+        note.logs = logs;
+        note.fate = fate;
+        return &note;
+    };
+    for (const auto &[main, logs] : plan.setsWrittenOverLog) {
+        add(main, logs, RestoreLogNote::Fate::Replaced);
+    }
+    for (const auto &[main, logs] : plan.setsLeftWithLog) {
+        if (RestoreLogNote *note = add(main, logs, RestoreLogNote::Fate::LeftUnread)) {
+            note->reason = extrasStay;
+        }
+    }
+    std::set<std::string> leftAlone;
+    for (const std::string &main : setsLeftAlone(plan)) {
+        leftAlone.insert(normalizedPathKey(main));
+    }
+    for (const std::string &extra : extras) {
+        if (!engine::isSqliteDatabaseFile(extra)) {
+            continue;
+        }
+        // Every log beside it is the stick's own: the backup has no database for it.
+        if (RestoreLogNote *note = add(extra, logsBeside(targetRoot, seabass::pathFromUtf8(extra), {}),
+                                       RestoreLogNote::Fate::NotInBackup)) {
+            note->exactRemoves = extrasStay.empty() && leftAlone.count(normalizedPathKey(extra)) == 0;
+        }
+    }
+    std::sort(notes.begin(), notes.end(),
+              [](const RestoreLogNote &a, const RestoreLogNote &b) { return a.database < b.database; });
+    return notes;
+}
+}  // namespace
+
+std::string logNoteSentence(const RestoreLogNote &note, bool exact)
+{
+    const bool engineLibrary = topFolder(note.database) == "engine library";
+    const std::string file = asciiLower(note.database.substr(note.database.rfind('/') + 1));  // path-ok: a stick-relative path
+    const std::string library = engineLibrary ? "the " + std::string(domain::product_names::kEngineDjLibrary)
+                                : file == "exportlibrary.db" ? std::string("OneLibrary")
+                                                             : "the " + std::string(domain::product_names::kRekordbox) + " library";
+    const std::string program(engineLibrary ? domain::product_names::kEngineDj : domain::product_names::kRekordbox);
+    const bool several = note.logs.find(" and ") != std::string::npos;
+    const std::string said = "In " + library + " (" + note.database + "), the last changes were not finished: " + note.logs
+                             + (several ? " lie" : " lies") + " beside it. ";
+    const std::string advice = "To finish the changes, put the stick into the player or open it in " + program
+                               + ", and eject it properly before you restore.";
+    switch (note.fate) {
+    case RestoreLogNote::Fate::Replaced:
+        // writeEntry() moves the old logs aside with the old database and
+        // removes them once the drive has the backup's.
+        return said + "The restore puts the backup's library in its place, and " + note.logs + (several ? " go" : " goes")
+               + " with the old one.";
+    case RestoreLogNote::Fate::LeftUnread:
+        return said + "The restore leaves this library as it is, because " + note.reason
+               + ", so Seabass cannot tell whether the library needs " + (several ? "them. " : "it. ") + advice;
+    case RestoreLogNote::Fate::NotInBackup:
+        if (exact && note.exactRemoves) {
+            return said + "The backup does not hold this library, so this exact restore removes it, with " + note.logs + ".";
+        }
+        return said + "The backup does not hold this library, so the restore leaves it as it is. " + advice;
+    }
+    return said;
+}
+
 RestorePreview RestoreStickBackup::preview(const RestoreOptions &options)
 {
     RestorePreview preview;
@@ -1912,9 +2016,10 @@ RestorePreview RestoreStickBackup::preview(const RestoreOptions &options)
     std::error_code ec;
     if (fs::is_directory(options.targetRoot, ec)) {
         std::vector<std::string> extras = extrasOnTarget(options.targetRoot, plan);
+        preview.extrasStay = extrasStayReason(*opened.manifest);
+        preview.logNotes = logNotesOf(options.targetRoot, plan, extras, preview.extrasStay);
         dropSetsFromExtras(extras, setsLeftAlone(plan));
         preview.extras = extras.size();
-        preview.extrasStay = extrasStayReason(*opened.manifest);
         preview.targetHasEngineLibrary = fs::exists(engine::engineMainDatabasePath(options.targetRoot), ec);
         preview.freeBytesAtTarget = availableBytes(options.targetRoot);
         preview.enoughFreeSpace = preview.freeBytesAtTarget

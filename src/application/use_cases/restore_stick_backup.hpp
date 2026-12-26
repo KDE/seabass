@@ -164,6 +164,32 @@ struct RestoreOptions
     std::function<bool(const std::filesystem::path &)> targetReadFailsForTesting;
 };
 
+// A library on the target with a -wal or -journal beside it that the backup
+// does not have: the stick was not ejected properly, and the last changes to
+// that library were not finished (#499). Only Engine DJ's and rekordbox's
+// libraries, and only a log with something in it.
+struct RestoreLogNote
+{
+    enum class Fate
+    {
+        Replaced,     // the backup's database is written over it; the log goes with the old one
+        LeftUnread,   // left as it is: the backup may lack the log only because it could not read it
+        NotInBackup,  // the backup does not hold this database
+    };
+    std::string database;  // stick-relative, as the target spells it
+    std::string logs;      // "m.db-wal", or "m.db-wal and m.db-journal"
+    Fate fate = Fate::Replaced;
+    // LeftUnread: why the backup may lack the log (extrasStayReason()).
+    std::string reason;
+    // NotInBackup: an exact restore removes the database with its log.
+    bool exactRemoves = false;
+};
+
+// What the page says about one RestoreLogNote, before the restore starts:
+// which library, which file, and what the restore does with them. `exact`:
+// as an exact restore does it.
+std::string logNoteSentence(const RestoreLogNote &note, bool exact);
+
 struct RestorePreview
 {
     std::string error;
@@ -207,6 +233,8 @@ struct RestorePreview
     // Non-empty: what the backup could not do (extrasStayReason()), so an
     // exact restore removes nothing; `extras` still counts what it keeps.
     std::string extrasStay;
+    // By database path. Empty when the stick was ejected properly.
+    std::vector<RestoreLogNote> logNotes;
 };
 
 // What a backup file is, without planning a restore from it: enough to

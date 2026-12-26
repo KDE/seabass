@@ -369,7 +369,16 @@ void restoreOver(const Kind &kind, Stick stick, How how, const std::string &what
         RestoreOptions options;
         options.archivePath = c.backup.archivePath;
         options.targetRoot = c.target;
-        const std::size_t toWrite = RestoreStickBackup::preview(options).filesToWrite;
+        const RestorePreview preview = RestoreStickBackup::preview(options);
+        const std::size_t toWrite = preview.filesToWrite;
+        // #499: named before it starts, as a library the restore replaces.
+        const std::string log = pathToUtf8(kind.relative.filename()) + (stick == Stick::HotJournal ? "-journal" : "-wal");
+        expect(preview.logNotes.size() == 1 && preview.logNotes.front().fate == RestoreLogNote::Fate::Replaced
+                   && preview.logNotes.front().database == seabass::pathToGenericUtf8(kind.relative)
+                   && preview.logNotes.front().logs == log
+                   && logNoteSentence(preview.logNotes.front(), how == How::Exact).ends_with(
+                       "The restore puts the backup's library in its place, and " + log + " goes with the old one."),
+               kind.name + ", " + what + ": the preview names " + log + " and says it goes");
         summary = c.restore(c.target, how == How::Exact);
         expect(toWrite == 2 && summary.filesWritten == 2,
                kind.name + ", " + what + ": the preview counts the database (" + std::to_string(toWrite) + ", written "
@@ -680,6 +689,16 @@ void incompleteBackup(const Kind &kind)
                        && saysAbout(summary.warnings, "left as it is on this drive"),
                    kind.name + ", the update could not read the database" + how + ": left as it is, held back, and said ("
                        + summaryOf(c.on(c.target)) + ")");
+            // #499: and said before it started, with what helps.
+            const std::string sentence = preview.logNotes.size() == 1 ? logNoteSentence(preview.logNotes.front(), exact) : "";
+            expect(preview.logNotes.size() == 1 && preview.logNotes.front().fate == RestoreLogNote::Fate::LeftUnread
+                       && sentence == "In OneLibrary (PIONEER/rekordbox/exportLibrary.db), the last changes were not finished: "
+                                      "exportLibrary.db-wal lies beside it. The restore leaves this library as it is, because "
+                                      + preview.extrasStay + ", so Seabass cannot tell whether the library needs it. To finish "
+                                      "the changes, put the stick into the player or open it in rekordbox, and eject it properly "
+                                      "before you restore."
+                       && !preview.extrasStay.empty(),
+                   kind.name + ", the update could not read the database" + how + ": the preview says so (" + sentence + ")");
         }
     }
 }
@@ -740,6 +759,11 @@ void heldBackLogWritesNothing(const Kind &kind)
         const std::string label = kind.name + ", only the log is in the backup" + (exact ? ", exact: " : ": ");
         expect(backedUp.warnings.empty() && preview.extrasStay.empty(), label + "the backup is complete");
         expect(preview.filesHeldBack == 1 && summary.filesHeldBack == 1, label + "counted as held back");
+        // #499: the stick's database is named, and an exact restore leaves it too.
+        expect(preview.logNotes.size() == 1 && preview.logNotes.front().fate == RestoreLogNote::Fate::NotInBackup
+                   && !preview.logNotes.front().exactRemoves
+                   && logNoteSentence(preview.logNotes.front(), exact).find("so the restore leaves it as it is.") != std::string::npos,
+               label + "the preview names the stick's database and says it stays");
         if (exact) {
             const std::size_t found = summary.extrasFound.value_or(std::vector<std::string>{}).size();
             expect(preview.extras == found, label + "the preview counts what is removed (" + std::to_string(preview.extras) + ", found "

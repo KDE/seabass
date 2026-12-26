@@ -1124,6 +1124,22 @@ Page {
                         color: Theme.warnIcon
                         text: "The last update of this backup did not finish. Restoring uses the backup's last complete state, as shown above."
                     }
+                    // #499: a library whose last changes were not finished,
+                    // with what this restore does with it. Not a question:
+                    // where the restore replaces the library, nothing is
+                    // asked, and where it leaves it, the line says what helps.
+                    IconLabel {
+                        objectName: "notEjectedNote"
+                        readonly property var notes: root.preview.logNotes || []
+                        visible: notes.length > 0
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        color: Theme.warnIcon
+                        iconName: "dialog-warning"
+                        text: notes.length === 0 ? ""
+                            : ["This stick was not ejected properly last time."].concat(
+                                  notes.map(note => root.removesExtras ? note.textExact : note.text)).join("\n")
+                    }
                     // The central directory is metadata, written once, up
                     // front -- it can list a perfectly plausible file count
                     // and byte total while the entries themselves have no
