@@ -145,13 +145,15 @@ ChangeOutcome EngineMembershipChange::apply(SaveContext &ctx)
         // `notTold` says when one was left out because it cannot say.
         QString ambiguity;
         // An entry left as it is, with the summary's note and its key.
-        const auto leaveOut = [&](const std::string &title, const std::string &itemKey, bool add) {
+        // `moved`: the add of a move, whose entry stays where it was.
+        const auto leaveOut = [&](const std::string &title, const std::string &itemKey, bool add, bool moved = false) {
             ++m_leftAlone;
             if (!itemKey.empty()) {
                 m_itemKeysLeftAlone.push_back(itemKey);
             }
-            const QString note = (add ? QStringLiteral("\"%1\" was not put into %2 in Engine: %3.")
-                                      : QStringLiteral("\"%1\" was not taken out of %2 in Engine: %3."))
+            const QString note = (moved ? QStringLiteral("\"%1\" was not moved in %2 in Engine: %3.")
+                                      : add ? QStringLiteral("\"%1\" was not put into %2 in Engine: %3.")
+                                            : QStringLiteral("\"%1\" was not taken out of %2 in Engine: %3."))
                                      .arg(QString::fromStdString(title), quotedPath(m_playlist),
                                           QString::fromStdString(rowNotToldReason({"engine"}, QStringLiteral("sync again"))));
             if (!ctx.summaryNotes().contains(note)) {
@@ -181,8 +183,7 @@ ChangeOutcome EngineMembershipChange::apply(SaveContext &ctx)
         // left out stays undone with it, so the entry is never lost.
         std::vector<std::optional<std::int64_t>> addRows;
         std::vector<bool> addLeftOut;
-        std::set<std::string> leftOutKeys;
-        std::set<std::string> leftOutFiles;  // by normalizedPathKey
+        std::vector<bool> addMoved;  // left out, and the remove of its entry with it
         for (const Add &a : m_adds) {
             // rekordbox's file where it is another spelling of the paired
             // row's: whose row that is is what the stick is asked.
@@ -193,17 +194,26 @@ ChangeOutcome EngineMembershipChange::apply(SaveContext &ctx)
                 return ChangeOutcome::failure(ambiguity);
             }
             addLeftOut.push_back(!addRows.back() && notTold);
-            if (addLeftOut.back()) {
-                if (!a.itemKey.empty()) {
-                    leftOutKeys.insert(a.itemKey);
-                }
-                leftOutFiles.insert(application::normalizedPathKey(a.filePath));
-            }
         }
+        addMoved.assign(m_adds.size(), false);
+        // A remove of the entry of an add left out, by their item key or
+        // their file: both stay undone, and the add is said as a move.
+        const auto entryOfLeftOut = [&](const Remove &r) {
+            bool found = false;
+            for (std::size_t i = 0; i < m_adds.size(); ++i) {
+                const Add &a = m_adds[i];
+                const bool same = (!r.itemKey.empty() && r.itemKey == a.itemKey)
+                    || application::normalizedPathKey(r.filePath) == application::normalizedPathKey(a.filePath);
+                if (addLeftOut[i] && same) {
+                    addMoved[i] = true;
+                    found = true;
+                }
+            }
+            return found;
+        };
 
         for (const Remove &r : m_removes) {
-            if ((!r.itemKey.empty() && leftOutKeys.count(r.itemKey))
-                || leftOutFiles.count(application::normalizedPathKey(r.filePath))) {
+            if (entryOfLeftOut(r)) {
                 ctx.log().record(label + ": \"" + r.title + "\" stays in \"" + m_playlist
                                  + "\": the entry that was to take its place is left out");
                 continue;
@@ -247,7 +257,7 @@ ChangeOutcome EngineMembershipChange::apply(SaveContext &ctx)
             if (addLeftOut[i]) {
                 // Its only row may be another file's: the track is left
                 // out of the playlist, the rest goes on, the summary says why.
-                leaveOut(a.title, a.itemKey, true);
+                leaveOut(a.title, a.itemKey, true, addMoved[i]);
                 continue;
             }
             if (!id) {
