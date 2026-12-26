@@ -284,6 +284,11 @@ struct BackupStickOutcome
     std::unique_ptr<PendingBackup> pending;
 };
 
+// The headline of a backup that completed but did not read all of the
+// stick: what was not read, what the backup did about it, and what to do.
+// Empty when it read everything.
+std::string notReadHeadline(const BackupStickOutcome &outcome);
+
 // A cancelled run, frozen in the "orphan bytes + journal" state. Exactly
 // one of keep()/discard() must be called; if neither is (the app dies),
 // the journal makes the next open discard -- the safe default.

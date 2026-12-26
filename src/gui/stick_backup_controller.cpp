@@ -1311,43 +1311,8 @@ void StickBackupController::finishOutcome(const BackupStickOutcome &outcome)
             emit actionFeedback(m_statusMessage, true);
             break;
         }
-        // Off a read-only stick, what became of a database a stopped
-        // restore left is said too, after what else could not be read.
-        const QString readOnlyNote = outcome.unfinishedRestoreReadOnly.empty()
-            ? QString()
-            : QStringLiteral(" ") + QString::fromStdString(outcome.unfinishedRestoreReadOnly);
-        if (outcome.keptOld > 0) {
-            setStatusMessage(QStringLiteral("Some files could not be read this time. The rest is backed up, and the copies of "
-                                            "those files from the last backup are kept.")
-                             + readOnlyNote);
-            emit actionFeedback(m_statusMessage, true);
-            break;
-        }
-        if (outcome.partOfStickNotRead && outcome.onlyNamesNotRead) {
-            setStatusMessage(QStringLiteral("This Mac cannot read some names on the stick (%1). The rest is backed up%2 "
-                                            "Make the backup on a Windows or Linux computer, or rename them there.")
-                                 .arg(QString::fromStdString(application::namedPlaces(outcome.placesNotRead)),
-                                      outcome.keptUnseen > 0
-                                          ? QStringLiteral(", and the copies the backup already had of them are kept.")
-                                          : QStringLiteral(".")));
-            emit actionFeedback(m_statusMessage, true);
-            break;
-        }
-        if (outcome.partOfStickNotRead) {
-            const QString places = QString::fromStdString(application::namedPlaces(outcome.placesNotRead));
-            const QString couldNot = QStringLiteral("Part of the stick could not be read")
-                + (places.isEmpty() ? QString() : QStringLiteral(" (%1)").arg(places));
-            setStatusMessage(couldNot
-                             + (outcome.keptUnseen > 0
-                                    ? QStringLiteral(". The rest is backed up, and what the backup already had from that "
-                                                     "part is kept.")
-                                    : QStringLiteral(". The rest is backed up."))
-                             + QStringLiteral(" Check the stick, then back up again.") + readOnlyNote);
-            emit actionFeedback(m_statusMessage, true);
-            break;
-        }
-        if (!readOnlyNote.isEmpty()) {
-            setStatusMessage(readOnlyNote.mid(1));
+        if (const std::string notRead = application::notReadHeadline(outcome); !notRead.empty()) {
+            setStatusMessage(QString::fromStdString(notRead));
             emit actionFeedback(m_statusMessage, true);
             break;
         }

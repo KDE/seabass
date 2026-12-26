@@ -1079,6 +1079,33 @@ std::string namedPlaces(const std::vector<std::string> &places)
     return places.front() + (places.size() == 1 ? std::string() : " and " + std::to_string(places.size() - 1) + " more");
 }
 
+std::string notReadHeadline(const BackupStickOutcome &outcome)
+{
+    // Off a read-only stick, what became of a database a stopped restore
+    // left is said too, after what else could not be read.
+    const std::string readOnlyNote =
+        outcome.unfinishedRestoreReadOnly.empty() ? std::string() : " " + outcome.unfinishedRestoreReadOnly;
+    if (outcome.keptOld > 0) {
+        return "Some files could not be read this time. The rest is backed up, and the copies of those files from the "
+               "last backup are kept."
+            + readOnlyNote;
+    }
+    if (outcome.partOfStickNotRead && outcome.onlyNamesNotRead) {
+        return "This Mac cannot read some names on the stick (" + namedPlaces(outcome.placesNotRead)
+            + "). The rest is backed up"
+            + (outcome.keptUnseen > 0 ? ", and the copies the backup already had of them are kept." : ".")
+            + " Make the backup on a Windows or Linux computer, or rename them there.";
+    }
+    if (outcome.partOfStickNotRead) {
+        const std::string places = namedPlaces(outcome.placesNotRead);
+        return "Part of the stick could not be read" + (places.empty() ? std::string() : " (" + places + ")")
+            + (outcome.keptUnseen > 0 ? ". The rest is backed up, and what the backup already had from that part is kept."
+                                      : ". The rest is backed up.")
+            + " Check the stick, then back up again." + readOnlyNote;
+    }
+    return readOnlyNote.empty() ? std::string() : readOnlyNote.substr(1);
+}
+
 // ---- PendingBackup ----
 
 struct PendingBackup::Impl

@@ -76,24 +76,32 @@ void notRead(TreeWalk &walk, const std::string &place, const std::error_code &ec
     }
 }
 
+// A Mac, or a test that answers for one through sameEntryForTesting.
+bool asOnAMac()
+{
+#if defined(__APPLE__)
+    return true;
+#else
+    return static_cast<bool>(sameEntryForTesting);
+#endif
+}
+
 // A Mac lists an accented name stored the other way round and then does not
 // find it (#487): such a name is there, and was not read.
 bool isListedButNotFoundOnThisSystem(const std::string &name, const std::error_code &ec)
 {
-#if defined(__APPLE__)
-    return ec == std::errc::no_such_file_or_directory
+    return asOnAMac() && ec == std::errc::no_such_file_or_directory
         && std::any_of(name.begin(), name.end(), [](char c) { return static_cast<unsigned char>(c) >= 0x80; });
-#else
-    (void)name;
-    (void)ec;
-    return false;
-#endif
 }
+
+}  // namespace
 
 // Two names a Mac cannot tell apart are listed as one spelling, twice, and
 // both open the same one (#486): neither has been read, nor anything below.
-void dropNamesListedTwice(TreeWalk &walk)
+void leaveOutNamesListedTwice(TreeWalk &walk, const fs::path &root, bool onAMac)
 {
+    (void)root;
+    (void)onAMac;
     std::vector<std::string> twice;
     for (std::size_t i = 1; i < walk.entries.size(); ++i) {
         const std::string &path = walk.entries[i].relativePath;
@@ -129,6 +137,9 @@ void dropNamesListedTwice(TreeWalk &walk)
     });
     std::erase_if(walk.restoreLeftovers, below);
 }
+
+namespace
+{
 
 #if defined(__APPLE__)
 // macOS lists every name on FAT32 and exFAT decomposed, but stores and opens
@@ -462,7 +473,7 @@ TreeWalk walkStickTree(const fs::path &root, application::CancellationToken canc
     }
     std::sort(walk.entries.begin(), walk.entries.end(),
               [](const TreeEntry &a, const TreeEntry &b) { return a.relativePath < b.relativePath; });
-    dropNamesListedTwice(walk);
+    leaveOutNamesListedTwice(walk, rootNormalized, asOnAMac());
     return walk;
 }
 

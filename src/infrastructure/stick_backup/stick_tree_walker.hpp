@@ -116,9 +116,19 @@ bool stickRootReadable(const std::filesystem::path &root, std::error_code &ec);
 enum class WalkStep { Open, List, Look, MayRead };
 extern std::function<std::error_code(WalkStep step, const std::string &relativePath)> walkErrorForTesting;
 
+// Two names the folder lists as one, or, on a Mac (`onAMac`), two accented
+// names that differ only in how an accent is stored or in case and open one
+// file: neither has been read, nor anything below them, and both are taken
+// out of `entries` into `unreadable` (#486, #487). Run by walkStickTree on
+// the sorted entries of the stick at `root`.
+void leaveOutNamesListedTwice(TreeWalk &walk, const std::filesystem::path &root, bool onAMac);
+
 // Test seam, unset in the app: whether the composed spelling of a listed name
 // opens the same entry as the listed one, as macOS answers it for a FAT32 or
-// exFAT stick (#489). Set, every folder counts as listing names decomposed.
+// exFAT stick (#489), or whether two listed names open one entry (#487). Set,
+// the walk acts as on a Mac: every folder counts as listing names
+// decomposed, and a listed accented name that is not found is one it
+// cannot read.
 extern std::function<bool(const std::filesystem::path &listed, const std::filesystem::path &composed)> sameEntryForTesting;
 
 // Unix seconds from a std::filesystem timestamp, truncated toward zero.
