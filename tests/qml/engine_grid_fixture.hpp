@@ -71,7 +71,8 @@ public:
             return {};
         }
         m_roots << QString::fromStdString(seabass::pathToUtf8(root));
-        const QString path = QString::fromStdString(seabass::pathToUtf8(libraryPath));
+        // Forward slashes on Windows too, as the app names a library.
+        const QString path = QString::fromStdString(seabass::pathToGenericUtf8(libraryPath));
         return setRow(path, 44100.0, 120.0) ? path : QString();
     }
 
