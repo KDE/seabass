@@ -63,6 +63,8 @@ set_source_files_properties(qml/FormatLabels.qml PROPERTIES QT_QML_SINGLETON_TYP
 set_source_files_properties(qml/CamelotWheelHost.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 set_source_files_properties(qml/RowSizes.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 set_source_files_properties(qml/CamelotWheelPosition.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+# The zoomed waveform that is open, which the Save button goes into (#498).
+set_source_files_properties(qml/OpenWaveform.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 # Where progress is showing, which a toast stays clear of (#122).
 set_source_files_properties(qml/ProgressAreas.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
@@ -246,6 +248,7 @@ set(SEABASS_GUI_QML_FILES
     qml/CuePad.qml
     qml/CuePadBar.qml
     qml/CuePadPanel.qml
+    qml/OpenWaveform.qml
     qml/TrackTimeLabel.qml
     qml/SettingsPage.qml
     qml/AppSettingsPage.qml

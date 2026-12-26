@@ -499,59 +499,93 @@ Item {
         }
     }
 
-    SaveOverlayButton {
-        id: saveOverlayButton
-        objectName: "saveOverlay"
-        session: host.session
-        label: host.shownSaveLabel
-        savesInBackground: host.savesInBackground
-        backgroundTag: host.backgroundTag
-        blockedText: host.saveBlockedText
-        blockedToolTip: host.saveBlockedToolTip
-        held: host.saveHeld
-        lockedText: host.saveLockedText
-        lockedLabel: host.saveLockedKind.startsWith("backup") ? "Waits for the backup" : "Waits for the restore"
-        asksFirst: host.asksBeforeSave
-        onBlockedClicked: host.saveBlockedClicked()
-        onSaveAsked: {
-            saveConfirmDialog.leaving = false;
-            saveConfirmDialog.open();
+    // Save, and Cancel beside it, in the page's corner. While the zoomed
+    // waveform is open over the page they are in that (#498), in the window's
+    // corner and so off its pads: one button and one Ctrl+S, wherever they are.
+    Item {
+        id: saveCorner
+        objectName: "saveCorner"
+        readonly property bool raised: OpenWaveform.popup !== null && host.visible
+            && OpenWaveform.popup.parent === host.Overlay.overlay
+        readonly property real pageX: {
+            // Read again when the window or the page changes its width.
+            const widths = saveCorner.raised ? [host.width, OpenWaveform.popup.savePlace.width] : [];
+            return widths.length > 0 ? host.mapToItem(null, 0, 0).x : 0;
         }
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        anchors.margins: 24
-    }
+        // Where it is now; null for a moment as the page goes.
+        readonly property Item place: saveCorner.raised ? OpenWaveform.popup.savePlace : host
+        readonly property size room: {
+            const place = saveCorner.place;
+            return place ? Qt.size(saveCorner.raised ? host.width : place.width, place.height) : Qt.size(0, 0);
+        }
+        parent: saveCorner.place
+        x: saveCorner.pageX
+        width: saveCorner.room.width
+        height: saveCorner.room.height
+        enabled: !saveCorner.raised || host.enabled
 
-    // Beside Save, the way back out of edit mode without leaving the page:
-    // the staged changes thrown away. One change goes at once, as one
-    // click staged it; several are asked about first. Only while this
-    // page owns what is staged (another page's work is not this page's to
-    // throw away) and nothing is being written. Nothing is said after it:
-    // the toast and the summary are for saves.
-    IconToolButton {
-        id: cancelOverlayButton
-        objectName: "cancelOverlayButton"
-        visible: saveOverlayButton.visible && host.ownsStagedChanges && !host.writing
-        anchors.right: saveOverlayButton.left
-        anchors.rightMargin: Theme.rowSpacing
-        anchors.verticalCenter: saveOverlayButton.verticalCenter
-        implicitWidth: Theme.iconSizeNormal
-        implicitHeight: Theme.iconSizeNormal
-        text: "Cancel"
-        iconName: "edit-undo"
-        ToolTip.visible: hovered
-        ToolTip.delay: 400
-        ToolTip.text: "Discard the staged changes"
-        // Round, on the page's own ground: the Save button beside it is the
-        // prominent one.
-        background: Rectangle {
-            radius: height / 2
-            color: cancelOverlayButton.down ? Theme.rowPressed
-                : cancelOverlayButton.hovered ? Theme.rowHover : Theme.surface
-            border.color: Theme.border
-            border.width: 1
+        // Save takes no click while it is held or while it saves. Over the
+        // waveform that would be a click beside it, which closes it.
+        MouseArea {
+            objectName: "saveCornerGuard"
+            anchors.fill: saveOverlayButton
+            visible: saveCorner.raised && saveOverlayButton.visible
         }
-        onClicked: host.requestDiscard()
+
+        SaveOverlayButton {
+            id: saveOverlayButton
+            objectName: "saveOverlay"
+            session: host.session
+            label: host.shownSaveLabel
+            savesInBackground: host.savesInBackground
+            backgroundTag: host.backgroundTag
+            blockedText: host.saveBlockedText
+            blockedToolTip: host.saveBlockedToolTip
+            held: host.saveHeld
+            lockedText: host.saveLockedText
+            lockedLabel: host.saveLockedKind.startsWith("backup") ? "Waits for the backup" : "Waits for the restore"
+            asksFirst: host.asksBeforeSave
+            onBlockedClicked: host.saveBlockedClicked()
+            onSaveAsked: {
+                saveConfirmDialog.leaving = false;
+                saveConfirmDialog.open();
+            }
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.margins: 24
+        }
+
+        // Beside Save, the way back out of edit mode without leaving the page:
+        // the staged changes thrown away. One change goes at once, as one
+        // click staged it; several are asked about first. Only while this
+        // page owns what is staged (another page's work is not this page's to
+        // throw away) and nothing is being written. Nothing is said after it:
+        // the toast and the summary are for saves.
+        IconToolButton {
+            id: cancelOverlayButton
+            objectName: "cancelOverlayButton"
+            visible: saveOverlayButton.visible && host.ownsStagedChanges && !host.writing
+            anchors.right: saveOverlayButton.left
+            anchors.rightMargin: Theme.rowSpacing
+            anchors.verticalCenter: saveOverlayButton.verticalCenter
+            implicitWidth: Theme.iconSizeNormal
+            implicitHeight: Theme.iconSizeNormal
+            text: "Cancel"
+            iconName: "edit-undo"
+            ToolTip.visible: hovered
+            ToolTip.delay: 400
+            ToolTip.text: "Discard the staged changes"
+            // Round, on the page's own ground: the Save button beside it is the
+            // prominent one.
+            background: Rectangle {
+                radius: height / 2
+                color: cancelOverlayButton.down ? Theme.rowPressed
+                    : cancelOverlayButton.hovered ? Theme.rowHover : Theme.surface
+                border.color: Theme.border
+                border.width: 1
+            }
+            onClicked: host.requestDiscard()
+        }
     }
 
     // The Cancel button's click: one staged change is discarded at once,

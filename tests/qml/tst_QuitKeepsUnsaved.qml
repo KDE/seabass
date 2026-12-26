@@ -386,5 +386,88 @@ QuitTestCase {
             // The beat, 2257 samples of lead-in later than the player has it.
             fuzzyCompare(on[0].positionMs, 9050, 1.5);
         }
+
+        // Saved from over the open waveform (#498), paused and playing: it
+        // stays open, the track is not loaded anew and stays where it was
+        // (#397), and the pads are used on.
+        const player = bar.controller;
+        for (const plays of [false, true]) {
+            popup.openLoaded();
+            tryCompare(popup, "opened", true, 5000);
+            tryCompare(pads, "state", "ready", 60000);
+            const free = pads.pads.findIndex((pad) => pad.state === "free") + 1;
+            verify(free > 0, "a free pad");
+            w.requestActivate();
+            tryCompare(w, "active", true);
+            // Each at a place of its own, off the cues there are.
+            player.seek(plays ? 15000 : 12000);
+            tryVerify(() => player.position >= (plays ? 14990 : 11990), 5000);
+            popup.attach();
+            waitForPolish(w);
+            if (plays) {
+                player.play();
+                tryCompare(player, "playing", true, 5000);
+            }
+            keyClick(Qt.Key_0 + free);
+            compare(pads.unsavedCount, 1, findChild(popup.contentItem, "cuePadStatus").text);
+            const overlay = findChild(popup.savePlace, "saveOverlay");
+            verify(overlay !== null && overlay.visible, "Save is over the waveform");
+            waitForPolish(w);
+            if (!plays) {
+                // It is on none of the pads, whatever the window.
+                const whole = [w.width, w.height];
+                for (const size of [["", whole[0], whole[1]], ["-narrow", 700, whole[1]], ["-small", 700, 500],
+                                    ["-low", 1024, 500]]) {
+                    w.width = size[1];
+                    w.height = size[2];
+                    tryCompare(page, "width", size[1]);
+                    waitForPolish(w);
+                    wait(50);
+                    const grid = findChild(popup.contentItem, "cuePadGrid");
+                    const under = grid.mapToItem(null, 0, 0).y + grid.height;
+                    const top = overlay.mapToItem(null, 0, 0).y;
+                    verify(top >= under, "Save from " + top + ", the pads to " + under + " at " + size[1] + "x" + size[2]);
+                    if (screenshotDir && screenshotDir.length > 0) {
+                        grabImage(popup.parent).save(screenshotDir + "/cue-pads-save" + size[0] + ".png");
+                    }
+                }
+                w.width = whole[0];
+                w.height = whole[1];
+                tryCompare(page, "width", whole[0]);
+                waitForPolish(w);
+            }
+            const serial = player.trackSerial;
+            const at = player.position;
+            saved.clear();
+            mouseClick(findChild(overlay, "saveButton"));
+            tryCompare(saved, "count", 1, 60000);
+            tryCompare(sessionOf(root), "writing", false, 60000);
+            tryCompare(findChild(page, "writeProgressDialog"), "visible", false, 5000);
+            compare(popup.opened, true, "the waveform is still open");
+            compare(player.trackSerial, serial, "the same track, not loaded again");
+            compare(player.playing, plays);
+            if (plays) {
+                verify(player.position >= at, "it plays on: " + at + " to " + player.position);
+            } else {
+                compare(player.position, at, "where it was");
+            }
+            tryVerify(() => pads.state === "ready" && pads.pads[free - 1].state === "taken" && !pads.pads[free - 1].unsaved,
+                      60000, "the pad is a saved one");
+            // Off the cue, then to it.
+            player.seek(3000);
+            tryVerify(() => player.position >= 2990 && player.position < 8000, 5000);
+            keyClick(Qt.Key_0 + free);
+            tryVerify(() => Math.abs(player.position - pads.pads[free - 1].positionMs) < 1500, 5000, "it jumps");
+            player.seek(3000);
+            tryVerify(() => player.position >= 2990 && player.position < 8000, 5000);
+            waitForPolish(w);
+            keyClick(Qt.Key_0 + free, Qt.ControlModifier);
+            compare(pads.unsavedCount, 1, "and is moved: " + pads.message);
+            pads.takeBack(free);
+            compare(pads.unsavedCount, 0);
+            player.pause();
+            popup.close();
+            tryCompare(popup, "visible", false);
+        }
     }
 }

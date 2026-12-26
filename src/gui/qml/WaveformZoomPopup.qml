@@ -118,13 +118,32 @@ SeabassDialog {
 
     onShowingChanged: {
         if (root.showing) {
+            OpenWaveform.popup = root;
             root.askForDetail();
         } else {
+            root.leaveOpenWaveform();
             root.stopGlide();
             root.storeZoom();
             root.releaseDetail();
             root.handSideSwitchToPlayer();
         }
+    }
+    function leaveOpenWaveform() {
+        if (OpenWaveform.popup === root) {
+            OpenWaveform.popup = null;
+        }
+    }
+    // The whole window, in this popup: what the page puts here (its Save
+    // button) lies above the waveform and beside it, and is clicked and has
+    // its keys as a part of the popup. It takes nothing itself.
+    readonly property Item savePlace: Item {
+        objectName: "zoomSavePlace"
+        parent: root.contentItem ? root.contentItem.parent : null
+        z: 10
+        x: -root.x
+        y: -root.y
+        width: root.parent ? root.parent.width : 0
+        height: root.parent ? root.parent.height : 0
     }
     // Closed while the other side's copy loads: the player still goes on
     // from the place it was at, playing if it played (#397). It keeps
@@ -1460,6 +1479,7 @@ SeabassDialog {
     // Gone or the app quitting: a zoom not yet written is written, and the
     // detail is no longer wanted.
     Component.onDestruction: {
+        root.leaveOpenWaveform();
         root.storeZoom();
         root.releaseDetail();
     }
