@@ -82,8 +82,8 @@ if [ "$code" -eq 75 ]; then
     echo "known Qt fault: once more, in a new process"
     run_test "$1"
     if [ "$code" -eq 75 ]; then
-        echo "known Qt fault, twice: FOLLOWING THE DEFAULT OUTPUT WAS NOT TESTED in this run"
-        code=0
+        # Red all the same: a test that did not run is not green.
+        echo "FAIL: known Qt fault, twice: FOLLOWING THE DEFAULT OUTPUT WAS NOT TESTED in this run"
     fi
 fi
 [ "$code" -ne 124 ] && [ "$code" -ne 137 ] || echo "FAIL: the test hung after the last line above"
