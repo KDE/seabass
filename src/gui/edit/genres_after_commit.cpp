@@ -8,6 +8,7 @@
 #include <atomic>
 #include <exception>
 #include <map>
+#include <memory>
 #include <set>
 
 #include "application/genre_spelling.hpp"
@@ -104,21 +105,56 @@ infrastructure::local::GenresAfterCommit genresFrom(const GenreLibraries &librar
 {
     infrastructure::local::GenresAfterCommit out;
     out.changed = !written.empty();
+    if (!libraries.whole()) {
+        out.unknownKeys = writtenGenreKeys(libraries.stickRoot, written);
+        return out;
+    }
+
+    // The files as the planner keys them (#474): two files that share a
+    // path key each have one of their own, and a key whose rows the stick
+    // cannot tell apart stays shared and unsure. So a genre is never agreed
+    // across two files, and none is where it cannot be told whose it is.
+    // What is handed on goes by the plain key (baselinePathKey), as before.
+    const auto relativeOf = [&](const std::string &filePath) {
+        return baselineStickRelativePath(libraries.stickRoot, filePath);
+    };
+    std::vector<std::string> library;
+    for (const auto *rows : {&*libraries.rekordbox, &*libraries.engine}) {
+        for (const domain::Track &row : *rows) {
+            library.push_back(relativeOf(row.filePath));
+        }
+    }
+    if (libraries.oneLibrary) {
+        for (const domain::Track &row : *libraries.oneLibrary) {
+            library.push_back(relativeOf(row.filePath));
+        }
+    }
+    application::EngineUpdateStickFacts facts;
+    facts.stickRoot = libraries.stickRoot;
+    facts.trackKeys = std::make_shared<const application::StickTrackKeys>(libraries.stickRoot, library,
+                                                                           std::vector<std::string>{});
+    const application::StickTrackKeys &keys = *facts.trackKeys;
     const auto keyOf = [&](const std::string &filePath, std::string *relative = nullptr) {
-        const std::string rel = baselineStickRelativePath(libraries.stickRoot, filePath);
+        const std::string rel = relativeOf(filePath);
         if (relative != nullptr) {
             *relative = rel;
         }
-        return baselinePathKey(rel);
+        return rel.empty() ? std::string() : keys.keyOf(rel);
     };
-    std::set<std::string> writtenKeys = writtenGenreKeys(libraries.stickRoot, written);
-    if (!libraries.whole()) {
-        out.unknownKeys = std::move(writtenKeys);
-        return out;
+    std::set<std::string> writtenFiles;  // by the files' keys
+    for (const std::string &file : written) {
+        try {
+            if (const std::string key = keyOf(file); !key.empty()) {
+                writtenFiles.insert(key);
+            }
+        } catch (const std::exception &) {
+            // left out, as writtenGenreKeys leaves it out
+        }
     }
 
     struct File
     {
+        std::string plainKey;  // baselinePathKey of its paths
         std::set<std::string> rekordboxSpellings;  // export.pdb's stick-relative paths
         std::vector<const std::string *> rekordbox;  // genres, export.pdb's rows
         std::vector<const std::string *> oneLibrary;  // OneLibrary's rows
@@ -126,13 +162,20 @@ infrastructure::local::GenresAfterCommit genresFrom(const GenreLibraries &librar
         std::size_t engineRows = 0;
         bool unread = false;  // a row's genre could not be read (Track::genreUnread)
     };
-    std::map<std::string, File> files;  // by pathKey
+    std::map<std::string, File> files;  // by the file's key
+    const auto fileAt = [&](const std::string &key, const std::string &relative) -> File & {
+        File &file = files[key];
+        if (file.plainKey.empty()) {
+            file.plainKey = baselinePathKey(relative);
+        }
+        return file;
+    };
     std::map<const domain::Track *, std::string> rekordboxKey;
     for (const domain::Track &row : *libraries.rekordbox) {
         std::string relative;
         if (const std::string key = keyOf(row.filePath, &relative); !key.empty()) {
             rekordboxKey.emplace(&row, key);
-            File &file = files[key];
+            File &file = fileAt(key, relative);
             file.rekordboxSpellings.insert(relative);
             file.rekordbox.push_back(&row.genre);
             file.unread = file.unread || row.genreUnread;
@@ -140,8 +183,9 @@ infrastructure::local::GenresAfterCommit genresFrom(const GenreLibraries &librar
     }
     if (libraries.oneLibrary) {
         for (const domain::Track &row : *libraries.oneLibrary) {
-            if (const std::string key = keyOf(row.filePath); !key.empty()) {
-                File &file = files[key];
+            std::string relative;
+            if (const std::string key = keyOf(row.filePath, &relative); !key.empty()) {
+                File &file = fileAt(key, relative);
                 file.oneLibrary.push_back(&row.genre);
                 file.unread = file.unread || row.genreUnread;
             }
@@ -152,8 +196,9 @@ infrastructure::local::GenresAfterCommit genresFrom(const GenreLibraries &librar
     // does not pair goes with a paired row of the same path (a second row
     // of one file), else under its own.
     std::map<std::string, std::string> keyByEnginePath;
-    std::set<std::string> undecided;  // pathKeys an Engine path ties to two files
-    for (const auto &[ours, theirs] : application::engineUpdatePairs(*libraries.rekordbox, *libraries.engine)) {
+    std::set<std::string> undecided;  // keys an Engine path ties to two files
+    for (const auto &[ours, theirs] :
+         application::engineUpdatePairs(*libraries.rekordbox, *libraries.engine, facts)) {
         const auto known = rekordboxKey.find(ours);
         if (known == rekordboxKey.end()) {
             continue;
@@ -166,12 +211,13 @@ infrastructure::local::GenresAfterCommit genresFrom(const GenreLibraries &librar
         }
     }
     for (const domain::Track &row : *libraries.engine) {
-        std::string key = keyOf(row.filePath);
+        std::string relative;
+        std::string key = keyOf(row.filePath, &relative);
         if (const auto paired = keyByEnginePath.find(key); paired != keyByEnginePath.end()) {
             key = paired->second;
         }
         if (!key.empty()) {
-            File &file = files[key];
+            File &file = fileAt(key, relative);
             file.engine.push_back(&row.genre);
             ++file.engineRows;
             file.unread = file.unread || row.genreUnread;
@@ -187,11 +233,13 @@ infrastructure::local::GenresAfterCommit genresFrom(const GenreLibraries &librar
     // files are forgotten, written or not.
     for (const auto &[key, file] : files) {
         const bool inBoth = !file.rekordbox.empty() && file.engineRows != 0;
-        if (file.rekordboxSpellings.size() != 1 || file.engineRows == 0 || file.unread || undecided.count(key) != 0) {
-            // In both and still not compared: unread, two spellings, or an
-            // Engine path tied to two files.
-            if (writtenKeys.count(key) != 0 || inBoth) {
-                out.unknownKeys.insert(key);
+        if (file.rekordboxSpellings.size() != 1 || file.engineRows == 0 || file.unread || undecided.count(key) != 0
+            || keys.unsure().count(key) != 0) {
+            // In both and still not compared: unread, two spellings, an
+            // Engine path tied to two files, or rows the stick cannot tell
+            // apart from another file's (#474).
+            if (writtenFiles.count(key) != 0 || inBoth) {
+                out.unknownKeys.insert(file.plainKey);
             }
             continue;
         }
@@ -203,15 +251,15 @@ infrastructure::local::GenresAfterCommit genresFrom(const GenreLibraries &librar
             continue;  // export.pdb and Engine differ: the recorded genre is carried
         }
         if (std::all_of(file.oneLibrary.begin(), file.oneLibrary.end(), same)) {
-            out.agreed.emplace(infrastructure::local::GenreTrack{key, *file.rekordboxSpellings.begin()},
+            out.agreed.emplace(infrastructure::local::GenreTrack{file.plainKey, *file.rekordboxSpellings.begin()},
                                *file.rekordbox.front());
         } else {
-            out.unknownKeys.insert(key);
+            out.unknownKeys.insert(file.plainKey);
         }
     }
-    for (const std::string &key : writtenKeys) {
+    for (const std::string &key : writtenFiles) {
         if (files.count(key) == 0) {
-            out.unknownKeys.insert(key);  // in no library at all
+            out.unknownKeys.insert(baselinePathKey(key));  // in no library at all
         }
     }
     return out;
