@@ -314,6 +314,10 @@ public:
     // `fails` the settling refuses, as SQLite or a missing SQLCipher would.
     static void setSettleHooksForTesting(std::function<void(const std::string &db)> during,
                                          std::function<void(const std::string &db)> after, bool fails);
+    // Test seam: called for a database after the look that finds it as last
+    // seen and before settling looks for itself. A test writes it in that
+    // gap, as another program would (#500). Empty (the default) does nothing.
+    static void setBeforeSettleForTesting(std::function<void(const std::string &db)> hook);
     // Test seam: called in restoreUnguarded() between the look that finds
     // the file the backed-up save created still there and the removeEntry()
     // that removes it, with the path about to be removed. A test moves the

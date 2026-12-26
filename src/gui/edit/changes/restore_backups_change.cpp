@@ -1157,8 +1157,15 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
         infrastructure::LibraryWatch *libraries;
         ~TellOnStop()
         {
-            if (libraries) {
+            if (!libraries) {
+                return;
+            }
+            // Out of a destructor an exception would end Seabass, halfway
+            // through an undo. One not told of is then put back from its copy
+            // like the others.
+            try {
                 libraries->noteChanged();
+            } catch (...) {
             }
         }
     } tellOnStop{&libraries};

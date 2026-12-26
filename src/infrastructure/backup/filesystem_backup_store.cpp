@@ -736,6 +736,12 @@ std::function<void(const std::string &)> &beforeRemoveEntryHook()
     return hook;
 }
 
+std::function<void(const std::string &)> &beforeSettleHook()
+{
+    static std::function<void(const std::string &)> hook;
+    return hook;
+}
+
 // A file counts as removed only when the record being restored is still
 // there afterwards: with the stick pulled, removeEntry() finds no file and
 // answers "gone" for a file that is still on the stick (#297). The record
@@ -819,6 +825,11 @@ void FilesystemBackupStore::setRoomForTesting(std::optional<std::uint64_t> avail
 void FilesystemBackupStore::setBeforeRemovalForTesting(std::function<void(const std::string &target)> hook)
 {
     beforeRemovalHook() = std::move(hook);
+}
+
+void FilesystemBackupStore::setBeforeSettleForTesting(std::function<void(const std::string &db)> hook)
+{
+    beforeSettleHook() = std::move(hook);
 }
 
 void FilesystemBackupStore::setBeforeRemoveEntryForTesting(std::function<void(const std::string &target)> hook)
@@ -1519,14 +1530,30 @@ bool FilesystemBackupStore::restoreFromArchive(const fs::path &recordDir, const 
                 *failure = "could not write " + pathToUtf8(target) + lastReplaceNote() + (why.empty() ? std::string() : ": " + why);
                 return false;
             }
-            // Settling writes it too, and looks for others' writes itself.
-            if (library) {
+            // Settling a log writes the database too, and looks for others'
+            // writes itself. With no log nothing is written before the
+            // replace, and there both are asked.
+            const auto beside = [&](const char *suffix) {
+                std::error_code besideEc;
+                return fs::exists(longPathSafe(pathFromUtf8(pathToUtf8(target) + suffix)), besideEc) || besideEc;
+            };
+            const auto asLastSeen = library && !beside("-wal") && !beside("-journal") ? stillSame : nullptr;
+            if (library && !asLastSeen) {
                 m_libraryWatch->forget(pathToUtf8(target));
+            }
+            if (beforeSettleHook()) {
+                beforeSettleHook()(pathToUtf8(target));
             }
             if (!settleBeforePuttingBack(recordDir, target, contents, why, writtenBeside, stillSame)) {
                 *failure = why;
                 m_lastRestoreUnwritten = {pathToUtf8(target), notWritten()};
                 return false;
+            }
+            if (asLastSeen) {
+                stillSame = [asLastSeen, settled = stillSame] {
+                    const MayReplace may = settled ? settled() : MayReplace::Yes;
+                    return may == MayReplace::Yes ? asLastSeen() : may;
+                };
             }
         }
         if (!writtenBeside && !writeFileDurablyAtomic(pathToUtf8(target), contents, WhenOpen::Wait, stillSame)) {

@@ -712,9 +712,10 @@ int main()
 
     // 16c. It saves later still, once the undo has put its first file back
     //      (#500): its work stays, the undo stops, says which library, and
-    //      takes back what it had put back. Also with a database, and when the
-    //      undo stops at another file before it comes to the library.
-    for (const std::string which : {"pdb", "db", "stops before"}) {
+    //      takes back what it had put back. Also with a database, with one the
+    //      save created, which the undo removes, and when the undo stops at
+    //      another file before it comes to the library.
+    for (const std::string which : {"pdb", "db", "created", "stops before"}) {
         const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_later");
         const SavedStick saved(scratch.path);
         const fs::path backupDir = scratch.path / "Seabass" / "backups";
@@ -731,6 +732,13 @@ int main()
         if (which == "db") {
             library = scratch.path / "Engine Library" / "Database2" / "m.db";
             backups.front() = addRecord(library);
+        } else if (which == "created") {
+            library = scratch.path / "Engine Library" / "Database2" / "m.db";
+            fs::create_directories(library.parent_path());
+            fs::remove(library);
+            const std::string id = store.backup({}, "created", {seabass::pathToUtf8(library)}).id;
+            write(library, "created by the save");
+            backups.front() = UndoableBackup{seabass::gui::pathToQString(backupDir), QString::fromStdString(id)};
         } else if (which == "stops before") {
             backups.push_back(addRecord(second));
         }
@@ -758,6 +766,52 @@ int main()
         }
     }
     std::cout << "case 16c (a library saved while the undo writes is left alone) OK\n";
+
+    // 16e. And saved between the look and the replace: right after the look
+    //      (0), or whenever one asks whether the file is open. A database
+    //      without a log is asked about up to the replace itself.
+    for (int nth = 0, asks = nth; asks >= nth; ++nth) {
+        const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_between");
+        const SavedStick saved(scratch.path);
+        const fs::path backupDir = scratch.path / "Seabass" / "backups";
+        const fs::path library = scratch.path / "Engine Library" / "Database2" / "m.db";
+        FilesystemBackupStore store(seabass::pathToUtf8(backupDir));
+        write(library, "before");
+        const std::string id = store.backup({seabass::pathToUtf8(library)}, "one-more").id;
+        write(library, "after");
+        std::vector<UndoableBackup> backups = saved.backups;
+        backups.front() = UndoableBackup{seabass::gui::pathToQString(backupDir), QString::fromStdString(id)};
+        bool puttingBack = false;
+        const auto status = [&](const QString &text) {
+            puttingBack = puttingBack || text.startsWith(QStringLiteral("Putting back file"));
+        };
+        asks = 0;
+        seabass::infrastructure::fileIsOpenForTesting() = [&](const std::string &file) {
+            if (puttingBack && read(library) == "after" && file == seabass::pathToUtf8(library) && ++asks == nth) {
+                write(library, "theirs, saved meanwhile");
+            }
+            return false;
+        };
+        if (nth == 0) {
+            FilesystemBackupStore::setBeforeSettleForTesting([&](const std::string &) {
+                if (read(library) == "after") {
+                    write(library, "theirs, saved meanwhile");
+                }
+            });
+        }
+        CancellationToken token;
+        SaveContext ctx(token, application::NullProgressReporter::instance(), status, seabass::gui::pathToQString(saved.pioneer), {});
+        const SaveLoopResult result = runSaveLoop({std::make_shared<RestoreBackupsChange>(backups)}, ctx);
+        seabass::infrastructure::fileIsOpenForTesting() = nullptr;
+        FilesystemBackupStore::setBeforeSettleForTesting(nullptr);
+        const bool theirs = asks >= nth;
+        if (read(library) != (theirs ? "theirs, saved meanwhile" : "before") || result.error.isEmpty() == theirs || (nth == 1 && !theirs)) {
+            std::cerr << "FAILED: a library saved at look " << nth << " of the undo: \"" << read(library) << "\" "
+                      << result.error.toStdString() << std::endl;
+            return 1;
+        }
+    }
+    std::cout << "case 16e (a library saved right before it is replaced is left alone) OK\n";
 
     // 16d. What the undo wrote itself is nobody else's: one library in two
     //      backups goes back to the older. Nor is one another program only
