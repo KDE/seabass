@@ -1943,9 +1943,6 @@ add_executable(no_raw_future_reads_test tests/no_raw_future_reads_test.cpp)
 target_compile_definitions(no_raw_future_reads_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 add_test(NAME no_raw_future_reads_test COMMAND no_raw_future_reads_test)
 
-# Source guard: no path crosses between std::string and fs::path through
-# the ANSI code page (src/infrastructure/paths/utf8_path.hpp). Silent on
-# Linux and macOS, a crash or a missing file on Windows.
 # #470: what Apple's std::filesystem::space answers for a full disk, and no
 # source under src/ asking it.
 add_executable(disk_space_test tests/disk_space_test.cpp)
@@ -1953,6 +1950,9 @@ target_include_directories(disk_space_test PRIVATE src tests)
 target_compile_definitions(disk_space_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 add_test(NAME disk_space_test COMMAND disk_space_test)
 
+# Source guard: no path crosses between std::string and fs::path through
+# the ANSI code page (src/infrastructure/paths/utf8_path.hpp). Silent on
+# Linux and macOS, a crash or a missing file on Windows.
 add_executable(no_narrow_path_conversions_test tests/no_narrow_path_conversions_test.cpp)
 target_compile_definitions(no_narrow_path_conversions_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 add_test(NAME no_narrow_path_conversions_test COMMAND no_narrow_path_conversions_test)
