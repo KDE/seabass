@@ -22,6 +22,7 @@
 #include <QString>
 #include <algorithm>
 #include <cassert>
+#include <chrono>
 #include <filesystem>
 #include <functional>
 #include <iostream>
@@ -30,6 +31,7 @@
 #include <optional>
 #include <set>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -49,6 +51,7 @@
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/edit/save_loop.hpp"
+#include "gui/library_catalog_cache.hpp"
 #include "gui/qt_path.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
@@ -1544,6 +1547,99 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
         check(paths.contains("Other"), tag + "Other made in Engine");
         fs::remove_all(stick.root);
     }
+    // o7-o9. #443: the stick of o5, with `rows` follows made ready inside
+    //     Crate ("New", "New2", ...) and one for "Other", Engine's Crate then
+    //     moved into "F". Every library's tracks come from a cache whose
+    //     Engine read a test can cancel or fail, and count.
+    struct InsideMoved
+    {
+        std::unique_ptr<CrateStick> stick;
+        std::vector<std::shared_ptr<PendingChange>> inside;
+        std::shared_ptr<PendingChange> other;
+    };
+    const auto insideMoved = [&](const std::string &name, int rows) {
+        InsideMoved made{std::make_unique<CrateStick>(pdbFixtures, olFixture, name, Has::Folder), {}, nullptr};
+        CrateStick &stick = *made.stick;
+        stick.makeBoth("Crate", "Inner", false);
+        for (int i = 0; i < rows; ++i) {
+            const std::string row = i == 0 ? "New" : "New" + std::to_string(i + 1);
+            stick.makeBoth("Crate", row, false);
+            stick.addToChild(row, "a01.mp3", A01);
+        }
+        stick.makeBoth("", "Other", false);
+        {
+            infrastructure::rekordbox::PdbRowWriter pdb(pathToUtf8(stick.pdbFile()));
+            std::uint32_t id = 0;
+            for (const auto &row : pdb.trackPathRows()) {
+                id = row.filePath.ends_with("a02.mp3") ? row.id : id;
+            }
+            assert(id != 0);
+            assert(pdb.appendPlaylistEntries(CrateStick::idIn(pdb.playlistTree(), 0, "Other"), {id}) == 1);
+            assert(pdb.commit());
+            assert(infrastructure::onelibrary::OneLibraryCueWriter(pathToUtf8(stick.pioneer))
+                       .addToPlaylist("Other", pathToUtf8(stick.root / "Contents" / A02)));
+        }
+        (void)stick.save(stick.follow(crate));
+        for (int i = 0; i < rows; ++i) {
+            auto change = stick.followFrom({"Crate", i == 0 ? "New" : "New" + std::to_string(i + 1)}, "rekordbox");
+            assert(change);
+            made.inside.push_back(std::move(change));
+        }
+        made.other = stick.followFrom({"Other"}, "rekordbox");
+        assert(made.other);
+        stick.moveInEngine("Crate", "F");
+        return made;
+    };
+    enum class EngineRead { Real, Cancel, Fail };
+    EngineRead engineRead = EngineRead::Real;
+    int engineReads = 0;
+    bool alwaysStale = false;
+    std::int64_t tick = 0;
+    LibraryCatalogCache readCounted(
+        [&, real = LibraryCatalogCache::realStageForTesting()](
+            LibraryCatalogCache::Detail stage, const std::string &format, const std::string &path,
+            std::vector<domain::Track> &tracks, LibraryCatalogCache::StageNotes &notes,
+            application::ProgressReporter &progress, application::CancellationToken cancel) {
+            if (format == "engine" && stage == LibraryCatalogCache::Detail::Tracks) {
+                ++engineReads;
+                if (engineRead == EngineRead::Cancel) {
+                    cancel.cancel();
+                    throw application::OperationCancelled();
+                }
+                if (engineRead == EngineRead::Fail) {
+                    throw std::runtime_error("engine: database disk image is malformed (test)");
+                }
+            }
+            real(stage, format, path, tracks, notes, progress, cancel);
+        },
+        [&, real = LibraryCatalogCache::realMtimeForTesting()](const std::string &format, const std::string &path) {
+            return alwaysStale ? LibraryCatalogCache::CatalogStamp(std::chrono::system_clock::time_point(std::chrono::seconds(++tick)))
+                               : real(format, path);
+        });
+    LibraryCatalogCache::setInstanceForTesting(&readCounted);
+    // o7. Cancel while the save reads where Crate is: a cancelled save that
+    //     wrote nothing, not one that stopped halfway with an error.
+    {
+        const std::string tag = "o7: ";
+        InsideMoved m = insideMoved("inside_moved_cancel", 1);
+        const auto engineBefore = m.stick->enginePaths();
+        const std::string pdbBefore = m.stick->bytesOf(m.stick->pdbFile());
+        engineRead = EngineRead::Cancel;
+        application::CancellationToken token;
+        SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, pathToQString(m.stick->engine));
+        try {
+            const auto result = runSaveLoop({m.inside.front(), m.other}, ctx);
+            check(result.cancelled && result.error.isEmpty(), tag + "a cancel, no error: " + result.error.toStdString());
+            check(result.appliedIds.isEmpty(), tag + "nothing landed");
+        } catch (const std::exception &e) {
+            check(false, tag + "the save loop let out " + e.what());
+        }
+        engineRead = EngineRead::Real;
+        check(m.stick->enginePaths() == engineBefore, tag + "Engine as it was");
+        check(m.stick->bytesOf(m.stick->pdbFile()) == pdbBefore, tag + "export.pdb as it was");
+        fs::remove_all(m.stick->root);
+    }
+    LibraryCatalogCache::setInstanceForTesting(nullptr);
     // p. #411: a renamed child Seabass can show is its own, followed by a
     //    change from before the pairing was known: not made in Engine.
     {
