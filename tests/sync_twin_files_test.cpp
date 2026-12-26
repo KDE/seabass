@@ -478,6 +478,59 @@ int main()
                 "and one in each library is one track");
     }
 
+    // f. rekordbox lists two tracks of almost one name, one without its file,
+    // and Engine only the row of one of them (#488). Engine's row goes into a
+    // playlist of rekordbox's only where it is certainly the member's: else
+    // nothing is ticked and the row says why.
+    for (const auto &[gone, there] : {std::pair(Composed, Decomposed), std::pair(Decomposed, Composed)}) {
+        const std::string way = gone == Composed ? " (the composed one is gone)" : " (the decomposed one is gone)";
+        putFiles({there, Alone});
+        const std::vector<PlaylistInfo> peak = {{"Peak", false, 7}};
+        const auto addTo = [](const EngineUpdateProposal &p) {
+            std::vector<MembershipEdit> adds;
+            std::copy_if(p.membership.begin(), p.membership.end(), std::back_inserter(adds), [](const MembershipEdit &m) {
+                return m.kind == MembershipEdit::Kind::Add && m.playlistPath == "Peak";
+            });
+            return adds;
+        };
+        for (const bool listedFirst : {true, false}) {
+            const std::string at = way + (listedFirst ? "" : ", the other listed first");
+            const auto inOrder = [listedFirst](const Track &listed, const Track &other) {
+                return listedFirst ? std::vector<Track>{listed, other} : std::vector<Track>{other, listed};
+            };
+            // The one with its file is in the playlist; Engine's row is the
+            // other one's, or the same file in another spelling.
+            {
+                const auto p = EngineUpdatePlanner::plan(inputOf(
+                    inOrder(row("rekordbox", "1", there, 5, {{"Peak", 1, 7}}), row("rekordbox", "2", gone, 2)),
+                    {row("engine", "10", gone, 2)}, std::nullopt, peak));
+                const auto adds = addTo(p);
+                require(std::none_of(adds.begin(), adds.end(), [](const MembershipEdit &m) { return m.header.checkedByDefault; }),
+                        "nothing ticks Engine's row into the playlist: it may be the other track's" + at);
+                const auto asked = std::find_if(p.conflicts.begin(), p.conflicts.end(), [](const EngineUpdateConflict &c) {
+                    return c.header.key.rfind("member:7:", 0) == 0;
+                });
+                require(asked != p.conflicts.end() && !asked->header.checkedByDefault && asked->rekordboxChoice.empty()
+                            && asked->engineChoice.empty(),
+                        "the playlist's add is asked about, nothing to tick" + at);
+                const std::string &why = asked->header.reasonText;
+                require(why.find("cannot tell which of them") != std::string::npos && why.find("missing") != std::string::npos
+                            && why.find("--") == std::string::npos && why.find("\xE2\x80\x94") == std::string::npos
+                            && why.find("Rekordbox") == std::string::npos,
+                        "and the row says why: " + why + at);
+            }
+            // The one without its file is in it, spelled as Engine's row:
+            // that row is its own, and goes in as before.
+            {
+                const auto p = EngineUpdatePlanner::plan(inputOf(
+                    inOrder(row("rekordbox", "2", gone, 2, {{"Peak", 1, 7}}), row("rekordbox", "1", there, 5)),
+                    {row("engine", "10", gone, 2)}, std::nullopt, peak));
+                const auto adds = addTo(p);
+                require(adds.size() == 1 && adds[0].header.checkedByDefault, "Engine's own track's add is ticked" + at);
+            }
+        }
+    }
+
     // A path spelled the same everywhere costs no look at the stick, also
     // beside another file of its key.
     putFiles({Composed, Decomposed, Alone});

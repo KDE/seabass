@@ -32,6 +32,7 @@
 
 #include "gui/edit/changes/analysis_ledger_record.hpp"
 #include "gui/edit/changes/cue_pad_change.hpp"
+#include "gui/edit/changes/engine_membership_change.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "gui/edit/changes/reanalyse_track_change.hpp"
 #include "gui/edit/changes/restore_analysis_change.hpp"
@@ -731,6 +732,68 @@ void playlistsOfOneMissing()
     }
 }
 
+// --- Sync after rekordbox Export: Engine's playlist entries (#488) ---------
+
+// Sync puts the file's track into Engine's "Empty", whose only row of almost
+// that name the stick does not tell to be the file's: the track is left out
+// of it, with the reason, and nothing else is written.
+void syncAddNotTold(const Twins &twins, const std::string &what)
+{
+    const auto change = std::make_shared<EngineMembershipChange>(
+        twins.engine(), "Empty", std::vector<EngineMembershipChange::Add>{{twins.file(), std::nullopt, "Chosen"}},
+        std::vector<EngineMembershipChange::Remove>{}, 1);
+    const auto before = listed(twins, "Empty");
+    leftAlone(save(twins, {change}), change, QStringLiteral("Engine DJ"), what);
+    check(listed(twins, "Empty") == before, what + ": Engine's playlist stays as it was");
+}
+
+// The other track lost its file; rekordbox and OneLibrary list both, Engine
+// only the other one.
+void syncOfTheOtherAlone()
+{
+    auto twins = twinsOn("sync_other");
+    if (!twins) {
+        return;
+    }
+    twins->loseSecond("engine");
+    plantLists(*twins, "engine");
+    syncAddNotTold(*twins, "sync, Engine has only the other track's row");
+}
+
+// Both files are there, and Engine lists only the other one. A Mac lists
+// "é" decomposed however it is stored and opens both as one file (played by
+// one file under both names, the composed one off the listing, as in
+// keyed_row_lookup_test case 14): which file the row means cannot be told.
+void syncAsAMac()
+{
+    auto twins = twinsOn("sync_mac");
+    if (!twins) {
+        return;
+    }
+    const fs::path ours = pathFromUtf8(twins->file());
+    const fs::path theirs = twins->at.root / pathFromUtf8(twins->decomposed);
+    fs::remove(theirs);
+    std::error_code ec;
+    fs::create_hard_link(ours, theirs, ec);
+    if (ec) {
+        std::cout << "SKIPPED the Mac's two names on a disk without hard links" << std::endl;
+        return;
+    }
+    twins->plant("rekordbox", twins->composed, "Chosen");
+    twins->plant("onelibrary", twins->composed, "Chosen");
+    twins->plant("engine", twins->decomposed, "Other");
+    list(*twins, "Empty", {});
+    twins->level();
+    const std::string listedName = pathToUtf8(ours.filename());
+    infrastructure::paths::setFolderListingRuleForTesting([&](const fs::path &folder, std::set<std::string> &names) {
+        if (folder == ours.parent_path()) {
+            names.erase(listedName);
+        }
+    });
+    syncAddNotTold(*twins, "sync, as a Mac");
+    infrastructure::paths::setFolderListingRuleForTesting({});
+}
+
 // --- Analyse again, and the two that put an analysis back ------------------
 
 // The stick path of some track's .DAT in the fixture.
@@ -870,6 +933,8 @@ int main(int argc, char **argv)
              {"playlists, one file in another spelling", playlistsPlain},
              {"a playlist holding a row not told beside the file's", playlistsBeside},
              {"a playlist holding a track without its file", playlistsOfOneMissing},
+             {"sync, only the other track's row in Engine, its file gone", syncOfTheOtherAlone},
+             {"sync, both files there as a Mac sees them", syncAsAMac},
              {"analyses, the row not told", [] { analysesNotTold(false); }},
              {"analyses, only the other track's row, its file gone", [] { analysesNotTold(true); }},
          }) {
