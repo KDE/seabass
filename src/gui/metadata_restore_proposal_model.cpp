@@ -304,7 +304,7 @@ QString restoreSummaryFor(const MetadataRestoreProposal &proposal, int copiesOnS
     }
     if (proposal.genreToSync) {
         text += QStringLiteral(" The genre in the backup stays out of %1, as rekordbox has another: Sync after rekordbox "
-                               "Export brings rekordbox's genre.")
+                               "Export can bring rekordbox's genre.")
                     .arg(engineName);
     }
     if (copiesOnStick > 1) {

@@ -246,8 +246,8 @@ struct MetadataRestoreProposal
     // spelling is then written so the libraries agree byte for byte.
     std::string genre;
     bool genreOffered = false;
-    // The backup has a genre Engine lacks, and rekordbox has another one:
-    // nothing is offered, as bringing rekordbox's is Sync's.
+    // The backup has a genre Engine lacks, and one of rekordbox's libraries
+    // has another one: nothing is offered, as bringing rekordbox's is Sync's.
     bool genreToSync = false;
 
     // Apart from the fields above: filled in, and offered, only once the
@@ -329,6 +329,14 @@ struct MetadataRestoreProposal
     std::vector<CuePoint> cuesShown() const;
     int cuesWritten() const { return static_cast<int>(cuesShown().size()); }
     bool metadataGoes(bool withAnalysis) const;
+    // As metadataGoes(), leaving the genre out (#368): what one tick brings
+    // besides the genre is as it was without it. Where cues can only go with
+    // the analysis, a genre to restore does not leave them behind.
+    bool metadataGoesBesidesGenre(bool withAnalysis) const;
+    // The proposal as staged on `row`: the cues only where they go to it,
+    // the genre only on Engine's (#368). Nothing to stage where it then
+    // offers nothing.
+    MetadataRestoreProposal forRow(const CatalogRowRef &row, bool withAnalysis) const;
     // Whether ticking the row's cues, rating and comment does anything with
     // the beat grid ticked or not (`analysisTicked`). Cues may bring along
     // one that fills a gap, never one that replaces another: that is the

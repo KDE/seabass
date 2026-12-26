@@ -1672,6 +1672,35 @@ int main()
         assert(planned(onStick("", "", "", false), stored).empty() && "Engine alone takes a genre");
         // Unset, the exact spelling: rekordbox's other spelling counts as another.
         assert(planMetadataRestore({onStick("house", "", "")}, {stored}, StickWrittenRecently).empty());
+        // Staged per row: the genre on Engine's alone, the rest as before.
+        offer = planned(onStick("", "", ""), stored);
+        const auto &rows = offer[0].stickTrack.catalogRows;
+        assert(!offer[0].forRow(rows[0], false).offersAnything() && !offer[0].forRow(rows[1], false).offersAnything()
+               && "nothing staged on rekordbox's rows for a genre alone");
+        assert(offer[0].forRow(rows[2], false).genreOffered && offer[0].forRow(rows[2], false).genre == "House");
+        offer[0].ratingOffered = true;
+        offer[0].rating = 4;
+        assert(offer[0].forRow(rows[0], false).ratingOffered && !offer[0].forRow(rows[0], false).genreOffered
+               && offer[0].forRow(rows[2], false).ratingOffered && offer[0].forRow(rows[2], false).genreOffered);
+
+        // Cues that can only go with the analysis: a genre beside them does
+        // not make one tick leave them behind; a rating still does, as before.
+        MetadataRestoreProposal lost;
+        lost.stickTrack = stickTrack("Verloren");
+        lost.stickTrack.catalogRows = {{.format = "rekordbox", .sourceId = "42", .analysisFile = "/PIONEER/USBANLZ/P01/ANLZ0000.DAT"}};
+        lost.cuesOffered = true;
+        lost.cues = {hotCue(1, 5000.0)};
+        lost.cueFileGone = {"rekordbox:42"};
+        lost.analysis.kind = seabass::domain::RestoreAnalysisOffer::Kind::FillsAGap;
+        lost.analysis.parts = {{.library = "rekordbox", .analyzePath = "/PIONEER/USBANLZ/P01/ANLZ0000.DAT", .cueFile = true}};
+        assert(!lost.metadataGoes(false) && lost.metadataGoes(true));
+        lost.genreOffered = true;
+        lost.genre = "House";
+        assert(lost.metadataGoes(false) && !lost.metadataGoesBesidesGenre(false) && lost.metadataGoesBesidesGenre(true)
+               && "the cues still bring the analysis along");
+        lost.ratingOffered = true;
+        lost.rating = 2;
+        assert(lost.metadataGoesBesidesGenre(false) && "a rating as before the genre");
         std::cout << "case genre (into Engine, and only into a gap) OK\n";
     }
 

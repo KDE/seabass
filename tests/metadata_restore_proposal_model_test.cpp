@@ -567,7 +567,7 @@ int main(int argc, char **argv)
         model.setProposals({toSync});
         assert(summaryAtRow(model, 0).endsWith(
             QStringLiteral(" The genre in the backup stays out of Engine DJ, as rekordbox has another: Sync after rekordbox "
-                           "Export brings rekordbox's genre.")));
+                           "Export can bring rekordbox's genre.")));
         // Restored, it offers it no more.
         model.setProposals({engineOnly});
         model.landed(0, true, false);

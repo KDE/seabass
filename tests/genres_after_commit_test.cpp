@@ -981,7 +981,7 @@ int main(int argc, char **argv)
         assert(saved.notes.join(QLatin1Char(' ')).contains(QStringLiteral("could not be written"))
                && "and the summary says so");
         assert(saved.notes.join(QLatin1Char(' ')).contains(QStringLiteral("no genre here"))
-               && saved.notes.join(QLatin1Char(' ')).contains(QStringLiteral("Check the stick, then sync again."))
+               && saved.notes.join(QLatin1Char(' ')).contains(QStringLiteral("Check the stick, then try again."))
                && "with the reason and what to do next");
         assert(recorded(s, s.t) == std::optional<std::string>("Old") && "the record keeps what Engine has");
         std::cout << "case 14c (a genre write that fails: not written, left alone, said) OK\n";
@@ -1181,7 +1181,15 @@ int main(int argc, char **argv)
             assert(saved.error.isEmpty() && engineGenre(s, s.t) == "<null>");
             assert(saved.leftAloneIds.contains(change->id()) && change->genresWritten().empty());
             assert(!notesOf(saved).contains(QStringLiteral("changed in Engine DJ"))
-                   && notesOf(saved).contains(QStringLiteral("could not be read")));
+                   && notesOf(saved).contains(QStringLiteral("could not be read"))
+                   && notesOf(saved).contains(QStringLiteral("Check the stick, then try again.")));
+            // What the change says it does names every field once.
+            domain::MetadataRestoreProposal three;
+            three.stickTrack.title = "Drei";
+            three.ratingOffered = three.commentOffered = three.genreOffered = true;
+            three.rating = 4;
+            assert(RestoreMetadataChange(QStringLiteral("engine"), s.stick.enginePath(), QStringLiteral("1"), three).description()
+                   == QStringLiteral("Put the stored rating, comment and genre back on \"Drei\""));
         }
         // No genre in rekordbox: the backup's goes into Engine alone. The
         // libraries differ after it, and the recorded "" is carried (Q5): the

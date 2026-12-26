@@ -21,6 +21,7 @@
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/cue_origins_save.hpp"
 #include "gui/edit/save_context.hpp"
+#include "gui/metadata_row_text.hpp"
 #include "gui/onelibrary_cue_writer_adapter.hpp"
 #include "gui/unread_cues_text.hpp"
 #include "infrastructure/rekordbox/cue_list_check.hpp"
@@ -572,7 +573,7 @@ QString RestoreMetadataChange::description() const
         if (m_proposal.genreOffered && m_format == "engine") {
             fields << QStringLiteral("genre");
         }
-        return QStringLiteral("Put the stored %1 back on \"%2\"").arg(fields.join(QStringLiteral(" and ")), title);
+        return QStringLiteral("Put the stored %1 back on \"%2\"").arg(metadataSpokenList(fields), title);
     }
     if (m_proposal.cuesFillAGap) {
         const QString text = QStringLiteral("Put %1 stored cue(s) back on \"%2\"").arg(cues).arg(title);
@@ -1046,7 +1047,7 @@ ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
     if (!annotation.genreFailed.empty()) {
         const std::string title = track.title.empty() ? track.filename : track.title;
         ctx.addSummaryNote(QStringLiteral("The genre of \"%1\" could not be written into Engine DJ (%2), and it "
-                                          "keeps its own. Check the stick, then sync again.")
+                                          "keeps its own. Check the stick, then try again.")
                                .arg(QString::fromStdString(title), QString::fromStdString(annotation.genreFailed)));
         // The genre was all it had to write: nothing written, left alone.
         if (!m_proposal.ratingOffered && !m_proposal.commentOffered && !m_proposal.cuesOffered) {
@@ -1059,7 +1060,7 @@ ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
     if (annotation.genreUnread) {
         const std::string title = track.title.empty() ? track.filename : track.title;
         ctx.addSummaryNote(QStringLiteral("The genre of \"%1\" was left alone: its genre in Engine DJ could not be "
-                                          "read, and is never written over.")
+                                          "read, and is never written over. Check the stick, then try again.")
                                .arg(QString::fromStdString(title)));
         if (!m_proposal.ratingOffered && !m_proposal.commentOffered && !m_proposal.cuesOffered) {
             if (wroteIntoWriteRoot) {

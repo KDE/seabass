@@ -39,6 +39,7 @@ library.
 | cues and loops (position, kind, hot number, colour, comment) | the whole point |
 | rating | authored, and lost on re-import |
 | comment | authored |
+| genre (#368) | authored; in a table of its own, `genres`, beside its date and stick |
 | play count / last played | authored by playing; the only record of it |
 | playlist membership | authored, and cheap to store |
 | title, artist, filename, duration, bpm, key | identity, and what a browse view has to show |
@@ -185,10 +186,20 @@ rating again on the newest stick: the stick in between lists its own for
 backup, and Restore Metadata does not offer to replace it there. Nothing is
 taken unasked, and once it is backed up the newest stick offers its own again.
 
+The genre (#368) keeps its date and stick in its own table, `genres`, and
+never moves `authored_at`: 1.0 shares the store and has no other date for
+cues, rating, comment and play count, so a genre backed up would date cues
+from January as June's there. No other build writes `genres`, so its date and
+stick hold whatever happens to the row. A genre only one stick reads as none
+never erases a stored one, two spellings of one genre are one, and a genre
+that could not be read is not backed up. Restore Metadata puts a genre only
+into Engine, and only where Engine has none and rekordbox has none or the
+same one.
+
 Unasked, because one tick takes every value of the track that wins (#460). A
 row therefore names each value of the backup that goes ("replaces 1 cue, 4
 stars and the comment"). That covers cues, Engine's own cues, the names of
-cues that stay, rating, comment and a play count that goes down. A name only
+cues that stay, rating, comment, genre and a play count that goes down. A name only
 added is no loss, nor one Engine gave itself ("Cue 3"), nor a colour. A play
 count that goes up, the title, artist and other details are what a backup is
 meant to keep fresh, and do not count as replaced; nor do cues the stick has

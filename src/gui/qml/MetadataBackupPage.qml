@@ -743,7 +743,7 @@ Page {
                         explanationText: "Seabass reads every catalog on the stick (DeviceLibrary, "
                             + "Device Library Plus and Engine) and folds them into one entry per file, so a "
                             + "track all three list is stored once with the union of its cues.\n\n"
-                            + "Stored: cues and loops, rating, comment, play count, playlist membership, "
+                            + "Stored: cues and loops, rating, comment, genre, play count, playlist membership, "
                             + "cover art, and enough of the title, artist and length to find the track "
                             + "again later.\n\n"
                             + "Also stored: each library's beat grid and waveforms, as the stick has them. A "
@@ -1389,8 +1389,8 @@ Page {
         severity: SeabassDialog.Warning
         title: "Delete from the metadata backup"
         headline: controller.stagedForDeletionCount === 1
-            ? "Forget the cues, rating and comment stored for this track?"
-            : "Forget the cues, ratings and comments stored for these "
+            ? "Forget the cues, rating, comment and genre stored for this track?"
+            : "Forget the cues, ratings, comments and genres stored for these "
               + controller.stagedForDeletionCount + " tracks?"
         detailText: "Nothing on any stick changes. What goes is this computer's copy, which may be the "
             + "only one left if the stick it came from has been rebuilt since."

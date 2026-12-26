@@ -494,7 +494,23 @@ bool MetadataRestoreProposal::rekordboxTakesCues() const
 
 bool MetadataRestoreProposal::metadataGoes(bool withAnalysis) const
 {
-    if (ratingOffered || commentOffered || genreOffered) {
+    return genreOffered || metadataGoesBesidesGenre(withAnalysis);
+}
+
+MetadataRestoreProposal MetadataRestoreProposal::forRow(const CatalogRowRef &row, bool withAnalysis) const
+{
+    MetadataRestoreProposal one = *this;
+    if (cuesOffered && !cuesGoTo(row, withAnalysis)) {
+        one.cuesOffered = false;
+        one.cues.clear();
+    }
+    one.genreOffered = genreOffered && row.format == "engine";
+    return one;
+}
+
+bool MetadataRestoreProposal::metadataGoesBesidesGenre(bool withAnalysis) const
+{
+    if (ratingOffered || commentOffered) {
         return true;
     }
     const auto &rows = stickTrack.catalogRows;

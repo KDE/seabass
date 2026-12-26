@@ -1104,7 +1104,7 @@ void MetadataRestoreController::stageIndex(int index)
     if (!proposal.ticksMetadata()) {
         stageAs({{index, false, true}}, 1);
     } else if (proposal.metadataCanBeTicked(ticked)) {
-        stageAs({{index, true, ticked || !proposal.metadataGoes(false)}}, 1);
+        stageAs({{index, true, ticked || !proposal.metadataGoesBesidesGenre(false)}}, 1);
     }
 }
 
@@ -1388,13 +1388,7 @@ std::vector<std::unique_ptr<PendingChange>> MetadataRestoreController::changesFo
     auto rows = proposal.stickTrack.catalogRows;
     std::stable_partition(rows.begin(), rows.end(), [](const auto &row) { return row.format == "engine"; });
     for (const auto &row : rows) {
-        MetadataRestoreProposal forRow = proposal;
-        if (proposal.cuesOffered && !proposal.cuesGoTo(row, withAnalysis)) {
-            forRow.cuesOffered = false;
-            forRow.cues.clear();
-        }
-        // The genre goes into Engine alone (#368).
-        forRow.genreOffered = forRow.genreOffered && row.format == "engine";
+        MetadataRestoreProposal forRow = proposal.forRow(row, withAnalysis);
         if (!proposal.writesRow(row) || !forRow.offersAnything()) {
             continue;
         }
