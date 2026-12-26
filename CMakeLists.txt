@@ -6724,6 +6724,24 @@ endif()
         set_tests_properties(moved_file_change_test PROPERTIES TIMEOUT 2400)
     endif()
 
+    # #501: the libraries pointed at a moved file get the name the stick
+    # stores. On a Mac also on disk images the script makes and removes.
+    add_executable(relink_stored_names_test tests/relink_stored_names_test.cpp)
+    target_include_directories(relink_stored_names_test PRIVATE src tests)
+    target_link_libraries(relink_stored_names_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB DjInterop SQLite::SQLite3)
+    if(NOT WIN32)
+        target_link_libraries(relink_stored_names_test PRIVATE ${CMAKE_DL_LIBS})
+    endif()
+    add_test(NAME relink_stored_names_test COMMAND relink_stored_names_test
+        ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
+    if(APPLE)
+        foreach(volume exfat fat32)
+            add_test(NAME relink_stored_names_${volume}_test
+                COMMAND ${CMAKE_SOURCE_DIR}/tests/macos_on_volume.sh ${volume} $<TARGET_FILE:relink_stored_names_test>
+                    ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
+        endforeach()
+    endif()
+
     # #478: accented names on FAT32 and exFAT, on a disk image the script makes
     # and removes. macOS only: the behaviour is its filesystem drivers'.
     if(APPLE)
