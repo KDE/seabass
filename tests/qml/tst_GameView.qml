@@ -158,12 +158,14 @@ TestCase {
         compare(view.mode, "playing");
         keyClick(Qt.Key_P);
         compare(view.mode, "playing", "paused while dying");
-        let frames = 0;
-        while (view.mode === "playing" && frames < 600) {
+        // The view's own count: its animation ticks too while this waits,
+        // the more often the slower the machine draws.
+        const before = view.ticks;
+        while (view.mode === "playing" && view.ticks - before < 600) {
             view.tick();
             wait(0);
-            ++frames;
         }
+        const frames = view.ticks - before;
         verify(frames > 120, "game over after only " + frames + " frames");
         verify(view.mode === "over" || view.mode === "entry", "mode " + view.mode);
     }
