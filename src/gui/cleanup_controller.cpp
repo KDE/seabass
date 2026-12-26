@@ -924,6 +924,25 @@ QString withoutPathText(const std::vector<domain::Track> &rows)
              engine ? QStringLiteral("Engine DJ Desktop") : QStringLiteral("rekordbox"));
 }
 
+// The groups the scan held back for the file of the copy they would keep:
+// not there, or not readable (#434). `held` is not empty.
+QString keptFileHeldText(const std::vector<domain::Track> &held, bool missing)
+{
+    const domain::Track &first = held.front();
+    QString name = QStringLiteral("\"%1\"").arg(QString::fromStdString(first.title.empty() ? first.filename : first.title));
+    if (!first.artist.empty()) {
+        name += QStringLiteral(" by ") + QString::fromStdString(first.artist);
+    }
+    const QString which = held.size() == 1
+        ? QStringLiteral("The group of copies of %1 is not offered").arg(name)
+        : QStringLiteral("%1 groups of copies are not offered, the first of them %2").arg(held.size()).arg(name);
+    return which
+        + (missing ? QStringLiteral(": the file of the copy that would be kept is not on the stick. Deal with the "
+                                    "missing file in Library Health, then scan again.")
+                   : QStringLiteral(": the file of the copy that would be kept could not be read from the stick. Check "
+                                    "the stick, then scan again."));
+}
+
 CleanupTaskResult runRescanTask(QString format, QString path, QString playlistName, QString searchQuery,
                                  std::shared_ptr<QtProgressReporter> reporter,
                                 application::CancellationToken cancel)
@@ -1053,6 +1072,18 @@ CleanupTaskResult runRescanTask(QString format, QString path, QString playlistNa
             if (plan.toRemove.empty()) {
                 continue;
             }
+            // Nor one that would keep a copy whose file is not there: a
+            // copy removed may be the only one that plays (#434). Which
+            // copy is kept is chosen by what the libraries say of each.
+            if (const KeptCopyFile kept = keptCopyFile(plan); kept != KeptCopyFile::Fine) {
+                (kept == KeptCopyFile::Missing ? result.missingHeld : result.unreadableKeptHeld)
+                    .push_back(plan.survivor);
+                qInfo().noquote() << "Clean Up: not offering" << QString::fromStdString(plan.survivor.title) << "("
+                                  << QString::fromStdString(plan.survivor.artist) << "): the copy it would keep,"
+                                  << QString::fromStdString(plan.survivor.filePath)
+                                  << (kept == KeptCopyFile::Missing ? ", is not there" : ", could not be read");
+                continue;
+            }
             // Not offered at all, rather than offered-but-unchecked like
             // `differs` and `hasUnpreservableDataAtRisk`. Those two are
             // judgement calls a DJ may overrule; this one has no correct
@@ -1169,7 +1200,16 @@ CleanupTaskResult runManualMergeTask(QString format, QString path, QString sourc
 
         domain::DuplicateGroup group;
         group.tracks = {*trackA, *trackB};
-        result.plans = {domain::DuplicateCleanupPlanner::plan(group)};
+        auto plan = domain::DuplicateCleanupPlanner::plan(group);
+        if (const KeptCopyFile kept = keptCopyFile(plan); kept != KeptCopyFile::Fine) {
+            result.errorMessage = kept == KeptCopyFile::Missing
+                ? "The file of the track that would be kept is not on the stick, so both were left as they are. Deal "
+                  "with the missing file in Library Health."
+                : "The file of the track that would be kept could not be read from the stick, so both were left as "
+                  "they are. Check the stick, then try again.";
+            return result;
+        }
+        result.plans = {std::move(plan)};
     } catch (const application::OperationCancelled &) {
         result.cancelled = true;
     } catch (const std::exception &e) {
@@ -1451,6 +1491,15 @@ void CleanupController::onRescanFinished(CleanupTaskResult &&result)
             m_audioComparisonNote += QLatin1Char(' ');
         }
         m_audioComparisonNote += withoutPathText(result.withoutPath);
+    }
+    for (const bool missing : {true, false}) {
+        const auto &held = missing ? result.missingHeld : result.unreadableKeptHeld;
+        if (!held.empty()) {
+            if (!m_audioComparisonNote.isEmpty()) {
+                m_audioComparisonNote += QLatin1Char(' ');
+            }
+            m_audioComparisonNote += keptFileHeldText(held, missing);
+        }
     }
     m_model.setPlans(std::move(result.plans));
     // Groups staged before this rescan keep their mark if they are still

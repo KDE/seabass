@@ -261,6 +261,10 @@ struct CleanupTaskResult
 
     // Of each group held back for it, the row that names no file.
     std::vector<domain::Track> withoutPath;
+    // Of each group held back for the copy it would keep, that copy: its file
+    // is not there, or could not be read (keptCopyFile(), #434).
+    std::vector<domain::Track> missingHeld;
+    std::vector<domain::Track> unreadableKeptHeld;
 };
 
 // Result of a background pending-deletion apply task, see

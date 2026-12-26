@@ -3205,6 +3205,18 @@ if(TARGET seabass_edit)
         COMMAND cleanup_row_without_path_test ${CMAKE_SOURCE_DIR}/tests/fixtures/duplicate_engine_library)
     set_tests_properties(cleanup_row_without_path_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
 
+    # Clean Up never keeps a copy without a file over one that plays (#434).
+    add_executable(cleanup_kept_file_missing_test
+        src/gui/cleanup_controller.cpp
+        src/gui/stick_catalogs.cpp
+        tests/cleanup_kept_file_missing_test.cpp
+    )
+    target_include_directories(cleanup_kept_file_missing_test PRIVATE src tests)
+    target_link_libraries(cleanup_kept_file_missing_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core Qt6::Concurrent Qt6::Qml Qt6::Test)
+    add_test(NAME cleanup_kept_file_missing_test
+        COMMAND cleanup_kept_file_missing_test ${CMAKE_SOURCE_DIR}/tests/fixtures/duplicate_engine_library)
+    set_tests_properties(cleanup_kept_file_missing_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
+
     # Full Stick Backup's Name field through its controller, against real
     # archives in scratch: a new name starts a new backup and moves none,
     # the old name goes back to the old one, another stick's is a collision.

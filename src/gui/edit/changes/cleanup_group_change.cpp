@@ -26,6 +26,7 @@
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/stick_layout.hpp"
+#include "infrastructure/paths/presence.hpp"
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "infrastructure/rekordbox/rekordbox_cleanup_writer.hpp"
@@ -317,6 +318,28 @@ bool writesToCatalog(const domain::DuplicateCleanupPlan &plan)
 
 }  // namespace
 
+KeptCopyFile keptCopyFile(const domain::DuplicateCleanupPlan &plan)
+{
+    const auto look = [](const std::string &utf8Path) {
+        try {
+            return infrastructure::lookAt(pathFromUtf8(utf8Path));
+        } catch (const std::exception &) {
+            return infrastructure::Looked{};  // cannot tell
+        }
+    };
+    const infrastructure::Looked kept = look(plan.survivor.filePath);
+    if (kept.isFile()) {
+        return KeptCopyFile::Fine;
+    }
+    if (kept.cannotTell()) {
+        return KeptCopyFile::CannotTell;
+    }
+    const bool anotherMayPlay = std::any_of(plan.toRemove.begin(), plan.toRemove.end(), [&](const domain::Track &t) {
+        return !look(t.filePath).notThere();
+    });
+    return anotherMayPlay ? KeptCopyFile::Missing : KeptCopyFile::Fine;
+}
+
 // A cleanup merges cues onto the survivor, then removes the doomed rows and
 // repoints playlists -- catalog rows and the OneLibrary copy of them.
 //
@@ -374,6 +397,15 @@ std::vector<BackupTarget> CleanupGroupChange::filesToBackup(SaveContext &ctx) co
 ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
 {
     const auto &plan = m_plan;
+
+    // Looked at again, before anything of the group is recorded or written:
+    // the file may have gone since the scan (#434).
+    if (const KeptCopyFile kept = keptCopyFile(plan); kept != KeptCopyFile::Fine) {
+        ctx.log().record("cleanup: left the group alone, the kept copy's file "
+                         + std::string(kept == KeptCopyFile::Missing ? "is not there: " : "could not be read: ")
+                         + plan.survivor.filePath);
+        return ChangeOutcome::skip();
+    }
 
     // Decided for EVERY catalog before ANY of them is written. A collapsed
     // file carries one row per catalog and removing it means removing all
