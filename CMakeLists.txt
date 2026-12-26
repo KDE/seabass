@@ -3325,6 +3325,10 @@ if(TARGET Qt6::Core)
     )
     target_include_directories(seabass_playlist_file_qt PUBLIC src)
     target_link_libraries(seabass_playlist_file_qt PUBLIC seabass_core Qt6::Core)
+    # The import reads playlist files (#461, playlist_import_look.cpp).
+    if(TARGET seabass_edit)
+        target_link_libraries(seabass_edit PUBLIC seabass_playlist_file_qt)
+    endif()
     if(SEABASS_TESTS)
         add_executable(playlist_file_reader_test tests/playlist_file_reader_test.cpp)
         target_link_libraries(playlist_file_reader_test PRIVATE seabass_playlist_file_qt seabass_core_testing)
@@ -5660,6 +5664,9 @@ if(TARGET seabass_edit)
         add_executable(track_import_controller_test
             src/gui/track_import_controller.hpp
             src/gui/track_import_controller.cpp
+            src/gui/playlist_import_model.hpp
+            src/gui/playlist_import_model.cpp
+            src/gui/edit/playlist_import_look.cpp
             src/gui/track_import_analysis.cpp
             src/gui/analysis_resources.cpp
             src/gui/track_import_cover.cpp
@@ -5718,6 +5725,24 @@ if(TARGET seabass_edit)
             set_tests_properties(track_import_controller_test_${part} PROPERTIES LABELS "integration"
                 ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen" TIMEOUT ${_seabass_import_test_timeout})
         endforeach()
+
+        # The look before an import (#461): playlist files found, read,
+        # resolved and planned, on a copy of the fixture stick; the model.
+        add_executable(playlist_import_look_test
+            src/gui/edit/playlist_import_look.cpp
+            src/gui/edit/track_import_prepare.cpp
+            src/gui/stick_catalogs.cpp
+            src/gui/playlist_import_model.hpp
+            src/gui/playlist_import_model.cpp
+            tests/playlist_import_look_test.cpp
+        )
+        target_include_directories(playlist_import_look_test PRIVATE src tests)
+        target_link_libraries(playlist_import_look_test PRIVATE seabass_gui_edit_session_testing seabass_edit
+            seabass_taglib Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::Qml)
+        add_test(NAME playlist_import_look_test COMMAND playlist_import_look_test
+            ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
+        set_tests_properties(playlist_import_look_test PROPERTIES
+            ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
 
         # The analysis of an import runs below normal priority, on every
         # worker; on Linux it is measured on one shared core.
@@ -5928,6 +5953,9 @@ if(TARGET seabass_edit)
             tests/onelibrary_rows_apart.cpp
             src/gui/track_import_controller.hpp
             src/gui/track_import_controller.cpp
+            src/gui/playlist_import_model.hpp
+            src/gui/playlist_import_model.cpp
+            src/gui/edit/playlist_import_look.cpp
             src/gui/track_import_analysis.cpp
             src/gui/analysis_resources.cpp
             src/gui/track_import_cover.cpp
@@ -5963,6 +5991,9 @@ if(TARGET seabass_edit)
             tests/onelibrary_rows_apart.cpp
             src/gui/track_import_controller.hpp
             src/gui/track_import_controller.cpp
+            src/gui/playlist_import_model.hpp
+            src/gui/playlist_import_model.cpp
+            src/gui/edit/playlist_import_look.cpp
             src/gui/track_import_analysis.cpp
             src/gui/analysis_resources.cpp
             src/gui/track_import_cover.cpp
@@ -6049,6 +6080,9 @@ if(TARGET seabass_edit)
         add_executable(export_sync_seabass_analysis_test
             src/gui/track_import_controller.hpp
             src/gui/track_import_controller.cpp
+            src/gui/playlist_import_model.hpp
+            src/gui/playlist_import_model.cpp
+            src/gui/edit/playlist_import_look.cpp
             src/gui/track_import_analysis.cpp
             src/gui/analysis_resources.cpp
             src/gui/track_import_cover.cpp
@@ -6094,6 +6128,9 @@ if(TARGET seabass_edit)
         add_executable(original_analysis_track_restore_test
             src/gui/track_import_controller.hpp
             src/gui/track_import_controller.cpp
+            src/gui/playlist_import_model.hpp
+            src/gui/playlist_import_model.cpp
+            src/gui/edit/playlist_import_look.cpp
             src/gui/track_import_analysis.cpp
             src/gui/analysis_resources.cpp
             src/gui/track_import_cover.cpp
@@ -6145,6 +6182,9 @@ if(TARGET seabass_edit)
         add_executable(kept_analysis_rules_test
             src/gui/track_import_controller.hpp
             src/gui/track_import_controller.cpp
+            src/gui/playlist_import_model.hpp
+            src/gui/playlist_import_model.cpp
+            src/gui/edit/playlist_import_look.cpp
             src/gui/track_import_analysis.cpp
             src/gui/analysis_resources.cpp
             src/gui/track_import_cover.cpp
@@ -9438,6 +9478,9 @@ if(TARGET seabass_gui_edit_session_testing AND TARGET seabass_taglib)
         tools/rig_virtual_stick.cpp
         src/gui/track_import_controller.hpp
         src/gui/track_import_controller.cpp
+        src/gui/playlist_import_model.hpp
+        src/gui/playlist_import_model.cpp
+        src/gui/edit/playlist_import_look.cpp
         src/gui/track_import_analysis.cpp
         src/gui/analysis_resources.cpp
         src/gui/track_import_cover.cpp
@@ -9793,6 +9836,9 @@ if(TARGET seabass_audio_qt AND SEABASS_TESTS)
             src/gui/cue_alignment_controller.cpp
             src/gui/track_import_controller.hpp
             src/gui/track_import_controller.cpp
+            src/gui/playlist_import_model.hpp
+            src/gui/playlist_import_model.cpp
+            src/gui/edit/playlist_import_look.cpp
             src/gui/track_import_analysis.cpp
             src/gui/analysis_resources.cpp
             src/gui/track_import_cover.cpp

@@ -92,6 +92,7 @@
 #include "gui/seabass_settings.hpp"
 #include "gui/track_import_analysis.hpp"
 #include "gui/track_import_controller.hpp"
+#include "gui/playlist_import_model.hpp"
 #include "infrastructure/stick_job_gate_hold.hpp"
 #include "gui/unread_cues_text.hpp"
 #include "infrastructure/rekordbox/anlz_salvage.hpp"
@@ -8598,6 +8599,31 @@ int main(int argc, char **argv)
     }
 
     if (runs(6)) {
+        // 41. The look for playlists before an import (#461): off the GUI
+        //     thread, into the model; cancelled, it leaves the model empty.
+        //     Nothing is staged by it.
+        controller.resultClosed();
+        session->discard();
+        writeWav(computer / "Listed" / "l one.wav", 44100, 170);
+        writeWav(computer / "Listed" / "l two.wav", 44100, 171);
+        std::ofstream(computer / "Listed" / "Both.m3u") << "l one.wav\nl two.wav\n";
+        const QVariantList listed{pathToQString(computer / "Listed")};
+        PlaylistImportModel *found = controller.playlistImport();
+        QSignalSpy looked(&controller, &TrackImportController::playlistLookFinished);
+        assert(controller.lookForPlaylists(pioneer, engine, listed));
+        assert(controller.lookingForPlaylists());
+        assert(waitFor(&controller, &TrackImportController::playlistLookFinished, [&] { return !controller.lookingForPlaylists(); }));
+        assert(found->count() == 1 && found->ready() && found->refusal().isEmpty());
+        assert(found->data(found->index(0), PlaylistImportModel::WantedNameRole).toString() == QLatin1String("Both"));
+        assert(found->data(found->index(0), PlaylistImportModel::TracksRole).toInt() == 2);
+        assert(session->pendingCount() == 0 && !controller.busy());
+        looked.clear();
+        assert(controller.lookForPlaylists(pioneer, engine, listed));
+        controller.cancelPlaylistLook();
+        assert(looked.count() == 1 || looked.wait(60000));
+        assert(found->count() == 0 && !controller.lookingForPlaylists() && session->pendingCount() == 0);
+        std::cout << "case 41 (the look for playlists: the model filled; cancelled, empty) OK\n";
+
         // 40. Not everything fits on the stick (#359): asked first, nothing
         //     staged or copied until the answer. The room for tracks is set
         //     here (after the reserve for the libraries), as the scratch

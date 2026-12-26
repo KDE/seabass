@@ -23,11 +23,13 @@
 #include <vector>
 
 #include "application/ports/cancellation_token.hpp"
+#include "gui/edit/playlist_import_look.hpp"
 #include "gui/edit/track_import_prepare.hpp"
 #include "gui/edit/track_reanalysis_prepare.hpp"
 #include "infrastructure/backup/stick_write_lock.hpp"
 #include "infrastructure/track_import/stick_import_marks.hpp"
 #include "infrastructure/track_import/copy_ahead.hpp"
+#include "gui/playlist_import_model.hpp"
 
 namespace seabass::gui
 {
@@ -88,6 +90,10 @@ class TrackImportController : public QObject
     Q_OBJECT
     QML_ELEMENT
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
+    // The playlist files of an offer, before it is imported (#461):
+    // lookForPlaylists() fills the model, off the GUI thread.
+    Q_PROPERTY(seabass::gui::PlaylistImportModel *playlistImport READ playlistImport CONSTANT)
+    Q_PROPERTY(bool lookingForPlaylists READ lookingForPlaylists NOTIFY lookingForPlaylistsChanged)
     // While busy: the step in hand ("stick", "files", "check", "analysis"; "" when
     // idle), how many of its files are done of how many (total 0: the
     // step cannot count ahead), and the file in hand by its name.
@@ -447,6 +453,16 @@ public:
     Q_INVOKABLE bool analyseUnanalysedAgain();
     // Stops the preparing of an offer; nothing of it is staged.
     Q_INVOKABLE void cancel();
+    // Looks for playlist files in what is offered (lookForPlaylists() in
+    // playlist_import_look.hpp) and fills playlistImport; reads only.
+    // False, with errorMessage, when nothing offered is a file here or
+    // importing is not allowed now; playlistLookFinished() when done.
+    Q_INVOKABLE bool lookForPlaylists(const QString &rekordboxPath, const QString &enginePath,
+                                      const QVariantList &files);
+    // The look stops, and the model is left empty.
+    Q_INVOKABLE void cancelPlaylistLook();
+    PlaylistImportModel *playlistImport() { return &m_playlistImport; }
+    bool lookingForPlaylists() const { return m_lookingForPlaylists; }
     // Takes the staged batch back.
     Q_INVOKABLE void dropStaged();
     // "Don't import" for one row of stagedImport, by its changeId: a new
@@ -534,6 +550,8 @@ public:
 
 signals:
     void busyChanged();
+    void lookingForPlaylistsChanged();
+    void playlistLookFinished();
     void progressChanged();
     void errorMessageChanged();
     void pendingChanged();
@@ -663,6 +681,11 @@ private:
     QPointer<LibraryEditSession> m_session;
     QFutureWatcher<PreparedImport> m_watcher;
     QFutureWatcher<PreparedReanalysis> m_reanalysisWatcher;
+    void onPlaylistsLooked();
+    PlaylistImportModel m_playlistImport;
+    QFutureWatcher<PlaylistImportLook> m_lookWatcher;
+    application::CancellationToken m_lookCancel;
+    bool m_lookingForPlaylists = false;
     application::CancellationToken m_cancel;
     // The offer being prepared, and the last one that was prepared: the
     // one the staged batch is of.

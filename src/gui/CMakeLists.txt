@@ -349,6 +349,10 @@ set(SEABASS_GUI_SOURCES
     track_edit_controller.cpp
     track_import_controller.hpp
     track_import_controller.cpp
+    playlist_import_model.hpp
+    playlist_import_model.cpp
+    edit/playlist_import_look.hpp
+    edit/playlist_import_look.cpp
     playlist_export_controller.hpp
     playlist_export_controller.cpp
     track_import_analysis.cpp

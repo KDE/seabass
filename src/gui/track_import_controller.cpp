@@ -127,6 +127,8 @@ TrackImportController::TrackImportController(QObject *parent)
     connect(&m_watcher, &QFutureWatcher<PreparedImport>::finished, this, &TrackImportController::onPrepared);
     connect(&m_reanalysisWatcher, &QFutureWatcher<PreparedReanalysis>::finished, this,
             &TrackImportController::onReanalysed);
+    connect(&m_lookWatcher, &QFutureWatcher<PlaylistImportLook>::finished, this,
+            &TrackImportController::onPlaylistsLooked);
     connect(this, &TrackImportController::pendingChanged, this, &TrackImportController::copyChanged);
     // What Import now waits for.
     connect(this, &TrackImportController::busyChanged, this, &TrackImportController::aheadChanged);
@@ -153,6 +155,7 @@ TrackImportController::~TrackImportController()
     // process.
     EditSessionRegistry::instance()->setQueuedImports(this, 0);
     m_cancel.cancel();
+    m_lookCancel.cancel();
     if (m_session) {
         m_session->setSaveHandledBy({});
         if (m_session->saveOwed()) {
@@ -187,13 +190,15 @@ TrackImportController::~TrackImportController()
                           + (AsyncWorkers::instance().shuttingDown() ? std::chrono::milliseconds(0) : LetGoAfter);
     const auto running = [this]() {
         return (m_watcher.future().isValid() && !m_watcher.future().isFinished())
-               || (m_reanalysisWatcher.future().isValid() && !m_reanalysisWatcher.future().isFinished());
+               || (m_reanalysisWatcher.future().isValid() && !m_reanalysisWatcher.future().isFinished())
+               || (m_lookWatcher.future().isValid() && !m_lookWatcher.future().isFinished());
     };
     while (running() && std::chrono::steady_clock::now() < deadline) {
         QThread::msleep(5);
     }
     disconnect(&m_watcher, nullptr, this, nullptr);
     disconnect(&m_reanalysisWatcher, nullptr, this, nullptr);
+    disconnect(&m_lookWatcher, nullptr, this, nullptr);
     // The rows' covers were for this controller's list alone.
     if (!m_coverFiles.empty()) {
         QDir(m_coverFolder).removeRecursively();
@@ -1013,6 +1018,48 @@ bool TrackImportController::requestFor(const QVariantList &files, ImportRequest 
         return false;
     }
     return true;
+}
+
+bool TrackImportController::lookForPlaylists(const QString &rekordboxPath, const QString &enginePath,
+                                             const QVariantList &files)
+{
+    ImportRequest request;
+    if (m_lookingForPlaylists || !requestFor(files, request)) {
+        return false;
+    }
+    request.rekordboxPath = rekordboxPath;
+    request.enginePath = enginePath;
+    m_playlistImport.clear();
+    m_lookCancel = application::CancellationToken();
+    m_lookingForPlaylists = true;
+    emit lookingForPlaylistsChanged();
+    // A read, as an offer's is (runRead()): it holds its own copies of the
+    // request and the token.
+    m_lookWatcher.setFuture(
+        runRead([request, cancel = m_lookCancel]() { return gui::lookForPlaylists(request, cancel); }));
+    return true;
+}
+
+void TrackImportController::cancelPlaylistLook()
+{
+    m_lookCancel.cancel();
+    m_playlistImport.clear();
+}
+
+void TrackImportController::onPlaylistsLooked()
+{
+    QString thrown;
+    PlaylistImportLook look = takeResult(m_lookWatcher, &thrown);
+    m_lookingForPlaylists = false;
+    if (m_lookCancel.cancelled()) {
+        m_playlistImport.clear();
+    } else if (!thrown.isEmpty()) {
+        m_playlistImport.setLook(std::nullopt, thrown);
+    } else {
+        m_playlistImport.setLook(std::move(look.section), QString::fromStdString(look.refusal));
+    }
+    emit lookingForPlaylistsChanged();
+    emit playlistLookFinished();
 }
 
 bool TrackImportController::importPossibleDuplicates()

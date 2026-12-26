@@ -1,0 +1,220 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// The look before an import (#461): the playlist files of the offered
+// folders found, read and resolved, the import plan asked about their
+// tracks, the stick's playlists of the same names read; and the model the
+// dialog shows it in. On a copy of the anonymized fixture stick; the
+// audio is made here.
+
+#include <QCoreApplication>
+
+#include <cassert>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <string>
+
+#include "application/ports/cancellation_token.hpp"
+#include "engine_change_fixture.hpp"
+#include "gui/edit/changes/playlist_edit_changes.hpp"
+#include "gui/edit/playlist_import_look.hpp"
+#include "gui/playlist_import_model.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+#include "scratch_path.hpp"
+
+using namespace seabass;
+using namespace seabass::gui;
+namespace fs = std::filesystem;
+
+namespace
+{
+
+void write(const fs::path &file, const std::string &text)
+{
+    fs::create_directories(file.parent_path());
+    std::ofstream(file, std::ios::binary) << text;
+}
+
+// Silence of `seconds` with one differing sample, so that no two are the
+// same bytes.
+void wav(const fs::path &file, std::uint32_t seconds, std::int16_t mark)
+{
+    fs::create_directories(file.parent_path());
+    testing::writeSilentWav(file, 44100, seconds);
+    std::fstream out(file, std::ios::binary | std::ios::in | std::ios::out);
+    out.seekp(44);
+    out.write(reinterpret_cast<const char *>(&mark), sizeof mark);
+}
+
+ImportRequest requestFor(const testing::EngineChangeStick &stick, std::vector<std::string> offered)
+{
+    ImportRequest request;
+    request.offered = std::move(offered);
+    request.rekordboxPath = stick.pioneerPath();
+    request.enginePath = stick.enginePath();
+    return request;
+}
+
+const PlaylistImportRow &rowNamed(const PlaylistImportSection &section, const std::string &name)
+{
+    for (const PlaylistImportRow &row : section.rows()) {
+        if (row.wantedName == name) {
+            return row;
+        }
+    }
+    std::cerr << "no row " << name << "\n";
+    assert(false);
+    std::abort();
+}
+
+const PlaylistImportMember &memberEnding(const PlaylistImportRow &row, const std::string &end)
+{
+    for (const PlaylistImportMember &member : row.members) {
+        if (member.path.ends_with(end)) {
+            return member;
+        }
+    }
+    std::cerr << "no member " << end << " in " << row.wantedName << "\n";
+    assert(false);
+    std::abort();
+}
+
+}  // namespace
+
+int main(int argc, char **argv)
+{
+    if (argc < 2) {
+        std::cerr << "usage: playlist_import_look_test <tests/fixtures/anonymized_library>\n";
+        return 2;
+    }
+    QCoreApplication app(argc, argv);
+    testing::sandboxSeabassHome(testing::scratchRoot() / "playlist_import_look_home");
+    const testing::EngineChangeStick stick = testing::makeEngineChangeStick(pathFromUtf8(argv[1]), "playlist_import_look_stick");
+    const fs::path computer = testing::scratchRoot() / "playlist_import_look_computer";
+    fs::remove_all(computer);
+    const application::CancellationToken never;
+
+    // The folder: three playlist files of three formats, one in a
+    // subfolder; a track outside it; a track whose bytes the stick has.
+    const fs::path crate = computer / "Crate";
+    wav(crate / "a.wav", 1, 1);
+    wav(crate / "b.wav", 1, 2);
+    wav(crate / "Sub" / "c.wav", 1, 3);
+    wav(computer / "Outside" / "o.wav", 2, 4);
+    wav(crate / "same.wav", 1, 5);
+    wav(stick.root / "Contents" / "Kept" / "same on stick.wav", 1, 5);
+    write(crate / "One.m3u", "a.wav\nb.wav\n../Outside/o.wav\n");
+    write(crate / "Sub" / "Two.m3u8", "#EXTM3U\nc.wav\n" + pathToUtf8(crate / "a.wav") + "\nmissing.wav\n");
+    write(crate / "Three.pls", "[playlist]\nFile1=b.wav\nFile2=same.wav\nNumberOfEntries=2\nVersion=2\n");
+
+    // 1. Found, read, resolved and planned.
+    {
+        PlaylistImportLook look = lookForPlaylists(requestFor(stick, {pathToUtf8(crate)}), never);
+        assert(look.refusal.empty() && look.playlistFiles.size() == 3 && look.section);
+        const PlaylistImportSection &section = *look.section;
+        assert(section.rows().size() == 3);
+        // Top level first, a subfolder's after.
+        assert(section.rows()[2].wantedName == "Two");
+        const PlaylistImportRow &one = rowNamed(section, "One");
+        const PlaylistImportRow &two = rowNamed(section, "Two");
+        const PlaylistImportRow &three = rowNamed(section, "Three");
+        assert(one.ticked && two.ticked && three.ticked);
+        assert(one.members.size() == 3 && two.members.size() == 2 && three.members.size() == 2);
+        assert(two.problems.size() == 1);
+        // Every member answered by the plan; the outside one too, unticked.
+        const PlaylistImportMember &outside = memberEnding(one, "o.wav");
+        assert(outside.outsideFolder && !outside.ticked && outside.plan);
+        assert(outside.plan->verdict == domain::ImportVerdict::Import && !outside.plan->inPlace);
+        assert(memberEnding(one, "a.wav").plan->verdict == domain::ImportVerdict::Import);
+        // The bytes the stick has: on the stick already.
+        const PlaylistImportMember &same = memberEnding(three, "same.wav");
+        assert(same.plan && same.plan->verdict == domain::ImportVerdict::AlreadyOnStick);
+        assert(same.plan->existingPath.ends_with("same on stick.wav"));
+        assert(section.counts().outsideFolder == 1 && section.counts().outsideTicked == 0);
+        // Nothing clashes with the fixture's playlists: ready as it is.
+        assert(section.ready());
+        std::cout << "case 1 (m3u, m3u8 and pls found, resolved and planned; outside unticked) OK\n";
+
+        // 2. The model: ticks and the outside box.
+        PlaylistImportModel model;
+        model.setLook(std::move(look.section));
+        assert(model.count() == 3 && model.ready() && model.outsideCount() == 1 && !model.outsideTicked());
+        assert(model.outsideBytes() == static_cast<qint64>(fs::file_size(computer / "Outside" / "o.wav")));
+        const QModelIndex first = model.index(0);
+        assert(model.data(first, PlaylistImportModel::WantedNameRole).toString() == QLatin1String("One"));
+        assert(model.data(first, PlaylistImportModel::OutsideRole).toInt() == 1);
+        model.setOutsideTicked(true);
+        assert(model.outsideTicked() && model.section()->counts().outsideTicked == 1);
+        assert(model.setTicked(0, false) && !model.data(first, PlaylistImportModel::TickedRole).toBool());
+        // One unticked: its outside track is not asked about.
+        assert(model.outsideCount() == 0 && model.outsideBytes() == 0);
+        assert(model.setTicked(0, true) && model.outsideCount() == 1);
+        assert(!model.setAnswer(0, 1) && !model.setTicked(7, true));
+        std::cout << "case 2 (the model: ticks, the outside box and its bytes) OK\n";
+    }
+
+    // 3. A folder on the stick: its tracks are used where they are.
+    {
+        const fs::path onStick = stick.root / "Contents" / "Crate2";
+        wav(onStick / "x.wav", 1, 6);
+        write(onStick / "Here.m3u", "x.wav\n");
+        const PlaylistImportLook look = lookForPlaylists(requestFor(stick, {pathToUtf8(onStick)}), never);
+        assert(look.refusal.empty() && look.section && look.section->rows().size() == 1);
+        const PlaylistImportMember &x = memberEnding(look.section->rows()[0], "x.wav");
+        assert(x.plan && x.plan->verdict == domain::ImportVerdict::Import && x.plan->inPlace);
+        assert(look.section->rows()[0].ticked && !look.section->rows()[0].nothingToAdd);
+        std::cout << "case 3 (a folder on the stick: in place) OK\n";
+    }
+
+    // 4. A playlist named as one the stick has asks; the model answers.
+    {
+        std::string taken;
+        for (const auto &node : playlistPathsIn("rekordbox", stick.pioneerPath().toStdString()).nodes) {
+            if (node.titles.size() == 1 && !node.folder && node.titles[0].find_first_of("/\\:*?\"<>|") == std::string::npos) {
+                taken = node.titles[0];
+                break;
+            }
+        }
+        assert(!taken.empty() && "the fixture has a top-level playlist");
+        const fs::path crate3 = computer / "Crate3";
+        wav(crate3 / "d.wav", 1, 7);
+        write(crate3 / (taken + ".m3u"), "d.wav\n");
+        PlaylistImportLook look = lookForPlaylists(requestFor(stick, {pathToUtf8(crate3)}), never);
+        assert(look.section && look.section->rows().size() == 1);
+        assert(look.section->rows()[0].stickName == taken && !look.section->ready());
+        PlaylistImportModel model;
+        model.setLook(std::move(look.section));
+        assert(model.data(model.index(0), PlaylistImportModel::ClashRole).toBool() && !model.ready());
+        assert(model.setAnswer(0, 2) && model.ready());
+        assert(model.data(model.index(0), PlaylistImportModel::NameRole).toString() == QString::fromStdString(taken + " (2)"));
+        std::cout << "case 4 (a stick playlist of that name asks; answered, ready) OK\n";
+    }
+
+    // 5. No playlist file: no section, and the plan is not asked.
+    {
+        const PlaylistImportLook look = lookForPlaylists(requestFor(stick, {pathToUtf8(computer / "Outside")}), never);
+        assert(look.refusal.empty() && look.playlistFiles.empty() && !look.section);
+        std::cout << "case 5 (no playlist file: nothing to show) OK\n";
+    }
+
+    // 6. Cancelled while the look reads the stick: it stops.
+    {
+        application::CancellationToken cancel;
+        bool stopped = false;
+        try {
+            (void)lookForPlaylists(requestFor(stick, {pathToUtf8(crate)}), cancel,
+                                   [&](const ImportProgress &) { cancel.cancel(); });
+        } catch (const application::OperationCancelled &) {
+            stopped = true;
+        }
+        assert(stopped);
+        std::cout << "case 6 (cancelled during the look: stops) OK\n";
+    }
+
+    fs::remove_all(computer);
+    fs::remove_all(stick.root);
+    std::cout << "playlist_import_look_test OK\n";
+    return 0;
+}
