@@ -725,7 +725,17 @@ std::vector<MetadataRestoreProposal> planMetadataRestore(const std::vector<Track
     std::copy_if(stickTracks.begin(), stickTracks.end(), std::back_inserter(restorable),
                  [](const Track &track) { return track.streamingSource.empty(); });
 
-    for (const auto &[stick, stored] : matchTracks(restorable, storedTracks)) {
+    const auto matched = matchTracks(restorable, storedTracks);
+    // How many of the stick's tracks took each backed-up one. Two files of
+    // one song side by side ("Café" with é as one character and as e plus
+    // an accent, #474) both take the one track a backup kept of them, as it
+    // keeps no path: which file its genre was the genre of, nothing says.
+    std::map<const Track *, int> takenBy;
+    for (const auto &[stick, stored] : matched) {
+        ++takenBy[stored];
+    }
+
+    for (const auto &[stick, stored] : matched) {
         MetadataRestoreProposal proposal;
         proposal.stickTrack = *stick;
         proposal.storedId = stored->sourceId;
@@ -876,7 +886,11 @@ std::vector<MetadataRestoreProposal> planMetadataRestore(const std::vector<Track
         // where a genre could not be read. Where rekordbox has another, Sync
         // brings that one.
         // None backed up and none kept alike leave it: genreUnread has "".
-        if (!stored->genre.empty() && !stick->genreUnread) {
+        // Not for files nothing tells apart (#474): a track whose rows the
+        // stick could not tell from another file's (spellingUnsure), nor
+        // one of two that took the same backed-up track. No genre and no
+        // tick.
+        if (!stored->genre.empty() && !stick->genreUnread && !stick->spellingUnsure && takenBy[stored] == 1) {
             const auto same = [&](const std::string &a, const std::string &b) { return sameGenre ? sameGenre(a, b) : a == b; };
             bool engineRow = false;
             bool engineHasOne = false;
