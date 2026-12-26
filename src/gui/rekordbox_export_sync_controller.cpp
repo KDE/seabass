@@ -1258,12 +1258,14 @@ RecordPlan recordPlanOf(const std::vector<Row> &rows, const RekordboxExportSyncA
 // Whether something of the library stays as it was after this save, neither
 // applied nor declined: a record that could not say who changed what still
 // cannot (RekordboxBaseline::authorUnknown). Not cues and analysis, whose
-// writes a record has always had.
+// writes a record has always had, and not the one question about the
+// genres nothing recorded (#368): left open it is asked again, and says
+// nothing about who changed what else.
 bool leavesOpen(const std::vector<Row> &rows, const RecordPlan &record)
 {
     const auto open = [&](const std::string &key) {
-        return key.rfind("cue:", 0) != 0 && key.rfind("analysis:", 0) != 0 && !record.applied.count(key)
-            && !record.declined.count(key);
+        return key.rfind("cue:", 0) != 0 && key.rfind("analysis:", 0) != 0 && key != domain::UnrecordedGenresItemKey
+            && !record.applied.count(key) && !record.declined.count(key);
     };
     return std::any_of(rows.begin(), rows.end(), [&](const Row &row) {
         if (row.section == Section::Conflicts) {

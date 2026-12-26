@@ -276,10 +276,11 @@ int main(int argc, char **argv)
                 tracks, tree, 15132,
                 [&](const std::string &p) { return seabass::application::stickRelativePathOf(p, rootText); },
                 [](const std::string &p) { return seabass::application::normalizedPathKey(p); });
-            // The fixture's three playlist paths rekordbox spells twice, and
-            // its one question about the genres nothing recorded (#368), are
+            // The fixture's three playlist paths rekordbox spells twice are
             // conflicts on the page; recorded as answered, as a save of the
-            // page leaves them, so the library is level from here on.
+            // page leaves them, so the library is level from here on. Its
+            // one question about the genres nothing recorded stays open
+            // (#368): left open it is nothing to sync, and no badge.
             {
                 auto facts = seabass::infrastructure::local::readEngineUpdateStickFacts(pathToUtf8(pioneer),
                                                                                        pathToUtf8(engine));
@@ -289,12 +290,13 @@ int main(int argc, char **argv)
                     std::move(facts)));
                 int answered = 0;
                 for (const auto &conflict : plan.conflicts) {
-                    if (conflict.header.key.rfind("cue:", 0) != 0) {
+                    if (conflict.header.key.rfind("cue:", 0) != 0
+                        && conflict.header.key != seabass::domain::UnrecordedGenresItemKey) {
                         baseline.declined[conflict.header.key] = conflict.header.rekordboxState;
                         ++answered;
                     }
                 }
-                assert(answered == 4);
+                assert(answered == 3);
                 (void)answered;
             }
             std::string error;

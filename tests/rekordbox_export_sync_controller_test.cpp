@@ -112,6 +112,7 @@
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/edit/save_loop.hpp"
+#include "gui/edit/changes/restore_metadata_change.hpp"
 #include "gui/rekordbox_export_sync_controller.hpp"
 #include "gui/rekordbox_export_sync_list_model.hpp"
 #include "gui/library_catalog_cache.hpp"
@@ -123,6 +124,8 @@
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "application/path_key.hpp"
+#include "domain/rekordbox_baseline.hpp"
+#include "infrastructure/local/engine_update_stick_facts.hpp"
 #include "application/ports/beat_grid_writer.hpp"
 #include "infrastructure/rekordbox/rekordbox_beat_grid_reader.hpp"
 #include "infrastructure/local/analysis_ledger_file.hpp"
@@ -4349,6 +4352,101 @@ void testGenreLeavesAnalysisAlone(const fs::path &fixture)
                  "or not) OK\n";
 }
 
+// 24. Genre (#368): the one genre question left open is nothing to sync.
+//     A record level with both libraries but for that question (no
+//     companion: every differing genre unrecorded), an export since that
+//     changes nothing: a save moves the record on to it ("Engine has all
+//     of the export").
+void testOpenGenreQuestionLetsTheRecordMoveOn(const fs::path &fixture)
+{
+    namespace d = seabass::domain;
+    const auto stick = testing::makeEngineChangeStick(fixture, "export_sync_genre_open");
+    testing::levelImportCounter(stick);
+    const fs::path root = stick.root;
+    const std::string rootText = pathToUtf8(root);
+    const auto tracks = seabass::infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)).readAll();
+    const auto tree = seabass::infrastructure::rekordbox::rekordboxPlaylistTree(pathToUtf8(stick.pioneer));
+    auto baseline = d::baselineFrom(
+        tracks, tree, testing::FixtureSequence,
+        [&](const std::string &p) { return seabass::application::stickRelativePathOf(p, rootText); },
+        [](const std::string &p) { return seabass::application::normalizedPathKey(p); });
+    std::optional<d::MetadataEdit> one;
+    {
+        auto facts = seabass::infrastructure::local::readEngineUpdateStickFacts(pathToUtf8(stick.pioneer),
+                                                                               stick.engineUtf8());
+        facts.baseline = baseline;
+        const auto plan = d::EngineUpdatePlanner::plan(seabass::application::buildEngineUpdateInput(
+            tracks, seabass::infrastructure::engine::LibdjinteropEngineReader(stick.engineUtf8()).readTracks(),
+            std::move(facts)));
+        // The fixture's playlist paths rekordbox spells twice, answered as
+        // a save of the page leaves them.
+        for (const auto &conflict : plan.conflicts) {
+            if (conflict.header.key == d::UnrecordedGenresItemKey) {
+                one = std::get<d::MetadataEdit>(conflict.rekordboxChoice.front());
+            } else if (conflict.header.key.rfind("cue:", 0) != 0) {
+                baseline.declined[conflict.header.key] = conflict.header.rekordboxState;
+            }
+        }
+    }
+    assert(one && "the genre question is open");
+    testing::plantBaseline(stick, baseline);
+    // An export that changes nothing: only its sequence moves.
+    {
+        std::fstream pdb(stick.pioneer / "rekordbox" / "export.pdb", std::ios::binary | std::ios::in | std::ios::out);
+        assert(pdb);
+        const std::uint32_t sequence = testing::FixtureSequence + 1;
+        pdb.seekp(5 * sizeof(std::uint32_t));
+        const unsigned char bytes[4] = {static_cast<unsigned char>(sequence), static_cast<unsigned char>(sequence >> 8),
+                                        static_cast<unsigned char>(sequence >> 16),
+                                        static_cast<unsigned char>(sequence >> 24)};
+        pdb.write(reinterpret_cast<const char *>(bytes), 4);
+    }
+    // One genre written, as Sync stages it; the rest of the question stays
+    // open.
+    d::MetadataRestoreProposal proposal;
+    proposal.stickTrack = one->engine;
+    proposal.genreOffered = true;
+    proposal.genre = one->genre;
+    const auto change = std::make_shared<seabass::gui::RestoreMetadataChange>(
+        QStringLiteral("engine"), stick.enginePath(), QString::fromStdString(one->engine.sourceId), proposal);
+    const seabass::gui::SaveLoopResult saved = testing::saveChanges({change}, stick.pioneerPath(), stick.enginePath());
+    assert(saved.error.isEmpty());
+    const auto record = testing::readBaseline(stick);
+    assert(record);
+    std::cout << "  record at " << record->pdbSequence << " after the export at " << testing::FixtureSequence + 1
+              << "\n";
+    assert(record->pdbSequence == testing::FixtureSequence + 1 && "Engine has all of the export: the record moves on");
+
+    // A record that could not say who changed what, level but for the
+    // question: a save of the page leaves only the question open, and the
+    // record knows again (RekordboxBaseline::authorUnknown).
+    {
+        auto unsure = *record;
+        unsure.authorUnknown = true;
+        testing::plantBaseline(stick, unsure);
+        seabass::gui::LibraryCatalogCache::instance().invalidateEveryCatalogOn(testing::stickRootOf(stick));
+        RekordboxExportSyncController controller;
+        analyze(controller, stick);
+        assert(controller.errorMessage().isEmpty());
+        bool asked = false;
+        for (const auto &row : rowsOf(controller)) {
+            asked = asked || (row.conflict && row.header.key == d::UnrecordedGenresItemKey);
+        }
+        assert(asked && "the genre question is still open");
+        controller.stageSelected();
+        assert(controller.errorMessage().isEmpty());
+        const QVariantMap summary = saveAndWait(sessionOf(stick), controller,
+                                                [](LibraryEditSession *s, RekordboxExportSyncController &) { s->save(); });
+        assert(summary.value("error").toString().isEmpty());
+        const auto after = testing::readBaseline(stick);
+        assert(after);
+        std::cout << "  page save: authorUnknown " << after->authorUnknown << "\n";
+        assert(!after->authorUnknown && "the open genre question leaves nothing open");
+    }
+    std::cout << "case 24 (#368: the genre question left open is nothing to sync; the record moves on to the "
+                 "export, and knows who changed what again) OK\n";
+}
+
 // Every case of a whole run, in its order. Each builds its own stick, so
 // they run apart as well: CTest runs them in parts, side by side.
 std::vector<std::pair<std::string, std::function<void()>>> allCases(const fs::path &fixture)
@@ -4390,6 +4488,7 @@ std::vector<std::pair<std::string, std::function<void()>>> allCases(const fs::pa
         {"testGenreSync", [&] { testGenreSync(fixture); }},
         {"testGenreKeptEngine", [&] { testGenreKeptEngine(fixture); }},
         {"testGenreLeavesAnalysisAlone", [&] { testGenreLeavesAnalysisAlone(fixture); }},
+        {"testOpenGenreQuestionLetsTheRecordMoveOn", [&] { testOpenGenreQuestionLetsTheRecordMoveOn(fixture); }},
     };
     for (const auto &[since, name] : ratingSinceNames()) {
         cases.emplace_back("rating " + name, [&fixture, since = since] { testOneLibraryRatingSinceRead(fixture, since); });
@@ -4467,6 +4566,10 @@ int main(int argc, char **argv)
             for (const auto &[since, name] : ratingSinceNames()) {
                 testOneLibraryRatingSinceRead(fixture, since);
             }
+            return 0;
+        }
+        if (which == "genreopen") {
+            testOpenGenreQuestionLetsTheRecordMoveOn(fixture);
             return 0;
         }
         if (which == "genreanalysis") {

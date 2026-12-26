@@ -157,6 +157,27 @@ void testLibraryPart()
     grid.rekordboxChoice.emplace_back(MetadataEdit{});
     p.conflicts.push_back(grid);
     assert(!application::engineUpdateTouchesLibrary(p));
+    // #368: the one question about genres nothing recorded, left open, is
+    // a normal choice: no badge, nothing open for the record. A single
+    // track's genre question is the library's.
+    EngineUpdateConflict genres;
+    genres.header.key = UnrecordedGenresItemKey;
+    genres.rekordboxChoice.emplace_back(MetadataEdit{});
+    p.conflicts.push_back(genres);
+    assert(!application::engineUpdateTouchesLibrary(p) && "the open genre question is nothing to sync");
+    {
+        EngineUpdateProposal alone;
+        alone.conflicts.push_back(genres);
+        assert(!application::engineUpdateLeavesOpen(alone) && "nor something the record leaves open");
+    }
+    {
+        EngineUpdateProposal single;
+        EngineUpdateConflict genre;
+        genre.header.key = genreItemKey("contents/a.mp3");
+        genre.rekordboxChoice.emplace_back(MetadataEdit{});
+        single.conflicts.push_back(genre);
+        assert(application::engineUpdateTouchesLibrary(single) && application::engineUpdateLeavesOpen(single));
+    }
     EngineUpdateConflict rating;
     rating.header.key = ratingItemKey("contents/a.mp3");
     rating.rekordboxChoice.emplace_back(MetadataEdit{});
