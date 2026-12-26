@@ -246,7 +246,7 @@ int main()
         keepsTwoSpellingsAsOneForTesting = false;
         std::size_t refused = 0;
         for (const auto &[name, reason] : summary.rejected) {
-            refused += (name == song || name == decompose(song)) && reason.find("this Mac cannot tell them apart") != std::string::npos;
+            refused += (name == song || name == decompose(song)) && reason.find("the backup holds two names here that differ only in how an accent is stored, and this Mac can keep only one. Restore on a Windows or Linux computer") != std::string::npos;
         }
         check(refused == 2, what + ": " + std::to_string(refused) + " of the two refused, and said why");
         check(summary.status != RestoreSummary::Status::Restored, what + ": says Restored");
@@ -254,6 +254,41 @@ int main()
         check(withFirst ? readFile(f.target / seabass::pathFromUtf8(song)) == "the stick's own" : !fs::exists(f.target / seabass::pathFromUtf8(song)),
               what + ": the stick's file was written over");
         std::cout << what << " done\n";
+    }
+
+    // B3-M1: a backup made where 1.0 restored a Mac's backup holds every
+    // accented song and folder twice. On a Mac, the same song twice is
+    // written once; only two files of one name whose content differs are
+    // refused. Folders never are.
+    {
+        const std::string differs = "Contents/" + Artist + "/" + Song;
+        std::map<std::string, std::string> composedToo;
+        for (const auto &[path, bytes] : music()) {
+            if (decompose(path) != path) {
+                composedToo[path] = path == differs ? "another song" : bytes;
+            }
+        }
+        MacBackup f("twice-on-a-mac", composedToo);
+        keepsTwoSpellingsAsOneForTesting = true;
+        const RestoreSummary summary = f.restore(false);
+        keepsTwoSpellingsAsOneForTesting = false;
+        std::set<std::string> refused;
+        for (const auto &[name, reason] : summary.rejected) {
+            refused.insert(name);
+        }
+        check(refused == std::set<std::string>{differs, decompose(differs)},
+              "B3-M1: refused " + std::to_string(refused.size()) + " entries, not the two of " + differs);
+        for (const auto &[path, bytes] : music()) {
+            if (path == differs) {
+                continue;
+            }
+            const fs::path composed = f.target / seabass::pathFromUtf8(path);
+            const fs::path decomposed = f.target / seabass::pathFromUtf8(decompose(path));
+            const int there = (fs::exists(composed) && readFile(composed) == bytes)
+                              + (decompose(path) != path && fs::exists(decomposed) && readFile(decomposed) == bytes);
+            check(there == 1, "B3-M1: " + path + " is written " + std::to_string(there) + " times, not once");
+        }
+        std::cout << "B3-M1 done\n";
     }
 
     std::cout << (failures == 0 ? "all OK\n" : std::to_string(failures) + " RED\n");
