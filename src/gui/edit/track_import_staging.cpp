@@ -15,6 +15,8 @@
 #include "domain/sync_planning.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
+#include "application/path_key.hpp"
+#include "infrastructure/paths/presence.hpp"
 #include "infrastructure/audio/embedded_artwork.hpp"
 #ifdef SEABASS_HAVE_TAGLIB
 #include "infrastructure/audio/taglib_metadata_probe.hpp"
@@ -24,6 +26,15 @@
 
 namespace seabass::gui
 {
+
+std::string howToAddFromStick(const domain::ImportPlanEntry &entry)
+{
+    if (application::normalizedPathKey(entry.offered.file.filePath) == application::normalizedPathKey(entry.existingPath)) {
+        return "It was not added, as it is in a hidden folder, a bin, a folder that Seabass or rekordbox keeps for "
+               "itself, or one that could not be read. Copy it to another folder of the stick, then drag it from there";
+    }
+    return "To add it, drag that file from the stick onto Seabass: it is not copied then";
+}
 
 StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget &target,
                               application::TrackTagReader &tags, application::TrackMetadataProbe &probe,
@@ -180,8 +191,7 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
             const OnStickTrack known = onStick(entry.existingPath, playlist->path);
             if (!allLibraries(known.listedIn)) {
                 leave(known.listedIn.isEmpty()
-                          ? "it is on the stick already, but in no library, so it was not added (putting files that are on "
-                            "the stick already into the libraries is not supported yet)"
+                          ? "it is on the stick already, but in no library. " + howToAddFromStick(entry)
                           : "it is on the stick already, but not in every library, so it is not added to the playlist");
                 continue;
             }
@@ -244,11 +254,17 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
             continue;
         }
         {
-            // Its place has to be free now, whatever the plan saw.
+            // Its place has to be free now, whatever the plan saw; or, for
+            // a file taken where it is, hold that file.
             std::error_code ec;
             const auto root = pathFromUtf8(target.stickRoot.toStdString());
             const auto place = root / pathFromUtf8(entry.destination);
-            if (std::filesystem::symlink_status(infrastructure::longPathSafe(place), ec).type() != std::filesystem::file_type::not_found) {
+            if (entry.inPlace) {
+                if (!infrastructure::lookAt(place).isFile()) {
+                    leave("/" + entry.destination + " is no longer on the stick");
+                    continue;
+                }
+            } else if (std::filesystem::symlink_status(infrastructure::longPathSafe(place), ec).type() != std::filesystem::file_type::not_found) {
                 leave("/" + entry.destination + " is on the stick already");
                 continue;
             }
@@ -256,7 +272,7 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
             // file where a folder goes reads as "nothing there" for what
             // lies below it, and the copy fails on it.
             bool blocked = false;
-            for (auto folder = place.parent_path(); folder != root && folder.has_relative_path() && !blocked;
+            for (auto folder = place.parent_path(); !entry.inPlace && folder != root && folder.has_relative_path() && !blocked;
                  folder = folder.parent_path()) {
                 const auto kind = std::filesystem::symlink_status(infrastructure::longPathSafe(folder), ec).type();
                 blocked = kind != std::filesystem::file_type::not_found && kind != std::filesystem::file_type::directory;
@@ -290,6 +306,9 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
         } catch (const std::invalid_argument &e) {
             leave(e.what());
             continue;
+        }
+        if (entry.inPlace) {
+            change->takeInPlace();
         }
         bool covered = false;
         if (fromStick) {

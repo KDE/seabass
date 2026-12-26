@@ -406,6 +406,31 @@ std::uint64_t maxFileBytesFor(const std::string &filesystem)
     return 0;
 }
 
+bool isNoPlaceForMusic(std::string_view relativePath)
+{
+    const auto same = [](std::string_view a, std::string_view b) {
+        return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
+                   const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; };
+                   return lower(x) == lower(y);
+               });
+    };
+    if (const size_t slash = relativePath.find('/'); slash != std::string_view::npos) {
+        const std::string_view top = relativePath.substr(0, slash);
+        if (same(top, "Seabass") || same(top, "PIONEER")) {
+            return true;
+        }
+    }
+    while (!relativePath.empty()) {
+        const size_t slash = relativePath.find('/');
+        const std::string_view name = relativePath.substr(0, slash);
+        if (name.starts_with('.') || same(name, "$RECYCLE.BIN") || same(name, "System Volume Information")) {
+            return true;
+        }
+        relativePath = slash == std::string_view::npos ? std::string_view() : relativePath.substr(slash + 1);
+    }
+    return false;
+}
+
 ImportPlan planTrackImport(const std::vector<ImportFile> &offered, const ImportStick &stick,
                            const ImportPlanTools &tools, const ImportChoices &choices)
 {
@@ -526,7 +551,11 @@ ImportPlan planTrackImport(const std::vector<ImportFile> &offered, const ImportS
     // once, here, for the count below and for the verdict.
     std::vector<const StickAudioFile *> sameOnStick(offered.size(), nullptr);
     for (size_t i = 0; i < offered.size(); ++i) {
-        if (decidableIndex[i] == offered.size() || onStick(tools.pathKey(files[i].filePath))) {
+        // A file of the stick itself: only a copy of it that a library
+        // lists counts, never the file itself.
+        const std::string ownKey = tools.pathKey(files[i].filePath);
+        const bool fromStick = onStick(ownKey);
+        if (decidableIndex[i] == offered.size() || (fromStick && libraryKeys.count(ownKey) > 0)) {
             continue;
         }
         const auto sameSize = stickFilesBySize.find(files[i].fileSizeBytes);
@@ -534,6 +563,17 @@ ImportPlan planTrackImport(const std::vector<ImportFile> &offered, const ImportS
             continue;
         }
         for (const StickAudioFile *onTheStick : sameSize->second) {
+            const std::string key = tools.pathKey(onTheStick->path);
+            if (libraryKeys.count(key) == 0) {
+                // Nor is one in a bin or among the undo copies the track:
+                // it goes when that is emptied, and cannot be taken from
+                // there.
+                if (fromStick || (onStick(key) && isNoPlaceForMusic(std::string_view(key).substr(rootKey.size() + 1)))) {
+                    continue;
+                }
+            } else if (key == ownKey) {
+                continue;
+            }
             // A copy under a name the libraries do not take cannot carry
             // the row: the file is imported under its own.
             if (stick.acceptedExtensions.count(extensionOf(basenameOf(onTheStick->path))) == 0) {
@@ -640,7 +680,16 @@ ImportPlan planTrackImport(const std::vector<ImportFile> &offered, const ImportS
                 const auto listed = stickFileByKey.find(sourceKey);
                 entry.existingPath = listed != stickFileByKey.end() ? listed->second->path : source;
                 entry.inLibrary = libraryKeys.count(sourceKey) > 0;
-                return ImportVerdict::AlreadyOnStick;
+                if (entry.inLibrary || listed == stickFileByKey.end()) {
+                    return ImportVerdict::AlreadyOnStick;
+                }
+                const auto depth = std::count(sourceKey.begin() + static_cast<std::ptrdiff_t>(rootKey.size()) + 1,
+                                              sourceKey.end(), '/') + 1;
+                destination = lastSegments(listed->second->path, static_cast<size_t>(depth));
+                if (isNoPlaceForMusic(destination)) {
+                    return ImportVerdict::AlreadyOnStick;
+                }
+                entry.inPlace = true;
             }
 
             if (const auto sameSize = carriedBySize.find(file.fileSizeBytes); sameSize != carriedBySize.end()) {
@@ -658,7 +707,7 @@ ImportPlan planTrackImport(const std::vector<ImportFile> &offered, const ImportS
                 return ImportVerdict::AlreadyOnStick;
             }
 
-            if (stick.maxFileBytes > 0 && file.fileSizeBytes > stick.maxFileBytes) {
+            if (!entry.inPlace && stick.maxFileBytes > 0 && file.fileSizeBytes > stick.maxFileBytes) {
                 return ImportVerdict::TooLargeForFilesystem;
             }
 
@@ -667,6 +716,18 @@ ImportPlan planTrackImport(const std::vector<ImportFile> &offered, const ImportS
                     entry.existingPath = song->second->filePath;
                     return ImportVerdict::PossibleDuplicate;
                 }
+            }
+
+            // On the stick already, and staying where it is: room for what
+            // is written beside it, none for the file.
+            if (entry.inPlace) {
+                cost = sideCost(file.durationSeconds, imported);
+                if (cost > room) {
+                    entry.costBytes = cost;
+                    return ImportVerdict::DoesNotFit;
+                }
+                entry.existingPath.clear();
+                return ImportVerdict::Import;
             }
 
             // The folders as the stick spells them, then a name nothing
@@ -722,6 +783,9 @@ ImportPlan planTrackImport(const std::vector<ImportFile> &offered, const ImportS
         };
 
         entry.verdict = decide();
+        if (entry.verdict != ImportVerdict::Import && entry.verdict != ImportVerdict::DoesNotFit) {
+            entry.inPlace = false;
+        }
         if (entry.verdict == ImportVerdict::AlreadyOnStick) {
             const auto [earlier, first] = carriedByStickKey.emplace(tools.pathKey(entry.existingPath), source);
             if (!first) {
@@ -734,7 +798,7 @@ ImportPlan planTrackImport(const std::vector<ImportFile> &offered, const ImportS
             takenKeys.insert(tools.pathKey(absolute(destination)));
             noteFolders(destination);
             entry.destination = destination;
-            plan.bytesToCopy += file.fileSizeBytes;
+            plan.bytesToCopy += entry.inPlace ? 0 : file.fileSizeBytes;
             room -= cost;
             ++imported;
         }

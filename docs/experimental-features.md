@@ -338,7 +338,8 @@ from day one.
   `PIONEER/rekordbox` or `Engine Library` folder that holds files. No
   backup and no Undo: nothing that was on the stick is changed. Without
   My Tag rows, exportExt.pdb and the players' settings files. Music that
-  is on the stick already is not taken into them. Still owed: a Pioneer
+  is on the stick already is not taken into them: dragged from the stick
+  onto Browse it is, without a copy (#494). Still owed: a Pioneer
   DJ, an AlphaTheta and a Denon player each load such a stick, empty and
   after an import, and the Denon player offers no import.
 

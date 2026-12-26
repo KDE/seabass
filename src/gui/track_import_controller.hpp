@@ -314,6 +314,9 @@ public:
     bool copying() const;
     QString copyText() const;
     int copyTrackCount() const;
+    // Every staged import is a file taken where it is on the stick, so the
+    // save copies nothing (#494).
+    bool copiesNothing() const;
     int copyAnalysisCount() const;
     QString copyRefusal() const;
     // The panel's Cancel while a background save copies: the save stops at

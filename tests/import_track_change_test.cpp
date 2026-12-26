@@ -34,6 +34,8 @@
 // 20. (#454) a track of another stick whose cue points come from rekordbox
 //    takes the other stick's Engine grid only where it keeps them on the
 //    beat; else rekordbox's analysis, or none without a rekordbox grid.
+// 21. (#494) a file that is on the stick already is taken where it is: no
+//    save, failed save or Undo writes, moves or removes it.
 
 #include <cassert>
 #include <chrono>
@@ -57,7 +59,9 @@
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
 #include "gui/edit/format_write_session.hpp"
+#include "application/use_cases/find_unreferenced_files.hpp"
 #include "infrastructure/cleanup/audio_file_walk.hpp"
+#include "infrastructure/cleanup/pending_deletion_manifest.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/audio/mp3_lead_in_reader.hpp"
 #include "infrastructure/engine/engine_cue_timeline.hpp"
@@ -1804,6 +1808,125 @@ int main(int argc, char **argv)
             std::cerr << failed << " check(s) of case 20 failed\n";
             return 1;
         }
+    }
+
+    // 21. Taken in place.
+    {
+        const auto inPlace = [&](const testing::EngineChangeStick &stick, const std::string &place) {
+            auto change = std::make_shared<ImportTrackChange>(pathToUtf8(stick.root / pathFromUtf8(place.substr(1))),
+                                                              pathToQString(stick.root), stick.pioneerPath(), stick.enginePath(),
+                                                              description(place), AllThree, 1);
+            change->takeInPlace();
+            return change;
+        };
+        const std::string place = "/My Music/loose s\xc3\xb6ng.flac";
+        const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, "import_track_in_place");
+        testing::levelImportCounter(stick);
+        const fs::path file = makeSource(stick.root / "My Music", pathToUtf8(pathFromUtf8("loose s\xc3\xb6ng.flac")));
+        const auto untouched = [&, time = fs::last_write_time(file)] {
+            return testing::fileBytes(file) == sourceBytes && fs::last_write_time(file) == time;
+        };
+        const auto audioOnStick = [&] {
+            size_t count = 0;
+            for (const auto &entry : fs::recursive_directory_iterator(stick.root)) {
+                count += entry.path().extension() == ".flac" ? 1 : 0;
+            }
+            return count;
+        };
+        makeSource(stick.root / "Contents", "other.flac");
+        const size_t audioBefore = audioOnStick();
+        const Counts before = countsOf(stick);
+        // Removed from the libraries once and waiting for Free Up Space,
+        // beside another file that is.
+        const fs::path listFile = infrastructure::paths::stickPendingDeletions(stick.root);
+        infrastructure::cleanup::PendingDeletionManifest waiting(pathToUtf8(listFile), pathToUtf8(stick.root));
+        for (const fs::path &each : {file, stick.root / "Contents" / "other.flac"}) {
+            infrastructure::cleanup::PendingDeletion entry;
+            entry.format = "rekordbox";
+            entry.filePath = pathToUtf8(each);
+            entry.backupId = "an earlier save";
+            waiting.append(entry);
+        }
+        const std::string listBefore = testing::fileBytes(listFile);
+        const auto unusedFiles = [&] {
+            application::CatalogTracks catalogs;
+            catalogs.rekordbox = infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)).readAll();
+            catalogs.oneLibrary = infrastructure::onelibrary::OneLibraryReader(pathToUtf8(stick.pioneer)).readAll();
+            catalogs.engine = infrastructure::engine::LibdjinteropEngineReader(stick.engineUtf8()).readAll();
+            std::set<std::string> unused;
+            for (const auto &each : application::findUnreferencedFiles(
+                     infrastructure::cleanup::walkAudioFiles(pathToUtf8(stick.root), {}, infrastructure::cleanup::LinkedRoot::Refuse).files, catalogs).unreferenced) {
+                unused.insert(each.filePath);
+            }
+            return unused;
+        };
+        assert(unusedFiles().count(pathToUtf8(file)) == 1);
+        auto change = inPlace(stick, place);
+        assert(change->sourcePaths().isEmpty() && "the stick saved is no source to wait for");
+        const SaveLoopResult saved = testing::saveChanges({change}, stick.pioneerPath(), stick.enginePath());
+        if (!saved.error.isEmpty()) {
+            std::cerr << "save: " << saved.error.toStdString() << "\n";
+        }
+        assert(saved.error.isEmpty() && saved.appliedIds.size() == 1 && untouched() && audioOnStick() == audioBefore);
+        const Counts after = countsOf(stick);
+        assert(after.deviceLibrary == before.deviceLibrary + 1 && after.oneLibrary == before.oneLibrary + 1
+               && after.engine == before.engine + 1);
+        for (const auto &tracks : {infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)).readAll(),
+                                   infrastructure::onelibrary::OneLibraryReader(pathToUtf8(stick.pioneer)).readAll(),
+                                   infrastructure::engine::LibdjinteropEngineReader(stick.engineUtf8()).readAll()}) {
+            assert(findByPath<void>(tracks, pathToUtf8(file)) && "every library names it where it is");
+        }
+        assert(pdbFileSizeOf(testing::fileBytes(stick.pioneer / "rekordbox" / "export.pdb"), change->deviceLibraryId())
+               == sourceBytes.size());
+        assert(unusedFiles().count(pathToUtf8(file)) == 0 && "Library Health and Free Up Space see it in use");
+        assert(waiting.list().size() == 1 && waiting.list()[0].filePath == pathToUtf8(stick.root / "Contents" / "other.flac")
+               && "in use again: no longer waiting to be deleted");
+        const SaveLoopResult undone = testing::undoSave(saved, stick.pioneerPath(), stick.enginePath());
+        assert(undone.error.isEmpty() && countsOf(stick) == before);
+        assert(untouched() && "Undo leaves the person's file");
+        assert(testing::fileBytes(listFile) == listBefore && "and it waits again as before");
+
+        // Gone by the save: no rows. Back by an Undo or not, it is never
+        // listed as a file of the save.
+        const fs::path aside = computer / "aside.flac";
+        fs::rename(file, aside);
+        auto gone = inPlace(stick, place);
+        const SaveLoopResult without = testing::saveChanges({gone}, stick.pioneerPath(), stick.enginePath());
+        assert(!without.error.isEmpty() && without.appliedIds.isEmpty() && countsOf(stick) == before && !fs::exists(file));
+        fs::rename(aside, file);
+
+        // Changed since it was staged: other tags of the same length, or
+        // another file. The details staged are not written for it.
+        for (const bool otherSize : {false, true}) {
+            auto staged = inPlace(stick, place);
+            const auto time = fs::last_write_time(file);
+            std::string other = sourceBytes;
+            otherSize ? other.append("more") : other.replace(other.size() - 4, 4, "more");
+            std::ofstream(file, std::ios::binary) << other;
+            fs::last_write_time(file, otherSize ? time : time + std::chrono::seconds(10));
+            const SaveLoopResult changed = testing::saveChanges({staged}, stick.pioneerPath(), stick.enginePath());
+            assert(changed.error.contains(QStringLiteral("changed after you added it")) && changed.appliedIds.isEmpty());
+            assert(countsOf(stick) == before && testing::fileBytes(file) == other);
+            std::ofstream(file, std::ios::binary) << sourceBytes;
+            fs::last_write_time(file, time);
+        }
+        const std::string listNow = testing::fileBytes(listFile);
+
+        // A library that refuses its row, after export.pdb was written.
+        {
+            infrastructure::onelibrary::SqlCipherLibrary lib;
+            infrastructure::onelibrary::SqlCipherDb raw(
+                lib, pathToUtf8(stick.pioneer / "rekordbox" / "exportLibrary.db"), false);
+            raw.exec(infrastructure::onelibrary::oneLibraryKeyPragma(pathToUtf8(stick.pioneer / "rekordbox" / "exportLibrary.db")));
+            raw.exec("ALTER TABLE content ADD COLUMN somethingNew integer;");
+        }
+        auto refused = inPlace(stick, place);
+        const SaveLoopResult failed = testing::saveChanges({refused}, stick.pioneerPath(), stick.enginePath());
+        assert(!failed.error.isEmpty() && failed.error.contains(QStringLiteral("content table")) && failed.appliedIds.isEmpty());
+        assert(countsOf(stick) == before && untouched() && "a failed save leaves the person's file");
+        assert(testing::fileBytes(listFile) == listNow && "and the list of files waiting to be deleted");
+        std::cout << "case 21 (on the stick already: in every library where it is; a save, a failed save and Undo leave the "
+                     "file alone) OK\n";
     }
 
     std::cout << "import_track_change_test: all cases passed\n";

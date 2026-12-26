@@ -67,6 +67,10 @@ bool importTitlesSpell(const std::vector<std::string> &titles, const std::string
 // failed save and Undo Last Save both take it away with the rows. The
 // folders the copy made stay, empty.
 //
+// A file that is on this stick already is not copied (takeInPlace(),
+// #494): step 1 falls away, the file is not declared, and no save, failed
+// save or Undo touches it.
+//
 // The cover from the file's own tags goes with the rows (setCover).
 //
 // Not this change's: playlists (AddToPlaylistChange and
@@ -516,6 +520,13 @@ public:
     const std::string &notAnalysed() const { return m_notAnalysed; }
     const std::shared_ptr<const ImportAnalysis> &analysis() const { return m_analysis; }
 
+    // The source file is the file at track().stickPath: it gets its rows
+    // where it is. It has to be there when the change is applied, and of
+    // the size and time it has now: tags and analysis are of that file.
+    // Never with setStickSource() or setCopiedAhead().
+    void takeInPlace();
+    bool inPlace() const { return m_inPlace; }
+
     // The file is a track on another stick (StickTrackSource): apply()
     // copies that stick's analysis files into a free folder under
     // /PIONEER/USBANLZ/ and names them in both rekordbox rows (OneLibrary's
@@ -578,7 +589,8 @@ public:
     QString verb() const override;
     QStringList unitKeys() const override;
     QStringList formatsTouched() const override;
-    // The source file, and for a track from another stick that stick's
+    // The source file (none for a file taken in place: the stick being
+    // saved is no source), and for a track from another stick that stick's
     // PIONEER folder, analysis file, cover and Engine Library folder.
     QStringList sourcePaths() const override;
     QStringList libraryReadPaths() const override;
@@ -624,12 +636,14 @@ private:
     domain::ImportedTrack m_track;
     QStringList m_libraries;
     int m_itemCountHint = 1;
+    bool m_inPlace = false;
     CoverReader m_coverReader;
     std::shared_ptr<const ImportAnalysis> m_analysis;
     std::optional<StickTrackSource> m_stickSource;
     std::optional<domain::ImportedTrack> m_asTagged;
     // The source's size and modification time when setStickSource() was
     // called; nullopt where they could not be read then.
+    void noteStagedSource();
     std::optional<std::uintmax_t> m_stagedSourceSize;
     std::optional<std::int64_t> m_stagedSourceMtime;
     std::optional<infrastructure::track_import::CopiedAhead> m_copiedAhead;

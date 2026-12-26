@@ -129,6 +129,9 @@ struct PreparedImport
     // Those among them the plan called a possible duplicate: the person
     // may ask for them all the same (ImportRequest::importAnyway).
     std::vector<std::string> possibleDuplicates;
+    // Of the staged tracks, those that are on the stick already and are
+    // not copied; bytesToCopy counts the others.
+    int inPlace = 0;
     std::uint64_t bytesToCopy = 0;
     // Some files do not fit: how many, and the sizes. With `ask`, the
     // request did not say to import what fits: the preparing stopped at

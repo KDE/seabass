@@ -744,21 +744,114 @@ int main(int argc, char **argv)
             std::cout << "case 8a (only tracks the stick has: the copy counts them) OK\n";
         }
 
-        // 8b. A file on the stick that no library lists, offered on its own:
-        //     not added, and the person told so. A source gone by the save:
+        // 8b. A file on the stick that no library lists, offered from
+        //     there: added where it is, without a copy, and Undo Last Save
+        //     leaves it there (#494). A source gone by the save:
         //     the save fails, and the stick's log names the file by its name,
         //     with no folder of the computer anywhere in it.
         {
             writeWav(stick.root / "Contents" / "loose one.wav", 44100, 4);
-            assert(offer(QVariantList{pathToQString(stick.root / "Contents" / "loose one.wav")}, QString(), false));
+            const fs::path loose = stick.root / "Contents" / "loose one.wav";
+            const std::string looseBytes = testing::fileBytes(loose);
+            const auto looseTime = fs::last_write_time(loose);
+            const int filesWithLoose = audioFiles();
+            const auto listsLoose = [&] {
+                int in = 0;
+                for (const auto &tracks : {infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)).readAll(),
+                                           infrastructure::onelibrary::OneLibraryReader(pathToUtf8(stick.pioneer)).readAll(),
+                                           infrastructure::engine::LibdjinteropEngineReader(stick.engineUtf8()).readAll()}) {
+                    for (const auto &track : tracks) {
+                        in += track.filename == "loose one.wav" ? 1 : 0;
+                    }
+                }
+                return in;
+            };
+            // The same bytes from the computer: what to do instead.
+            fs::copy_file(loose, computer / "loose copy.wav");
+            assert(offer(QVariantList{pathToQString(computer / "loose copy.wav")}, QString(), false));
             const QVariantList left = controller.lastResult().value("notImported").toList();
             assert(left.size() == 1 && session->pendingCount() == 0);
-            const QString why = left[0].toMap().value("why").toString();
-            assert(why.contains(QLatin1String("in no library, so it was not added")) && why.contains(QLatin1String("not supported yet")));
-            // On the stick, but not where it was asked to be: not one of
-            // the files there was nothing to do for.
+            assert(left[0].toMap().value("why").toString().contains(QLatin1String("drag that file from the stick onto Seabass")));
             assert(!left[0].toMap().value("onStick").toBool());
-            fs::remove(stick.root / "Contents" / "loose one.wav");
+
+            // Taken back before the save: the file is as it was.
+            assert(offer(QVariantList{pathToQString(loose)}, QString(), false));
+            assert(session->pendingCount() == 1);
+            controller.dropStaged();
+            assert(session->pendingCount() == 0 && testing::fileBytes(loose) == looseBytes);
+#ifndef _WIN32
+            // A link on the computer onto the stick is the stick's file; one
+            // on the stick that leads off it is a file from elsewhere.
+            fs::create_directory_symlink(stick.root / "Contents", computer / "to the stick");
+            assert(offer(QVariantList{pathToQString(computer / "to the stick" / "loose one.wav")}, QString(), false));
+            assert(session->pendingCount() == 1 && controller.lastResult().value("inPlace").toInt() == 1);
+            controller.dropStaged();
+            fs::remove(computer / "to the stick");
+            writeWav(computer / "off the stick.wav", 44100, 6);
+            fs::create_symlink(computer / "off the stick.wav", stick.root / "Contents" / "a link.wav");
+            assert(offer(QVariantList{pathToQString(stick.root / "Contents" / "a link.wav")}, QString(), false));
+            assert(session->pendingCount() == 1 && controller.lastResult().value("inPlace").toInt() == 0);
+            assert(!controller.copiesNothing());
+            controller.dropStaged();
+            fs::remove(stick.root / "Contents" / "a link.wav");
+#endif
+
+            assert(offer(QVariantList{pathToQString(loose)}, QString(), false));
+            assert(controller.lastResult().value("notImported").toList().isEmpty());
+            assert(controller.lastResult().value("inPlace").toInt() == 1 && session->pendingCount() == 1);
+            assert(controller.copiesNothing());
+            finished.clear();
+            session->save();
+            assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
+            if (session->lastSummary().value("written").toInt() != 1) {
+                std::cerr << "save: " << session->lastSummary().value("error").toString().toStdString() << "\n";
+            }
+            assert(session->lastSummary().value("written").toInt() == 1 && listsLoose() == 3);
+            assert(audioFiles() == filesWithLoose && "no copy of it");
+            assert(testing::fileBytes(loose) == looseBytes && fs::last_write_time(loose) == looseTime);
+            finished.clear();
+            session->undoLastSave();
+            assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
+            assert(session->lastSummary().value("error").toString().isEmpty() && listsLoose() == 0);
+            assert(audioFiles() == filesWithLoose && testing::fileBytes(loose) == looseBytes
+                   && fs::last_write_time(loose) == looseTime && "Undo leaves the file");
+            fs::remove(loose);
+
+            // The whole stick: what lies in Seabass's folder, rekordbox's
+            // and a bin is not taken and not listed; Engine DJ's Music is.
+            // The stick's own files first, for what they add to the count.
+            assert(offer(QVariantList{pathToQString(stick.root)}, QString(), false));
+            const int before = controller.lastResult().value("inPlace").toInt();
+            controller.dropStaged();
+            const std::vector<fs::path> notMusic = {stick.root / "Seabass" / "backups" / "undo copy.wav",
+                                                    stick.root / "PIONEER" / "not music.wav",
+                                                    stick.root / ".Trashes" / "501" / "thrown away.wav"};
+            std::uint32_t frames = 44100 * 2;
+            for (const fs::path &each : notMusic) {
+                writeWav(each, frames += 5000, 21);
+            }
+            writeWav(stick.root / "Engine Library" / "Music" / "from engine.wav", frames += 5000, 22);
+            writeWav(stick.root / "at the root.wav", frames += 5000, 23);
+            assert(offer(QVariantList{pathToQString(stick.root)}, QString(), false));
+            assert(controller.lastResult().value("inPlace").toInt() == before + 2 && controller.copiesNothing());
+            for (const QVariant &each : controller.lastResult().value("notImported").toList()) {
+                const QString file = each.toMap().value("name").toString();
+                for (const fs::path &no : notMusic) {
+                    assert(!file.contains(pathToQString(no.filename())) && "not meant, so not listed either");
+                }
+            }
+            controller.dropStaged();
+            // By itself it was meant: it says why not.
+            assert(offer(QVariantList{pathToQString(notMusic[0].parent_path())}, QString(), false));
+            const QVariantList refusedOnes = controller.lastResult().value("notImported").toList();
+            assert(session->pendingCount() == 0 && refusedOnes.size() == 1);
+            assert(refusedOnes[0].toMap().value("why").toString().contains(QLatin1String("Copy it to another folder of the stick")));
+            for (const fs::path &each : notMusic) {
+                assert(fs::remove(each));
+            }
+            fs::remove_all(stick.root / ".Trashes");
+            fs::remove(stick.root / "Engine Library" / "Music" / "from engine.wav");
+            fs::remove(stick.root / "at the root.wav");
 
             writeWav(computer / "e gone.wav", 44100, 5);
             assert(offer(QVariantList{pathToQString(computer / "e gone.wav")}, QString(), false));
@@ -5605,7 +5698,7 @@ int main(int argc, char **argv)
             // The result itself says what it means for the tracks, without a click on "Show them" (#153).
             const QString note = result.value("unanalysedNote").toString();
             std::cerr << "  note: " << note.toStdString() << std::endl;
-            assert(note.contains(QStringLiteral("3 tracks are copied to the stick without being analysed")));
+            assert(note.contains(QStringLiteral("3 tracks are imported without being analysed")));
             assert(note.contains(QStringLiteral("They play, but have no beat grid or waveform there.")));
             assert(note.contains(QStringLiteral("Analyse again may help 2 of them")));
             assert(note.contains(QStringLiteral("the rest")));

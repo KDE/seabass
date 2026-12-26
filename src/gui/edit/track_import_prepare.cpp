@@ -5,6 +5,7 @@
 #include "gui/edit/track_import_prepare.hpp"
 
 #include <QCollator>
+#include <QFileInfo>
 #include <QStorageInfo>
 #include <QThread>
 #include <QStringList>
@@ -16,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <optional>
 
 #include "application/path_key.hpp"
 #include "application/ports/progress_reporter.hpp"
@@ -99,15 +101,53 @@ std::string nameOf(const std::string &file)
     return pathToUtf8(pathFromUtf8(file).filename());
 }
 
+// The key of `file` from `folder` down, or nothing when it is not in it.
+std::optional<std::string> keyBelow(const std::string &file, const std::string &folder)
+{
+    std::string start = application::normalizedPathKey(folder);
+    while (!start.empty() && start.back() == '/') {
+        start.pop_back();
+    }
+    start += '/';
+    const std::string key = application::normalizedPathKey(file);
+    return key.starts_with(start) ? std::optional<std::string>(key.substr(start.size())) : std::nullopt;
+}
+
+// An offered file by the path that says where it is (#494): below the
+// stick's root when it is on that stick, whatever link it was reached
+// through, and by its own place when a link on the stick leads off it.
+std::string whereItIs(const std::string &file, const std::string &root)
+{
+    const auto real = [](const std::string &path) {
+        return pathToUtf8(pathFromQString(QFileInfo(pathToQString(pathFromUtf8(path))).canonicalFilePath()));
+    };
+    const std::string realFile = real(file);
+    const std::string realRoot = real(root);
+    if (realFile.empty() || realRoot.empty()) {
+        return file;
+    }
+    if (!keyBelow(realFile, realRoot)) {
+        return keyBelow(file, root) ? realFile : file;
+    }
+    const fs::path below = pathFromUtf8(realFile).lexically_relative(pathFromUtf8(realRoot));
+    const std::string onStick = pathToUtf8(pathFromUtf8(root) / below);
+    return application::normalizedPathKey(onStick) == application::normalizedPathKey(file) ? file : onStick;
+}
+
+// Whether `file` is on the stick in a place no music is taken from.
+bool isInNoPlaceForMusic(const std::string &file, const std::string &root)
+{
+    const auto below = keyBelow(file, root);
+    return below && domain::isNoPlaceForMusic(*below);
+}
+
 std::string whyNot(const domain::ImportPlanEntry &entry, const std::string &root)
 {
     using domain::ImportVerdict;
     switch (entry.verdict) {
     case ImportVerdict::AlreadyOnStick:
-        return entry.inLibrary ? "is on the stick already, as " + onStick(entry.existingPath, root)
-                               : "is on the stick already, as " + onStick(entry.existingPath, root)
-                + ", but in no library, so it was not added (putting files that are on the stick already "
-                  "into the libraries is not supported yet)";
+        return "is on the stick already, as " + onStick(entry.existingPath, root)
+               + (entry.inLibrary ? std::string() : ", but in no library. " + howToAddFromStick(entry));
     case ImportVerdict::PossibleDuplicate:
         return "may be the track the stick has as " + onStick(entry.existingPath, root);
     case ImportVerdict::OfferedTwice:
@@ -119,7 +159,8 @@ std::string whyNot(const domain::ImportPlanEntry &entry, const std::string &root
     case ImportVerdict::TooLargeForFilesystem:
         return "is larger than one file may be on this stick";
     case ImportVerdict::DoesNotFit:
-        return "does not fit on the stick";
+        return entry.inPlace ? "is on the stick already, but there is no room for its analysis and its place in the libraries"
+                             : "does not fit on the stick";
     case ImportVerdict::Import:
         break;
     }
@@ -437,11 +478,18 @@ PreparedImport prepareTrackImportOn(const ImportRequest &request, const applicat
             for (size_t i = 0; i < walked.size(); ++i) {
                 walked[i].filePath = keyed[i].second;
             }
+            // The whole stick, or a folder with a bin in it: what is in the
+            // bin or among the undo copies was not meant, and is not listed
+            // as refused either. Offered by itself, such a folder is.
+            const bool meant = isInNoPlaceForMusic(whereItIs(offered, rootText) + "/x", rootText);
             for (const auto &file : walked) {
-                sources.push_back(file.filePath);
+                std::string source = whereItIs(file.filePath, rootText);
+                if (meant || !isInNoPlaceForMusic(source, rootText)) {
+                    sources.push_back(std::move(source));
+                }
             }
         } else {
-            sources.push_back(offered);
+            sources.push_back(whereItIs(offered, rootText));
         }
     }
     // What the person took out of the batch is not offered again.
@@ -606,7 +654,8 @@ PreparedImport prepareTrackImportOn(const ImportRequest &request, const applicat
         } else if (left != leftOut.end()) {
             prepared.notImported.push_back(left->second);
         } else {
-            prepared.bytesToCopy += entry.offered.file.fileSizeBytes;
+            prepared.bytesToCopy += entry.inPlace ? 0 : entry.offered.file.fileSizeBytes;
+            prepared.inPlace += entry.inPlace ? 1 : 0;
         }
     }
     // Not every file fits: counted, and unless the person said to import
@@ -638,6 +687,7 @@ PreparedImport prepareTrackImportOn(const ImportRequest &request, const applicat
             prepared.notImported.clear();
             prepared.possibleDuplicates.clear();
             prepared.bytesToCopy = 0;
+            prepared.inPlace = 0;
             return prepared;
         }
     }
@@ -645,7 +695,7 @@ PreparedImport prepareTrackImportOn(const ImportRequest &request, const applicat
         std::vector<infrastructure::track_import::CopyAheadFile> planned;
         for (const auto &change : prepared.staged.changes) {
             const auto import = std::dynamic_pointer_cast<ImportTrackChange>(change);
-            if (import && !import->stickSource()) {
+            if (import && !import->stickSource() && !import->inPlace()) {
                 planned.push_back({pathFromUtf8(import->sourceFile()), pathFromUtf8(import->destinationFile())});
             }
         }

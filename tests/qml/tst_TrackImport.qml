@@ -978,6 +978,35 @@ TestCase {
         dialog.close();
     }
 
+    // Music taken from the stick itself (#494): nothing is said to be copied
+    // that is not.
+    function test_theResultOfFilesOnTheStickAlready() {
+        const page = makePage(true);
+        const fake = page.trackImportController;
+        const dialog = findChild(page, "importResultDialog");
+        const says = (staged, inPlace) => {
+            fake.lastResult = {staged: staged, inPlace: inPlace, megabytes: staged === inPlace ? 0 : 10.5, playlist: "", note: "",
+                               notImported: [], possibleDuplicates: 0};
+            fake.stagedCount = staged;
+            fake.resultReady();
+            tryCompare(dialog, "opened", true);
+            const text = dialog.detailText;
+            dialog.close();
+            tryCompare(dialog, "opened", false);
+            return text;
+        };
+        let text = says(3, 3);
+        verify(text.indexOf("Their files are on the stick already and stay where they are: nothing is copied. Save lists "
+                            + "them in every library on the stick. ") === 0, text);
+        text = says(1, 1);
+        verify(text.indexOf("Its file is on the stick already and stays where it is: nothing is copied. ") === 0, text);
+        text = says(3, 2);
+        verify(text.indexOf("Save copies them to the stick (11 MB) and lists them in every library on it. 2 of them are on the "
+                            + "stick already and are not copied. ") === 0, text);
+        text = says(3, 0);
+        verify(text.indexOf("already") < 0, text);
+    }
+
     // The footer's buttons stay inside the dialog's padding with every
     // optional one shown: "Discard import" stuck out past the right edge
     // once "Analyse again" and the duplicates button sat before it.
@@ -2288,7 +2317,7 @@ TestCase {
         tryCompare(dialog, "visible", false);
 
         fake.lastResult = {staged: 3, analysed: 2, withGrid: 1, megabytes: 20, playlist: "", note: "", notImported: [],
-                           unanalysedNote: "2 tracks are copied to the stick without being analysed. They play, but have no beat grid or waveform there.",
+                           unanalysedNote: "2 tracks are imported without being analysed. They play, but have no beat grid or waveform there.",
                            unanalysedTracks: [{name: "a.flac", why: "the audio stopped coming while it was read",
                                                againMayHelp: true, againCannotHelp: ""},
                                               {name: "b.wav", why: "no beat could be found", againMayHelp: false,

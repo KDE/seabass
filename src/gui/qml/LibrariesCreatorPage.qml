@@ -178,8 +178,8 @@ Page {
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         color: Theme.textMuted
-                        text: "The libraries are empty. Music that is already on this stick stays where it is, but is "
-                            + "not in them, and Seabass cannot add it from the stick yet."
+                        text: "The libraries are empty. Music that is already on this stick is not in them yet. To "
+                            + "add it, drag it from the stick onto All tracks in Browse Library. It stays where it is."
                     }
                 }
             }

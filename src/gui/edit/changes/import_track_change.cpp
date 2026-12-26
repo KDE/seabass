@@ -61,6 +61,7 @@
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
+#include "infrastructure/cleanup/pending_deletion_manifest.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/engine/engine_library_layout.hpp"
 #include "infrastructure/rekordbox/anlz_byte_source.hpp"
@@ -703,6 +704,17 @@ void ImportTrackChange::setStickSource(StickTrackSource source, std::optional<do
 {
     m_stickSource = std::move(source);
     m_asTagged = std::move(asTagged);
+    noteStagedSource();
+}
+
+void ImportTrackChange::takeInPlace()
+{
+    m_inPlace = true;
+    noteStagedSource();
+}
+
+void ImportTrackChange::noteStagedSource()
+{
     std::error_code ec;
     const std::uintmax_t size = fs::file_size(infrastructure::longPathSafe(pathFromUtf8(m_sourceFile)), ec);
     m_stagedSourceSize = ec ? std::nullopt : std::optional<std::uintmax_t>(size);
@@ -878,9 +890,12 @@ std::vector<BackupTarget> ImportTrackChange::filesToBackup(SaveContext &) const
     // taken, and "remove it on restore" said of a place where an empty
     // folder sits would have the restore remove that folder (a folder is
     // no file to the backup, so it counts as absent).
+    // A file taken in place is the person's own: never listed, not even
+    // when it is missing by now, or a restore would remove it once it is
+    // back (#494).
     std::error_code ec;
     const std::string destination = destinationFile();
-    if (fs::symlink_status(infrastructure::longPathSafe(pathFromUtf8(destination)), ec).type() == fs::file_type::not_found) {
+    if (!m_inPlace && fs::symlink_status(infrastructure::longPathSafe(pathFromUtf8(destination)), ec).type() == fs::file_type::not_found) {
         BackupTarget audio{destination, Label};
         audio.removeOnRestoreIfAbsent = true;
         targets.push_back(std::move(audio));
@@ -907,7 +922,9 @@ QStringList ImportTrackChange::sourcePaths() const
             paths.append(pathToQString(pathFromUtf8(path)));
         }
     };
-    add(m_sourceFile);
+    if (!m_inPlace) {
+        add(m_sourceFile);
+    }
     if (m_stickSource) {
         add(m_stickSource->pioneerRoot);
         add(m_stickSource->analysisFile);
@@ -1165,7 +1182,8 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
     m_oneLibraryId = -1;
     m_engineId = -1;
     const std::string destination = destinationFile();
-    const std::string &source = m_sourceFile;
+    // Taken in place, the file is read by the name the libraries get.
+    const std::string source = m_inPlace ? destination : m_sourceFile;
     const std::string pioneer = m_pioneerRoot.toStdString();
     const bool toDeviceLibrary = m_libraries.contains(QStringLiteral("rekordbox"));
     const bool toOneLibrary = m_libraries.contains(QStringLiteral("onelibrary"));
@@ -1363,6 +1381,21 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
     if (ec || (!waiting && !infrastructure::lookAt(pathFromUtf8(source)).isFile())) {
         return ChangeOutcome::failure(QStringLiteral("%1 is not a file that can be read. Nothing was imported.").arg(sourceName()));
     }
+    // Taken in place: the tags read, the tempo and the key are of the file
+    // as it was then. Another one there by now, or the same with other
+    // tags, would get rows that are not its own, for good. To within 2
+    // seconds, or an hour, as below.
+    if (m_inPlace) {
+        const std::optional<std::int64_t> now = fileMtimeUnixOf(source);
+        const std::int64_t apart = !now || !m_stagedSourceMtime ? -1 : std::abs(*now - *m_stagedSourceMtime);
+        if (m_stagedSourceSize != sourceSize || apart < 0 || (apart > 2 && apart != 3600)) {
+            return ChangeOutcome::failure(
+                QStringLiteral("%1 was not imported: its file on the stick changed after you added it, so the details "
+                               "read then may be wrong for it now. Nothing was written. Take this track back, then drag "
+                               "it from the stick again.")
+                    .arg(subject()));
+        }
+    }
     // The analysis is of the file as it was when it was staged. A file
     // replaced on the computer since then (another size or another time)
     // is imported as a file nobody analysed: no grid, no waveform, its
@@ -1430,7 +1463,7 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
     }
     // Never over a file that is there (the copy would refuse too, after
     // the libraries were opened).
-    if (fs::symlink_status(infrastructure::longPathSafe(pathFromUtf8(destination)), ec).type() != fs::file_type::not_found) {
+    if (!m_inPlace && fs::symlink_status(infrastructure::longPathSafe(pathFromUtf8(destination)), ec).type() != fs::file_type::not_found) {
         return ChangeOutcome::failure(
             QStringLiteral("%1 is on the stick already; not replaced. Nothing was imported.")
                 .arg(QString::fromStdString(track.stickPath)));
@@ -1764,14 +1797,50 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
 
         // What an interrupted import left in the folder this file goes
         // to, once a save: files no library names, never taken back.
+        // Not for a file taken in place: nothing was copied there.
         const fs::path folder = pathFromUtf8(destination).parent_path();
-        ctx.sharedForWholeSave<bool>("track-import:swept:" + application::normalizedPathKey(pathToUtf8(folder)), [&]() {
-            for (const fs::path &leftover : infrastructure::track_import::sweepImportLeftovers(stickRoot, folder)) {
-                ctx.log().record(std::string(Label) + ": removed /" + pathToGenericUtf8(leftover.lexically_relative(stickRoot))
-                                 + ", left by an import that did not finish");
+        if (!m_inPlace) {
+            ctx.sharedForWholeSave<bool>("track-import:swept:" + application::normalizedPathKey(pathToUtf8(folder)), [&]() {
+                for (const fs::path &leftover : infrastructure::track_import::sweepImportLeftovers(stickRoot, folder)) {
+                    ctx.log().record(std::string(Label) + ": removed /" + pathToGenericUtf8(leftover.lexically_relative(stickRoot))
+                                     + ", left by an import that did not finish");
+                }
+                return std::make_unique<bool>(true);
+            });
+        }
+
+        // In use from now on, so not on the list of files waiting to be
+        // deleted any more (#494). Undo puts the list back.
+        const std::string waitingList = pathToUtf8(infrastructure::paths::stickPendingDeletions(stickRoot));
+        const auto &waitingFiles = ctx.sharedForWholeSave<std::multimap<std::string, std::string>>(
+            "track-import:pending-deletions", [&] {
+                auto files = std::make_unique<std::multimap<std::string, std::string>>();
+                std::vector<infrastructure::cleanup::PendingDeletion> entries;
+                if (!infrastructure::cleanup::PendingDeletionManifest(waitingList, pathToUtf8(stickRoot)).readAll(entries)) {
+                    ctx.log().record(std::string(Label) + ": the list of files waiting to be deleted could not be read; "
+                                                          "a file imported may still be on it, and is not deleted while "
+                                                          "a library names it");
+                }
+                for (const auto &entry : entries) {
+                    files->emplace(application::normalizedPathKey(entry.filePath), entry.filePath);
+                }
+                return files;
+            });
+        std::set<std::string> inUseAgain;
+        for (auto [at, end] = waitingFiles.equal_range(application::normalizedPathKey(destination)); at != end; ++at) {
+            inUseAgain.insert(at->second);
+        }
+        if (!inUseAgain.empty()) {
+            ctx.backupOnce(waitingList, Label);
+            if (!infrastructure::cleanup::PendingDeletionManifest(waitingList, pathToUtf8(stickRoot)).removeProcessed(inUseAgain)) {
+                return ChangeOutcome::failure(
+                    QStringLiteral("%1 waits to be deleted by Free Up Space, and could not be taken off that list: the "
+                                   "stick may be full or write-protected. Nothing was imported.")
+                        .arg(subject()));
             }
-            return std::make_unique<bool>(true);
-        });
+            ctx.log().record(std::string(Label) + ": " + track.stickPath
+                             + " taken off the list of files waiting to be deleted, as it is imported again");
+        }
 
         // Not cancellable: the save's cancel is asked between changes
         // (runSaveLoop), and a copy stopped halfway would be a failed
@@ -1781,7 +1850,17 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
         // own copy is, every 8 MB.
         infrastructure::track_import::FileCopyResult copied;
         std::optional<infrastructure::NoReplaceRename> renamed;
-        if (waiting) {
+        if (m_inPlace) {
+            ctx.status(QStringLiteral("Adding %1").arg(subject()));
+            // Still the file asked about above, or the rows would give
+            // another one's size.
+            std::error_code goneError;
+            copied.copied = true;
+            copied.bytes = fs::file_size(infrastructure::longPathSafe(pathFromUtf8(source)), goneError);
+            if (goneError) {
+                return ChangeOutcome::failure(QStringLiteral("%1 went from the stick while it was imported.").arg(sourceName()));
+            }
+        } else if (waiting) {
             // Copied ahead and checked above: renamed into its place, not
             // copied again. The place was found free above, and
             // renameNoReplace never replaces a file that came there since.
@@ -1823,7 +1902,7 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
             copied.bytes = m_copiedAhead->bytes;
             copied.sha256 = m_copiedAhead->sha256;
             copied.endsSha256 = m_copiedAhead->endsSha256;
-        } else {
+        } else if (!m_inPlace) {
             infrastructure::track_import::FileCopyOptions copying;
             const QString megabytes = QString::number((sourceSize + (1u << 20) - 1) >> 20);
             std::uint64_t said = 0;
@@ -1850,7 +1929,10 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
         }
         // What Undo Last Save compares the copy with, from the copy's own
         // hashes: nothing of it is read back at the end of the save (#413).
-        ctx.noteWrittenFile(destination, infrastructure::hashing::toHex(copied.sha256), copied.endsSha256);
+        // Not of a file taken in place: this save did not write it.
+        if (!m_inPlace) {
+            ctx.noteWrittenFile(destination, infrastructure::hashing::toHex(copied.sha256), copied.endsSha256);
+        }
 
         if (!analysisFile.empty()) {
             // The three analysis files, before a row that names them is
@@ -2273,7 +2355,9 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
         }
         // Another copy of it at the place of a deleted one, by the DJ's choice.
         forgetThatItWasDeleted(ctx, destination, Label);
-        ctx.log().record(std::string(Label) + ": imported \"" + track.title + "\" from " + pathToUtf8(pathFromUtf8(source).filename()) + " to "
+        ctx.log().record(std::string(Label) + ": imported \"" + track.title + "\""
+                         + (m_inPlace ? std::string(", on the stick already and not copied, at ")
+                                      : " from " + pathToUtf8(pathFromUtf8(source).filename()) + " to ")
                          + track.stickPath + " (" + std::to_string(copied.bytes) + " bytes): DeviceLibrary id "
                          + std::to_string(m_deviceLibraryId) + ", OneLibrary id " + std::to_string(m_oneLibraryId)
                          + ", Engine id " + std::to_string(m_engineId) + " (0 or -1: not on this stick)");

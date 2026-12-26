@@ -5,6 +5,7 @@
 // domain::planTrackImport: what happens to each audio file offered for a
 // stick, and the names the copies get there.
 
+#include <algorithm>
 #include <cassert>
 #include <iostream>
 #include <map>
@@ -177,6 +178,7 @@ int main()
     {
         ImportStick s = stick();
         s.root = "/media/STICK/";
+        s.files = {{"/media/STICK/Contents/A/B/listed.mp3", 1000}, {"/media/STICK/loose.mp3", 1000}};
         s.libraryTracks = {row("rekordbox", "/media/STICK/Contents/A/B/listed.mp3")};
         const auto plan = planTrackImport({offer("/media/STICK/Contents/A/B/listed.mp3", 1000),
                                            offer("/media/STICK/loose.mp3", 1000),
@@ -184,10 +186,86 @@ int main()
                                           s, tools(), {});
         assert(plan.entries[0].verdict == ImportVerdict::AlreadyOnStick && plan.entries[0].inLibrary);
         assert(plan.entries[0].existingPath == "/media/STICK/Contents/A/B/listed.mp3");
-        assert(plan.entries[1].verdict == ImportVerdict::AlreadyOnStick && !plan.entries[1].inLibrary);
-        assert(plan.entries[2].verdict == ImportVerdict::Import);
+        // In no library: taken into them where it is (#494).
+        assert(plan.entries[1].verdict == ImportVerdict::Import && plan.entries[1].inPlace);
+        assert(plan.entries[1].destination == "loose.mp3" && plan.entries[1].existingPath.empty());
+        assert(plan.entries[2].verdict == ImportVerdict::Import && !plan.entries[2].inPlace);
         assert(plan.entries[2].destination == "Contents/A/B/elsewhere.mp3");
+        assert(plan.bytesToCopy == 1000 && "only the one that is copied");
         std::cout << "case 4 (a file offered from the stick itself is not copied) OK\n";
+    }
+
+    // 4b. The rest of what a file offered from the stick can be (#494).
+    {
+        ImportStick s = stick();
+        s.maxFileBytes = 100'000;
+        s.files = {{"/media/STICK/Music/Loose.mp3", 2'000'000}, {"/media/STICK/.Trash-1000/files/gone.mp3", 1001},
+                   {"/media/STICK/Music/._mac.mp3", 1002},      {"/media/STICK/$Recycle.Bin/S-1/gone.mp3", 1003},
+                   {"/media/STICK/Contents/A/B/kept.mp3", 1004}, {"/media/STICK/Music/copy of kept.mp3", 1004},
+                   {"/media/STICK/Music/pair 1.mp3", 1005},     {"/media/STICK/Music/pair 2.mp3", 1005},
+                   {"/media/STICK/Music/song.mp3", 1006}};
+        s.libraryTracks = {row("rekordbox", "/media/STICK/Contents/A/B/kept.mp3"),
+                           row("rekordbox", "/media/STICK/Contents/A/B/other.mp3", "Song", "Someone")};
+        g_bytes = {{"/media/STICK/Contents/A/B/kept.mp3", "kept"}, {"/media/STICK/Music/copy of kept.mp3", "kept"},
+                   {"/media/STICK/Music/pair 1.mp3", "pair"},      {"/media/STICK/Music/pair 2.mp3", "pair"},
+                   {"/home/dj/in/pair.mp3", "pair"}};
+        const std::vector<ImportFile> offered = {
+            offer("/media/STICK/music/loose.mp3", 2'000'000),           // larger than all room and than a file may be
+            offer("/media/STICK/.Trash-1000/files/gone.mp3", 1001),
+            offer("/media/STICK/Music/._mac.mp3", 1002),
+            offer("/media/STICK/$Recycle.Bin/S-1/gone.mp3", 1003),
+            offer("/media/STICK/Music/copy of kept.mp3", 1004),
+            offer("/media/STICK/Music/pair 1.mp3", 1005),
+            offer("/media/STICK/Music/pair 2.mp3", 1005),
+            offer("/media/STICK/Music/song.mp3", 1006, "Song", "Someone"),
+            offer("/media/STICK/Unread/unlisted.mp3", 1007)};
+        auto plan = planTrackImport(offered, s, tools(), {});
+        assert(plan.entries[0].verdict == ImportVerdict::Import && plan.entries[0].inPlace);
+        assert(plan.entries[0].destination == "Music/Loose.mp3" && "as the stick spells it");
+        for (const size_t hidden : {1, 2, 3, 8}) {
+            assert(plan.entries[hidden].verdict == ImportVerdict::AlreadyOnStick && !plan.entries[hidden].inLibrary);
+            assert(!plan.entries[hidden].inPlace && plan.entries[hidden].existingPath == offered[hidden].file.filePath);
+        }
+        // A copy of a file a library lists is no second track.
+        assert(plan.entries[4].verdict == ImportVerdict::AlreadyOnStick && plan.entries[4].inLibrary);
+        assert(plan.entries[4].existingPath == "/media/STICK/Contents/A/B/kept.mp3");
+        // Two of the same in no library: one of them.
+        assert(plan.entries[5].verdict == ImportVerdict::Import && plan.entries[5].inPlace);
+        assert(plan.entries[6].verdict == ImportVerdict::OfferedTwice && !plan.entries[6].inPlace);
+        assert(plan.entries[7].verdict == ImportVerdict::PossibleDuplicate && !plan.entries[7].inPlace);
+        assert(plan.bytesToCopy == 0);
+
+        ImportChoices choices;
+        choices.importAnyway = {"/media/STICK/Music/song.mp3"};
+        plan = planTrackImport({offered[7]}, s, tools(), choices);
+        assert(plan.entries[0].verdict == ImportVerdict::Import && plan.entries[0].inPlace);
+        assert(plan.entries[0].destination == "Music/song.mp3");
+
+        // From the computer it is still the copy the stick has.
+        plan = planTrackImport({offer("/home/dj/in/pair.mp3", 1005)}, s, tools(), {});
+        assert(plan.entries[0].verdict == ImportVerdict::AlreadyOnStick && !plan.entries[0].inLibrary);
+
+        g_bytes.clear();
+        // Seabass's own folder and rekordbox's, at the root only; Engine
+        // DJ keeps tracks in its own.
+        s.files = {{"/media/STICK/Seabass/backups/undo.mp3", 2001}, {"/media/STICK/pioneer/x.mp3", 2002},
+                   {"/media/STICK/Engine Library/Music/engine.mp3", 2003}, {"/media/STICK/Music/Seabass/mine.mp3", 2004},
+                   {"/media/STICK/PIONEER REC/set.mp3", 2005}, {"/media/STICK/Seabass.mp3", 2006}};
+        s.libraryTracks.clear();
+        std::vector<ImportFile> whole;
+        for (const auto &file : s.files) {
+            whole.push_back(offer(file.path, file.sizeBytes));
+        }
+        // The same bytes as the undo copy, from the computer: imported, as
+        // that copy goes one day.
+        g_bytes = {{"/media/STICK/Seabass/backups/undo.mp3", "undo"}, {"/home/dj/in/undone.mp3", "undo"}};
+        whole.push_back(offer("/home/dj/in/undone.mp3", 2001));
+        plan = planTrackImport(whole, s, tools(), {});
+        for (size_t i = 0; i < whole.size(); ++i) {
+            assert((plan.entries[i].verdict == ImportVerdict::Import) == (i > 1));
+            assert(plan.entries[i].inPlace == (i > 1 && i < 6));
+        }
+        std::cout << "case 4b (from the stick: in place whatever its size, not out of a bin, no second track of a copy) OK\n";
     }
 
     // 5. The library holds the song as another file: a person decides.
@@ -437,8 +515,8 @@ int main()
         const auto plan = planTrackImport({offer("/media/STICK/contents/AKKI (DE)/X.MP3", 1000),
                                            offer("/in/y.mp3", 2000, "Y", "B", "C")},
                                           s, tools(), {});
-        assert(plan.entries[0].verdict == ImportVerdict::AlreadyOnStick);
-        assert(plan.entries[0].existingPath == "/media/STICK/Contents/Akki (De)/x.mp3");
+        assert(plan.entries[0].verdict == ImportVerdict::Import && plan.entries[0].inPlace);
+        assert(plan.entries[0].destination == "Contents/Akki (De)/x.mp3");
         assert(plan.entries[1].verdict == ImportVerdict::Import);
         assert(plan.entries[1].destination == "Contents/B/C/y.mp3");
         g_bytes.clear();
@@ -472,7 +550,7 @@ int main()
     }
 
     // 16b. The same file left out twice is the same question twice; two
-    //      copies of a file the stick has give that file its rows once;
+    //      copies of a file the stick has beside it give it its rows once;
     //      and a row that names no file is still a song the library has.
     {
         ImportStick s = stick();
@@ -485,15 +563,18 @@ int main()
 
         s = stick();
         s.files = {{"/media/STICK/loose.mp3", 1000}};
-        g_bytes = {{"/media/STICK/loose.mp3", "l"}, {"/home/dj/copy.mp3", "l"}, {"/home/dj/copy2.mp3", "l"}};
+        g_bytes = {{"/media/STICK/loose.mp3", "l"}, {"/media/STICK/LOOSE.mp3", "l"}, {"/home/dj/copy.mp3", "l"}, {"/home/dj/copy2.mp3", "l"}};
         plan = planTrackImport({offer("/home/dj/copy.mp3", 1000), offer("/media/STICK/LOOSE.mp3", 1000),
                                 offer("/home/dj/copy2.mp3", 1000)},
                                s, tools(), {});
         assert(plan.entries[0].verdict == ImportVerdict::AlreadyOnStick);
         assert(plan.entries[0].existingPath == "/media/STICK/loose.mp3");
-        assert(plan.entries[1].verdict == ImportVerdict::OfferedTwice);
-        assert(plan.entries[1].existingPath == "/home/dj/copy.mp3");
+        // The file itself, offered with its copies, is taken where it is
+        // (#494): the copy before it did not bring it in.
+        assert(plan.entries[1].verdict == ImportVerdict::Import && plan.entries[1].inPlace);
+        assert(plan.entries[1].destination == "loose.mp3");
         assert(plan.entries[2].verdict == ImportVerdict::OfferedTwice);
+        assert(plan.entries[2].existingPath == "/media/STICK/LOOSE.mp3");
         assert(plan.count(ImportVerdict::AlreadyOnStick) == 1);
         g_bytes.clear();
 
@@ -541,8 +622,8 @@ int main()
                                           s, tools(), {});
         assert(plan.entries[0].verdict == ImportVerdict::Import);
         assert(plan.entries[0].destination == "Contents/Akki (De)/Old EP/a.tar (2).mp3");
-        assert(plan.entries[1].verdict == ImportVerdict::AlreadyOnStick);
-        assert(plan.entries[1].existingPath == "E:\\Contents\\\\Akki (De)\\Old EP\\a.tar.mp3");
+        assert(plan.entries[1].verdict == ImportVerdict::Import && plan.entries[1].inPlace);
+        assert(plan.entries[1].destination == "Contents/Akki (De)/Old EP/a.tar.mp3" && "as the stick spells it");
         std::cout << "case 18 (a Windows root, a doubled separator, a name with two dots) OK\n";
     }
 
@@ -762,8 +843,8 @@ int main()
         }
         itself.push_back(offer("/home/dj/rec/new.wav", 99));
         const auto fromStick = planTrackImport(itself, s, tools(), {});
-        assert(fromStick.count(ImportVerdict::AlreadyOnStick) == 260);
-        assert(fromStick.count(ImportVerdict::Import) == 1);
+        assert(fromStick.count(ImportVerdict::Import) == 261);
+        assert(std::count_if(fromStick.entries.begin(), fromStick.entries.end(), [](const auto &one) { return one.inPlace; }) == 260);
         assert(fromStick.entries[260].destination == "Contents/UnknownArtist/rec/new.wav");
         std::cout << "case 23 (a file already on the stick is counted once) OK\n";
     }

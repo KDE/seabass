@@ -1553,9 +1553,9 @@ bool TrackImportController::stagePrepared(bool quiet)
         for (const QVariant &track : std::as_const(unanalysed)) {
             mayHelp += track.toMap().value(QStringLiteral("againMayHelp")).toBool() ? 1 : 0;
         }
-        unanalysedNote = count == 1 ? tr("1 track is copied to the stick without being analysed. It plays, but has no beat "
+        unanalysedNote = count == 1 ? tr("1 track is imported without being analysed. It plays, but has no beat "
                                          "grid or waveform there.")
-                                    : tr("%1 tracks are copied to the stick without being analysed. They play, but have no "
+                                    : tr("%1 tracks are imported without being analysed. They play, but have no "
                                          "beat grid or waveform there.")
                                           .arg(count);
         unanalysedNote += QLatin1Char(' ');
@@ -1574,6 +1574,8 @@ bool TrackImportController::stagePrepared(bool quiet)
     m_lastResult = QVariantMap{
         {QStringLiteral("unanalysedNote"), unanalysedNote},
         {QStringLiteral("staged"), stagedTracks},
+        // Of those, on the stick already: listed where they are, not copied.
+        {QStringLiteral("inPlace"), stagedTracks > 0 ? prepared.inPlace : 0},
         {QStringLiteral("addedToPlaylist"), stagedTracks > 0 || !prepared.staged.changes.empty()
                                                 ? static_cast<int>(prepared.staged.addedToPlaylist.size())
                                                 : 0},
@@ -1986,6 +1988,10 @@ QString TrackImportController::copyText() const
             return count == 1 ? tr("Preparing to write 1 track to %1").arg(stick)
                               : tr("Preparing to write %1 tracks to %2").arg(count).arg(stick);
         }
+        if (imports && copiesNothing()) {
+            return count == 1 ? tr("Preparing to add 1 track to the libraries on %1").arg(stick)
+                              : tr("Preparing to add %1 tracks to the libraries on %2").arg(count).arg(stick);
+        }
         if (imports) {
             return count == 1 ? tr("Preparing to copy 1 track to %1").arg(stick)
                               : tr("Preparing to copy %1 tracks to %2").arg(count).arg(stick);
@@ -2018,8 +2024,23 @@ QString TrackImportController::copyText() const
     if (both) {
         return tr("Writing track %1 of %2 to %3").arg(n).arg(count).arg(stick);
     }
-    return imports ? tr("Copying track %1 of %2 to %3").arg(n).arg(count).arg(stick)
+    return imports && copiesNothing() ? tr("Adding track %1 of %2 to the libraries on %3").arg(n).arg(count).arg(stick)
+         : imports ? tr("Copying track %1 of %2 to %3").arg(n).arg(count).arg(stick)
                    : tr("Writing new analysis %1 of %2 to %3").arg(n).arg(count).arg(stick);
+}
+
+bool TrackImportController::copiesNothing() const
+{
+    if (!m_session || m_stagedImports.empty()) {
+        return false;
+    }
+    for (const auto &change : m_session->pendingChanges()) {
+        const auto import = std::dynamic_pointer_cast<ImportTrackChange>(change);
+        if (import && m_stagedImports.count(import->id()) > 0 && !import->inPlace()) {
+            return false;
+        }
+    }
+    return true;
 }
 
 int TrackImportController::copyTrackCount() const

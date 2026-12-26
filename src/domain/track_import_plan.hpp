@@ -23,13 +23,16 @@ namespace seabass::domain
 
 // What the plan does with one offered file.
 enum class ImportVerdict {
-    // Copied to `destination` and given a row in the stick's libraries.
+    // Copied to `destination` and given a row in the stick's libraries; or,
+    // offered from this very stick (`inPlace`), given the rows where it is.
     Import,
     // These bytes are on the stick already (`existingPath`): the very file
     // offered, or a copy of it under any name. Nothing is copied.
     // `inLibrary` says whether a library lists that file. One that no
-    // library lists stays as it is: putting a file already on the stick
-    // into the libraries is not something an import does.
+    // library lists is an Import when it is itself what was offered. It
+    // stays as it is when a copy of it was offered from elsewhere, when
+    // the stick's listing does not have it, and when it is where no music
+    // is taken from (isNoPlaceForMusic()).
     AlreadyOnStick,
     // The library holds another file with this artist and title (or, with
     // no tags, this file name) and the same length: `existingPath`. It
@@ -156,8 +159,12 @@ struct ImportPlanEntry
     ImportFile offered;
     ImportVerdict verdict = ImportVerdict::Unreadable;
     // Import: where the file goes, relative to the stick's root, with
-    // forward slashes. See importDestination().
+    // forward slashes. See importDestination(). With `inPlace`, where it
+    // is, as the stick's listing spells it.
     std::string destination;
+    // Import: the file is on this stick already, at `destination`.
+    // Nothing is copied, and nothing may ever remove or replace it.
+    bool inPlace = false;
     // AlreadyOnStick and PossibleDuplicate: the file on the stick,
     // absolute. OfferedTwice: the earlier source.
     std::string existingPath;
@@ -173,7 +180,7 @@ struct ImportPlan
 {
     // One per offered file, in the order offered.
     std::vector<ImportPlanEntry> entries;
-    // The Import entries together.
+    // The Import entries together, less those taken in place.
     std::uint64_t bytesToCopy = 0;
     // The room for tracks before and after the Import entries: the
     // stick's free bytes less its reserve, then less what each Import
@@ -183,6 +190,16 @@ struct ImportPlan
 
     size_t count(ImportVerdict verdict) const;
 };
+
+// Whether a file, by its path from the stick's root, is one the person
+// does not see there: a name on the way, or its own, that starts with a
+// dot (.Trashes, .Trash-1000, macOS's "._name.mp3"), or one of Windows'
+// own folders ($RECYCLE.BIN, System Volume Information). Music in a bin was
+// thrown away: a folder offered with a bin in it does not bring it back.
+// Nor is a file in Seabass's own folder (undo copies, tracks removed and not
+// deleted yet) or in rekordbox's PIONEER, both at the root. Engine
+// Library/Music is one: Engine DJ keeps tracks there.
+bool isNoPlaceForMusic(std::string_view relativePath);
 
 // Decides every offered file, in the order offered. The song match is
 // domain::matchTracks across libraries: artist and title, or the file

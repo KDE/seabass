@@ -1107,11 +1107,19 @@ Page {
         onAheadAtWorkChanged: if (aheadAtWork && visible) aheadSeen = true
         readonly property bool aheadSaved: aheadSeen && !aheadAtWork
                                            && (root.trackImportController.stagedCount ?? 0) === 0
+        // Of the staged, those that are on the stick already (#494).
+        readonly property int inPlace: outcome.inPlace ?? 0
         detailText: (staged > 0
+                ? (inPlace === staged
+                    ? (staged === 1
+                        ? qsTr("Its file is on the stick already and stays where it is: nothing is copied. Save lists it in "
+                               + "every library on the stick.")
+                        : qsTr("Their files are on the stick already and stay where they are: nothing is copied. Save lists "
+                               + "them in every library on the stick."))
                 // Waiting on the stick for the answer; while they are still
                 // written out (the result opens before that ends) they are
                 // told as being copied.
-                ? (aheadAtWork && root.trackImportController.aheadAwaitingAnswer === true
+                : (aheadAtWork && root.trackImportController.aheadAwaitingAnswer === true
                    && root.trackImportController.aheadFlushing !== true
                     ? qsTr("They are copied ahead to the stick (%1 MB). Saved once you answer about the "
                            + "possible duplicates.")
@@ -1121,7 +1129,10 @@ Page {
                     : aheadSaved
                         ? qsTr("They are copied to the stick (%1 MB) and listed in every library on it.")
                         : qsTr("Save copies them to the stick (%1 MB) and lists them in every library on it."))
-                        .arg(Math.ceil(outcome.megabytes ?? 0)) + " "
+                        .arg(Math.ceil(outcome.megabytes ?? 0))
+                        + (inPlace === 0 ? ""
+                            : " " + (inPlace === 1 ? qsTr("1 of them is on the stick already and is not copied.")
+                                                   : qsTr("%n of them are on the stick already and are not copied.", "", inPlace)))) + " "
                     + ((outcome.analysed ?? 0) === 0 ? qsTr("They have no beat grid or waveform yet.")
                         : (outcome.withGrid ?? 0) === staged
                             ? qsTr("Seabass analysed them with its own analysis, which is experimental: each has a beat grid and waveforms.")

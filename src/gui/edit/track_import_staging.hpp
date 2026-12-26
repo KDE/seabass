@@ -142,6 +142,11 @@ struct StagedImport
     QStringList createdIn;
 };
 
+// What to do about a file that is on the stick in no library and was not
+// added (AlreadyOnStick, not inLibrary): offered as a copy of it, it is
+// dragged from the stick instead; in a hidden folder it has to be copied out first.
+std::string howToAddFromStick(const domain::ImportPlanEntry &entry);
+
 // Turns the plan's Import entries into the changes of one save. For each
 // file its tags and its audio properties are read from the computer, the
 // one description is made (domain::describeImportedTrack), and what any
