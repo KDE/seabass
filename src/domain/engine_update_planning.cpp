@@ -5022,6 +5022,11 @@ std::string genreItemKey(const std::string &pathKey)
     return "genre:" + pathKey;
 }
 
+bool isGenreItemKey(const std::string &key)
+{
+    return key.rfind("genre:", 0) == 0 || key == UnrecordedGenresItemKey;
+}
+
 std::string pathAfterRenames(std::string path, const std::vector<RenameStep> &renames,
                              const std::vector<std::uint32_t> &movedBy)
 {

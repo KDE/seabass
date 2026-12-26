@@ -1179,6 +1179,17 @@ RecordPlan recordPlanOf(const std::vector<Row> &rows, const RekordboxExportSyncA
                     }
                     continue;
                 }
+                // #368: a genre's question answered with Engine's side is
+                // remembered as declined with its state: the record keeps
+                // no genre for it, so advancing the item would not stop it
+                // coming back. Left open, it is asked again, as above.
+                if (domain::isGenreItemKey(conflict->header.key)) {
+                    if (emptyAnswer && !answeredByARow.count(row.uid)) {
+                        declined[conflict->header.key] = conflict->header.rekordboxState;
+                        record.answeredWithoutAWrite = true;
+                    }
+                    continue;
+                }
                 // One a save left alone because the stick had changed is
                 // asked again: nobody left it open (#425).
                 const bool openWithoutRecord = !analysis.baseline && !refusal && !row.changedSinceChosen;

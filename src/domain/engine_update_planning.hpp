@@ -413,6 +413,10 @@ std::string genreItemKey(const std::string &pathKey);
 // record does): "genres:unrecorded". Declined, it stays out while the same
 // tracks differ in the same way.
 inline constexpr const char *UnrecordedGenresItemKey = "genres:unrecorded";
+// Either of the two above. A genre question answered with Engine's side
+// writes nothing, and the record keeps no genre of it: it is remembered
+// as declined, with its state, and asked again once that changes.
+bool isGenreItemKey(const std::string &key);
 
 // #236: a rekordbox Export replaced Seabass's own analysis of the track
 // (the analysis ledger's grid is no longer in its analysis file), and the

@@ -4050,6 +4050,57 @@ void testGenreSync(const fs::path &fixture)
               << answers << " track(s), one set on the player since left alone; Engine's own change kept) OK\n";
 }
 
+// 22. Genre (#368): the one question answered with Engine's side writes
+//     nothing and is not asked again; a genre changed since brings it back.
+void testGenreKeptEngine(const fs::path &fixture)
+{
+    namespace d = seabass::domain;
+    const auto stick = testing::makeEngineChangeStick(fixture, "export_sync_genre_kept");
+    testing::levelImportCounter(stick);
+    const auto genres = [&] { return testing::sqlRows(stick.db, "SELECT id, genre FROM Track ORDER BY id;"); };
+    const auto before = genres();
+    RekordboxExportSyncController controller;
+    analyze(controller, stick);
+    const auto findRow = [&](const std::string &key) {
+        const auto &rows = rowsOf(controller);
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            if (rows[i].header.key == key) {
+                return static_cast<int>(i);
+            }
+        }
+        return -1;
+    };
+    const int question = findRow(d::UnrecordedGenresItemKey);
+    assert(question >= 0);
+    std::string engineId;
+    for (const auto &edit : rowsOf(controller)[static_cast<std::size_t>(question)].conflict->rekordboxChoice) {
+        engineId = std::get<d::MetadataEdit>(edit).engine.sourceId;
+    }
+    for (const char *section : {"playlists", "tracksToAdd", "tracksToRemove", "membership", "metadataToEngine",
+                                "cuesToEngine", "restoresToRekordbox"}) {
+        controller.setSectionIncluded(QString::fromLatin1(section), false);
+    }
+    controller.resolveConflict(question, false);
+    assert(controller.checkedCount() == 0);
+    controller.stageSelected();
+    assert(controller.errorMessage().isEmpty());
+    LibraryEditSession *session = sessionOf(stick);
+    const QVariantMap summary = saveAndWait(session, controller, [](LibraryEditSession *s, RekordboxExportSyncController &) {
+        s->save();
+    });
+    assert(summary.value("error").toString().isEmpty());
+    assert(genres() == before && "Engine's genres kept, nothing written");
+    assert(controller.hasBaseline());
+    assert(findRow(d::UnrecordedGenresItemKey) < 0 && "Engine's side, remembered: not asked again");
+    const bool set = testing::sqlExec(stick.db, "UPDATE Track SET genre = 'Changed Since' WHERE id = " + engineId + ";");
+    assert(set);
+    (void)set;
+    analyze(controller, stick);
+    assert(findRow(d::UnrecordedGenresItemKey) >= 0 && "a genre changed since asks again");
+    std::cout << "case 22 (#368: the genre question answered with Engine's side writes nothing, is not asked again, "
+                 "and comes back once a genre changes) OK\n";
+}
+
 // Every case of a whole run, in its order. Each builds its own stick, so
 // they run apart as well: CTest runs them in parts, side by side.
 std::vector<std::pair<std::string, std::function<void()>>> allCases(const fs::path &fixture)
@@ -4089,6 +4140,7 @@ std::vector<std::pair<std::string, std::function<void()>>> allCases(const fs::pa
         {"testDamagedEngineRow", [&] { testDamagedEngineRow(fixture); }},
         {"testSlashNameCreate", [&] { testSlashNameCreate(fixture); }},
         {"testGenreSync", [&] { testGenreSync(fixture); }},
+        {"testGenreKeptEngine", [&] { testGenreKeptEngine(fixture); }},
     };
     for (const auto &[since, name] : ratingSinceNames()) {
         cases.emplace_back("rating " + name, [&fixture, since = since] { testOneLibraryRatingSinceRead(fixture, since); });
@@ -4170,6 +4222,7 @@ int main(int argc, char **argv)
         }
         if (which == "genre") {
             testGenreSync(fixture);
+            testGenreKeptEngine(fixture);
             return 0;
         }
         if (which == "slash") {
