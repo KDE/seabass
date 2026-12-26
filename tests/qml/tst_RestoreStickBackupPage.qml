@@ -220,6 +220,36 @@ TestCase {
         verify(text.endsWith("3 already there, checked first, 1 held back"), text);
     }
 
+    // #499: a library left with its last changes unfinished is named before
+    // the restore starts, with what the restore does with it. Not a question
+    // of its own: the Restore button and its confirmation stay as they are.
+    function test_aStickNotEjectedProperlyIsNamed() {
+        const figures = {filesToWrite: 14, filesUnchanged: 3, bytesToWrite: 500 * 1024 * 1024, extras: 1,
+                         targetHasEngineLibrary: true, freeBytes: 60 * 1024 * 1024 * 1024, enoughFreeSpace: true};
+        const plain = makePage([makeDisk({})], {preview: figures});
+        const plainNote = findChild(plain, "notEjectedNote");
+        verify(plainNote === null || !plainNote.visible, "nothing to say without such a file");
+        const replaced = {database: "Engine Library/Database2/m.db", text: "the m.db sentence", textExact: "the m.db sentence"};
+        const notInBackup = {database: "PIONEER/rekordbox/exportLibrary.db", text: "the overlay sentence",
+                             textExact: "the exact sentence"};
+        const withLogs = Object.assign({logNotes: [replaced, notInBackup]}, figures);
+        const overlay = makePage([makeDisk({})], {preview: withLogs});
+        const note = findChild(overlay, "notEjectedNote");
+        verify(note !== null, "the page has the note");
+        compare(note.visible, true);
+        compare(note.text, "This stick was not ejected properly last time.\nthe m.db sentence\nthe overlay sentence");
+        const exact = findChild(makePage([makeDisk({})], {preview: withLogs}, {exact: true}), "notEjectedNote");
+        compare(exact.text, "This stick was not ejected properly last time.\nthe m.db sentence\nthe exact sentence");
+        // An exact restore that removes nothing says what an overlay does.
+        const partial = Object.assign({extrasStay: "the backup could not read the whole stick"}, withLogs);
+        const stays = findChild(makePage([makeDisk({})], {preview: partial}, {exact: true}), "notEjectedNote");
+        compare(stays.text, "This stick was not ejected properly last time.\nthe m.db sentence\nthe overlay sentence");
+        compare(findChild(overlay, "openConfirmButton").enabled, true, "a note, not a block");
+        compare(overlay.needsTypedConfirmation, plain.needsTypedConfirmation, "no question of its own");
+        const onlyReplaced = makePage([makeDisk({})], {preview: Object.assign({logNotes: [replaced]}, figures)});
+        compare(onlyReplaced.needsTypedConfirmation, plain.needsTypedConfirmation, "no question where it is replaced anyway");
+    }
+
     // The first *usable* drive is preselected, not merely the first one:
     // an unmounted or unformatted drive cannot receive a restore.
     function test_screenshots() {

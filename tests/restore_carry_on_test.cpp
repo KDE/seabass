@@ -1157,6 +1157,82 @@ void aLockedBackupLeavesTheRecordAlone(int variant)
     store.remove(id);
 }
 
+// #499: before a restore starts, the page names every library on the stick
+// whose last changes were not finished (a -wal or -journal beside it that
+// the backup does not have), and says what the restore does with it.
+void aStickNotEjectedProperlyIsNamed()
+{
+    const std::string what = "not ejected properly: ";
+    Fixture f(false);
+    const fs::path engine = fs::path("Engine Library") / "Database2";
+    const fs::path pioneer = fs::path("PIONEER") / "rekordbox";
+    writeFile(f.source / engine / "m.db", std::string(4096, 'm'));
+    // The backup holds only a log of hm.db, not the database.
+    writeFile(f.source / engine / "hm.db-wal", std::string(200, 'v'));
+    fs::remove(f.archive);
+    BackupStickOptions options;
+    options.stickRoot = f.source;
+    options.archivePath = f.archive;
+    options.stickIdentifier = "uuid-S";
+    options.stickLabel = "SOURCE";
+    options.userName = "SOURCE";
+    expect(BackupStick::execute(options).status == BackupOutcomeStatus::Complete, what + "backed up");
+    // The backup's m.db is written over the stick's, which has a log.
+    writeFile(f.target / engine / "m.db", std::string(4096, 'o'));
+    writeFile(f.target / engine / "m.db-wal", std::string(100, 'w'));
+    // hm.db stays as it is, with its own log.
+    writeFile(f.target / engine / "hm.db", std::string(4096, 'h'));
+    writeFile(f.target / engine / "hm.db-wal", std::string(300, 'x'));
+    // Not in the backup at all: kept, or removed by an exact restore.
+    writeFile(f.target / pioneer / "exportLibrary.db", std::string(4096, 'e'));
+    writeFile(f.target / pioneer / "exportLibrary.db-journal", std::string(300, 'j'));
+    // An empty log holds no changes.
+    writeFile(f.target / engine / "sm.db", std::string(4096, 's'));
+    writeFile(f.target / engine / "sm.db-wal", std::string());
+
+    RestoreStickBackupController page;
+    page.setArchivePath(pathToQString(f.archive));
+    page.analyze(f.mount());
+    spinUntil([&] { return !page.busy() && !page.preview().isEmpty(); });
+    const QVariantList notes = page.preview().value(QStringLiteral("logNotes")).toList();
+    expect(notes.size() == 3, what + "three libraries are named", std::to_string(notes.size()));
+    if (notes.size() != 3) {
+        return;
+    }
+    const auto check = [&](int i, const QString &database, const QString &text, const QString &textExact) {
+        const QVariantMap note = notes.at(i).toMap();
+        expect(note.value(QStringLiteral("database")).toString() == database, what + "names " + database.toStdString(),
+               note.value(QStringLiteral("database")).toString().toStdString());
+        expect(note.value(QStringLiteral("text")).toString() == text, what + database.toStdString() + ": says what happens",
+               note.value(QStringLiteral("text")).toString().toStdString());
+        expect(note.value(QStringLiteral("textExact")).toString() == textExact,
+               what + database.toStdString() + ": says what an exact restore does",
+               note.value(QStringLiteral("textExact")).toString().toStdString());
+    };
+    const QString hm = QStringLiteral(
+        "In the Engine DJ library (Engine Library/Database2/hm.db), the last changes were not finished: hm.db-wal lies "
+        "beside it. The backup does not hold this library, so the restore leaves it as it is. To finish the changes, put "
+        "the stick into the player or open it in Engine DJ, and eject it properly before you restore.");
+    check(0, QStringLiteral("Engine Library/Database2/hm.db"), hm, hm);
+    const QString m = QStringLiteral(
+        "In the Engine DJ library (Engine Library/Database2/m.db), the last changes were not finished: m.db-wal lies "
+        "beside it. The restore puts the backup's library in its place, and m.db-wal goes with the old one.");
+    check(1, QStringLiteral("Engine Library/Database2/m.db"), m, m);
+    check(2, QStringLiteral("PIONEER/rekordbox/exportLibrary.db"),
+          QStringLiteral("In OneLibrary (PIONEER/rekordbox/exportLibrary.db), the last changes were not finished: "
+                         "exportLibrary.db-journal lies beside it. The backup does not hold this library, so the restore "
+                         "leaves it as it is. To finish the changes, put the stick into the player or open it in rekordbox, "
+                         "and eject it properly before you restore."),
+          QStringLiteral("In OneLibrary (PIONEER/rekordbox/exportLibrary.db), the last changes were not finished: "
+                         "exportLibrary.db-journal lies beside it. The backup does not hold this library, so this exact "
+                         "restore removes it, with exportLibrary.db-journal."));
+    for (const QVariant &note : notes) {
+        const QString text = note.toMap().value(QStringLiteral("text")).toString();
+        expect(!text.contains(QStringLiteral("--")) && !text.contains(QChar(0x2014)), what + "no dashes on screen",
+               text.toStdString());
+    }
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -1193,6 +1269,7 @@ int main(int argc, char **argv)
     for (int variant = 0; variant < 3; ++variant) {
         aLockedBackupLeavesTheRecordAlone(variant);
     }
+    aStickNotEjectedProperlyIsNamed();
 
     fs::remove_all(sandbox, ec);
     std::cout << (failures == 0 ? "all passed" : std::to_string(failures) + " FAILED") << std::endl;
