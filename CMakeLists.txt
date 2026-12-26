@@ -748,6 +748,7 @@ add_library(seabass_core STATIC
     src/infrastructure/paths/absence_check.cpp
     src/infrastructure/fs_remove.cpp
     src/infrastructure/no_replace_rename.cpp
+    src/infrastructure/paths/stored_name.cpp
     src/infrastructure/stick_backup/stick_tree_walker.cpp
     src/infrastructure/stick_backup/stat_diff.cpp
     src/infrastructure/stick_backup/sqlite_db_set.cpp
@@ -985,6 +986,7 @@ add_library(seabass_core_testing STATIC
     src/infrastructure/stick_backup/backup_manifest.cpp
     src/infrastructure/stick_backup/posix_archive_file.cpp
     src/infrastructure/stick_backup/restore_path_sanitizer.cpp
+    src/infrastructure/paths/stored_name.cpp
     src/infrastructure/stick_backup/stick_tree_walker.cpp
     src/infrastructure/work_counters.cpp
     src/infrastructure/sqlite_settle_copy.cpp
@@ -3136,6 +3138,19 @@ add_executable(audio_file_walk_test tests/audio_file_walk_test.cpp)
 target_include_directories(audio_file_walk_test PRIVATE src)
 target_link_libraries(audio_file_walk_test PRIVATE seabass_core)
 add_test(NAME audio_file_walk_test COMMAND audio_file_walk_test)
+
+# #489: the walk names files as the stick stores them, where a Mac lists them
+# otherwise. On a Mac also on disk images the script makes and removes.
+add_executable(walk_stored_names_test tests/walk_stored_names_test.cpp)
+target_include_directories(walk_stored_names_test PRIVATE src)
+target_link_libraries(walk_stored_names_test PRIVATE seabass_core)
+add_test(NAME walk_stored_names_test COMMAND walk_stored_names_test)
+if(APPLE)
+    foreach(volume exfat fat32)
+        add_test(NAME walk_stored_names_${volume}_test
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/macos_on_volume.sh ${volume} --foreign-names $<TARGET_FILE:walk_stored_names_test>)
+    endforeach()
+endif()
 
 # Only built when TagLib was found, same as the probe it covers.
 if(TARGET seabass_taglib)

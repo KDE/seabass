@@ -22,12 +22,6 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/restored_databases.hpp"
 
-#if defined(__APPLE__)
-#include <CoreFoundation/CoreFoundation.h>
-#include <sys/mount.h>
-#include <sys/param.h>
-#endif
-
 namespace seabass::infrastructure::stick_backup
 {
 
@@ -76,11 +70,6 @@ void notRead(TreeWalk &walk, const std::string &place, const std::error_code &ec
     if (ec != std::errc::permission_denied && ec != std::errc::operation_not_permitted) {
         walk.broken.insert(place);
     }
-}
-
-bool hasAccent(std::string_view name)
-{
-    return std::any_of(name.begin(), name.end(), [](char c) { return static_cast<unsigned char>(c) >= 0x80; });
 }
 
 // A Mac, or a test that answers for one through sameEntryForTesting.
@@ -174,42 +163,6 @@ void leaveOutNamesListedTwice(TreeWalk &walk, const fs::path &root, bool onAMac)
 namespace
 {
 
-#if defined(__APPLE__)
-// macOS lists every name on FAT32 and exFAT decomposed, but stores and opens
-// it composed (#489). APFS lists a name as it was written.
-bool listsNamesDecomposed(const fs::path &root)
-{
-    struct statfs info = {};
-    if (::statfs(root.c_str(), &info) != 0) {
-        return false;
-    }
-    const std::string_view type(info.f_fstypename);
-    return type == "msdos" || type == "exfat";
-}
-
-#endif
-
-// The name the stick stores for one its folder lists. Only a Mac on FAT32
-// and exFAT lists another (#489): composed with the table that composes every
-// key, which joins a letter and its marks and never replaces a character by
-// another, and taken only when it opens the entry the folder listed.
-std::string storedName(const fs::path &listedPath, const std::string &listed, bool listedDecomposed)
-{
-    if (!listedDecomposed || std::none_of(listed.begin(), listed.end(), [](char c) { return static_cast<unsigned char>(c) >= 0x80; })) {
-        return listed;
-    }
-    const std::string composed = application::composedPathSpelling(listed);
-    if (composed == listed) {
-        return listed;
-    }
-    const fs::path composedPath = listedPath.parent_path() / seabass::pathFromUtf8(composed);
-    if (sameEntryForTesting) {
-        return sameEntryForTesting(listedPath, composedPath) ? composed : listed;
-    }
-    std::error_code ec;
-    return fs::equivalent(listedPath, composedPath, ec) && !ec ? composed : listed;
-}
-
 void meetTestError(WalkStep step, const std::string &relativePath, std::error_code &ec)
 {
     if (!ec && walkErrorForTesting) {
@@ -220,7 +173,6 @@ void meetTestError(WalkStep step, const std::string &relativePath, std::error_co
 }  // namespace
 
 std::function<std::error_code(WalkStep, const std::string &)> walkErrorForTesting;
-std::function<bool(const fs::path &, const fs::path &)> sameEntryForTesting;
 
 bool TreeWalk::couldNotLookAt(std::string_view relativePath) const
 {
@@ -387,11 +339,7 @@ TreeWalk walkStickTree(const fs::path &root, application::CancellationToken canc
     // names clean: lexically_relative() would otherwise have to reconcile
     // a \\?\ prefix that appears partway down the tree against a root
     // that does not have one.
-#if defined(__APPLE__)
-    const bool listedDecomposed = sameEntryForTesting || listsNamesDecomposed(rootNormalized);
-#else
-    const bool listedDecomposed = static_cast<bool>(sameEntryForTesting);
-#endif
+    const bool listedDecomposed = listsNamesDecomposed(rootNormalized);
     std::vector<WalkLevel> stack;
     {
         auto reader = std::make_unique<DirectoryReader>(rootNormalized, ec);

@@ -41,6 +41,12 @@ bool isAudioExtension(const std::string &path);
 // is a link (or on Windows a junction) is not walked, and the result
 // says so in `rootIsLink` (#179).
 //
+// Files are named as the stick stores them, folders below `root` too: a Mac
+// lists an accented name on FAT32 and exFAT decomposed while the stick holds
+// it composed (#489, paths/stored_name.hpp), and callers write these names
+// into libraries. Two names in one folder that a Mac lists alike keep the
+// listed name (#477).
+//
 // Unreadable entries are skipped rather than aborting the walk -- one
 // bad directory on a real stick should not lose the other 2000 files --
 // but see `incomplete` on the result, which callers must respect.

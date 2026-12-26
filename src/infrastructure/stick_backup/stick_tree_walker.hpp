@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "application/ports/cancellation_token.hpp"
+#include "infrastructure/paths/stored_name.hpp"
 
 namespace seabass::infrastructure::stick_backup
 {
@@ -123,13 +124,11 @@ extern std::function<std::error_code(WalkStep step, const std::string &relativeP
 // the sorted entries of the stick at `root`.
 void leaveOutNamesListedTwice(TreeWalk &walk, const std::filesystem::path &root, bool onAMac);
 
-// Test seam, unset in the app: whether the composed spelling of a listed name
-// opens the same entry as the listed one, as macOS answers it for a FAT32 or
-// exFAT stick (#489), or whether two listed names open one entry (#487). Set,
-// the walk acts as on a Mac: every folder counts as listing names
-// decomposed, and a listed accented name that is not found is one it
+// Set by a test (paths/stored_name.hpp), the walk acts as on a Mac: every
+// folder counts as listing names decomposed (#489), two listed names may open
+// one entry (#487), and a listed accented name that is not found is one it
 // cannot read.
-extern std::function<bool(const std::filesystem::path &listed, const std::filesystem::path &composed)> sameEntryForTesting;
+using infrastructure::sameEntryForTesting;
 
 // Unix seconds from a std::filesystem timestamp, truncated toward zero.
 std::int64_t toUnixSeconds(std::filesystem::file_time_type time);
