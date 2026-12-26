@@ -1507,7 +1507,6 @@ bool FilesystemBackupStore::restoreFromArchive(const fs::path &recordDir, const 
             return false;
         }
         ++*filesWritten;
-        afterFile();
         constexpr std::int64_t Year2000 = 946'684'800;
         const std::int64_t recorded = opened.reader->entries()[index].mtimeUnix;
         if (recorded > Year2000) {
@@ -1565,6 +1564,13 @@ bool FilesystemBackupStore::restoreFromArchive(const fs::path &recordDir, const 
                 }
             }
         }
+        // Said only now, with everything about this file done: its time
+        // set back and, for a database, the old -wal, -shm and -journal
+        // beside it gone. The caller flushes the stick's log and talks to
+        // the page here; said right after the write, a restored database
+        // lay beside the old log for that much longer, and a stick pulled
+        // then is #480's damage.
+        afterFile();
     }
     return true;
 }
@@ -2327,6 +2333,7 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id, bool onlyCha
     for (std::size_t i = 0; restored && i < manifest.absent.size(); ++i) {
         const fs::path target = resolveRecordedPath(manifest.absent[i]);
         if (keep.contains(application::normalizedPathKey(pathToUtf8(target)))) {
+            afterFile();  // kept is done too: the last step says all of them
             continue;
         }
         if (beforeRemovalHook()) {
@@ -2338,6 +2345,7 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id, bool onlyCha
             // pulled stick and a file still on it. removeEntry() answers
             // "gone" for both; the record on the stick tells them apart.
             if (recordStillThere(dir)) {
+                afterFile();
                 continue;
             }
             m_lastRestoreError = removalLostStick(manifest.absent[i], target);

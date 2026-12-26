@@ -2002,6 +2002,48 @@ int main()
         std::cout << "case 31 (what a failed save changed goes back, without more room) OK\n";
     }
 
+    // The progress a restore reports for a file is said only when
+    // everything about that file is done (#482): its time set back and,
+    // for a database, the old -wal beside it removed. The caller flushes
+    // the stick's log there; said earlier, a restored database lies
+    // beside the old log for longer, and a pull then is #480's damage.
+    {
+        const auto toUnixSeconds = [](fs::file_time_type time) {
+            return std::chrono::duration_cast<std::chrono::seconds>(
+                       seabass::infrastructure::toSystemClock(time).time_since_epoch())
+                .count();
+        };
+        const fs::path dir = root / "progress";
+        FilesystemBackupStore store(pathToUtf8(dir / "Seabass" / "backups"));
+        const fs::path db = dir / "exportLibrary.db";
+        const fs::path wal = dir / "exportLibrary.db-wal";
+        writeFile(db, "generation 1");
+        fs::last_write_time(db, seabass::infrastructure::toFileClock(
+                                    std::chrono::system_clock::time_point{std::chrono::seconds(1'483'254'692)}));
+        auto record = store.backup({pathToUtf8(db)}, "sync");
+        writeFile(db, "generation 2");
+        writeFile(wal, "frames from generation 2");
+        std::size_t calls = 0;
+        bool walGone = false;
+        bool timeBack = false;
+        store.setRestoreProgress([&](std::size_t done, std::size_t total) {
+            ++calls;
+            if (done == 1 && total == 1) {
+                walGone = !fs::exists(wal);
+                timeBack = toUnixSeconds(fs::last_write_time(db)) == 1'483'254'692;
+            }
+        });
+        assert(store.restore(record.id));
+        assert(readFile(db) == "generation 1");
+        if (calls != 1 || !walGone || !timeBack) {
+            std::cerr << "FAILED: restore progress said before the file was done: " << calls << " calls, old -wal "
+                      << (walGone ? "gone" : "still there") << ", time " << (timeBack ? "back" : "not back") << '\n';
+            return 1;
+        }
+        fs::remove_all(dir);
+        std::cout << "case 32 (restore progress is said when the file is done, old -wal gone, time back) OK\n";
+    }
+
     std::cout << "all cases passed\n";
     return 0;
 }
