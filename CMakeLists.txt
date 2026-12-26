@@ -5167,6 +5167,16 @@ if(TARGET seabass_edit)
         set_tests_properties(carry_on_interrupted_save_test_${part} PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 1200)
     endforeach()
 
+    # Undo Last Save right after a save to Engine: m.db's own time is no other program's write (#491, #492).
+    add_executable(engine_undo_after_save_test tests/engine_undo_after_save_test.cpp)
+    target_include_directories(engine_undo_after_save_test PRIVATE src tests)
+    target_link_libraries(engine_undo_after_save_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core Qt6::Concurrent Qt6::Qml Qt6::Test DjInterop SQLite::SQLite3)
+    if(NOT WIN32)
+        target_link_libraries(engine_undo_after_save_test PRIVATE ${CMAKE_DL_LIBS})
+    endif()
+    add_test(NAME engine_undo_after_save_test COMMAND engine_undo_after_save_test)
+    set_tests_properties(engine_undo_after_save_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 300)
+
     # #102: one hot cue pad set, moved or cleared in all three libraries of
     # a copy of the fixture, refused, rolled back, pulled and undone.
     add_executable(cue_pad_change_test tests/cue_pad_change_test.cpp)
