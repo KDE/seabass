@@ -841,6 +841,21 @@ infrastructure::cleanup::PendingDeletion orphan(const Stick &stick, const std::s
     return entry;
 }
 
+// The file a track uses, on that list: Free Up Space leaves it.
+infrastructure::cleanup::PendingDeletion usedFile(const Stick &stick)
+{
+    fs::create_directories(pathFromUtf8(stick.file).parent_path());
+    std::ofstream(pathFromUtf8(stick.file), std::ios::binary) << std::string(Mib, 'a');
+    infrastructure::cleanup::PendingDeletion entry;
+    entry.format = "rekordbox";
+    entry.filePath = stick.file;
+    entry.fileSizeBytes = Mib;
+    infrastructure::cleanup::PendingDeletionManifest(
+        pathToUtf8(infrastructure::paths::stickPendingDeletions(stick.root)), pathToUtf8(stick.root))
+        .append(entry);
+    return entry;
+}
+
 using Orphans = std::vector<infrastructure::cleanup::PendingDeletion>;
 
 bool isThere(const infrastructure::cleanup::PendingDeletion &entry)
@@ -936,12 +951,7 @@ void earlierCutOffAtZero()
         }
     }
     const Orphans files{orphan(stick, "orphan one.mp3"), orphan(stick, "orphan two.mp3")};
-    infrastructure::cleanup::PendingDeletion used = files.front();
-    used.filePath = stick.file;
-    std::ofstream(pathFromUtf8(stick.file), std::ios::binary) << std::string(Mib, 'a');
-    infrastructure::cleanup::PendingDeletionManifest(
-        pathToUtf8(infrastructure::paths::stickPendingDeletions(stick.root)), pathToUtf8(stick.root))
-        .append(used);
+    const infrastructure::cleanup::PendingDeletion used = usedFile(stick);
     check(!ids.empty() && backup::noteSaveInProgress(stick.backups(), ids), name + ": the note is written");
     {
         const Editing editing(stick, name);
@@ -965,6 +975,46 @@ void earlierCutOffAtZero()
     check(!isThere(files.front()) && isThere(files.back()), name + ": pulled after the first file: " + pulled);
     const Editing again(stick, name);
     check(!again.session->canUndo() && !again.session->interruptedSave(), name + ": no undo is offered afterwards");
+}
+
+// Free Up Space without a copy that then has nothing to remove leaves the undo
+// of the save before it: an earlier save's (`cutOff` false), and the repair of
+// one that never finished.
+void earlierUndoStays(bool cutOff)
+{
+    const std::string name = cutOff ? "earlier-cut-off-stays" : "earlier-save-stays";
+    Stick stick(name);
+    const Orphans files{usedFile(stick)};
+    const auto before = stick.contents();
+    std::vector<std::string> ids;
+    if (cutOff) {
+        withPlaylist(stick);
+        for (const auto &entry : fs::directory_iterator(pathFromUtf8(stick.backups()))) {
+            if (entry.is_directory()) {
+                ids.push_back(pathToUtf8(entry.path().filename()));
+            }
+        }
+        check(!ids.empty() && backup::noteSaveInProgress(stick.backups(), ids), name + ": the note is written");
+    }
+    Editing editing(stick, name);
+    if (!cutOff) {
+        check(editing.session->stage(rating(stick)), name + ": the rating is staged");
+        const std::string first = editing.save();
+        check(first.empty(), name + ": the earlier save is in: " + first);
+    }
+    check(editing.session->canUndo() && editing.session->interruptedSave() == cutOff, name + ": it can be undone");
+    check(editing.session->stage(std::make_unique<DeletePendingFilesChange>(stick.pioneerQ(), files)), name + ": staged");
+    const int records = stick.records();
+    stick.leave(0);
+    const std::string error = editing.save();
+    check(error.empty() && isThere(files.front()) && stick.records() == records,
+          name + ": saved without a copy, and nothing removed: " + error);
+    check(editing.session->canUndo() && editing.session->interruptedSave() == cutOff, name + ": it can still be undone");
+    check(backup::interruptedSaveRecords(stick.backups()) == ids, name + ": the note on the stick is as it was");
+    stick.makeRoom();
+    const std::string undone = editing.undo();
+    check(undone.empty(), name + ": undone: " + undone);
+    same(before, stick.contents(), name + ": undone");
 }
 
 // What the page says before Save about the copy, and what Save then does, go
@@ -1913,6 +1963,8 @@ int main(int argc, char **argv)
              {"earlier-save-zero", earlierSaveAtZero},
              {"earlier-failure-zero", earlierSaveThenFailureAtZero},
              {"earlier-cut-off-zero", earlierCutOffAtZero},
+             {"earlier-save-stays-zero", [] { earlierUndoStays(false); }},
+             {"earlier-cut-off-stays-zero", [] { earlierUndoStays(true); }},
              {"said-before-save", saidBeforeSave},
              {"tight-rating", [&] { tight("tight-rating", rating, false); }},
              {"tight-playlist", [&] { tight("tight-playlist", playlistAdd, true); }},
