@@ -26,10 +26,14 @@
 // #489 and #487 on a stick made on Linux, in folders of their own: "casepair"
 // holds CAFE.mp3 with a composed capital E acute beside cafe.mp3 with a
 // decomposed small one, which this Mac's case-blind drivers cannot keep apart;
-// "dotbelow" holds U+00EA U+0323, which this Mac lists and cannot open. No
-// song is lost or taken for another: the backup leaves out what it cannot
-// read and says so, an update keeps the earlier copies, and a restore refuses
-// the two that would land on one file.
+// "dotbelow" holds U+00EA U+0323, which this Mac lists with its marks in
+// another order and opens: it is backed up whole, under the name as stored.
+// U+FB2C, which this Mac lists and cannot open, is in "shin" alone, in
+// "shinfolder" in a folder Björk stored composed (listed decomposed, and
+// opened), and in "shindecomposed" in a folder stored decomposed (listed, and
+// not opened). No song is lost or taken for another: the backup leaves out
+// what it cannot read and says so, an update keeps the earlier copies, and a
+// restore refuses the two that would land on one file.
 
 #include <algorithm>
 #include <cstdlib>
@@ -95,6 +99,12 @@ const std::string CaseLowerPlaceholder = "Cazex.mp3";
 // U+00EA U+0323: composed, with a mark the composed letter does not hold.
 const std::string DotBelow = "\xc3\xaa\xcc\xa3.mp3";
 const std::string DotBelowPlaceholder = "Edotx.mp3";
+// U+FB2C, under the placeholder the signs use; and a folder stored decomposed.
+const std::string Shin = "\xef\xac\xac.mp3";
+const std::string ShinListed = "\xd7\xa9\xd6\xbc\xd7\x81";  // its first letter and marks, as macOS lists it
+const std::string FolderComposed = "Bj\xc3\xb6rk";
+const std::string FolderDecomposed = "Bjo\xcc\x88rk";
+const std::string FolderDecomposedPlaceholder = "Bjorky";
 const std::string WrittenHere = "Contents/Beyonc\xc3\xa9/Caf\xc3\xa9.mp3";
 // A sign our table composes, as "=" and U+0338, which a Mac is thought not to
 // list decomposed: written here, it is backed up as the stick stores it.
@@ -302,6 +312,15 @@ void prepare(const fs::path &volume)
     write(volume / "casepair" / "Contents" / CaseUpperPlaceholder, "upper's bytes");
     write(volume / "casepair" / "Contents" / CaseLowerPlaceholder, "lower's bytes");
     write(volume / "dotbelow" / "Contents" / DotBelowPlaceholder, "dot below");
+    for (const char *name : {"shin", "shinfolder", "shindecomposed"}) {
+        write(volume / name / "Contents" / "plain.mp3", "plain");
+        write(volume / name / "PIONEER" / "rekordbox" / "export.pdb", "pdb");
+    }
+    write(volume / "shin" / "Contents" / NeverComposed.first, "shin");
+    write(volume / "shinfolder" / "Contents" / pathFromUtf8(FolderComposed) / NeverComposed.first, "shin in a folder");
+    write(volume / "shinfolder" / "Contents" / pathFromUtf8(FolderComposed) / "a.mp3", "a");
+    write(volume / "shindecomposed" / "Contents" / FolderDecomposedPlaceholder / NeverComposed.first, "shin in a folder");
+    write(volume / "shindecomposed" / "Contents" / FolderDecomposedPlaceholder / "a.mp3", "a");
 }
 
 std::string hex(const std::string &text)
@@ -446,34 +465,76 @@ void runCasePair(const fs::path &volume)
            "casepair restore: only the plain file is written: " + std::to_string(musicBelow(out / "Contents")) + " entries");
 }
 
-// (b) U+00EA U+0323, which macOS lists decomposed and then does not find.
+// (b) U+00EA U+0323: macOS lists it as 65 cc 82 cc a3 and opens it, and
+// storedName() composes that back to the stick's own c3 aa cc a3.
 void runDotBelow(const fs::path &volume)
 {
     const fs::path stick = volume / "dotbelow";
-    const std::string stored = "Contents/" + DotBelow;
+    const Files whole{{"Contents/plain.mp3", "plain"}, {"Contents/" + DotBelow, "dot below"}};
     listForTheRecord("dotbelow", stick / "Contents");
 
     const fs::path first = archiveFor("dotbelow-first");
     const auto made = application::BackupStick::execute(optionsFor(stick, first));
     const Held a = holds(first);
     report("dotbelow first", made, a);
-    expect(a.files == Files{{"Contents/plain.mp3", "plain"}}, "dotbelow first: only what could be read: " + listed(a.files));
-    expect(made.partOfStickNotRead && a.status == BackupStatus::PartialSkipped, "dotbelow first: incomplete");
-    expect(std::any_of(made.warnings.begin(), made.warnings.end(),
-                       [](const std::string &w) {
-                           return w.starts_with("Contents/") && w.find("this Mac cannot open it") != std::string::npos
-                               && w.find("Windows or Linux") != std::string::npos;
-                       }),
-           "dotbelow first: it is named, with what to do");
+    expect(a.files == whole, "dotbelow first: whole, the name as stored: " + listed(a.files));
+    expect(!made.partOfStickNotRead && a.status == BackupStatus::Complete && made.warnings.empty(), "dotbelow first: complete");
 
-    const Files linux{{"Contents/plain.mp3", "plain"}, {stored, "dot below"}};
     const fs::path update = archiveFor("dotbelow-update");
-    backupFromElsewhere(update, linux);
+    backupFromElsewhere(update, whole);
     const auto updated = application::BackupStick::execute(optionsFor(stick, update));
     const Held b = holds(update);
     report("dotbelow update", updated, b);
-    expect(b.files == linux, "dotbelow update: the earlier copy is kept: " + listed(b.files));
-    expect(updated.partOfStickNotRead && b.status == BackupStatus::PartialSkipped, "dotbelow update: incomplete");
+    expect(b.files == whole, "dotbelow update: whole, the name as stored: " + listed(b.files));
+    expect(!updated.partOfStickNotRead && b.status == BackupStatus::Complete && updated.warnings.empty(),
+           "dotbelow update: complete");
+}
+
+// U+FB2C, which macOS lists and cannot open: a first backup leaves it out and
+// names it (the walk's could-not-look branch), and an update over a Linux
+// computer's backup keeps the earlier copy (TreeWalk::couldNotLookAt).
+void runUnopened(const fs::path &volume, const std::string &what, const Files &linux, const Files &readable,
+                 const std::string &named)
+{
+    const fs::path stick = volume / what;
+    listForTheRecord(what, stick / "Contents");
+    const fs::path first = archiveFor(what + "-first");
+    const auto made = application::BackupStick::execute(optionsFor(stick, first));
+    const Held a = holds(first);
+    report(what + " first", made, a);
+    expect(a.files == readable, what + " first: only what could be read: " + listed(a.files));
+    expect(made.partOfStickNotRead && a.status == BackupStatus::PartialSkipped, what + " first: incomplete");
+    expect(std::any_of(made.warnings.begin(), made.warnings.end(),
+                       [&](const std::string &w) {
+                           return w.starts_with(named) && w.find("this Mac cannot open it") != std::string::npos
+                               && w.find("Windows or Linux") != std::string::npos;
+                       }),
+           what + " first: " + hex(named) + "is named, with what to do");
+
+    const fs::path update = archiveFor(what + "-update");
+    backupFromElsewhere(update, linux);
+    const auto updated = application::BackupStick::execute(optionsFor(stick, update));
+    const Held b = holds(update);
+    report(what + " update", updated, b);
+    expect(b.files == linux, what + " update: the earlier copies are kept: " + listed(b.files));
+    expect(updated.partOfStickNotRead && b.status == BackupStatus::PartialSkipped, what + " update: incomplete");
+}
+
+void runShin(const fs::path &volume)
+{
+    const std::string plain = "Contents/plain.mp3";
+    runUnopened(volume, "shin", {{plain, "plain"}, {"Contents/" + Shin, "shin"}}, {{plain, "plain"}}, "Contents/" + ShinListed);
+    // The folder opens, listed decomposed and backed up as stored; the name
+    // in it does not, and is kept by the rule for a folder holding a name
+    // this Mac could not read.
+    const std::string folder = "Contents/" + FolderComposed + "/";
+    runUnopened(volume, "shinfolder", {{plain, "plain"}, {folder + Shin, "shin in a folder"}, {folder + "a.mp3", "a"}},
+                {{plain, "plain"}, {folder + "a.mp3", "a"}}, folder + ShinListed);
+    // The folder itself does not open: all of it is left out, and kept.
+    const std::string decomposed = "Contents/" + FolderDecomposed;
+    runUnopened(volume, "shindecomposed",
+                {{plain, "plain"}, {decomposed + "/" + Shin, "shin in a folder"}, {decomposed + "/a.mp3", "a"}},
+                {{plain, "plain"}}, decomposed + ": ");
 }
 
 // #478 on this Mac's own FAT32 or exFAT: a backup made on Linux, restored
@@ -657,6 +718,7 @@ void run(const fs::path &volume)
     runRestoreOnly(volume);
     runCasePair(volume);
     runDotBelow(volume);
+    runShin(volume);
 }
 
 void verify(const fs::path &volume)
@@ -670,10 +732,14 @@ void verify(const fs::path &volume)
     for (const auto &[placeholder, name] : Signs) {
         expect(read(volume / "signs" / "Contents" / placeholder) == placeholder, std::string("signs: on the stick as it was: ") + placeholder);
     }
+    const std::string shin = NeverComposed.first;
     for (const auto &[stick, placeholder, content] :
          {std::tuple{"casepair", CaseUpperPlaceholder, "upper's bytes"}, std::tuple{"casepair", CaseLowerPlaceholder, "lower's bytes"},
-          std::tuple{"dotbelow", DotBelowPlaceholder, "dot below"}}) {
-        expect(read(volume / stick / "Contents" / placeholder) == content,
+          std::tuple{"dotbelow", DotBelowPlaceholder, "dot below"}, std::tuple{"shin", shin, "shin"},
+          std::tuple{"shinfolder", FolderComposed + "/" + shin, "shin in a folder"},
+          std::tuple{"shindecomposed", FolderDecomposedPlaceholder + "/" + shin, "shin in a folder"},
+          std::tuple{"shindecomposed", FolderDecomposedPlaceholder + "/a.mp3", "a"}}) {
+        expect(read(volume / stick / "Contents" / pathFromUtf8(placeholder)) == content,
                std::string(stick) + ": on the stick as it was: " + placeholder);
     }
 }

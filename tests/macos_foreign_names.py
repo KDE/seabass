@@ -23,6 +23,8 @@ PAIRS.update({'Angx.mp3': '\u212b.mp3', 'Ohmx.mp3': '\u2126.mp3', 'Fa19x.mp3': '
 # #489, #487: beside CAF\u00c9.mp3, the same name in small letters with the
 # accent decomposed, and U+00EA U+0323, which a Mac lists and cannot open.
 PAIRS.update({'Cazex.mp3': 'cafe\u0301.mp3', 'Edotx.mp3': '\u00ea\u0323.mp3'})
+# A folder named with the accent decomposed (Shinx.mp3 goes inside it too).
+PAIRS.update({'Bjorky': 'Bjo\u0308rk'})
 SIZE = 200 * 1024 * 1024
 
 
