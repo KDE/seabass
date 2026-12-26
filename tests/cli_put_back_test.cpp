@@ -370,11 +370,12 @@ void readyToSync(Stick &stick)
     testing::giveRowsASampleRate(stick.engine);
 }
 
-void oneLibraryRefusesCues(const Stick &stick)
+// Every cue, or those `when` says.
+void oneLibraryRefusesCues(const Stick &stick, const std::string &when = {})
 {
     for (const std::string on : {"INSERT", "UPDATE"}) {
-        testing::execOnOneLibrary(pathToUtf8(stick.root), "CREATE TRIGGER seabass_test_no_" + on + " BEFORE " + on
-                                                              + " ON cue BEGIN SELECT RAISE(ABORT, 'refused by the test'); END;");
+        testing::execOnOneLibrary(pathToUtf8(stick.root), "CREATE TRIGGER seabass_test_no_" + on + " BEFORE " + on + " ON cue "
+                                                              + when + " BEGIN SELECT RAISE(ABORT, 'refused by the test'); END;");
     }
 }
 
@@ -394,6 +395,55 @@ void syncOneLibraryFails()
     });
     const Run run = runCli(stick, Sync);
     check(written > 0 && engineWritten, "the other two libraries were written first");
+    putBack(stick, before, run);
+}
+
+// sync writes OneLibrary in two places: what it wrote to DeviceLibrary goes
+// into OneLibrary's copy of it, and a track only OneLibrary lists is written
+// by itself. Refuses one of them, so that the other cannot stand in for it.
+void syncOneOneLibraryWriteFails(bool ownRow)
+{
+    Stick stick;
+    readyToSync(stick);
+    std::string own;
+    for (const domain::Track &row :
+         infrastructure::onelibrary::OneLibraryReader(pathToUtf8(stick.pioneer), infrastructure::ReadFor::Writing).readTracks()) {
+        if (row.filename == "efd3b8.mp3") {
+            own += (own.empty() ? "" : ", ") + row.sourceId;
+        }
+    }
+    check(!own.empty(), "the fixture's track that only OneLibrary lists");
+    oneLibraryRefusesCues(stick, "WHEN NEW.content_id " + std::string(ownRow ? "IN (" : "NOT IN (") + own + ")");
+    const auto before = stick.contents();
+    const Run run = runCli(stick, Sync);
+    check(run.said.find(ownRow ? "could not write cues to OneLibrary for \"efd3b8.mp3\"" : "could not mirror the cues of \"")
+              != std::string::npos,
+          "it says what failed");
+    putBack(stick, before, run);
+}
+
+void syncMirrorFails()
+{
+    syncOneOneLibraryWriteFails(false);
+}
+
+void syncOneLibraryRowFails()
+{
+    syncOneOneLibraryWriteFails(true);
+}
+
+// Engine is written first: when it refuses, the others are not begun.
+void syncEngineFails()
+{
+    Stick stick;
+    readyToSync(stick);
+    stick.engineSql("CREATE TRIGGER seabass_test_refuse BEFORE UPDATE ON PerformanceData "
+                    "BEGIN SELECT RAISE(ABORT, 'refused by the test'); END;");
+    const auto before = stick.contents();
+    int written = 0;
+    infrastructure::rekordbox::RekordboxCueWriter::setAfterWriteForTesting([&](const std::string &) { ++written; });
+    const Run run = runCli(stick, Sync);
+    check(written == 0, "nothing was written to rekordbox after it");
     putBack(stick, before, run);
 }
 
@@ -852,6 +902,9 @@ int main(int argc, char **argv)
 {
     const std::map<std::string, std::function<void()>> cases{
         {"sync_onelibrary_fails", syncOneLibraryFails},
+        {"sync_mirror_fails", syncMirrorFails},
+        {"sync_onelibrary_row_fails", syncOneLibraryRowFails},
+        {"sync_engine_fails", syncEngineFails},
         {"sync_analysis_file_fails", syncAnalysisFileFails},
         {"sync_damaged_tracks", syncDamagedTracks},
         {"sync_damaged_engine_rows", syncDamagedEngineRows},

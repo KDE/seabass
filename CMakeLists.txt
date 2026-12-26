@@ -8352,7 +8352,7 @@ endif()
 if(TARGET seabass_audio_qt)
     target_link_libraries(cli_put_back_test PRIVATE seabass_audio_qt)
 endif()
-foreach(_case sync_onelibrary_fails sync_analysis_file_fails sync_damaged_tracks sync_damaged_engine_rows
+foreach(_case sync_onelibrary_fails sync_mirror_fails sync_onelibrary_row_fails sync_engine_fails sync_analysis_file_fails sync_damaged_tracks sync_damaged_engine_rows
         sync_put_back_fails sync_two_sticks sync_two_sticks_one_put_back_fails sync_no_room
         sync_after_unfinished_save sync_forced consolidate_fails consolidate_no_room
         consolidate_room_to_the_byte consolidate_one_byte_short
