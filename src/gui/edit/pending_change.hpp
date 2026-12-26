@@ -259,6 +259,9 @@ public:
     // file a moved-file repair takes back, the kept analysis a restore puts
     // back. Free Up Space leaves them alone while the change is staged
     // (#471). Empty for a change that reads nothing Free Up Space removes.
+    // Files, not folders: a place Free Up Space removes is spared when one
+    // of these is that place or inside it, so a folder named here would not
+    // spare the files in it.
     virtual QStringList stickPlacesNeeded() const { return {}; }
 
     // Every file this change will overwrite, if it can say so before it

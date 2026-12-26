@@ -45,7 +45,6 @@
 #include <set>
 #include <string>
 #include <system_error>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -1582,18 +1581,10 @@ void freeUpSparesRelinkKept()
     freeUpLeavesKeptOf(name, stick, editing, kept, id);
 }
 
-// The relocate as the controller makes it, with the library it repairs; by
-// its finding and file alone where it takes no library (before #471's
-// review: it could not tell where its kept analyses are).
-template<typename Change = RelocateMovedFileChange>
+// The relocate as the controller makes it, with the library it repairs.
 std::unique_ptr<PendingChange> relocate(const Stick &stick, domain::MovedFileFinding finding, domain::Track file)
 {
-    if constexpr (std::is_constructible_v<Change, domain::MovedFileFinding, domain::Track, QString>) {
-        return std::make_unique<Change>(std::move(finding), std::move(file), stick.pioneerQ());
-    } else {
-        (void)stick;
-        return std::make_unique<Change>(std::move(finding), std::move(file));
-    }
+    return std::make_unique<RelocateMovedFileChange>(std::move(finding), std::move(file), stick.pioneerQ());
 }
 
 // Library Health's default repair moves the file back to the name its kept

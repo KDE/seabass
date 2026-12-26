@@ -90,6 +90,43 @@ std::string trackKeyOf(const std::string &file, const std::string &stickRoot)
     return stickRoot.empty() ? std::string() : analysisLedgerKeyOf(file, stickRoot);
 }
 
+// What Seabass keeps of a track by its key: rekordbox's kept analysis and
+// its record, and the player's kept analysis; the places only, there or not.
+std::vector<std::string> keptFilesOf(const std::string &stickRoot, const std::string &key)
+{
+    std::vector<std::string> files;
+    for (const std::string &kept : {keptRekordboxAnalysisFileOf(stickRoot, key),
+                                    keptRekordboxRecordFileOf(stickRoot, key), keptEngineAnalysisFileOf(stickRoot, key)}) {
+        if (!kept.empty()) {
+            files.push_back(kept);
+        }
+    }
+    return files;
+}
+
+// The kept files a relink carries from the old keys to the new one, each
+// old key's beside the new key's. One list for the backup and for Free Up
+// Space (#471), so the two cannot drift apart.
+std::vector<std::string> keptFilesCarried(const std::string &stickRoot, const std::vector<std::string> &oldKeys,
+                                          const std::string &newKey)
+{
+    std::vector<std::string> files;
+    if (newKey.empty()) {
+        return files;
+    }
+    for (const std::string &oldKey : oldKeys) {
+        for (const std::string &kept :
+             {keptRekordboxAnalysisFileOf(stickRoot, oldKey), keptRekordboxAnalysisFileOf(stickRoot, newKey),
+              keptRekordboxRecordFileOf(stickRoot, oldKey), keptRekordboxRecordFileOf(stickRoot, newKey),
+              keptEngineAnalysisFileOf(stickRoot, oldKey), keptEngineAnalysisFileOf(stickRoot, newKey)}) {
+            if (!kept.empty()) {
+                files.push_back(kept);
+            }
+        }
+    }
+    return files;
+}
+
 bool existsAt(const std::string &file)
 {
     std::error_code ec;
@@ -223,9 +260,34 @@ std::string relinkRefusalFor(const QString &pioneerRoot, const domain::MovedFile
 
 // ---- Repair A ----------------------------------------------------------
 
-RelocateMovedFileChange::RelocateMovedFileChange(domain::MovedFileFinding finding, domain::Track file)
-    : m_finding(std::move(finding)), m_file(std::move(file))
+RelocateMovedFileChange::RelocateMovedFileChange(domain::MovedFileFinding finding, domain::Track file,
+                                                 QString libraryPath)
+    : m_finding(std::move(finding)), m_file(std::move(file)), m_libraryPath(std::move(libraryPath))
 {
+}
+
+QStringList RelocateMovedFileChange::stickPlacesNeeded() const
+{
+    QStringList places{QString::fromStdString(m_file.filePath)};
+    const std::string root = m_libraryPath.isEmpty()
+        ? std::string()
+        : infrastructure::paths::normalStickRootForCatalogPath(m_libraryPath.toStdString());
+    std::set<std::string> keys;
+    const auto add = [&](const std::string &file) {
+        if (const std::string key = trackKeyOf(file, root); !key.empty()) {
+            keys.insert(key);
+        }
+    };
+    add(m_finding.expectedPath);
+    for (const auto &row : m_finding.rows) {
+        add(row.filePath);
+    }
+    for (const std::string &key : keys) {
+        for (const std::string &kept : keptFilesOf(root, key)) {
+            places << QString::fromStdString(kept);
+        }
+    }
+    return places;
 }
 
 QString RelocateMovedFileChange::id() const
@@ -447,15 +509,10 @@ std::vector<BackupTarget> RelinkMovedFileChange::filesToBackup(SaveContext &ctx)
     const std::string root = stickRoot();
     const std::string newKey = trackKeyOf(m_file.filePath, root);
     if (!newKey.empty()) {
+        for (const std::string &kept : keptFilesCarried(root, oldKeys(), newKey)) {
+            targets.push_back({kept, RelinkLabel, true});
+        }
         for (const std::string &oldKey : oldKeys()) {
-            for (const std::string &kept :
-                 {keptRekordboxAnalysisFileOf(root, oldKey), keptRekordboxAnalysisFileOf(root, newKey),
-                  keptRekordboxRecordFileOf(root, oldKey), keptRekordboxRecordFileOf(root, newKey),
-                  keptEngineAnalysisFileOf(root, oldKey), keptEngineAnalysisFileOf(root, newKey)}) {
-                if (!kept.empty()) {
-                    targets.push_back({kept, RelinkLabel, true});
-                }
-            }
             for (const std::string &key : {oldKey, newKey}) {
                 const fs::path origins = infrastructure::local::cueOriginsFile(pathFromUtf8(root), key);
                 if (const auto target = cueOriginsBackupTargetAt(pathToUtf8(origins), RelinkLabel)) {
@@ -471,6 +528,16 @@ std::vector<BackupTarget> RelinkMovedFileChange::filesToBackup(SaveContext &ctx)
         }
     }
     return targets;
+}
+
+QStringList RelinkMovedFileChange::stickPlacesNeeded() const
+{
+    QStringList places{QString::fromStdString(m_file.filePath)};
+    const std::string root = stickRoot();
+    for (const std::string &kept : keptFilesCarried(root, oldKeys(), trackKeyOf(m_file.filePath, root))) {
+        places << QString::fromStdString(kept);
+    }
+    return places;
 }
 
 std::string RelinkMovedFileChange::stickRoot() const

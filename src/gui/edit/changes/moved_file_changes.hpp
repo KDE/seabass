@@ -32,7 +32,10 @@ QString movedFileChangeId(const std::string &expectedPath);
 class RelocateMovedFileChange : public PendingChange
 {
 public:
-    RelocateMovedFileChange(domain::MovedFileFinding finding, domain::Track file);
+    // `libraryPath`: the stick's PIONEER or Engine Library folder, where the
+    // track's kept analyses are found (stickPlacesNeeded()); empty, none is
+    // named.
+    RelocateMovedFileChange(domain::MovedFileFinding finding, domain::Track file, QString libraryPath = QString());
 
     QString id() const override;
     QString owner() const override;
@@ -44,13 +47,16 @@ public:
     // The file it moves, found on the stick. Not the path the rows expect:
     // that is spelled as the catalog wrote it, maybe on another computer.
     QStringList targetPaths() const override { return {QString::fromStdString(m_file.filePath)}; }
-    // Free Up Space lists an unused file a moved file may well be (#471).
-    QStringList stickPlacesNeeded() const override { return {QString::fromStdString(m_file.filePath)}; }
+    // Free Up Space lists an unused file a moved file may well be (#471),
+    // and the kept analyses of the track under the name it goes back to (and
+    // the rows' spellings of it) as kept for a track no longer on the stick.
+    QStringList stickPlacesNeeded() const override;
     ChangeOutcome apply(SaveContext &ctx) override;
 
 private:
     domain::MovedFileFinding m_finding;
     domain::Track m_file;
+    QString m_libraryPath;
 };
 
 // Repair B: every catalog row pointed at the file where it is now.
@@ -95,8 +101,10 @@ public:
     QString verb() const override;
     QStringList formatsTouched() const override;
     QStringList targetPaths() const override { return {m_pioneerRoot, m_enginePath}; }
-    // The file the rows are pointed at, unused until then (#471).
-    QStringList stickPlacesNeeded() const override { return {QString::fromStdString(m_file.filePath)}; }
+    // The file the rows are pointed at, unused until then, and the kept
+    // analyses it carries to the new name, which Free Up Space lists as kept
+    // for a track no longer on the stick until it has (#471).
+    QStringList stickPlacesNeeded() const override;
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
     ChangeOutcome apply(SaveContext &ctx) override;
 

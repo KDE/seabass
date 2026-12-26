@@ -4478,7 +4478,8 @@ bool LibraryConsistencyController::stageMovedFile(const MovedFileEntry &entry, b
     if (relink) {
         change = std::make_unique<RelinkMovedFileChange>(m_rekordboxPath, m_enginePath, entry.finding, one->file);
     } else {
-        change = std::make_unique<RelocateMovedFileChange>(entry.finding, one->file);
+        change = std::make_unique<RelocateMovedFileChange>(entry.finding, one->file,
+                                                           m_rekordboxPath.isEmpty() ? m_enginePath : m_rekordboxPath);
     }
     if (!m_session->stage(std::move(change))) {
         return false;  // the session reported the lock refusal; the page shows it
