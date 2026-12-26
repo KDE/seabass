@@ -36,6 +36,13 @@ struct StickCatalogRead
 // onelibrary. Looks only, reads nothing.
 std::vector<std::string> stickLibrariesPresent(const std::string &libraryPath);
 
+// The folder of a library whose database is not in it, as a path on the
+// stick, or empty. Such a library is not read and not among those present,
+// yet it may need files that nothing else names: nothing is deleted then.
+// Folders with no file in them are what a library removed on purpose left,
+// and do not count.
+std::string libraryFolderWithoutDatabase(const std::string &libraryPath);
+
 // Reads every catalog present on the stick that `libraryPath` belongs
 // to -- rekordbox, Engine and OneLibrary alike -- regardless of which
 // one the caller happens to be working in.

@@ -51,6 +51,10 @@
 //     counted skipped with the pull's note, not failed;
 //   - 12: kept analyses, pulled right after the first was removed: that
 //     one counts as removed (it was there), the two left as skipped.
+// - case 14: a library's database gone before the page opened, its folder
+//   still there with a file in it: nothing is deleted, and the note names
+//   the folder. With no such folder, only empty folders in it, or one of
+//   rekordbox's two databases, the file goes.
 
 #include <QCoreApplication>
 #include <cctype>
@@ -1032,6 +1036,53 @@ int main(int argc, char **argv)
         check(notes.contains(QStringLiteral("1 kept original analysis was left alone"))
                   && notes.contains(QStringLiteral("k1.tsv")),
               what + "the summary names the file: " + notes.toStdString());
+    }
+
+    // Case 14: a library's folder without its database, beside a library
+    // that can be read: with none at all nothing is ever deleted.
+    for (const std::string bare : {"Engine Library", "PIONEER/rekordbox", "Engine Library, empty", "PIONEER/rekordbox, empty",
+                                   "one database"}) {
+        const std::string what = "14, " + bare + ": ";
+        const Stick stick = freshStick(scratch, "STICK14");
+        const std::string orphan = plantFile(stick.root / "Contents" / "orphan.mp3");
+        PendingDeletionManifest(seabass::pathToUtf8(stick.manifest), seabass::pathToUtf8(stick.root)).append(entryFor(orphan));
+        const bool leftover = bare == "Engine Library" || bare == "PIONEER/rekordbox";
+        if (bare == "one database") {
+            fs::remove(stick.pioneer / "rekordbox" / "exportLibrary.db");
+        } else {
+            const fs::path folder = bare.starts_with("Engine") ? stick.root / "Engine Library" : stick.pioneer / "rekordbox";
+            fs::remove_all(folder);
+            fs::create_directories(folder / "Database2");
+            if (bare.starts_with("PIONEER")) {
+                fs::copy(seabass::pathFromUtf8(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "one_stick_two_catalogs"
+                             / "engine",
+                         stick.root / "Engine Library", fs::copy_options::recursive);
+            }
+            if (leftover) {
+                plantFile(folder / "Database2" / "left.txt");
+            }
+        }
+        const QString pioneer = pathToQString(stick.pioneer);
+        auto change = std::make_shared<DeletePendingFilesChange>(
+            pioneer, std::vector<PendingDeletion>{entryFor(orphan)},
+            seabass::gui::stickLibrariesPresent(pioneer.toStdString()));
+        seabass::application::CancellationToken token;
+        seabass::application::NullProgressReporter quiet;
+        seabass::gui::SaveContext ctx(token, quiet, [](const QString &) {}, pioneer, QString());
+        const auto result = seabass::gui::runSaveLoop({change}, ctx);
+        const QString notes = result.notes.join(QLatin1Char('\n'));
+        check(result.error.isEmpty(), what + "no error: " + result.error.toStdString());
+        if (!leftover) {
+            check(!fs::exists(seabass::pathFromUtf8(orphan)), what + "the file is deleted: " + notes.toStdString());
+            continue;
+        }
+        check(fs::exists(seabass::pathFromUtf8(orphan)) && listed(stick) == std::set<std::string>{orphan},
+              what + "the file stays, on the stick and in the list");
+        check(notes.contains(QStringLiteral("No file was deleted")) && notes.contains(QString::fromStdString(bare)),
+              what + "the note says so and names the folder: " + notes.toStdString());
+        check(notes.contains(QStringLiteral("remove the folder"))
+                  && notes.contains(QStringLiteral("Engine Library/Music")) == (bare == "Engine Library"),
+              what + "and the way out: " + notes.toStdString());
     }
 
     fs::remove_all(scratch);

@@ -281,6 +281,18 @@ ChangeOutcome DeletePendingFilesChange::apply(SaveContext &ctx)
                                 .arg(libraryName(seen)));
         }
     }
+    if (const std::string folder = libraryFolderWithoutDatabase(libraryPath); !folder.empty()) {
+        QString why = QStringLiteral("No file was deleted: the folder %1 on this stick has files but no library "
+                                     "database in it, so there is no way to tell whether that library still needs "
+                                     "the files. Put the library back, for example from a backup of the stick, then "
+                                     "save again. If that library is no longer used, remove the folder %1, then save "
+                                     "again.")
+                          .arg(QString::fromStdString(folder));
+        if (folder == "Engine Library") {
+            why += QStringLiteral(" Look inside first: Engine Library/Music may hold music.");
+        }
+        return leaveAll(why);
+    }
 
     // Only what the stick's own list still names goes: the list is read
     // again now, not taken from when the page loaded it. Another stick

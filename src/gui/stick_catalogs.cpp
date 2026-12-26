@@ -122,6 +122,44 @@ std::vector<std::string> stickLibrariesPresent(const std::string &libraryPath)
     return present;
 }
 
+namespace
+{
+
+// Whether `folder` holds a file at any depth, or cannot be looked through.
+bool holdsAFile(const fs::path &folder)
+{
+    std::error_code ec;
+    for (fs::recursive_directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code looked;
+        if (it->symlink_status(looked).type() != fs::file_type::directory) {
+            return true;
+        }
+    }
+    return static_cast<bool>(ec);
+}
+
+}  // namespace
+
+std::string libraryFolderWithoutDatabase(const std::string &libraryPath)
+{
+    if (libraryPath.empty()) {
+        return {};
+    }
+    const fs::path root = pathFromUtf8(libraryPath).parent_path();
+    const auto notThere = [](const fs::path &path) { return infrastructure::lookAt(path).notThere(); };
+    const fs::path engine = infrastructure::engine::engineLibraryPath(root);
+    if (!notThere(engine) && notThere(infrastructure::engine::engineMainDatabasePath(root)) && holdsAFile(engine)) {
+        return "Engine Library";
+    }
+    // One of rekordbox's two is enough: many sticks hold only one.
+    const fs::path rekordbox = root / "PIONEER" / "rekordbox";
+    if (!notThere(rekordbox) && notThere(rekordbox / "export.pdb") && notThere(rekordbox / "exportLibrary.db")
+        && holdsAFile(rekordbox)) {
+        return "PIONEER/rekordbox";
+    }
+    return {};
+}
+
 std::optional<size_t> plannedUnitsForAllStickCatalogs(const std::string &libraryPath,
                                                       const application::CancellationToken &cancel)
 {
