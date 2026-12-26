@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "domain/engine_update_planning.hpp"
+#include "domain/track_matching.hpp"
 
 namespace seabass::application
 {
@@ -31,6 +32,16 @@ std::string keyOf(const Track &track, const KeyFn &stickRelativeOf, const KeyFn 
     return pathKeyOf ? pathKeyOf(relative) : relative;
 }
 
+// The keys the planner refuses because rekordbox lists two tracks under
+// each (#490): nothing of theirs is synced, so nothing of theirs counts.
+std::set<std::string> refusedKeys(const std::vector<Track> &rekordbox, const KeyFn &stickRelativeOf,
+                                  const KeyFn &pathKeyOf)
+{
+    return domain::twinTrackKeys(rekordbox, [&](const Track &track) {
+        return track.streamingSource.empty() ? keyOf(track, stickRelativeOf, pathKeyOf) : std::string();
+    });
+}
+
 // One rekordbox playlist as the tracks' memberships give it: members in
 // position order, unknown positions after the known ones, ties in the
 // order they were met (baselineFrom's rule).
@@ -48,7 +59,7 @@ class WithBaseline
 public:
     WithBaseline(const std::vector<Track> &rekordbox, const RekordboxBaseline &base, const KeyFn &stickRelativeOf,
                  const KeyFn &pathKeyOf)
-        : base(base)
+        : base(base), refused(refusedKeys(rekordbox, stickRelativeOf, pathKeyOf))
     {
         std::size_t seen = 0;
         for (const Track &track : rekordbox) {
@@ -83,6 +94,7 @@ public:
 
 private:
     const RekordboxBaseline &base;
+    const std::set<std::string> refused;
     std::map<std::string, const Track *> tracks;
     std::map<std::string, std::string> relative;
     std::map<std::string, MemberList> lists;
@@ -103,7 +115,7 @@ private:
             baseKeys.insert(track.pathKey);
         }
         for (const auto &[key, track] : tracks) {
-            if (!baseKeys.count(key) && counts(domain::trackItemKey(key), "track:present:" + relative.at(key))) {
+            if (!baseKeys.count(key) && !refused.count(key) && counts(domain::trackItemKey(key), "track:present:" + relative.at(key))) {
                 return true;
             }
         }
@@ -119,7 +131,7 @@ private:
     {
         for (const auto &[key, track] : tracks) {
             const domain::BaselineTrack *was = base.findTrack(key);
-            if (!was) {
+            if (!was || refused.count(key)) {
                 continue;  // a new track: tracksDiffer's
             }
             const auto now = domain::effectiveRating(track->rating);
@@ -172,8 +184,12 @@ private:
             }
             return "member:in:after:" + (it == now.begin() ? std::string() : *(it - 1));
         };
-        const std::vector<std::string> nowFirst = domain::firstOccurrences(now);
-        const std::vector<std::string> wasFirst = domain::firstOccurrences(was);
+        const auto notRefused = [this](std::vector<std::string> list) {
+            std::erase_if(list, [this](const std::string &key) { return refused.count(key) > 0; });
+            return list;
+        };
+        const std::vector<std::string> nowFirst = notRefused(domain::firstOccurrences(now));
+        const std::vector<std::string> wasFirst = notRefused(domain::firstOccurrences(was));
         const auto predecessor = [](const std::vector<std::string> &list, const std::string &key)
             -> std::optional<std::string> {
             const auto it = std::find(list.begin(), list.end(), key);
@@ -211,12 +227,13 @@ bool fallbackAddsSomething(const std::vector<Track> &rekordbox, const std::vecto
             enginePaths.insert(membership.name);
         }
     }
+    const std::set<std::string> refused = refusedKeys(rekordbox, stickRelativeOf, pathKeyOf);
     for (const Track &track : rekordbox) {
         if (!track.streamingSource.empty()) {
             continue;
         }
         const std::string key = keyOf(track, stickRelativeOf, pathKeyOf);
-        if (!key.empty() && !engineKeys.count(key)) {
+        if (!key.empty() && !engineKeys.count(key) && !refused.count(key)) {
             return true;
         }
         for (const auto &membership : track.playlists) {

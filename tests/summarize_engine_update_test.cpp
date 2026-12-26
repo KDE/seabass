@@ -290,6 +290,51 @@ void testWithoutBaseline()
     std::cout << "without a baseline OK\n";
 }
 
+// Two rekordbox tracks that only an accent's spelling tells apart (#490):
+// the page refuses the pair, so the badge asks for nothing on its behalf.
+void testTwins()
+{
+    const std::string composed = "Contents/Caf\u00e9.mp3";
+    const std::string combining = "Contents/Cafe\u0301.mp3";
+    // Synced with the first, or before either was there.
+    for (const bool synced : {true, false}) {
+        auto before = rekordbox();
+        if (synced) {
+            before.push_back(track("rekordbox", "4", composed, {{"Folder/List", 2, 7}}));
+        }
+        const auto b = baselineOf(before, 500);
+        // Exported again: both there, first in the list, another rating.
+        auto now = rekordbox();
+        now[0].playlists[0].position = 3;
+        now[1].playlists[0].position = 2;
+        now.push_back(track("rekordbox", "4", composed, {{"Folder/List", 0, 7}}));
+        now.push_back(track("rekordbox", "5", combining, {{"Folder/List", 1, 7}}));
+        now[3].rating = 5;
+        assert(summarize(now, engine(), b, 501, 500) == EngineUpdateNeed::Cues);
+        assert(summarize(now, engine(), b, 500, 500) == EngineUpdateNeed::None);
+        // Taken out of the list, both.
+        now[3].playlists.clear();
+        now[4].playlists.clear();
+        assert(summarize(now, engine(), b, 500, 500) == EngineUpdateNeed::None);
+        // Another track's change still counts, and so does the one left when
+        // the other is gone.
+        auto rated = now;
+        rated[0].rating = 1;
+        assert(summarize(rated, engine(), b, 500, 500) == EngineUpdateNeed::Library);
+        now.pop_back();
+        assert(summarize(now, engine(), b, 500, 500) == EngineUpdateNeed::Library);
+    }
+    // No record: Engine has neither, and the page adds neither.
+    auto now = rekordbox();
+    now.push_back(track("rekordbox", "4", composed));
+    now.push_back(track("rekordbox", "5", combining));
+    assert(summarize(now, engine(), std::nullopt, 500, 500) == EngineUpdateNeed::None);
+    // Capitals only: no such pair.
+    now[4] = track("rekordbox", "5", "Contents/CAF\u00c9.mp3");
+    assert(summarize(now, engine(), std::nullopt, 500, 500) == EngineUpdateNeed::Library);
+    std::cout << "two tracks one but for an accent's spelling OK\n";
+}
+
 }  // namespace
 
 int main()
@@ -297,6 +342,7 @@ int main()
     testNames();
     testWithBaseline();
     testWithoutBaseline();
+    testTwins();
     std::cout << "summarize_engine_update_test OK\n";
     return 0;
 }

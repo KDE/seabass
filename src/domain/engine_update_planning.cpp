@@ -583,8 +583,9 @@ private:
                                              "accent is stored differently. Seabass cannot keep the two apart in "
                                                  + engineName
                                                  + ", so it leaves both as they are, with their ratings, comments, "
-                                                   "cues and playlists. To sync the song again, remove one of the two "
-                                                   "tracks in rekordbox and export again",
+                                                   "cues and playlists. To sync the song again, keep only the one that "
+                                                   "plays in rekordbox, export again and check that it still plays from "
+                                                   "the stick",
                                              state);
                 conflict.pathKey = key;
                 out.conflicts.push_back(std::move(conflict));
