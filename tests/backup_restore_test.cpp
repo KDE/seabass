@@ -1851,19 +1851,61 @@ int main()
                           << ", links as they were " << linksAsTheyWere << ", covers copied " << result.coversCopied
                           << ", renamed " << result.coverLinksRenamed << "\n";
             }
-            // And said: a set that was written but not whole (a salvaged
-            // part) skips the step too, and is not otherwise told about it.
-            const bool said = std::any_of(result.warnings.begin(), result.warnings.end(), [](const std::string &w) {
-                return w.find("covers still depend on another drive's name, because its database was not "
-                              "restored whole")
-                       != std::string::npos;
-            });
-            if (!said) {
-                std::cerr << "labelproof-not-placed: no warning that the covers were not made label-proof\n";
+            // Nothing said about its covers: nobody looked at them, and the
+            // database is the stick's own or another program's.
+            const bool saidCovers = std::any_of(result.warnings.begin(), result.warnings.end(),
+                                                [](const std::string &w) { return w.find("covers") != std::string::npos; });
+            if (saidCovers) {
+                std::cerr << "labelproof-not-placed: a warning about the covers of a database left as it is\n";
             }
-            assert(untouched && sameTime && linksAsTheyWere && said);
+            assert(untouched && sameTime && linksAsTheyWere && !saidCovers);
             std::cout << "case labelproof-not-placed (#511: a database the restore could not place gets no cover "
                          "rows and keeps its time) OK\n";
+        }
+
+        // A salvage backup: only part of m.db could be read off the
+        // original stick. Restored onto a stick of another name, the part is
+        // written but the set is not whole, so the covers are not made
+        // label-proof: said as a possibility, with what helps (#511).
+        {
+            Fixture w("labelproof-salvaged");
+            plantPlayerCoverLinks(w.stick, "STICK", 3, 2);
+            const fs::path stickMain = w.stick / "Engine Library" / "Database2" / "m.db";
+            const std::uint64_t part = fs::file_size(stickMain) - 4096;
+            BackupStickOptions salvage = w.backup;
+            salvage.sourceReadOnly = true;
+            salvage.readLimitForTesting = [part](const std::string &path) -> std::optional<std::uint64_t> {
+                if (path == "Engine Library/Database2/m.db") {
+                    return part;
+                }
+                return std::nullopt;
+            };
+            const BackupStickOutcome backedUp = BackupStick::execute(salvage);
+            assert(backedUp.status != BackupOutcomeStatus::Failed && backedUp.salvaged.size() == 1);
+            RestoreOptions ontoC = w.restore;
+            ontoC.targetLabel = "C";
+            const RestoreSummary result = RestoreStickBackup::execute(ontoC);
+            const fs::path main = w.target / "Engine Library" / "Database2" / "m.db";
+            const bool written = fs::exists(main) && fs::file_size(main) == part;
+            const std::string advice = "Some covers may not show on players, because only part of the Engine DJ "
+                                       "library could be read from the original stick. If that stick can still be "
+                                       "read, make a new backup of it and restore that";
+            const bool said = std::any_of(result.warnings.begin(), result.warnings.end(),
+                                          [&](const std::string &x) { return x.find(advice) != std::string::npos; });
+            const bool restoreAgain = std::any_of(result.warnings.begin(), result.warnings.end(), [](const std::string &x) {
+                return x.find("covers") != std::string::npos && x.find("Restore again") != std::string::npos;
+            });
+            if (!written || !said || restoreAgain) {
+                std::cerr << "labelproof-salvaged: the part written " << written << ", said " << said
+                          << ", told to restore again " << restoreAgain << "; warnings:";
+                for (const std::string &x : result.warnings) {
+                    std::cerr << "\n  " << x;
+                }
+                std::cerr << "\n";
+            }
+            assert(written && said && !restoreAgain);
+            std::cout << "case labelproof-salvaged (#511: a salvaged part written: the covers may not show, and a new "
+                         "backup of the original stick helps) OK\n";
         }
 
         // A restore onto a target whose library is already the backup's,

@@ -947,8 +947,11 @@ void afterAStoppedRestore()
                                && said.find("open the stick in rekordbox and check that all playlists and tracks are there")
                                       != std::string::npos
                                && said.find("Engine DJ") == std::string::npos
-                               && said.find("copy that file off the stick, then remove it from the stick")
-                                      != std::string::npos,
+                               // Copied off before opening, as opening may write
+                               // to it; and what to do if something is missing.
+                               && said.find("the library and that file off the stick") != std::string::npos
+                               && said.find("If anything is missing, restore again instead.") != std::string::npos
+                               && said.find("If all is there, remove that file from the stick") != std::string::npos,
                            what + "it gives the other way out, for rekordbox, backup first: " + said);
                 }
                 expect(update ? db != std::nullopt && db->size == 4'000u : db == std::nullopt,
