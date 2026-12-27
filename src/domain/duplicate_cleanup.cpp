@@ -378,6 +378,11 @@ DuplicateCleanupPlan DuplicateCleanupPlanner::plan(const DuplicateGroup &group)
         losesDataFromRemoval(result.survivor, result.toRemove, [](const Track &t) -> std::optional<std::string> {
             return t.comment.empty() ? std::nullopt : std::optional<std::string>(t.comment);
         });
+    // A copy whose comment could not be read reads as having none (#508):
+    // its comment is not known, so removing it may lose one.
+    commentLoses = commentLoses
+        || std::any_of(result.toRemove.begin(), result.toRemove.end(),
+                       [](const Track &t) { return t.commentUnread; });
     // playCount and lastPlayedAt are deliberately NOT part of this.
     //
     // They used to be, and it made the flag fire almost everywhere:
