@@ -9894,6 +9894,21 @@ if(TARGET seabass_audio_qt AND SEABASS_TESTS)
     set_tests_properties(playback_switch_side_test PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 1200 LABELS "integration")
 
+    # A folder's track is looked at in the background, a library's is not
+    # (#458). On the real player, as above.
+    add_executable(playback_folder_check_test tests/playback_folder_check_test.cpp ${SEABASS_SWITCH_SIDE_TEST_SOURCES})
+    target_include_directories(playback_folder_check_test PRIVATE src tests)
+    target_compile_options(playback_folder_check_test PRIVATE ${SEABASS_TESTING_LIBRARY_OPTIONS})
+    target_link_libraries(playback_folder_check_test PRIVATE
+        seabass_core_testing seabass_audio_qt
+        Qt6::Core Qt6::Gui Qt6::Multimedia Qt6::Qml Qt6::Concurrent)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_link_libraries(playback_folder_check_test PRIVATE Qt6::DBus)
+    endif()
+    add_test(NAME playback_folder_check_test COMMAND playback_folder_check_test)
+    set_tests_properties(playback_folder_check_test PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 1200 LABELS "integration")
+
     # Play Music From a Folder (#458) leaves the folder as it was, read and
     # played on the real player.
     add_executable(folder_player_unchanged_test tests/folder_player_unchanged_test.cpp

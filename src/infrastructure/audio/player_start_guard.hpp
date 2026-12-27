@@ -55,6 +55,9 @@ public:
     // The file about to be given to the player; empty for none. Call it
     // before setSource(), so the load is met with the file's start.
     void setFile(const QString &filePath);
+    // The same for a caller that has read playerStartMs() already, off the
+    // GUI thread.
+    void setStartMs(qint64 startMs) { m_startMs = startMs; }
     qint64 startMs() const { return m_startMs; }
 
     // setPosition(), never before startMs(). Returns the position set.

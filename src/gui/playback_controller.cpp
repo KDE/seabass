@@ -8,7 +8,9 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <limits>
 #include <mutex>
 #include <optional>
@@ -44,6 +46,7 @@
 #include "infrastructure/audio/player_start_guard.hpp"
 #include "infrastructure/audio/silent_sound.hpp"
 #include "infrastructure/local/browsed_backup_file.hpp"
+#include "infrastructure/long_paths.hpp"
 #ifdef SEABASS_HAVE_QT_AUDIO
 #include "infrastructure/audio/analysis_pcm_source.hpp"
 #include "infrastructure/audio/qt_multimedia_detail_waveform.hpp"
@@ -81,6 +84,30 @@ QString audioNotFoundMessage(const QString &filePath)
         return QStringLiteral("This track's audio is not in the backup, or the backup cannot be read.");
     }
     return QStringLiteral("audio file not found: ") + filePath;
+}
+
+// The format of a track from a folder of this computer (#458): no library,
+// so no cues and no analysis, and a file that may be on a sleeping server.
+bool isFolder(const QString &format)
+{
+    return format == QLatin1String("folder");
+}
+
+// How long to look for the next file that is there when one is not: a drive
+// that has gone takes every file along.
+constexpr std::chrono::seconds StepOverTime{5};
+
+bool folderFileExists(const std::string &filePath)
+{
+    std::error_code ec;
+    return std::filesystem::is_regular_file(infrastructure::longPathSafe(pathFromUtf8(filePath)), ec);
+}
+
+QString folderFileNotFoundMessage(const QString &filePath)
+{
+    return QStringLiteral("This file cannot be opened: %1. It may have been moved or deleted, or its drive may not be "
+                          "connected. Open the folder again to list what is there now.")
+        .arg(filePath.section(QLatin1Char('/'), -1));
 }
 
 // For tests: the extract worker's decode check answers "could not check",
@@ -330,7 +357,7 @@ std::optional<PlaybackController::LoadedRow> PlaybackController::readRow(const Q
     return read;
 }
 
-PlaybackController::PlaybackController(QObject *parent) : QObject(parent)
+PlaybackController::PlaybackController(QObject *parent) : QObject(parent), m_folderFileExists(folderFileExists)
 {
     // First of all that listen, so that they find it told already.
     connect(this, &PlaybackController::trackChanged, this, &PlaybackController::tempoAndKeyChanged);
@@ -350,6 +377,7 @@ PlaybackController::~PlaybackController()
 void PlaybackController::dropExtractedAudioFile()
 {
     m_extractRequest.cancel();
+    m_folderCheck.cancel();
     // Paths that could not be removed the last time (on Windows the
     // player's decoder may still have held the file open): tried again
     // now -- every track change and stop() come through here, and so does
@@ -514,11 +542,78 @@ void PlaybackController::audioExtractFailed(const QString &message)
     markDurationKnown();
 }
 
-void PlaybackController::beginPlayback(const QString &playablePath, bool startPlaying)
+void PlaybackController::startFolderCheck(const QString &filePath, bool startPlaying, int step)
+{
+    setPlayWhenExtracted(startPlaying);
+    m_folderCheck.restart(
+        QString::number(m_trackSerial), QString(),
+        [exists = m_folderFileExists, path = filePath.toStdString()](const application::CancellationToken &) {
+            FolderCheck check;
+            check.found = exists(path);
+            // Reads the start of an MP3, which waits for the drive as well.
+            check.startMs = check.found ? infrastructure::audio::playerStartMs(path) : 0;
+            return check;
+        },
+        {[this, filePath, step](FolderCheck &&check) {
+             if (check.found) {
+                 m_playableFilePath = filePath;
+                 beginPlayback(filePath, m_playWhenExtracted, check.startMs);
+             } else if (step != 0) {
+                 stepOverMissingFiles(filePath, step);
+             } else {
+                 audioExtractFailed(folderFileNotFoundMessage(filePath));
+             }
+         },
+         [this](const QString &message) { audioExtractFailed(message); }, {}});
+}
+
+void PlaybackController::stepOverMissingFiles(const QString &missingPath, int step)
+{
+    // The queue as it is now: sorted another way meanwhile, that order counts.
+    std::vector<std::pair<QString, std::string>> rows;
+    for (int row = playableRowFrom(currentQueueRow(), step); row >= 0; row = playableRowFrom(row, step)) {
+        rows.emplace_back(queueValue(row, "sourceId").toString(), queueValue(row, "filePath").toString().toStdString());
+    }
+    m_folderCheck.restart(
+        QString::number(m_trackSerial), QString(),
+        [exists = m_folderFileExists, rows = std::move(rows)](const application::CancellationToken &cancel) {
+            const auto until = std::chrono::steady_clock::now() + StepOverTime;
+            FolderCheck check;
+            for (const auto &[id, path] : rows) {
+                cancel.throwIfCancelled();
+                if (exists(path)) {
+                    check.found = true;
+                    check.sourceId = id;
+                    break;
+                }
+                if (std::chrono::steady_clock::now() >= until) {
+                    break;
+                }
+            }
+            return check;
+        },
+        {[this, missingPath, step](FolderCheck &&check) {
+             const int row = check.found ? queueRowOf(check.sourceId) : -1;
+             if (row < 0) {
+                 audioExtractFailed(folderFileNotFoundMessage(missingPath));
+                 return;
+             }
+             m_folderStep = step;
+             loadQueueRow(row, m_playWhenExtracted);
+             m_folderStep = 0;
+         },
+         [this](const QString &message) { audioExtractFailed(message); }, {}});
+}
+
+void PlaybackController::beginPlayback(const QString &playablePath, bool startPlaying, std::optional<qint64> startMs)
 {
     const QUrl source = QUrl::fromLocalFile(playablePath);
     const bool sameFile = player()->source() == source;
-    m_startGuard->setFile(playablePath);
+    if (startMs) {
+        m_startGuard->setStartMs(*startMs);
+    } else {
+        m_startGuard->setFile(playablePath);
+    }
     // A new load: its first LoadedMedia is the one a length-0 refusal may
     // act on (markDurationKnown() clears this again).
     m_firstLoadedMediaPending = true;
@@ -807,6 +902,22 @@ void PlaybackController::load(const QString &format, const QString &libraryPath,
     m_cueShiftFrom.reset();
     m_beatShiftMs = 0.0;
     takeStickCues(cues);
+
+    if (isFolder(format)) {
+        // Looked at in the background (#458): a sleeping server answers
+        // when it likes. No source until then, as for an extract below.
+        m_playableFilePath.clear();
+        if (m_player) {
+            m_player->setSource(QUrl());
+        }
+        startFolderCheck(filePath, startPlaying, m_folderStep);
+        m_cuesUntold = true;
+        emit loadedAnalysisChanged();
+        emit trackChanged();
+        tellOfCues();
+        emit queueChanged();
+        return;
+    }
 
     // A track of a browsed stick backup has its audio only in the
     // backup's archive: extract the one file off the GUI thread and play
@@ -2095,17 +2206,24 @@ int PlaybackController::playableRowFrom(int row, int step) const
         return -1;
     }
     const int rows = m_queue->rowCount();
+    // Not asked of the disk for a folder: the check is made in the
+    // background once the row is loaded, which also steps over a file that
+    // has gone.
+    const bool folder = isFolder(m_queueFormat);
     // The queue's library resolved to a browsed-backup root once for the
     // whole walk: a row whose audio is only in a browsed backup's archive
     // is playable too (load() extracts it on demand, #226), and asking
     // every row's path its own walk up would read the marker per row.
-    const auto backupRoot =
-        infrastructure::local::BrowsedBackupRoot::atOrAbove(pathFromUtf8(m_queueLibraryPath.toStdString()));
+    std::optional<infrastructure::local::BrowsedBackupRoot> backupRoot;
+    if (!folder) {
+        backupRoot =
+            infrastructure::local::BrowsedBackupRoot::atOrAbove(pathFromUtf8(m_queueLibraryPath.toStdString()));
+    }
     for (int candidate = row + step; candidate >= 0 && candidate < rows; candidate += step) {
         const QString filePath = queueValue(candidate, "filePath").toString();
         if (queueValue(candidate, "streamingSource").toString().isEmpty() && !filePath.isEmpty()
             && !queueValue(candidate, "unreadable").toBool() && !queueValue(candidate, "recording").toBool()
-            && (QFile::exists(filePath)
+            && (folder || QFile::exists(filePath)
                 || (backupRoot && backupRoot->entryFor(pathFromUtf8(filePath.toStdString()))))) {
             return candidate;
         }
@@ -2113,7 +2231,7 @@ int PlaybackController::playableRowFrom(int row, int step) const
     return -1;
 }
 
-void PlaybackController::loadQueueRow(int row)
+void PlaybackController::loadQueueRow(int row, bool startPlaying)
 {
     if (row < 0 || libraryBusyAt(m_queueLibraryPath)) {
         return;
@@ -2128,18 +2246,22 @@ void PlaybackController::loadQueueRow(int row)
     load(m_queueFormat, m_queueLibraryPath, queueValue(row, "sourceId").toString(),
          queueValue(row, "filePath").toString(), queueValue(row, "title").toString(),
          queueValue(row, "artist").toString(), queueValue(row, "artworkPath").toString(),
-         queueValue(row, "cues").toList(), queueValue(row, "fallbackArtworkPath").toString());
+         queueValue(row, "cues").toList(), queueValue(row, "fallbackArtworkPath").toString(), startPlaying);
     emit advanced(previousSourceId);
 }
 
 void PlaybackController::next()
 {
+    m_folderStep = +1;
     loadQueueRow(playableRowFrom(currentQueueRow(), +1));
+    m_folderStep = 0;
 }
 
 void PlaybackController::previous()
 {
+    m_folderStep = -1;
     loadQueueRow(playableRowFrom(currentQueueRow(), -1));
+    m_folderStep = 0;
 }
 
 void PlaybackController::skipBeats(int beats)
@@ -2181,9 +2303,9 @@ void PlaybackController::play()
     if (!m_hasTrack) {
         return;
     }
-    if (m_extractRequest.busy()) {
-        // The archive extract has not landed yet: remember the press,
-        // and start playback when it does (startAudioExtract's result).
+    if (audioOnItsWay()) {
+        // The archive extract, or the look at a folder's file, has not
+        // landed yet: remember the press, and start playback when it does.
         setPlayWhenExtracted(true);
         return;
     }
@@ -2208,7 +2330,7 @@ void PlaybackController::togglePlay()
     if (!m_hasTrack) {
         return;
     }
-    if (m_extractRequest.busy()) {
+    if (audioOnItsWay()) {
         // Nothing is playing yet; the press flips what the extract will
         // do when it lands.
         setPlayWhenExtracted(!m_playWhenExtracted);
@@ -2226,7 +2348,7 @@ void PlaybackController::togglePlay()
 
 void PlaybackController::seek(qint64 positionMs)
 {
-    if (m_extractRequest.busy()) {
+    if (audioOnItsWay()) {
         // No audio has landed yet: there is nothing to move, and a seek
         // into a file that has not loaded is not kept for later. Not
         // reported as done either: seeked() is forwarded as MPRIS's
@@ -2256,7 +2378,7 @@ bool PlaybackController::jumpToHotCue(int number)
     if (!m_hasTrack) {
         return false;
     }
-    if (m_extractRequest.busy()) {
+    if (audioOnItsWay()) {
         // No audio has landed yet: there is no cue position to jump to,
         // and seek() would only report a move that never happened.
         return false;

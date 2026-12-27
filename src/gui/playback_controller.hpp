@@ -16,6 +16,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <list>
 #include <map>
 #include <memory>
@@ -221,7 +222,8 @@ class PlaybackController : public QObject
     // set when the extract lands.
     Q_PROPERTY(bool extractingAudio READ extractingAudio NOTIFY extractingAudioChanged)
     // True while that extract is to play, until it does: a play key
-    // shows Pause then, which is what a press on it does.
+    // shows Pause then, which is what a press on it does. Also while a
+    // folder's file is looked at in the background (#458).
     Q_PROPERTY(bool playWhenExtracted READ playWhenExtracted NOTIFY playWhenExtractedChanged)
     // True while the loaded track's audio came out of a browsed backup's
     // archive damaged (its data failed the archive's CRC check, but
@@ -284,11 +286,20 @@ public:
     // QAudioOutput::volume()'s own scale directly, no remapping.
     qreal volume() const { return m_volume; }
     void setVolume(qreal volume);
+    // What answers whether a folder's file is there, on a worker thread.
+    void setFolderFileCheckForTesting(std::function<bool(const std::string &filePath)> exists)
+    {
+        m_folderFileExists = std::move(exists);
+    }
     QString errorMessage() const { return m_errorMessage; }
 
     // format is "rekordbox" or "engine"; libraryPath is the corresponding
     // DetectedStick.rekordboxPath / .enginePath; sourceId/filePath/title/
     // artist come straight from the track row being played.
+    // "folder" is a track of a folder of this computer (#458), with an empty
+    // libraryPath and its path as its id: it has no library, and its file is
+    // looked at in the background, before it plays and before next() or
+    // previous() settle on it.
     // fallbackArtworkPath is the row's own; left out, it is looked up in
     // the queue when the track is in it (Browse offers its list as the
     // queue before it plays a row), and is empty otherwise.
@@ -581,7 +592,7 @@ private:
     int queueRowOf(const QString &sourceId) const;
     int playableRowFrom(int row, int step) const;
     void dropQueue();
-    void loadQueueRow(int row);
+    void loadQueueRow(int row, bool startPlaying = true);
     QVariant queueValue(int row, const QByteArray &role) const;
 
     // The player, made the first time a track is loaded (gh#96). Making
@@ -859,7 +870,30 @@ private:
     // Sets the player's source to `playablePath` and starts or pauses it:
     // the one place playback actually begins, called from load() for a
     // file on disk and from the extract's result for an archive-only one.
-    void beginPlayback(const QString &playablePath, bool startPlaying);
+    // startMs: the file's start (PlayerStartGuard), where it was read
+    // already; else it is read here.
+    void beginPlayback(const QString &playablePath, bool startPlaying, std::optional<qint64> startMs = std::nullopt);
+
+    // ---- A track of a folder of this computer (#458) ----
+    // What the look at a file, or for the next one that is there, found.
+    struct FolderCheck
+    {
+        bool found = false;
+        qint64 startMs = 0;
+        QString sourceId;
+    };
+    // Apart from m_extractRequest: nothing is extracted, and the player bar
+    // must not say so.
+    AsyncRequest<FolderCheck> m_folderCheck{this, [] {}};
+    std::function<bool(const std::string &filePath)> m_folderFileExists;
+    // Set around loadQueueRow(): the way next() or previous() goes, and so
+    // the way on from a file that is not there; 0 for a track picked by hand.
+    int m_folderStep = 0;
+    void startFolderCheck(const QString &filePath, bool startPlaying, int step);
+    void stepOverMissingFiles(const QString &missingPath, int step);
+    // The loaded track has no source yet; a play key pressed now counts
+    // when it has.
+    bool audioOnItsWay() const { return m_extractRequest.busy() || m_folderCheck.busy(); }
     // Removes a previous track's extract, if any: the player's source is
     // cleared first, so the file handle is released before the remove
     // (on Windows a remove of an open file fails). A path that still will
