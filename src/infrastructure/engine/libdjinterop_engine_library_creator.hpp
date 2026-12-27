@@ -179,6 +179,10 @@ struct EngineLibraryCreationResult
     // Tracks created without a cover export.pdb names but could not read
     // (Track::artworkUnread, #508).
     int tracksWithArtworkUnread = 0;
+    // Tracks created without cues or a comment export.pdb holds but could
+    // not read (Track::cuesDamaged, Track::commentUnread, #508).
+    int tracksWithCuesUnread = 0;
+    int tracksWithCommentUnread = 0;
     int cuesCopied = 0;
     // Tracks created without their cues (describeCuesLeftWithoutRate()).
     std::vector<std::string> cuesLeftWithoutRate;

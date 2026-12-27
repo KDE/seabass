@@ -30,6 +30,11 @@ struct EngineLibraryCreationTaskResult
     // Created without a cover export.pdb could not read
     // (EngineLibraryCreationResult::tracksWithArtworkUnread, #508).
     int tracksWithArtworkUnread = 0;
+    // Created without cues or a comment export.pdb could not read
+    // (EngineLibraryCreationResult::tracksWithCuesUnread and
+    // ::tracksWithCommentUnread, #508).
+    int tracksWithCuesUnread = 0;
+    int tracksWithCommentUnread = 0;
     int cuesCopied = 0;
     int tracksTotal = 0;
     bool cancelled = false;  // nothing was created on the stick
