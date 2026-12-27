@@ -984,8 +984,16 @@ RekordboxExportSyncAnalysis runAnalysis(const QString &rekordboxPath, const QStr
         // Full: the file checks and lengths matching needs, and Engine's
         // cues at each file's own rate (the Cues stage's sample-rate
         // source), so a 48 kHz file's cues are not read 9 percent late.
-        std::vector<domain::Track> rekordboxTracks =
-            cache.tracksFor("rekordbox", pioneer, LibraryCatalogCache::Detail::Full, progress, cancel);
+        //
+        // A damaged export.pdb entry (#508): a track left out is planned
+        // around (no removal offered while one is missing), damaged
+        // playlists stop the page, as every damaged entry used to.
+        LibraryCatalogCache::StagedTracks rekordboxRead =
+            cache.stagedTracksAllowingDamage("rekordbox", pioneer, LibraryCatalogCache::Detail::Full, progress, cancel);
+        if (!rekordboxRead.damage.playlistsUnread.empty()) {
+            throw domain::CatalogDamaged(rekordboxRead.damage);
+        }
+        std::vector<domain::Track> rekordboxTracks = std::move(rekordboxRead.tracks);
         std::vector<domain::Track> engineTracks =
             cache.tracksFor("engine", engine, LibraryCatalogCache::Detail::Full, progress, cancel);
         cancel.throwIfCancelled();
@@ -1038,6 +1046,7 @@ RekordboxExportSyncAnalysis runAnalysis(const QString &rekordboxPath, const QStr
             return baselineStickRelativePath(root, filePath);
         };
         input.pathKeyOf = result.pathKeyOf;
+        input.rekordboxTracksLeftOut = rekordboxRead.damage.tracksLeftOut;
         result.proposal = domain::EngineUpdatePlanner::plan(input);
         raiseAnalysisConflicts(result.proposal, rekordboxPath, enginePath, analysisStaging, result.baseline,
                                result.rememberedAnalysisAnswers, result.uncomparedAnalysis, result.unkeepableAnalysis,
