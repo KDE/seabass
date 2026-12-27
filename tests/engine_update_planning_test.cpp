@@ -140,7 +140,7 @@ void assertRenamesCarryIds(EngineUpdateInput in)
     }
 }
 
-EngineUpdateProposal plan(const World &w, std::optional<RekordboxBaseline> baseline)
+EngineUpdateProposal plan(const World &w, std::optional<RekordboxBaseline> baseline, std::size_t tracksLeftOut = 0)
 {
     EngineUpdateInput in;
     in.rekordbox = w.rekordbox;
@@ -154,6 +154,7 @@ EngineUpdateProposal plan(const World &w, std::optional<RekordboxBaseline> basel
     in.pathKeyOf = lowerKey;
     const std::set<std::string> missing = w.missingFiles;
     in.fileExists = [missing](const std::string &relative) { return !missing.count(relative); };
+    in.rekordboxTracksLeftOut = tracksLeftOut;
     assertRenamesCarryIds(in);
     return EngineUpdatePlanner::plan(in);
 }
@@ -4971,6 +4972,70 @@ int main()
         assert((engineOrder(after, "P") == Deps{"music/a.mp3", "music/s2.mp3"}));
         assert(plan(after, std::nullopt).empty());
         std::cout << "Engine DJ-only member conflict and same-song copy swap OK\n";
+    }
+
+    // #508, the review's M2: a track entry of export.pdb that did not read
+    // is not in rekordbox's list, and may be any track rekordbox does not
+    // list. Engine's copy of the same song is not swapped out for the one
+    // rekordbox adds: it may be that very track.
+    {
+        World w;
+        w.rekordbox = {rb("1", "Music/A.mp3", {{"P", 0}}), rb("3", "Music/S2.mp3", {{"P", 1}})};
+        w.rekordbox[1].title = "Song";
+        w.engine = {en("e1", "Music/A.mp3", {{"P", 0}}), en("e3", "Music/S2.mp3"), en("e4", "Music/S1.mp3", {{"P", 1}})};
+        w.engine[1].title = "Song";
+        w.engine[2].title = "Song";
+        w.rekordboxPlaylists = {{"P", false, 1}};
+        w.enginePlaylists = {{"P", false, 1}};
+        w.importKey = {{"e1", 1}, {"e3", 1}, {"e4", 0}};
+        const auto whole = plan(w, std::nullopt);
+        assert(!whole.membership.empty() && whole.membership[0].header.reason == EngineUpdateReason::SameSongCopy
+               && "read whole, the copy is swapped");
+        const auto p = plan(w, std::nullopt, 1);
+        for (const auto &m : p.membership) {
+            if (m.kind == MembershipEdit::Kind::Remove) {
+                std::cerr << "offered: take " << m.pathKey << " out of " << m.playlistPath << ": "
+                          << m.header.reasonText << "\n";
+                assert(false && "no copy is swapped out while a track entry is left out");
+            }
+        }
+        std::cout << "same-song swap held while a track entry is left out OK\n";
+    }
+
+    // #508, M2: a small playlist whose only member did not read, renamed
+    // in rekordbox and given another track: read whole that is another
+    // playlist under the old id (the old one goes, the new one comes
+    // without the track). With a track left out it may be the old one
+    // renamed, holding the track that did not read: a rename.
+    {
+        World w;
+        w.rekordbox = {rb("1", "Music/A.mp3", {{"P", 0}}), rb("2", "Music/B.mp3")};
+        w.engine = {en("e1", "Music/A.mp3", {{"P", 0}}), en("e2", "Music/B.mp3")};
+        w.rekordboxPlaylists = {{"P", false, 1}};
+        w.enginePlaylists = {{"P", false, 1}};
+        const auto base = baselineOf(w);
+        w.rekordbox = {rb("2", "Music/B.mp3", {{"P2", 0}})};
+        w.rekordboxPlaylists = {{"P2", false, 1}};
+        const auto whole = plan(w, base);
+        assert(whole.playlistsToRename.empty() && !whole.playlistsToDelete.empty()
+               && "read whole, another playlist under the id");
+        const auto p = plan(w, base, 1);
+        eachRow(p, [](const EngineUpdateItemHeader &h) {
+            if (parseReusedPlaylistItemKey(h.key)) {
+                std::cerr << "offered: " << h.key << ": " << h.reasonText << "\n";
+                assert(false && "no other playlist is read into the id while a track entry is left out");
+            }
+        });
+        assert(p.playlistsToDelete.empty());
+        assert(p.playlistsToRename.size() == 1 && p.playlistsToRename[0].toPath == "P2");
+        for (const auto &m : p.membership) {
+            if (m.kind == MembershipEdit::Kind::Remove && m.header.checkedByDefault) {
+                std::cerr << "ticked: take " << m.pathKey << " out of " << m.playlistPath << ": "
+                          << m.header.reasonText << "\n";
+                assert(false && "nor is the track that may be the one left out taken out, ticked");
+            }
+        }
+        std::cout << "renamed playlist with a left-out member stays one playlist OK\n";
     }
 
     // Idempotence over every section at once: plan, apply, plan again.
