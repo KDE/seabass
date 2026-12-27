@@ -452,6 +452,7 @@ int main(int argc, char **argv)
         const auto entry = seabass::infrastructure::local::browsedBackupEntryFor(damagedCache / artworkName);
         assert(entry.has_value());
         assert(!seabass::infrastructure::local::readBrowsedBackupFile(*entry) && "the damaged cover reads as absent");
+        seabass::infrastructure::rekordbox::forgetArchiveSource(seabass::pathToUtf8(damagedCover));  // see the end
         std::cout << "case 7 (a damaged cover does not stop browsing: tracks show, the cover reads as absent) OK\n";
     }
 
