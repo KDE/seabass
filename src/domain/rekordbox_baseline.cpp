@@ -805,8 +805,10 @@ RekordboxBaseline nextBaseline(const RekordboxBaseline *previous, const std::vec
                                const std::set<std::string> &offered, const std::set<std::string> &applied,
                                const std::map<std::string, std::string> &declined,
                                const std::function<std::string(const std::string &)> &stickRelativeOf,
-                               const std::function<std::string(const std::string &)> &pathKeyOf, BaselineGaps *gaps)
+                               const std::function<std::string(const std::string &)> &pathKeyOf, BaselineGaps *gaps,
+                               std::size_t tracksLeftOut)
 {
+    (void)tracksLeftOut;
     RekordboxBaseline next = baselineFrom(rekordboxNow, playlists, sequence, stickRelativeOf, pathKeyOf, gaps);
     if (previous) {
         next.engineUuid = previous->engineUuid;

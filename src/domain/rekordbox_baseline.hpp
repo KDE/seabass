@@ -428,13 +428,16 @@ void keepPreviousItems(RekordboxBaseline &next, const RekordboxBaseline *previou
 //
 // Seabass's own writes of the same save (restores onto rekordbox) are not
 // known here; the save merges them afterwards (recordSeabassWrites).
+//
+// `tracksLeftOut`: track entries of a damaged export.pdb the read left out
+// of `rekordboxNow` (#508).
 RekordboxBaseline nextBaseline(const RekordboxBaseline *previous, const std::vector<Track> &rekordboxNow,
                                const std::vector<PlaylistInfo> &playlists, std::uint64_t sequence,
                                const std::set<std::string> &offered, const std::set<std::string> &applied,
                                const std::map<std::string, std::string> &declined,
                                const std::function<std::string(const std::string &)> &stickRelativeOf,
                                const std::function<std::string(const std::string &)> &pathKeyOf,
-                               BaselineGaps *gaps = nullptr);
+                               BaselineGaps *gaps = nullptr, std::size_t tracksLeftOut = 0);
 
 // Engine after a save, as adoptAgreed compares it: its tracks under the
 // record's keys, its playlists by path.
