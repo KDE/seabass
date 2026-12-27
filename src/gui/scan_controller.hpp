@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "application/ports/cancellation_token.hpp"
+#include "domain/catalog_damage.hpp"
 #include "domain/playlist_names.hpp"
 #include "domain/track.hpp"
 #include "gui/async_request.hpp"
@@ -231,6 +232,9 @@ struct ScanTaskResult
     // says so where the playlists would be, rather than listing none
     // (#159).
     QString playlistReadError;
+    // Only on the Tracks result: what the read left out of a damaged
+    // export.pdb (#508). Its playlists unread also set playlistReadError.
+    domain::CatalogDamage damage;
     QString errorMessage;  // empty on success
     // The read failed because the system refused to open the catalog
     // (infrastructure::ReadAccess::Denied), not because it is damaged.
@@ -310,6 +314,9 @@ class ScanController : public QObject
     // export.pdb could not read (Track::namesUnread, #506): how many, and
     // what to do. Empty when there are none.
     Q_PROPERTY(QString namesUnreadNote READ namesUnreadNote NOTIFY playlistNamesChanged)
+    // How many track entries of a damaged export.pdb the last scan had to
+    // leave out (#508), and what to do. Empty when there are none.
+    Q_PROPERTY(QString tracksLeftOutNote READ tracksLeftOutNote NOTIFY playlistNamesChanged)
     Q_PROPERTY(QVariantMap playlistTrackCounts READ playlistTrackCounts NOTIFY playlistNamesChanged)
     // The sidebar's tree: one row per playlist in playlistNames and per
     // folder, in the players' order, as {path, name, depth, folder, playlist,
@@ -410,6 +417,7 @@ public:
     bool playlistsUnreadable() const { return m_playlistsUnreadable; }
     QString playlistReadError() const { return m_playlistReadError; }
     QString namesUnreadNote() const;
+    QString tracksLeftOutNote() const;
     QVariantMap playlistTrackCounts() const { return m_playlistTrackCounts; }
     QVariantList playlistTreeRows() const { return m_playlistTreeRows; }
     QStringList collapsedPlaylistFolders() const { return m_collapsedPlaylistFolders; }
@@ -952,6 +960,8 @@ private:
     // The last scan read the tracks but not the playlists, and why.
     bool m_playlistsUnreadable = false;
     QString m_playlistReadError;
+    // Track entries of a damaged export.pdb the last scan left out (#508).
+    std::size_t m_tracksLeftOut = 0;
 
     AsyncRequest<std::vector<domain::Track>> m_rowsRequest{this, nullptr};
 };

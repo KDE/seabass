@@ -503,8 +503,12 @@ ScanTaskResult runScanTask(LibraryCatalogCache *catalogCache, QString format, QS
         application::PhasedProgress progress(*reporter, "Reading the library", planned.value_or(0));
         ScanTaskResult tracksResult;
         tracksResult.phase = ScanTaskResult::Phase::Tracks;
-        tracksResult.tracks =
-            catalogCache->tracksFor(catalog, path.toStdString(), LibraryCatalogCache::Detail::Tracks, progress, cancel);
+        // A damaged export.pdb entry (#508): the tracks that read are
+        // listed, and the page says what was left out.
+        LibraryCatalogCache::StagedTracks read = catalogCache->stagedTracksAllowingDamage(
+            catalog, path.toStdString(), LibraryCatalogCache::Detail::Tracks, progress, cancel);
+        tracksResult.tracks = std::move(read.tracks);
+        tracksResult.damage = std::move(read.damage);
 
         if (catalog == "engine" && !siblingRekordboxPath.isEmpty()) {
             try {
@@ -533,6 +537,14 @@ ScanTaskResult runScanTask(LibraryCatalogCache *catalogCache, QString format, QS
             }
         }
         tracksResult.playlistReadError = QString::fromStdString(playlists.error);
+        if (!tracksResult.damage.playlistsUnread.empty()) {
+            // The tree may have read and its entries not, or the other way
+            // round: either way the page says the one thing to do.
+            tracksResult.playlistNodes.clear();
+            tracksResult.playlistPaths.clear();
+            tracksResult.playlistReadError =
+                QStringLiteral("export.pdb has a damaged playlist entry. Export your library from rekordbox again");
+        }
         tracksResult.cuesPending = cuesOutsideCatalog;
         tracksResult.generation = generation;
         emit relay->tracksRead(std::make_shared<ScanTaskResult>(std::move(tracksResult)));
@@ -544,8 +556,11 @@ ScanTaskResult runScanTask(LibraryCatalogCache *catalogCache, QString format, QS
             // cues are on their way without a bar over it.
             ScanTaskResult cuesResult;
             cuesResult.phase = ScanTaskResult::Phase::Cues;
-            cuesResult.tracks = catalogCache->tracksFor(catalog, path.toStdString(), LibraryCatalogCache::Detail::Cues,
-                                                        application::NullProgressReporter::instance(), cancel);
+            cuesResult.tracks = catalogCache
+                                    ->stagedTracksAllowingDamage(catalog, path.toStdString(),
+                                                                 LibraryCatalogCache::Detail::Cues,
+                                                                 application::NullProgressReporter::instance(), cancel)
+                                    .tracks;
             // Checked again: a wait on another thread's pass does not see
             // the cancel, and a page that has let go of this scan must not
             // get its cues after all.
@@ -561,8 +576,11 @@ ScanTaskResult runScanTask(LibraryCatalogCache *catalogCache, QString format, QS
         // Full pass or runs it here, like the cues.
         ScanTaskResult fullResult;
         fullResult.phase = ScanTaskResult::Phase::Full;
-        fullResult.tracks = catalogCache->tracksFor(catalog, path.toStdString(), LibraryCatalogCache::Detail::Full,
-                                                    application::NullProgressReporter::instance(), cancel);
+        fullResult.tracks = catalogCache
+                                ->stagedTracksAllowingDamage(catalog, path.toStdString(),
+                                                             LibraryCatalogCache::Detail::Full,
+                                                             application::NullProgressReporter::instance(), cancel)
+                                .tracks;
         cancel.throwIfCancelled();
         return report(std::move(fullResult));
     } catch (const application::OperationCancelled &) {
@@ -645,6 +663,7 @@ void ScanController::scan(const QString &format, const QString &path, const QStr
     setCuesPending(false);
     setErrorMessage({}, false);
     setPlaylistsRead({});
+    m_tracksLeftOut = 0;
     setScanProgress(0, 0);
     setBusy(true);
 
@@ -1002,6 +1021,7 @@ void ScanController::publishTracks(ScanTaskResult &result)
     m_folderPlaylists.clear();
     setShowRecordings(false);
     setPlaylistsRead(result.playlistReadError);
+    m_tracksLeftOut = result.damage.tracksLeftOut;
     emit playlistNamesChanged();
     applyFilters();
 
@@ -2816,6 +2836,19 @@ QString ScanController::namesUnreadNote() const
                        : QStringLiteral("The artist, album or key of %1 tracks could not be read from export.pdb, so "
                                         "they show empty here. Export your library from rekordbox again.")
                              .arg(unread);
+}
+
+QString ScanController::tracksLeftOutNote() const
+{
+    if (m_tracksLeftOut == 0) {
+        return {};
+    }
+    return m_tracksLeftOut == 1
+        ? QStringLiteral("1 track could not be read from export.pdb, because its entry is damaged, so it is not in "
+                         "this list. Export your library from rekordbox again.")
+        : QStringLiteral("%1 tracks could not be read from export.pdb, because their entries are damaged, so they "
+                         "are not in this list. Export your library from rekordbox again.")
+              .arg(m_tracksLeftOut);
 }
 
 void ScanController::setPlaylistsRead(const QString &error)

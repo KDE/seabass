@@ -6609,6 +6609,21 @@ Page {
                         .arg(scanController.playlistReadError)
                 }
 
+                // Track entries of a damaged export.pdb the read left out
+                // (#508): counted, with what to do.
+                IconLabel {
+                    objectName: "tracksLeftOutNotice"
+                    visible: scanController.tracksLeftOutNote.length > 0
+                    Layout.fillWidth: true
+                    Layout.leftMargin: Theme.tightSpacing
+                    Layout.rightMargin: Theme.tightSpacing
+                    Layout.bottomMargin: Theme.tightSpacing
+                    iconName: "dialog-warning"
+                    color: Theme.conflictText
+                    wrapMode: Text.WordWrap
+                    text: scanController.tracksLeftOutNote
+                }
+
                 // Tracks whose artist, album or key export.pdb could not
                 // read (#506): counted where the other reading notes are.
                 IconLabel {
