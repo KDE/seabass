@@ -5,6 +5,7 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <string>
 
 namespace seabass::infrastructure::stick_backup
@@ -33,5 +34,10 @@ bool mainMatchesAsideRecord(const std::filesystem::path &main, const std::filesy
 // hours between systems. A record that is missing, empty, cut short or
 // unreadable, or a main file that cannot be read, names no other file.
 bool asideRecordNamesAnotherFile(const std::filesystem::path &main, const std::filesystem::path &aside);
+
+// For tests only: mainFileRecord() reads no content of a file this answers
+// true for, as of one another program holds open with no sharing; its size
+// and time can still be looked at. {} takes it away again.
+void setMainFileRecordReadFailsForTests(std::function<bool(const std::filesystem::path &)> fails);
 
 }  // namespace seabass::infrastructure::stick_backup

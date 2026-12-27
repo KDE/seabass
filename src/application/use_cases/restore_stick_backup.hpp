@@ -478,6 +478,12 @@ inline std::function<void(const std::filesystem::path &)> restoreBeforePlacingMa
 // there, and after each old log is removed.
 inline std::function<void(const std::filesystem::path &)> restoreDatabaseStepHookForTesting;
 
+// Test hook: called with a log's own name right before a log moved aside
+// is renamed back to it, once it is known that it may go back: by a restore
+// whose database could not be placed, and by the end-of-restore sweep. A
+// test makes a new log there, as another program could just then (#511).
+inline std::function<void(const std::filesystem::path &)> restorePutBackHookForTesting;
+
 // Test hook: called before every read of the backup during a restore; a
 // test throws ArchiveIoError from it to stand for the backup's drive gone.
 inline std::function<void()> restoreArchiveReadForTesting;

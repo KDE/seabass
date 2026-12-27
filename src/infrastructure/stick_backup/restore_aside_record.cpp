@@ -5,6 +5,8 @@
 #include "infrastructure/stick_backup/restore_aside_record.hpp"
 
 #include <algorithm>
+#include <functional>
+#include <utility>
 #include <fstream>
 #include <optional>
 #include <vector>
@@ -26,6 +28,12 @@ namespace
 
 constexpr std::string_view SidecarAsideSuffix = RestoreAsideSuffix;
 constexpr std::string_view AsideMainSuffix = RestoreAsideMainSuffix;
+
+std::function<bool(const fs::path &)> &readFailsForTests()
+{
+    static std::function<bool(const fs::path &)> fails;
+    return fails;
+}
 
 // A record as mainFileRecord() writes it, split into size and hash; empty
 // when it is not one.
@@ -96,6 +104,9 @@ std::string mainFileRecord(const fs::path &main)
     if (ec) {
         return {};
     }
+    if (readFailsForTests() && readFailsForTests()(main)) {
+        return {};
+    }
     std::ifstream in(longPathSafe(main), std::ios::binary);
     if (!in) {
         return {};
@@ -156,6 +167,11 @@ bool asideRecordNamesAnotherFile(const fs::path &main, const fs::path &aside)
         return false;
     }
     return now->size != recorded->size || now->hash != recorded->hash;
+}
+
+void setMainFileRecordReadFailsForTests(std::function<bool(const fs::path &)> fails)
+{
+    readFailsForTests() = std::move(fails);
 }
 
 }  // namespace seabass::infrastructure::stick_backup

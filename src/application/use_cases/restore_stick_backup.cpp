@@ -1403,6 +1403,9 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
                     // a rename cannot be made to depend on the content, so
                     // that much narrower window stays.
                     if (moved.mayPutBack && !taken && doubt.empty()) {
+                        if (restorePutBackHookForTesting) {
+                            restorePutBackHookForTesting(moved.side);
+                        }
                         fs::rename(longPathSafe(moved.aside), longPathSafe(moved.side), backEc);
                         if (!backEc) {
                             std::string recordFailure;
@@ -3202,6 +3205,9 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                 continue;
             }
             std::error_code backEc;
+            if (restorePutBackHookForTesting) {
+                restorePutBackHookForTesting(side);
+            }
             fs::rename(longPathSafe(path), longPathSafe(side), backEc);
             if (backEc) {
                 summary.warnings.push_back(leftover + " could not be put back as " + sidePath + ": " + backEc.message()
