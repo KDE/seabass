@@ -1279,6 +1279,21 @@ TestCase {
         return {pioneer: pioneer, engine: engine, session: session, browse: browse, notes: notes};
     }
 
+    // Moved into a folder holding the same name with its accents stored
+    // another way: refused, as the same spelling is (#512). One that
+    // differs only in capitals is moved, and said.
+    function test_aMoveBesideTheSameNameStoredOtherwiseIsRefused() {
+        const t = stickWith([testCase.cafeComposed, "Bar/" + testCase.cafeDecomposed, "House", "Bar/house"]);
+        verify(!edited(t.browse, t.browse.movePlaylist(t.pioneer, t.engine, [testCase.cafeComposed], ["Bar"], "")),
+               "refused: Bar holds that name stored another way");
+        compare(t.session.pendingCount, 0, JSON.stringify(t.session.pendingDescriptions));
+        verify(t.browse.errorMessage.indexOf("accents stored another way") >= 0, t.browse.errorMessage);
+        verify(edited(t.browse, t.browse.movePlaylist(t.pioneer, t.engine, ["House"], ["Bar"], "")), t.browse.errorMessage);
+        compare(t.session.pendingCount, 1);
+        compare(t.notes.length, 1, "said once: " + JSON.stringify(t.notes));
+        verify(t.notes[0].indexOf("only the capitals differ") >= 0 && t.notes[0].indexOf("\"Bar/house\"") >= 0, t.notes[0]);
+    }
+
     // A new playlist whose name is one the stick has with its accents
     // stored another way is refused, as the same spelling is.
     function test_aNewPlaylistOfTheSameNameStoredOtherwiseIsRefused() {

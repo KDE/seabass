@@ -1544,6 +1544,70 @@ int main(int argc, char **argv)
     }
     std::cout << "case 13b (names that look the same: B's own spelling of an accent, capitals said) OK\n";
 
+    // 13c. A folder B has with its accent stored another way (#512): A's
+    //      "Café Folder/New" goes into B's own folder, under B's spelling,
+    //      and no second folder that looks the same is made. With that
+    //      folder spelled two ways on B a new name is asked for. A folder
+    //      that differs only in capitals is another one: made, and said.
+    {
+        const std::string composed = "Caf\u00e9 Folder";
+        const std::string decomposed = "Cafe\u0301 Folder";
+        const std::vector<std::string> titles{composed, "New"};
+        const auto onA = makeByTitles(a, titles, seedPlaces, rekordboxOnes);
+        require(onA.error.isEmpty() && onA.skippedIds.isEmpty(), "A gets the playlist: " + onA.error.toStdString());
+        const auto onB = testing::saveChanges(
+            {std::make_shared<CreateFolderChange>(b.pioneerPath(), b.enginePath(), decomposed, rekordboxOnes)},
+            b.pioneerPath(), b.enginePath());
+        require(onB.error.isEmpty() && onB.skippedIds.isEmpty(), "B gets its folder: " + onB.error.toStdString());
+        PlaylistExportRequest request = requestFor(a, b, spell(titles), probe, tags);
+        PreparedPlaylistExport prepared = prepare(request, b);
+        std::cout << "  13c accent: target " << spell(prepared.targetTitles)
+                  << (prepared.targetTitles.front() == decomposed ? " (B's spelling)" : " (A's spelling)") << "\n";
+        require(prepared.refusal.empty() && !prepared.nameNeeded && !prepared.playlistExists,
+                "nothing asked: " + prepared.refusal + prepared.nameNeededWhy);
+        require(prepared.targetTitles == std::vector<std::string>{decomposed, "New"},
+                "the playlist goes into B's own folder, by B's spelling");
+        copyTheUnsure(request, prepared, {}, static_cast<int>(seedPlaces.size()), 0);
+        require(prepared.openQuestions == 0 && prepared.staged, "the export is staged");
+        const auto saved = testing::saveChanges(prepared.staging.changes, b.pioneerPath(), b.enginePath());
+        require(saved.error.isEmpty() && saved.skippedIds.isEmpty(), "the export saves: " + saved.error.toStdString());
+        require(nodeKinds(b, {composed}) == nowhere, "no second folder that looks the same on B");
+        require(nodeKinds(b, {decomposed, "New"}) == std::vector<std::optional<bool>>{false, false, false},
+                "the playlist in B's folder in every library");
+        const auto undone = testing::undoSave(saved, b.pioneerPath(), b.enginePath());
+        require(undone.error.isEmpty(), "Undo runs: " + undone.error.toStdString());
+
+        const auto twice = testing::saveChanges(
+            {std::make_shared<CreateFolderChange>(b.pioneerPath(), b.enginePath(), composed, rekordboxOnes)},
+            b.pioneerPath(), b.enginePath());
+        require(twice.error.isEmpty(), "B gets the folder in A's spelling too: " + twice.error.toStdString());
+        prepared = prepare(request, b);
+        require(prepared.refusal.empty() && prepared.nameNeeded
+                    && prepared.nameNeededWhy.find("more than one way") != std::string::npos,
+                "spelled two ways on B, a new name is asked for: " + prepared.nameNeededWhy);
+        require(testing::undoSave(twice, b.pioneerPath(), b.enginePath()).error.isEmpty(), "Undo runs");
+
+        const std::vector<std::string> lower{"house folder", "New"};
+        const auto onALower = makeByTitles(a, lower, seedPlaces, rekordboxOnes);
+        require(onALower.error.isEmpty(), "A gets the lower case one: " + onALower.error.toStdString());
+        const auto onBUpper = testing::saveChanges(
+            {std::make_shared<CreateFolderChange>(b.pioneerPath(), b.enginePath(), "House Folder", rekordboxOnes)},
+            b.pioneerPath(), b.enginePath());
+        require(onBUpper.error.isEmpty(), "B gets \"House Folder\": " + onBUpper.error.toStdString());
+        PlaylistExportRequest lowerRequest = requestFor(a, b, spell(lower), probe, tags);
+        prepared = prepare(lowerRequest, b);
+        require(prepared.refusal.empty() && !prepared.nameNeeded && prepared.targetTitles == lower,
+                "B's \"House Folder\" is another folder: " + prepared.refusal + prepared.nameNeededWhy);
+        copyTheUnsure(lowerRequest, prepared, {}, static_cast<int>(seedPlaces.size()), 0);
+        require(warned(prepared, "\"House Folder\"") && warned(prepared, "only the capitals differ"),
+                "and the overview says B has a folder differing only in capitals");
+        for (const SaveLoopResult *made : {&onBUpper, &onALower, &onB, &onA}) {
+            const testing::EngineChangeStick &on = (made == &onBUpper || made == &onB) ? b : a;
+            require(testing::undoSave(*made, on.pioneerPath(), on.enginePath()).error.isEmpty(), "Undo runs");
+        }
+    }
+    std::cout << "case 13c (a folder B has with its accent stored another way: B's own, capitals said) OK\n";
+
     // 14. A playlist in a folder "Twice" on A, and B's OneLibrary with two
     //     folders "Twice" at the top level (rekordbox allows it; Seabass's
     //     writers never make one): the save would have no folder to pick,

@@ -1072,6 +1072,59 @@ int main(int argc, char **argv)
         }
         std::cout << "case 7l (names that look the same: an accent stored another way is the stick's name, capitals said) OK\n";
 
+        // 7m. One playlist the stick spells two ways (#512 M1): "Café M"
+        //     stored composed in rekordbox and OneLibrary, decomposed in
+        //     Engine. Its missing tracks go into each library's own, under
+        //     that library's spelling, and no second one is made anywhere.
+        //     With both spellings in one library, which one is meant is not
+        //     known: refused, and said.
+        {
+            const std::string nfc = "Caf\u00e9 M";
+            const std::string nfd = "Cafe\u0301 M";
+            const SaveLoopResult madeTwoWays = testing::saveChanges(
+                {std::make_shared<CreatePlaylistChange>(found.pioneerPath(), found.enginePath(), nfc,
+                                                        QStringList{QStringLiteral("rekordbox"), QStringLiteral("onelibrary")}),
+                 std::make_shared<CreatePlaylistChange>(found.pioneerPath(), found.enginePath(), nfd,
+                                                        QStringList{QStringLiteral("engine")})},
+                found.pioneerPath(), found.enginePath());
+            assert(madeTwoWays.error.isEmpty());
+            ImportPlaylist into;
+            into.path = nfc;
+            into.titles = {nfc};
+            into.createWhereMissing = true;
+            into.sources = std::vector<std::string>{src("kept.mp3")};
+            const StagedImport added = stageTrackImport(plan7, there, tags, probe, "2026-12-27", std::nullopt, known, {into});
+            std::cerr << "  7m one playlist: " << added.refusal << "\n";
+            assert(added.refusal.empty() && !added.changes.empty());
+            const SaveLoopResult savedM = testing::saveChanges(added.changes, found.pioneerPath(), found.enginePath());
+            assert(savedM.error.isEmpty());
+            const PlaylistWhereabouts composedOn = playlistWhereaboutsByTitles(found.pioneerPath(), found.enginePath(), {nfc});
+            const PlaylistWhereabouts decomposedOn = playlistWhereaboutsByTitles(found.pioneerPath(), found.enginePath(), {nfd});
+            std::cerr << "  7m composed in " << composedOn.having.join(QStringLiteral(", ")).toStdString()
+                      << "; decomposed in " << decomposedOn.having.join(QStringLiteral(", ")).toStdString() << "\n";
+            assert(composedOn.having == (QStringList{QStringLiteral("rekordbox"), QStringLiteral("onelibrary")})
+                   && decomposedOn.having == QStringList{QStringLiteral("engine")}
+                   && "one playlist in each library, under its own spelling: no second one made");
+            const std::vector<std::string> keptOnly = {onFound("Contents/Found/kept0.mp3")};
+            assert(playlistOf(infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(found.pioneer)), nfc) == keptOnly);
+            assert(playlistOf(infrastructure::onelibrary::OneLibraryReader(pathToUtf8(found.pioneer)), nfc) == keptOnly);
+            assert(playlistOf(infrastructure::engine::LibdjinteropEngineReader(found.engineUtf8()), nfd) == keptOnly);
+            assert(testing::undoSave(savedM, found.pioneerPath(), found.enginePath()).error.isEmpty());
+
+            const SaveLoopResult secondSpelling = testing::saveChanges(
+                {std::make_shared<CreatePlaylistChange>(found.pioneerPath(), found.enginePath(), nfd,
+                                                        QStringList{QStringLiteral("rekordbox")})},
+                found.pioneerPath(), found.enginePath());
+            assert(secondSpelling.error.isEmpty());
+            const StagedImport twoWays = stageTrackImport(plan7, there, tags, probe, "2026-12-27", std::nullopt, known, {into});
+            std::cerr << "  7m two in rekordbox: " << twoWays.refusal << "\n";
+            assert(twoWays.changes.empty() && twoWays.refusal.find("more than one way") != std::string::npos
+                   && "both spellings in one library: refused");
+            assert(testing::undoSave(secondSpelling, found.pioneerPath(), found.enginePath()).error.isEmpty());
+            assert(testing::undoSave(madeTwoWays, found.pioneerPath(), found.enginePath()).error.isEmpty());
+        }
+        std::cout << "case 7m (one playlist spelled two ways over the libraries: each its own; two in one library refused) OK\n";
+
         // 7g. A track the folder holds twice (OfferedTwice): the playlist
         //     naming the second copy gets the first copy's import, and one
         //     naming a second copy of a track the stick has gets that file.

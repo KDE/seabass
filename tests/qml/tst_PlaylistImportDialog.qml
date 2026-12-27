@@ -60,6 +60,7 @@ TestCase {
             function add(fields) {
                 fake.append(Object.assign({name: "", wantedName: "", file: "", ticked: true, tickable: true, refusal: "",
                                            tracks: 0, outside: 0, problems: 0, clash: false, clashIsFolder: false,
+                                           clashSpelledTwoWays: false,
                                            answer: 0, secondName: "", alreadyOnStick: false, nothingToAdd: false,
                                            notFound: 0, guessed: 0, guessedFiles: ""}, fields));
             }
@@ -173,6 +174,19 @@ TestCase {
         compare(findChild(row, "playlistImportAddMissing").visible, false);
         verify(findChild(row, "playlistImportSecondOne").visible);
         verify(findChild(row, "playlistImportClashText").text.indexOf("folder called \"Crates\"") >= 0);
+    }
+
+    // The stick has that name stored more than one way (#512): which one
+    // is meant is not known, so only a second playlist, and the row says
+    // why and what to do.
+    function test_aNameStoredTwoWaysOffersOnlyASecondOne() {
+        const made = makeDialog([{name: "Caf\u00e9", wantedName: "Caf\u00e9", tracks: 3, clash: true,
+                                  clashSpelledTwoWays: true, secondName: "Caf\u00e9 (2)"}]);
+        const row = rowsOf(made.dialog)[0];
+        compare(findChild(row, "playlistImportAddMissing").visible, false);
+        verify(findChild(row, "playlistImportSecondOne").visible);
+        const text = findChild(row, "playlistImportClashText").text;
+        verify(text.indexOf("more than one way") >= 0 && text.indexOf("Browse") >= 0, text);
     }
 
     // The tracks outside the folder: unticked, in MB, at least 1 MB.

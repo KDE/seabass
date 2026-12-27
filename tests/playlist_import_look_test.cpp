@@ -558,6 +558,74 @@ int main(int argc, char **argv)
 
     fs::remove_all(computer);
     fs::remove_all(stick.root);
+    // 16. Names that look the same on the stick (#512 M1). One playlist
+    //     stored composed in rekordbox and OneLibrary and decomposed in
+    //     Engine is asked about once, adding offered. Both spellings in a
+    //     library are two playlists: which one is meant is not known, so
+    //     only a second one is offered, and the row says why. So for a
+    //     playlist and a folder of that name stored two ways.
+    {
+        const QStringList pioneerOnes{QStringLiteral("rekordbox"), QStringLiteral("onelibrary")};
+        const QStringList engineOnly{QStringLiteral("engine")};
+        const std::string nfc = "Caf\u00e9 L";
+        const std::string nfd = "Cafe\u0301 L";
+        const fs::path folder = computer / "Crate16";
+        wav(folder / "f.wav", 1, 31);
+        write(folder / (nfc + ".m3u"), "f.wav\n");
+        const auto twoWays = [](const PlaylistImportModel &model) {
+            return model.data(model.index(0), model.roleNames().key(QByteArrayLiteral("clashSpelledTwoWays"), -1)).toBool();
+        };
+        const auto modelOf = [&](const testing::EngineChangeStick &on, PlaylistImportModel &model) {
+            PlaylistImportLook look = lookForPlaylists(requestFor(on, {pathToUtf8(folder)}), never);
+            assert(look.refusal.empty() && look.section && look.section->rows().size() == 1);
+            model.setLook(std::move(look.section));
+            assert(model.data(model.index(0), PlaylistImportModel::ClashRole).toBool() && !model.ready());
+        };
+        const testing::EngineChangeStick alike = testing::makeEngineChangeStick(pathFromUtf8(argv[1]), "playlist_import_look_alike");
+        const gui::SaveLoopResult oneEach = testing::saveChanges(
+            {std::make_shared<CreatePlaylistChange>(alike.pioneerPath(), alike.enginePath(), nfc, pioneerOnes),
+             std::make_shared<CreatePlaylistChange>(alike.pioneerPath(), alike.enginePath(), nfd, engineOnly)},
+            alike.pioneerPath(), alike.enginePath());
+        assert(oneEach.error.isEmpty());
+        {
+            PlaylistImportModel model;
+            modelOf(alike, model);
+            assert(!twoWays(model) && model.setAnswer(0, 1) && model.ready() && "one playlist: adding offered");
+        }
+        const gui::SaveLoopResult otherEach = testing::saveChanges(
+            {std::make_shared<CreatePlaylistChange>(alike.pioneerPath(), alike.enginePath(), nfd, pioneerOnes),
+             std::make_shared<CreatePlaylistChange>(alike.pioneerPath(), alike.enginePath(), nfc, engineOnly)},
+            alike.pioneerPath(), alike.enginePath());
+        assert(otherEach.error.isEmpty());
+        {
+            PlaylistImportModel model;
+            modelOf(alike, model);
+            const bool adds = model.setAnswer(0, 1);
+            std::cerr << "  16 two in each library: adding " << (adds ? "offered" : "not offered") << ", said why "
+                      << twoWays(model) << "\n";
+            assert(!adds && "two playlists that look the same: adding to one is not offered");
+            assert(twoWays(model) && "and the row says why");
+            assert(model.setAnswer(0, 2) && model.ready());
+            assert(model.data(model.index(0), PlaylistImportModel::NameRole).toString() == QString::fromStdString(nfc + " (2)"));
+        }
+
+        const testing::EngineChangeStick withFolder =
+            testing::makeEngineChangeStick(pathFromUtf8(argv[1]), "playlist_import_look_alike_folder");
+        const gui::SaveLoopResult playlistAndFolder = testing::saveChanges(
+            {std::make_shared<CreatePlaylistChange>(withFolder.pioneerPath(), withFolder.enginePath(), nfc, pioneerOnes),
+             std::make_shared<CreateFolderChange>(withFolder.pioneerPath(), withFolder.enginePath(), nfd, pioneerOnes)},
+            withFolder.pioneerPath(), withFolder.enginePath());
+        assert(playlistAndFolder.error.isEmpty());
+        {
+            PlaylistImportModel model;
+            modelOf(withFolder, model);
+            std::cerr << "  16 a playlist and a folder: said why " << twoWays(model) << "\n";
+            assert(!model.setAnswer(0, 1) && twoWays(model) && "a playlist and a folder stored two ways: only a second one");
+        }
+        std::cout << "case 16 (names that look the same: one playlist spelled per library asks once; two in a library "
+                     "offer only a second one, said) OK\n";
+    }
+
     std::cout << "playlist_import_look_test OK\n";
     return 0;
 }
