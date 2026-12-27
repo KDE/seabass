@@ -512,6 +512,12 @@ signals:
     // person may have expected it to reach (a folder of the playlist's
     // name): `message` says which, and why, for the page to show.
     void stagedWithNote(const QString &message);
+    // A new playlist, folder or name is staged beside one the stick or this
+    // session has already that differs from it only in capitals (#512):
+    // `message` says which, why it matters and what to do, for the page to
+    // show. Never sent for a name that is the same with its accents stored
+    // another way: that one is refused, as the same spelling is.
+    void stagedBesideLookAlike(const QString &message);
     // The asks additionNeedsLibraries made are void: the session was
     // discarded, the stick changed, or dropWaitingAdditions. The page
     // drops what it still has queued, and an answer to one does nothing.
@@ -848,6 +854,14 @@ private:
     // empty for a new one): a folder waiting to be moved would hold what
     // reads the same (#324). treeNameConflict() has the moved node itself.
     QString movedFolderTakes(const QString &name, const QString &from = {}) const;
+    // A name a new playlist or a rename staged in this session gives that
+    // only looks like `name` (#512, application::comparePlaylistNames):
+    // the same with its accents stored another way, or, with `capitals`,
+    // the same but for capitals. `except`, that spelling is not counted
+    // (the playlist being renamed itself). Empty when there is none.
+    QString stagedLookAlike(const QString &name, bool capitals, const QString &except = {}) const;
+    // stagedBesideLookAlike(message), unless kept calls are being made again.
+    void notifyLookAlike(const QString &message);
     // The other way round: a new playlist or a new name waiting to be
     // saved reads as `path`, where a move or a new folder goes, or
     // (`holdsOthers`) as something a folder moved there may hold. `what`

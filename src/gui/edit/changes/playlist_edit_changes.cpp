@@ -20,11 +20,13 @@
 #include <type_traits>
 
 #include "application/path_key.hpp"
+#include "application/playlist_name_rule.hpp"
 #include "application/ports/progress_reporter.hpp"
 #include "domain/playlist_order.hpp"
 #include "domain/sync_planning.hpp"
 #include "domain/playlist_tracks_child.hpp"
 #include "domain/playlist_tree_order.hpp"
+#include "domain/sync_planning.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
@@ -2453,6 +2455,10 @@ PlaylistTitlesWhereabouts playlistWhereaboutsByTitlesIn(const PlaylistTreesRead 
                 folder = folder || node.folder;
             } else if (node.path == spelled) {
                 shared = true;
+            } else if (const auto match = application::comparePlaylistTitles(node.titles, titles);
+                       match != application::PlaylistNameMatch::Different) {
+                where.lookAlikes.push_back({library, node.path, node.titles,
+                                            match == application::PlaylistNameMatch::SameButCapitals});
             }
             if (node.titles.size() > titles.size() && std::equal(titles.begin(), titles.end(), node.titles.begin())) {
                 holding = true;
@@ -2721,6 +2727,69 @@ QString folderGuardRefusal(SaveContext &ctx, const FolderDeleteGuard &guard, boo
 }
 }  // namespace
 
+namespace
+{
+// A node spelled `path` whose name only looks like `asked` (#512): kept in
+// lookAlikes, never counted as having it.
+void noteLookAlike(PlaylistWhereabouts &where, const char *library, const std::string &asked, const std::string &path,
+                   const std::vector<std::string> &titles)
+{
+    if (path == asked) {
+        return;
+    }
+    const application::PlaylistNameMatch match = application::comparePlaylistNames(path, asked);
+    if (match != application::PlaylistNameMatch::Different) {
+        where.lookAlikes.push_back({QString::fromLatin1(library), path, titles,
+                                    match == application::PlaylistNameMatch::SameButCapitals});
+    }
+}
+}  // namespace
+
+namespace
+{
+std::string lookAlikeWords(const PlaylistWhereabouts &where, bool capitals, const std::string &except,
+                           const std::string &opening, const char *why, const std::string &whatToDo)
+{
+    const PlaylistWhereabouts::LookAlike *first = nullptr;
+    std::vector<std::string> libraries;
+    for (const PlaylistWhereabouts::LookAlike &alike : where.lookAlikes) {
+        if (alike.capitalsOnly != capitals || (!except.empty() && alike.path == except)) {
+            continue;
+        }
+        first = first ? first : &alike;
+        const std::string library = domain::catalogDisplayName(alike.library.toStdString());
+        if (std::find(libraries.begin(), libraries.end(), library) == libraries.end()) {
+            libraries.push_back(library);
+        }
+    }
+    if (!first) {
+        return {};
+    }
+    std::string in;
+    for (std::size_t i = 0; i < libraries.size(); ++i) {
+        in += (i == 0 ? "" : i + 1 == libraries.size() ? " and " : ", ") + libraries[i];
+    }
+    return opening + " a playlist or folder \"" + first->path + "\" (in " + in + "): " + why + " "
+           + whatToDo;
+}
+}  // namespace
+
+std::string sameNameWords(const PlaylistWhereabouts &where, const std::string &whatToDo, const std::string &except,
+                          const std::string &opening)
+{
+    return lookAlikeWords(where, false, except, opening,
+                          "it is the same name with its accents stored another way, as a Mac often stores them, so "
+                          "a player would show two that look alike.",
+                          whatToDo);
+}
+
+std::string capitalsOnlyWords(const PlaylistWhereabouts &where, const std::string &whatToDo, const std::string &except,
+                              const std::string &opening)
+{
+    return lookAlikeWords(where, true, except, opening,
+                          "only the capitals differ, so a player lists the two side by side.", whatToDo);
+}
+
 PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QString &enginePath, const std::string &playlist,
                                         const std::string &filePath)
 {
@@ -2765,6 +2834,9 @@ PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QStrin
                 const int count = static_cast<int>(pdbPlaylistIds(rows, playlist).size());
                 note("rekordbox", count, count > 0 && folderAt(rows.playlistTree(), playlist),
                      count > 0 && nodesBelow(rows.playlistTree(), playlist));
+                for (const auto &[node, titles] : titleChains(rows.playlistTree())) {
+                    noteLookAlike(where, "rekordbox", playlist, joinedTitles(titles), titles);
+                }
                 if (count == 1) {
                     where.titles[QStringLiteral("rekordbox")] = titlesAt(rows.playlistTree(), playlist);
                 }
@@ -2782,6 +2854,9 @@ PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QStrin
                 const int count = writer.playlistCountAtPath(playlist);
                 note("onelibrary", count, count > 0 && folderAt(writer.playlistTree(), playlist),
                      count > 0 && nodesBelow(writer.playlistTree(), playlist));
+                for (const auto &[node, titles] : titleChains(writer.playlistTree())) {
+                    noteLookAlike(where, "onelibrary", playlist, joinedTitles(titles), titles);
+                }
                 if (count == 1) {
                     where.titles[QStringLiteral("onelibrary")] = titlesAt(writer.playlistTree(), playlist);
                 }
@@ -2809,6 +2884,7 @@ PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QStrin
                         holding = holding || info.hasChildren;
                         marked = marked || (info.folder && !info.hasChildren);
                     }
+                    noteLookAlike(where, "engine", playlist, info.path, info.titles);
                 }
                 const bool tracks = count > 0
                     && infrastructure::engine::enginePlaylistTracksAtPath(engine, playlist,

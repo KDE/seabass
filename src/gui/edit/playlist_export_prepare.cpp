@@ -1260,11 +1260,35 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
     prepared.targetTitles = prepared.playlistTitles;
     prepared.suggestedName = prepared.playlistTitles.back();
     PlaylistTitlesWhereabouts where = playlistWhereaboutsByTitles(targetPioneer, targetEngine, prepared.targetTitles);
+    // B's playlist of the same name with its accents stored another way
+    // is the playlist of that name (#512): asked about as one of the same
+    // spelling is, and found by B's own spelling. Spelled more than one way
+    // on B, which one is meant is not known.
+    std::set<std::vector<std::string>> sameSpellings;
+    for (const PlaylistWhereabouts::LookAlike &alike : where.lookAlikes) {
+        if (!alike.capitalsOnly) {
+            sameSpellings.insert(alike.titles);
+        }
+    }
+    bool spelledTwoWays = false;
+    if (!sameSpellings.empty() && where.unreadable.isEmpty()) {
+        if (sameSpellings.size() == 1 && where.having.isEmpty()) {
+            prepared.targetTitles = *sameSpellings.begin();
+            where = playlistWhereaboutsByTitles(targetPioneer, targetEngine, prepared.targetTitles);
+        } else {
+            spelledTwoWays = true;
+            prepared.nameNeeded = true;
+            prepared.nameNeededWhy = sameNameWords(where,
+                                                   "It is spelled more than one way there, so the tracks cannot go "
+                                                   "into one of them. Give it a new name there.",
+                                                   {}, "The other stick already has");
+        }
+    }
     prepared.targetPlaylist = spelled(prepared.targetTitles);
     // The folders it goes into: where B has a node of such a path, it
     // must be a folder in each library holding it (the save makes the
     // ones B lacks). A playlist there asks for a new name.
-    if (where.having.isEmpty() && where.unreadable.isEmpty() && prepared.targetTitles.size() > 1) {
+    if (where.having.isEmpty() && where.unreadable.isEmpty() && !spelledTwoWays && prepared.targetTitles.size() > 1) {
         for (const std::string &format : present) {
             const PlaylistPathsRead read = playlistPathsIn(format, catalogPathForFormat(targetLibrary, format));
             if (!read.error.empty()) {
@@ -1404,6 +1428,12 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
                 playlistAnswered = false;
                 break;
             }
+            if (const std::string same = sameNameWords(named, "Pick another.", {}, "The other stick already has");
+                !same.empty()) {
+                prepared.newNameRefused = same;
+                playlistAnswered = false;
+                break;
+            }
             if (!named.unreadable.isEmpty()) {
                 // B was read a moment ago for the export's own name, and
                 // an unreadable B is refused right after that read, so
@@ -1430,6 +1460,18 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
         prepared.warnings.push_back("The other stick already has a playlist or folder that reads \""
                                     + prepared.targetPlaylist
                                     + "\". Browse lists both under that name until one is renamed.");
+    }
+    // One there that differs only in capitals (#512): a second playlist is
+    // made all the same, and the person told.
+    if (playlist && playlist->create) {
+        if (const std::string capitals = capitalsOnlyWords(
+                where, "The export makes \"" + prepared.targetPlaylist
+                           + "\" beside it. If you meant that one, rename one of the two in Browse so they match, "
+                             "then export again.",
+                {}, "The other stick already has");
+            !capitals.empty()) {
+            prepared.warnings.push_back(capitals);
+        }
     }
 
     // The rows, and the files to copy.

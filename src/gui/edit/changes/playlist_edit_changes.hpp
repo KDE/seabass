@@ -141,9 +141,39 @@ struct PlaylistWhereabouts
     // (ReorderPlaylistsChange), so it cannot be written there, and Browse
     // refuses it when the drop is staged. Empty from playlistWhereabouts().
     std::map<QString, std::string> levelTwice;
+    // The playlists and folders whose name only looks like the one asked
+    // for (#512, application::comparePlaylistNames): spelled otherwise, yet
+    // the same name (an accent stored another way: sameName) or the same
+    // but for capitals (capitalsOnly). Never in `having`: an edit of the
+    // playlist asked for does not reach them. Asked for a new name, the
+    // first is a clash as `having` is, the second a note. A library with
+    // only that exact spelling is in neither.
+    struct LookAlike
+    {
+        QString library;
+        // As that library spells it: its path, and its titles from the top
+        // level down.
+        std::string path;
+        std::vector<std::string> titles;
+        bool capitalsOnly = false;
+    };
+    std::vector<LookAlike> lookAlikes;
 };
 PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QString &enginePath, const std::string &playlist,
                                         const std::string &filePath = {});
+
+// The words every place says about a look-alike of the name asked for
+// (#512, PlaylistWhereabouts::lookAlikes), so New Playlist, Rename, the
+// track import and Playlist Export say it alike. `whatToDo` ends it.
+// sameNameWords: the stick has the name already, its accents stored
+// another way. capitalsOnlyWords: one differing only in capitals.
+// `except`: a node spelled so is not counted (the playlist being renamed
+// itself). `opening` names whose it is ("There is already", "The other
+// stick already has"). Empty when there is no such look-alike.
+std::string sameNameWords(const PlaylistWhereabouts &where, const std::string &whatToDo, const std::string &except = {},
+                          const std::string &opening = "There is already");
+std::string capitalsOnlyWords(const PlaylistWhereabouts &where, const std::string &whatToDo,
+                              const std::string &except = {}, const std::string &opening = "There is already");
 
 // What an edit of the one playlist `wanted` reaches of the libraries
 // having something at its path: the one place that decides it (#324).

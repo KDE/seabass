@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "application/path_key.hpp"
+#include "application/playlist_name_rule.hpp"
 #include "application/ports/cancellation_token.hpp"
 #include "application/use_cases/tracks_to_delete.hpp"
 #include "domain/playlist_choice.hpp"
@@ -1356,6 +1357,13 @@ bool PlaylistEditController::createFolderImpl(const QString &rekordboxPath, cons
                                        .arg(folder, level, displayNames(playlists)));
                    return;
                }
+               // A playlist or folder of the same name with its accents
+               // stored another way (#512): a second one beside it would
+               // look the same, so refused.
+               if (const std::string same = sameNameWords(where, "Choose another name for the folder."); !same.empty()) {
+                   setErrorMessage(QString::fromStdString(same));
+                   return;
+               }
                // Engine DJ's row of that name, as Save tells it apart: one
                // holding tracks is a playlist; one holding playlists only is
                // the folder already; an empty one is the folder where
@@ -1388,6 +1396,13 @@ bool PlaylistEditController::createFolderImpl(const QString &rekordboxPath, cons
                            parentTitles.join(PlaylistFileSeparator)});
                ++m_pendingRevision;
                emit pendingChanged();
+               if (const std::string capitals = capitalsOnlyWords(
+                       where, "The folder \"" + folder.toStdString()
+                                  + "\" is made beside it when you Save. If you meant that one, take the new folder "
+                                    "back and use the one there.");
+                   !capitals.empty()) {
+                   notifyLookAlike(QString::fromStdString(capitals));
+               }
                if (!moveTitles.isEmpty()) {
                    // The row dropped on "New Folder..." goes into the folder
                    // just staged, through the same path as a move asked for
@@ -1920,6 +1935,9 @@ bool PlaylistEditController::createPlaylist(const QString &rekordboxPath, const 
                 return QStringLiteral("\"%1\" is the new name of \"%2\" already.").arg(playlist, r.from);
             }
         }
+        if (const QString like = stagedLookAlike(playlist, false); !like.isEmpty()) {
+            return like + QStringLiteral(" Choose another name.");
+        }
         return {};
     };
     if (const QString refusal = taken(); !refusal.isEmpty()) {
@@ -1942,6 +1960,13 @@ bool PlaylistEditController::createPlaylist(const QString &rekordboxPath, const 
             emit createRefused(playlist);
             return;
         }
+        // The same name with its accents stored another way is the name
+        // the stick has (#512).
+        if (const std::string same = sameNameWords(where, "Choose another name."); !same.empty()) {
+            setErrorMessage(QString::fromStdString(same));
+            emit createRefused(playlist);
+            return;
+        }
         if (where.onStick.isEmpty()) {
             setErrorMessage(QStringLiteral("This stick has no library to add a playlist to."));
             emit createRefused(playlist);
@@ -1961,11 +1986,24 @@ bool PlaylistEditController::createPlaylist(const QString &rekordboxPath, const 
         }
         m_staged.insert(CreatePlaylistChange::idFor(path));
         record(CreatePlaylistChange::idFor(path), {QStringLiteral("create"), playlist});
+        // One like it but for capitals: made all the same, and said.
+        const QString like = stagedLookAlike(playlist, true);
+        const std::string capitals = capitalsOnlyWords(
+            where, "\"" + path + "\" is made beside it when you Save. If you meant that one, take the new playlist back "
+                   "and use the one there.");
         m_creates[playlist] = remake;
         m_newPlaylists << playlist;
         ++m_pendingRevision;
         emit pendingChanged();
         emit createStaged(playlist);
+        if (!capitals.empty()) {
+            notifyLookAlike(QString::fromStdString(capitals));
+        } else if (!like.isEmpty()) {
+            notifyLookAlike(like
+                            + QStringLiteral(" \"%1\" is made beside it when you Save. If you meant that one, take "
+                                             "the new playlist back and use the one there.")
+                                  .arg(playlist));
+        }
     });
     return true;
 }
@@ -3425,6 +3463,9 @@ bool PlaylistEditController::renamePlaylist(const QString &rekordboxPath,
         if (isNewPlaylistStaged(renamed)) {
             return QStringLiteral("\"%1\" is already waiting to be created.").arg(renamed);
         }
+        if (const QString like = stagedLookAlike(renamed, false, playlist); !like.isEmpty()) {
+            return like + QStringLiteral(" Choose another name.");
+        }
         for (const Rename &r : m_renames) {
             if (r.to == renamed) {
                 return QStringLiteral("\"%1\" is the new name of \"%2\" already.").arg(renamed, r.from);
@@ -3526,12 +3567,40 @@ bool PlaylistEditController::renamePlaylist(const QString &rekordboxPath,
                                        .arg(renamed, displayNames(there.having)));
                    return;
                }
+               // The same name with its accents stored another way is the
+               // name the stick has (#512); the playlist itself is not
+               // another, so its own spelling may be put right.
+               if (const std::string same = sameNameWords(there, "Choose another name.", from.toStdString());
+                   !same.empty() && !(where.reach && where.reach->joinsPaired)) {
+                   setErrorMessage(QString::fromStdString(same));
+                   return;
+               }
                if (const QString refusal = madeWhereMissing(); !refusal.isEmpty()) {
                    setErrorMessage(refusal);
                    return;
                }
+               // One like it but for capitals: renamed all the same, and said.
+               const QString capitalsLike = stagedLookAlike(renamed, true, playlist);
+               const std::string capitals = capitalsOnlyWords(
+                   there,
+                   "\"" + playlist.toStdString() + "\" is renamed \"" + renamed.toStdString()
+                       + "\" all the same when you Save. If you meant that one, take the rename back.",
+                   from.toStdString());
+               const auto sayCapitals = [=, this]() {
+                   if (!capitals.empty()) {
+                       notifyLookAlike(QString::fromStdString(capitals));
+                   } else if (!capitalsLike.isEmpty()) {
+                       notifyLookAlike(capitalsLike
+                                       + QStringLiteral(" \"%1\" is renamed \"%2\" all the same when you Save. If you "
+                                                        "meant that one, take the rename back.")
+                                             .arg(playlist, renamed));
+                   }
+               };
                if (isNewPlaylistStaged(playlist)) {
                    renameNewPlaylist(playlist, renamed);
+                   if (isNewPlaylistStaged(renamed)) {
+                       sayCapitals();
+                   }
                    return;
                }
                if (where.having.isEmpty()) {
@@ -3662,6 +3731,7 @@ bool PlaylistEditController::renamePlaylist(const QString &rekordboxPath,
                    notify(QStringLiteral("\"%1\" is renamed \"%2\" in %3 when you Save. %4")
                               .arg(playlist, renamed, spokenNames(libraries), folderWords));
                }
+               sayCapitals();
            },
            /*withReach=*/true, {},
            fromTitles.isEmpty() ? std::nullopt : domain::PlaylistPath::of(toStdTitles(fromTitles)));
@@ -3706,6 +3776,9 @@ bool PlaylistEditController::renameFolder(const QString &rekordboxPath, const QS
         if (isNewPlaylistStaged(renamed)) {
             return QStringLiteral("\"%1\" is already waiting to be created.").arg(renamed);
         }
+        if (const QString like = stagedLookAlike(renamed, false, folder); !like.isEmpty()) {
+            return like + QStringLiteral(" Choose another name.");
+        }
         for (const Rename &r : m_renames) {
             if (m_staged.count(r.id) == 0) {
                 continue;
@@ -3740,6 +3813,13 @@ bool PlaylistEditController::renameFolder(const QString &rekordboxPath, const QS
                    setErrorMessage(QStringLiteral("There is already a playlist or folder that reads \"%1\" (in %2). "
                                                   "Choose another name.")
                                        .arg(renamed, displayNames(there.having)));
+                   return;
+               }
+               // The same name with its accents stored another way (#512),
+               // the folder's own spelling apart.
+               if (const std::string same = sameNameWords(there, "Choose another name.", folder.toStdString());
+                   !same.empty() && !(where.reach && where.reach->joinsPaired)) {
+                   setErrorMessage(QString::fromStdString(same));
                    return;
                }
                if (!where.several.isEmpty()) {
@@ -3800,6 +3880,14 @@ bool PlaylistEditController::renameFolder(const QString &rekordboxPath, const QS
                    notify(QStringLiteral("\"%1\" is renamed \"%2\" in %3 when you Save. In %4 it is a playlist, "
                                          "not a folder, and it keeps its name.")
                               .arg(folder, renamed, spokenNames(libraries), spokenNames(playlists)));
+               }
+               if (const std::string capitals = capitalsOnlyWords(
+                       there,
+                       "\"" + folder.toStdString() + "\" is renamed \"" + renamed.toStdString()
+                           + "\" all the same when you Save. If you meant that one, take the rename back.",
+                       folder.toStdString());
+                   !capitals.empty()) {
+                   notifyLookAlike(QString::fromStdString(capitals));
                }
            },
            /*withReach=*/true, {}, domain::PlaylistPath::of(toStdTitles(titles)), /*folderReach=*/true);
@@ -4845,6 +4933,46 @@ void PlaylistEditController::setErrorMessage(const QString &message, bool trackS
         m_errorMessage = message;
         m_trackStays = trackStays;
         emit errorMessageChanged();
+    }
+}
+
+QString PlaylistEditController::stagedLookAlike(const QString &name, bool capitals, const QString &except) const
+{
+    const application::PlaylistNameMatch wanted =
+        capitals ? application::PlaylistNameMatch::SameButCapitals : application::PlaylistNameMatch::Same;
+    const auto alike = [&](const QString &staged) {
+        return staged != name && staged != except
+               && application::comparePlaylistNames(staged.toStdString(), name.toStdString()) == wanted;
+    };
+    for (const QString &created : m_newPlaylists) {
+        if (alike(created)) {
+            return capitals ? QStringLiteral("A new playlist \"%1\" waits to be created already: only the capitals "
+                                             "differ, so a player lists the two side by side.")
+                                  .arg(created)
+                            : QStringLiteral("A new playlist \"%1\" waits to be created already: it is the same "
+                                             "name with its accents stored another way, so a player would show two "
+                                             "that look alike.")
+                                  .arg(created);
+        }
+    }
+    for (const Rename &r : m_renames) {
+        if (m_staged.count(r.id) > 0 && alike(r.to)) {
+            return capitals ? QStringLiteral("\"%1\" is the new name of \"%2\" already: only the capitals differ, "
+                                             "so a player lists the two side by side.")
+                                  .arg(r.to, r.from)
+                            : QStringLiteral("\"%1\" is the new name of \"%2\" already: it is the same name with its "
+                                             "accents stored another way, so a player would show two that look "
+                                             "alike.")
+                                  .arg(r.to, r.from);
+        }
+    }
+    return {};
+}
+
+void PlaylistEditController::notifyLookAlike(const QString &message)
+{
+    if (!m_replaying) {
+        emit stagedBesideLookAlike(message);
     }
 }
 

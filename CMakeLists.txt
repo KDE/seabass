@@ -774,6 +774,7 @@ add_library(seabass_core STATIC
     src/application/use_cases/fill_missing_durations.cpp
     src/application/path_key.cpp
     src/application/genre_spelling.cpp
+    src/application/playlist_name_rule.cpp
     # Here, not in seabass_edit: StickJobGate's holder installs it (#402).
     src/infrastructure/scratch_database_vfs.cpp
     src/application/prefetch_registry.cpp
@@ -858,6 +859,7 @@ add_library(seabass_core_testing STATIC
     src/application/path_key.cpp
     src/application/backup_stick_note.cpp
     src/application/genre_spelling.cpp
+    src/application/playlist_name_rule.cpp
     src/infrastructure/scratch_database_vfs.cpp
     src/application/prefetch_registry.cpp
     src/application/ports/progress_reporter.cpp
@@ -8391,6 +8393,11 @@ if(TARGET seabass_edit)
     target_link_libraries(change_summary_wording_test PRIVATE seabass_edit seabass_core Qt6::Core)
     add_test(NAME change_summary_wording_test COMMAND change_summary_wording_test)
 endif()
+
+# When a new playlist name is one the stick has already (#512).
+add_executable(playlist_name_rule_test tests/playlist_name_rule_test.cpp)
+target_link_libraries(playlist_name_rule_test PRIVATE seabass_core_testing)
+add_test(NAME playlist_name_rule_test COMMAND playlist_name_rule_test)
 
 add_executable(path_key_test
     tests/path_key_test.cpp

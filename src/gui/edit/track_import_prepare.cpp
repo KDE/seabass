@@ -665,9 +665,21 @@ PreparedImport prepareTrackImportOn(const ImportRequest &request, const applicat
 
     // A playlist made new is not made beside another that reads the same:
     // Browse's New Playlist refuses that name too (#324).
+    // Nor beside one whose name is the same with its accents stored
+    // another way (#512); one that differs only in capitals is made, and
+    // the result says so.
+    std::string lookAlikeNote;
     if (request.playlist && request.playlist->create && !request.playlist->titles.empty()) {
-        const QStringList shared =
-            playlistWhereaboutsByTitles(target.pioneerRoot, target.enginePath, request.playlist->titles).spellingShared;
+        const PlaylistTitlesWhereabouts titled =
+            playlistWhereaboutsByTitles(target.pioneerRoot, target.enginePath, request.playlist->titles);
+        if (const std::string same = sameNameWords(titled, "Choose another name for the new playlist."); !same.empty()) {
+            prepared.refusal = same;
+            return prepared;
+        }
+        lookAlikeNote = capitalsOnlyWords(titled, "\"" + request.playlist->path
+                                                      + "\" is made beside it when you Save. If you meant that one, "
+                                                        "discard this import and import into that one.");
+        const QStringList &shared = titled.spellingShared;
         if (!shared.isEmpty()) {
             std::string in;
             for (const QString &library : shared) {
@@ -708,6 +720,9 @@ PreparedImport prepareTrackImportOn(const ImportRequest &request, const applicat
     if (!prepared.staged.refusal.empty()) {
         prepared.refusal = prepared.staged.refusal;
         return prepared;
+    }
+    if (!lookAlikeNote.empty() && !prepared.staged.createdIn.isEmpty()) {
+        prepared.staged.note = prepared.staged.note.empty() ? lookAlikeNote : lookAlikeNote + " " + prepared.staged.note;
     }
     std::map<std::string, LeftOut> leftOut;
     for (const LeftOut &left : prepared.staged.leftOut) {

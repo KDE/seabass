@@ -763,6 +763,10 @@ Page {
         function onStagedWithNote(message) {
             playlistEditMessage.show(message, false, qsTr("Not in every library"));
         }
+        // Staged beside one that differs only in capitals (#512).
+        function onStagedBesideLookAlike(message) {
+            playlistEditMessage.show(message, false, qsTr("One like it already"));
+        }
         // The edit asked for at a place is staged: the list shows it there
         // (the page's pending* bindings answer the same signal), and the
         // held place can close. After them, not before.
