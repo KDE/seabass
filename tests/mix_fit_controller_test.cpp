@@ -438,6 +438,7 @@ void aFailedSaveEndsThePass(Fixture &f)
     });
     controller->setSaveIntervalForTesting(std::chrono::milliseconds(0));
     controller->listen();
+    check(controller->busy(), "the pass starts: " + controller->problem().toStdString());
     check(waitFor([&] { return !controller->busy(); }), "the pass ends");
     check(controller->problem().contains(QStringLiteral("could not be written")),
           "and says the stick was not written: " + controller->problem().toStdString());
@@ -458,6 +459,7 @@ void savesAreSpaced(Fixture &f)
             return cache.save() ? MixFitController::SaveOutcome::Saved : MixFitController::SaveOutcome::Failed;
         });
         controller->listen();
+        check(controller->busy(), "the pass starts: " + controller->problem().toStdString());
         check(waitFor([&] { return !controller->busy(); }), "the pass ends");
         // Four measured (one has no grid): with no interval a save after
         // each and one at the end; with an hour's, the end's alone.
@@ -474,6 +476,7 @@ void gridsThatCannotBeReadEndThePass(Fixture &f)
         [](auto &&...) -> MixFitController::Grids { throw std::runtime_error("it kept changing while it was copied"); },
         always(40.0), 1);
     controller->listen();
+    check(controller->busy(), "the pass starts: " + controller->problem().toStdString());
     check(waitFor([&] { return !controller->busy(); }), "the pass ends");
     check(controller->problem().contains(QStringLiteral("beat grids could not be read")),
           "and says why: " + controller->problem().toStdString());
@@ -568,6 +571,7 @@ void aFileChangedDuringItsDecodeIsNotKept(Fixture &f)
         return measuresWithLag(40.0);
     });
     controller->listen();
+    check(controller->busy(), "the pass starts: " + controller->problem().toStdString());
     check(waitFor([&] { return !controller->busy(); }), "the pass ends");
     const seabass::infrastructure::local::MixCache cache(seabass::pathToUtf8(stick.root));
     check(!cache.lookup(stick.candidates[0].filePath).has_value(), "the changed file is not kept");
@@ -765,10 +769,13 @@ void aGridThatCannotBeReadIsUnreadable(Fixture &f)
         },
         always(40.0), 1);
     controller->listen();
+    // Started, or "the pass ends" below holds at once and says nothing.
+    check(controller->busy(), "the pass starts: " + controller->problem().toStdString());
     check(waitFor([&] { return !controller->busy(); }), "the pass ends");
     check(controller->unreadableCount() == 1 && controller->noGridCount() == 0,
           "one could not be read (" + std::to_string(controller->unreadableCount()) + "), none without a grid ("
-              + std::to_string(controller->noGridCount()) + ")");
+              + std::to_string(controller->noGridCount()) + "), measured "
+              + std::to_string(controller->measuredCount()) + ", problem: " + controller->problem().toStdString());
     removeStick(stick.root);
 }
 
