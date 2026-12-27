@@ -10,6 +10,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -152,6 +153,10 @@ bool leavesOutUndoCopy(const std::vector<std::shared_ptr<PendingChange>> &change
 bool wouldLeaveOutUndoCopy(const std::vector<std::shared_ptr<PendingChange>> &changes, SaveContext &ctx);
 
 SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &changes, SaveContext &ctx);
+
+// Tests: called on the save's thread right after each change of the loop
+// has applied, with its id (a cancel pressed between two changes).
+void setChangeAppliedHookForTesting(std::function<void(const QString &changeId, SaveContext &ctx)> hook);
 
 // Which of changes[from..] a cancel arriving before changes[from] still
 // lets land, given the unit keys of the changes that landed: those linked

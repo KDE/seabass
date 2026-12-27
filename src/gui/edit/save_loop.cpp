@@ -257,6 +257,20 @@ std::vector<bool> changesACancelLetsLand(const QStringList &landedKeys,
     return lands;
 }
 
+namespace
+{
+std::function<void(const QString &, SaveContext &)> &changeAppliedHookForTesting()
+{
+    static std::function<void(const QString &, SaveContext &)> hook;
+    return hook;
+}
+}  // namespace
+
+void setChangeAppliedHookForTesting(std::function<void(const QString &changeId, SaveContext &ctx)> hook)
+{
+    changeAppliedHookForTesting() = std::move(hook);
+}
+
 SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &changes, SaveContext &ctx)
 {
     SaveLoopResult result;
@@ -885,6 +899,9 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             landedKeys << change->unitKeys();
         }
         result.appliedIds << change->id();
+        if (changeAppliedHookForTesting()) {
+            changeAppliedHookForTesting()(change->id(), ctx);
+        }
         if (outcome.skipped) {
             result.skippedIds << change->id();
         }

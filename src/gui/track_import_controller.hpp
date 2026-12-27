@@ -572,6 +572,10 @@ signals:
     void pendingChanged();
     void stagedImportChanged();
     void resultReady();
+    // Tracks taken out of the waiting import (dropStagedTrack()) left the
+    // folder's playlists `playlists` with none of theirs: not made, said in
+    // `note`. The import's result is not opened again for it.
+    void playlistsTakenBack(const QStringList &playlists, const QString &note);
     // An offer stopped to ask: not every file fits (noRoom).
     void noRoomAsked();
     void noRoomChanged();
@@ -754,6 +758,10 @@ private:
     // and each row's source file on the computer, by change id.
     std::map<QString, QString> m_covers;
     std::map<QString, std::string> m_sourceOf;
+    // Of the batch: each source's copies offered (PreparedImport::copiesOf),
+    // and its playlists' creates by change id, to their path.
+    std::map<std::string, std::vector<std::string>> m_copiesOf;
+    std::map<QString, std::string> m_foundCreates;
     int m_pendingRevision = 0;
     std::set<QString> m_staged;  // change ids
     std::set<QString> m_stagedImports;  // those of them that are a track

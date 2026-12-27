@@ -75,6 +75,7 @@
 #include "gui/edit/changes/free_up_space_changes.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
+#include "gui/edit/save_loop.hpp"
 #include "gui/async_request.hpp"
 #include "gui/edit/changes/reanalyse_track_change.hpp"
 #include "gui/edit/direct_write_hold.hpp"
@@ -8760,15 +8761,17 @@ int main(int argc, char **argv)
                 std::cerr << "case 43h: the playlist is not tied to its next import\n";
                 assert(false);
             }
-            assert(controller.lastResult().value(QStringLiteral("playlistsTakenBack")).toStringList().isEmpty());
+            QSignalSpy takenBack(&controller, &TrackImportController::playlistsTakenBack);
+            QSignalSpy reopened(&controller, &TrackImportController::resultReady);
+            assert(takenBack.isEmpty());
             assert(controller.dropStagedTrack(imports[1]->id()));
             assert(session->pendingCount() == 0);
-            assert(controller.lastResult().value(QStringLiteral("playlistsTakenBack")).toStringList()
-                   == QStringList{QStringLiteral("Both")});
-            assert(controller.lastResult()
-                       .value(QStringLiteral("playlistsTakenBackNote"))
-                       .toString()
-                       .contains(QStringLiteral("\"Both\" is taken back too")));
+            // Said by a signal of its own: the import's result, with its
+            // numbers from before, is not opened again (#461 R3).
+            assert(reopened.isEmpty());
+            assert(takenBack.count() == 1);
+            assert(takenBack.front().at(0).toStringList() == QStringList{QStringLiteral("Both")});
+            assert(takenBack.front().at(1).toString().contains(QStringLiteral("\"Both\" is not made either")));
         }
         std::cout << "case 43h (tracks taken back: the playlist tied to its next one, gone with the last, said) OK\n";
         controller.resultClosed();
@@ -8776,6 +8779,144 @@ int main(int argc, char **argv)
         session->discard();
         assert(!controller.importWithPlaylists() && !controller.errorMessage().isEmpty());
         std::cout << "case 43g (Import with Playlists: the folder staged with its playlist; without a look, refused) OK\n";
+
+        // Shared by 43i and 43j: the folder looked at and imported with its
+        // playlists; more offered while it waits joins it.
+        const auto importFolder = [&](const fs::path &folder) {
+            controller.resultClosed();
+            assert(controller.lookForPlaylists(pioneer, engine, {pathToQString(folder)}));
+            assert(lookEnded() && found->ready() && found->refusal().isEmpty());
+            if (!controller.importWithPlaylists()) {
+                std::cerr << "importFolder: " << controller.errorMessage().toStdString() << "\n";
+                assert(false);
+            }
+            assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return !controller.busy(); }));
+        };
+        const auto joinOffer = [&](const fs::path &file) {
+            controller.resultClosed();
+            const int before = results.count();
+            assert(controller.importFiles(pioneer, engine, {pathToQString(file)}, QString(), false));
+            assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return !controller.busy(); }));
+            if (results.count() == before || !controller.errorMessage().isEmpty()
+                || !controller.lastResult().value(QStringLiteral("refusal")).toString().isEmpty()) {
+                std::cerr << "joinOffer: error '" << controller.errorMessage().toStdString() << "', refusal '"
+                          << controller.lastResult().value(QStringLiteral("refusal")).toString().toStdString() << "'\n";
+                assert(false);
+            }
+        };
+        const auto createsPending = [&] {
+            QStringList made;
+            for (const auto &change : session->pendingChanges()) {
+                if (const auto create = std::dynamic_pointer_cast<CreatePlaylistChange>(change)) {
+                    made << create->playlistEdited();
+                }
+            }
+            return made;
+        };
+
+        // 43i. A save cancelled once the folder's first playlist has landed
+        //      (#461 R1): that playlist is the stick's now, so more offered
+        //      to the import that waits is prepared again without calling
+        //      it a clash, and the other playlist is still made.
+        {
+            writeWav(computer / "Two" / "p one.wav", 44100, 180);
+            writeWav(computer / "Two" / "p two.wav", 44100, 181);
+            writeWav(computer / "Two" / "q one.wav", 44100, 182);
+            std::ofstream(computer / "Two" / "P Landed.m3u") << "p one.wav\np two.wav\n";
+            std::ofstream(computer / "Two" / "Q Waits.m3u") << "q one.wav\n";
+            writeWav(computer / "Two More" / "extra.wav", 44100, 183);
+            importFolder(computer / "Two");
+            QString makeP;
+            for (const auto &change : session->pendingChanges()) {
+                if (const auto create = std::dynamic_pointer_cast<CreatePlaylistChange>(change);
+                    create && create->playlistEdited() == QLatin1String("P Landed")) {
+                    makeP = create->id();
+                }
+            }
+            assert(!makeP.isEmpty() && createsPending().size() == 2);
+            setChangeAppliedHookForTesting([&](const QString &id, SaveContext &ctx) {
+                if (id == makeP) {
+                    application::CancellationToken press = ctx.cancel();
+                    press.cancel();
+                }
+            });
+            finished.clear();
+            session->save();
+            assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
+            setChangeAppliedHookForTesting({});
+            const QVariantMap summary = session->lastSummary();
+            assert(summary.value("cancelled").toBool() && summary.value("error").toString().isEmpty());
+            if (createsPending() != QStringList{QStringLiteral("Q Waits")}) {
+                std::cerr << "case 43i: after the cancel the batch makes " << createsPending().join(", ").toStdString()
+                          << "\n";
+                assert(false);
+            }
+            joinOffer(computer / "Two More" / "extra.wav");
+            assert(createsPending() == QStringList{QStringLiteral("Q Waits")});
+            // And saved: nothing calls "P Landed" a playlist made since.
+            controller.resultClosed();
+            finished.clear();
+            session->save();
+            assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
+            if (!session->lastSummary().value("error").toString().isEmpty() || session->pendingCount() != 0) {
+                std::cerr << "case 43i: the rest saved with \""
+                          << session->lastSummary().value("error").toString().toStdString() << "\", "
+                          << session->pendingCount() << " still waiting\n";
+                assert(false);
+            }
+            assert(playlistWhereabouts(pioneer, engine, "Q Waits").having.size() == 3);
+            assert(playlistWhereabouts(pioneer, engine, "P Landed").having.size() == 3);
+        }
+        std::cout << "case 43i (cancelled after a playlist landed: the rest prepared again, no clash) OK\n";
+
+        // 43j. A track taken out of the import goes with its copies (#461
+        //      R2): A/song and B/song are one file. Prepared again, B/song
+        //      does not come in its place; B's entry is left out, said why.
+        {
+            writeWav(computer / "Copies" / "A" / "song.wav", 44100, 190);
+            writeWav(computer / "Copies" / "B" / "song.wav", 44100, 190);
+            writeWav(computer / "Copies" / "other.wav", 44100, 191);
+            std::ofstream(computer / "Copies" / "Copy A.m3u") << "A/song.wav\n";
+            std::ofstream(computer / "Copies" / "Copy B.m3u") << "B/song.wav\n";
+            std::ofstream(computer / "Copies" / "Copy C.m3u") << "other.wav\n";
+            writeWav(computer / "Copies More" / "extra.wav", 44100, 192);
+            importFolder(computer / "Copies");
+            QString song;
+            for (const auto &change : session->pendingChanges()) {
+                if (const auto import = std::dynamic_pointer_cast<ImportTrackChange>(change);
+                    import && import->sourceFile().find("song.wav") != std::string::npos) {
+                    assert(song.isEmpty());
+                    song = import->id();
+                }
+            }
+            assert(!song.isEmpty());
+            QSignalSpy takenBack(&controller, &TrackImportController::playlistsTakenBack);
+            assert(controller.dropStagedTrack(song));
+            assert(takenBack.count() == 1 && takenBack.front().at(0).toStringList().size() == 2);
+            joinOffer(computer / "Copies More" / "extra.wav");
+            for (const auto &change : session->pendingChanges()) {
+                const auto import = std::dynamic_pointer_cast<ImportTrackChange>(change);
+                if (import && import->sourceFile().find("song.wav") != std::string::npos) {
+                    std::cerr << "case 43j: " << import->sourceFile() << " came back into the import\n";
+                    assert(false);
+                }
+            }
+            assert(!createsPending().contains(QStringLiteral("Copy A")) && !createsPending().contains(QStringLiteral("Copy B")));
+            int saidWhy = 0;
+            for (const QVariant &row : controller.lastResult().value(QStringLiteral("entriesLeftOut")).toList()) {
+                if (row.toMap().value(QStringLiteral("why")).toString() == QLatin1String("you took it out of the import")) {
+                    ++saidWhy;
+                }
+            }
+            if (saidWhy != 2) {
+                std::cerr << "case 43j: " << saidWhy << " entries say they were taken out\n";
+                assert(false);
+            }
+            controller.resultClosed();
+            controller.dropStaged();
+            session->discard();
+        }
+        std::cout << "case 43j (a track taken out goes with its copies, said for each playlist) OK\n";
 
         // 43e. Not while tracks are imported onto the stick: refused, said.
         assert(controller.importFiles(pioneer, engine, listed, QString(), false));
