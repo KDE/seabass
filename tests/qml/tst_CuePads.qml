@@ -980,22 +980,38 @@ TestCase {
     // A pad with a hot cue and a loop, as a Sync of Engine's separate lists
     // leaves it (#516): the panel says what the two are and offers to move
     // the loop to a free pad, the main choice, or to keep one; with no pad
-    // free only the two others, and a line says why.
+    // free only the two others, and a line says why and which pads can be
+    // cleared. A choice that would lose what Engine has there is not offered,
+    // and a line says what Engine has.
     function test_pairPanel_data() {
-        return [{tag: "free", loopTo: 3, choice: "cuePadMoveLoop", how: "move"},
-                {tag: "nofree", loopTo: 0, choice: "cuePadKeepLoop", how: "loop"}];
+        return [{tag: "free", loopTo: 6, choice: "cuePadMoveLoop", how: "move", keepLoop: ""},
+                {tag: "nofree", loopTo: 0, choice: "cuePadKeepLoop", how: "loop", keepLoop: ""},
+                {tag: "engine", loopTo: 6, choice: "cuePadMoveLoop", how: "move",
+                 keepLoop: "Engine DJ has only the hot cue on pad 1, at 1:01.3, and no loop: keeping only the loop would leave "
+                     + "pad 1 empty there. Move the loop instead, or Sync the track first."}];
     }
     function test_pairPanel(data) {
         const player = createTemporaryObject(playerComponent, testCase, {position: 60120});
         const pairText = "pad 1 holds a hot cue at 1:01.3 and a loop at 0:05.1, and a player shows only one of them.";
-        const noFree = "The loop cannot go to another pad: every other pad holds a cue point in one library at least, or has "
-            + "a change not saved yet. Keep one of the two, or clear another pad first.";
+        // As CuePadController::noFreePadText() says it for these pads: pad 2
+        // a loop, pad 4 a change not saved yet.
+        const noFree = "The loop cannot go to another pad: every other pad holds a cue point in one library at least. To free "
+            + "one, clear the hot cue on pads 3, 5, 6, 7 or 8 here. Pad 4 has a change not saved yet: save it first. Pad 2 "
+            + "holds a loop or a cue point Seabass does not change here: clear it in rekordbox and export the track again. "
+            + "Or keep one of the two.";
+        const engineLine = data.tag === "engine" ? "Engine DJ: 1:01.300" : "Engine DJ: 1:01.300, loop at 0:05.100";
+        const names = ["", "", "", "", "Kick", "Break", "Vocal", "Outro"];
         const maps = testCase.padMaps().map((pad) => pad.pad === 1
             ? Object.assign({}, pad, {positionMs: 61300, pair: true, pairText: pairText, canSplit: true, loopTo: data.loopTo,
                                       noFreeText: data.loopTo > 0 ? "" : noFree, canEdit: false,
+                                      moveLoopRefusal: "", keepHotRefusal: "", keepLoopRefusal: data.keepLoop,
                                       refusal: "Hot cue 1 cannot be changed: " + pairText
                                           + " Move the loop to a free pad or keep only one of the two, then make the change again.",
-                                      libraries: ["DeviceLibrary: 1:01.300", "OneLibrary: 1:01.300", "Engine DJ: 1:01.300"]})
+                                      libraries: ["DeviceLibrary: 1:01.300", "OneLibrary: 1:01.300", engineLine]})
+            // With no pad free all eight are taken; else the one named is free.
+            : data.loopTo === 0 && pad.pad >= 5
+            ? Object.assign({}, pad, {state: "taken", name: names[pad.pad - 1], positionMs: 100000 + pad.pad * 10000,
+                                      unsaved: false, change: ""})
             : pad);
         const pads = createTemporaryObject(padsComponent, testCase, {pads: maps});
         const w = createTemporaryObject(windowComponent, testCase, {width: 1024, height: 700, player: player, pads: pads});
@@ -1005,6 +1021,13 @@ TestCase {
         tryCompare(w.popup, "opened", true);
         waitForPolish(w);
         const bar = part(w.popup, "cuePadBar");
+        if (data.loopTo > 0) {
+            compare(bar.shownPads[data.loopTo - 1].state, "free", "the pad named is free in the bar");
+        } else {
+            for (let i = 1; i < 8; ++i) {
+                verify(bar.shownPads[i].state !== "free", "pad " + (i + 1) + " is taken");
+            }
+        }
         const panel = menuOf(bar, part(w.popup, "cuePad1"));
         compare(part(panel, "cuePadPair").visible, true, "what the pad holds");
         // A line of its own, so a sentence: the words follow a colon elsewhere.
@@ -1012,13 +1035,18 @@ TestCase {
         compare(part(panel, "cuePadRefusal").visible, false, "said once");
         compare(part(panel, "cuePadMoveLoop").visible, data.loopTo > 0);
         if (data.loopTo > 0) {
-            compare(part(panel, "cuePadMoveLoop").text, "Move the Loop to Pad 3");
+            compare(part(panel, "cuePadMoveLoop").text, "Move the Loop to Pad 6");
             tryCompare(part(panel, "cuePadMoveLoop"), "activeFocus", true);
         }
         compare(part(panel, "cuePadKeepHot").visible, true);
-        compare(part(panel, "cuePadKeepLoop").visible, true);
+        compare(part(panel, "cuePadKeepLoop").visible, data.keepLoop === "", "a choice that loses Engine's is not offered");
+        compare(part(panel, "cuePadSplitRefusal").visible, data.keepLoop !== "", "a line says what Engine has");
+        if (data.keepLoop !== "") {
+            compare(part(panel, "cuePadSplitRefusal").text, data.keepLoop);
+        }
         compare(part(panel, "cuePadNoFreePad").visible, data.loopTo === 0, "a line says why the loop cannot move");
-        for (const name of ["cuePadPair", "cuePadNoFreePad", "cuePadMoveLoop", "cuePadKeepHot", "cuePadKeepLoop"]) {
+        for (const name of ["cuePadPair", "cuePadNoFreePad", "cuePadSplitRefusal", "cuePadMoveLoop", "cuePadKeepHot",
+                            "cuePadKeepLoop"]) {
             const item = part(panel, name);
             if (item.visible) {
                 verify(!/--|\u2014/.test(item.text), name + " has no dash");

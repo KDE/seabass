@@ -57,6 +57,9 @@ struct PadHeld
     std::optional<domain::CuePoint> engine;
     // Engine's hot loop on the pad, which is not the pad's cue there.
     std::optional<domain::CuePoint> engineLoop;
+    // OneLibrary's cue table has a row on the pad, for any of its rows of the
+    // track, whatever its analysis file holds.
+    bool inOneLibraryTable = false;
     // Whether MP3 cue timing was corrected between the libraries (Preferences)
     // when this was read. The place of an edit was chosen under the same
     // setting: padEditRefusal() refuses it under the other.

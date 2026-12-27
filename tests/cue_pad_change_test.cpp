@@ -2800,6 +2800,185 @@ void pairNotAPair()
           "pad 2 without a loop: refused");
 }
 
+// Engine's loop 1 at another place than the one the rekordbox libraries
+// have, as one set anew on the player leaves it, or none.
+void setEngineLoop1(const Stick &stick, std::optional<std::pair<double, double>> ms)
+{
+    auto row = djinterop::engine::load_database(pathToUtf8(stick.engine)).track_by_id(std::stoll(stick.engineId));
+    auto loops = row->loops();
+    loops.resize(8);
+    loops[0].reset();
+    if (ms) {
+        loops[0] = djinterop::loop{"Loop 1", ms->first * 44.1, ms->second * 44.1, djinterop::pad_color{0x01, 0x02, 0x03, 0xff}};
+    }
+    row->set_loops(loops);
+}
+
+void pairEngineDiffers()
+{
+    // a. A loop set anew on the Prime at 2:30: no choice moves or takes away
+    // a loop nobody named, and each says what Engine has.
+    {
+        const Stick stick("pair-engine-other-loop");
+        putPairOnPad1(stick);
+        setEngineLoop1(stick, std::pair{150000.0, 152000.0});
+        const TrackRows rows = findTrackRows(stick.pioneerQ(), stick.engineQ(), stick.file());
+        const PadHeld held = stick.held(1);
+        check(cueAndLoopOn(held).has_value(), "Engine's other loop: still a pair in rekordbox's libraries");
+        for (const PadEdit &edit : {split(PadEdit::Kind::MoveLoop, 1, 3), split(PadEdit::Kind::KeepHot, 1),
+                                    split(PadEdit::Kind::KeepLoop, 1)}) {
+            const QString why = padEditRefusal(edit, held, rows);
+            check(why.contains("Engine DJ has a loop from 2:30.0 to 2:32.0 on pad 1") && why.contains("Sync the track first"),
+                  "Engine's other loop: refused, saying what Engine has: " + why.toStdString());
+        }
+    }
+    // The same at Save: the loop set anew after the choice was made.
+    {
+        const Stick stick("pair-engine-loop-since");
+        putPairOnPad1(stick);
+        const auto noticed = staged(stick, split(PadEdit::Kind::KeepHot, 1));
+        setEngineLoop1(stick, std::pair{150000.0, 152000.0});
+        leftAlone(stick, noticed, {"Engine DJ", "Open Browse Library again"}, "Engine's loop set anew since the edit");
+    }
+    // b. Engine has hot cue 1 and no loop 1: keeping only the loop would
+    // empty pad 1 there. Moving and keeping the hot cue still can.
+    {
+        const Stick stick("pair-engine-no-loop");
+        putPairOnPad1(stick);
+        setEngineLoop1(stick, std::nullopt);
+        const TrackRows rows = findTrackRows(stick.pioneerQ(), stick.engineQ(), stick.file());
+        const PadHeld held = stick.held(1);
+        const QString why = padEditRefusal(split(PadEdit::Kind::KeepLoop, 1), held, rows);
+        check(why.contains("Engine DJ has only the hot cue on pad 1") && why.contains("Move the loop instead"),
+              "no Engine loop: keep the loop refused: " + why.toStdString());
+        check(padEditRefusal(split(PadEdit::Kind::KeepHot, 1), held, rows).isEmpty(), "no Engine loop: keep the hot cue can");
+        (void)saved(stick, {staged(stick, split(PadEdit::Kind::MoveLoop, 1, 3))}, "no Engine loop, move");
+        check(stick.enginePad(1) && engineLoops(stick).size() >= 4 && !engineLoops(stick)[2] && engineLoops(stick)[3],
+              "no Engine loop, move: Engine keeps its hot cue 1 and gets no loop 3");
+        check(rb::hotCuePadOf(pathToUtf8(stick.pioneer), stick.track.analysisFile, 3)->newer.has_value(),
+              "no Engine loop, move: moved in DeviceLibrary");
+    }
+    // c. Engine's hot cue 1 at 0:30: it is not the one named.
+    {
+        const Stick stick("pair-engine-other-hot");
+        putPairOnPad1(stick);
+        stick.setEnginePad(1, 30000.0 * 44.1, "Eins");
+        const TrackRows rows = findTrackRows(stick.pioneerQ(), stick.engineQ(), stick.file());
+        const PadHeld held = stick.held(1);
+        for (const PadEdit &edit : {split(PadEdit::Kind::KeepLoop, 1), split(PadEdit::Kind::KeepHot, 1)}) {
+            const QString why = padEditRefusal(edit, held, rows);
+            check(why.contains("Engine DJ has a hot cue at 0:30.0 on pad 1"), "Engine's other hot cue: refused: " + why.toStdString());
+        }
+        check(padEditRefusal(split(PadEdit::Kind::MoveLoop, 1, 3), held, rows).isEmpty(),
+              "Engine's other hot cue: moving the loop leaves it alone, so can");
+    }
+}
+
+void addTableRow(const Stick &stick, int kind, std::int64_t inUsec, std::int64_t outUsec)
+{
+    testing::execOnOneLibrary(stick.rootUtf8(), "INSERT INTO cue (content_id, isActiveLoop, kind, colorTableIndex, inUsec, outUsec) "
+                                                "VALUES (" + stick.track.contentId + ", 0, " + std::to_string(kind) + ", 0, "
+                                                    + std::to_string(inUsec) + ", " + std::to_string(outUsec) + ")");
+}
+
+void pairTableRows()
+{
+    // A row on pad 3 only OneLibrary's table has: pad 3 is not free, and it
+    // stays where it is.
+    {
+        const Stick stick("pair-table-row");
+        putPairOnPad1(stick);
+        addTableRow(stick, 3, 9000000, 9000000);
+        // As the page reads the pads: the analysis files have nothing there.
+        const TrackPads read =
+            readTrackPads(stick.pioneerQ(), stick.engineQ(), findTrackRows(stick.pioneerQ(), stick.engineQ(), stick.file()));
+        check(read.held.has_value(), "table row: the pads read: " + read.why.toStdString());
+        if (read.held) {
+            check((*read.held)[2].inOneLibraryTable && !(*read.held)[2].isFree() && !(*read.held)[2].any(),
+                  "table row: pad 3 is not free, and holds no cue");
+            check(firstFreePad(*read.held, 1) == 6,
+                  "table row: pad 6 is the first free one, not " + std::to_string(firstFreePad(*read.held, 1)));
+        }
+        const std::size_t rows = pairTable(stick).size();
+        (void)saved(stick, {staged(stick, split(PadEdit::Kind::MoveLoop, 1, 6))}, "table row, move to 6");
+        check(pairTable(stick).size() == rows, "table row: no row went");
+    }
+    // ... and one that comes after the edit was made.
+    {
+        const Stick stick("pair-table-row-since");
+        putPairOnPad1(stick);
+        const auto noticed = staged(stick, split(PadEdit::Kind::MoveLoop, 1, 3));
+        addTableRow(stick, 3, 9000000, 9000000);
+        leftAlone(stick, noticed, {"OneLibrary has a cue point on pad 3 now"}, "table row since the edit");
+    }
+    // Two loops on pad 1 in the table: the track alone is left alone, asked
+    // before anything is written.
+    {
+        const Stick stick("pair-table-two-loops");
+        putPairOnPad1(stick);
+        addTableRow(stick, 1, 9000000, 9500000);
+        leftAlone(stick, staged(stick, split(PadEdit::Kind::KeepHot, 1)), {"OneLibrary's cue table has two loops on pad 1"},
+                  "two loops in the table");
+    }
+    // The table's loop at another place than the one named.
+    {
+        const Stick stick("pair-table-other-loop");
+        putPairOnPad1(stick);
+        testing::execOnOneLibrary(stick.rootUtf8(), "UPDATE cue SET inUsec = 8000000, outUsec = 8500000 WHERE kind = 1 AND "
+                                                    "outUsec > inUsec AND content_id = " + stick.track.contentId);
+        leftAlone(stick, staged(stick, split(PadEdit::Kind::KeepHot, 1)),
+                  {"OneLibrary's cue table has a loop from 0:08.0 to 0:08.5 on pad 1"}, "the table's loop elsewhere");
+    }
+}
+
+// What the rules say of pads read, without a stick to write.
+void pairRules()
+{
+    const Stick stick("pair-rules");
+    const TrackRows rows = findTrackRows(stick.pioneerQ(), stick.engineQ(), stick.file());
+    const auto at = [](double ms, double endMs = 0.0) {
+        CuePoint cue;
+        cue.kind = CuePoint::Kind::Hot;
+        cue.hotCueNumber = 1;
+        cue.positionMs = ms;
+        cue.isLoop = endMs > 0.0;
+        cue.loopEndMs = endMs;
+        return cue;
+    };
+    PadHeld pair;
+    pair.rekordbox.newer = at(1000);
+    pair.rekordbox.newerLoop = at(2268, 2721);
+    pair.rekordbox.older = at(1000);
+    pair.rekordbox.olderLoop = at(2268, 2721);
+    pair.rekordbox.twice = true;
+    check(cueAndLoopOn(pair).has_value(), "rules: a pair");
+    // The loop's end counts as its start does.
+    PadHeld ends = pair;
+    ends.rekordbox.olderLoop = at(2268, 4000);
+    check(!cueAndLoopOn(ends), "rules: a loop ending 1.3 s apart in the two lists is not one loop");
+    // Only in the older list: not offered, as it could not be split there.
+    PadHeld older;
+    older.rekordbox.older = at(1000);
+    older.rekordbox.olderLoop = at(2268, 2721);
+    older.rekordbox.twice = true;
+    check(!cueAndLoopOn(older), "rules: a pair only in the older list is not offered");
+    const QString why = padEditRefusal(move(1, 3000.0), older, rows);
+    check(why.contains("has a hot cue and a loop on pad 1 only in the list older players read"),
+          "rules: and said so: " + why.toStdString());
+    // DeviceLibrary with both, OneLibrary with only the hot cue: said as it is.
+    PadHeld apart = pair;
+    apart.oneLibrary.newer = at(1000);
+    apart.oneLibrary.older = at(1000);
+    const QString whyApart = padEditRefusal(move(1, 3000.0), apart, rows);
+    check(whyApart.contains("DeviceLibrary has a hot cue and a loop on pad 1") && !whyApart.contains("more than one"),
+          "rules: a pair in one library: " + whyApart.toStdString());
+    // A pad with a row only in OneLibrary's table is not free.
+    std::array<PadHeld, 8> pads;
+    pads[0] = pair;
+    pads[1].inOneLibraryTable = true;
+    check(firstFreePad(pads, 1) == 3, "rules: a table row takes its pad");
+}
+
 int main(int argc, char **argv)
 {
     seabass::tests::assumeNothingElseRunning();
@@ -2854,7 +3033,10 @@ int main(int argc, char **argv)
              {"pair-move", pairMoveLoop},
              {"pair-keep", pairKeepOne},
              {"pair-no-free", pairNoFreePad},
-             {"pair-not-a-pair", pairNotAPair}}) {
+             {"pair-not-a-pair", pairNotAPair},
+             {"pair-engine-differs", pairEngineDiffers},
+             {"pair-table", pairTableRows},
+             {"pair-rules", pairRules}}) {
         if (only && name != only) {
             continue;
         }

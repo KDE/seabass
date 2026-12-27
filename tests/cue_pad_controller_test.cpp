@@ -70,6 +70,7 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 #include "nothing_else_running.hpp"
+#include "onelibrary_rows_fixture.hpp"
 #include "player_heard.hpp"
 #include "scratch_path.hpp"
 #include "wait_until.hpp"
@@ -1194,6 +1195,14 @@ void testPairs()
     CuePoint engineLoop = loop;
     writeCues(stick, Lame, {hot(1, 7000, "Drop"), loop, hot(3, 8000, "Bass")},
               std::vector<CuePoint>{hot(1, 7000, "Drop"), engineLoop});
+    // writeCues() leaves OneLibrary's cue table as the fixture has it, with
+    // rows on pads the analysis file does not hold, and a pad with a row is
+    // not free: the table goes, so only the cues above take pads.
+    const std::string content = rowOf(stick, OneLibrary, Lame).id.toStdString();
+    seabass::testing::execOnOneLibrary(pathToUtf8(stick.root),
+                                       "DELETE FROM hotCueBankList_cue WHERE cue_id IN (SELECT cue_id FROM cue WHERE content_id = "
+                                           + content + ")");
+    seabass::testing::execOnOneLibrary(pathToUtf8(stick.root), "DELETE FROM cue WHERE content_id = " + content);
     Page page(stick, Lame);
     QVariantMap one = page.pad(1);
     check(one.value("pair").toBool(), "pad 1 holds a hot cue and a loop");
@@ -1203,6 +1212,13 @@ void testPairs()
     // Pads 1 and 3 are taken in rekordbox's libraries, 1 in Engine.
     check(one.value("loopTo").toInt() == 2, "the first pad free everywhere is 2, not " + one.value("loopTo").toString().toStdString());
     check(one.value("canSplit").toBool() && one.value("noFreeText").toString().isEmpty(), "it can be separated");
+    for (const char *choice : {"moveLoopRefusal", "keepHotRefusal", "keepLoopRefusal"}) {
+        check(one.contains(QString::fromLatin1(choice)) && one.value(QString::fromLatin1(choice)).toString().isEmpty(),
+              std::string(choice) + ": each choice offered");
+    }
+    // Engine's loop is in the list of libraries too.
+    check(one.value("libraries").toStringList().filter(QStringLiteral("Engine DJ: 0:07.000, loop at 0:09.000")).size() == 1,
+          "Engine's loop is said: " + one.value("libraries").toStringList().join(" | ").toStdString());
     check(!one.value("canEdit").toBool() && one.value("refusal").toString().contains("Move the loop to a free pad"),
           "its other edits wait: " + one.value("refusal").toString().toStdString());
     check(!page.pads.moveTo(1, PressedMs) && page.pads.message().contains("holds a hot cue at 0:07.0 and a loop"),
@@ -1247,13 +1263,46 @@ void testPairs()
     one = page.pad(1);
     check(one.value("pair").toBool() && one.value("canSplit").toBool() && one.value("loopTo").toInt() == 0,
           "no free pad: the two others only");
-    check(one.value("noFreeText").toString().contains("every other pad holds a cue point"),
-          "and a line says why: " + one.value("noFreeText").toString().toStdString());
+    check(one.value("noFreeText").toString().contains("every other pad holds a cue point")
+              && one.value("noFreeText").toString().contains("clear the hot cue on pads 2, 3, 4, 5, 6, 7 or 8 here"),
+          "and a line says why, and which pads can be cleared: " + one.value("noFreeText").toString().toStdString());
     check(!page.pads.moveLoop(1) && page.pads.message().contains("no other pad is free"), "Move is refused");
     check(page.pads.keepHotCue(1), "keep the hot cue: " + page.pads.message().toStdString());
     save(page.session, 1, "the hot cue kept");
     page.ready();
     check(!page.pad(1).value("pair").toBool(), "no pair any more");
+
+    // Pad 8 taken only by a loop in Engine: it looks free in the bar, and
+    // the line says where it is cleared.
+    CuePoint engineEight = hot(8, 20000, "");
+    engineEight.isLoop = true;
+    engineEight.loopEndMs = 21000;
+    std::vector<CuePoint> seven{hot(1, 7000, "Drop"), loop};
+    for (int pad = 2; pad <= 7; ++pad) {
+        seven.push_back(hot(pad, 7000 + 500 * pad));
+    }
+    writeCues(stick, Lame, seven, std::vector<CuePoint>{hot(1, 7000, "Drop"), engineLoop, engineEight});
+    page.show(Lavc);
+    page.ready();
+    page.show(Lame);
+    page.ready();
+    one = page.pad(1);
+    check(one.value("loopTo").toInt() == 0 && one.value("noFreeText").toString().contains("Pad 8 holds only a loop in Engine DJ"),
+          "an Engine loop alone is named: " + one.value("noFreeText").toString().toStdString());
+
+    // Engine with hot cue 1 and no loop 1: keeping only the loop is not
+    // offered, and the panel says why.
+    writeCues(stick, Lame, {hot(1, 7000, "Drop"), loop, hot(3, 8000, "Bass")}, std::vector<CuePoint>{hot(1, 7000, "Drop")});
+    page.show(Lavc);
+    page.ready();
+    page.show(Lame);
+    page.ready();
+    one = page.pad(1);
+    check(one.value("pair").toBool() && one.value("keepLoopRefusal").toString().contains("Engine DJ has only the hot cue on pad 1")
+              && one.value("keepHotRefusal").toString().isEmpty() && one.value("moveLoopRefusal").toString().isEmpty(),
+          "Engine without the loop: keep the loop not offered: " + one.value("keepLoopRefusal").toString().toStdString());
+    check(!page.pads.keepLoop(1) && page.pads.message().contains("Engine DJ has only the hot cue on pad 1"),
+          "and refused: " + page.pads.message().toStdString());
 }
 
 }  // namespace
