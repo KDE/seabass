@@ -2406,6 +2406,17 @@ void TrackImportController::saveAwaited()
         dropAhead(aheadGoneWhileAwaiting());
         return;
     }
+    // Free Up Space's Save pressed, its part discarded before it ran:
+    // nothing to save, and the answer is still awaited (#471).
+    if (m_aheadAnsweringPress && m_session->owedPart() == FreeUpSpaceOwner
+        && m_session->pendingCountOf(FreeUpSpaceOwner) == 0) {
+        m_aheadAnsweringPress = false;
+        m_aheadSaveAsked = false;
+        m_session->setSaveOwed(false);
+        m_aheadAwaiting = true;
+        emit aheadChanged();
+        return;
+    }
     saveAhead();
 }
 
