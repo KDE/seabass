@@ -89,7 +89,9 @@ struct TrackPairing
     // (FileInDoubt) and not compared: `same` may have the wrong one of the two.
     std::set<std::string> inDoubtOnA;
     std::set<std::string> inDoubtOnB;
-    // The size of the file at each place; none where it is not known.
+    // The size of the file at each place, as measured on the stick, never as
+    // a library says it: the two can differ with no file changed. None where
+    // it is not known, or the place is in doubt.
     std::map<std::string, std::uint64_t> sizesOnA;
     std::map<std::string, std::uint64_t> sizesOnB;
 };
