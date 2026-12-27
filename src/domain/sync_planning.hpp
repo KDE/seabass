@@ -200,6 +200,17 @@ std::string describeCuesLeftOut(const std::vector<CuePoint> &cuesLeftOut, const 
 // ends within `toleranceMs` (domain::sameCuePlace).
 bool sameCuesForSync(const std::vector<CuePoint> &a, const std::vector<CuePoint> &b, double toleranceMs);
 
+// #516: Engine holds a hot cue and a loop on one pad (a player of the
+// other formats shows one per pad, so Sync reads such a loop under the
+// pad it has, or gets, on the other side).
+bool engineHoldsLoopBesideHotCue(const Track &engine);
+
+// sameCuesForSync between a track of rekordbox or OneLibrary and Engine's,
+// with Engine's loops beside its own hot cues read as Sync reads them: a
+// loop Sync put onto another pad is the same cues. Every other track is
+// plain sameCuesForSync at half a beat of their tempo.
+bool sameCuesForSyncWithEngine(const Track &other, const Track &engine);
+
 // How two sets of hot cues differ pad by pad, in the words a Sync choice
 // uses ("Pad 3: rekordbox 1:07.751, Engine 0:30.251", "Pad 2 is 300 ms
 // apart (more than half a beat at 120 BPM): ..."), A named first. Empty

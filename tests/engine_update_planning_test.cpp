@@ -646,6 +646,29 @@ bool keysOfTheFileGrammar(const RekordboxBaseline &record)
 
 int main()
 {
+    // #516 (round 2 review, M3): a loop of Engine's that Sync put onto
+    // another pad in rekordbox, beside Engine's hot cue on its own pad.
+    // With a record of the track, from after that Sync or from before it,
+    // the page plans what Sync Cue Points plans: nothing. Never the loop
+    // back onto rekordbox's pad 1 beside the hot cue, never twice.
+    {
+        int failed = 0;
+        const auto expectNothing = [&failed](const EngineUpdateProposal &p, const std::string &what) {
+            if (!p.cuesToRekordbox.empty() || !p.cuesToEngine.empty() || !p.conflicts.empty()) {
+                ++failed;
+                std::cerr << "FAILED moved loop, " << what << ": nothing planned (" << p.cuesToRekordbox.size()
+                          << " onto rekordbox, " << p.cuesToEngine.size() << " onto Engine, " << p.conflicts.size()
+                          << " conflicts)\n";
+            }
+        };
+        World w = cuePair({hot(1, 10000), hotLoop(3, 30251, 32251)}, {hot(1, 10000), hotLoop(1, 30251, 32251)});
+        expectNothing(plan(w, baselineOf(w)), "record from after the Sync");
+        World before = cuePair({hot(1, 10000)}, {hot(1, 10000), hotLoop(1, 30251, 32251)});
+        expectNothing(plan(w, baselineOf(before)), "record from before the Sync");
+        assert(failed == 0);
+        std::cout << "a loop Sync moved to another pad stays there OK\n";
+    }
+
     // R equals E: nothing, with or without a baseline.
     {
         World w;

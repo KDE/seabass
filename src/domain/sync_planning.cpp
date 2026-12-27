@@ -1200,6 +1200,17 @@ bool sameCuesForSync(const std::vector<CuePoint> &a, const std::vector<CuePoint>
         && memorySetsEqual(cuesOfKind(a, CuePoint::Kind::Memory), cuesOfKind(b, CuePoint::Kind::Memory), toleranceMs);
 }
 
+bool engineHoldsLoopBesideHotCue(const Track &engine)
+{
+    (void)engine;  // #516 round 2 stub
+    return false;
+}
+
+bool sameCuesForSyncWithEngine(const Track &other, const Track &engine)
+{
+    return sameCuesForSync(other.cues, engine.cues, cueToleranceMsFor(other.bpm, engine.bpm));  // #516 round 2 stub
+}
+
 std::string describeStartCuesOverEngine(const std::vector<StartCueOverEngine> &over)
 {
     if (over.empty()) {
