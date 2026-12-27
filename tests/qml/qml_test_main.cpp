@@ -4084,6 +4084,15 @@ public:
     // export.pdb could not read (Track::namesUnread, #506).
     int m_namesUnread = 0;
     Q_INVOKABLE void holdNamesUnread(int n) { m_namesUnread = n; }
+    // The next holdCues: its catalog read had to leave out `leftOut`
+    // track entries of a damaged export.pdb, and its playlists when
+    // `playlistsUnread` (domain::CatalogDamage, #508).
+    seabass::domain::CatalogDamage m_damage;
+    Q_INVOKABLE void holdDamagedEntries(int leftOut, bool playlistsUnread)
+    {
+        m_damage.tracksLeftOut = static_cast<std::size_t>(leftOut);
+        m_damage.playlistsUnread = playlistsUnread ? "a damaged row" : "";
+    }
     static std::string manyArtistsOf(int i)
     {
         if (i < 5000) {
@@ -4111,6 +4120,7 @@ public:
         const bool manyArtists = std::exchange(m_manyArtists, false);
         const bool genreVariants = std::exchange(m_genreVariants, false);
         const int namesUnread = std::exchange(m_namesUnread, 0);
+        const seabass::domain::CatalogDamage damage = std::exchange(m_damage, {});
         const std::string present = artwork == QLatin1String("none")
             ? std::string() : (artwork.isEmpty() ? presentArtwork() : artwork).toStdString();
         const std::string missing = missingArtwork().toStdString();
@@ -4123,15 +4133,16 @@ public:
         const std::string extra = extraPlaylist.toStdString();
         const std::string files = filesRoot.isEmpty() ? std::string("/nonexistent/HELD/Contents")
                                                       : filesRoot.toStdString();
-        auto stage = [gate, trackCount, reversedPlaylist, withFiles, manyArtists, genreVariants, namesUnread, present, missing, distinct, extra, files](seabass::gui::LibraryCatalogCache::Detail detail,
+        auto stage = [gate, trackCount, reversedPlaylist, withFiles, manyArtists, genreVariants, namesUnread, damage, present, missing, distinct, extra, files](seabass::gui::LibraryCatalogCache::Detail detail,
                                                           const std::string &format, const std::string &,
                                                           std::vector<seabass::domain::Track> &tracks,
-                                                          seabass::gui::LibraryCatalogCache::StageNotes &,
+                                                          seabass::gui::LibraryCatalogCache::StageNotes &notes,
                                                           seabass::application::ProgressReporter &,
                                                           seabass::application::CancellationToken cancel) {
             using Detail = seabass::gui::LibraryCatalogCache::Detail;
             if (detail == Detail::Tracks) {
                 tracks.clear();
+                notes.damage = format == "rekordbox" ? damage : seabass::domain::CatalogDamage{};
                 for (int i = 0; i < trackCount; ++i) {
                     seabass::domain::Track track;
                     track.format = format;
@@ -4162,7 +4173,9 @@ public:
                     if (withFiles) {
                         track.filePath = files + "/held-" + std::to_string(1000 + i) + ".mp3";
                     }
-                    track.playlists.push_back({"Held Playlist", i});
+                    if (damage.playlistsUnread.empty()) {
+                        track.playlists.push_back({"Held Playlist", i});
+                    }
                     if (reversedPlaylist) {
                         track.playlists.push_back({"Held Reversed", trackCount - 1 - i});
                     }

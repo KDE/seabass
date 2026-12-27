@@ -2101,6 +2101,49 @@ TestCase {
         browseFixture.releaseCues();
     }
 
+    // #508: a damaged track or playlist entry in export.pdb no longer stops
+    // the list. The tracks that read are shown; the ones left out are
+    // counted, and damaged playlists are said where the playlists would be,
+    // each with what to do. A whole library shows neither note.
+    function test_damagedEntriesAreSaidInTheSidebar() {
+        browseFixture.holdDamagedEntries(2, true);
+        browseFixture.holdCues(5);
+        const page = makePage();
+        page.playlistSidebarOpen = true;
+        tryCompare(findChild(page, "trackListView"), "count", 5, 60000, "the tracks that read are shown");
+        const leftOut = findChild(page, "tracksLeftOutNotice");
+        verify(leftOut !== null, "the notice is in the sidebar");
+        tryCompare(leftOut, "visible", true);
+        compare(leftOut.text, "2 tracks could not be read from export.pdb, because their entries are damaged, so "
+                + "they are not in this list. Export your library from rekordbox again.");
+        const playlists = findChild(page, "playlistsUnreadableNotice");
+        tryCompare(playlists, "visible", true);
+        compare(playlists.text, "The playlists could not be read: export.pdb has a damaged playlist entry. Export "
+                + "your library from rekordbox again. The list below may be incomplete.");
+        browseFixture.releaseCues();
+        browseFixture.waitForScans();
+
+        browseFixture.holdDamagedEntries(1, false);
+        browseFixture.holdCues(3);
+        const one = makePage();
+        one.playlistSidebarOpen = true;
+        tryCompare(findChild(one, "trackListView"), "count", 3, 60000);
+        tryCompare(findChild(one, "tracksLeftOutNotice"), "visible", true);
+        compare(findChild(one, "tracksLeftOutNotice").text, "1 track could not be read from export.pdb, because its "
+                + "entry is damaged, so it is not in this list. Export your library from rekordbox again.");
+        compare(findChild(one, "playlistsUnreadableNotice").visible, false, "the playlists read");
+        browseFixture.releaseCues();
+        browseFixture.waitForScans();
+
+        browseFixture.holdCues(3);
+        const whole = makePage();
+        whole.playlistSidebarOpen = true;
+        tryCompare(findChild(whole, "trackListView"), "count", 3, 60000);
+        compare(findChild(whole, "tracksLeftOutNotice").visible, false, "nothing left out, no note");
+        compare(findChild(whole, "playlistsUnreadableNotice").visible, false);
+        browseFixture.releaseCues();
+    }
+
     Component {
         id: signalSpyComponent
         SignalSpy {}
