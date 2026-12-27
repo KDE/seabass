@@ -447,6 +447,7 @@ struct ImportRehearsal::Rows
     std::optional<std::uint32_t> playlist;
     std::vector<std::uint32_t> entered;
     std::uint32_t analysisFiles = 0;
+    std::optional<std::uint32_t> lastAdded;
 };
 
 ImportRehearsal::ImportRehearsal(const QString &pioneerRoot)
@@ -484,6 +485,7 @@ std::string ImportRehearsal::add(const domain::ImportedTrack &track, std::uint64
             row.analyzePath = std::string("/PIONEER/USBANLZ/P07F/") + name + "/ANLZ0000.DAT";
         }
         const std::uint32_t id = m_rows->writer.addTrack(row);
+        m_rows->lastAdded = id;
         if (m_rows->playlist) {
             m_rows->writer.appendPlaylistEntries(*m_rows->playlist, {id});
             m_rows->entered.push_back(id);
@@ -507,6 +509,28 @@ std::string ImportRehearsal::enter(const QString &pioneerRoot, const std::string
         }
         m_rows->writer.appendPlaylistEntries(*m_rows->playlist, {ids.front()});
         m_rows->entered.push_back(ids.front());
+    } catch (const std::exception &e) {
+        return e.what();
+    }
+    return {};
+}
+
+std::optional<std::uint32_t> ImportRehearsal::lastAdded() const
+{
+    return m_rows ? m_rows->lastAdded : std::nullopt;
+}
+
+std::string ImportRehearsal::enterRow(std::optional<std::uint32_t> row)
+{
+    if (!m_rows || !m_rows->playlist) {
+        return {};
+    }
+    if (!row) {
+        return "export.pdb has no row for it";
+    }
+    try {
+        m_rows->writer.appendPlaylistEntries(*m_rows->playlist, {*row});
+        m_rows->entered.push_back(*row);
     } catch (const std::exception &e) {
         return e.what();
     }

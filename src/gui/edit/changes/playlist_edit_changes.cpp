@@ -22,6 +22,7 @@
 #include "application/path_key.hpp"
 #include "application/ports/progress_reporter.hpp"
 #include "domain/playlist_order.hpp"
+#include "domain/sync_planning.hpp"
 #include "domain/playlist_tracks_child.hpp"
 #include "domain/playlist_tree_order.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
@@ -3616,8 +3617,43 @@ std::vector<BackupTarget> CreatePlaylistChange::filesToBackup(SaveContext &) con
     return backupsFor(m_libraries, m_pioneerRoot, m_enginePath, CreateLabel, /*writesMarks=*/true);
 }
 
+void CreatePlaylistChange::beforeSave(SaveContext &ctx)
+{
+    m_notNewRefusal.clear();
+    if (!m_mustBeNew) {
+        return;
+    }
+    // Read only: nothing is written before the first change applies.
+    const std::vector<std::string> titles = m_folderTitles.empty() ? std::vector<std::string>{m_playlist} : m_folderTitles;
+    const PlaylistTitlesWhereabouts where = playlistWhereaboutsByTitles(m_pioneerRoot, m_enginePath, titles);
+    const QString name = QString::fromStdString(m_playlist);
+    if (!where.unreadable.isEmpty()) {
+        QStringList libraries;
+        for (const QString &library : where.unreadable) {
+            libraries << QString::fromStdString(domain::catalogDisplayName(library.toStdString()));
+        }
+        m_notNewRefusal = QStringLiteral("The playlists of %1 could not be read to check that "%2" is still a new "
+                                         "name on the stick. Check that the stick is connected and drop the folder "
+                                         "again.")
+                              .arg(libraries.join(QStringLiteral(", ")), name);
+    } else if (!where.having.isEmpty() || !where.spellingShared.isEmpty()) {
+        m_notNewRefusal = QStringLiteral("A playlist or folder called "%1" is on the stick now, made since the folder "
+                                         "was looked at. Nothing was written. Drop the folder again to choose what "
+                                         "happens to it.")
+                              .arg(name);
+    }
+    if (!m_notNewRefusal.isEmpty()) {
+        ctx.log().record("playlist-create: "" + m_playlist + "" refused before writing: " + m_notNewRefusal.toStdString());
+    }
+}
+
 ChangeOutcome CreatePlaylistChange::apply(SaveContext &ctx)
 {
+    if (!m_notNewRefusal.isEmpty()) {
+        // Before the save's first write, when the import's playlists are
+        // staged first; otherwise the whole save goes back all the same.
+        return ChangeOutcome::failure(m_notNewRefusal);
+    }
     int created = 0;
     try {
         created = static_cast<int>(
@@ -3856,7 +3892,13 @@ AddToPlaylistChange::AddToPlaylistChange(QString pioneerRoot, QString enginePath
 
 QStringList AddToPlaylistChange::unitKeys() const
 {
-    return m_unitKey.isEmpty() ? QStringList{id()} : QStringList{id(), m_unitKey};
+    QStringList keys{id()};
+    for (const QString &key : {m_unitKey, m_playlistKey}) {
+        if (!key.isEmpty()) {
+            keys << key;
+        }
+    }
+    return keys;
 }
 
 QString AddToPlaylistChange::idFor(const std::string &playlist, const std::string &filePath)

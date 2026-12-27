@@ -660,6 +660,15 @@ public:
     // playlist's titles from the top level down, spelling its path; a
     // title may hold a "/" (createPlaylistIn's makeFolders).
     void makeFoldersFrom(std::vector<std::string> titles) { m_folderTitles = std::move(titles); }
+    // Made only where no library has a playlist or a folder of its titles
+    // when the save begins (#461): read in beforeSave(), under the save's
+    // lock and before its first write, and a node there stops the save
+    // before anything is written, instead of the playlist being taken as
+    // one made since. The person answered a clash with the names the
+    // stick had when the folder was looked at.
+    void mustBeNew() { m_mustBeNew = true; }
+    void beforeSave(SaveContext &ctx) override;
+    bool looksAtStickBeforeSave() const override { return m_mustBeNew; }
 
     static QString idFor(const std::string &playlist);
     // The id the track import's create of `playlist` has (stageForImport).
@@ -692,6 +701,8 @@ private:
     bool m_countsAsUnit = true;
     bool m_forImport = false;
     std::vector<std::string> m_folderTitles;
+    bool m_mustBeNew = false;
+    QString m_notNewRefusal;  // beforeSave()'s finding
 };
 
 // Deletes a playlist from every library on the stick named, each through
@@ -823,6 +834,10 @@ public:
     // put into its playlist is not left imported and unlisted by a
     // cancel between the two.
     void tieTo(const QString &key) { m_unitKey = key; }
+    // And one unit with the playlist made for it in the same save (#461:
+    // the import's playlists made before its first track), so that a
+    // cancel never lets the entry land without the playlist.
+    void alsoTieTo(const QString &key) { m_playlistKey = key; }
     QStringList unitKeys() const override;
     // Staged by the track import: an id of its own, as
     // CreatePlaylistChange::stageForImport() says. Both may stand in one
@@ -868,6 +883,7 @@ private:
     QStringList m_libraries;
     std::optional<int> m_toIndex;
     QString m_unitKey;
+    QString m_playlistKey;
     bool m_countsAsUnit = true;
     bool m_forImport = false;
     // The last apply() had no row to add: the import was left out.

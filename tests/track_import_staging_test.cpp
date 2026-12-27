@@ -14,12 +14,14 @@
 // 3. A second import into that playlist at its top.
 // 4. Undo.
 
+#include <algorithm>
 #include <cassert>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 
 #include "gui/edit/changes/import_track_change.hpp"
@@ -786,6 +788,186 @@ int main(int argc, char **argv)
         assert(coverReads == 0 && pictureReads == 0 && "covers are read at the save, not when staged");
     }
     std::cout << "case 6 (a track of another stick: its picture, else the file's own cover) OK\n";
+
+    // 7. The playlists of a folder (#461): three found playlists sharing
+    //    tracks, one of them naming a track twice and one a track the
+    //    stick has already. Each playlist made before the first import,
+    //    its entries after the imports in its own order; one save, every
+    //    playlist in order in all three libraries.
+    {
+        const testing::EngineChangeStick found = testing::makeEngineChangeStick(fixture, "track_import_staging_found");
+        testing::levelImportCounter(found);
+        ImportTarget there{pathToQString(found.root), found.pioneerPath(), found.enginePath(), AllThree};
+        const auto onFound = [&](const std::string &destination) {
+            return pathToUtf8((found.root / pathFromUtf8(destination)).make_preferred());
+        };
+        // A track on the stick in every library: imported by a save of its own.
+        domain::ImportPlan first;
+        first.entries.push_back(offer(computer, "kept0.mp3", "Kept", "Contents/Found/kept0.mp3"));
+        const StagedImport keptStaged = stageTrackImport(first, there, tags, probe, "2026-12-27", std::nullopt);
+        assert(keptStaged.changes.size() == 1);
+        assert(testing::saveChanges(keptStaged.changes, found.pioneerPath(), found.enginePath()).error.isEmpty());
+
+        domain::ImportPlan plan7;
+        for (const char *name : {"x1", "x2", "x3"}) {
+            plan7.entries.push_back(
+                offer(computer, std::string(name) + ".mp3", name, std::string("Contents/Found/") + name + ".mp3"));
+        }
+        plan7.entries.push_back(offer(computer, "kept.mp3", "Kept", "Contents/Found/kept.mp3"));
+        plan7.entries.back().verdict = domain::ImportVerdict::AlreadyOnStick;
+        plan7.entries.back().existingPath = onFound("Contents/Found/kept0.mp3");
+        const auto src = [&](const char *name) { return pathToUtf8(computer / name); };
+        const auto newList = [](const std::string &name, std::vector<std::string> sources) {
+            ImportPlaylist list;
+            list.path = name;
+            list.titles = {name};
+            list.create = true;
+            list.mustBeNew = true;
+            list.sources = std::move(sources);
+            return list;
+        };
+        const std::vector<ImportPlaylist> lists = {
+            newList("Found A", {src("x2.mp3"), src("x1.mp3"), src("kept.mp3"), src("x1.mp3")}),
+            newList("Found B", {src("x3.mp3"), src("x2.mp3")}),
+            newList("Found C", {src("kept.mp3")}),
+        };
+        const OnStickLookup known = [&](const std::string &, const std::string &) {
+            OnStickTrack track;
+            track.listedIn = AllThree;
+            track.title = QStringLiteral("Kept");
+            return track;
+        };
+        const StagedImport staged7 =
+            stageTrackImport(plan7, there, tags, probe, "2026-12-27", std::nullopt, known, lists);
+        if (!staged7.refusal.empty()) {
+            std::cerr << "case 7: " << staged7.refusal << "\n";
+        }
+        assert(staged7.refusal.empty() && staged7.staged.size() == 3 && staged7.entriesLeftOut.empty());
+        assert(staged7.playlistsWritten == std::vector<std::string>({"Found A", "Found B", "Found C"}));
+        // Three makes, three imports, then A's three entries, B's two, C's one.
+        assert(staged7.changes.size() == 3 + 3 + 3 + 2 + 1);
+        for (size_t i = 0; i < 3; ++i) {
+            assert(std::dynamic_pointer_cast<CreatePlaylistChange>(staged7.changes[i]));
+            assert(std::dynamic_pointer_cast<ImportTrackChange>(staged7.changes[3 + i]));
+        }
+        for (size_t i = 6; i < staged7.changes.size(); ++i) {
+            assert(std::dynamic_pointer_cast<AddToPlaylistChange>(staged7.changes[i]));
+        }
+        std::cout << "case 7 (three found playlists: made first, their entries after the imports) OK\n";
+
+        // 7b. A cancel keeps whole units: whatever lands first, every
+        //     playlist it goes into and every entry of those land with it,
+        //     never an entry without its playlist or a playlist empty.
+        for (size_t landed = 0; landed < 6; ++landed) {
+            const std::vector<bool> lands =
+                changesACancelLetsLand(staged7.changes[landed]->unitKeys(), staged7.changes, landed + 1);
+            std::set<std::string> made;
+            for (size_t i = 0; i <= landed; ++i) {
+                if (const auto create = std::dynamic_pointer_cast<CreatePlaylistChange>(staged7.changes[i])) {
+                    made.insert(create->playlistEdited().toStdString());
+                }
+            }
+            for (size_t i = landed + 1; i < staged7.changes.size(); ++i) {
+                if (const auto create = std::dynamic_pointer_cast<CreatePlaylistChange>(staged7.changes[i]);
+                    create && lands[i]) {
+                    made.insert(create->playlistEdited().toStdString());
+                }
+            }
+            bool anyEntry = false;
+            for (size_t i = 6; i < staged7.changes.size(); ++i) {
+                const auto add = std::dynamic_pointer_cast<AddToPlaylistChange>(staged7.changes[i]);
+                if (lands[i] && made.count(add->playlist()) == 0) {
+                    std::cerr << "case 7b: after change " << landed << " an entry of " << add->playlist()
+                              << " lands without its playlist\n";
+                    assert(false);
+                }
+                anyEntry = anyEntry || lands[i];
+            }
+            if (landed < 3 && !anyEntry) {
+                std::cerr << "case 7b: the playlist made by change " << landed << " would be left empty\n";
+                assert(false);
+            }
+        }
+        std::cout << "case 7b (a cancel anywhere keeps whole units: no entry without its playlist, none left empty) OK\n";
+
+        const SaveLoopResult saved7 = testing::saveChanges(staged7.changes, found.pioneerPath(), found.enginePath());
+        if (!saved7.error.isEmpty()) {
+            std::cerr << "case 7 save: " << saved7.error.toStdString() << "\n";
+        }
+        assert(saved7.error.isEmpty());
+        const std::string x1 = onFound("Contents/Found/x1.mp3");
+        const std::string x2 = onFound("Contents/Found/x2.mp3");
+        const std::string x3 = onFound("Contents/Found/x3.mp3");
+        const std::string kept = onFound("Contents/Found/kept0.mp3");
+        const std::map<std::string, std::vector<std::string>> wanted = {
+            {"Found A", {x2, x1, kept}}, {"Found B", {x3, x2}}, {"Found C", {kept}}};
+        for (const auto &[name, order] : wanted) {
+            if (playlistOf(infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(found.pioneer)), name) != order
+                || playlistOf(infrastructure::onelibrary::OneLibraryReader(pathToUtf8(found.pioneer)), name) != order
+                || playlistOf(infrastructure::engine::LibdjinteropEngineReader(found.engineUtf8()), name) != order) {
+                std::cerr << "case 7: " << name << " is not in order in every library\n";
+                assert(false);
+            }
+        }
+        // Copied once each, the stick's own track not at all.
+        assert(!fs::exists(found.root / "Contents" / "Found" / "kept.mp3"));
+        std::cout << "case 7c (one save: each found playlist in order in all three libraries, nothing copied twice) OK\n";
+
+        // 7d. Undo Last Save takes it all back: the playlists, the rows,
+        //     the copied files.
+        assert(testing::undoSave(saved7, found.pioneerPath(), found.enginePath()).error.isEmpty());
+        for (const auto &[name, order] : wanted) {
+            const PlaylistWhereabouts gone = playlistWhereabouts(found.pioneerPath(), found.enginePath(), name);
+            assert(gone.having.isEmpty());
+        }
+        assert(!fs::exists(pathFromUtf8(x1)) && !fs::exists(pathFromUtf8(x3)) && fs::exists(pathFromUtf8(kept)));
+        std::cout << "case 7d (Undo Last Save: the found playlists and the copies gone) OK\n";
+
+        // 7e. A playlist of a found playlist's name made on the stick
+        //     after the look: the staging refuses it, and a save staged
+        //     before it checks again under its own lock and writes nothing.
+        const StagedImport before = stageTrackImport(plan7, there, tags, probe, "2026-12-27", std::nullopt, known,
+                                                     {newList("Made Since", {src("x1.mp3")})});
+        assert(before.refusal.empty() && !before.changes.empty());
+        auto since = std::make_shared<CreatePlaylistChange>(found.pioneerPath(), found.enginePath(), "Made Since",
+                                                            QStringList{QStringLiteral("engine")});
+        assert(testing::saveChanges({since}, found.pioneerPath(), found.enginePath()).error.isEmpty());
+        const StagedImport after = stageTrackImport(plan7, there, tags, probe, "2026-12-27", std::nullopt, known,
+                                                    {newList("Made Since", {src("x1.mp3")})});
+        assert(after.changes.empty() && after.refusal.find("on the stick now") != std::string::npos);
+        const SaveLoopResult late = testing::saveChanges(before.changes, found.pioneerPath(), found.enginePath());
+        if (late.error.indexOf(QStringLiteral("on the stick now")) < 0) {
+            std::cerr << "case 7e: the save did not check the name again: \"" << late.error.toStdString() << "\"\n";
+            assert(false);
+        }
+        assert(!fs::exists(pathFromUtf8(x1)));
+        const PlaylistWhereabouts madeSince = playlistWhereabouts(found.pioneerPath(), found.enginePath(), "Made Since");
+        assert(madeSince.having == QStringList{QStringLiteral("engine")} && "the save made it nowhere else");
+        std::cout << "case 7e (a clash made since the look: refused when staged, and by the save under its lock) OK\n";
+
+        // 7f. Added to the stick's own playlist (the clash answered "Add
+        //     the missing tracks"), which one library lacks: made there,
+        //     and the tracks it holds already not added twice.
+        auto engineHas = std::make_shared<CreatePlaylistChange>(found.pioneerPath(), found.enginePath(), "Theirs",
+                                                                QStringList{QStringLiteral("engine")});
+        assert(testing::saveChanges({engineHas}, found.pioneerPath(), found.enginePath()).error.isEmpty());
+        ImportPlaylist theirs;
+        theirs.path = "Theirs";
+        theirs.titles = {"Theirs"};
+        theirs.createWhereMissing = true;
+        theirs.sources = std::vector<std::string>{src("x1.mp3"), src("x2.mp3")};
+        const StagedImport added = stageTrackImport(plan7, there, tags, probe, "2026-12-27", std::nullopt, known, {theirs});
+        assert(added.refusal.empty() && added.playlistsWritten == std::vector<std::string>{"Theirs"});
+        const SaveLoopResult savedAdded = testing::saveChanges(added.changes, found.pioneerPath(), found.enginePath());
+        assert(savedAdded.error.isEmpty());
+        const std::vector<std::string> both = {x1, x2};
+        assert(playlistOf(infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(found.pioneer)), "Theirs") == both);
+        assert(playlistOf(infrastructure::onelibrary::OneLibraryReader(pathToUtf8(found.pioneer)), "Theirs") == both);
+        assert(playlistOf(infrastructure::engine::LibdjinteropEngineReader(found.engineUtf8()), "Theirs") == both);
+        std::cout << "case 7f (the missing tracks added to the stick's playlist, made where a library lacked it) OK\n";
+        fs::remove_all(found.root);
+    }
+
     std::cout << "track_import_staging_test: all cases passed\n";
     return 0;
 }

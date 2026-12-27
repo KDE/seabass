@@ -130,6 +130,14 @@ public:
     // was there; otherwise why not.
     std::string enter(const QString &pioneerRoot, const std::string &file);
 
+    // The row the last add() that went in made; none without export.pdb,
+    // or before one went in.
+    std::optional<std::uint32_t> lastAdded() const;
+    // The entry of a row add() made (lastAdded()), in the playlist in use,
+    // as the AddToPlaylistChange staged for it writes one. Empty when it
+    // went in, or there is no export.pdb; otherwise why not.
+    std::string enterRow(std::optional<std::uint32_t> row);
+
     // Moves the entries add() and enter() made to `toIndex` in the playlist, in their
     // order, as PlaceInPlaylistChange does once for the batch. Empty when
     // the copy took it (or there is nothing to move); otherwise why not.

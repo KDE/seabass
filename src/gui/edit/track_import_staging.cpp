@@ -8,6 +8,8 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <map>
+#include <set>
 #include <stdexcept>
 
 #include "domain/import_field_checks.hpp"
@@ -38,12 +40,117 @@ std::string howToAddFromStick(const domain::ImportPlanEntry &entry)
     return "To add it, drag that file from the stick onto Seabass: it is not copied then";
 }
 
+namespace
+{
+
+// Whether `playlist` can take the import's tracks in every library of
+// the stick, as stageTrackImport() asks it; empty when it can. Sets the
+// libraries the save makes it in, and which playlist it is for the save
+// to check again.
+std::string playlistRefusal(const ImportPlaylist &playlist, const ImportTarget &target, QStringList &createdIn,
+                            OnlyPlaylist &only)
+{
+    // With its titles, the playlist is found by them (#347): a title
+    // may hold a "/", and another node may read as the same path.
+    const bool byTitles = importTitlesSpell(playlist.titles, playlist.path);
+    const PlaylistTitlesWhereabouts titled =
+        byTitles ? playlistWhereaboutsByTitles(target.pioneerRoot, target.enginePath, playlist.titles)
+                 : PlaylistTitlesWhereabouts{};
+    const PlaylistWhereabouts where =
+        byTitles ? static_cast<const PlaylistWhereabouts &>(titled)
+                 : playlistWhereabouts(target.pioneerRoot, target.enginePath, playlist.path);
+    const auto asSet = [](const QStringList &list) { return QSet<QString>(list.begin(), list.end()); };
+    // "rekordbox, OneLibrary, Engine": the libraries as the UI names them.
+    const auto names = [](const QStringList &libraries) {
+        std::string out;
+        for (const QString &library : libraries) {
+            out += (out.empty() ? "" : ", ") + domain::catalogDisplayName(library.toStdString());
+        }
+        return out;
+    };
+    if (!where.unreadable.isEmpty()) {
+        return "The playlists of " + names(where.unreadable)
+               + " on the stick could not be read, so the tracks cannot be put into \"" + playlist.path
+               + "\" in every library. Check the stick, then try again.";
+    }
+    if (asSet(where.onStick) != asSet(target.libraries)) {
+        return "The libraries on the stick (" + names(where.onStick)
+               + ") are not the ones this import was planned for ("
+               + names(target.libraries) + ").";
+    }
+    if (!where.several.isEmpty()) {
+        return "More than one playlist is called \"" + playlist.path + "\" in "
+               + names(where.several) + ", so the tracks cannot be put into one of them by name.";
+    }
+    QStringList lacking;
+    for (const QString &library : where.onStick) {
+        if (!where.having.contains(library)) {
+            lacking << library;
+        }
+    }
+    if (playlist.mustBeNew && (!where.having.isEmpty() || !titled.spellingShared.isEmpty())) {
+        return "A playlist or folder called \"" + playlist.path
+               + "\" is on the stick now, made since the folder was looked at. Drop the folder again to choose what "
+                 "happens to it.";
+    }
+    const bool makes = playlist.create || (playlist.createWhereMissing && !lacking.isEmpty());
+    if (makes && !byTitles && playlist.path.find('/') != std::string::npos) {  // path-ok: a name with a slash is refused, never cut
+        return "A new playlist is made at the top level, and its name cannot hold a \"/\": \"" + playlist.path + "\".";
+    }
+    if (makes) {
+        createdIn = playlist.create ? target.libraries : lacking;
+    }
+    if (!playlist.create && !playlist.createWhereMissing && asSet(where.having) != asSet(where.onStick)) {
+        return "The playlist \"" + playlist.path + "\" is not in every library on the stick (not in "
+               + names(lacking) + "), so the tracks would be listed in some libraries and not in others.";
+    }
+    if (!makes && !byTitles) {
+        // Every library has the path; it may be another playlist in
+        // one of them, and the tracks are for one playlist only.
+        const PlaylistReach reach = trackEditReach(where, playlist.wanted);
+        if (!reach.undecided.isEmpty()) {
+            return "\"" + playlist.path + "\" names different playlists in " + names(reach.undecided)
+                   + ", and Seabass cannot tell which one the tracks are for. Rename one of them and Save, "
+                     "then import again.";
+        }
+        if (!reach.others.isEmpty()) {
+            return "The playlist \"" + playlist.path + "\" is not in every library on the stick: in "
+                   + names(reach.others) + " it is another playlist that reads the same. Rename one of "
+                     "them and Save, then import again.";
+        }
+        only.path = reach.path;
+    }
+    if (byTitles && !where.folders.isEmpty()) {
+        return "\"" + playlist.path + "\" is a folder in " + names(where.folders)
+               + ", not a playlist, so it takes no tracks.";
+    }
+    // A folder at that path counts as "having" it and takes no
+    // tracks: the libraries that hold it must hold it as a playlist.
+    for (const QString &library : byTitles ? QStringList() : where.having) {
+        const std::string catalog = library.toStdString();
+        const PlaylistPathsRead playlists = playlistPathsIn(
+            catalog, (catalog == "engine" ? target.enginePath : target.pioneerRoot).toStdString());
+        if (!playlists.error.empty()) {
+            return "The playlists of " + domain::catalogDisplayName(catalog)
+                   + " on the stick could not be read (" + playlists.error
+                   + "), so it is not known whether \"" + playlist.path
+                   + "\" is a playlist there or a folder. Check the stick, then try again.";
+        }
+        if (std::find(playlists.paths.begin(), playlists.paths.end(), playlist.path) == playlists.paths.end()) {
+            return "\"" + playlist.path + "\" is a folder in " + domain::catalogDisplayName(catalog)
+                   + ", not a playlist, so it takes no tracks.";
+        }
+    }
+    return {};
+}
+
+}  // namespace
+
 StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget &target,
                               application::TrackTagReader &tags, application::TrackMetadataProbe &probe,
                               const std::string &date, const std::optional<ImportPlaylist> &playlist,
                               const OnStickLookup &onStick, const std::vector<ImportPlaylist> &found)
 {
-    (void)found;
     if (target.libraries.isEmpty() || target.stickRoot.isEmpty()) {
         throw std::invalid_argument("stageTrackImport: a stick with at least one library is required");
     }
@@ -65,102 +172,19 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
     // for one the save makes, or finds by its titles.
     OnlyPlaylist only;
     if (playlist) {
-        const QString name = QString::fromStdString(playlist->path);
-        // With its titles, the playlist is found by them (#347): a title
-        // may hold a "/", and another node may read as the same path.
-        const bool byTitles = importTitlesSpell(playlist->titles, playlist->path);
-        const PlaylistTitlesWhereabouts titled =
-            byTitles ? playlistWhereaboutsByTitles(target.pioneerRoot, target.enginePath, playlist->titles)
-                     : PlaylistTitlesWhereabouts{};
-        const PlaylistWhereabouts where =
-            byTitles ? static_cast<const PlaylistWhereabouts &>(titled)
-                     : playlistWhereabouts(target.pioneerRoot, target.enginePath, playlist->path);
-        const auto asSet = [](const QStringList &list) { return QSet<QString>(list.begin(), list.end()); };
-        // "rekordbox, OneLibrary, Engine": the libraries as the UI names them.
-        const auto names = [](const QStringList &libraries) {
-            std::string out;
-            for (const QString &library : libraries) {
-                out += (out.empty() ? "" : ", ") + domain::catalogDisplayName(library.toStdString());
-            }
-            return out;
-        };
-        if (!where.unreadable.isEmpty()) {
-            staged.refusal = "The playlists of " + names(where.unreadable)
-                             + " on the stick could not be read, so the tracks cannot be put into \"" + playlist->path
-                             + "\" in every library. Check the stick, then try again.";
+        if (std::string why = playlistRefusal(*playlist, target, staged.createdIn, only); !why.empty()) {
+            staged.refusal = std::move(why);
             return staged;
         }
-        if (asSet(where.onStick) != asSet(target.libraries)) {
-            staged.refusal = "The libraries on the stick (" + names(where.onStick)
-                             + ") are not the ones this import was planned for ("
-                             + names(target.libraries) + ").";
+    }
+    // Each found playlist asked the same way, before anything is staged:
+    // one that cannot be written refuses the whole import (#461).
+    std::vector<QStringList> foundCreatedIn(found.size());
+    for (std::size_t i = 0; i < found.size(); ++i) {
+        OnlyPlaylist byPath;
+        if (std::string why = playlistRefusal(found[i], target, foundCreatedIn[i], byPath); !why.empty()) {
+            staged.refusal = std::move(why);
             return staged;
-        }
-        if (!where.several.isEmpty()) {
-            staged.refusal = "More than one playlist is called \"" + playlist->path + "\" in "
-                             + names(where.several) + ", so the tracks cannot be put into one of them by name.";
-            return staged;
-        }
-        QStringList lacking;
-        for (const QString &library : where.onStick) {
-            if (!where.having.contains(library)) {
-                lacking << library;
-            }
-        }
-        const bool makes = playlist->create || (playlist->createWhereMissing && !lacking.isEmpty());
-        if (makes && !byTitles && playlist->path.find('/') != std::string::npos) {  // path-ok: a name with a slash is refused, never cut
-            staged.refusal = "A new playlist is made at the top level, and its name cannot hold a \"/\": \"" + playlist->path + "\".";
-            return staged;
-        }
-        if (makes) {
-            staged.createdIn = playlist->create ? target.libraries : lacking;
-        }
-        if (!playlist->create && !playlist->createWhereMissing && asSet(where.having) != asSet(where.onStick)) {
-            staged.refusal = "The playlist \"" + playlist->path + "\" is not in every library on the stick (not in "
-                             + names(lacking) + "), so the tracks would be listed in some libraries and not in others.";
-            return staged;
-        }
-        if (!makes && !byTitles) {
-            // Every library has the path; it may be another playlist in
-            // one of them, and the tracks are for one playlist only.
-            const PlaylistReach reach = trackEditReach(where, playlist->wanted);
-            if (!reach.undecided.isEmpty()) {
-                staged.refusal = "\"" + playlist->path + "\" names different playlists in " + names(reach.undecided)
-                                 + ", and Seabass cannot tell which one the tracks are for. Rename one of them and Save, "
-                                   "then import again.";
-                return staged;
-            }
-            if (!reach.others.isEmpty()) {
-                staged.refusal = "The playlist \"" + playlist->path + "\" is not in every library on the stick: in "
-                                 + names(reach.others) + " it is another playlist that reads the same. Rename one of "
-                                   "them and Save, then import again.";
-                return staged;
-            }
-            only.path = reach.path;
-        }
-        if (byTitles && !where.folders.isEmpty()) {
-            staged.refusal = "\"" + playlist->path + "\" is a folder in " + names(where.folders)
-                             + ", not a playlist, so it takes no tracks.";
-            return staged;
-        }
-        // A folder at that path counts as "having" it and takes no
-        // tracks: the libraries that hold it must hold it as a playlist.
-        for (const QString &library : byTitles ? QStringList() : where.having) {
-            const std::string catalog = library.toStdString();
-            const PlaylistPathsRead playlists = playlistPathsIn(
-                catalog, (catalog == "engine" ? target.enginePath : target.pioneerRoot).toStdString());
-            if (!playlists.error.empty()) {
-                staged.refusal = "The playlists of " + domain::catalogDisplayName(catalog)
-                                 + " on the stick could not be read (" + playlists.error
-                                 + "), so it is not known whether \"" + playlist->path
-                                 + "\" is a playlist there or a folder. Check the stick, then try again.";
-                return staged;
-            }
-            if (std::find(playlists.paths.begin(), playlists.paths.end(), playlist->path) == playlists.paths.end()) {
-                staged.refusal = "\"" + playlist->path + "\" is a folder in " + domain::catalogDisplayName(catalog)
-                                 + ", not a playlist, so it takes no tracks.";
-                return staged;
-            }
         }
     }
     // The batch rehearsed against export.pdb as it is, row after row,
@@ -181,8 +205,12 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
         std::shared_ptr<ImportTrackChange> import;
         std::string file;
         QString title;
+        // Its row in the rehearsal copy of export.pdb, for an import.
+        std::optional<std::uint32_t> row;
     };
     std::vector<Entered> entered;
+    // The imports staged, by source file: what the found playlists take.
+    std::map<std::string, Entered> importedFrom;
     infrastructure::NameListings namesListed;
     const auto allLibraries = [&](const QStringList &some) {
         return std::all_of(target.libraries.begin(), target.libraries.end(),
@@ -353,12 +381,148 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
             leave(full);
             continue;
         }
-        entered.push_back({change, change->destinationFile(), change->subject()});
+        entered.push_back({change, change->destinationFile(), change->subject(), rehearsal.lastAdded()});
+        importedFrom.emplace(source, entered.back());
         staged.staged.push_back(source);
     }
 
+    // The found playlists (#461). Each one new is made before the first
+    // import (after `playlist`'s own), tied to the first import among its
+    // members, so that by the time any import lands every playlist it
+    // goes into is there; a cancel lets a playlist's first import land
+    // with it, never leaving it empty. Their entries follow everything of
+    // `playlist`, each playlist's in its own order, each tied to its
+    // track's import. False: the whole import is refused (`staged` says
+    // why, nothing staged).
+    const auto stageFound = [&]() {
+        const std::size_t createsAt = playlist && !staged.createdIn.isEmpty() ? 1 : 0;
+        std::vector<std::shared_ptr<PendingChange>> creates;
+        for (std::size_t i = 0; i < found.size(); ++i) {
+            const ImportPlaylist &list = found[i];
+            const bool byTitles = importTitlesSpell(list.titles, list.path);
+            if (const std::string why = rehearsal.usePlaylist(list.path, !foundCreatedIn[i].isEmpty(), list.titles);
+                !why.empty()) {
+                const std::string refusal = "The playlist \"" + list.path + "\" cannot take the tracks: " + why + ".";
+                staged = StagedImport{};
+                staged.refusal = refusal;
+                return false;
+            }
+            const auto leaveEntry = [&](const std::string &source, std::string why) {
+                staged.entriesLeftOut.push_back({list.path, source, std::move(why)});
+            };
+            std::vector<std::shared_ptr<AddToPlaylistChange>> adds;
+            std::shared_ptr<ImportTrackChange> firstImport;
+            std::set<std::string> sourcesIn;
+            std::set<std::string> filesIn;
+            for (const std::string &source : list.sources.value_or(staged.staged)) {
+                if (!sourcesIn.insert(source).second) {
+                    continue;
+                }
+                std::string file;
+                QString title;
+                std::shared_ptr<ImportTrackChange> import;
+                if (const auto imported = importedFrom.find(source); imported != importedFrom.end()) {
+                    if (const std::string why = rehearsal.enterRow(imported->second.row); !why.empty()) {
+                        leaveEntry(source, "the playlist cannot take it: " + why);
+                        continue;
+                    }
+                    file = imported->second.file;
+                    title = imported->second.title;
+                    import = imported->second.import;
+                } else {
+                    const auto entry = std::find_if(plan.entries.begin(), plan.entries.end(), [&](const auto &one) {
+                        return one.offered.file.filePath == source;
+                    });
+                    if (entry == plan.entries.end() || entry->verdict != domain::ImportVerdict::AlreadyOnStick
+                        || entry->existingPath.empty()) {
+                        leaveEntry(source, "it is not imported");
+                        continue;
+                    }
+                    if (!onStick) {
+                        leaveEntry(source, "it is on the stick already, and it is not known which libraries list it");
+                        continue;
+                    }
+                    const OnStickTrack known = onStick(entry->existingPath, list.path);
+                    if (!allLibraries(known.listedIn)) {
+                        leaveEntry(source, known.listedIn.isEmpty()
+                                               ? "it is on the stick already, but in no library. " + howToAddFromStick(*entry)
+                                               : "it is on the stick already, but not in every library");
+                        continue;
+                    }
+                    if (!known.severalRowsIn.isEmpty()) {
+                        leaveEntry(source, "it is on the stick already, with more than one row in "
+                                               + known.severalRowsIn.join(QStringLiteral(", ")).toStdString()
+                                               + ", so it cannot be put into the playlist by its file");
+                        continue;
+                    }
+                    if (allLibraries(known.inPlaylist)) {
+                        continue;  // in it already: nothing is missing
+                    }
+                    if (!known.inPlaylist.isEmpty()) {
+                        leaveEntry(source, "it is in the playlist already in "
+                                               + known.inPlaylist.join(QStringLiteral(", ")).toStdString()
+                                               + " and not in the others, so it is not added again");
+                        continue;
+                    }
+                    if (const std::string why = rehearsal.enter(target.pioneerRoot, entry->existingPath); !why.empty()) {
+                        leaveEntry(source, "the playlist cannot take it: " + why);
+                        continue;
+                    }
+                    file = entry->existingPath;
+                    title = known.title.isEmpty() ? QString::fromStdString(entry->offered.file.filename) : known.title;
+                }
+                if (!filesIn.insert(application::normalizedPathKey(file)).second) {
+                    leaveEntry(source, "it is the file another one of the playlist is on the stick as");
+                    continue;
+                }
+                auto add = std::make_shared<AddToPlaylistChange>(target.pioneerRoot, target.enginePath, list.path, file,
+                                                                 title, target.libraries);
+                add->stageForImport();
+                if (byTitles) {
+                    add->findByTitles(list.titles);
+                }
+                if (import) {
+                    // "/Contents/..." is what the import's own unit key is made of.
+                    add->tieTo(import->unitKeys().last());
+                    firstImport = firstImport ? firstImport : import;
+                }
+                adds.push_back(std::move(add));
+            }
+            if (adds.empty()) {
+                continue;  // nothing to add: not made either
+            }
+            if (!foundCreatedIn[i].isEmpty()) {
+                auto made = std::make_shared<CreatePlaylistChange>(target.pioneerRoot, target.enginePath, list.path,
+                                                                   foundCreatedIn[i], toImport);
+                made->stageForImport();
+                if (byTitles) {
+                    made->makeFoldersFrom(list.titles);
+                }
+                if (list.mustBeNew) {
+                    made->mustBeNew();
+                }
+                if (firstImport) {
+                    made->tieTo(firstImport->unitKeys().last());
+                }
+                // Every entry one unit with the playlist: none lands into a
+                // playlist a cancel kept from being made, and the playlist
+                // never lands without them.
+                for (const auto &add : adds) {
+                    add->alsoTieTo(made->id());
+                }
+                creates.push_back(made);
+            }
+            staged.changes.insert(staged.changes.end(), adds.begin(), adds.end());
+            staged.playlistsWritten.push_back(list.path);
+        }
+        staged.changes.insert(staged.changes.begin() + static_cast<std::ptrdiff_t>(createsAt), creates.begin(),
+                              creates.end());
+        return true;
+    };
+
     if (entered.empty()) {
         staged.createdIn.clear();
+        stageFound();
         return staged;
     }
     // An export's summary counts its tracks alone.
@@ -424,6 +588,7 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
                           + ".";
         }
     }
+    stageFound();
     return staged;
 }
 
