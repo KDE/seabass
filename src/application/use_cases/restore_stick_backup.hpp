@@ -492,6 +492,13 @@ inline std::function<void(const std::filesystem::path &)> restoreBeforePlacingMa
 // there, and after each old log is removed.
 inline std::function<void(const std::filesystem::path &)> restoreDatabaseStepHookForTesting;
 
+// Test hook: called with the Engine library's main database right before
+// the covers' step looks at it, and right after the step, whether or not
+// there is anything to do. A test writes the library there, as another
+// program could just then (#518).
+enum class CoverStep { Before, After };
+inline std::function<void(const std::filesystem::path &, CoverStep)> restoreCoverStepHookForTesting;
+
 // Test hook: called with a log's own name right before a log moved aside
 // is renamed back to it, once it is known that it may go back: by a restore
 // whose database could not be placed, and by the end-of-restore sweep. A

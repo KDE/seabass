@@ -1894,6 +1894,9 @@ LabelProofArtwork makeArtworkLinksLabelProof(const std::string &engineLibraryPat
         entries.clear();
     }
 
+    if (coverLinksHookForTesting) {
+        coverLinksHookForTesting(db, CoverLinksStep::Checked);
+    }
     if (!entries.empty()) {
         const ArtworkRepair repair = repairArtwork(engineLibraryPath, entries);
         if (!repair.error.empty()) {
@@ -1926,8 +1929,14 @@ LabelProofArtwork makeArtworkLinksLabelProof(const std::string &engineLibraryPat
     }
     // Every link row, also the ones no track points at any more: a
     // library that names no other stick anywhere.
+    if (coverLinksHookForTesting) {
+        coverLinksHookForTesting(db, CoverLinksStep::BeforeRename);
+    }
     if (relabelImportedArtworkLinksOfOtherSticks(db, newLabel, &result.error) < 0) {
         return result;
+    }
+    if (coverLinksHookForTesting) {
+        coverLinksHookForTesting(db, CoverLinksStep::Committed);
     }
     result.renamed = static_cast<int>(left.size());
     return result;

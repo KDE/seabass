@@ -8746,6 +8746,13 @@ target_include_directories(restore_over_old_log_test PRIVATE src tests)
 target_link_libraries(restore_over_old_log_test PRIVATE ZLIB::ZLIB SQLite::SQLite3 ${CMAKE_DL_LIBS})
 add_test(NAME restore_over_old_log_test COMMAND restore_over_old_log_test)
 
+# #518: another program at the Engine library while a restore prepares its covers.
+add_executable(restore_cover_step_test tests/restore_cover_step_test.cpp)
+target_link_libraries(restore_cover_step_test PRIVATE seabass_core_testing)
+target_include_directories(restore_cover_step_test PRIVATE src tests)
+target_link_libraries(restore_cover_step_test PRIVATE ZLIB::ZLIB SQLite::SQLite3)
+add_test(NAME restore_cover_step_test COMMAND restore_cover_step_test)
+
 # #386: A full restore flushes the drive in groups (about 2000 files or 64 MB) and once more at the end, not per file or per folder.
 add_executable(restore_flush_count_test tests/restore_flush_count_test.cpp)
 target_include_directories(restore_flush_count_test PRIVATE src tests)

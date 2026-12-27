@@ -349,6 +349,12 @@ struct LabelProofArtwork
 LabelProofArtwork makeArtworkLinksLabelProof(const std::string &engineLibraryPath, const std::string &newLabel,
                                              std::uint64_t freeBytes, std::uint64_t marginBytes);
 
+// Test hook: called with the m.db while makeArtworkLinksLabelProof() writes
+// it (#518): once it is known to be the one expected, right before the links
+// whose image was not copied are renamed, and right after the commit.
+enum class CoverLinksStep { Checked, BeforeRename, Committed };
+inline std::function<void(const std::string &, CoverLinksStep)> coverLinksHookForTesting;
+
 // How many AlbumArt rows are such links to `label`, read-only. -1 with
 // *error set when the database cannot be read (error must not be null).
 int countImportedArtworkLinks(const std::string &databaseFile, const std::string &label, std::string *error);

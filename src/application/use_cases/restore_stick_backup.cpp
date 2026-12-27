@@ -3716,6 +3716,9 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                         "of it and restore that"
                 : "Some covers may not show on players until the " + library + " is restored whole. Restore again");
     }
+    if (restoreCoverStepHookForTesting) {
+        restoreCoverStepHookForTesting(targetDatabase, CoverStep::Before);
+    }
     if (makesCoversLabelProof(options, *opened.manifest) && !engineSetNotPlaced
         && fs::is_regular_file(longPathSafe(targetDatabase), ec)) {
         // Still writing, as far as the steps a page shows go: a write,
@@ -3724,6 +3727,9 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         const engine::LabelProofArtwork proof = engine::makeArtworkLinksLabelProof(
             seabass::pathToUtf8(targetDatabase.parent_path().parent_path()), options.targetLabel,
             freeBytesAtTarget().value_or(0), options.freeSpaceMarginBytes);  // 0: unknown, not checked there
+        if (restoreCoverStepHookForTesting) {
+            restoreCoverStepHookForTesting(targetDatabase, CoverStep::After);
+        }
         if (!proof.error.empty() || proof.linkedTracks > 0) {
             // The covers went into it, or some of them before the step failed.
             std::erase(summary.librariesKept, domain::product_names::kEngineDjLibrary);
