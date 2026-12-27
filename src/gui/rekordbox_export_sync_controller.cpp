@@ -102,6 +102,8 @@ struct RekordboxExportSyncAnalysis
     // As read, for domain::nextBaseline.
     std::vector<domain::Track> rekordbox;
     std::vector<domain::PlaylistInfo> rekordboxPlaylists;
+    // Track entries of a damaged export.pdb left out of `rekordbox` (#508).
+    std::size_t rekordboxTracksLeftOut = 0;
     std::optional<domain::RekordboxBaseline> baseline;
     std::uint64_t currentSequence = 0;
     std::string stickRoot;
@@ -1047,6 +1049,7 @@ RekordboxExportSyncAnalysis runAnalysis(const QString &rekordboxPath, const QStr
         };
         input.pathKeyOf = result.pathKeyOf;
         input.rekordboxTracksLeftOut = rekordboxRead.damage.tracksLeftOut;
+        result.rekordboxTracksLeftOut = rekordboxRead.damage.tracksLeftOut;
         result.proposal = domain::EngineUpdatePlanner::plan(input);
         raiseAnalysisConflicts(result.proposal, rekordboxPath, enginePath, analysisStaging, result.baseline,
                                result.rememberedAnalysisAnswers, result.uncomparedAnalysis, result.unkeepableAnalysis,
@@ -2719,7 +2722,7 @@ void RekordboxExportSyncController::stageSelected()
     domain::RekordboxBaseline next =
         domain::nextBaseline(analysis.baseline ? &*analysis.baseline : nullptr, analysis.rekordbox,
                              analysis.rekordboxPlaylists, analysis.currentSequence, offered, applied, declined,
-                             stickRelativeOf, analysis.pathKeyOf);
+                             stickRelativeOf, analysis.pathKeyOf, nullptr, analysis.rekordboxTracksLeftOut);
     next.authorUnknown = analysis.baseline && analysis.baseline->authorUnknown && leavesOpen(rows, record);
     const int changeCount = static_cast<int>(changes.size() - riderCount);
     std::set<std::string> reusedIds;
