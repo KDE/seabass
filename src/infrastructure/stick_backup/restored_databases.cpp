@@ -284,12 +284,14 @@ bool writeRestoredDatabases(const fs::path &stickRoot, const RestoredDatabases &
 bool holdsBackupDatabase(const RestoredDatabases &record, const std::string &path, const std::string &archiveFingerprint,
                          const std::string &liveFingerprint)
 {
-    if (liveFingerprint == archiveFingerprint) {
-        return true;
-    }
+    return backupDatabaseOf(record, path, liveFingerprint) == archiveFingerprint;
+}
+
+std::string backupDatabaseOf(const RestoredDatabases &record, const std::string &path, const std::string &liveFingerprint)
+{
     const auto restored = record.find(path);
-    return restored != record.end() && restored->second.archiveFingerprint == archiveFingerprint
-           && restored->second.writtenFingerprint == liveFingerprint;
+    return restored != record.end() && restored->second.writtenFingerprint == liveFingerprint ? restored->second.archiveFingerprint
+                                                                                              : liveFingerprint;
 }
 
 }  // namespace seabass::infrastructure::stick_backup

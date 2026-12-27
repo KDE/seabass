@@ -101,11 +101,17 @@ RestoredDatabases vouchedRestoredDatabases(const std::filesystem::path &stickRoo
 // (a restore onto a plain folder) has it made as ever.
 bool writeRestoredDatabases(const std::filesystem::path &stickRoot, const RestoredDatabases &record, bool onStick = false);
 
+// The fingerprint of the backup's database that the one on a stick with
+// `liveFingerprint` was made of: the one a record vouchedRestoredDatabases()
+// returned names for it (it has checked the label and the content), else
+// `liveFingerprint` itself. What the record knows goes before the equal
+// fingerprint: that is little more than a count of the writes, and the
+// restore's own for the covers can bring it to the one the source has after
+// as many writes of its own.
+std::string backupDatabaseOf(const RestoredDatabases &record, const std::string &path, const std::string &liveFingerprint);
+
 // Whether a database on a stick with `liveFingerprint` holds the backup
-// database recorded as `archiveFingerprint`: the same fingerprint, or the
-// one a restore of exactly that database left behind, by a record
-// vouchedRestoredDatabases() returned (it has checked the label and the
-// content; this compares the fingerprints it names).
+// database recorded as `archiveFingerprint`, by backupDatabaseOf().
 bool holdsBackupDatabase(const RestoredDatabases &record, const std::string &path, const std::string &archiveFingerprint,
                          const std::string &liveFingerprint);
 

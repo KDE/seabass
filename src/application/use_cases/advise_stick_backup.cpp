@@ -205,12 +205,15 @@ bool backupIsCurrent(const StickBackupAdviceInput &input, const StickBackupDescr
 // One side may be a clone of the other whose Engine database a restore
 // changed after writing it (its covers made label-proof): the same
 // database when that side's record says its fingerprint is what the
-// restore made of the other side's.
+// restore made of the other side's. Two clones are the same when both
+// records name the same database. A database a record names is never
+// compared by its own fingerprint (backupDatabaseOf()).
 //
-// Two clones of one backup never compare as the same here, since each
-// record names its own stick's result, not the other's: an update
-// between them is offered that would change nothing. That is the safe
-// way to be wrong; calling two different databases the same is not.
+// One gap stays: a clone written since has no record that vouches for it,
+// so its fingerprint counts again, and can meet that of a source written
+// often enough. The clone then reads as changed, but the source's update is
+// not offered. A clone run writes the library all the same: the planner
+// also goes by the time, and compares the contents.
 bool sameDatabases(const std::map<std::string, std::string> &a, const RestoredDatabases &aRestored,
                    const std::map<std::string, std::string> &b, const RestoredDatabases &bRestored)
 {
@@ -222,8 +225,8 @@ bool sameDatabases(const std::map<std::string, std::string> &a, const RestoredDa
         if (other == b.end()) {
             return false;
         }
-        if (!infrastructure::stick_backup::holdsBackupDatabase(aRestored, path, other->second, hex)
-            && !infrastructure::stick_backup::holdsBackupDatabase(bRestored, path, hex, other->second)) {
+        if (infrastructure::stick_backup::backupDatabaseOf(aRestored, path, hex)
+            != infrastructure::stick_backup::backupDatabaseOf(bRestored, path, other->second)) {
             return false;
         }
     }
