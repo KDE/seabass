@@ -160,15 +160,22 @@ void theStickGoesDuringTheWalk()
             f.backUp();
         }
         const std::string before = readFile(f.archive);
-        walkErrorForTesting = [&f](WalkStep step, const std::string &path) {
-            // Nothing reports an error: what is left is just not there.
-            if (step == WalkStep::Open && !path.empty() && fs::exists(f.stick)) {
-                fs::remove_all(f.stick);
+        bool pulled = false;
+        walkErrorForTesting = [&f, &pulled](WalkStep step, const std::string &path) {
+            // Nothing reports an error: what is left is just not there. On
+            // FAT and exFAT a folder the walk has open goes only when it is
+            // closed, and its parent after that, so it is tried at each step.
+            pulled = pulled || (step == WalkStep::Open && !path.empty());
+            if (pulled) {
+                std::error_code open;
+                fs::remove_all(f.stick, open);
             }
             return std::error_code();
         };
         const BackupStickOutcome outcome = BackupStick::execute(f.options);
         const std::string what = first ? "pulled during the walk, first backup: " : "pulled during the walk: ";
+        std::error_code gone;
+        expect(!fs::exists(f.stick, gone) && !gone, what + "the stick is gone");
         expect(outcome.status == BackupOutcomeStatus::Failed && outcome.message == NotRead, what + "refused, and said");
         expect(first ? fs::is_empty(f.archive.parent_path()) : readFile(f.archive) == before,
                what + (first ? "nothing is left behind" : "the backup is as it was"));
