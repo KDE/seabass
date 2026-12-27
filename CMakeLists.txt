@@ -2347,12 +2347,15 @@ if(SEABASS_GUI AND Qt6_FOUND)
                 if(SEABASS_XVFB_RUN)
                     # A display number of its own to start looking from
                     # (see "No RESOURCE_LOCK on the display", above).
+                    # -terminate 10: the display ends itself 10 s after
+                    # the test has gone. xvfb-run ends it otherwise, but
+                    # not when the run is killed: that left one for good.
                     get_property(_display GLOBAL PROPERTY SEABASS_QML_NEXT_DISPLAY)
                     if(NOT _display)
                         set(_display 200)
                     endif()
                     add_test(NAME ${_test}
-                        COMMAND ${SEABASS_XVFB_RUN} -a -n ${_display} -s "-screen 0 1280x1024x24"
+                        COMMAND ${SEABASS_XVFB_RUN} -a -n ${_display} -s "-screen 0 1280x1024x24 -terminate 10"
                             $<TARGET_FILE:seabass_qml_tests> -input "${_file}")
                     math(EXPR _display "${_display} + 1")
                     set_property(GLOBAL PROPERTY SEABASS_QML_NEXT_DISPLAY ${_display})

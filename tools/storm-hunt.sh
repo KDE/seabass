@@ -77,7 +77,7 @@ for job in $(seq 0 $((jobs - 1))); do
         export SEABASS_STORM_FAILURES="$out/failures.txt"
         # A seed takes about a minute in a Debug build; a whole range gets
         # three minutes a seed before it counts as stuck.
-        timeout $((n * 180 + 300)) xvfb-run -a -s "-screen 0 1280x1024x24" \
+        timeout $((n * 180 + 300)) xvfb-run -a -s "-screen 0 1280x1024x24 -terminate 10" \
             "$snap/seabass_qml_tests" -input "$snap/tests/qml-storm" > "$out/job-$job.log" 2>&1
         status=$?
         echo "job $job (seeds $from to $((from + n - 1))): exit $status" >> "$out/jobs.txt"

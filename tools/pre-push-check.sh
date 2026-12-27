@@ -22,7 +22,8 @@
 # On Linux the suite runs under `xvfb-run -a`, so nothing it opens lands
 # on your desktop (the QML suites start their own xvfb besides). Set
 # SEABASS_PRE_PUSH_DISPLAY=1 to run on your own display instead. macOS
-# has no xvfb and needs none.
+# has no xvfb and needs none. Kill a run from outside and its Xvfb stays:
+# stop that one too.
 #
 # The whole suite syncs for real here: elsewhere fsync() and its like do
 # nothing in most tests (docs/testing.md). SEABASS_TESTS_REAL_SYNCS=0 runs
