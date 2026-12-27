@@ -708,6 +708,7 @@ add_library(seabass_core STATIC
     src/infrastructure/local/backup_stick_note_file.cpp
     src/infrastructure/local/rekordbox_baseline_more_file.cpp
     src/infrastructure/local/deleted_tracks_record.cpp
+    src/infrastructure/local/analysis_digests.cpp
     src/infrastructure/local/beat_grid_ledger_file.cpp
     src/infrastructure/local/playlist_tracks_children_file.cpp
     src/infrastructure/local/gzip_text.cpp
@@ -968,6 +969,7 @@ add_library(seabass_core_testing STATIC
     src/infrastructure/local/backup_stick_note_file.cpp
     src/infrastructure/local/rekordbox_baseline_more_file.cpp
     src/infrastructure/local/deleted_tracks_record.cpp
+    src/infrastructure/local/analysis_digests.cpp
     src/infrastructure/local/beat_grid_ledger_file.cpp
     src/infrastructure/local/playlist_tracks_children_file.cpp
     src/infrastructure/local/gzip_text.cpp
@@ -7601,6 +7603,17 @@ endif()
     add_test(NAME sticks_compared_test COMMAND sticks_compared_test
         ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
     set_tests_properties(sticks_compared_test PROPERTIES LABELS "integration"
+        ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
+
+    # And what tells one beat grid or waveform from another there.
+    add_executable(analysis_digests_test tests/analysis_digests_test.cpp)
+    target_include_directories(analysis_digests_test PRIVATE src tests)
+    target_link_libraries(analysis_digests_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB DjInterop SQLite::SQLite3)
+    if(NOT WIN32)
+        target_link_libraries(analysis_digests_test PRIVATE ${CMAKE_DL_LIBS})
+    endif()
+    add_test(NAME analysis_digests_test COMMAND analysis_digests_test)
+    set_tests_properties(analysis_digests_test PROPERTIES LABELS "integration"
         ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
 
     # #347: the rules the export decides by, without a stick.

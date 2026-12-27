@@ -5,6 +5,8 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -22,12 +24,23 @@ struct PlaylistNode
     std::int64_t id = 0;  // PlaylistMembership::playlistId of its tracks
 };
 
+// A row's beat grid and waveforms, as domain::ComparedRow has them.
+struct RowAnalysis
+{
+    std::optional<std::string> grid;
+    std::optional<std::string> waveforms;
+    bool gridUnread = false;
+    bool waveformsUnread = false;
+};
+
 // One library of a stick for domain::compareSticks() (#348): its rows as read,
 // not collapsed to one per file, and its playlists. What could not be read or
 // placed is marked so, never left empty: empty would read as removed.
 //
-// Grids and waveforms are not in the rows and stay "not looked at".
+// `analysisOf` reads a row's grid and waveforms, which the rows do not carry;
+// without it they stay "not looked at".
 domain::ComparedLibrary comparedLibrary(const std::vector<domain::Track> &rows, const std::vector<PlaylistNode> &nodes,
-                                        const std::string &stickRoot);
+                                        const std::string &stickRoot,
+                                        const std::function<RowAnalysis(const domain::Track &)> &analysisOf = {});
 
 }  // namespace seabass::application

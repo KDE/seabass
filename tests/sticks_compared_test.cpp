@@ -163,6 +163,8 @@ void run(const fs::path &fixture)
           "no note yet, and what they have in common is known");
     check(contents(sticks.a) == before && contents(sticks.b) == beforeOnB, "and neither stick is written");
 
+    const StickDifference *one = nullptr;
+
     // A track in OneLibrary, to change below.
     const auto &rows = now.main.libraries.at("onelibrary").rows;
     require(!rows.empty(), "OneLibrary has rows");
@@ -185,12 +187,62 @@ void run(const fs::path &fixture)
     };
 
     std::string contentId;
+    std::string analysisFile;
     for (const domain::Track &row : infrastructure::onelibrary::OneLibraryReader(pathToUtf8(sticks.a.pioneer)).readTracks()) {
         if (row.filePath == now.main.root + song) {
             contentId = row.sourceId;
+            analysisFile = row.analysisFile;
         }
     }
     require(!contentId.empty(), "and its row");
+
+    // Beat grids and waveforms are looked at in all three, and one changed is
+    // told in each library that has it.
+    for (const auto &[format, library] : now.main.libraries) {
+        check(std::all_of(library.rows.begin(), library.rows.end(),
+                          [](const domain::ComparedRow &row) {
+                              return row.grid && row.waveforms && !row.gridUnread && !row.waveformsUnread;
+                          })
+                  && std::any_of(library.rows.begin(), library.rows.end(),
+                                 [](const domain::ComparedRow &row) { return !row.grid->empty(); }),
+              "every row's grid and waveforms are looked at: " + format);
+    }
+    const fs::path analysis = pathFromUtf8(now.main.root + analysisFile);
+    const std::string asItWas = testing::fileBytes(analysis);
+    const std::size_t beats = asItWas.find("PQTZ");
+    require(beats != std::string::npos && asItWas.size() > beats + 32, "the song has a beat grid");
+    std::string moved = asItWas;
+    moved[beats + 24 + 7] = static_cast<char>(moved[beats + 24 + 7] ^ 1);
+    std::ofstream(analysis, std::ios::binary | std::ios::trunc) << moved;
+    now = sticks.compare();
+    check(now.comparison.differences.size() == 2
+              && std::all_of(now.comparison.differences.begin(), now.comparison.differences.end(),
+                             [&](const StickDifference &one) {
+                                 return one.kind == StickDifference::Kind::Grid && one.format != "engine" && one.placeOnA == place;
+                             }),
+          "a beat moved in the analysis file is another grid in both that name it: " + told(now.comparison));
+    std::ofstream(analysis, std::ios::binary | std::ios::trunc) << asItWas.substr(0, asItWas.size() - 2);
+    now = sticks.compare();
+    check(now.comparison.differences.empty() && toldOf(now, NotCompared::Reason::GridUnread, place),
+          "a damaged one is told and no difference: " + told(now.comparison));
+    std::ofstream(analysis, std::ios::binary | std::ios::trunc) << asItWas;
+    {
+        TwoSticks others(fixture, "sticks_compared_engine");
+        for (const domain::Track &file : now.main.files) {
+            if (file.filePath.starts_with(now.main.root + "/") && file.streamingSource.empty()) {
+                for (const auto *stick : {&others.a, &others.b}) {
+                    writeFile(pathFromUtf8(pathToUtf8(stick->root) + onStick(now.main, file.filePath)), 1000);
+                }
+            }
+        }
+        require(testing::sqlExec(others.a.db, "UPDATE PerformanceData SET beatData = NULL WHERE trackId = (SELECT "
+                                              "min(trackId) FROM PerformanceData WHERE length(beatData) > 60)"),
+                "a grid taken out");
+        const gui::SticksCompared inEngine = others.compare();
+        one = only(inEngine);
+        check(one && one->kind == StickDifference::Kind::Grid && one->format == "engine",
+              "a grid taken out of the Engine library is told: " + told(inEngine.comparison));
+    }
 
     // OneLibrary's own word on the size is not the file's.
     onOneLibrary(sticks.a, "fileSize = 77");
@@ -203,7 +255,7 @@ void run(const fs::path &fixture)
     onOneLibrary(sticks.a, "djComment = 'from A'");
     onOneLibrary(sticks.b, "djComment = 'from B'");
     now = sticks.compare();
-    const StickDifference *one = only(now);
+    one = only(now);
     check(one && one->kind == StickDifference::Kind::Comment && one->verdict == StickDifference::Verdict::Ask && !one->ticked(),
           "without a note a comment is asked about: " + told(now.comparison));
 

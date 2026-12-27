@@ -28,7 +28,8 @@ bool cuesNotKnown(const domain::Track &row)
 }  // namespace
 
 domain::ComparedLibrary comparedLibrary(const std::vector<domain::Track> &rows, const std::vector<PlaylistNode> &nodes,
-                                        const std::string &stickRoot)
+                                        const std::string &stickRoot,
+                                        const std::function<RowAnalysis(const domain::Track &)> &analysisOf)
 {
     domain::ComparedLibrary library;
     std::map<std::int64_t, std::size_t> byId;
@@ -85,6 +86,13 @@ domain::ComparedLibrary comparedLibrary(const std::vector<domain::Track> &rows, 
         compared.genreUnread = row.genreUnread;
         compared.cues = row.cues;
         compared.cuesUnread = cuesNotKnown(row);
+        if (analysisOf) {
+            RowAnalysis analysis = analysisOf(row);
+            compared.grid = std::move(analysis.grid);
+            compared.waveforms = std::move(analysis.waveforms);
+            compared.gridUnread = analysis.gridUnread;
+            compared.waveformsUnread = analysis.waveformsUnread;
+        }
         library.rows.push_back(std::move(compared));
     }
     for (std::size_t at = 0; at < members.size(); ++at) {
