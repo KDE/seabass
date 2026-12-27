@@ -325,6 +325,7 @@ void pdbDamagedLookupCase(const fs::path &fixture, const fs::path &scratch, Look
         assert((t.genreUnread) == (damaged && which == Lookup::Genre) && "only a genre says it was unreadable");
         assert((t.genre.empty()) == (damaged && which == Lookup::Genre));
         assert(t.namesUnread == (damaged && which != Lookup::Genre) && "an unread artist, album or key says so");
+        assert(t.keyUnread == (damaged && which == Lookup::Key) && "only an unread key says the key is unread");
         assert((t.artist == "Fine Artist") == !(damaged && which == Lookup::Artist));
         assert((t.album == "Fine Album") == !(damaged && which == Lookup::Album));
         assert((t.key == "Fm") == !(damaged && which == Lookup::Key));

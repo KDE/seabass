@@ -308,11 +308,20 @@ DuplicateCleanupPlan DuplicateCleanupPlanner::plan(const DuplicateGroup &group)
     }
     // A key that reads empty because export.pdb could not read it is no gap:
     // the save fills only a row with none (copyTrackFieldsIfMissing, #506).
-    if (result.survivor.key.empty() && !result.survivor.namesUnread) {
+    // An unread artist or album says nothing about the key.
+    if (result.survivor.key.empty() && !result.survivor.keyUnread) {
         for (size_t i = 0; i < group.tracks.size(); ++i) {
             if (i != survivorIndex && !group.tracks[i].key.empty()) {
                 result.keyForSurvivor = group.tracks[i].key;
                 result.keyDonorSourceId = group.tracks[i].sourceId;
+                break;
+            }
+        }
+    }
+    if (result.survivor.keyUnread) {
+        for (size_t i = 0; i < group.tracks.size(); ++i) {
+            if (i != survivorIndex && !group.tracks[i].key.empty()) {
+                result.keyUnreadOnSurvivor = true;
                 break;
             }
         }

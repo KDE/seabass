@@ -130,6 +130,12 @@ struct DuplicateCleanupPlan
     std::optional<std::string> artworkPathForSurvivor;
     std::string artworkDonorSourceId;
 
+    // The survivor's key could not be read from export.pdb (Track::keyUnread,
+    // #506) and a copy being removed has one: that may be the only key
+    // that reads, and it goes with the copy. Callers start such a group
+    // excluded, with its own sentence.
+    bool keyUnreadOnSurvivor = false;
+
     // Play history is merged rather than filled: every copy was played in
     // its own right, so the survivor gets the copies' play counts added
     // up. Set only when some copy other than the survivor has a count, so

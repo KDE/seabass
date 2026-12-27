@@ -604,6 +604,10 @@ int main()
         namesUnread.namesUnread = true;
         assert(collapseCatalogRows({b, namesUnread})[0].namesUnread);
         assert(!collapseCatalogRows({a, b})[0].namesUnread);
+        Track keyUnread = a;
+        keyUnread.keyUnread = true;
+        assert(collapseCatalogRows({b, keyUnread})[0].keyUnread);
+        assert(!collapseCatalogRows({a, b})[0].keyUnread);
         std::cout << "genre: first non-empty, each row keeps its own, unread kept OK\n";
     }
 

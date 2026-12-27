@@ -58,6 +58,7 @@ void fillGapsFrom(domain::Track &into, const domain::Track &from)
     // gives the folded track does not make it read.
     into.genreUnread = into.genreUnread || from.genreUnread;
     into.namesUnread = into.namesUnread || from.namesUnread;
+    into.keyUnread = into.keyUnread || from.keyUnread;
     if (!into.rating.has_value()) {
         into.rating = from.rating;
     }

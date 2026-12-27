@@ -334,6 +334,10 @@ struct Track
     // read (#506): that name is empty for that reason, not because the
     // track has none. A new row made from this track would go without it.
     bool namesUnread = false;
+    // Of those, the key: set beside namesUnread. A key empty for that
+    // reason is no gap another copy may fill, where an unread artist says
+    // nothing about the key.
+    bool keyUnread = false;
     // Set by collapseCatalogRows(): another row spells this path differently,
     // and whether both mean one file could not be told. Neither may be
     // removed as a copy of the other.

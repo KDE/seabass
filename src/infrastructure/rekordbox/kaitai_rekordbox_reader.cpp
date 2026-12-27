@@ -916,6 +916,7 @@ std::vector<domain::Track> KaitaiRekordboxReader::readCatalog(application::Progr
                         track.key = keyIt->second;
                     } else if (rowTrack->key_id() != 0) {
                         track.namesUnread = true;
+                        track.keyUnread = true;
                     }
                     track.playCount = rowTrack->play_count();
                     if (rowTrack->rating() > 0) {

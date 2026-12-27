@@ -184,10 +184,12 @@ int main()
 
     // #506: a survivor whose key reads empty because export.pdb could not
     // read it has a key; the save's fill writes only over none, so none is
-    // planned. The other gaps still fill.
+    // planned. The other gaps still fill. The removed copy holds the only
+    // key that reads, so the plan says so (the page starts it unticked).
     {
         Track a = makeTrack("a", 200.0, 320, 8'000'000);
         a.namesUnread = true;
+        a.keyUnread = true;
         Track b = makeTrack("b", 200.0, 128, 3'000'000);
         b.bpm = 128.0;
         b.key = "Fm";
@@ -196,7 +198,23 @@ int main()
         assert(plan.survivor.sourceId == "a");
         assert(!plan.keyForSurvivor.has_value() && plan.keyDonorSourceId.empty());
         assert(plan.bpmForSurvivor.has_value());
+        assert(plan.keyUnreadOnSurvivor);
         std::cout << "case 8b (a key that could not be read is not a gap to fill) OK\n";
+    }
+
+    // #506: only the survivor's artist is unread; it truly has no key, so
+    // the removed copy's key fills it as before, and nothing is held back.
+    {
+        Track a = makeTrack("a", 200.0, 320, 8'000'000);
+        a.namesUnread = true;
+        Track b = makeTrack("b", 200.0, 128, 3'000'000);
+        b.key = "Fm";
+        DuplicateGroup group{{a, b}};
+        auto plan = DuplicateCleanupPlanner::plan(linedUp(group));
+        assert(plan.survivor.sourceId == "a");
+        assert(plan.keyForSurvivor.has_value() && *plan.keyForSurvivor == "Fm" && plan.keyDonorSourceId == "b");
+        assert(!plan.keyUnreadOnSurvivor);
+        std::cout << "case 8c (an unread artist leaves the key a gap to fill) OK\n";
     }
 
     // Neither copy has bpm/key/artwork -- nothing to propagate, no crash.

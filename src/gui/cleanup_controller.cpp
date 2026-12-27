@@ -335,6 +335,10 @@ QString alignmentNote(const domain::DuplicateCleanupPlan &plan)
                                 "onto it, and are lost if this group is cleaned up.")
                      .arg(plan.cuesLeftOut);
     }
+    if (plan.keyUnreadOnSurvivor) {
+        lines << QStringLiteral("The key of the copy kept could not be read from export.pdb, and a copy being removed "
+                                "has one: that key goes with it. Export your library from rekordbox again first.");
+    }
     return lines.join(QLatin1Char('\n'));
 }
 
@@ -482,10 +486,12 @@ void CleanupPlanListModel::setPlans(std::vector<domain::DuplicateCleanupPlan> pl
         // in different file formats, or where cues would land off the copy
         // kept once moved onto it, default to excluded -- see
         // DuplicateCleanupPlan::differs, ::hasUnpreservableDataAtRisk,
-        // ::hasCuesOnUnalignedCopy, ::cuesLeftOut and ::mixedFormats' own doc comments
-        // (deliberately separate flags/reasons).
+        // ::hasCuesOnUnalignedCopy, ::cuesLeftOut, ::mixedFormats and
+        // ::keyUnreadOnSurvivor's own doc comments (deliberately separate
+        // flags/reasons).
         m_included[i] = !m_plans[i].differs && !m_plans[i].hasUnpreservableDataAtRisk
             && !m_plans[i].hasCuesOnUnalignedCopy && m_plans[i].cuesLeftOut == 0 && !m_plans[i].mixedFormats
+            && !m_plans[i].keyUnreadOnSurvivor
             // Read again after a save that left it alone: what the stick
             // holds now, which nobody has chosen yet (#425).
             && !changedSinceChosen(i);

@@ -11,6 +11,9 @@
 // - Clean Up Duplicates' list: not ticked, left out by Select All.
 // - Match Duplicate Cues, through a real save on a copy of the fixture:
 //   Stage All Fixable leaves the group out and says so.
+// - Clean Up's list, too: a group whose kept copy's key could not be read
+//   from export.pdb, while a removed copy has one, starts unticked and
+//   says why (#506).
 //
 // usage: changed_groups_test tests/fixtures/anonymized_library
 
@@ -130,6 +133,28 @@ void cleanUpList()
     check(!model.changedSinceChosen(1), "Clean Up: cleared");
 }
 
+// #506: the only key that reads would go with the removed copy.
+void keyUnreadOnTheKeptCopy()
+{
+    using Model = gui::CleanupPlanListModel;
+    Track kept = track("1", "Alpha"), removed = track("2", "Alpha");
+    kept.format = removed.format = "rekordbox";
+    kept.namesUnread = kept.keyUnread = true;
+    removed.key = "Fm";
+    DuplicateCleanupPlan held = cleanup(kept, {removed});
+    held.keyUnreadOnSurvivor = true;
+    const Track b = track("4", "Beta"), b2 = track("5", "Beta");
+    Model model;
+    model.setPlans({held, cleanup(b, {b2})});
+    check(!model.included(0) && model.included(1), "Clean Up: an unread key on the kept copy starts unticked");
+    check(model.data(model.index(0), Model::AlignmentNoteRole)
+              .toString()
+              .contains(QStringLiteral("The key of the copy kept could not be read from export.pdb")),
+          "Clean Up: and the row says why");
+    check(!model.data(model.index(1), Model::AlignmentNoteRole).toString().contains(QStringLiteral("export.pdb")),
+          "Clean Up: the other row says nothing of it");
+}
+
 ConsolidationPlan fixable(const Track &from, const std::vector<Track> &onto)
 {
     ConsolidationPlan plan;
@@ -224,6 +249,7 @@ int main(int argc, char **argv)
     require(argc == 2, "the fixture library is named");
 
     cleanUpList();
+    keyUnreadOnTheKeptCopy();
     matchDuplicateCues(pathFromUtf8(argv[1]));
     if (failures) {
         std::cerr << failures << " check(s) failed" << std::endl;
