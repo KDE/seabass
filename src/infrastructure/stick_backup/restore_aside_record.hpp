@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <string_view>
 
 namespace seabass::infrastructure::stick_backup
 {
@@ -29,11 +30,22 @@ std::string mainFileRecord(const std::filesystem::path &main);
 bool mainMatchesAsideRecord(const std::filesystem::path &main, const std::filesystem::path &aside);
 
 // The backup's question, the careful one for it: whether the record beside
-// `aside` is whole and names another main file than `main`, by size or by
-// SHA-256. The time is left out, as FAT and exFAT times move by whole
+// `aside` is whole, not kept in doubt, and names another main file than
+// `main`, by size or by SHA-256. The time is left out, as FAT and exFAT times move by whole
 // hours between systems. A record that is missing, empty, cut short or
 // unreadable, or a main file that cannot be read, names no other file.
 bool asideRecordNamesAnotherFile(const std::filesystem::path &main, const std::filesystem::path &aside);
+
+// The last line of the record of a log a restore kept aside in doubt: its
+// database could not be placed, and another program may have written the
+// one there since, or took the log's name (#511). The record still names
+// the database the log was moved from, so the log goes back beside that one
+// only; but a database it no longer names is not taken for one a restore
+// replaced (asideRecordNamesAnotherFile()): it may lack the log.
+inline constexpr std::string_view AsideKeptInDoubtLine = "kept-in-doubt\n";
+
+// `record` with that line, once.
+std::string withKeptInDoubtLine(const std::string &record);
 
 // How `main` compares with the record beside `aside`, cheapest first: size
 // and time, and only when both are the same the SHA-256 of all of it.

@@ -44,8 +44,19 @@ struct SizeAndHash
     std::string hash;
 };
 
+// `record` without AsideKeptInDoubtLine, and whether it had it.
+std::string_view withoutKeptInDoubtLine(std::string_view record, bool *had = nullptr)
+{
+    const bool ends = record.ends_with(AsideKeptInDoubtLine);
+    if (had != nullptr) {
+        *had = ends;
+    }
+    return ends ? record.substr(0, record.size() - AsideKeptInDoubtLine.size()) : record;
+}
+
 std::optional<SizeAndHash> sizeAndHashOf(std::string_view record)
 {
+    record = withoutKeptInDoubtLine(record);
     constexpr std::string_view Header = "seabass-restore-aside-main\t2\n";
     if (!record.starts_with(Header)) {
         return std::nullopt;
@@ -146,7 +157,7 @@ bool mainMatchesAsideRecord(const fs::path &main, const fs::path &aside)
         return false;
     }
     const std::string recorded((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    return recorded == now;
+    return withoutKeptInDoubtLine(recorded) == now;
 }
 
 bool asideRecordNamesAnotherFile(const fs::path &main, const fs::path &aside)
@@ -157,6 +168,11 @@ bool asideRecordNamesAnotherFile(const fs::path &main, const fs::path &aside)
     }
     const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     if (in.bad()) {
+        return false;
+    }
+    bool inDoubt = false;
+    withoutKeptInDoubtLine(text, &inDoubt);
+    if (inDoubt) {
         return false;
     }
     const std::optional<SizeAndHash> recorded = sizeAndHashOf(text);
@@ -175,16 +191,24 @@ void setMainFileRecordReadFailsForTests(std::function<bool(const fs::path &)> fa
     readFailsForTests() = std::move(fails);
 }
 
+std::string withKeptInDoubtLine(const std::string &record)
+{
+    bool had = false;
+    withoutKeptInDoubtLine(record, &had);
+    return had ? record : record + std::string(AsideKeptInDoubtLine);
+}
+
 AsideRecordAnswer compareWithAsideRecord(const fs::path &main, const fs::path &aside)
 {
     std::ifstream in(longPathSafe(asideRecordPath(aside)), std::ios::binary);
     if (!in) {
         return AsideRecordAnswer::RecordUnreadable;
     }
-    const std::string recorded((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     if (in.bad()) {
         return AsideRecordAnswer::RecordUnreadable;
     }
+    const std::string recorded(withoutKeptInDoubtLine(text));
     if (recorded.empty()) {
         return AsideRecordAnswer::RecordEmpty;
     }

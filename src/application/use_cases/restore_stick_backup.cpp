@@ -1490,6 +1490,23 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
                         keptInDoubt = true;
                         ownInDoubt = ownInDoubt || moved.movedNow;
                         ++inDoubt;
+                        // Said in its record, for the next backup: the
+                        // database may lack this log, and is not taken
+                        // whole while it waits there.
+                        const fs::path record = asideRecordPath(moved.aside);
+                        std::ifstream in(longPathSafe(record), std::ios::binary);
+                        if (in) {
+                            const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                            in.close();
+                            const std::string marked = withKeptInDoubtLine(text);
+                            if (marked != text && !infrastructure::writeFileDurablyAtomic(pathToUtf8(record), marked)
+                                && warnings != nullptr) {
+                                warnings->push_back(entry.name + ": what " + pathToUtf8(moved.aside.filename())
+                                                    + " is kept aside for could not be noted beside it, so a backup "
+                                                      "of the stick may take the database without it. Restore again "
+                                                      "before you back the stick up");
+                            }
+                        }
                     }
                     if (kept != nullptr) {
                         if (keptAsides != nullptr) {
