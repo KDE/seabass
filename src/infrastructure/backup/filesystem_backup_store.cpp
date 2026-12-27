@@ -1434,6 +1434,8 @@ bool FilesystemBackupStore::settleBeforePuttingBack(const fs::path &recordDir, c
     // By value: `stillSame` asks it after this returns.
     putBack.stickGone = [recordDir] { return !recordStillThere(recordDir); };
     putBack.writeTo = [&](const std::string &path) { return writeFileDurablyAtomic(path, contents); };
+    putBack.damaged = m_damaged.contains(application::normalizedPathKey(pathToUtf8(target)));
+    putBack.timeTells = m_timeTells;
     putBack.contentHash = [&] {
         infrastructure::hashing::Sha256 sha;
         sha.update(contents);
@@ -1477,6 +1479,14 @@ bool FilesystemBackupStore::libraryAsLastSeen(const fs::path &target, std::strin
         noteCouldNotLook();
     }
     return may == MayReplace::Yes;
+}
+
+FilesystemBackupStore::Unwritten FilesystemBackupStore::unwritten(const fs::path &target, const fs::path &recordDir)
+{
+    if (!recordStillThere(recordDir)) {
+        return {pathToUtf8(target), "the stick was taken out"};
+    }
+    return {pathToUtf8(target), whyNotWritten(), notWrittenForWantOfALook()};
 }
 
 bool FilesystemBackupStore::restoreFromArchive(const fs::path &recordDir, const OpenedArchive &opened,
@@ -1530,9 +1540,6 @@ bool FilesystemBackupStore::restoreFromArchive(const fs::path &recordDir, const 
         paths::makeFolderOnStick(target.parent_path(), m_stickRoot, ec, &m_rootAsGiven);  // refused: the write below says so
         bool writtenBeside = false;
         std::string why;
-        const auto notWritten = [&] {
-            return recordStillThere(recordDir) ? whyNotWritten() : "the stick was taken out";
-        };
         std::function<MayReplace()> stillSame;
         const bool library = m_libraryWatch && infrastructure::isLibraryFile(pathToUtf8(target));
         if (library) {
@@ -1540,7 +1547,7 @@ bool FilesystemBackupStore::restoreFromArchive(const fs::path &recordDir, const 
         }
         if (target.extension() == ".db") {
             if (!libraryAsLastSeen(target, why)) {
-                m_lastRestoreUnwritten = {pathToUtf8(target), notWritten()};
+                m_lastRestoreUnwritten = unwritten(target, recordDir);
                 *failure = "could not write " + pathToUtf8(target) + lastReplaceNote() + (why.empty() ? std::string() : ": " + why);
                 return false;
             }
@@ -1549,13 +1556,13 @@ bool FilesystemBackupStore::restoreFromArchive(const fs::path &recordDir, const 
             }
             if (!settleBeforePuttingBack(recordDir, target, contents, why, writtenBeside, stillSame)) {
                 *failure = why;
-                m_lastRestoreUnwritten = {pathToUtf8(target), notWritten()};
+                m_lastRestoreUnwritten = unwritten(target, recordDir);
                 return false;
             }
         }
         if (!writtenBeside && !writeFileDurablyAtomic(pathToUtf8(target), contents, WhenOpen::Wait, stillSame)) {
             // A write, not a read: the archive was fine, the volume was not.
-            m_lastRestoreUnwritten = {pathToUtf8(target), notWritten()};
+            m_lastRestoreUnwritten = unwritten(target, recordDir);
             // Nor the volume when another program has the file open or
             // changed it, or it cannot be looked at: the room on the stick
             // would point at the wrong cause.
@@ -2431,7 +2438,7 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id, bool onlyCha
         }
         std::string removeFailure;
         if (!libraryAsLastSeen(target, removeFailure)) {
-            m_lastRestoreUnwritten = {pathToUtf8(target), recordStillThere(dir) ? whyNotWritten() : "the stick was taken out"};
+            m_lastRestoreUnwritten = unwritten(target, dir);
             m_lastRestoreError = "could not remove " + pathToUtf8(target) + lastReplaceNote() + ", which the backed-up save created"
                                  + (removeFailure.empty() ? std::string() : ": " + removeFailure);
             restored = false;

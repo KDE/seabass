@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <functional>
 #include <optional>
 #include <set>
@@ -119,8 +120,11 @@ private:
     std::optional<ChangeOutcome> refusalOverNewerWork(SaveContext &ctx, bool librariesOnly = false) const;
     // The same after a cut-off run (compareAfterCutOff()). A file that is
     // damaged, not held open, and that the undo replaces or removes is asked
-    // about too, as long as the rest of the stick reads (#428).
-    std::optional<ChangeOutcome> refusalAfterCutOff(SaveContext &ctx, bool librariesOnly) const;
+    // about too, as long as the rest of the stick reads (#428). Of a database that does not
+    // read only its time can tell a write after the yes, so while it can't
+    // yet, this waits before it asks (#517): `mayWait` in all, however many.
+    std::optional<ChangeOutcome> refusalAfterCutOff(SaveContext &ctx, bool librariesOnly,
+                                                    std::chrono::milliseconds mayWait = std::chrono::seconds(15)) const;
     // The stick, or its backups folder, gone: a pull, whatever the files read as.
     std::optional<ChangeOutcome> refusalForAPull(SaveContext &ctx, const std::string &stickRoot) const;
     std::string stickRootOfBackups() const;

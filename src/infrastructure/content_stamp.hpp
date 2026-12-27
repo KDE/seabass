@@ -5,10 +5,12 @@
 #pragma once
 
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <string>
 #include <utility>
 
+#include "application/path_key.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/paths/file_times.hpp"
@@ -67,12 +69,27 @@ public:
         return stamp;
     }
 
+    // `told`, by normalizedPathKey(): times well ahead of the clock that were
+    // seen for long enough that any write since moved them (TimeTells). Where
+    // the time of `file` is one, no content is asked for while it stays well
+    // ahead.
+    void goByTimesAhead(const std::map<std::string, std::filesystem::file_time_type> &told, const std::filesystem::path &file)
+    {
+        if (!told.empty() && stamp.present) {
+            const auto its = told.find(application::normalizedPathKey(pathToUtf8(file)));
+            m_tellsAhead = its != told.end() && its->second == stamp.modified;
+        }
+    }
+
     // Whether the content of `file` is still this, where `now`, its stamp
     // taken just now, is the same as far as it goes. Reads nothing once the
     // time tells.
     Since contentSince(const std::filesystem::path &file, const StickDatabaseStamp::File &now)
     {
         if (!m_hidden || !now.present) {
+            return Since::Same;
+        }
+        if (m_tellsAhead && timeIsWellAhead(now.modified)) {
             return Since::Same;
         }
         // Asked before the read: a write while it runs then has a later time.
@@ -131,6 +148,7 @@ private:
 
     bool m_hidden = false;
     bool m_held = false;
+    bool m_tellsAhead = false;
     std::optional<std::string> m_whole;
 };
 

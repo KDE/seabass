@@ -69,7 +69,8 @@
 //   database, saved as before over a whole one (#418).
 // - case 35: Undo Last Save after a cut-off save, over a file that does not
 //   read: asked about when the rest of the stick reads, refused with nothing
-//   written when it does not (#428).
+//   written when it does not (#428). With times as FAT keeps them it waits
+//   before it asks (35l to 35q, #517).
 // - case 36: an undo on a stick short of room, pulled between the records it
 //   releases: no Undo Last Save is offered that could only refuse (#428).
 
@@ -79,6 +80,7 @@
 #include <QElapsedTimer>
 #include <QSignalSpy>
 #include <QString>
+#include <QTimer>
 
 #include <algorithm>
 #include <atomic>
@@ -93,6 +95,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <utility>
@@ -554,6 +557,30 @@ public:
     ~StoppedClock() { infrastructure::fileTimeHooksForTesting().clock = nullptr; }
     StoppedClock(const StoppedClock &) = delete;
     StoppedClock &operator=(const StoppedClock &) = delete;
+};
+
+// While it lives, files have the times a stick with steps of two seconds
+// gives them, `ahead` of the clock: a stick's local time after a change of
+// zone (case 35l).
+class SteppedTimes
+{
+public:
+    explicit SteppedTimes(std::chrono::seconds ahead)
+    {
+        using Time = fs::file_time_type;
+        infrastructure::fileTimeHooksForTesting() = {
+            [ahead](const fs::path &, Time real) {
+                return Time(real.time_since_epoch() - real.time_since_epoch() % std::chrono::seconds(2)) + ahead;
+            },
+            [by = m_clockAhead] { return Time::clock::now() + std::chrono::seconds(by->load()); }};
+    }
+    ~SteppedTimes() { infrastructure::fileTimeHooksForTesting() = {}; }
+    void clockGoesAhead(std::chrono::seconds by) const { m_clockAhead->store(by.count()); }
+    SteppedTimes(const SteppedTimes &) = delete;
+    SteppedTimes &operator=(const SteppedTimes &) = delete;
+
+private:
+    std::shared_ptr<std::atomic<long long>> m_clockAhead = std::make_shared<std::atomic<long long>>(0);
 };
 
 // A save that rewrites a file, then fails and goes back whole (case 27c).
@@ -4845,6 +4872,236 @@ int main(int argc, char **argv)
             check(error.isEmpty() && rowsOf(db) == "before " && stick.asBefore(),
                   "case 35e: pressed again, undone (" + rowsOf(db) + "): " + error.toStdString());
             std::cout << "case 35e (stopped after a damaged file was replaced: pressed again, undone) done\n";
+        }
+        // 35l. As on a stick with FAT: the time of a file written a moment ago,
+        //      or one ahead of the clock, may hide a write, and what it holds
+        //      can't be read. The undo waits before it asks, once for all of
+        //      them, and the yes goes through without another wait (#517).
+        const auto waits = [](const Stick &stick) {
+            std::vector<std::string> lines;
+            for (const auto &entry : fs::recursive_directory_iterator(stick.root)) {
+                if (entry.path().filename() == "seabass.log") {
+                    std::istringstream log(read(entry.path()));
+                    for (std::string line; std::getline(log, line);) {
+                        if (line.find("undo: waited ") != std::string::npos) {
+                            lines.push_back(line.substr(line.find("undo: waited ")));
+                        }
+                    }
+                }
+            }
+            return lines;
+        };
+        const auto writtenNow = [](const fs::path &file) { fs::last_write_time(file, fs::file_time_type::clock::now()); };
+        for (const auto ahead : {std::chrono::seconds(0), std::chrono::seconds(3600)}) {
+            // The database, the database beside a log, beside one SQLite could
+            // settle into it (which would give it a new time), the log, and both.
+            for (const std::string which : {"db", "db-beside-log", "db-beside-good-log", "log", "both"}) {
+                const std::string id = "35l-" + which + (ahead.count() ? "-ahead" : "");
+                const std::string what = "case " + id;
+                Stick stick(scratch / ("thirty-five-" + id));
+                LibraryEditSession *session = open(QStringLiteral("lib-s5-") + QString::fromStdString(id), stick);
+                const fs::path db = withDatabase(session, stick, what);
+                const fs::path wal = pathFromUtf8(pathToUtf8(db) + "-wal");
+                const bool goodLog = which == "db-beside-good-log";
+                if (goodLog) {
+                    check(runSqlLeavingWal(db, "PRAGMA journal_mode=WAL; INSERT INTO t VALUES ('theirs')") && fs::file_size(wal) > 0,
+                          what + ": a commit in the log");
+                } else if (which != "db") {
+                    write(wal, std::string(4096, 'w'));
+                    writtenNow(wal);
+                }
+                writtenNow(db);
+                const SteppedTimes times(ahead);
+                std::vector<std::function<std::optional<std::size_t>(const fs::path &)>> bad;
+                if (goodLog) {
+                    // Also once the log is settled into it.
+                    bad.push_back([db](const fs::path &asked) -> std::optional<std::size_t> {
+                        std::error_code ec;
+                        const std::string holds = fs::equivalent(asked, db, ec) ? read(db) : std::string();
+                        const bool notPutBack = holds.find("test:35") != std::string::npos || holds.find("theirs") != std::string::npos;
+                        return notPutBack ? std::optional<std::size_t>(3) : std::nullopt;
+                    });
+                } else if (which != "log") {
+                    bad.push_back(damage(db));
+                }
+                if (which == "log" || which == "both") {
+                    bad.push_back(damage(wal));
+                }
+                const testing::ReadStops stops([&](const fs::path &asked) -> std::optional<std::size_t> {
+                    for (const auto &one : bad) {
+                        if (const auto at = fs::exists(asked) ? one(asked) : std::nullopt) {
+                            return at;
+                        }
+                    }
+                    return std::nullopt;
+                });
+                QElapsedTimer took;
+                took.start();
+                const QVariantMap first = undo(session);
+                const qint64 untilAsked = took.elapsed();
+                check(first.value("undoQuestion").toString().startsWith(EngineDamaged),
+                      what + ": asked: " + first.value("undoQuestion").toString().toStdString() + " / "
+                          + first.value("error").toString().toStdString());
+                check(untilAsked >= (ahead.count() ? 4000 : 1500), what + ": after a wait (" + std::to_string(untilAsked) + " ms)");
+                QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+                session->undoLastSaveOverAsked();
+                const QVariantMap undone = finishOne(finished);
+                check(undone.value("error").toString().isEmpty() && undone.value("undoQuestion").toString().isEmpty()
+                          && !fs::exists(wal) && rowsOf(db) == "before " && stick.asBefore(),
+                      what + ": yes: undone (" + rowsOf(db) + "): " + undone.value("error").toString().toStdString());
+                const auto waited = waits(stick);
+                check(waited.size() == 1 && waited.front().find(which == "both" ? " 2 file(s)" : " 1 file(s)") != std::string::npos
+                          && waited.front().find("in vain") == std::string::npos && std::stoll(waited.front().substr(13)) < 8000,
+                      what + ": one wait, before the question: "
+                          + (waited.empty() ? "none" : std::to_string(waited.size()) + ", " + waited.front()));
+                std::cout << what << " (a time that may hide a write: waited, asked, undone) done\n";
+            }
+        }
+        // 35m. What reads is not waited for.
+        {
+            Stick stick(scratch / "thirty-five-m");
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-35m"), stick);
+            const fs::path db = withDatabase(session, stick, "case 35m");
+            writtenNow(db);
+            const SteppedTimes times(std::chrono::seconds(3600));
+            const QString error = undoAnsweringYes(session).value("error").toString();
+            check(error.isEmpty() && rowsOf(db) == "before " && stick.asBefore() && waits(stick).empty(),
+                  "case 35m: undone without a wait: " + error.toStdString());
+            std::cout << "case 35m (a library that reads: no wait) done\n";
+        }
+        // 35n. Written by another program while the undo waits: asked about as
+        //      it is then. Written after that, before the yes: asked again.
+        {
+            Stick stick(scratch / "thirty-five-n");
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-35n"), stick);
+            const fs::path db = withDatabase(session, stick, "case 35n");
+            writtenNow(db);
+            const SteppedTimes times(std::chrono::seconds(3600));
+            const std::string before = read(db);
+            const testing::ReadStops stops([&](const fs::path &asked) -> std::optional<std::size_t> {
+                std::error_code ec;
+                const bool bad = fs::equivalent(asked, db, ec) && (read(db) == before || read(db).starts_with("theirs"));
+                return bad ? std::optional<std::size_t>(3) : std::nullopt;
+            });
+            QTimer::singleShot(1500, [&] { write(db, "theirs, while it waits"); });
+            QString asked = undo(session).value("undoQuestion").toString();
+            const auto first = waits(stick);
+            check(asked == EngineDamaged + LosesSince && read(db) == "theirs, while it waits" && first.size() == 2
+                      && first.front().find("written meanwhile") != std::string::npos,
+                  "case 35n: asked about what is there now: " + asked.toStdString() + ", " + std::to_string(first.size()) + " wait(s)");
+            write(db, "theirs, before the yes");
+            QSignalSpy again(session, &LibraryEditSession::saveFinished);
+            session->undoLastSaveOverAsked();
+            asked = finishOne(again).value("undoQuestion").toString();
+            check(asked == EngineDamaged + LosesSince && read(db) == "theirs, before the yes" && waits(stick).size() == 3,
+                  "case 35n: asked again: " + asked.toStdString());
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            session->undoLastSaveOverAsked();
+            const QString error = finishOne(finished).value("error").toString();
+            check(error.isEmpty() && rowsOf(db) == "before " && waits(stick).size() == 3, "case 35n: yes: undone: " + error.toStdString());
+            std::cout << "case 35n (written while it waits, and before the yes) done\n";
+        }
+        // 35o. Cancel ends the wait, and so does a pulled stick.
+        for (const bool pullIt : {false, true}) {
+            const std::string what = std::string("case 35o, ") + (pullIt ? "pulled" : "cancelled");
+            Stick stick(scratch / (pullIt ? "thirty-five-o-pulled" : "thirty-five-o"), pullIt ? Pullable::Yes : Pullable::No);
+            LibraryEditSession *session = open(pullIt ? QStringLiteral("lib-s5-35o-pulled") : QStringLiteral("lib-s5-35o"), stick);
+            const fs::path db = withDatabase(session, stick, what);
+            const std::string cut = read(db);
+            const SteppedTimes times(std::chrono::seconds(3600));
+            const testing::ReadStops stops(damage(db));
+            QTimer::singleShot(1500, [&] {
+                if (pullIt) {
+                    pull(stick.root);
+                } else {
+                    session->cancelWrite();
+                }
+            });
+            QElapsedTimer took;
+            took.start();
+            const QVariantMap ended = undo(session);
+            const qint64 ms = took.elapsed();
+            if (pullIt) {
+                putBack(stick.root);
+            }
+            const QString error = ended.value("error").toString();
+            check(ended.value("undoQuestion").toString().isEmpty() && ms < 4000
+                      && error.contains(pullIt ? QStringLiteral("check that the stick is plugged in and press Undo Last Save again")
+                                               : QStringLiteral("was cancelled while it checked the stick")),
+                  what + ": the wait ended (" + std::to_string(ms) + " ms): " + error.toStdString());
+            check(read(db) == cut && session->canUndo(), what + ": nothing is written, the undo stays on offer");
+            std::cout << what << " (the wait ended) done\n";
+        }
+        // 35p. The clock comes to the file's time: before the yes it is asked
+        //      about anew; while the undo writes, nothing is put over it, and
+        //      the person is told what to do.
+        for (const bool whileItWrites : {false, true}) {
+            const std::string what = std::string("case 35p, ") + (whileItWrites ? "while it writes" : "before the yes");
+            Stick stick(scratch / (whileItWrites ? "thirty-five-p-writes" : "thirty-five-p"));
+            LibraryEditSession *session =
+                open(whileItWrites ? QStringLiteral("lib-s5-35p-writes") : QStringLiteral("lib-s5-35p"), stick);
+            const fs::path db = withDatabase(session, stick, what);
+            const std::string cut = read(db);
+            const SteppedTimes times(std::chrono::seconds(3600));
+            const testing::ReadStops stops(damage(db));
+            check(undo(session).value("undoQuestion").toString() == EngineDamaged + LosesSince, what + ": asked");
+            const auto written = fs::last_write_time(db);
+            const auto clockComes = [&] {
+                times.clockGoesAhead(std::chrono::seconds(3600)
+                                     - std::chrono::duration_cast<std::chrono::seconds>(fs::file_time_type::clock::now() - written));
+            };
+            if (whileItWrites) {
+                infrastructure::backup::FilesystemBackupStore::setBeforeSettleForTesting([&](const std::string &) { clockComes(); });
+            } else {
+                clockComes();
+            }
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            session->undoLastSaveOverAsked();
+            const QVariantMap second = finishOne(finished);
+            infrastructure::backup::FilesystemBackupStore::setBeforeSettleForTesting({});
+            const QString error = second.value("error").toString();
+            check(read(db) == cut && session->canUndo(), what + ": the database stays as it is");
+            if (whileItWrites) {
+                check(error.contains(QStringLiteral("the Engine library could not be put back: Seabass could not check it for "
+                                                    "changes first."))
+                          && error.contains(QStringLiteral("Wait a few seconds, then press Undo Last Save again. If this comes "
+                                                           "back, check the stick for errors.")),
+                      what + ": said, with what to do: " + error.toStdString());
+            } else {
+                check(second.value("undoQuestion").toString() == EngineDamaged + LosesSince,
+                      what + ": asked again: " + second.value("undoQuestion").toString().toStdString() + " / " + error.toStdString());
+            }
+            const QString undone = undoAnsweringYes(session).value("error").toString();
+            check(undone.isEmpty() && rowsOf(db) == "before " && stick.asBefore(), what + ": then undone: " + undone.toStdString());
+            std::cout << what << " (the clock comes to the file's time) done\n";
+        }
+        // 35q. Something goes on writing it: the wait ends, and says what to do.
+        {
+            Stick stick(scratch / "thirty-five-q");
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-35q"), stick);
+            const fs::path db = withDatabase(session, stick, "case 35q");
+            const SteppedTimes times(std::chrono::seconds(0));
+            const testing::ReadStops stops(damage(db));
+            QTimer writer;
+            QObject::connect(&writer, &QTimer::timeout, [&] { writtenNow(db); });
+            writer.start(500);
+            QElapsedTimer took;
+            took.start();
+            const QVariantMap refused = undo(session);
+            const qint64 ms = took.elapsed();
+            writer.stop();
+            check(ms > 14000 && ms < 60000, "case 35q: the wait ends (" + std::to_string(ms) + " ms)");
+            check(refused.value("undoQuestion").toString().isEmpty()
+                      && refused.value("error").toString().contains(QStringLiteral(
+                          "Undo Last Save did not restore anything: Seabass can't read the Engine library on USB Stick S5, and can't "
+                          "tell yet whether another program is still writing there. Close any program that uses the stick, wait a "
+                          "few seconds, then press Undo Last Save again."))
+                      && session->canUndo(),
+                  "case 35q: refused: " + refused.value("undoQuestion").toString().toStdString() + " / "
+                      + refused.value("error").toString().toStdString());
+            const QString error = undoAnsweringYes(session).value("error").toString();
+            check(error.isEmpty() && rowsOf(db) == "before " && stick.asBefore(), "case 35q: then undone: " + error.toStdString());
+            std::cout << "case 35q (written on and on: refused, then undone) done\n";
         }
     }
 

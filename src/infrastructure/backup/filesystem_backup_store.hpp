@@ -198,6 +198,8 @@ public:
     {
         std::string file;
         std::string why;
+        // It could not be looked at first, which may be over by the next try.
+        bool couldNotLook = false;
     };
     const std::optional<Unwritten> &lastRestoreUnwritten() const { return m_lastRestoreUnwritten; }
     // The file a save moved that made the last restore() fail, as it is in both
@@ -287,6 +289,14 @@ public:
     // remove though they are damaged and it has no copy of them. Another one
     // refuses it before it writes anything (#428). Without a list, any may.
     void setMayReplaceDamaged(std::set<std::string> pathKeys) { m_mayReplaceDamaged = std::move(pathKeys); }
+    // Those of them that do not read, and the times of the ones whose time
+    // tells although it is ahead of the clock: for the log beside a database
+    // (DatabasePutBack::damaged, #517).
+    void setDamaged(std::set<std::string> pathKeys, std::map<std::string, std::filesystem::file_time_type> timeTells)
+    {
+        m_damaged = std::move(pathKeys);
+        m_timeTells = std::move(timeTells);
+    }
     // That other file, when it made the last restore() refuse.
     const std::string &lastRestoreFoundDamaged() const { return m_lastRestoreFoundDamaged; }
     // Test seam: called in restore() before each file it moves back
@@ -440,6 +450,8 @@ private:
     infrastructure::LibraryWatch *m_libraryWatch = nullptr;
     std::set<std::string> m_moveBackChanged;
     std::optional<std::set<std::string>> m_mayReplaceDamaged;
+    std::set<std::string> m_damaged;
+    std::map<std::string, std::filesystem::file_time_type> m_timeTells;
     std::string m_lastRestoreFoundDamaged;
     // What restore() looks at before it asks for room, reads the checksums and
     // writes: the record, its archive, the moves and what it will overwrite.
@@ -454,6 +466,8 @@ private:
     // waits while another program holds it. Else `why`, where there is more
     // to say than whyNotWritten() does.
     bool libraryAsLastSeen(const std::filesystem::path &target, std::string &why);
+    // Why `target` was not written, asked right after.
+    static Unwritten unwritten(const std::filesystem::path &target, const std::filesystem::path &recordDir);
     bool restoreCaught(const std::string &id, bool onlyChanged);
     // Leaves only the entries whose files differ from the archive now.
     void keepOnlyChanged(PreparedRestore &record) const;

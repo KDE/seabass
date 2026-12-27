@@ -243,6 +243,9 @@ std::string lastReplaceNote();
 // Right after a write on this thread failed: why, in plain words, for a
 // message that names the file.
 std::string whyNotWritten();
+// Whether that is that it could not be looked at first: a moment later it
+// may be.
+bool notWrittenForWantOfALook();
 // Nothing was put over a file because it could not be looked at first.
 void noteCouldNotLook();
 // For a step that may fail before it writes anything: whyNotWritten() and

@@ -6,6 +6,7 @@
 
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <string>
 
 #include "infrastructure/durable_file_write.hpp"
@@ -37,6 +38,14 @@ struct DatabasePutBack
     // and the reason, and nothing is touched. None where the caller has not
     // looked (#500).
     std::function<bool(std::string &why)> asLastSeen;
+    // The database does not read, and the person said to replace it all the
+    // same (#428). SQLite is not let at it, nor is a copy tried: neither could
+    // settle a log into it, and SQLite would only give it a new time, which
+    // for a file that does not read tells nothing for seconds (#517).
+    bool damaged = false;
+    // By normalizedPathKey(), files here that do not read and whose time, as
+    // given, tells although it is ahead of the clock (TimeTells).
+    std::map<std::string, std::filesystem::file_time_type> timeTells;
 };
 
 enum class PutBackPrepared {

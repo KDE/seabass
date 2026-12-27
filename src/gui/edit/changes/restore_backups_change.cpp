@@ -19,6 +19,8 @@
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/paths/absence_check.hpp"
+#include "infrastructure/paths/file_times.hpp"
+#include "infrastructure/time_tells.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/fs_remove.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
@@ -26,7 +28,10 @@
 #include <QElapsedTimer>
 #include <QStringList>
 
+#include <chrono>
+#include <map>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "gui/edit/carry_on_check.hpp"
@@ -251,6 +256,10 @@ ChangeOutcome cancelledWhileChecking(SaveContext &ctx, bool carryOn = false)
         "Last Save again to undo that save."));
 }
 
+// Where a file could not be looked at before it was to be replaced.
+const QString TryAgainSoon = QStringLiteral(
+    " Wait a few seconds, then press Undo Last Save again. If this comes back, check the stick for errors.");
+
 // What is needed rounded up and what is free down, so the two never read
 // the same.
 QString tenthsOfMegabytes(std::uint64_t bytes, bool up)
@@ -286,7 +295,8 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalForAPull(SaveContext &
     return std::nullopt;
 }
 
-std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContext &ctx, bool librariesOnly) const
+std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContext &ctx, bool librariesOnly,
+                                                                       std::chrono::milliseconds mayWait) const
 {
     namespace fs = std::filesystem;
     using infrastructure::UndoFingerprintKind;
@@ -373,6 +383,7 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
     std::set<std::string> knownChanged;  // asked keys marked changed for good
     std::set<std::string> damagedKeys;   // asked keys that do not read (#428)
     QStringList damaged;                 // what they are
+    std::vector<std::string> damagedDatabases;  // the databases and logs of them, their paths
     int analysisFiles = 0;               // and how many analysis files, not among them yet
     bool addedDamaged = false;           // one of them is a file that save made
     std::vector<std::string> log;
@@ -426,6 +437,10 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
                 return;
             }
             now.damaged = true;
+            if (log_ || path.extension() == ".db") {
+                now.timeAhead = infrastructure::timeIsWellAhead(now.modified);
+                damagedDatabases.push_back(file);
+            }
             ask.emplace(key, now);
             if (marked) {
                 knownChanged.insert(key);
@@ -455,7 +470,7 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
         } else {
             now.size = fs::file_size(infrastructure::longPathSafe(path), ec);
             if (!ec) {
-                now.modified = fs::last_write_time(infrastructure::longPathSafe(path), ec);
+                now.modified = infrastructure::lastWriteTime(infrastructure::longPathSafe(path), ec);
             }
             if (ec) {
                 unreadable << whatTheFileIs(file, stickRoot);
@@ -561,6 +576,55 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
                            "may be failing or not plugged in properly. Nothing was changed. Take the stick out and plug "
                            "it in again, then press Undo Last Save again. If this comes back, check the stick for errors.")
                 .arg(what, on, several ? QString() : QStringLiteral(", and another file there doesn't read either")));
+    }
+    // The yes covers what was written until it is given. What is written after
+    // it has to show, and of a file that does not read only the time can tell.
+    std::erase_if(damagedDatabases, [&](const std::string &file) {
+        const UndoAskedFile &is = ask.at(application::normalizedPathKey(file));
+        const auto allowed = m_allowedOver.find(application::normalizedPathKey(file));
+        return !infrastructure::timeMayHideAWrite(is.modified)
+               || (is.timeAhead && allowed != m_allowedOver.end() && allowed->second == is);
+    });
+    if (!damagedDatabases.empty()) {
+        using Clock = infrastructure::TimeTells::Clock;
+        ctx.status(QStringLiteral("Making sure that nothing is still writing to the stick"));
+        infrastructure::TimeTells time(damagedDatabases);
+        const Clock::time_point began = Clock::now();
+        const auto waited = [began] { return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - began); };
+        bool tells = time.lookAgain();
+        while (!tells && waited() < mayWait) {
+            if (ctx.cancel().cancelled()) {
+                return cancelledWhileChecking(ctx);
+            }
+            if (auto pull = refusalForAPull(ctx, stickRoot)) {
+                return pull;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            tells = time.lookAgain();
+        }
+        ctx.log().record("undo: waited " + std::to_string(waited().count()) + " ms until the time of "
+                         + std::to_string(damagedDatabases.size()) + " file(s) that do not read could tell a write"
+                         + (tells ? "" : ", in vain") + (time.changed() ? "; written meanwhile" : ""));
+        if (auto pull = refusalForAPull(ctx, stickRoot)) {
+            return pull;
+        }
+        const std::chrono::milliseconds left = mayWait - std::max(waited(), std::chrono::milliseconds(1000));
+        if (!tells || (time.changed() && left.count() <= 0)) {
+            ctx.setUndoRefusal(SaveContext::UndoRefusal::CannotCheck);
+            return ChangeOutcome::failure(
+                QStringLiteral("Undo Last Save did not restore anything: Seabass can't read %1 on %2, and can't tell yet "
+                               "whether another program is still writing there. Close any program that uses the stick, wait a "
+                               "few seconds, then press Undo Last Save again.")
+                    .arg(named(damaged), on));
+        }
+        if (time.changed()) {
+            // What is asked about is what is there now.
+            return refusalAfterCutOff(ctx, librariesOnly, left);
+        }
+        for (const std::string &file : damagedDatabases) {
+            UndoAskedFile &is = ask.at(application::normalizedPathKey(file));
+            is.timeAhead = infrastructure::timeIsWellAhead(is.modified);
+        }
     }
     // The yes counts for the content it was given to, and only if nothing
     // else came up since: asked again otherwise.
@@ -1118,11 +1182,17 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
     }
     // What they hold is kept first, for the question before each is replaced:
     // the backups are checked and one more copy is made until then (#500). A
-    // damaged one has no content to go by.
+    // damaged one has no content to go by, only its time.
+    std::map<std::string, std::filesystem::file_time_type> timeTells;
+    for (const auto &[key, state] : m_allowedOver) {
+        if (state.timeAhead) {
+            timeTells.emplace(key, state.modified);
+        }
+    }
     infrastructure::LibraryWatch libraries([folder = m_backups.front().backupDir.toStdString()] {
         std::error_code ec;
         return !std::filesystem::exists(pathFromUtf8(folder), ec);
-    });
+    }, timeTells);
     for (const std::string &file : recordFilesOf(m_backups)) {
         if (infrastructure::isLibraryFile(file) && !uncopied.contains(file)) {
             libraries.look(file);
@@ -1204,6 +1274,12 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
             }
             store.setMayReplaceDamaged(std::move(known));
         }
+        // Their time was made sure of before the person was asked (#517).
+        std::set<std::string> doNotRead = m_uncopied;
+        for (const std::string &file : uncopied) {
+            doNotRead.insert(application::normalizedPathKey(file));
+        }
+        store.setDamaged(std::move(doNotRead), timeTells);
         // A damaged file has no copy to go back to, so with one every backup
         // is checked before anything is replaced (#428). Should the file read
         // again by the time it is replaced, restore() copies it right then,
@@ -1286,9 +1362,10 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
                 // By what it is; the paths are in the log.
                 ctx.log().record("undo: stopped at backup " + at.toStdString() + ": " + store.lastRestoreError());
                 return ChangeOutcome::failure((m_keepWrittenTimes ? QString() : QStringLiteral("Undo Last Save stopped: "))
-                                              + QStringLiteral("%1 could not be put back: %2.%3")
+                                              + QStringLiteral("%1 could not be put back: %2.%3%4")
                                                   .arg(namedOnStick({unwritten->file}, root),
-                                                       QString::fromStdString(unwritten->why), keptNothing));
+                                                       QString::fromStdString(unwritten->why), keptNothing,
+                                                       unwritten->couldNotLook && !m_keepWrittenTimes ? TryAgainSoon : QString()));
             }
             if (const auto &stuck = store.lastRestoreStuckMove(); stuck && !m_keepWrittenTimes) {
                 // What to do by hand, with the folders; the paths are in the log.

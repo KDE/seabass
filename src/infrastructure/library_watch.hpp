@@ -40,7 +40,11 @@ public:
     using Since = ContentStamp::Since;
 
     // `stickGone`: a file that went with the stick is nobody's change.
-    explicit LibraryWatch(std::function<bool()> stickGone) : m_stickGone(std::move(stickGone)) {}
+    // `timeTells`: as DatabasePutBack::timeTells.
+    explicit LibraryWatch(std::function<bool()> stickGone, std::map<std::string, std::filesystem::file_time_type> timeTells = {})
+        : m_stickGone(std::move(stickGone)), m_timeTells(std::move(timeTells))
+    {
+    }
 
     // From here on the library `file` belongs to is as it is now: at the
     // start, and after each write of Seabass's own.
@@ -50,6 +54,7 @@ public:
         Library now{main, {}};
         for (std::size_t i = 0; i < Suffixes.size(); ++i) {
             now.files[i] = ContentStamp::of(pathFromUtf8(main + Suffixes[i]), stampOf(main, i));
+            now.files[i].goByTimesAhead(m_timeTells, pathFromUtf8(main + Suffixes[i]));
             now.held[i] = now.files[i].wasHeld() || heldWithNoSharing(main, i, now.files[i].stamp);
         }
         m_libraries[application::normalizedPathKey(main)] = std::move(now);
@@ -185,6 +190,7 @@ private:
     }
 
     std::function<bool()> m_stickGone;
+    std::map<std::string, std::filesystem::file_time_type> m_timeTells;
     std::map<std::string, Library> m_libraries;  // by normalizedPathKey of the main file
 };
 

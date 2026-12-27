@@ -41,9 +41,12 @@ void setLastWriteTime(const std::filesystem::path &file, std::filesystem::file_t
 // ahead after a change of zone or summer time. A time in finer steps, or an
 // older one, changes with every write from now on.
 bool timeMayHideAWrite(std::filesystem::file_time_type modified);
+// Whether `modified` is so far ahead of the clock that a write now gets
+// another time (#517): by more than the two steps above.
+bool timeIsWellAhead(std::filesystem::file_time_type modified);
 
 // Tests: the time lastWriteTime() answers for a file instead of `real`, and
-// the clock timeMayHideAWrite() goes by. Set before any thread reads.
+// the clock the two above go by. Set before any thread reads.
 struct FileTimeHooks
 {
     std::function<std::filesystem::file_time_type(const std::filesystem::path &file, std::filesystem::file_time_type real)> time;

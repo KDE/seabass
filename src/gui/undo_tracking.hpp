@@ -63,6 +63,11 @@ struct UndoAskedFile
     // It is there and does not read, though nothing holds it open (#428): the
     // yes counts while that stays so.
     bool damaged = false;
+    // For a database or its log that does not read: its time is well ahead of
+    // the clock and was seen to stand still, so it tells of any write since
+    // (TimeTells, #517). Once the clock comes near it does not, and it is
+    // asked about anew.
+    bool timeAhead = false;
     bool operator==(const UndoAskedFile &) const = default;
 };
 using UndoAsked = std::map<std::string, UndoAskedFile>;  // by path key

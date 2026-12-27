@@ -72,9 +72,12 @@ class SinceLooked
 public:
     using Since = ContentStamp::Since;
 
-    SinceLooked(fs::path database, std::function<bool()> stickGone)
-        : m_database(std::move(database)), m_stickGone(std::move(stickGone)), m_before(look())
+    explicit SinceLooked(const DatabasePutBack &putBack)
+        : m_database(putBack.target), m_stickGone(putBack.stickGone), m_before(look())
     {
+        for (std::size_t i = 0; i < m_before.size(); ++i) {
+            m_before[i].goByTimesAhead(putBack.timeTells, beside(m_database, suffixOf(i)));
+        }
         for (std::size_t i = 0; i < m_before.size(); ++i) {
             const auto &stamp = m_before[i].stamp;
             m_heldFirst.push_back(m_before[i].wasHeld()
@@ -266,7 +269,7 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
     // From here to the caller's replace: what another program writes while
     // the content is written beside the database is not put anything over.
     const auto ready = [&] {
-        const auto since = std::make_shared<SinceLooked>(target, putBack.stickGone);
+        const auto since = std::make_shared<SinceLooked>(putBack);
         stillSame = [since, target, &failure] {
             if (since->stickGone()) {
                 return MayReplace::NotNow;
@@ -369,11 +372,11 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
         if (pulled()) {
             return PutBackPrepared::Failed;
         }
-        why = "refused for a test";
+        why = putBack.damaged ? "it does not read" : "refused for a test";
     }
     // What is there is looked at before each step from here on, SQLite's
     // first: what another program writes is not put anything over.
-    SinceLooked since(target, putBack.stickGone);
+    SinceLooked since(putBack);
     if (!asLastSeen()) {
         return PutBackPrepared::Failed;
     }
@@ -430,7 +433,8 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
         undoSetAside();
         return PutBackPrepared::Failed;
     };
-    if (!missing && !settleHooks().fails) {
+    const bool mayBeSettled = !missing && !putBack.damaged && !settleHooks().fails;
+    if (mayBeSettled) {
         // SQLite would wait for another program's lock itself, and settle
         // what that one wrote and closed meanwhile: put back over, it would
         // be gone without a word. So it is looked at right before each try,
@@ -460,13 +464,13 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
                 std::optional<SinceLooked> beforeWait;
                 if (settleSidecarsInPlace(target, why, &last, stillSameOnceOpen, [&] {
                         if (!beforeWait) {
-                            beforeWait.emplace(target, putBack.stickGone);
+                            beforeWait.emplace(putBack);
                         }
                     })) {
                     return settled(beforeWait ? &*beforeWait : nullptr);
                 }
                 if (last.mayHaveWritten) {
-                    since = SinceLooked(target, putBack.stickGone);
+                    since = SinceLooked(putBack);
                 }
                 if (last.mayHaveWritten || !last.busy) {
                     break;
@@ -486,7 +490,7 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
     // after that it does not need the log: whole at every step (#418). Where
     // a reader let only part of the log into the database, the names below
     // changing one after the other are not.
-    if (!missing && !settleHooks().fails) {
+    if (mayBeSettled) {
         std::string copyWhy;
         try {
             const DatabaseReadCopy copy(target, target.filename());

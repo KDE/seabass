@@ -1167,6 +1167,11 @@ void forgetWhyNotWritten()
     lastWriteFailure = {};
 }
 
+bool notWrittenForWantOfALook()
+{
+    return couldNotLook;
+}
+
 std::string whyNotWritten()
 {
     if (couldNotLook) {

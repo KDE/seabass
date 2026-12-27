@@ -32,18 +32,35 @@ FileTimeHooks &fileTimeHooksForTesting()
     return hooks;
 }
 
+namespace
+{
+
+fs::file_time_type clockNow()
+{
+    const auto &clock = fileTimeHooksForTesting().clock;
+    return clock ? clock() : fs::file_time_type::clock::now();
+}
+
+// One step, and another for a clock and a stick that do not agree.
+constexpr std::chrono::seconds TwoSteps{4};
+
+}  // namespace
+
+bool timeIsWellAhead(fs::file_time_type modified)
+{
+    return modified - clockNow() > TwoSteps;
+}
+
 bool timeMayHideAWrite(fs::file_time_type modified)
 {
     using namespace std::chrono;
-    const auto &clock = fileTimeHooksForTesting().clock;
-    const fs::file_time_type now = clock ? clock() : fs::file_time_type::clock::now();
+    const fs::file_time_type now = clockNow();
     if (modified > now) {
         return true;
     }
     // Every file clock's epoch is a whole second of the Unix one.
     const bool wholeSecond = modified.time_since_epoch() % seconds(1) == fs::file_time_type::duration::zero();
-    // One step, and another for a clock and a stick that do not agree.
-    return wholeSecond && now - modified < seconds(4);
+    return wholeSecond && now - modified < TwoSteps;
 }
 
 namespace
