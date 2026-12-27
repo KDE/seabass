@@ -1914,7 +1914,9 @@ int main()
     // A link inside a backup record is taken as a name, never followed:
     // removing, releasing and pruning records must leave what the link
     // points at (#186).
-    {
+    if (seabass::testing::diskHoldsNoLinks(root)) {
+        std::cout << "case 24 (a link inside a record) NOT CHECKED here: this disk holds no links\n";
+    } else {
         fs::remove_all(backupsDir);
         const fs::path outside = backupsDir.parent_path() / "outside-of-the-records";
         fs::remove_all(outside);
@@ -1949,7 +1951,9 @@ int main()
     // the store. And a store folder the user made a link (moved elsewhere,
     // linked back) still prunes, releases and removes; refusing that would
     // make every prune quietly free nothing (#186).
-    {
+    if (seabass::testing::diskHoldsNoLinks(root)) {
+        std::cout << "case 25 (a record id through a link, and a store that is a link) NOT CHECKED here: this disk holds no links\n";
+    } else {
         fs::remove_all(backupsDir);
         fs::create_directories(backupsDir);
         const fs::path outside = root / "outside-of-the-store";
