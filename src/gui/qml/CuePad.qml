@@ -173,16 +173,24 @@ AbstractButton {
                 }
             }
         }
-        // Takes its own clicks: none of them is a press of the pad.
+        // Takes its own clicks: none of them is a press of the pad. It reaches
+        // the pad's right edge, and its icon is as far in from there as the
+        // number is from the left (#498).
         AbstractButton {
             id: menuButton
             objectName: "cuePadMenuButton"
+            // Breeze's application-menu draws its lines from 3 to 19 of 22.
+            readonly property real iconSize: Theme.iconSizeSmall * 0.7
+            readonly property real inkInset: menuButton.iconSize * 3 / 22
+            readonly property real inkWidth: menuButton.iconSize * 16 / 22
             visible: root.hasMenu
             anchors.right: parent.right
             anchors.rightMargin: -root.rightPadding
             anchors.top: parent.top
             anchors.bottom: parent.bottom
-            width: Theme.scaled(18)
+            width: Theme.snap(Theme.scaled(2) + menuButton.inkWidth + Theme.tightSpacing)
+            // The icon's place is counted from the button's own edge.
+            padding: 0
             hoverEnabled: true
             // The Menu key opens it for the pad with the keyboard.
             focusPolicy: Qt.NoFocus
@@ -191,9 +199,11 @@ AbstractButton {
             onClicked: root.menuRequested()
             contentItem: Item {
                 SeabassIcon {
-                    anchors.centerIn: parent
+                    anchors.right: parent.right
+                    anchors.rightMargin: Theme.snap(Theme.tightSpacing - menuButton.inkInset)
+                    anchors.verticalCenter: parent.verticalCenter
                     iconName: "application-menu"
-                    size: Theme.iconSizeSmall * 0.7
+                    size: menuButton.iconSize
                     color: root.ink
                 }
             }
