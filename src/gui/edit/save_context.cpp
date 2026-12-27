@@ -3169,7 +3169,7 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
         } catch (const std::exception &e) {
             // Why, asked before anything else writes.
             const std::string why = infrastructure::whyNotWritten();
-            const bool heldOpen = why == "another program has it open";
+            const bool heldOpen = infrastructure::lastReplaceFoundFileOpen() && !infrastructure::lastReplaceFoundFileChanged();
             // Changed in the wait of this very put-back.
             if (changedByOthers(it->original)) {
                 leave(it->original);
@@ -3290,6 +3290,7 @@ bool SaveContext::setAsideMixedSidecars(const std::string &dbPath, const std::se
         if (othersChangedIt && !isOlder && (!m_restored.contains(key) || m_changedByOthers.contains(key))) {
             continue;
         }
+        m_olderLogsStayed.erase(key);
         // One that cannot be looked at may well be there. Left where it is
         // beside a database that is as it was before the save, when the save
         // wrote a copy of it: no log on the stick is of Seabass's making then.
@@ -3302,7 +3303,6 @@ bool SaveContext::setAsideMixedSidecars(const std::string &dbPath, const std::se
         std::error_code ec;
         fs::path stale = side;
         stale += ".seabass-stale";
-        m_olderLogsStayed.erase(key);
         // Written since, it is theirs.
         bool theirs = false;
         const infrastructure::PuttingBack now;

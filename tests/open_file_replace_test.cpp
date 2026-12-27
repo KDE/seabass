@@ -1444,16 +1444,23 @@ int main()
         }
     }
     // They have the log to themselves as well before Seabass first looks: it
-    // may be theirs, so it stays.
-    for (const char *suffix : {"-wal", "-journal"}) {
-        const std::string what = std::string("their log held from the start, ") + suffix;
+    // may be theirs, so it stays. First seen in the save's wait, and by the
+    // rollback. There only the -journal: nothing keeps SQLite from a -wal in
+    // this test, as the hold does on Windows, and it removes one it cannot read.
+    for (const auto &[suffix, inRollback] : {std::pair{"-wal", false}, std::pair{"-journal", false}, std::pair{"-journal", true}}) {
+        const std::string what = std::string("their log held from the start") + (inRollback ? " of the rollback, " : ", ") + suffix;
         const Stick stick("their_log_held");
         const fs::path log = pathFromUtf8(pathToUtf8(stick.db) + suffix);
         std::unique_ptr<HeldAndChanged> other;
         const SaveLoopResult result = stick.save({change(stick.db, [&](SaveContext &) {
+            if (inRollback) {
+                (void)writes(stick.db, "db after");
+            }
             write(log, logBytes(log, "their log"));
             other = std::make_unique<HeldAndChanged>(stick.db, stick.db, 800ms, true, fs::path(), log);
-            (void)writes(stick.db, "db after");
+            if (!inRollback) {
+                (void)writes(stick.db, "db after");
+            }
             return ChangeOutcome::failure("refused on purpose");
         })});
         other.reset();
@@ -1470,8 +1477,18 @@ int main()
             bool ran = false;
             const SaveLoopResult saved = stick.save(writesBoth(stick, ran));
             check(saved.error.isEmpty() && ran, "saved first: " + saved.error.toStdString());
-            other = std::make_unique<HeldAndChanged>(stick.db, fs::path(), ForGood, true);
+            // The undo has m.db back when it stops at export.pdb, and cannot
+            // take that back.
+            infrastructure::setDurableStepFailureForTests([&](const std::string &path, infrastructure::DurableStep) {
+                if (other || pathFromUtf8(path) != pathFromUtf8(pathToUtf8(stick.pdb) + ".tmp-seabass-write")) {
+                    return 0;
+                }
+                other = std::make_unique<HeldAndChanged>(stick.db, fs::path(), ForGood, true);
+                return EIO;
+            });
             result = stick.save({std::make_shared<RestoreBackupsChange>(saved.backups)});
+            infrastructure::setDurableStepFailureForTests(nullptr);
+            check(other != nullptr, "held to the end of an undo: it was held");
         } else {
             result = stick.save({change(stick.db, [&](SaveContext &) {
                 (void)writes(stick.db, "db after");
@@ -1482,12 +1499,53 @@ int main()
         other.reset();
         const std::string said = result.error.toStdString();
         std::cout << "  held to the end" << (undo ? " of an undo" : "") << ", said: " << said << "\n";
-        if (!undo) {
-            check(said.find("To put it back, close the other program without saving to the stick with it, make sure that") != std::string::npos,
-                  "held to the end, close that program first: " + said);
-        }
+        check(said.find(undo ? ". Close the other program without saving to the stick with it, make sure that"
+                             : "To put it back, close the other program without saving to the stick with it, make sure that")
+                  != std::string::npos,
+              std::string("held to the end") + (undo ? " of an undo" : "") + ", close that program first: " + said);
     }
 #if !defined(_WIN32)
+    // The same of the log that goes aside at the end of the rollback: m.db was
+    // seen to be theirs in the wait for export.pdb. They write one of their
+    // own while something has ours, and that one stays, with nothing said.
+    {
+        const std::string what = "both held, our log held and then written by them";
+        const testing::OneTimeStep step(1s);
+        const Stick stick("our_log_then_theirs");
+        const fs::path log = pathFromUtf8(pathToUtf8(stick.db) + "-wal");
+        std::unique_ptr<HeldAndChanged> other;
+        std::optional<Clock::time_point> since;
+        const SaveLoopResult result = stick.save({
+            change(stick.db, [&](SaveContext &) {
+                (void)writes(log, "log after");
+                return writes(stick.db, "db after");
+            }),
+            change(stick.pdb, [&](SaveContext &) {
+                (void)writes(stick.pdb, "pdb after");
+                other = std::make_unique<HeldAndChanged>(stick.db, stick.db, 800ms, true, fs::path(), stick.pdb);
+                infrastructure::fileIsOpenForTesting() = [&, theirs = infrastructure::fileIsOpenForTesting()](const std::string &path) {
+                    // From the move on, which comes after export.pdb is back.
+                    if (pathFromUtf8(path) != log || read(stick.db) != "theirs" || read(stick.pdb) != "pdb before") {
+                        return theirs(path);
+                    }
+                    since = since.value_or(Clock::now());
+                    if (Clock::now() - *since < 300ms) {
+                        return true;
+                    }
+                    if (read(log) == "log after") {
+                        write(log, "their own log");
+                    }
+                    return false;
+                };
+                return ChangeOutcome::failure("refused on purpose");
+            }),
+        });
+        other.reset();
+        check(since.has_value(), what + ": it was refused");
+        check(fs::exists(log) && read(log) == "their own log", what + ": theirs stays");
+        check(!result.error.contains("could not move its own log away"), what + ", and nothing is said of it: " + result.error.toStdString());
+        leftToThem(stick, result, "the Engine library", what);
+    }
     // Something has our log once m.db is theirs: for a moment, as a virus
     // scanner does, or for good. Or they write one of their own after all,
     // which is no log Seabass failed to move.

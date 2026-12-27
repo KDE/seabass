@@ -415,6 +415,7 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
         std::string copyWhy;
         try {
             const DatabaseReadCopy copy(target, target.filename());
+            since.ask();  // held while it was read: remembered (#492)
             if (pulled()) {
                 return PutBackPrepared::Failed;
             }
@@ -423,6 +424,9 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
                 copyWhy = "could not write " + pathToUtf8(restored.filename()) + lastReplaceNote();
             }
         } catch (const std::exception &e) {
+            // A program that has it to itself is why most of the time. Asked
+            // now: it may have let go by the next step.
+            since.ask();
             copyWhy = e.what();
         }
         if (copyWhy.empty()) {
