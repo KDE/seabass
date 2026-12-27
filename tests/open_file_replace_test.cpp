@@ -149,20 +149,25 @@ public:
     // the start, and a change made before Seabass looks at all is not one
     // it can tell from its own.
     // `itsLog`: a log it writes as well, right before `changes`.
+    // `alsoHeld`: held in the same way, for as long, and not written.
     HeldAndChanged(const fs::path &held, const fs::path &changes, std::chrono::milliseconds time = 800ms,
-                   bool fromFirstAsk = false, const fs::path &itsLog = {})
+                   bool fromFirstAsk = false, const fs::path &itsLog = {}, const fs::path &alsoHeld = {})
         : m_asked(!fromFirstAsk)
     {
 #if defined(_WIN32)
         m_handle = CreateFileW(held.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
         check(m_handle != INVALID_HANDLE_VALUE, "the other program has " + pathToUtf8(held.filename()));
+        if (!alsoHeld.empty()) {
+            m_also = CreateFileW(alsoHeld.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            check(m_also != INVALID_HANDLE_VALUE, "and " + pathToUtf8(alsoHeld.filename()));
+        }
 #endif
         // Elsewhere the hooks are the other program's open file. On Windows
         // the handle is the real one, so they only note the first ask and
         // answer "no" (the real check gives the true answer).
-        const auto isHeld = [this, held](const std::string &path) {
+        const auto isHeld = [this, held, alsoHeld](const std::string &path) {
             // The same file by `/` or by `\` is the same file on Windows.
-            const bool same = pathFromUtf8(path) == held;
+            const bool same = pathFromUtf8(path) == held || (!alsoHeld.empty() && pathFromUtf8(path) == alsoHeld);
 #if defined(_WIN32)
             return same;
 #else
@@ -221,8 +226,15 @@ private:
         SetEndOfFile(m_handle);
         FlushFileBuffers(m_handle);
     }
-    void close() { CloseHandle(m_handle); }
+    void close()
+    {
+        CloseHandle(m_handle);
+        if (m_also != INVALID_HANDLE_VALUE) {
+            CloseHandle(m_also);
+        }
+    }
     HANDLE m_handle = INVALID_HANDLE_VALUE;
+    HANDLE m_also = INVALID_HANDLE_VALUE;
 #else
     void writeHeld(const fs::path &held) { write(held, "theirs"); }
     void close() { m_open = false; }
@@ -1347,7 +1359,7 @@ int main()
         if (inRollback) {
             check(!fs::exists(wal), "the log put back before that is not left beside it");
         } else {
-            check(read(wal) == "wal after" && read(shm) == "shm", "with the log it had at the time");
+            check(!fs::exists(wal), "nor is the log m.db had when it was written");
         }
     }
     // The rollback's on FAT, whose time does not tell a write for two
@@ -1389,6 +1401,141 @@ int main()
             }
         }
     }
+    // Both held, and the wait is for export.pdb: that m.db is theirs is known
+    // before anything of it is put back, or in the save itself already. Our
+    // log goes aside all the same.
+    for (const auto &[oneStep, inRollback] : {std::pair{true, true}, std::pair{true, false}, std::pair{false, true}, std::pair{false, false}}) {
+        for (const char *suffix : {"-wal", "-journal"}) {
+            for (const bool theirOwn : {false, true}) {
+                const std::string what = std::string("both held, theirs seen in the wait for export.pdb") + (inRollback ? ", in the rollback" : ", in the save")
+                                         + (oneStep ? ", in one step, " : ", ") + suffix + (theirOwn ? ", with a log of their own" : "");
+                std::optional<testing::OneTimeStep> step;
+                if (oneStep) {
+                    step.emplace(1s);
+                }
+                const Stick stick("theirs_seen_before");
+                const fs::path log = pathFromUtf8(pathToUtf8(stick.db) + suffix);
+                std::unique_ptr<HeldAndChanged> other;
+                const SaveLoopResult result = stick.save({
+                    change(stick.db, [&](SaveContext &) {
+                        (void)writes(log, logBytes(log, "log after"));
+                        return writes(stick.db, "db after");
+                    }),
+                    change(stick.pdb, [&](SaveContext &) {
+                        if (inRollback) {
+                            (void)writes(stick.pdb, "pdb after");
+                        }
+                        other = std::make_unique<HeldAndChanged>(stick.db, stick.db, 800ms, true, theirOwn ? log : fs::path(), stick.pdb);
+                        if (!inRollback) {
+                            (void)writes(stick.pdb, "pdb after");
+                        }
+                        return ChangeOutcome::failure("refused on purpose");
+                    }),
+                });
+                other.reset();
+                check(read(stick.db) == "theirs", what + ": m.db stays theirs");
+                if (theirOwn) {
+                    check(fs::exists(log) && read(log) == logBytes(log, "their log"), what + ": and so does their log");
+                } else {
+                    check(!fs::exists(log), what + ": ours is not left beside it");
+                }
+                leftToThem(stick, result, "the Engine library", what);
+            }
+        }
+    }
+    // They have the log to themselves as well before Seabass first looks: it
+    // may be theirs, so it stays.
+    for (const char *suffix : {"-wal", "-journal"}) {
+        const std::string what = std::string("their log held from the start, ") + suffix;
+        const Stick stick("their_log_held");
+        const fs::path log = pathFromUtf8(pathToUtf8(stick.db) + suffix);
+        std::unique_ptr<HeldAndChanged> other;
+        const SaveLoopResult result = stick.save({change(stick.db, [&](SaveContext &) {
+            write(log, logBytes(log, "their log"));
+            other = std::make_unique<HeldAndChanged>(stick.db, stick.db, 800ms, true, fs::path(), log);
+            (void)writes(stick.db, "db after");
+            return ChangeOutcome::failure("refused on purpose");
+        })});
+        other.reset();
+        check(read(stick.db) == "theirs", what + ": m.db stays theirs");
+        check(fs::exists(log) && read(log) == logBytes(log, "their log"), what + ": and their log beside it");
+        leftToThem(stick, result, "the Engine library", what);
+    }
+    // Held to the end of the wait: what to do about that comes first.
+    for (const bool undo : {false, true}) {
+        const Stick stick("held_to_the_end");
+        std::unique_ptr<HeldAndChanged> other;
+        SaveLoopResult result;
+        if (undo) {
+            bool ran = false;
+            const SaveLoopResult saved = stick.save(writesBoth(stick, ran));
+            check(saved.error.isEmpty() && ran, "saved first: " + saved.error.toStdString());
+            other = std::make_unique<HeldAndChanged>(stick.db, fs::path(), ForGood, true);
+            result = stick.save({std::make_shared<RestoreBackupsChange>(saved.backups)});
+        } else {
+            result = stick.save({change(stick.db, [&](SaveContext &) {
+                (void)writes(stick.db, "db after");
+                other = std::make_unique<HeldAndChanged>(stick.db, fs::path(), ForGood, true);
+                return ChangeOutcome::failure("refused on purpose");
+            })});
+        }
+        other.reset();
+        const std::string said = result.error.toStdString();
+        std::cout << "  held to the end" << (undo ? " of an undo" : "") << ", said: " << said << "\n";
+        if (!undo) {
+            check(said.find("To put it back, close the other program without saving to the stick with it, make sure that") != std::string::npos,
+                  "held to the end, close that program first: " + said);
+        }
+    }
+#if !defined(_WIN32)
+    // Something has our log once m.db is theirs: for a moment, as a virus
+    // scanner does, or for good. Or they write one of their own after all,
+    // which is no log Seabass failed to move.
+    enum class Log { ForAMoment, ForGood, ThenTheirs };
+    for (const Log howLong : {Log::ForAMoment, Log::ForGood, Log::ThenTheirs}) {
+        const bool forGood = howLong == Log::ForGood;
+        const bool thenTheirs = howLong == Log::ThenTheirs;
+        const std::string what = std::string("our log held ") + (forGood ? "for good" : thenTheirs ? "and then written by them" : "for a moment");
+        // While the time can hide a write, nothing is moved until m.db is let go.
+        const testing::OneTimeStep step(1s);
+        const Stick stick("our_log_held");
+        const fs::path log = pathFromUtf8(pathToUtf8(stick.db) + "-wal");
+        std::unique_ptr<HeldAndChanged> other;
+        std::optional<Clock::time_point> since;
+        bool refusedOnce = false;
+        // SQLite would take a log away from a database as small as theirs.
+        infrastructure::backup::FilesystemBackupStore::setSettleHooksForTesting({}, {}, true);
+        const SaveLoopResult result = stick.save({change(stick.db, [&](SaveContext &) {
+            (void)writes(log, "log after");
+            (void)writes(stick.db, "db after");
+            other = std::make_unique<HeldAndChanged>(stick.db, stick.db, 800ms, true);
+            infrastructure::fileIsOpenForTesting() = [&, theirs = infrastructure::fileIsOpenForTesting()](const std::string &path) {
+                if (pathFromUtf8(path) != log || read(stick.db) != "theirs") {
+                    return theirs(path);
+                }
+                since = since.value_or(Clock::now());
+                const bool held = forGood || Clock::now() - *since < 700ms;
+                refusedOnce = refusedOnce || held;
+                if (!held && thenTheirs && read(log) == "log after") {
+                    write(log, "their own log");
+                }
+                return held;
+            };
+            return ChangeOutcome::failure("refused on purpose");
+        })});
+        other.reset();
+        infrastructure::backup::FilesystemBackupStore::setSettleHooksForTesting({}, {}, false);
+        check(refusedOnce, what + ": it was refused");
+        if (thenTheirs) {
+            check(fs::exists(log) && read(log) == "their own log", what + ": theirs stays");
+        } else {
+            check(fs::exists(log) == forGood, what + (forGood ? ": it stays" : ": it is moved after that"));
+        }
+        check(result.error.contains("could not move its own log away from the Engine library") == forGood,
+              what + (forGood ? ", and that is said: " : ", and nothing is said of it: ") + result.error.toStdString());
+        leftToThem(stick, result, "the Engine library", what);
+    }
+#endif
     // A stick that goes while the save waits for export.pdb, with m.db
     // written already, is no change by another program.
     enum class Pull { Never, ForGood, Back, BackChanged, OtherStick, LogFolded };

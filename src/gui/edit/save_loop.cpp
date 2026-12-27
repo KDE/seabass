@@ -1143,6 +1143,12 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             // is the save before that is taken back. Where Carry On put a save
             // back, the session says what to press.
             const auto *undo = changes.empty() ? nullptr : dynamic_cast<const RestoreBackupsChange *>(changes.front().get());
+            // Rare: the log stayed held, or the stick refused the move.
+            const QString beside = ctx.olderLogsBeside();
+            const QString olderLog = beside.isEmpty()
+                ? QString()
+                : QStringLiteral("Seabass could not move its own log away from %1, so the next program that opens it may "
+                                 "call it damaged").arg(beside);
             if (const QString left = ctx.onlyLeftToOthers(); !left.isEmpty()) {
                 // An undo stopped by that has said it just now.
                 result.error += result.error.contains(left + QStringLiteral(" could not be put back: another program changed it"))
@@ -1152,6 +1158,9 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                 result.error += QStringLiteral("The other library files are back as they were before %1, so the "
                                                "libraries on the stick may not match each other. ")
                                     .arg(undo ? QStringLiteral("this undo") : QStringLiteral("this save"));
+                if (!olderLog.isEmpty()) {
+                    result.error += olderLog + QStringLiteral(". ");
+                }
                 if (!undo) {
                     result.error += QStringLiteral("To put them all back as they were before this save, close the other "
                                                    "program, then press Discard and Undo Last Save. It discards your "
@@ -1174,17 +1183,26 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                                         .arg(stayed.left(1).toUpper() + stayed.mid(1),
                                              undo ? QStringLiteral("this undo") : QStringLiteral("this save"));
                 }
+                if (!olderLog.isEmpty()) {
+                    result.error += QStringLiteral(". ") + olderLog;
+                }
+                // First what stopped it (#492). What that program saves to
+                // the stick from here on, the undo would take back.
+                const QString toDo = ctx.putBackHeldOpen()
+                    ? QStringLiteral("close the other program without saving to the stick with it, make sure that "
+                                     "the stick is plugged in and has some room free, ")
+                    : QStringLiteral("make sure that the stick is plugged in and has some room free, ");
                 if (!undo) {
                     // Saved again first, the undo would go back only to what
                     // this save left, where the stick has no Carry On.
-                    result.error += QStringLiteral(". To put it back, make sure that the stick is plugged in and has "
-                                                   "some room free, then press Discard and Undo Last Save. It "
+                    result.error += QStringLiteral(". To put it back, %1then press Discard and Undo Last Save. It "
                                                    "discards your changes and restores this save's backup. Don't save "
-                                                   "again before that");
+                                                   "again before that")
+                                        .arg(toDo);
                 } else if (!undo->isCarryOnsPutBack()) {
-                    result.error += QStringLiteral(". Make sure that the stick is plugged in and has some room free, "
-                                                   "then press Undo Last Save again. It restores the backup made "
-                                                   "before that save");
+                    result.error += QStringLiteral(". %1then press Undo Last Save again. It restores the backup made "
+                                                   "before that save")
+                                        .arg(toDo.left(1).toUpper() + toDo.mid(1));
                 }
             }
             result.error += QLatin1Char('.');

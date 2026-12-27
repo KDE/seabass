@@ -701,6 +701,11 @@ public:
     // And the files it could not put back on a stick that is there, by what
     // they are: they may still hold what the save wrote. Empty for none.
     QString notPutBack() const { return m_notPutBack; }
+    // One of them, because another program had it open to the end.
+    bool putBackHeldOpen() const { return m_putBackHeldOpen; }
+    // The libraries another program wrote that still have Seabass's log of
+    // the older one beside them: it could not be moved. Empty for none.
+    QString olderLogsBeside() const;
 
     // Sees what other programs change during the waits of this save; the
     // save loop has one from start to end.
@@ -719,6 +724,7 @@ public:
         bool settle();
         bool stickIsThere() const override { return m_ctx.stickIsThere(); }
         bool mayTry() const override { return !m_unsettled && !m_cannotTell && !m_ctx.stickWent(); }
+        void olderLogStayed(const std::string &log) override;
 
     private:
         struct Stamp
@@ -727,12 +733,17 @@ public:
             bool head = false;    // its first bytes count too
             bool own = false;     // a file the wait is for
             bool ownSet = false;  // or of the same database
+            bool heldAlone = false;  // another program had it with no sharing: at the stamp, or since for a database
             infrastructure::ContentStamp before;
         };
         void stamp(bool analysisFiles);
         // Notes the ones that changed; true when there was one. Notes none
         // without the stick, and is then unsettled.
         bool compare(const std::function<bool(const Stamp &)> &which);
+        // Before the stamps go or a file counts as changed: which logs are of
+        // an older database than the one there now (m_olderLogs).
+        void noteHolds();
+        void noteOlderLogs(const std::vector<std::string> &changed);
 
         SaveContext &m_ctx;
         std::set<std::string> m_files;  // normalizedPathKey
@@ -741,6 +752,7 @@ public:
         std::chrono::steady_clock::time_point m_began;
         bool m_allStamped = false;
         bool m_unsettled = false;
+        bool m_waiting = false;  // between begins() and ends()
         bool m_cannotTell = false;  // one of the last compare() could not be looked at
     };
 
@@ -1277,6 +1289,13 @@ private:
     // (`from` empty), which is no other program's change.
     void noteOwnPutBack(const std::string &path, const std::string &from);
     WaitWatch *m_waitWatch = nullptr;
+    // Logs beside a database another program wrote that are of the one from
+    // before: it held the database with no sharing, wrote it, and the log
+    // stayed as it was. By whichever way that was found out, they come here,
+    // and setAsideMixedSidecars() moves them out of SQLite's reach (#492).
+    std::map<std::string, infrastructure::ContentStamp> m_olderLogs;  // normalizedPathKey
+    std::map<std::string, std::string> m_olderLogsStayed;             // key -> its database
+    bool m_putBackHeldOpen = false;
     // Whether a library folder is there. Not the stick's root: a mount
     // point can stay behind, empty.
     bool stickIsThere() const;

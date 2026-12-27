@@ -196,6 +196,9 @@ public:
     virtual bool mayTry() const = 0;
     // `done`: the last try worked, so `files` are Seabass's work now.
     virtual void ends(bool done) = 0;
+    // `log` lies beside a database another program wrote, and is of the one
+    // before that: it could not be moved out of SQLite's reach yet.
+    virtual void olderLogStayed(const std::string &log) { (void)log; }
 
 private:
     OpenFileWaitWatcher *m_outer;
@@ -205,6 +208,8 @@ private:
 // `files`: told to this thread's OpenFileWaitWatcher as if in one, and
 // lastReplaceNote() says it.
 void noteChangedByAnother(const std::vector<std::string> &files);
+// Told to the same watcher: OpenFileWaitWatcher::olderLogStayed().
+void noteOlderLogStayed(const std::string &log);
 
 // While one lives, what this thread replaces, moves or removes puts the
 // stick back as it was.

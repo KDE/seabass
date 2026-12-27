@@ -885,6 +885,13 @@ void noteChangedByAnother(const std::vector<std::string> &files)
     }
 }
 
+void noteOlderLogStayed(const std::string &log)
+{
+    if (waitWatcher) {
+        waitWatcher->olderLogStayed(log);
+    }
+}
+
 NeverWait::NeverWait() : m_outer(std::exchange(mayWait, false)) {}
 
 NeverWait::~NeverWait()

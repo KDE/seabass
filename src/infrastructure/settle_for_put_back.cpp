@@ -106,6 +106,8 @@ public:
     void nowHolds(const ContentStamp &its) { m_before.front() = its; }
     // Its content, where the first look had to read it (ContentStamp).
     const std::optional<std::string> &wholeDatabase() const { return m_before.front().whole(); }
+    // As last asked, another program has it to itself and may be writing it.
+    bool databaseHeldNow() const { return m_databaseHeldNow; }
     // Whether it is seen to have been written since. Not where it cannot be
     // told.
     bool databaseWritten() { return sinceOf(0, StickDatabaseStamp::fileStamp(m_database, 100)) == Since::Changed; }
@@ -122,12 +124,20 @@ public:
         }
         for (std::size_t i = 1; i < m_before.size(); ++i) {
             const fs::path log = beside(m_database, suffixOf(i));
-            if (whereIs(i) == log && sidecarHasContent(log) && !m_heldFirst[i] && m_before[i].stamp.looked
-                && sinceOf(i, lookAt(i)) == Since::Same) {
-                logs.push_back(log);
+            if (whereIs(i) == log && sidecarHasContent(log) && !m_heldFirst[i] && m_before[i].stamp.looked) {
+                // Held for a moment, it is asked about again before the move.
+                const Since one = sinceOfLog(log);
+                if (one == Since::Same || one == Since::Held) {
+                    logs.push_back(log);
+                }
             }
         }
         return logs;
+    }
+    Since sinceOfLog(const fs::path &log)
+    {
+        const std::size_t i = log == beside(m_database, "-wal") ? 1 : 2;
+        return sinceOf(i, lookAt(i));
     }
     // `side` goes by the name `aside` from here on.
     void movedAside(const fs::path &side, const fs::path &aside)
@@ -183,8 +193,13 @@ private:
     {
         Since found = Since::Same;
         for (std::size_t i = 0; i < m_before.size(); ++i) {
-            const Since one = sinceOf(i, lookAt(i));
-            m_databaseWasHeld = m_databaseWasHeld || (i == 0 && one == Since::Held);
+            const auto now = lookAt(i);
+            const Since one = sinceOf(i, now);
+            // Also one written already and not yet let go of.
+            if (i == 0) {
+                m_databaseHeldNow = one == Since::Held || (now.present && !now.headRead && fileIsHeldOpen(pathToUtf8(m_database)));
+                m_databaseWasHeld = m_databaseWasHeld || m_databaseHeldNow;
+            }
             if (one == Since::Changed) {
                 return one;
             }
@@ -203,6 +218,7 @@ private:
     std::function<bool()> m_stickGone;
     bool m_wentMeanwhile = false;
     fs::path m_notLookedAt;
+    bool m_databaseHeldNow = false;
     bool m_databaseWasHeld = false;  // at the first look, or when asked
     std::vector<bool> m_heldFirst;   // at the first look
     std::vector<ContentStamp> m_before;  // last: look() reads the rest
@@ -367,13 +383,25 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
         }
         // While it was held nothing could be set aside (#492).
         if (since.since == Since::Changed && !putBack.stickGone()) {
+            const std::string reason = failure;
             for (const fs::path &log : since.logsOfTheOlderOne()) {
                 std::error_code ec;
-                fs::rename(longPathSafe(log), longPathSafe(beside(log, SetAsideSuffix)), ec);
-                if (ec) {
+                // A virus scanner may have it for a moment.
+                if (!retryWhileOpen(pathToUtf8(log), [&] {
+                        if (const Since one = since.sinceOfLog(log); one != Since::Same) {
+                            ec = heldOpen();
+                            return one == Since::Changed;  // theirs now
+                        }
+                        fs::rename(longPathSafe(log), longPathSafe(beside(log, SetAsideSuffix)), ec);
+                        return !ec;
+                    })) {
                     std::cerr << "put back: could not set " << pathToUtf8(log) << " aside: " << ec.message() << '\n';
+                    noteOlderLogStayed(pathToUtf8(log));
                 }
             }
+            // The wait for the log has forgotten why.
+            noteChangedByAnother({pathToUtf8(target)});
+            failure = reason;
         }
         undoSetAside();
         return PutBackPrepared::Failed;
@@ -449,6 +477,16 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
     // change quickly: the sidecars aside, then the database.
     if (!putBack.writeTo(pathToUtf8(restored))) {
         failure = "could not write " + pathToUtf8(restored) + lastReplaceNote();
+        // It stays as it is, so whose it is by now decides about the log
+        // beside it: the other program may have written it meanwhile.
+        const auto letGo = [&] { return since.ask() != Since::Held && !since.databaseHeldNow(); };
+        if (!letGo()) {
+            (void)retryWhileOpen(pathToUtf8(target), letGo, asked);
+            since.ask();
+        }
+        if (since.since == Since::Changed) {
+            return leftAsItIs();
+        }
         std::error_code ec;
         fs::remove(longPathSafe(restored), ec);
         return PutBackPrepared::Failed;

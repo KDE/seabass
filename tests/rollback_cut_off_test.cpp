@@ -1063,8 +1063,18 @@ int main(int argc, char **argv)
         //     the next program that opens it. `early`: it has the database
         //     from before Seabass first looks at it, and lets go before
         //     Seabass asks.
-        for (const auto &[inOneStep, early] : {std::pair{true, false}, std::pair{false, false}, std::pair{true, true}, std::pair{false, true}}) {
-            const std::string what = "case 17 " + kind(encrypted) + (inOneStep ? ", in one step" : "") + (early ? ", held early" : "");
+        //     `full`: the content cannot be written beside it, for want of
+        //     room, while the other program has the database.
+        struct Seventeen
+        {
+            bool inOneStep;
+            bool early;
+            bool full;
+        };
+        for (const auto &[inOneStep, early, full] : {Seventeen{true, false, false}, Seventeen{false, false, false}, Seventeen{true, true, false},
+                                                     Seventeen{false, true, false}, Seventeen{true, false, true}, Seventeen{false, false, true}}) {
+            const std::string what = "case 17 " + kind(encrypted) + (inOneStep ? ", in one step" : "") + (early ? ", held early" : "")
+                                     + (full ? ", the stick is full" : "");
             const Library library = makeLibrary(scratch / ("seventeen-" + kind(encrypted)), encrypted);
             const fs::path own = scratch / "seventeen-theirs" / library.db.filename();
             write(own, read(library.db));
@@ -1116,7 +1126,7 @@ int main(int argc, char **argv)
                     let = true;
                     write(library.db, theirs);
                 }
-                return 0;
+                return full ? ENOSPC : 0;
             });
             const Ran ran = save(library, twoChangesLeavingTheLog(library, cuts));
             infrastructure::fileIsUnreadableForTesting() = nullptr;
