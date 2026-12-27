@@ -598,6 +598,12 @@ int main()
                    && "a genre another row gives does not make it read");
         }
         assert(!collapseCatalogRows({a, b})[0].genreUnread);
+        // #506: an artist, album or key one row could not read stays said
+        // for the file, so Clean Up plans no fill over it.
+        Track namesUnread = a;
+        namesUnread.namesUnread = true;
+        assert(collapseCatalogRows({b, namesUnread})[0].namesUnread);
+        assert(!collapseCatalogRows({a, b})[0].namesUnread);
         std::cout << "genre: first non-empty, each row keeps its own, unread kept OK\n";
     }
 

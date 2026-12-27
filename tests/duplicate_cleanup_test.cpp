@@ -182,6 +182,23 @@ int main()
         std::cout << "case 8 (survivor already has bpm/key/artwork: nothing propagates) OK\n";
     }
 
+    // #506: a survivor whose key reads empty because export.pdb could not
+    // read it has a key; the save's fill writes only over none, so none is
+    // planned. The other gaps still fill.
+    {
+        Track a = makeTrack("a", 200.0, 320, 8'000'000);
+        a.namesUnread = true;
+        Track b = makeTrack("b", 200.0, 128, 3'000'000);
+        b.bpm = 128.0;
+        b.key = "Fm";
+        DuplicateGroup group{{a, b}};
+        auto plan = DuplicateCleanupPlanner::plan(linedUp(group));
+        assert(plan.survivor.sourceId == "a");
+        assert(!plan.keyForSurvivor.has_value() && plan.keyDonorSourceId.empty());
+        assert(plan.bpmForSurvivor.has_value());
+        std::cout << "case 8b (a key that could not be read is not a gap to fill) OK\n";
+    }
+
     // Neither copy has bpm/key/artwork -- nothing to propagate, no crash.
     {
         DuplicateGroup group{{makeTrack("a", 200.0, 320, 8'000'000), makeTrack("b", 200.0, 128, 3'000'000)}};
