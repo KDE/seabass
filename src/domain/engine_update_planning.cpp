@@ -1113,17 +1113,24 @@ private:
                                                 + engineName + " does not",
                                             state);
                 }
-                // An artist, album or key export.pdb could not read (#506)
-                // would be missing from Engine's new row for good: no later
-                // Sync compares those names. Offered, unticked, saying so.
-                if (r->namesUnread) {
+                // An artist, album or key (#506) or a cover (#508) export.pdb
+                // could not read would be missing from Engine's new row for
+                // good: no later Sync compares those. Offered, unticked,
+                // saying so.
+                if (r->namesUnread || r->artworkUnread) {
                     std::string &text = add.header.reasonText;
                     // A text that says "Tick it" already gets no second one.
                     const bool saysTick = text.find("Tick it") != std::string::npos;
                     text += (!text.empty() && text.back() == '.' ? " " : ". ");
-                    text += "Its title, artist, album or key could not be read from export.pdb, so " + engineName
-                        + " would get it without them, and no later Sync puts them in. Export your library from "
-                          "rekordbox again"
+                    if (!r->namesUnread) {
+                        text += "Its cover could not be read from export.pdb, so " + engineName
+                            + " would get it without one, and no later Sync puts it in.";
+                    } else {
+                        text += std::string("Its title, artist, album or key")
+                            + (r->artworkUnread ? " and its cover" : "") + " could not be read from export.pdb, so "
+                            + engineName + " would get it without them, and no later Sync puts them in.";
+                    }
+                    text += std::string(" Export your library from rekordbox again")
                         + (saysTick ? "." : ", or tick it to add it as it is.");
                     add.header.checkedByDefault = false;
                 }
@@ -5074,7 +5081,8 @@ private:
         std::set<std::string> deleted;
         for (auto &add : out.tracksToAdd) {
             const bool isDeleted = add.header.reason == EngineUpdateReason::DeletedBefore;
-            if (isDeleted || add.header.reason == EngineUpdateReason::DeletionsUnread || add.rekordbox.namesUnread) {
+            if (isDeleted || add.header.reason == EngineUpdateReason::DeletionsUnread || add.rekordbox.namesUnread
+                || add.rekordbox.artworkUnread) {
                 unticked.insert(add.header.key);
             }
             if (isDeleted) {
