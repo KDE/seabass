@@ -677,7 +677,14 @@ Pane {
 
                     // Editable where the rating is (#370); words, not a
                     // number: the body face, not the tabular one.
-                    FactLabel { visible: panel.genreEditable || panel.shownGenre.length > 0; text: "Genre" }
+                    // While editing, level with the field, not with the middle
+                    // of the field and its suggestions together.
+                    FactLabel {
+                        visible: panel.genreEditable || panel.shownGenre.length > 0
+                        text: "Genre"
+                        Layout.alignment: genreEditor.editing ? Qt.AlignRight | Qt.AlignTop : Qt.AlignRight | Qt.AlignVCenter
+                        Layout.topMargin: genreEditor.editing ? Math.max(0, (genreEditor.fieldHeight - implicitHeight) / 2) : 0
+                    }
                     RowLayout {
                         visible: panel.genreEditable || panel.shownGenre.length > 0
                         spacing: Theme.tightSpacing
@@ -706,6 +713,9 @@ Pane {
                         PendingMark {
                             objectName: "genrePendingMark"
                             visible: panel.genrePending
+                            Layout.alignment: genreEditor.editing ? Qt.AlignTop : Qt.AlignVCenter
+                            Layout.topMargin: genreEditor.editing
+                                ? Math.max(0, (genreEditor.fieldHeight - implicitHeight) / 2) : 0
                             what: "genre"
                             onUndo: panel.trackEditController.unstageGenre(panel.trackFilePath)
                         }

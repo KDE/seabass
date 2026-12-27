@@ -55,6 +55,8 @@ Item {
     // never turn true first.
     property bool open: false
     readonly property bool editing: root.open
+    // For the pane, to put its label level with the field.
+    readonly property real fieldHeight: field.implicitHeight
 
     property var editTarget: null
     property bool userEdited: false

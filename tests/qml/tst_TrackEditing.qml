@@ -1365,6 +1365,13 @@ TestCase {
         const track = tracks(env).find(t => t.filePath);
         show(env, track);
         const editor = findChild(env.panel, "trackGenreEditor");
+        const pencil = findChild(editor, "genreEditButton");
+        tryVerify(() => {
+            mouseMove(testCase, 1, 1);
+            mouseMove(pencil, pencil.width / 2, pencil.height / 2);
+            return pencil.opacity === 1;
+        }, 30000);
+        shot(env.panel, "370-genre-1-pencil-hover");
         let field = beginGenreEditing(env);
         field.selectAll();
         paste(field, "Zz Typed Genre");
@@ -1397,6 +1404,7 @@ TestCase {
         const offered = findChild(editor, "genreSuggestion0");
         verify(offered !== null && offered.text === "Zz Typed Genre", "the stick's genre is suggested");
         compare(field.text, "zz typed GENRE", "never swapped in");
+        shot(env.panel, "370-genre-3-stick-spells");
         keyClick(Qt.Key_Return);
         tryCompare(field, "visible", false);
         compare(env.controller.stagedGenre(other.filePath), "zz typed GENRE", "staged exactly as typed");
@@ -1422,6 +1430,7 @@ TestCase {
         const resting = findChild(editor, "genreSuggestion0");
         tryVerify(() => resting !== null && resting.visible, 5000);
         waitForPolish(testCase.Window.window);
+        shot(env.panel, "370-genre-2-editing-suggestions");
         mouseMove(resting, resting.width / 2, resting.height / 2);
         keyClick(Qt.Key_Tab);
         tryCompare(field, "visible", false, 5000, "the edit ends");
@@ -1492,6 +1501,7 @@ TestCase {
         compare(note.text, "This genre can't be changed: Seabass can't read it in export.pdb. "
                 + "Set it in rekordbox and export the stick again.");
         verify(env.panel.trackEditable, "the rating is still editable");
+        shot(env.panel, "370-genre-4-cannot-be-read");
     }
 
     // A genre still open in its field when a save starts is staged and
