@@ -3450,5 +3450,42 @@ int main()
                      "another program's log) OK\n";
     }
 
+
+    // ---- A backup with both logs is restored whole (#511) ----
+    // m.db with an empty -journal and a -wal with rows: the restore places
+    // m.db, then the -journal, then the -wal. The -journal the same run
+    // just placed is not another program's log.
+    {
+        const fs::path dir = root / "bothlogs";
+        const fs::path source = dir / "source";
+        const fs::path sourceMain = source / "Engine Library" / "Database2" / "m.db";
+        makeWalWithCommitsInLog(sourceMain);
+        writeFile(fs::path(seabass::pathToUtf8(sourceMain) + "-journal"), "", 1'700'000'000);
+        const std::string backupWal = readFile(fs::path(seabass::pathToUtf8(sourceMain) + "-wal"));
+        assert(!backupWal.empty());
+        const fs::path zip = dir / "BOTH.zip";
+        assert(seabass::application::BackupStick::execute(backupOptionsFor(source, zip)).status
+               == seabass::application::BackupOutcomeStatus::Complete);
+        const fs::path target = dir / "target";
+        makeCheckpointedWalStick(target);
+        const fs::path main = target / "Engine Library" / "Database2" / "m.db";
+        const auto summary = overlayRestore(zip, target);
+        const fs::path wal(seabass::pathToUtf8(main) + "-wal");
+        const fs::path journal(seabass::pathToUtf8(main) + "-journal");
+        const bool ok = summary.writeErrors.empty() && fs::exists(journal) && fs::file_size(journal) == 0
+                        && fs::exists(wal) && readFile(wal) == backupWal
+                        && !fs::exists(seabass::pathToUtf8(wal) + ".seabass-restore-tmp");
+        if (!ok) {
+            std::cerr << "case 53: -journal there " << fs::exists(journal) << ", -wal is the backup's "
+                      << (fs::exists(wal) && readFile(wal) == backupWal) << "; errors:";
+            for (const std::string &e : summary.writeErrors) {
+                std::cerr << " " << e;
+            }
+            std::cerr << "\n";
+        }
+        assert(ok);
+        std::cout << "case 53 (#511: a backup with an empty -journal and a -wal is restored whole) OK\n";
+    }
+
     return 0;
 }
