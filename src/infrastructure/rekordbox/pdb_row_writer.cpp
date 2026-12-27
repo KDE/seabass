@@ -3103,6 +3103,31 @@ PdbRowWriter::TrackTableIndex &PdbRowWriter::trackIndex() const
     return *m_index.tracks;
 }
 
+namespace
+{
+
+std::string tableName(uint32_t tableType);
+
+// A row of the table of `tableType` did not read while an index was made.
+// Where it does not read in the file on the stick either, export.pdb came
+// damaged (#506): that is said, with what to do, in place of the parser's
+// own words. Otherwise this returns and the caller throws what it caught.
+void throwIfDamagedBefore(const std::string &pdbPath, uint32_t tableType,
+                          const std::function<void(kaitai::kstruct *)> &readRow)
+{
+    try {
+        forEachPresentRowAt(readWholeFile(pdbPath), static_cast<Pdb::page_type_t>(tableType),
+                            [&](kaitai::kstruct *body, uint32_t, uint32_t) { readRow(body); });
+    } catch (const std::exception &) {
+        throw std::runtime_error("export.pdb was damaged before Seabass changed anything in it: a row of its "
+                                 + tableName(tableType)
+                                 + " table does not read, so Seabass cannot add to that table. Export your library from "
+                                   "rekordbox again, then make the change again");
+    }
+}
+
+}  // namespace
+
 PdbRowWriter::NameTableIndex &PdbRowWriter::nameIndex(uint32_t tableType) const
 {
     if (!isNameTable(tableType)) {
@@ -3112,11 +3137,16 @@ PdbRowWriter::NameTableIndex &PdbRowWriter::nameIndex(uint32_t tableType) const
     if (found == m_index.names.end()) {
         NameTableIndex index;
         index.highestId = highestIdEverIn(m_buffer, tableType, idOffsetOf(tableType));
-        forEachPresentRowAt(m_buffer, static_cast<Pdb::page_type_t>(tableType),
-                            [&](kaitai::kstruct *body, uint32_t page, uint32_t row) {
-                                const auto [id, name] = lookupRowName(body);
-                                noteNameRow(index, id, name, {page, row});
-                            });
+        try {
+            forEachPresentRowAt(m_buffer, static_cast<Pdb::page_type_t>(tableType),
+                                [&](kaitai::kstruct *body, uint32_t page, uint32_t row) {
+                                    const auto [id, name] = lookupRowName(body);
+                                    noteNameRow(index, id, name, {page, row});
+                                });
+        } catch (const std::exception &) {
+            throwIfDamagedBefore(m_pdbPath, tableType, [](kaitai::kstruct *body) { (void)lookupRowName(body); });
+            throw;
+        }
         found = m_index.names.emplace(tableType, std::move(index)).first;
     }
     return found->second;
@@ -3127,11 +3157,20 @@ PdbRowWriter::AlbumTableIndex &PdbRowWriter::albumIndex() const
     if (!m_index.albums) {
         AlbumTableIndex index;
         index.highestId = highestIdEverIn(m_buffer, AlbumsTableType, AlbumIdOffset);
-        forEachPresentRowAt(m_buffer, Pdb::PAGE_TYPE_ALBUMS, [&](kaitai::kstruct *body, uint32_t page, uint32_t row) {
-            if (auto *album = dynamic_cast<Pdb::album_row_t *>(body)) {
-                noteAlbumRow(index, album->id(), album->artist_id(), sqlText(album->name()), {page, row});
-            }
-        });
+        try {
+            forEachPresentRowAt(m_buffer, Pdb::PAGE_TYPE_ALBUMS, [&](kaitai::kstruct *body, uint32_t page, uint32_t row) {
+                if (auto *album = dynamic_cast<Pdb::album_row_t *>(body)) {
+                    noteAlbumRow(index, album->id(), album->artist_id(), sqlText(album->name()), {page, row});
+                }
+            });
+        } catch (const std::exception &) {
+            throwIfDamagedBefore(m_pdbPath, AlbumsTableType, [](kaitai::kstruct *body) {
+                if (auto *album = dynamic_cast<Pdb::album_row_t *>(body)) {
+                    (void)sqlText(album->name());
+                }
+            });
+            throw;
+        }
         m_index.albums = std::move(index);
     }
     return *m_index.albums;

@@ -335,6 +335,44 @@ void pdbDamagedLookupCase(const fs::path &fixture, const fs::path &scratch, Look
     }
     assert(seen == 3);
     std::cout << "pdb damaged " << label << " row: the list still reads OK\n";
+
+    // A save that adds a track reads every row of the table: it is refused
+    // in words that say the damage was there before, and what to do. One
+    // that changes a track's own row is written.
+    if (which == Lookup::Genre) {
+        return;
+    }
+    const auto whole = std::find_if(tracks.begin(), tracks.end(), [](const auto &t) { return t.title == "d-whole-a"; });
+    assert(whole != tracks.end());
+    std::string said;
+    {
+        PdbRowWriter writer(pathToUtf8(pdb));
+        PdbRowWriter::NewTrack t;
+        t.pathOnStick = "/Contents/A/B/d-new.mp3";
+        t.title = "d-new";
+        t.date = "2026-12-27";
+        t.artist = "Fine Artist";
+        t.album = "Fine Album";
+        t.key = "Fm";
+        try {
+            (void)writer.addTrack(t);
+        } catch (const std::exception &e) {
+            said = e.what();
+        }
+    }
+    const std::string table = which == Lookup::Artist ? "artists" : which == Lookup::Album ? "albums" : "keys";
+    if (said != "export.pdb was damaged before Seabass changed anything in it: a row of its " + table
+                    + " table does not read, so Seabass cannot add to that table. Export your library from rekordbox again, "
+                      "then make the change again") {
+        std::cerr << "said: " << said << "\n";
+        assert(false && "adding a track says the damage was there before");
+    }
+    {
+        PdbRowWriter writer(pathToUtf8(pdb));
+        assert(writer.setTrackRating(static_cast<uint32_t>(std::stoul(whole->sourceId)), 3));
+        assert(writer.commit() && "a change to a track's own row is written");
+    }
+    std::cout << "pdb damaged " << label << " row: a save says what it can do OK\n";
 }
 
 int main(int argc, char **argv)
