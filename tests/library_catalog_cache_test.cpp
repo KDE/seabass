@@ -35,6 +35,7 @@
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
+#include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include <sqlite3.h>
 #include "infrastructure/stick_backup/backup_manifest.hpp"
 #include "infrastructure/stick_backup/posix_archive_file.hpp"
@@ -1657,6 +1658,100 @@ void browsedBackupSampleRateCase()
 
 }  // namespace
 
+// A catalog with damaged entries (#508): the reader leaves out what it
+// cannot read and says so. A page that takes the list whole stops with
+// what was left out, never gets the short list as if it were whole; a page
+// that asks for it gets the tracks and the count, from every stage and
+// from the cache as from the read.
+void damagedCatalogCases(const std::filesystem::path &fixture)
+{
+    namespace fs = std::filesystem;
+    using seabass::domain::CatalogDamage;
+    using seabass::domain::CatalogDamaged;
+    const auto mtimeFn = [](const std::string &, const std::string &) { return std::chrono::system_clock::time_point{}; };
+    const auto refusal = [](const std::function<void()> &read) -> std::string {
+        try {
+            read();
+        } catch (const CatalogDamaged &e) {
+            return e.what();
+        }
+        return {};
+    };
+    {
+        std::atomic<int> reads{0};
+        LibraryCatalogCache cache(
+            [&](Detail stage, const std::string &, const std::string &, std::vector<seabass::domain::Track> &tracks,
+                LibraryCatalogCache::StageNotes &notes, seabass::application::ProgressReporter &, CancellationToken) {
+                if (stage == Detail::Tracks) {
+                    ++reads;
+                    tracks = oneTrack("1");
+                    notes.damage.tracksLeftOut = 2;
+                }
+            },
+            mtimeFn);
+        const std::string expected = "2 tracks in export.pdb could not be read, because their entries are damaged. "
+                                     "Export your library from rekordbox again.";
+        const std::string said = refusal([&] { (void)cache.tracksFor("rekordbox", "/stick", Detail::Tracks); });
+        if (said != expected) {
+            std::cerr << "said: " << said << "\n";
+            assert(false && "a page taking the list whole stops with what was left out");
+        }
+        assert(refusal([&] { (void)cache.tracksFor("rekordbox", "/stick"); }) == expected && "at every stage");
+        assert(refusal([&] { (void)cache.stagedTracksFor("rekordbox", "/stick", Detail::Full); }) == expected);
+        const auto allowed = cache.stagedTracksAllowingDamage("rekordbox", "/stick", Detail::Full);
+        assert(allowed.tracks.size() == 1 && allowed.damage.tracksLeftOut == 2 && "asked for, the count comes along");
+        const auto again = cache.stagedTracksAllowingDamage("rekordbox", "/stick", Detail::Tracks);
+        assert(again.damage.tracksLeftOut == 2 && reads == 1 && "from the cache as from the read");
+    }
+
+    // The real stage, on an export.pdb with one track entry whose file path
+    // does not read.
+    const fs::path root = seabass::testing::scratchRoot() / "library_catalog_cache_test_damaged";
+    fs::remove_all(root);
+    fs::create_directories(root);
+    fs::copy(fixture / "rekordbox", root / "PIONEER", fs::copy_options::recursive);
+    const fs::path pdb = root / "PIONEER" / "rekordbox" / "export.pdb";
+    {
+        seabass::infrastructure::rekordbox::PdbRowWriter writer(seabass::pathToUtf8(pdb));
+        seabass::infrastructure::rekordbox::PdbRowWriter::NewTrack t;
+        t.pathOnStick = "/Contents/Zzcachepathbroken.mp3";
+        t.title = "lost";
+        t.date = "2026-12-27";
+        (void)writer.addTrack(t);
+        assert(writer.commit());
+    }
+    std::string bytes;
+    {
+        std::ifstream in(pdb, std::ios::binary);
+        bytes.assign(std::istreambuf_iterator<char>(in), {});
+    }
+    const std::string text = "/Contents/Zzcachepathbroken.mp3";
+    const std::string named = std::string(1, static_cast<char>((text.size() + 1) * 2 + 1)) + text;
+    const auto at = bytes.find(named);
+    assert(at != std::string::npos && bytes.find(named, at + 1) == std::string::npos);
+    bytes[at] = '\x40';
+    bytes[at + 1] = '\x01';
+    bytes[at + 2] = '\0';
+    {
+        std::ofstream out(pdb, std::ios::binary | std::ios::trunc);
+        out << bytes;
+    }
+    const std::string pioneer = seabass::pathToUtf8(root / "PIONEER");
+    LibraryCatalogCache cache(LibraryCatalogCache::realStageForTesting(), LibraryCatalogCache::realMtimeForTesting());
+    const std::string said = refusal([&] { (void)cache.tracksFor("rekordbox", pioneer, Detail::Tracks); });
+    if (said != "1 track in export.pdb could not be read, because its entry is damaged. Export your library from "
+                "rekordbox again.") {
+        std::cerr << "said: " << said << "\n";
+        assert(false && "the real stage reads past the entry and the whole list stops with it");
+    }
+    const auto allowed = cache.stagedTracksAllowingDamage("rekordbox", pioneer, Detail::Full);
+    assert(allowed.damage.tracksLeftOut == 1 && !allowed.tracks.empty());
+    assert(std::none_of(allowed.tracks.begin(), allowed.tracks.end(),
+                        [](const seabass::domain::Track &t) { return t.title == "lost"; }));
+    fs::remove_all(root);
+    std::cout << "damaged catalog: whole reads stop, a page that asks gets the count OK\n";
+}
+
 int main(int argc, char **argv)
 {
     // Case 1: a second call for the same (format, path), unchanged mtime,
@@ -2011,6 +2106,7 @@ int main(int argc, char **argv)
         lookFailedCase();
         analysisFileFreshnessCases(seabass::pathFromUtf8(argv[1]));
         plannedUnitsMatchThePassesCases(seabass::pathFromUtf8(argv[1]));
+        damagedCatalogCases(seabass::pathFromUtf8(argv[1]));
 #ifdef SEABASS_TEST_HAVE_PROBE
         engineSampleRateCases(seabass::pathFromUtf8(argv[1]));
 #else
