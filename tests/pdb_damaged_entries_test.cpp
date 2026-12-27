@@ -635,6 +635,52 @@ void recordKeepsLeftOutCase()
         }
     }
     std::cout << "a save with a track left out: the record keeps what it knew OK\n";
+
+    // A new track the DJ unticked in an earlier Sync: the record has only
+    // its "no", no row. Its entry is then left out, and a Sync is saved.
+    const domain::Track e = rb("5", "Music/E.mp3", {{"P", 2, 1}}, "ec");
+    const std::string keyE = "Music/E.mp3";
+    domain::EngineUpdateInput first;
+    first.rekordbox = {b, c, e};
+    first.engine = {bEngine, cEngine};
+    first.rekordboxPlaylists = playlists;
+    first.enginePlaylists = {{"P", false, 1, {"P"}}, {"Q", false, 1, {"Q"}}};
+    domain::RekordboxBaseline withNo = domain::baselineFrom({b, c}, playlists, 14204, stickRelative, keyOf);
+    first.baseline = withNo;
+    first.currentSequence = 14300;
+    first.stickRelativeOf = stickRelative;
+    first.pathKeyOf = keyOf;
+    first.fileExists = [](const std::string &) { return true; };
+    std::size_t noes = 0;
+    for (const auto &add : domain::EngineUpdatePlanner::plan(first).tracksToAdd) {
+        if (add.pathKey == keyE) {
+            withNo.declined.emplace(add.header.key, add.header.rekordboxState);
+            ++noes;
+        }
+    }
+    assert(noes == 1 && "E is offered as new at first");
+    for (const auto &m : domain::EngineUpdatePlanner::plan(first).membership) {
+        if (m.pathKey == keyE) {
+            withNo.declined.emplace(m.header.key, m.header.rekordboxState);
+        }
+    }
+    const domain::RekordboxBaseline afterShort = domain::nextBaseline(&withNo, {b, c}, playlists, 15000, {}, {}, {},
+                                                                      stickRelative, keyOf, nullptr, 1);
+    for (const auto &[key, hash] : withNo.declined) {
+        if (!afterShort.declined.count(key)) {
+            std::cerr << "dropped: " << key << "\n";
+        }
+        assert(afterShort.declined.count(key) && "the no to a track left out is kept");
+    }
+    first.baseline = afterShort;
+    first.currentSequence = 15132;
+    for (const auto &add : domain::EngineUpdatePlanner::plan(first).tracksToAdd) {
+        if (add.pathKey == keyE && add.header.checkedByDefault) {
+            std::cerr << "ticked: " << add.header.reasonText << "\n";
+            assert(false && "a track the DJ said no to does not come back ticked");
+        }
+    }
+    std::cout << "a save with a declined track left out keeps the no OK\n";
 }
 
 }  // namespace
