@@ -59,6 +59,9 @@ void fillGapsFrom(domain::Track &into, const domain::Track &from)
     into.genreUnread = into.genreUnread || from.genreUnread;
     into.namesUnread = into.namesUnread || from.namesUnread;
     into.keyUnread = into.keyUnread || from.keyUnread;
+    // So are a comment and a cover one row could not read (#508).
+    into.commentUnread = into.commentUnread || from.commentUnread;
+    into.artworkUnread = into.artworkUnread || from.artworkUnread;
     if (!into.rating.has_value()) {
         into.rating = from.rating;
     }
