@@ -136,6 +136,11 @@ public:
     // The cue shown on the pad, at its place and with its name and colour, in
     // every library that lists the track.
     Q_INVOKABLE bool setInEveryLibrary(int pad);
+    // A pad that holds a hot cue and a loop (#516, `pair` of `pads`): its
+    // loop to the pad `loopTo` names, or only one of the two kept.
+    Q_INVOKABLE bool moveLoop(int pad);
+    Q_INVOKABLE bool keepHotCue(int pad);
+    Q_INVOKABLE bool keepLoop(int pad);
     // The edit of the pad that is not saved goes.
     Q_INVOKABLE bool takeBack(int pad) { return takeBackOn(m_file, pad); }
     Q_INVOKABLE void clearMessage() { setMessage({}); }
@@ -200,6 +205,11 @@ private:
     // That, or why they cannot be edited at this moment.
     QString whyNotNow() const;
     QString whyNot(int pad) const;
+    // The pad a pair's loop goes to (#516): free in every library, with no
+    // edit staged and no loop going there; 0 for none.
+    int loopTo(int pad) const;
+    // The pad a staged MoveLoop of another pad takes; 0 for none.
+    int loopComingFrom(int pad) const;
     // The edits staged in the session, as it has them now.
     void takeStaged();
     void tellPlayer();

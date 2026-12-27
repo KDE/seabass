@@ -4,8 +4,10 @@
 
 #pragma once
 
+#include <array>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "domain/matching_policy.hpp"
 #include "domain/track.hpp"
@@ -24,6 +26,13 @@ struct PadEdit
         Move,   // the pad's cue to another place
         Clear,
         Label,  // the pad's cue in another name or colour, each library's place kept
+        // A pad that holds a hot cue and a loop in the rekordbox libraries
+        // (#516): the loop to pad `toPad`, the first free one in every
+        // library, or only one of the two kept. Engine's loop on the pad goes
+        // along, and its hot cue goes for KeepLoop.
+        MoveLoop,
+        KeepHot,
+        KeepLoop,
     };
     Kind kind = Kind::Set;
     int pad = 1;  // 1 to 8
@@ -34,6 +43,7 @@ struct PadEdit
     // Engine, which shows none for one without.
     std::optional<std::string> name;
     std::optional<std::string> color;
+    int toPad = 0;  // MoveLoop
 };
 
 // What the pad held in each library when the edit was made, on
@@ -45,13 +55,35 @@ struct PadHeld
     infrastructure::rekordbox::PadInLists rekordbox;
     infrastructure::rekordbox::PadInLists oneLibrary;
     std::optional<domain::CuePoint> engine;
+    // Engine's hot loop on the pad, which is not the pad's cue there.
+    std::optional<domain::CuePoint> engineLoop;
     // Whether MP3 cue timing was corrected between the libraries (Preferences)
     // when this was read. The place of an edit was chosen under the same
     // setting: padEditRefusal() refuses it under the other.
     bool mp3TimesCorrected = domain::MatchingPolicy::correctMp3CueTiming();
 
     bool any() const { return rekordbox.any() || oneLibrary.any() || engine; }
+    // Nothing on the pad in any library, an Engine loop neither.
+    bool isFree() const { return !any() && !engineLoop; }
 };
+
+// Whether a PadEdit splits a pad that holds a hot cue and a loop (#516).
+bool splitsPad(PadEdit::Kind kind);
+
+// What a pad holds where it holds a hot cue and a loop in a rekordbox
+// library (#516): each as the first library has it, newer players' list
+// first. Nothing unless every rekordbox library that has anything on the pad
+// has the two and nothing else (PadInLists::cueAndLoop()).
+struct CueAndLoop
+{
+    domain::CuePoint hot;
+    domain::CuePoint loop;
+};
+std::optional<CueAndLoop> cueAndLoopOn(const PadHeld &held);
+
+// The pad a loop of pad `pad` can go to: the first that is free in every
+// library (PadHeld::isFree()), and not in `taken`; 0 for none.
+int firstFreePad(const std::array<PadHeld, 8> &held, int pad, const std::vector<int> &taken = {});
 
 // Whether the setting for MP3 cue timing changed since `held` was read, for a
 // track it matters to: Engine's cue would be up to some 51 ms from the place

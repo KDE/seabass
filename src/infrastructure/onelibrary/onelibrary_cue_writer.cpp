@@ -1017,6 +1017,12 @@ void OneLibraryCueWriter::labelHotCuePadForContents(const std::vector<int64_t> &
         [&] { labelPadRows(db, rows, pad, label); });
 }
 
+void OneLibraryCueWriter::splitHotCuePadForContents(const std::vector<int64_t> &, int, rekordbox::RekordboxCueWriter::PadSplit,
+                                                    int)
+{
+    throw std::runtime_error("onelibrary: splitHotCuePadForContents is not written yet (#516)");
+}
+
 std::vector<int64_t> OneLibraryCueWriter::rowsOfOneAnalysis(SqlCipherDb &db, const std::vector<int64_t> &contentIds,
                                                             std::string &what)
 {

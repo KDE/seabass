@@ -969,6 +969,11 @@ bool RekordboxCueWriter::labelHotCuePad(const std::string &analyzePath, int pad,
                          beforeWrite);
 }
 
+bool RekordboxCueWriter::splitHotCuePad(const std::string &, int, PadSplit, int, const BeforeWrite &)
+{
+    throw std::runtime_error("splitHotCuePad: not written yet (#516)");
+}
+
 bool RekordboxCueWriter::writeCuesToAnalysisFile(const std::string &analyzePath,
                                                  const std::vector<domain::CuePoint> &requested, Rewrite rewrite,
                                                  const BeforeWrite &beforeWrite, const std::vector<MovedCue> &moved)

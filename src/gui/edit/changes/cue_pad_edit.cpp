@@ -160,6 +160,21 @@ std::optional<StagedPad> whatChanges(StagedPad staged)
 
 }  // namespace
 
+bool splitsPad(PadEdit::Kind kind)
+{
+    return kind == PadEdit::Kind::MoveLoop || kind == PadEdit::Kind::KeepHot || kind == PadEdit::Kind::KeepLoop;
+}
+
+std::optional<CueAndLoop> cueAndLoopOn(const PadHeld &)
+{
+    return std::nullopt;  // #516: not written yet
+}
+
+int firstFreePad(const std::array<PadHeld, 8> &, int, const std::vector<int> &)
+{
+    return 0;  // #516: not written yet
+}
+
 bool mp3TimingChangedSince(const PadHeld &held, const TrackRows &rows)
 {
     return held.mp3TimesCorrected != domain::MatchingPolicy::correctMp3CueTiming()

@@ -219,6 +219,26 @@ public:
     bool labelHotCuePad(const std::string &analyzePath, int pad, const domain::CueLabel &label,
                         const BeforeWrite &beforeWrite = {});
 
+    // Hot cue pad `pad` where it holds a hot cue and a loop, as a Sync of an
+    // Engine track with both under one number leaves it (#516): its loop to
+    // pad `toPad`, or one of the two taken away. In the list newer players
+    // read and in the one older players do; an entry that stays keeps every
+    // byte, a moved loop all but its pad, and in the older list it goes where
+    // rekordbox keeps that pad (1 to 3 in the .DAT, 4 to 8 in the .EXT). The
+    // memory lists are not touched. Written with the read-back and put-back
+    // of writeCuesToAnalysisFile(). Throws, writing nothing, without both
+    // files, on a damaged list, where a list holds two hot cues or two loops
+    // on the pad or only one of the two, and for a `toPad` that holds
+    // anything.
+    enum class PadSplit
+    {
+        MoveLoop,
+        KeepHot,
+        KeepLoop,
+    };
+    bool splitHotCuePad(const std::string &analyzePath, int pad, PadSplit split, int toPad = 0,
+                        const BeforeWrite &beforeWrite = {});
+
 private:
     std::optional<std::string> analyzePathFor(uint32_t trackId) const;
 
@@ -235,8 +255,22 @@ struct PadInLists
     std::optional<domain::CuePoint> newer;  // PCO2: what newer players show
     std::optional<domain::CuePoint> older;  // PCOB, of either file: older ones
     bool twice = false;                     // a list has more than one there
+    // Where a list holds one hot cue and one loop on the pad (#516), `newer`
+    // or `older` is the hot cue and this its loop.
+    std::optional<domain::CuePoint> newerLoop;
+    std::optional<domain::CuePoint> olderLoop;
+    // A list has two hot cues there, two loops, or more than two.
+    bool twiceOfAKind = false;
 
     bool any() const { return newer || older; }
+    // A hot cue and a loop on the pad, in every list that has anything there
+    // and in one at least, and nothing else.
+    bool cueAndLoop() const
+    {
+        const bool newerBoth = newer && newerLoop;
+        const bool olderBoth = older && olderLoop;
+        return twice && !twiceOfAKind && (newerBoth || olderBoth) && (newerBoth || !newer) && (olderBoth || !older);
+    }
 };
 // Pads 1 to 8, each file read once.
 using PadsInLists = std::array<PadInLists, 8>;

@@ -128,6 +128,11 @@ TestCase {
             function rename(pad, name) { return label(pad, name, undefined); }
             function recolor(pad, color) { return label(pad, undefined, color); }
             function takeBack(pad) { taken = taken.concat([pad]); return true; }
+            // [pad, "move" | "hot" | "loop"] (#516).
+            property var splits: []
+            function moveLoop(pad) { splits = splits.concat([[pad, "move"]]); return edited(); }
+            function keepHotCue(pad) { splits = splits.concat([[pad, "hot"]]); return edited(); }
+            function keepLoop(pad) { splits = splits.concat([[pad, "loop"]]); return edited(); }
             function readAgain() { ++reads; }
             function clearMessage() { message = ""; }
         }
@@ -970,6 +975,61 @@ TestCase {
                 verify(mark.mapToItem(pad, mark.width, 0).x <= buttonLeft + 0.5, "pad " + number + ": the loop mark is left of the menu");
             }
         }
+    }
+
+    // A pad with a hot cue and a loop, as a Sync of Engine's separate lists
+    // leaves it (#516): the panel says what the two are and offers to move
+    // the loop to a free pad, the main choice, or to keep one; with no pad
+    // free only the two others, and a line says why.
+    function test_pairPanel_data() {
+        return [{tag: "free", loopTo: 3, choice: "cuePadMoveLoop", how: "move"},
+                {tag: "nofree", loopTo: 0, choice: "cuePadKeepLoop", how: "loop"}];
+    }
+    function test_pairPanel(data) {
+        const player = createTemporaryObject(playerComponent, testCase, {position: 60120});
+        const pairText = "pad 1 holds a hot cue at 1:01.3 and a loop at 0:05.1, and a player shows only one of them.";
+        const noFree = "The loop cannot go to another pad: every other pad holds a cue point in one library at least, or has "
+            + "a change not saved yet. Keep one of the two, or clear another pad first.";
+        const maps = testCase.padMaps().map((pad) => pad.pad === 1
+            ? Object.assign({}, pad, {positionMs: 61300, pair: true, pairText: pairText, canSplit: true, loopTo: data.loopTo,
+                                      noFreeText: data.loopTo > 0 ? "" : noFree, canEdit: false,
+                                      refusal: "Hot cue 1 cannot be changed: " + pairText
+                                          + " Move the loop to a free pad or keep only one of the two, then make the change again.",
+                                      libraries: ["DeviceLibrary: 1:01.300", "OneLibrary: 1:01.300", "Engine DJ: 1:01.300"]})
+            : pad);
+        const pads = createTemporaryObject(padsComponent, testCase, {pads: maps});
+        const w = createTemporaryObject(windowComponent, testCase, {width: 1024, height: 700, player: player, pads: pads});
+        w.requestActivate();
+        tryCompare(w, "active", true);
+        w.popup.openLoaded();
+        tryCompare(w.popup, "opened", true);
+        waitForPolish(w);
+        const bar = part(w.popup, "cuePadBar");
+        const panel = menuOf(bar, part(w.popup, "cuePad1"));
+        compare(part(panel, "cuePadPair").visible, true, "what the pad holds");
+        // A line of its own, so a sentence: the words follow a colon elsewhere.
+        compare(part(panel, "cuePadPair").text, "P" + pairText.slice(1));
+        compare(part(panel, "cuePadRefusal").visible, false, "said once");
+        compare(part(panel, "cuePadMoveLoop").visible, data.loopTo > 0);
+        if (data.loopTo > 0) {
+            compare(part(panel, "cuePadMoveLoop").text, "Move the Loop to Pad 3");
+            tryCompare(part(panel, "cuePadMoveLoop"), "activeFocus", true);
+        }
+        compare(part(panel, "cuePadKeepHot").visible, true);
+        compare(part(panel, "cuePadKeepLoop").visible, true);
+        compare(part(panel, "cuePadNoFreePad").visible, data.loopTo === 0, "a line says why the loop cannot move");
+        for (const name of ["cuePadPair", "cuePadNoFreePad", "cuePadMoveLoop", "cuePadKeepHot", "cuePadKeepLoop"]) {
+            const item = part(panel, name);
+            if (item.visible) {
+                verify(!/--|\u2014/.test(item.text), name + " has no dash");
+            }
+        }
+        waitForPolish(w);
+        if (screenshotDir && screenshotDir.length > 0) {
+            grabImage(w.contentItem.parent).save(screenshotDir + "/cue-pads-pair-" + data.tag + ".png");
+        }
+        choose(panel, data.choice);
+        compare(pads.splits, [[1, data.how]]);
     }
 
     // WCAG's 4.5 for text, on each colour the panel offers.

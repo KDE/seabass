@@ -924,6 +924,31 @@ bool CuePadController::setInEveryLibrary(int pad)
     return stage(edit);
 }
 
+int CuePadController::loopTo(int) const
+{
+    return 0;  // #516: not written yet
+}
+
+int CuePadController::loopComingFrom(int) const
+{
+    return 0;  // #516: not written yet
+}
+
+bool CuePadController::moveLoop(int)
+{
+    return refuse(QStringLiteral("Not written yet (#516)."));
+}
+
+bool CuePadController::keepHotCue(int)
+{
+    return refuse(QStringLiteral("Not written yet (#516)."));
+}
+
+bool CuePadController::keepLoop(int)
+{
+    return refuse(QStringLiteral("Not written yet (#516)."));
+}
+
 bool CuePadController::takeBackOn(const QString &filePath, int pad)
 {
     const Change change = isPad(pad) ? stagedOn(filePath, pad) : nullptr;

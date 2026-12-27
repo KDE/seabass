@@ -43,6 +43,7 @@
 #include "application/path_key.hpp"
 #include "domain/cue_origins.hpp"
 #include "domain/matching_policy.hpp"
+#include "domain/sync_planning.hpp"
 #include "domain/track.hpp"
 #include "gui/edit/changes/add_cue_change.hpp"
 #include "gui/edit/changes/align_cues_change.hpp"
@@ -320,7 +321,15 @@ struct Stick
         if (has.oneLibrary) {
             held.oneLibrary = rb::hotCuePadOf(pathToUtf8(pioneer), oneLibraryAnalysis(), pad).value();
         }
-        held.engine = cueOnPad(cuesIn("engine"), pad, "engine");
+        const std::vector<domain::CuePoint> engineCues = cuesIn("engine");
+        held.engine = cueOnPad(engineCues, pad, "engine");
+        // Engine's loop on the pad, as the page reads it (#516).
+        for (const domain::CuePoint &cue : engineCues) {
+            if (cue.kind == domain::CuePoint::Kind::Hot && cue.hotCueNumber == pad && cue.isLoop) {
+                held.engineLoop = cue;
+                break;
+            }
+        }
         return held;
     }
 
@@ -2506,6 +2515,291 @@ void refusedAtTheSave()
 
 }  // namespace
 
+// --- a hot cue and a loop on one pad (#516) ----------------------------------
+
+// Engine's loop 1 (100000.5 to 120000.75 samples at 44.1 kHz) as a Sync wrote
+// it into the rekordbox libraries: on pad 1, beside the hot cue there.
+constexpr std::uint32_t PairLoopMs = 2268;
+constexpr std::uint32_t PairLoopEndMs = 2721;
+
+void putPairOnPad1(const Stick &stick)
+{
+    std::vector<testing::DressedCue> cues = testing::dressedCues();
+    cues.insert(cues.begin() + 1, testing::DressedCue{1, PairLoopMs, PairLoopEndMs, "Loop 1", 0, 0, 0, 0x010203});
+    testing::dressAnalysisFiles(stick.ext(), stick.dat(), cues);
+    const std::string row = stick.track.contentId;
+    testing::execOnOneLibrary(stick.rootUtf8(), "DELETE FROM cue WHERE content_id = " + row);
+    for (const std::string cue : {"0, 1, 1000000, 1000000", "0, 1, 2268000, 2721000", "0, 2, 2000000, 2000000",
+                                  "0, 4, 3352000, 5007000", "0, 5, 6000000, 6000000", "0, 0, 4000000, 4000000",
+                                  "0, 0, 7000000, 7000000"}) {
+        testing::execOnOneLibrary(stick.rootUtf8(), "INSERT INTO cue (content_id, isActiveLoop, kind, colorTableIndex, inUsec, "
+                                                    "outUsec) VALUES (" + row + ", " + cue.substr(0, 1) + ", " + cue.substr(3, 1)
+                                                        + ", 0, " + cue.substr(6) + ")");
+    }
+    testing::execOnOneLibrary(stick.rootUtf8(), "INSERT INTO hotCueBankList_cue (hotCueBankList_id, cue_id, sequenceNo) "
+                                                "SELECT 1, cue_id, kind FROM cue WHERE kind > 0 AND content_id = " + row);
+    // Engine's loops as the rekordbox libraries have them, so that a Sync
+    // can only differ on what the edit changes: loop 1 beside hot cue 1, the
+    // dressed loop on pad 4, no loop 7.
+    auto engineRow = djinterop::engine::load_database(pathToUtf8(stick.engine)).track_by_id(std::stoll(stick.engineId));
+    std::vector<std::optional<djinterop::loop>> loops(8);
+    loops[0] = djinterop::loop{"Loop 1", 100000.5, 120000.75, djinterop::pad_color{0x01, 0x02, 0x03, 0xff}};
+    loops[3] = djinterop::loop{"", 3352 * 44.1, 5007 * 44.1, djinterop::pad_color{0x24, 0xff, 0x8c, 0xff}};
+    engineRow->set_loops(loops);
+}
+
+PadEdit split(PadEdit::Kind kind, int pad, int toPad = 0)
+{
+    PadEdit edit{kind, pad, 0.0, {}, {}};
+    edit.toPad = toPad;
+    return edit;
+}
+
+// The eight pads as a page reads them.
+std::array<PadHeld, 8> heldPads(const Stick &stick)
+{
+    std::array<PadHeld, 8> out;
+    for (int pad = 1; pad <= 8; ++pad) {
+        out[static_cast<std::size_t>(pad - 1)] = stick.held(pad);
+    }
+    return out;
+}
+
+std::vector<std::optional<djinterop::loop>> engineLoops(const Stick &stick)
+{
+    auto loops = djinterop::engine::load_database(pathToUtf8(stick.engine)).track_by_id(std::stoll(stick.engineId))->loops();
+    loops.resize(8);
+    return loops;
+}
+
+// The table's rows of the track: kind, inUsec, outUsec and whether the bank
+// list links them, by cue_id.
+std::map<std::string, std::string> pairTable(const Stick &stick)
+{
+    const auto values = oneLibraryValues(stick, "SELECT cue_id, kind, inUsec, outUsec, (SELECT count(*) FROM hotCueBankList_cue "
+                                                "AS bank WHERE bank.cue_id = cue.cue_id) FROM cue WHERE content_id = "
+                                                    + stick.track.contentId,
+                                         5);
+    std::map<std::string, std::string> out;
+    for (std::size_t i = 0; i + 4 < values.size(); i += 5) {
+        out[values[i]] = values[i + 1] + " " + values[i + 2] + " " + values[i + 3] + " " + values[i + 4];
+    }
+    return out;
+}
+
+// What is not on pads 1 and `other` stays byte for byte: the memory lists
+// with their end markers, every other pad's entries, and the rest.
+Lines restOf(const Stick &stick, int other)
+{
+    Lines out;
+    for (const std::string &file : {stick.ext(), stick.dat()}) {
+        for (auto &line : linesOf(file)) {
+            if (!line.first.ends_with(" pad 1") && !line.first.ends_with(" pad " + std::to_string(other))
+                && !line.first.ends_with(" list 1")) {
+                out.push_back(std::move(line));
+            }
+        }
+    }
+    return out;
+}
+
+// No Sync difference between DeviceLibrary and Engine, nor OneLibrary and
+// Engine, in their hot cues and loops: each on the same pad, at the same
+// place, a loop as long.
+void syncFindsNothing(const Stick &stick, const std::string &what)
+{
+    const auto key = [](const CuePoint &cue) { return std::pair{cue.hotCueNumber, cue.isLoop}; };
+    std::map<std::pair<int, bool>, CuePoint> engine;
+    for (const CuePoint &cue : stick.cuesIn("engine")) {
+        if (cue.kind == CuePoint::Kind::Hot) {
+            engine[key(cue)] = cue;
+        }
+    }
+    for (const std::string format : {"rekordbox", "onelibrary"}) {
+        std::map<std::pair<int, bool>, CuePoint> mine;
+        for (const CuePoint &cue : stick.cuesIn(format)) {
+            if (cue.kind == CuePoint::Kind::Hot) {
+                check(mine.emplace(key(cue), cue).second, what + ": " + format + " has one of a kind on pad "
+                                                              + std::to_string(cue.hotCueNumber));
+            }
+        }
+        check(mine.size() == engine.size(), what + ": " + format + " has as many hot cues and loops as Engine");
+        for (const auto &[at, cue] : mine) {
+            const auto there = engine.find(at);
+            check(there != engine.end() && std::fabs(there->second.positionMs - cue.positionMs) < 2.0
+                      && (!cue.isLoop || std::fabs(there->second.loopEndMs - cue.loopEndMs) < 2.0),
+                  what + ": " + format + "'s " + (cue.isLoop ? "loop" : "hot cue") + " on pad "
+                      + std::to_string(cue.hotCueNumber) + " is Engine's");
+        }
+        domain::Track a;
+        domain::Track b;
+        for (const domain::Track &row : infrastructure::engine::LibdjinteropEngineReader(pathToUtf8(stick.engine)).readAll()) {
+            if (row.sourceId == stick.engineId) {
+                b = row;
+            }
+        }
+        a = format == "rekordbox" ? testing::deviceLibraryRowWithCues(stick.rootUtf8(), stick.track.rekordboxId).value()
+                                  : testing::oneLibraryRowWithCues(stick.rootUtf8(), stick.track.contentId).value();
+        a.format = format;
+        b.format = "engine";
+        const auto now = std::chrono::system_clock::now();
+        const domain::SyncPlan plan = domain::SyncPlanner::plan(domain::SyncMatch{a, b}, now, now);
+        std::string pads;
+        for (const CuePoint &cue : plan.cuesIfAWins) {
+            pads += " " + std::to_string(cue.hotCueNumber) + (cue.isLoop ? "L" : "");
+        }
+        check(!plan.needsChoice, what + ": Sync of " + format + " and Engine asks nothing: " + plan.reasonText + pads);
+    }
+}
+
+void pairMoveLoop()
+{
+    const Stick stick("pair-move");
+    putPairOnPad1(stick);
+    const PadHeld was = stick.held(1);
+    check(was.rekordbox.cueAndLoop() && was.oneLibrary.cueAndLoop(), "pair, move: pad 1 holds a hot cue and a loop");
+    const std::optional<CueAndLoop> both = cueAndLoopOn(was);
+    check(both && both->hot.positionMs == 1000.0 && both->loop.positionMs == PairLoopMs,
+          "pair, move: the hot cue at 1000 and the loop at 2268");
+    const TrackRows rows = findTrackRows(stick.pioneerQ(), stick.engineQ(), stick.file());
+    check(padEditRefusal(move(1, 3000.0), was, rows).contains("holds a hot cue at 0:01.0 and a loop at 0:02.3"),
+          "pair, move: another edit of pad 1 says what it holds: " + padEditRefusal(move(1, 3000.0), was, rows).toStdString());
+    // Pad 3: Engine has hot cues on 1, 2 and 5 and loops on 1 and 4, rekordbox
+    // pads 1, 2, 4 and 5.
+    check(firstFreePad(heldPads(stick), 1) == 3, "pair, move: pad 3 is the first free one everywhere, not "
+                                                     + std::to_string(firstFreePad(heldPads(stick), 1)));
+    const auto before = stick.contents();
+    const Lines rest = restOf(stick, 3);
+    const auto table = pairTable(stick);
+    const std::string loopEntry = [&] {
+        for (const auto &[name, bytes] : linesOf(stick.ext())) {
+            if (name == "PCO2 pad 1" && bytes[16] == 2) {
+                return bytes;
+            }
+        }
+        return std::string();
+    }();
+    const auto engineBefore = engineLoops(stick);
+    const auto result = saved(stick, {staged(stick, split(PadEdit::Kind::MoveLoop, 1, 3))}, "pair, move");
+
+    const PadHeld one = stick.held(1);
+    const PadHeld three = stick.held(3);
+    check(!one.rekordbox.twice && one.rekordbox.newer && !one.rekordbox.newer->isLoop && one.rekordbox.newer->positionMs == 1000.0
+              && one.rekordbox.older && one.rekordbox.older->positionMs == 1000.0,
+          "pair, move: DeviceLibrary keeps the hot cue alone on pad 1");
+    check(three.rekordbox.newer && three.rekordbox.newer->isLoop && three.rekordbox.newer->positionMs == PairLoopMs
+              && three.rekordbox.newer->loopEndMs == PairLoopEndMs && three.rekordbox.older && three.rekordbox.older->isLoop
+              && three.rekordbox.older->positionMs == PairLoopMs,
+          "pair, move: the loop is on pad 3 for newer and older players");
+    check(!one.oneLibrary.twice && three.oneLibrary.newer && three.oneLibrary.newer->isLoop, "pair, move: and in OneLibrary's files");
+    // Older players keep pads 1 to 3 in the .DAT.
+    bool inDat = false;
+    for (const auto &[name, bytes] : linesOf(stick.dat())) {
+        inDat = inDat || name == "PCOB pad 3";
+    }
+    check(inDat, "pair, move: the older list's loop is in the .DAT, with pads 1 to 3");
+    std::string moved;
+    for (const auto &[name, bytes] : linesOf(stick.ext())) {
+        if (name == "PCO2 pad 3") {
+            moved = bytes;
+        }
+    }
+    std::string expected = loopEntry;
+    if (expected.size() > 16) {
+        testing::putBE(expected, 12, 3);
+    }
+    check(!moved.empty() && moved == expected, "pair, move: the newer list's loop is the entry it was, all but its pad");
+    check(restOf(stick, 3) == rest, "pair, move: every other entry, the memory lists and their end markers byte for byte");
+
+    auto tableNow = table;
+    for (auto &[id, line] : tableNow) {
+        if (line.starts_with("1 2268000")) {
+            line.replace(0, 1, "3");
+        }
+    }
+    check(pairTable(stick) == tableNow, "pair, move: OneLibrary's loop row is on pad 3, its cue_id and bank link kept");
+
+    const auto engineAfter = engineLoops(stick);
+    check(!engineAfter[0] && engineAfter[2] && engineBefore[0] && *engineAfter[2] == *engineBefore[0] && engineAfter[3] && engineAfter[3] == engineBefore[3],
+          "pair, move: Engine's loop 1 is its loop 3, every number, name and colour kept");
+    padIs(stick, 1, 1000.0, EnginePad1, "pair, move: the hot cue stays");
+    check(result.notes.isEmpty(), "pair, move: nothing to say: " + result.notes.join(' ').toStdString());
+    syncFindsNothing(stick, "pair, move");
+    undone(stick, result, before, "pair, move");
+}
+
+void pairKeepOne()
+{
+    for (const bool keepHot : {true, false}) {
+        const std::string what = keepHot ? "pair, keep the hot cue" : "pair, keep the loop";
+        const Stick stick(keepHot ? "pair-keep-hot" : "pair-keep-loop");
+        putPairOnPad1(stick);
+        const auto before = stick.contents();
+        const Lines rest = restOf(stick, 1);
+        const auto engineBefore = engineLoops(stick);
+        const auto result =
+            saved(stick, {staged(stick, split(keepHot ? PadEdit::Kind::KeepHot : PadEdit::Kind::KeepLoop, 1))}, what);
+        const PadHeld one = stick.held(1);
+        for (const auto &[library, lists] : {std::pair{"DeviceLibrary", &one.rekordbox}, std::pair{"OneLibrary", &one.oneLibrary}}) {
+            check(!lists->twice && lists->newer && lists->older && lists->newer->isLoop == !keepHot
+                      && lists->older->isLoop == !keepHot
+                      && lists->newer->positionMs == (keepHot ? 1000.0 : static_cast<double>(PairLoopMs)),
+                  what + ": " + library + " has only the one kept on pad 1");
+        }
+        check(restOf(stick, 1) == rest, what + ": every other entry, the memory lists and their end markers byte for byte");
+        const auto table = pairTable(stick);
+        check(table.size() == 6, what + ": one row of the table less");
+        for (const auto &[id, line] : table) {
+            check(!line.starts_with(keepHot ? "1 2268000" : "1 1000000"), what + ": the row that went is gone: " + line);
+        }
+        check(result.notes.join('\n').contains("hot cue banks"), what + ": the summary names the bank link that went");
+        const auto engineAfter = engineLoops(stick);
+        check(keepHot ? !engineAfter[0] : engineAfter[0] == engineBefore[0], what + ": Engine's loop 1");
+        check(keepHot ? stick.enginePad(1).has_value() : !stick.enginePad(1).has_value(), what + ": Engine's hot cue 1");
+        check(engineAfter[3] && engineAfter[3] == engineBefore[3] && stick.enginePad(2) && stick.enginePad(5), what + ": Engine's others stay");
+        syncFindsNothing(stick, what);
+        undone(stick, result, before, what);
+    }
+}
+
+void pairNoFreePad()
+{
+    const Stick stick("pair-no-free");
+    putPairOnPad1(stick);
+    // Pads 3, 6, 7 and 8 taken in Engine: none is free everywhere.
+    for (const int pad : {3, 6, 7, 8}) {
+        stick.setEnginePad(pad, 50000.0 * pad);
+    }
+    check(firstFreePad(heldPads(stick), 1) == 0, "no free pad: none is free in every library");
+    // Pad 3 free once more, then taken after the edit was made.
+    stick.setEnginePad(3, std::nullopt);
+    const auto noticed = staged(stick, split(PadEdit::Kind::MoveLoop, 1, 3));
+    stick.setEnginePad(3, 150000.0);
+    leftAlone(stick, noticed, {"Engine DJ has a cue point on pad 3 now", "Open Browse Library again"}, "no free pad, since the edit");
+    // Keep one of the two still can.
+    const auto kept = saved(stick, {staged(stick, split(PadEdit::Kind::KeepHot, 1))}, "no free pad, keep the hot cue");
+    check(!stick.held(1).rekordbox.twice, "no free pad: the loop went");
+}
+
+void pairNotAPair()
+{
+    // Two hot cues on one pad stay refused, and so does a pad without a loop.
+    const Stick stick("pair-two-hot");
+    std::vector<testing::DressedCue> cues = testing::dressedCues();
+    cues.insert(cues.begin() + 1, testing::DressedCue{1, 1500, 0, "Zweite", 0, 0, 0, 0x010203});
+    testing::dressAnalysisFiles(stick.ext(), stick.dat(), cues);
+    const TrackRows rows = findTrackRows(stick.pioneerQ(), stick.engineQ(), stick.file());
+    const PadHeld held = stick.held(1);
+    check(held.rekordbox.twice && held.rekordbox.twiceOfAKind && !held.rekordbox.cueAndLoop() && !cueAndLoopOn(held),
+          "two hot cues: not a hot cue and a loop");
+    for (const PadEdit &edit : {split(PadEdit::Kind::MoveLoop, 1, 3), split(PadEdit::Kind::KeepHot, 1)}) {
+        check(padEditRefusal(edit, held, rows).contains("does not hold a hot cue and a loop"), "two hot cues: refused");
+    }
+    check(padEditRefusal(move(1, 3000.0), held, rows).contains("more than one hot cue"), "two hot cues: as refused as before");
+    check(padEditRefusal(split(PadEdit::Kind::KeepLoop, 2), stick.held(2), rows).contains("does not hold a hot cue and a loop"),
+          "pad 2 without a loop: refused");
+}
+
 int main(int argc, char **argv)
 {
     seabass::tests::assumeNothingElseRunning();
@@ -2556,7 +2850,11 @@ int main(int argc, char **argv)
              {"listed-meanwhile", listedEarlierInTheSave},
              {"analyse-again", besideAnalyseAgain},
              {"refused-staging", refusedAtStaging},
-             {"refused-save", refusedAtTheSave}}) {
+             {"refused-save", refusedAtTheSave},
+             {"pair-move", pairMoveLoop},
+             {"pair-keep", pairKeepOne},
+             {"pair-no-free", pairNoFreePad},
+             {"pair-not-a-pair", pairNotAPair}}) {
         if (only && name != only) {
             continue;
         }

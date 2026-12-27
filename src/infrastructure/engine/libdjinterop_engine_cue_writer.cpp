@@ -319,6 +319,11 @@ void LibdjinteropEngineCueWriter::labelEngineHotCue(const std::string &trackSour
     track->set_hot_cues(slots);
 }
 
+void LibdjinteropEngineCueWriter::moveEngineLoop(const std::string &, int, std::optional<int>)
+{
+    throw std::runtime_error("moveEngineLoop: not written yet (#516)");
+}
+
 std::string LibdjinteropEngineCueWriter::audioFileOf(djinterop::track &track) const
 {
     std::string relative;

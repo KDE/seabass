@@ -1182,6 +1182,80 @@ void testTwins()
     checkComes([&] { return page.pads.state() != QLatin1String("reading"); }, "the other is read");
 }
 
+// A pad with a hot cue and a loop, as a Sync of Engine's separate lists
+// leaves it (#516): said on the pad, the loop moved to the first pad free in
+// every library, and with none free only the two others offered.
+void testPairs()
+{
+    const Stick stick = copyStick("cue_pads_pairs");
+    CuePoint loop = hot(1, 9000, "Loop 1");
+    loop.isLoop = true;
+    loop.loopEndMs = 11000;
+    CuePoint engineLoop = loop;
+    writeCues(stick, Lame, {hot(1, 7000, "Drop"), loop, hot(3, 8000, "Bass")},
+              std::vector<CuePoint>{hot(1, 7000, "Drop"), engineLoop});
+    Page page(stick, Lame);
+    QVariantMap one = page.pad(1);
+    check(one.value("pair").toBool(), "pad 1 holds a hot cue and a loop");
+    checkIs(one.value("pairText").toString(),
+            QStringLiteral("pad 1 holds a hot cue at 0:07.0 and a loop at 0:09.0, and a player shows only one of them."),
+            "said in words");
+    // Pads 1 and 3 are taken in rekordbox's libraries, 1 in Engine.
+    check(one.value("loopTo").toInt() == 2, "the first pad free everywhere is 2, not " + one.value("loopTo").toString().toStdString());
+    check(one.value("canSplit").toBool() && one.value("noFreeText").toString().isEmpty(), "it can be separated");
+    check(!one.value("canEdit").toBool() && one.value("refusal").toString().contains("Move the loop to a free pad"),
+          "its other edits wait: " + one.value("refusal").toString().toStdString());
+    check(!page.pads.moveTo(1, PressedMs) && page.pads.message().contains("holds a hot cue at 0:07.0 and a loop"),
+          "Move Here is refused and says why: " + page.pads.message().toStdString());
+
+    check(page.pads.moveLoop(1), "the loop moved: " + page.pads.message().toStdString());
+    check(page.session->pendingCount() == 1 && page.unsaved(1), "one change, on pad 1");
+    checkIs(page.pad(1).value("change").toString(), QStringLiteral("Move the loop on pad 1 of \"title\" to pad 2"), "in words");
+    check(!page.pad(1).value("canSplit").toBool(), "not offered twice");
+    checkIs(page.state(2), QStringLiteral("loop"), "pad 2 shows the loop coming");
+    check(!page.pad(2).value("canEdit").toBool() && page.pad(2).value("refusal").toString().contains("the loop of pad 1 goes here"),
+          "pad 2 waits for the save");
+    check(!page.pads.setAt(2, PressedMs) && page.pads.message().contains("the loop of pad 1 goes here"), "nothing set on pad 2");
+    check(!page.pads.keepLoop(1) && page.pads.message().contains("not saved yet"), "nor another choice on pad 1");
+
+    save(page.session, 1, "the loop moved");
+    page.ready();
+    check(!page.pad(1).value("pair").toBool(), "pad 1 holds one cue");
+    checkIs(page.state(1), QStringLiteral("taken"), "the hot cue on pad 1");
+    checkIs(page.state(2), QStringLiteral("loop"), "the loop on pad 2");
+    for (const QString &format : {Rekordbox, OneLibrary}) {
+        const auto lists = seabass::infrastructure::rekordbox::hotCuePadOf(stick.pioneer().toStdString(),
+                                                                           rowOf(stick, format, Lame).analysis, 2);
+        check(lists && lists->newer && lists->newer->isLoop && lists->older && lists->older->isLoop,
+              format.toStdString() + ": the loop on pad 2 for newer and older players");
+    }
+    const auto track = djinterop::engine::load_database(stick.engine().toStdString())
+                           .track_by_id(rowOf(stick, Engine, Lame).id.toLongLong());
+    const auto loops = track->loops();
+    check(loops.size() >= 2 && !loops[0] && loops[1], "Engine's loop is on pad 2");
+
+    // Every other pad taken somewhere: nothing to move to.
+    std::vector<CuePoint> full{hot(1, 7000, "Drop"), loop};
+    for (int pad = 2; pad <= 8; ++pad) {
+        full.push_back(hot(pad, 7000 + 500 * pad));
+    }
+    writeCues(stick, Lame, full, std::vector<CuePoint>{hot(1, 7000, "Drop"), engineLoop});
+    page.show(Lavc);
+    page.ready();
+    page.show(Lame);
+    page.ready();
+    one = page.pad(1);
+    check(one.value("pair").toBool() && one.value("canSplit").toBool() && one.value("loopTo").toInt() == 0,
+          "no free pad: the two others only");
+    check(one.value("noFreeText").toString().contains("every other pad holds a cue point"),
+          "and a line says why: " + one.value("noFreeText").toString().toStdString());
+    check(!page.pads.moveLoop(1) && page.pads.message().contains("no other pad is free"), "Move is refused");
+    check(page.pads.keepHotCue(1), "keep the hot cue: " + page.pads.message().toStdString());
+    save(page.session, 1, "the hot cue kept");
+    page.ready();
+    check(!page.pad(1).value("pair").toBool(), "no pair any more");
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -1193,7 +1267,7 @@ int main(int argc, char **argv)
         {"damaged", testDamaged}, {"late", testLate}, {"mp3-setting", testMp3Setting}, {"add-cue", testAddCue},
         {"player", testPlayer}, {"stick-gone", testStickGone},
         {"details", testDetails}, {"rows-again", testRowsAgain}, {"rows-refused", testRowsRefused},
-        {"twins", testTwins}};
+        {"twins", testTwins}, {"pairs", testPairs}};
     if (argc < 3) {
         std::cerr << "usage: cue_pad_controller_test FIXTURE_DIR CASE\n";
         return 2;

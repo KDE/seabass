@@ -303,6 +303,11 @@ QString padEditRefusal(const PadEdit &edit, const PadHeld &held, const TrackRows
     return {};
 }
 
+QString pairWords(int, const CueAndLoop &)
+{
+    return {};  // #516: not written yet
+}
+
 TrackPads readTrackPads(const QString &pioneerRoot, const QString &enginePath, const TrackRows &rows)
 {
     using State = CatalogRows::State;

@@ -313,6 +313,15 @@ public:
     // row gets the name, and 0 for a colour index that named the old colour;
     // a table without a row for the pad gets none.
     void labelHotCuePadForContents(const std::vector<int64_t> &contentIds, int pad, const domain::CueLabel &label);
+    // Hot cue pad `pad` of those rows where it holds a hot cue and a loop
+    // (#516), as RekordboxCueWriter::splitHotCuePad() has it: the analysis
+    // file's entries, and in the cue table the loop's row taken to pad
+    // `toPad` (its cue_id and bank list links kept), or the row of the one
+    // that goes taken away with its links. No other row is touched. Throws,
+    // writing nothing, for a table with two hot cues or two loops on the pad,
+    // and for a `toPad` it has a row on.
+    void splitHotCuePadForContents(const std::vector<int64_t> &contentIds, int pad,
+                                   rekordbox::RekordboxCueWriter::PadSplit split, int toPad = 0);
 
     // The rows a DeviceLibrary row's cue write to the audio file
     // `filePath` is mirrored into: those whose own analysis files on the
@@ -1095,6 +1104,9 @@ private:
                       const std::optional<domain::CuePoint> &cue, bool moves, const domain::CueLabel &label);
     // The same (labelHotCuePadForContents()).
     void labelPadRows(SqlCipherDb &db, const std::vector<int64_t> &contentIds, int pad, const domain::CueLabel &label);
+    // The same (splitHotCuePadForContents()).
+    void splitPadRows(SqlCipherDb &db, const std::vector<int64_t> &contentIds, int pad,
+                      rekordbox::RekordboxCueWriter::PadSplit split, int toPad);
     // writeCuesForPath() and writeCuesForContents(): a whole list.
     void writeCuesForRows(SqlCipherDb &db, const std::string &what, const std::vector<int64_t> &contentIds,
                           const std::vector<domain::CuePoint> &requested, const std::vector<rekordbox::MovedCue> &moved);

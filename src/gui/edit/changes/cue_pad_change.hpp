@@ -29,6 +29,11 @@ std::optional<domain::CuePoint> cueOnPad(const std::vector<domain::CuePoint> &cu
 // again at the save.
 QString padEditRefusal(const PadEdit &edit, const PadHeld &held, const TrackRows &rows);
 
+// What a pad that holds a hot cue and a loop holds, in words: "pad 1 holds a
+// hot cue at 1:01.3 and a loop at 0:05.1, and a player shows only one of
+// them." (#516)
+QString pairWords(int pad, const CueAndLoop &both);
+
 // Every hot cue pad of a track, as `held` of an edit of it.
 struct TrackPads
 {

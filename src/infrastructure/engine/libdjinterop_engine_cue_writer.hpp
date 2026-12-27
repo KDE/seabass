@@ -183,6 +183,13 @@ public:
     // without a cue.
     void labelEngineHotCue(const std::string &trackSourceId, int pad, const domain::CueLabel &label);
 
+    // The hot loop on pad `pad` of the row to pad `toPad`, or taken away
+    // with none (#516): its every number, name and colour as Engine has
+    // them, so no sample rate is needed. The hot cues, the other loops, the
+    // main cue and the mark are not written. Throws, writing nothing, for a
+    // pad without a loop and for a `toPad` that has a hot cue or a loop.
+    void moveEngineLoop(const std::string &trackSourceId, int pad, std::optional<int> toPad);
+
     // The same write at a sample rate the caller read from the audio file,
     // for a row that does not record one, which writeHotCues() would read
     // from the file again. A rate of 0 or less is refused
