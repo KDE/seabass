@@ -1024,6 +1024,51 @@ int main()
             writeFile(db, "generation 1");
             std::cout << "case: a short hold of the database or its log is waited for OK\n";
         }
+
+        // Another program has it to itself from before the first look, or
+        // only while Seabass makes its copy, and has written it by the time
+        // the content to put back is there. A log it had to itself as well may
+        // be its own and stays; ours goes aside (#492).
+        for (const bool theirLogToo : {true, false}) {
+            const fs::path held = root / "wal" / "held.db";
+            const fs::path log = root / "wal" / "held.db-journal";
+            static const std::string Magic("\xd9\xd5\x05\xf9\x20\xa1\x63\xd7", 8);
+            writeFile(held, "generation 1");
+            writeFile(log, Magic + "a log");
+            bool copies = false;
+            bool holds = theirLogToo;
+            const auto isHeld = [&](const std::string &file) {
+                const bool was = holds;
+                // The last file of the look before the copy.
+                holds = holds || (copies && file == pathToUtf8(log));
+                return was && (file == pathToUtf8(held) || (theirLogToo && file == pathToUtf8(log)));
+            };
+            seabass::infrastructure::DatabasePutBack theirs;
+            theirs.target = held;
+            theirs.stickGone = [] { return false; };
+            theirs.writeTo = [&](const std::string &path) {
+                assert(holds && "held until now");
+                writeFile(held, "theirs, generation 2");
+                holds = copies = false;
+                writeFile(seabass::pathFromUtf8(path), "generation 0");
+                return true;
+            };
+            std::function<seabass::infrastructure::MayReplace()> notAsked;
+            seabass::infrastructure::fileIsUnreadableForTesting() = isHeld;
+            seabass::infrastructure::fileIsOpenForTesting() = isHeld;
+            seabass::infrastructure::setSettleForPutBackHooksForTesting([&](const std::string &) { copies = !theirLogToo; }, {}, theirLogToo);
+            const auto prepared = seabass::infrastructure::settleForPutBack(theirs, failure, notAsked);
+            seabass::infrastructure::setSettleForPutBackHooksForTesting({}, {}, false);
+            seabass::infrastructure::fileIsUnreadableForTesting() = nullptr;
+            seabass::infrastructure::fileIsOpenForTesting() = nullptr;
+            assert(prepared == seabass::infrastructure::PutBackPrepared::Failed && readFile(held) == "theirs, generation 2");
+            if (theirLogToo) {
+                assert(fs::exists(log) && "a log they had to themselves stays");
+            } else {
+                assert(!fs::exists(log) && "a hold that only the copy met is remembered");
+            }
+            std::cout << "case: a database held " << (theirLogToo ? "with its log" : "while it is copied") << " and written OK\n";
+        }
     }
 
     // And a sidecar it could NOT remove fails the restore rather than
