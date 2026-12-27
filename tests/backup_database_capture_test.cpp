@@ -11,6 +11,7 @@
 
 #include <atomic>
 #include <cassert>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -124,13 +125,18 @@ struct BusyWriter
     {
     }
 
-    // captureDbSet's progress callback.
+    // captureDbSet's progress callback. It waits for the next commit, but not
+    // for ever: it is also called while the journal is being read, and on FAT
+    // and exFAT a deleted journal keeps its name until that read is over. No
+    // commit comes before then, and SQLite gives up after about 1.4 s. So a
+    // journal held for longer than this wait is not covered here (#515).
     std::function<void(std::uint64_t)> pace()
     {
         return [this](std::uint64_t) {
             started.store(true);
             const std::uint64_t seen = commits.load();
-            while (commits.load() == seen) {
+            const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(400);
+            while (commits.load() == seen && std::chrono::steady_clock::now() < until) {
                 std::this_thread::yield();
             }
         };
