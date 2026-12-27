@@ -58,6 +58,9 @@ public:
     bool valid() const { return m_data != nullptr; }
     TrackRows rowsFor(const std::string &filePath) const;
     CommentLimit limitFor(const TrackRows &rows) const;
+    // Every genre a library on the stick names and Seabass can read, each
+    // spelling once as it is stored, sorted without regard to case (#370).
+    const std::vector<std::string> &genreNames() const;
 
     struct Data;
 

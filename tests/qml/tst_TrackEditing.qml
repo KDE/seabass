@@ -1326,4 +1326,175 @@ TestCase {
         tryVerify(() => findChild(t.list.itemAtIndex(0), "rowStars") === null, 30000, "no stars item at Small");
         compare(findChild(t.list.itemAtIndex(0), "rowStarsLoader").active, false);
     }
+
+    // The genre's edit button and field (#370), as the comment's.
+    function beginGenreEditing(env) {
+        const editor = findChild(env.panel, "trackGenreEditor");
+        verify(editor !== null && editor.visible, "the genre is offered for editing");
+        const button = findChild(editor, "genreEditButton");
+        verify(button !== null);
+        tryVerify(() => {
+            mouseMove(testCase, 1, 1);
+            mouseMove(button, button.width / 2, button.height / 2);
+            return button.opacity === 1;
+        }, 30000, "hovering shows the genre's edit button");
+        mouseClick(button);
+        const field = findChild(editor, "genreField");
+        tryCompare(field, "visible", true);
+        verify(field.activeFocus, "the field takes the keyboard");
+        return field;
+    }
+
+    function saveAll(env) {
+        let summary = null;
+        const done = (result) => { summary = result; };
+        env.session.saveFinished.connect(done);
+        env.session.save();
+        tryVerify(() => summary !== null, 120000, "the save finishes");
+        env.session.saveFinished.disconnect(done);
+        return summary;
+    }
+
+    // The genre edits in place, is staged and saved exactly as typed, and
+    // the pane shows the saved genre without touching the comment shown.
+    // Then the stick's own genres are offered for what is typed: its
+    // spelling of a genre typed in other capitals is offered, never put in
+    // its place, and taken only when clicked. An empty genre clears.
+    function test_21_theGenreEditsInPlaceAndSavesAsTyped() {
+        const env = setUp();
+        const track = tracks(env).find(t => t.filePath);
+        show(env, track);
+        const editor = findChild(env.panel, "trackGenreEditor");
+        let field = beginGenreEditing(env);
+        field.selectAll();
+        paste(field, "Zz Typed Genre");
+        keyClick(Qt.Key_Return);
+        tryCompare(field, "visible", false);
+        compare(env.controller.stagedGenre(track.filePath), "Zz Typed Genre");
+        compare(findChild(editor, "genreText").text, "Zz Typed Genre");
+        verify(findChild(env.panel, "genrePendingMark").visible, "marked as unsaved");
+        const commentBefore = env.panel.trackComment;
+        const summary = saveAll(env);
+        compare(summary.error, "", JSON.stringify(summary));
+        verify(!env.controller.hasStagedGenre(track.filePath));
+        compare(env.panel.trackGenre, "Zz Typed Genre", "the pane shows the saved genre");
+        compare(env.panel.trackComment, commentBefore, "and leaves the comment shown alone");
+
+        env.scan.scan("rekordbox", env.stick + "/PIONEER");
+        tryVerify(() => !env.scan.busy && env.scan.tracks.trackCount() > 0, 120000, "the rescan finishes");
+        const again = tracks(env).find(t => t.filePath === track.filePath);
+        compare(again.genre, "Zz Typed Genre", "export.pdb has the genre");
+
+        // Another track: the saved genre is offered, its spelling too.
+        const other = tracks(env).find(t => t.filePath && t.filePath !== track.filePath);
+        show(env, other);
+        field = beginGenreEditing(env);
+        field.selectAll();
+        paste(field, "zz typed GENRE");
+        const spelling = findChild(editor, "genreSpelling");
+        tryVerify(() => spelling.visible, 5000, "the stick's spelling is offered");
+        verify(spelling.text.indexOf("Zz Typed Genre") >= 0, spelling.text);
+        const offered = findChild(editor, "genreSuggestion0");
+        verify(offered !== null && offered.text === "Zz Typed Genre", "the stick's genre is suggested");
+        compare(field.text, "zz typed GENRE", "never swapped in");
+        keyClick(Qt.Key_Return);
+        tryCompare(field, "visible", false);
+        compare(env.controller.stagedGenre(other.filePath), "zz typed GENRE", "staged exactly as typed");
+        // Clicked, the stick's spelling is taken.
+        field = beginGenreEditing(env);
+        field.selectAll();
+        paste(field, "zz typed GENRE");
+        const use = findChild(editor, "genreSpellingButton");
+        tryVerify(() => use.visible, 5000);
+        // Laid out under the field first: a click before that lands on
+        // whatever the grid had there.
+        waitForPolish(testCase.Window.window);
+        mouseClick(use);
+        compare(field.text, "Zz Typed Genre");
+        keyClick(Qt.Key_Return);
+        tryCompare(field, "visible", false);
+        compare(env.controller.stagedGenre(other.filePath), "Zz Typed Genre");
+        // Empty: no genre, staged as a change for a track that had one.
+        show(env, again);
+        field = beginGenreEditing(env);
+        clearField(field);
+        keyClick(Qt.Key_Return);
+        tryCompare(field, "visible", false);
+        verify(env.controller.hasStagedGenre(again.filePath), "clearing is an edit");
+        compare(env.controller.stagedGenre(again.filePath), "");
+    }
+
+    // Past the cap: a counter says so, and Enter is refused where the
+    // pane says every refusal, before any Save, with the field left open
+    // to shorten it.
+    function test_22_aGenrePastTheCapIsRefusedBeforeSave() {
+        const env = setUp();
+        const track = tracks(env).find(t => t.filePath);
+        show(env, track);
+        const editor = findChild(env.panel, "trackGenreEditor");
+        const field = beginGenreEditing(env);
+        field.selectAll();
+        paste(field, "g".repeat(256));
+        compare(field.text.length, 256, "the field itself caps nothing");
+        const counter = findChild(editor, "genreCounter");
+        verify(counter.visible);
+        compare(counter.text, "256 of 255");
+        keyClick(Qt.Key_Return);
+        verify(field.visible, "the field stays open");
+        verify(!env.controller.hasStagedGenre(track.filePath), "nothing staged");
+        const error = findChild(env.panel, "trackEditError");
+        tryVerify(() => error.visible, 5000);
+        verify(error.text.indexOf("at most 255") >= 0, error.text);
+        field.cursorPosition = field.text.length;
+        keyClick(Qt.Key_Backspace);
+        keyClick(Qt.Key_Return);
+        tryCompare(field, "visible", false);
+        compare(env.controller.stagedGenre(track.filePath), "g".repeat(255));
+    }
+
+    // A genre Seabass cannot read: export.pdb's genres row damaged after
+    // the scan. Shown as such, never as no genre, and not offered for
+    // editing; the note says why and what to do. The rating stays
+    // editable.
+    function test_23_aGenreThatCannotBeReadIsShownSoAndNotEdited() {
+        const env = setUp();
+        const track = tracks(env).find(t => t.filePath);
+        verify(stickFixture.setRekordboxGenre(env.stick, Number(track.sourceId), "Zzbroken", true),
+               "the genres row is damaged");
+        show(env, track);
+        const editor = findChild(env.panel, "trackGenreEditor");
+        compare(env.panel.commentLimit.genreReadable, false);
+        compare(findChild(editor, "genreText").text, "Cannot be read");
+        verify(!findChild(editor, "genreEditButton").visible, "no edit button");
+        mouseClick(findChild(editor, "genreText"));
+        verify(!findChild(editor, "genreField").visible, "a click does not edit it");
+        const note = findChild(env.panel, "genreUnreadableNote");
+        verify(note.visible);
+        verify(note.text.indexOf("export.pdb") >= 0 && note.text.indexOf("rekordbox") >= 0, note.text);
+        verify(env.panel.trackEditable, "the rating is still editable");
+    }
+
+    // A genre still open in its field when a save starts is staged and
+    // written first; one open when another track is shown is staged for
+    // the track it was typed for.
+    function test_24_anOpenGenreEditIsStagedBeforeASaveOrASwitch() {
+        const env = setUp();
+        const all = tracks(env).filter(t => t.filePath);
+        show(env, all[0]);
+        let field = beginGenreEditing(env);
+        clearField(field);
+        paste(field, "Zz Open");
+        const summary = saveAll(env);
+        compare(summary.error, "", JSON.stringify(summary));
+        compare(summary.written, 1, "the open genre was staged and written");
+        compare(env.panel.trackGenre, "Zz Open");
+        verify(!findChild(env.panel, "trackGenreEditor").editing);
+        tryVerify(() => env.panel.commentLimit.known === true, 30000, "the stick is read again");
+        field = beginGenreEditing(env);
+        clearField(field);
+        paste(field, "Zz Switched");
+        show(env, all[1]);
+        compare(env.controller.stagedGenre(all[0].filePath), "Zz Switched", "staged for the track typed for");
+        verify(!env.controller.hasStagedGenre(all[1].filePath));
+    }
 }

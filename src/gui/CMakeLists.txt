@@ -290,6 +290,7 @@ set(SEABASS_GUI_QML_FILES
     qml/TrackDetailPanel.qml
     qml/TrackRatingEditor.qml
     qml/TrackCommentEditor.qml
+    qml/TrackGenreEditor.qml
     qml/TrackRing.qml
     qml/TrackRingFullscreen.qml
 )

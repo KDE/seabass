@@ -218,6 +218,20 @@ Pane {
     readonly property bool commentPending: panel.trackEditController !== null
         && panel.trackEditController.pendingRevision >= 0
         && panel.trackEditController.hasStagedComment(panel.trackFilePath)
+    // The genre the same way (#370). Asked only of a controller that has
+    // genres: the pane's tests hand it one without.
+    readonly property bool genrePending: panel.trackEditController !== null
+        && panel.trackEditController.pendingRevision >= 0
+        && typeof panel.trackEditController.hasStagedGenre === "function"
+        && panel.trackEditController.hasStagedGenre(panel.trackFilePath)
+    readonly property string shownGenre: panel.trackEditController !== null
+        && panel.trackEditController.pendingRevision >= 0 && panel.genrePending
+        ? panel.trackEditController.stagedGenre(panel.trackFilePath) : panel.trackGenre
+    readonly property string genreOnStick: panel.genrePending && panel.trackEditController.pendingRevision >= 0
+        && typeof panel.trackEditController.stickGenreNow === "function"
+        ? panel.trackEditController.stickGenreNow(panel.trackFilePath) : ""
+    readonly property bool genreEditable: panel.canEditTrack
+        && typeof panel.trackEditController.setGenre === "function"
     readonly property string shownComment: panel.trackEditController !== null
         && panel.trackEditController.pendingRevision >= 0 && panel.commentPending
         ? panel.trackEditController.stagedComment(panel.trackFilePath) : panel.trackComment
@@ -322,9 +336,11 @@ Pane {
     }
 
     function showFor(delegate) {
-        // An edit open in the comment field belongs to the track shown
-        // until now: staged for it, or dropped, before this one is shown.
+        // An edit open in the comment or genre field belongs to the track
+        // shown until now: staged for it, or dropped, before this one is
+        // shown.
         const droppedFor = commentEditor.endEdit();
+        const droppedGenreFor = genreEditor.endEdit();
         panel.trackFormat = panel.format;
         panel.trackLibraryPath = panel.libraryPath;
         panel.trackSourceId = delegate.sourceId;
@@ -364,6 +380,8 @@ Pane {
         // the pane moved on, and the text did not go with it.
         if (panel.trackEditController !== null && droppedFor.length > 0) {
             panel.trackEditController.noteDroppedComment(droppedFor);
+        } else if (panel.trackEditController !== null && droppedGenreFor.length > 0) {
+            panel.trackEditController.noteDroppedGenre(droppedGenreFor);
         }
         panel.pendingPositionMs = -1;
         panel.pendingLoopEndMs = -1;
@@ -486,6 +504,7 @@ Pane {
         // staged first, so the save writes what the pane shows.
         function onSaveStarting() {
             commentEditor.commitOpenEdit();
+            genreEditor.commitOpenEdit();
         }
         function onFieldSaved(filePath, field, stars, text) {
             if (filePath !== panel.trackFilePath) {
@@ -493,6 +512,8 @@ Pane {
             }
             if (field === "rating") {
                 panel.trackRating = stars;
+            } else if (field === "genre") {
+                panel.trackGenre = text;
             } else {
                 panel.trackComment = text;
             }
@@ -653,15 +674,51 @@ Pane {
                         }
                     }
 
-                    FactLabel { visible: panel.trackGenre.length > 0; text: "Genre" }
-                    // Words, not a number: the body face, not the tabular one.
-                    Label {
-                        visible: panel.trackGenre.length > 0
-                        text: panel.trackGenre
-                        font.pointSize: Theme.fontSmall
+                    // Editable where the rating is (#370); words, not a
+                    // number: the body face, not the tabular one.
+                    FactLabel { visible: panel.genreEditable || panel.shownGenre.length > 0; text: "Genre" }
+                    RowLayout {
+                        visible: panel.genreEditable || panel.shownGenre.length > 0
+                        spacing: Theme.tightSpacing
                         Layout.alignment: Qt.AlignVCenter
                         Layout.fillWidth: true
-                        elide: Text.ElideRight
+                        TrackGenreEditor {
+                            id: genreEditor
+                            objectName: "trackGenreEditor"
+                            Layout.fillWidth: true
+                            text: panel.shownGenre
+                            pending: panel.genrePending
+                            editable: panel.genreEditable
+                            info: panel.commentLimit
+                            target: ({filePath: panel.trackFilePath, title: panel.trackTitle,
+                                      original: panel.trackGenre, rekordboxPath: panel.rekordboxPath,
+                                      enginePath: panel.enginePath})
+                            commitFn: (text, target) => panel.trackEditController.setGenre(target.rekordboxPath,
+                                target.enginePath, target.filePath, target.title, target.original, text)
+                            suggestFn: panel.genreEditable
+                                && typeof panel.trackEditController.genreSuggestions === "function"
+                                ? (typed) => panel.trackEditController.genreSuggestions(typed, 6) : null
+                            spellingFn: panel.genreEditable
+                                && typeof panel.trackEditController.genreSpelling === "function"
+                                ? (typed) => panel.trackEditController.genreSpelling(typed) : null
+                        }
+                        PendingMark {
+                            objectName: "genrePendingMark"
+                            visible: panel.genrePending
+                            what: "genre"
+                            onUndo: panel.trackEditController.unstageGenre(panel.trackFilePath)
+                        }
+                    }
+                    Item { visible: panel.genreOnStick.length > 0 }
+                    Label {
+                        objectName: "genreOnStick"
+                        visible: panel.genreOnStick.length > 0
+                        text: panel.genreOnStick
+                        textFormat: Text.PlainText
+                        color: Theme.warnText
+                        font.pointSize: Theme.fontSmall
+                        wrapMode: Text.WordWrap
+                        Layout.fillWidth: true
                     }
 
                     FactLabel { visible: panel.trackBpm > 0; text: "BPM" }
@@ -904,6 +961,18 @@ Pane {
                     && (panel.commentLimit.known === true || panel.commentLimit.failed === true)
                 text: panel.commentLimit.failed === true ? panel.commentLimit.refusal
                     : "Not editable here: " + panel.commentLimit.refusal + "."
+                color: Theme.textMuted
+                font.pointSize: Theme.fontSmall
+                wrapMode: Text.WordWrap
+                Layout.fillWidth: true
+            }
+            // A genre Seabass cannot read (#370): why, and what to do. Not
+            // "no genre", and not offered for editing.
+            Label {
+                objectName: "genreUnreadableNote"
+                visible: panel.genreEditable && panel.commentLimit.known === true
+                    && panel.commentLimit.genreReadable === false
+                text: panel.commentLimit.genreUnreadable !== undefined ? panel.commentLimit.genreUnreadable : ""
                 color: Theme.textMuted
                 font.pointSize: Theme.fontSmall
                 wrapMode: Text.WordWrap

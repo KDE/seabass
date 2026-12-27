@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "application/genre_spelling.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/staged_track_check.hpp"
 #include "gui/edit/edit_session_registry.hpp"
@@ -304,6 +305,13 @@ QVariantMap TrackEditController::trackInfo(const QString &filePath) const
     map.insert(QStringLiteral("reason"), QString::fromStdString(limit.reason));
     // The catalogs hold different comments for the track (#108).
     map.insert(QStringLiteral("commentsDiffer"), rows.commentsDisagree());
+    // The genre (#370): whether Seabass can read it, and if not why and
+    // what to do; whether the libraries hold different ones; the cap.
+    const bool genreReadable = !ready || (rows.rekordbox.genresReadable && rows.oneLibrary.genresReadable);
+    map.insert(QStringLiteral("genreReadable"), genreReadable);
+    map.insert(QStringLiteral("genreUnreadable"), genreReadable ? QString() : unreadableGenreRefusal(rows));
+    map.insert(QStringLiteral("genresDiffer"), ready && rows.genresDisagree());
+    map.insert(QStringLiteral("maxGenreLength"), MaxGenreLength);
     return map;
 }
 
@@ -423,6 +431,12 @@ void TrackEditController::lookUpTrack(const QString &rekordboxPath, const QStrin
 void TrackEditController::noteDroppedComment(const QString &title)
 {
     const QString said = QStringLiteral("The comment typed for \"%1\" was not staged.").arg(title);
+    setErrorMessage(m_lastRefusal.isEmpty() ? said : said + QLatin1Char(' ') + m_lastRefusal);
+}
+
+void TrackEditController::noteDroppedGenre(const QString &title)
+{
+    const QString said = QStringLiteral("The genre typed for \"%1\" was not staged.").arg(title);
     setErrorMessage(m_lastRefusal.isEmpty() ? said : said + QLatin1Char(' ') + m_lastRefusal);
 }
 
@@ -867,6 +881,45 @@ bool TrackEditController::setGenre(const QString &rekordboxPath, const QString &
     }
     return stage(rekordboxPath, enginePath, filePath, title,
                  TrackFieldValue{TrackField::Genre, std::nullopt, cleaned.toStdString()}, rows);
+}
+
+QStringList TrackEditController::genreSuggestions(const QString &typed, int most) const
+{
+    QStringList starting;
+    QStringList holding;
+    if (m_indexState != IndexState::Ready || most <= 0) {
+        return starting;
+    }
+    const QString needle = typed.trimmed();
+    for (const std::string &name : m_index.genreNames()) {
+        const QString genre = QString::fromStdString(name);
+        if (genre.startsWith(needle, Qt::CaseInsensitive)) {
+            starting << genre;
+        } else if (genre.contains(needle, Qt::CaseInsensitive)) {
+            holding << genre;
+        }
+    }
+    starting << holding;
+    return starting.mid(0, most);
+}
+
+QString TrackEditController::genreSpelling(const QString &typed) const
+{
+    if (m_indexState != IndexState::Ready) {
+        return {};
+    }
+    const std::string text = typed.toStdString();
+    QString found;
+    for (const std::string &name : m_index.genreNames()) {
+        if (!application::sameGenre(name, text)) {
+            continue;
+        }
+        if (!found.isEmpty()) {
+            return {};  // two spellings on the stick: neither is offered
+        }
+        found = QString::fromStdString(name);
+    }
+    return found == typed ? QString() : found;
 }
 
 bool TrackEditController::hasStagedGenre(const QString &filePath) const

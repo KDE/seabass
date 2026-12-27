@@ -490,11 +490,44 @@ int main(int argc, char **argv)
         assert(unreadable.errorMessage().contains(QStringLiteral("export.pdb cannot be read"))
                && unreadable.errorMessage().contains(QStringLiteral("set the genre in rekordbox")));
         assert(unreadSession->pendingCount() == 0 && !unreadable.hasStagedGenre(unreadFile));
+        // The pane is told so before anyone types (#370 editor): not
+        // readable, why and what to do.
+        const QVariantMap unreadInfo = unreadable.trackInfo(unreadFile);
+        assert(unreadInfo.value(QStringLiteral("genreReadable")).toBool() == false);
+        assert(unreadInfo.value(QStringLiteral("genreUnreadable")).toString().contains(QStringLiteral("export.pdb")));
         // The rating stays editable.
         assert(unreadable.setRating(unreadPioneer, unreadEngine, unreadFile, QStringLiteral("T"), original, stars));
         registry->discardAll();
         QThreadPool::globalInstance()->waitForDone();
         std::cout << "case 8c (a genre that cannot be read is refused at staging) OK\n";
+    }
+
+    // 8d. What the genre editor asks of the controller (#370), on the
+    //     stick 8b gave "Deep House": the stick's genres offered for what
+    //     is typed, its own spelling of a genre typed in other capitals
+    //     offered and not put in its place, and the genre staged exactly
+    //     as typed.
+    {
+        controller.lookUpTrack(pioneer, engine, file);
+        assert(waitFor(&controller, &TrackEditController::commentLimitChanged,
+                       [&] { return controller.commentLimit().value(QStringLiteral("known")).toBool(); }));
+        const QVariantMap info = controller.trackInfo(file);
+        assert(info.value(QStringLiteral("genreReadable")).toBool());
+        assert(info.value(QStringLiteral("genreUnreadable")).toString().isEmpty());
+        assert(info.value(QStringLiteral("maxGenreLength")).toInt() == 255);
+        assert(controller.genreSuggestions(QStringLiteral("deep")).contains(QStringLiteral("Deep House")));
+        assert(controller.genreSuggestions(QStringLiteral("EEP h")).contains(QStringLiteral("Deep House")));
+        assert(controller.genreSuggestions(QStringLiteral("zzzz")).isEmpty());
+        assert(controller.genreSuggestions(QString(), 1).size() == 1);
+        assert(controller.genreSpelling(QStringLiteral("  deep HOUSE ")) == QStringLiteral("Deep House"));
+        assert(controller.genreSpelling(QStringLiteral("Deep House")).isEmpty() && "the stick's own spelling");
+        assert(controller.genreSpelling(QStringLiteral("Deep Houses")).isEmpty() && "another genre");
+        assert(controller.setGenre(pioneer, engine, file, QStringLiteral("T"), QStringLiteral("Deep House"),
+                                   QStringLiteral("deep HOUSE")));
+        assert(controller.stagedGenre(file) == QStringLiteral("deep HOUSE") && "written as typed");
+        controller.unstageGenre(file);
+        assert(!controller.hasStagedGenre(file));
+        std::cout << "case 8d (the genre editor's suggestions, spelling and exact staging) OK\n";
     }
 
     // 9. A save or an unplugged stick (invalidate()) while the read of the

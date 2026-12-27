@@ -1165,6 +1165,48 @@ public:
         return m_roots.last();
     }
 
+    // Gives export.pdb's track `trackId` on the stick at `stickRoot` the
+    // genre `genre`, a short ASCII one. With `damage`, then damages that
+    // genres row as tests/track_field_edit_change_test.cpp's case 32 does:
+    // a long ASCII header whose length is shorter than the header, so no
+    // reader gets through the genres table (#370).
+    Q_INVOKABLE bool setRekordboxGenre(const QString &stickRoot, int trackId, const QString &genre, bool damage)
+    {
+        const std::string pdb = stickRoot.toStdString() + "/PIONEER/rekordbox/export.pdb";
+        const std::string name = genre.toStdString();
+        try {
+            seabass::infrastructure::rekordbox::PdbRowWriter rows(pdb);
+            if (!rows.setTrackGenre(static_cast<std::uint32_t>(trackId), name) || !rows.commit()) {
+                return false;
+            }
+        } catch (const std::exception &) {
+            return false;
+        }
+        if (!damage) {
+            return true;
+        }
+        if (name.empty() || name.size() > 126) {
+            return false;
+        }
+        const auto path = seabass::pathFromUtf8(pdb);
+        std::string bytes;
+        {
+            std::ifstream in(path, std::ios::binary);
+            bytes.assign(std::istreambuf_iterator<char>(in), {});
+        }
+        const std::string named = std::string(1, static_cast<char>(((name.size() + 1) << 1) | 1)) + name;
+        const auto at = bytes.find(named);
+        if (at == std::string::npos || bytes.find(named, at + 1) != std::string::npos) {
+            return false;
+        }
+        bytes[at] = '\x40';
+        bytes[at + 1] = '\x01';
+        bytes[at + 2] = '\0';
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        out << bytes;
+        return static_cast<bool>(out);
+    }
+
     // A fixture that is a whole stick already (PIONEER, Engine Library,
     // Contents and whatever else it holds), copied as it is. The stick's
     // root, or empty on failure.

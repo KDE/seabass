@@ -155,6 +155,7 @@ struct StickPathIndex::Data
     bool engineUnwritable = false;
     WhoseRows whose;
     std::map<std::int64_t, std::optional<infrastructure::rekordbox::PdbRowWriter::TrackCommentCapacity>> comments;
+    std::vector<std::string> genreNames;
 };
 
 StickPathIndex buildStickPathIndex(const QString &pioneerRoot, const QString &enginePath)
@@ -235,8 +236,28 @@ StickPathIndex buildStickPathIndex(const QString &pioneerRoot, const QString &en
             }
         }
     }
+    {
+        std::set<std::string> names;
+        for (const IndexedCatalog *catalog : {&data.rekordbox, &data.oneLibrary, &data.engine}) {
+            for (std::size_t i = 0; i < catalog->genres.size(); ++i) {
+                if (catalog->genresReadable[i] && !catalog->genres[i].empty()) {
+                    names.insert(catalog->genres[i]);
+                }
+            }
+        }
+        data.genreNames.assign(names.begin(), names.end());
+        std::stable_sort(data.genreNames.begin(), data.genreNames.end(), [](const std::string &a, const std::string &b) {
+            return QString::fromStdString(a).compare(QString::fromStdString(b), Qt::CaseInsensitive) < 0;
+        });
+    }
     index.m_data = std::move(built);
     return index;
+}
+
+const std::vector<std::string> &StickPathIndex::genreNames() const
+{
+    static const std::vector<std::string> none;
+    return m_data ? m_data->genreNames : none;
 }
 
 TrackRows StickPathIndex::rowsFor(const std::string &filePath) const

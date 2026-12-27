@@ -117,6 +117,8 @@ public:
     // turned to another track: errorMessage says so, with why the last
     // refused staging was refused.
     Q_INVOKABLE void noteDroppedComment(const QString &title);
+    // The same for a genre (#370).
+    Q_INVOKABLE void noteDroppedGenre(const QString &title);
     Q_INVOKABLE void clearError() { setErrorMessage({}); }
 
     // Stars 1 to 5, or -1 for none; `original` is the value the stick has
@@ -159,6 +161,14 @@ public:
     Q_INVOKABLE void unstageGenre(const QString &filePath);
     // What setComment() makes of `text`.
     Q_INVOKABLE static QString cleanComment(const QString &text);
+    // The genres the stick's libraries hold that go with `typed` (#370):
+    // those that start with it first, then those that hold it, ignoring
+    // capitals, at most `most`. Empty before the stick is read.
+    Q_INVOKABLE QStringList genreSuggestions(const QString &typed, int most = 6) const;
+    // The stick's spelling of `typed` when exactly one genre on it is the
+    // same genre (application::sameGenre: capitals and blanks at the ends)
+    // and spelled otherwise; else empty. Offered, never put in its place.
+    Q_INVOKABLE QString genreSpelling(const QString &typed) const;
 
 signals:
     void pendingChanged();
