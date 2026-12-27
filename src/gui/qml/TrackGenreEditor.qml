@@ -110,9 +110,10 @@ Item {
     function offer() {
         const typed = field.text;
         const found = root.suggestFn !== null ? root.suggestFn(typed) : [];
-        // The field's own text is no suggestion.
-        root.suggestions = found.filter(name => name !== typed);
         root.spelling = root.spellingFn !== null && typed.trim().length > 0 ? root.spellingFn(typed) : "";
+        // The field's own text is no suggestion, nor the stick's spelling
+        // while its Use button offers it.
+        root.suggestions = found.filter(name => name !== typed && name !== root.spelling);
     }
     // A suggestion clicked: it is what the field holds now, as if typed.
     function take(name) {

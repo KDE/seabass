@@ -1401,8 +1401,13 @@ TestCase {
         const spelling = findChild(editor, "genreSpelling");
         tryVerify(() => spelling.visible, 5000, "the stick's spelling is offered");
         verify(spelling.text.indexOf("Zz Typed Genre") >= 0, spelling.text);
-        const offered = findChild(editor, "genreSuggestion0");
-        verify(offered !== null && offered.text === "Zz Typed Genre", "the stick's genre is suggested");
+        // Offered once, by the button: the list under it leaves the same
+        // name out.
+        for (let i = 0; i < 6; ++i) {
+            const offered = findChild(editor, "genreSuggestion" + i);
+            verify(offered === null || !offered.visible || offered.text !== "Zz Typed Genre",
+                   "the stick's spelling is not suggested again under its Use button");
+        }
         compare(field.text, "zz typed GENRE", "never swapped in");
         shot(env.panel, "370-genre-3-stick-spells");
         keyClick(Qt.Key_Return);
