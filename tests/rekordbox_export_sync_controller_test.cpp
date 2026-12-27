@@ -2490,6 +2490,47 @@ void testPlacesFollowTheirTrack()
     assert(ticked() == (Keys{"track:b", "member:7:b", "playlist:3", "playlist:7"}));
     tick("track:a", true);
     assert(ticked() == both && leftOut("tracksToAdd") == 0 && leftOut("membership") == 0);
+    // Nor does one answer for all bring it: a question whose answer needs it
+    // stays open for its own. An answer that writes nothing brings nothing.
+    {
+        const auto before = proposal;
+        for (const std::string name : {"a", "b"}) {
+            d::EngineUpdateConflict conflict;
+            conflict.header = header("playlist:asked-" + name, {}, false);
+            conflict.header.conflict = true;
+            conflict.rekordboxSide = "Add";
+            conflict.engineSide = "Leave";
+            d::MembershipEdit place;
+            place.header = header(conflict.header.key, {"track:" + name}, false);
+            place.pathKey = name;
+            conflict.rekordboxChoice.emplace_back(place);
+            proposal.conflicts.push_back(conflict);
+        }
+        const auto answeredAlike = [&model] {
+            std::map<std::string, bool> answered;
+            for (const Row &row : model.rows()) {
+                if (row.section == Section::Conflicts) {
+                    answered[row.header.key] = !row.resolvedSide.isEmpty();
+                }
+            }
+            return answered;
+        };
+        fresh();
+        model.resolveAllConflicts(true);
+        assert((answeredAlike() == std::map<std::string, bool>{{"playlist:asked-a", false}, {"playlist:asked-b", true}}));
+        assert(ticked().count("track:b") && !ticked().count("track:a"));
+        for (std::size_t i = 0; i < model.rows().size(); ++i) {
+            if (model.rows()[i].section == Section::Conflicts && model.rows()[i].header.key == "playlist:asked-a") {
+                assert(model.resolveConflict(static_cast<int>(i), true));
+                break;
+            }
+        }
+        assert(ticked().count("track:a") && "its own answer brings it");
+        fresh();
+        model.resolveAllConflicts(false);
+        assert((answeredAlike() == std::map<std::string, bool>{{"playlist:asked-a", true}, {"playlist:asked-b", true}}));
+        proposal = before;
+    }
     deleted(1);
     for (auto &create : proposal.playlistsToCreate) {
         create.header.forDeletedTrack = true;

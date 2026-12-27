@@ -1730,17 +1730,19 @@ bool RekordboxExportSyncListModel::clearResolution(int rowIndex)
 void RekordboxExportSyncListModel::resolveAllConflicts(bool rekordboxSide)
 {
     // Not one changed on the stick since it was answered, nor one whose
-    // answer would tick such a row (#425).
-    const std::set<std::string> leftOut = keysLeftOut(false);
+    // answer would tick such a row (#425) or bring a track the DJ deleted:
+    // those wait for an answer of their own.
+    const std::set<std::string> leftOut = keysLeftOut(true);
     const auto bringsMarked = [&](const domain::EngineUpdateConflict *conflict) {
         const auto needsMarked = [&](const domain::EngineUpdateItemHeader &header) {
             return std::any_of(header.dependsOn.begin(), header.dependsOn.end(),
                                [&](const std::string &key) { return leftOut.count(key) != 0; });
         };
         const auto &choice = rekordboxSide ? conflict->rekordboxChoice : conflict->engineChoice;
-        return needsMarked(conflict->header)
-            || std::any_of(choice.begin(), choice.end(),
-                           [&](const EngineUpdateEdit &edit) { return needsMarked(headerOf(edit)); });
+        return !choice.empty()
+            && (needsMarked(conflict->header)
+                || std::any_of(choice.begin(), choice.end(),
+                               [&](const EngineUpdateEdit &edit) { return needsMarked(headerOf(edit)); }));
     };
     std::vector<int> uids;
     for (const auto &row : m_rows) {
