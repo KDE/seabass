@@ -398,6 +398,14 @@ std::string previewSection(const char *fourcc, const std::string &body, std::uin
 
 }  // namespace
 
+std::string anlzPathSection(const std::string &trackPath)
+{
+    if (trackPath.empty() || trackPath.front() != '/') {
+        throw std::invalid_argument("track path must start with '/': \"" + trackPath + "\"");
+    }
+    return pathSection(trackPath);
+}
+
 NewAnlzFiles buildAnlzFiles(const NewAnlzInput &input)
 {
     if (input.trackPath.empty() || input.trackPath.front() != '/') {

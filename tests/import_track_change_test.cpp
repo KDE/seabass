@@ -24,6 +24,9 @@
 //    stick as it was, byte for byte;
 // 10. an analysis file names a track's place when its PPTH spells it,
 //    padded with zeros or decomposed, and not when it spells another;
+//    10b (#509): one naming the place the file had before it was found
+//    moved or respelled is told from another file's, and its path is
+//    written anew for a copy;
 // 11. the files an import makes beside its audio file (analysis files,
 //    cover pictures, Engine's artwork) are noted for Undo in one manifest
 //    write per track, and a failed save or an Undo still takes every one
@@ -60,6 +63,7 @@
 #include <sys/stat.h>
 #endif
 
+#include "application/path_key.hpp"
 #include "domain/imported_track.hpp"
 #include "gui/edit/changes/analysis_ledger_record.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
@@ -695,6 +699,71 @@ int main(int argc, char **argv)
                && "a path one character longer than what is left is refused");
         assert(anlzNamesPlace(setField(named, 12, pathBytes), composed) && "the exact length still passes");
         std::cout << "case 10 (a padded or decomposed PPTH names its place; another name does not) OK\n";
+    }
+
+    // 10b. (#509) Whose analysis files are that name another place than the
+    //     track's, and the copy's path written anew.
+    {
+        const fs::path root = computer / "STICK509";
+        fs::remove_all(root);
+        const auto put = [&](const std::string &place) {
+            const fs::path file = root / pathFromUtf8(place.substr(1));
+            fs::create_directories(file.parent_path());
+            std::ofstream(file, std::ios::binary) << place;
+        };
+        const std::string place = "/Contents/New/t.flac";
+        const std::string dat = "/PIONEER/USBANLZ/P001/00000001/ANLZ0000.DAT";
+        put(place);
+        infrastructure::rekordbox::NewAnlzInput input;
+        input.trackPath = "/Contents/Old/t.flac";
+        input.durationMs = 20000.0;
+        input.sampleRateHz = 44100;
+        const auto files = infrastructure::rekordbox::buildAnlzFiles(input);
+        const auto ownerOf = [&](const std::string &named, const ListedPlaces *listed) {
+            return anlzOwner(datNaming(named), place, pathToUtf8(root), dat, listed);
+        };
+        ListedPlaces listed;
+        listed.places.insert(application::normalizedPathKey(place));
+        listed.analysisFiles[application::normalizedPathKey(dat)] = 1;
+        assert(ownerOf(place, &listed) == AnlzOwner::ThisPlace);
+        assert(anlzOwner(files.ext, place, pathToUtf8(root), dat, &listed) == AnlzOwner::FormerPlace
+               && "a place where nothing is and no row points: the file had it before");
+        assert(ownerOf("/Contents/Old/t.flac", nullptr) == AnlzOwner::CannotTell && "not without the rows");
+        ListedPlaces another = listed;
+        another.places.insert(application::normalizedPathKey("/Contents/Old/t.flac"));
+        assert(ownerOf("/Contents/Old/t.flac", &another) == AnlzOwner::AnotherFile && "a row of another track there");
+        ListedPlaces shared = listed;
+        shared.analysisFiles[application::normalizedPathKey(dat)] = 2;
+        assert(ownerOf("/Contents/Old/t.flac", &shared) == AnlzOwner::AnotherFile
+               && "another track's rows name the same analysis files");
+        put("/Contents/Kept/t.flac");
+        assert(ownerOf("/Contents/Kept/t.flac", &listed) == AnlzOwner::AnotherFile && "a file no row names is there");
+        assert(ownerOf("/Contents/New/../Old/t.flac", &listed) == AnlzOwner::AnotherFile && "no way out of the place");
+        assert(ownerOf("/Contents/Old/a:t.flac", &listed) == AnlzOwner::AnotherFile && "no colon");
+        assert(ownerOf("/Contents\\Old\\t.flac", &listed) == AnlzOwner::AnotherFile && "no backslash");
+        assert(ownerOf("Contents/Old/t.flac", &listed) == AnlzOwner::AnotherFile && "only from the root");
+        assert(ownerOf("/Contents/new/T.flac", nullptr) == AnlzOwner::FormerPlace
+               && "another spelling of its own name, no file of its own: the rows are not needed");
+        put("/Contents/New/T.flac");
+        assert(ownerOf("/Contents/New/T.flac", &listed) == AnlzOwner::AnotherFile && "that spelling a file of its own");
+
+        const std::optional<std::string> renamed = withAnlzPlace(files.dat, place);
+        assert(renamed && anlzNamesPlace(*renamed, place) && !anlzNamesPlace(*renamed, input.trackPath));
+        const auto before = infrastructure::rekordbox::AnlzFile::fromBytes(files.dat, "built");
+        const auto after = infrastructure::rekordbox::AnlzFile::fromBytes(*renamed, "renamed");
+        assert(before.sections.size() == after.sections.size());
+        for (size_t i = 0; i < before.sections.size(); ++i) {
+            assert(before.sections[i].fourcc == after.sections[i].fourcc);
+            assert((before.sections[i].fourcc == 0x50505448 || before.sections[i].rawBytes == after.sections[i].rawBytes)
+                   && "every section but the path as it was");
+        }
+        infrastructure::rekordbox::NewAnlzInput there = input;
+        there.trackPath = place;
+        assert(*renamed == infrastructure::rekordbox::buildAnlzFiles(there).dat && "as if built for the place");
+        assert(withAnlzPlace(files.twoEx, "/Contents/\xc3\x89lan.flac").has_value());
+        assert(!withAnlzPlace(files.dat, "Contents/t.flac") && "a place from the root only");
+        assert(!withAnlzPlace("not an analysis file", place));
+        std::cout << "case 10b (an earlier place of the file, or another file's: told apart; the copy's path written) OK\n";
     }
 
     // 11. A track with every file an import makes beside its audio file:

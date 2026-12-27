@@ -456,10 +456,39 @@ playlist_export_rules::EngineMainCueUntouched mainCueLookupOf(const QString &eng
     };
 }
 
+// What the libraries of a stick name, its tracks `tracks` (collapsed), its
+// root `rootText` (generic): the places of their files and their analysis
+// files, for anlzOwner() (#509).
+std::shared_ptr<const ListedPlaces> listedPlacesOf(const std::vector<domain::Track> &tracks, const std::string &rootText)
+{
+    auto listed = std::make_shared<ListedPlaces>();
+    for (const domain::Track &track : tracks) {
+        if (const std::string place = placeUnder(track.filePath, rootText); !place.empty()) {
+            listed->places.insert(application::normalizedPathKey("/" + place));
+        }
+        // Each analysis file once per track, however many of its rows name it.
+        std::set<std::string> analysisFiles;
+        if (!track.analysisFile.empty()) {
+            analysisFiles.insert(application::normalizedPathKey(track.analysisFile));
+        }
+        for (const domain::CatalogRowRef &row : track.catalogRows) {
+            if (!row.analysisFile.empty()) {
+                analysisFiles.insert(application::normalizedPathKey(row.analysisFile));
+            }
+        }
+        for (const std::string &file : analysisFiles) {
+            ++listed->analysisFiles[file];
+        }
+    }
+    return listed;
+}
+
 StickTrackSource stickSourceOf(const domain::Track &track, const QString &pioneerRoot, const QString &enginePath,
-                               const playlist_export_rules::EngineMainCueUntouched &untouched)
+                               const playlist_export_rules::EngineMainCueUntouched &untouched,
+                               std::shared_ptr<const ListedPlaces> listed)
 {
     StickTrackSource source;
+    source.listed = std::move(listed);
     const domain::CatalogRowRef *rekordbox = rowIn(track, "rekordbox");
     const domain::CatalogRowRef *oneLibrary = rowIn(track, "onelibrary");
     const domain::CatalogRowRef *engine = rowIn(track, "engine");
@@ -497,7 +526,7 @@ StickTrackSource stickSourceOf(const domain::Track &track, const QString &pionee
 
 // Why A's analysis files of a track cannot go with it to `stickPath`
 // ("/Contents/..."), read and tested as the save reads and tests them
-// (ImportTrackChange, anlzNamesPlace): empty when they can, or when there
+// (ImportTrackChange, anlzOwner()): empty when they can, or when there
 // are none to take. The save would refuse the track, and with it the
 // whole batch, so the row says so now.
 std::string analysisRefusal(const StickTrackSource &source, const std::string &stickPath, std::uint64_t audioBytes)
@@ -515,8 +544,22 @@ std::string analysisRefusal(const StickTrackSource &source, const std::string &s
     if (!read || !read->anlzFiles.contains("DAT")) {
         return {};
     }
+    const std::string root = source.stickRoot();
     for (const auto &[extension, bytes] : read->anlzFiles) {
-        if (!anlzNamesPlace(bytes, stickPath)) {
+        switch (anlzOwner(bytes, stickPath, root, source.analysisFile, source.listed.get())) {
+        case AnlzOwner::ThisPlace:
+            break;
+        case AnlzOwner::FormerPlace:
+            // The place the file had before it was found moved (#509): the
+            // copy names the place it has now, if it can be written.
+            if (!withAnlzPlace(bytes, stickPath)) {
+                return "its analysis file (" + extension + ") on this stick names the place its file had before, and "
+                       "Seabass cannot write the new one into the copy";
+            }
+            break;
+        case AnlzOwner::CannotTell:
+            return "whether its analysis file (" + extension + ") on this stick is its own could not be checked";
+        case AnlzOwner::AnotherFile:
             return "its analysis file (" + extension + ") on this stick is of another file than " + stickPath;
         }
     }
@@ -852,10 +895,12 @@ StickSourceMoment::Tracks tracksNow(const std::string &libraryPath, const std::v
         return tracks;
     }
     const auto untouched = mainCueLookupOf(enginePath, true);
-    for (const domain::Track &track : application::collapseCatalogRows(allRows(read.catalogs))) {
+    const std::vector<domain::Track> all = application::collapseCatalogRows(allRows(read.catalogs));
+    const auto listed = listedPlacesOf(all, pathToGenericUtf8(pathFromUtf8(libraryPath).parent_path()));
+    for (const domain::Track &track : all) {
         cancel.throwIfCancelled();
         tracks.byFile[application::normalizedPathKey(track.filePath)].emplace_back(
-            track.filePath, stickSourceOf(track, pioneerRoot, enginePath, untouched));
+            track.filePath, stickSourceOf(track, pioneerRoot, enginePath, untouched, listed));
     }
     return tracks;
 }
@@ -1036,6 +1081,7 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
     }
 
     const std::vector<domain::Track> sourceTracks = application::collapseCatalogRows(allRows(source.catalogs));
+    const std::shared_ptr<const ListedPlaces> listedOnSource = listedPlacesOf(sourceTracks, sourceRootText);
     const std::vector<domain::Track> targetTracks = application::collapseCatalogRows(allRows(target.catalogs));
     // Two files can share a path key (#432), so a key holds each of its own.
     std::map<std::string, std::vector<std::size_t>> sourceByKey;
@@ -1581,7 +1627,7 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
             continue;
         }
         cancel.throwIfCancelled();
-        const StickTrackSource from = stickSourceOf(*sourceTrackOf.at(file), sourcePioneer, sourceEngine, untouched);
+        const StickTrackSource from = stickSourceOf(*sourceTrackOf.at(file), sourcePioneer, sourceEngine, untouched, listedOnSource);
         if (formats.count("engine") > 0 && domain::anyCueAtAGuess(domain::withoutJunkCues(from.cues))) {
             notCopied[file] =
                 std::string(CuesWithoutAPlace) + ". Check that the file plays, then export the playlist again";
@@ -1751,7 +1797,7 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
         if (track == sourceTrackOf.end()) {
             return std::nullopt;
         }
-        StickTrackSource from = stickSourceOf(*track->second, sourcePioneer, sourceEngine, untouched);
+        StickTrackSource from = stickSourceOf(*track->second, sourcePioneer, sourceEngine, untouched, listedOnSource);
         from.moment = moment;
         const auto stamp = moment->analysisFiles.find(from.analysisFile);
         from.analysisStamp = from.analysisFile.empty()              ? std::string()

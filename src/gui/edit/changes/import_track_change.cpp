@@ -820,17 +820,11 @@ domain::ImportedTrack withShorterComment(domain::ImportedTrack track, size_t cha
     return track;
 }
 
-bool anlzNamesPlace(const std::string &datBytes, const std::string &stickPath)
+std::optional<std::string> anlzPlaceOf(const std::string &datBytes)
 {
     // PPTH holds the path as UTF-16 big-endian, ended by a zero; a file
     // may carry more zeros after it, which are padding, not part of the
-    // name. The name is compared whole and case for case, both sides in
-    // Unicode's composed form (NFC): a stick made on a Mac may spell an
-    // accented letter decomposed in one place and composed in the other.
-    // A path that is only the start of the one written does not pass.
-    if (stickPath.empty()) {
-        return false;
-    }
+    // name.
     // The section: its tag, the header's length, the section's, the
     // path's (its bytes and the NUL's), then the path.
     const size_t at = datBytes.find("PPTH");
@@ -842,7 +836,7 @@ bool anlzNamesPlace(const std::string &datBytes, const std::string &stickPath)
         return value;
     };
     if (at == std::string::npos || datBytes.size() < at + 16) {
-        return false;
+        return std::nullopt;
     }
     const std::uint32_t header = u32(at + 4);
     const std::uint32_t length = u32(at + 12);
@@ -850,7 +844,7 @@ bool anlzNamesPlace(const std::string &datBytes, const std::string &stickPath)
     // file may name a header or a path longer than the bytes it has.
     const size_t left = datBytes.size() - at;
     if (header < 16 || length < 2 || length % 2 != 0 || header > left || length > left - header) {
-        return false;
+        return std::nullopt;
     }
     std::u16string units;
     units.reserve(length / 2);
@@ -861,17 +855,143 @@ bool anlzNamesPlace(const std::string &datBytes, const std::string &stickPath)
     }
     // At least the terminating zero, then only zeros after the name.
     if (units.back() != u'\0') {
-        return false;
+        return std::nullopt;
     }
     while (!units.empty() && units.back() == u'\0') {
         units.pop_back();
     }
     if (units.empty() || units.find(u'\0') != std::u16string::npos) {
+        return std::nullopt;
+    }
+    return QString::fromUtf16(units.data(), static_cast<qsizetype>(units.size())).toStdString();
+}
+
+bool anlzNamesPlace(const std::string &datBytes, const std::string &stickPath)
+{
+    // The name is compared whole and case for case, both sides in
+    // Unicode's composed form (NFC): a stick made on a Mac may spell an
+    // accented letter decomposed in one place and composed in the other.
+    // A path that is only the start of the one written does not pass.
+    if (stickPath.empty()) {
         return false;
     }
-    const QString written = QString::fromUtf16(units.data(), static_cast<qsizetype>(units.size()));
-    const QString wanted = QString::fromStdString(stickPath);
-    return written.normalized(QString::NormalizationForm_C) == wanted.normalized(QString::NormalizationForm_C);
+    const std::optional<std::string> written = anlzPlaceOf(datBytes);
+    if (!written) {
+        return false;
+    }
+    return QString::fromStdString(*written).normalized(QString::NormalizationForm_C)
+           == QString::fromStdString(stickPath).normalized(QString::NormalizationForm_C);
+}
+
+namespace
+{
+// Whether `place` ("/Contents/...") is a plain path below a stick's root:
+// a leading slash, no empty part, no "." or "..", no backslash or colon
+// (neither is a name's on FAT32 or exFAT, and either would read as a
+// separator or a drive on Windows).
+bool plainPlaceOnStick(const std::string &place)
+{
+    if (place.size() < 2 || place.front() != '/' || place.find_first_of("\\:") != std::string::npos) {
+        return false;
+    }
+    size_t from = 1;
+    while (from <= place.size()) {
+        const size_t to = std::min(place.find('/', from), place.size());  // path-ok: a file's place on the stick
+        const std::string part = place.substr(from, to - from);
+        if (part.empty() || part == "." || part == "..") {
+            return false;
+        }
+        from = to + 1;
+    }
+    return true;
+}
+}  // namespace
+
+AnlzOwner anlzOwner(const std::string &bytes, const std::string &stickPath, const std::string &stickRoot,
+                    const std::string &analysisFile, const ListedPlaces *listed)
+{
+    if (anlzNamesPlace(bytes, stickPath)) {
+        return AnlzOwner::ThisPlace;
+    }
+    const std::optional<std::string> named = anlzPlaceOf(bytes);
+    if (!named || !plainPlaceOnStick(*named) || !plainPlaceOnStick(stickPath) || stickRoot.empty()) {
+        return AnlzOwner::AnotherFile;
+    }
+    // Rows of another track name these very files: whose they are, their
+    // place no longer tells.
+    if (listed != nullptr) {
+        const auto sharing = listed->analysisFiles.find(application::normalizedPathKey(analysisFile));
+        if (sharing != listed->analysisFiles.end() && sharing->second > 1) {
+            return AnlzOwner::AnotherFile;
+        }
+    }
+    const fs::path root = pathFromUtf8(stickRoot);
+    const std::string there = pathToUtf8(root / pathFromUtf8(named->substr(1)));
+    const std::string file = pathToUtf8(root / pathFromUtf8(stickPath.substr(1)));
+    if (application::normalizedPathKey(*named) == application::normalizedPathKey(stickPath)) {
+        // The same name spelled another way: the file's own old spelling,
+        // unless that spelling opens a file of its own.
+        infrastructure::paths::FolderNames folders;
+        const std::optional<bool> same = infrastructure::paths::isRowOfFile(there, file, folders);
+        if (!same) {
+            return AnlzOwner::CannotTell;
+        }
+        return *same ? AnlzOwner::FormerPlace : AnlzOwner::AnotherFile;
+    }
+    // Another name: the place the file had, where nothing is now and no
+    // row names a file. Not known without the rows.
+    if (listed == nullptr) {
+        return AnlzOwner::CannotTell;
+    }
+    if (listed->places.count(application::normalizedPathKey(*named)) > 0) {
+        return AnlzOwner::AnotherFile;
+    }
+    const infrastructure::Looked looked = infrastructure::lookAt(pathFromUtf8(there));
+    if (looked.cannotTell()) {
+        return AnlzOwner::CannotTell;
+    }
+    return looked.notThere() ? AnlzOwner::FormerPlace : AnlzOwner::AnotherFile;
+}
+
+std::optional<std::string> withAnlzPlace(const std::string &bytes, const std::string &stickPath)
+{
+    constexpr std::uint32_t Ppth = 0x50505448;  // "PPTH"
+    try {
+        infrastructure::rekordbox::AnlzFile file =
+            infrastructure::rekordbox::AnlzFile::fromBytes(bytes, "an analysis file to copy");
+        const std::string section = infrastructure::rekordbox::anlzPathSection(stickPath);
+        bool named = false;
+        for (infrastructure::rekordbox::AnlzRawSection &one : file.sections) {
+            if (one.fourcc == Ppth) {
+                one.rawBytes = section;
+                named = true;
+            }
+        }
+        if (!named) {
+            return std::nullopt;
+        }
+        std::string renamed = file.toBytes();
+        // Read back as a player would: a whole file, naming that place.
+        (void)infrastructure::rekordbox::AnlzFile::fromBytes(renamed, "an analysis file to copy");
+        if (!anlzNamesPlace(renamed, stickPath)) {
+            return std::nullopt;
+        }
+        return renamed;
+    } catch (const std::exception &) {
+        return std::nullopt;
+    }
+}
+
+std::string StickTrackSource::stickRoot() const
+{
+    if (pioneerRoot.empty()) {
+        return {};
+    }
+    fs::path folder = pathFromUtf8(pioneerRoot);
+    if (!folder.has_filename()) {
+        folder = folder.parent_path();  // "/media/X/PIONEER/"
+    }
+    return pathToUtf8(folder.parent_path());
 }
 
 std::string ImportTrackChange::ledgerStickRoot() const
@@ -1080,7 +1200,7 @@ void noteCancelledRead(SaveContext &ctx)
 constexpr const char *LeftOutKey = "track-import-left-out";
 
 // The analysis files of a track on another stick as they were read and
-// checked (anlzNamesPlace), by their extension ("DAT", "EXT", "2EX"): what
+// checked (anlzOwner()), by their extension ("DAT", "EXT", "2EX"): what
 // the grid and the waveforms are taken from, rather than the files there
 // read once more, by then perhaps another track's (#342).
 class KeptAnlzFiles : public infrastructure::rekordbox::AnlzByteSource
@@ -1579,16 +1699,57 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
                              + ": the other stick names an analysis file it does not have; copied without one");
             stickAnlz.reset();
         } else {
-            for (const auto &[extension, bytes] : stickAnlz->anlzFiles) {
-                if (!anlzNamesPlace(bytes, track.stickPath)) {
+            // Files naming the place the track's file had before Library
+            // Health found it moved, or put its name's spelling right, are
+            // its own: the copy names the place it has now (#509). The
+            // other stick's files are not written.
+            const std::string sourceRoot = stickSource->stickRoot();
+            for (auto &[extension, bytes] : stickAnlz->anlzFiles) {
+                const AnlzOwner owner =
+                    anlzOwner(bytes, track.stickPath, sourceRoot, stickSource->analysisFile, stickSource->listed.get());
+                if (owner == AnlzOwner::ThisPlace) {
+                    continue;
+                }
+                std::optional<std::string> renamed;
+                if (owner == AnlzOwner::FormerPlace) {
+                    renamed = withAnlzPlace(bytes, track.stickPath);
+                }
+                if (renamed) {
+                    ctx.log().record(std::string(Label) + ": " + track.stickPath + ": its ." + extension
+                                     + " on the other stick names the place " + anlzPlaceOf(bytes).value_or("?")
+                                     + " the file had before; the copy names the place it has now");
+                    bytes = std::move(*renamed);
+                    continue;
+                }
+                if (owner == AnlzOwner::FormerPlace) {
                     if (moment) {
-                        return leaveOut(QStringLiteral("its analysis file on the stick it comes from is of another file"));
+                        return leaveOut(QStringLiteral("its analysis file on the stick it comes from names the place "
+                                                       "its file had before, and Seabass could not write the new one "
+                                                       "into the copy"));
                     }
                     return ChangeOutcome::failure(
-                        QStringLiteral("The analysis file %1 on the other stick is not the one of %2. Nothing was "
-                                       "imported.")
+                        QStringLiteral("The analysis file %1 on the other stick names the place %2 had before, and "
+                                       "Seabass could not write the new one into the copy. Nothing was imported.")
                             .arg(QString::fromStdString(extension), QString::fromStdString(track.stickPath)));
                 }
+                if (owner == AnlzOwner::CannotTell) {
+                    if (moment) {
+                        return leaveOut(QStringLiteral("whether its analysis file on the stick it comes from is its own "
+                                                       "could not be checked"));
+                    }
+                    return ChangeOutcome::failure(
+                        QStringLiteral("Seabass could not check whether the analysis file %1 on the other stick is the "
+                                       "one of %2. Nothing was imported. Check that the other stick is in, then save "
+                                       "again.")
+                            .arg(QString::fromStdString(extension), QString::fromStdString(track.stickPath)));
+                }
+                if (moment) {
+                    return leaveOut(QStringLiteral("its analysis file on the stick it comes from is of another file"));
+                }
+                return ChangeOutcome::failure(
+                    QStringLiteral("The analysis file %1 on the other stick is not the one of %2. Nothing was "
+                                   "imported.")
+                        .arg(QString::fromStdString(extension), QString::fromStdString(track.stickPath)));
             }
         }
     }

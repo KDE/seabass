@@ -12,6 +12,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -329,6 +330,17 @@ RekordboxAnalysisFiles rekordboxAnalysisFilesFor(const ImportAnalysis &analysis,
 
 struct StickSourceMoment;
 
+// What the libraries of another stick name (StickTrackSource::listed), for
+// anlzOwner(): application::normalizedPathKey() of every place
+// ("/Contents/...") a row names a file at, and of every analysis file
+// ("/PIONEER/USBANLZ/.../ANLZ0000.DAT") with the number of tracks whose
+// rows name it.
+struct ListedPlaces
+{
+    std::set<std::string> places;
+    std::map<std::string, int> analysisFiles;
+};
+
 // A track that comes from another stick rather than from the computer
 // (#347, Export Playlist to Another Stick): what that stick has of it
 // besides the audio file, which ImportTrackChange then carries over in
@@ -343,7 +355,9 @@ struct StickTrackSource
     // ("/PIONEER/USBANLZ/.../ANLZ0000.DAT"); empty where they name none.
     // Its .DAT, .EXT and .2EX are copied byte for byte: the grid, the
     // waveforms and rekordbox's cues are in them, and their PPTH names
-    // the file's place on the stick, which the copy keeps.
+    // the file's place on the stick, which the copy keeps; where it names
+    // the place the file had before (AnlzOwner::FormerPlace, #509), the
+    // copy names the place it has now.
     std::string analysisFile;
     // The other stick's Engine Library folder and the track's row there;
     // empty and -1 where it has none. The row's analysis (grid, overview,
@@ -378,6 +392,14 @@ struct StickTrackSource
     // analysisFilesStamp() of the analysis files, taken before the above
     // was read.
     std::string analysisStamp;
+    // What the other stick's libraries name, read with the above: what
+    // tells analysis files naming the place the file had before it was
+    // found moved from another file's (anlzOwner(), #509). Null where not
+    // read: such analysis files are then refused.
+    std::shared_ptr<const ListedPlaces> listed;
+
+    // The other stick's root, the folder above pioneerRoot.
+    std::string stickRoot() const;
 
     // `track` with the fields above put over its own.
     domain::ImportedTrack fieldsOver(domain::ImportedTrack track) const;
@@ -450,6 +472,50 @@ domain::ImportedTrack withShorterComment(domain::ImportedTrack track, size_t cha
 // form (NFC). A copy of it under another place would have the players
 // look for another file.
 bool anlzNamesPlace(const std::string &datBytes, const std::string &stickPath);
+
+// Whose an analysis file of a track on another stick is (anlzOwner()).
+enum class AnlzOwner {
+    // Its PPTH spells the track's place (anlzNamesPlace()).
+    ThisPlace,
+    // Its PPTH spells the place the track's file had before Library Health
+    // found it moved, or put the spelling of its name right (#509): the
+    // rows name the file where it is now, the analysis files keep the old
+    // place. A copy of them names the new one (withAnlzPlace()).
+    FormerPlace,
+    // Its PPTH spells the place of another file, or none.
+    AnotherFile,
+    // Whether the place it spells holds another file cannot be told.
+    CannotTell,
+};
+
+// Whose the analysis file `bytes` is, of the analysis files `analysisFile`
+// that the rows of the track at `stickPath` name on the stick at
+// `stickRoot`. That a row of the track names it is what makes it the
+// track's at all; the place its PPTH spells tells it apart from the
+// analysis of another file:
+// - the same name spelled otherwise (application::normalizedPathKey()
+//   alike: only the case, or how an accent is stored, differs):
+//   FormerPlace where that spelling opens no other file there
+//   (paths::isRowOfFile()), AnotherFile where it does, CannotTell where
+//   that cannot be told;
+// - another name: FormerPlace where nothing is at that place and no row of
+//   `listed` names a file there, AnotherFile where something is or a row
+//   does, CannotTell where the place cannot be looked at or `listed` is
+//   null.
+// AnotherFile also where `listed` has another track's rows naming
+// `analysisFile` too, and for a place that is not a plain path below the
+// stick's root ("..", a backslash, a colon).
+AnlzOwner anlzOwner(const std::string &bytes, const std::string &stickPath, const std::string &stickRoot,
+                    const std::string &analysisFile, const ListedPlaces *listed);
+
+// `bytes`, an analysis file, with its PPTH naming `stickPath`, every other
+// section as it was; nullopt where `bytes` is no analysis file with a
+// PPTH, or `stickPath` cannot be written into one.
+std::optional<std::string> withAnlzPlace(const std::string &bytes, const std::string &stickPath);
+
+// The place an analysis file's PPTH spells, zeros after it taken off, as
+// UTF-8; nullopt where it has none, or a broken one.
+std::optional<std::string> anlzPlaceOf(const std::string &bytes);
 
 // Why a track of another stick is left out whose only cues were read at a
 // guessed sample rate (domain::anyCueAtAGuess(), #433).
@@ -543,7 +609,8 @@ public:
     // and waveforms of its analysis files), and writes no ledger entry:
     // the analysis is not one Seabass made here. Not with setAnalysis().
     // A .DAT whose PPTH names another place than track().stickPath fails
-    // the change before anything is written. Nothing is written to the
+    // the change before anything is written, unless it is the place the
+    // file had before (anlzOwner()): the copy then names track().stickPath. Nothing is written to the
     // other stick. The file's size and time are noted here, when it is
     // staged: a file another size or time at the save (a restore of that
     // stick, another program) fails the change before anything is read,

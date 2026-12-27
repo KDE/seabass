@@ -90,6 +90,12 @@ struct NewAnlzFiles
 // the caller cuts it to the track if it wants that.
 NewAnlzFiles buildAnlzFiles(const NewAnlzInput &input);
 
+// The PPTH section buildAnlzFiles() writes for `trackPath` (as
+// NewAnlzInput::trackPath), the same in all three files. Throws
+// std::invalid_argument on a path that is empty, not absolute, not UTF-8
+// or with a NUL in it.
+std::string anlzPathSection(const std::string &trackPath);
+
 // Where a new track's files go: "/PIONEER/USBANLZ/Pxxx/xxxxxxxx/ANLZ0000.DAT",
 // as export.pdb's analyze_path spells it.
 //
