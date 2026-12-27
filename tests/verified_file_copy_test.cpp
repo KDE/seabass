@@ -7,7 +7,9 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cerrno>
 #include <chrono>
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -18,6 +20,7 @@
 
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/hashing/sha256.hpp"
+#include "infrastructure/stick_backup/posix_archive_file.hpp"
 #include "infrastructure/track_import/verified_file_copy.hpp"
 #include "scratch_path.hpp"
 
@@ -306,6 +309,31 @@ int main()
         assert(fs::is_symlink(fs::symlink_status(leftoverOf(album / "link.mp3"))));
 #endif
         std::cout << "case 9 (leftovers swept from the folder named, and nothing else) OK\n";
+    }
+
+    // 9b. A large file is sent on to the stick every megabyte while it is
+    //     copied, a small one never (#525); a stick that refuses it then
+    //     stops the copy, says so and is left as it was.
+    {
+        namespace stick_backup = seabass::infrastructure::stick_backup;
+        std::size_t settled = 0;
+        int refuse = 0;
+        stick_backup::archiveSettleFailsForTesting() = [&] { return ++settled == 2 ? refuse : 0; };
+        const std::string large = pattern((std::size_t{3} << 20) + 1000);
+        write(computer / "large.wav", large);
+        write(computer / "small.mp3", pattern((std::size_t{1} << 20) - 1));
+        const FileCopyResult small = copyFileVerified(computer / "small.mp3", stick / "Sent" / "small.mp3", {});
+        assert(small.copied && settled == 0);
+        const FileCopyResult whole = copyFileVerified(computer / "large.wav", stick / "Sent" / "large.wav", {});
+        assert(whole.copied && settled == 3);
+        assert(read(stick / "Sent" / "large.wav") == large);
+        settled = 0;
+        refuse = EIO;
+        const FileCopyResult refused = copyFileVerified(computer / "large.wav", stick / "Refused" / "large.wav", {});
+        stick_backup::archiveSettleFailsForTesting() = {};
+        assert(!refused.copied && settled == 2 && refused.error.find("large.wav") != std::string::npos);
+        assert(filesUnder(stick / "Refused").empty() && !fs::exists(stick / "Refused"));
+        std::cout << "case 9b (a large file is sent on as it is copied, and a refusal stops it) OK\n";
     }
 
 #if !defined(_WIN32)

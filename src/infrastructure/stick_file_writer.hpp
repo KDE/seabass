@@ -30,9 +30,9 @@ namespace seabass::infrastructure
 //   - The close comes later, on another thread (closeLater()): on a FAT stick
 //     mounted with "flush" each close waits a tenth of a second.
 //
-// It flushes nothing: whoever writes the files flushes them together, with
-// a LateCloses that names those whose close failed. Not for a database and
-// its logs, nor for a file that must be whole at its name after a pull:
+// It flushes nothing by itself: whoever writes the files flushes them
+// together, with a LateCloses that names those whose close failed. Not for
+// a database and its logs, nor for a file that must be whole at its name after a pull:
 // those go through the durable writes.
 class StickFileWriter
 {
@@ -51,6 +51,9 @@ public:
     StickFileWriter &operator=(const StickFileWriter &) = delete;
 
     void append(std::span<const std::byte> bytes);
+    // Everything so far on the medium before this returns, for a file that
+    // no flush of several files follows.
+    void barrier() { m_file->barrier(); }
     // Everything is written: hands the file over to be closed. It can be
     // read, renamed and given its time right after. On Windows, where an
     // open file cannot be renamed, it is closed on return.

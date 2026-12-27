@@ -25,6 +25,7 @@
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/posix_archive_file.hpp"
+#include "infrastructure/stick_file_writer.hpp"
 
 namespace seabass::infrastructure::track_import
 {
@@ -176,16 +177,11 @@ FileCopyResult copy(const fs::path &source, const fs::path &destination, const F
         const std::uint64_t size = in.size();
         hashing::Sha256 hasher;
         bool cancelled = false;
-        // What closeLater() is told the file starts with.
-        std::string firstBytes;
         {
-            PosixArchiveFile out(longPathSafe(temp), PosixArchiveFile::OpenMode::ReadWrite);
             // The temporary file starts empty whatever the remove above
-            // did: ReadWrite opens without truncating, and bytes appended
-            // after a leftover's would be a file with the wrong start
-            // (restore_stick_backup.cpp's writeEntry, for the same file
-            // class, says how that went unnoticed there).
-            out.truncate(0);
+            // did. A large file is sent on to the stick as it is copied,
+            // and closed later, as a restore's are (#525).
+            StickFileWriter out(longPathSafe(temp), pathToUtf8(destination));
             for (std::uint64_t offset = 0; offset < size;) {
                 if (options.cancel.cancelled()) {
                     cancelled = true;
@@ -193,9 +189,6 @@ FileCopyResult copy(const fs::path &source, const fs::path &destination, const F
                 }
                 const std::size_t piece = static_cast<std::size_t>(std::min<std::uint64_t>(buffer.size(), size - offset));
                 in.readAt(offset, std::span<std::byte>(buffer.data(), piece));
-                if (offset == 0) {
-                    firstBytes.assign(reinterpret_cast<const char *>(buffer.data()), std::min<std::size_t>(piece, 16));
-                }
                 out.append(std::span<const std::byte>(buffer.data(), piece));
                 hasher.update(std::span<const std::byte>(buffer.data(), piece));
                 offset += piece;
@@ -207,18 +200,9 @@ FileCopyResult copy(const fs::path &source, const fs::path &destination, const F
                 if (options.flushEach) {
                     out.barrier();
                 }
-#if !defined(_WIN32)
                 // Flushed, or to be flushed with the others by the caller
-                // (flushEach): the close may come later and on another
-                // thread (closeLater() says why on a FAT stick that is
-                // worth it).
-                // The read-back below opens its own descriptor. The name
-                // is made first: the order a call's arguments are worked
-                // out in is not fixed, and a name that throws after the
-                // release would lose the descriptor.
-                const std::string destinationName = pathToUtf8(destination);
-                closeLater(out.releaseFd(), destinationName, firstBytes);
-#endif
+                // (flushEach). The read-back below opens its own descriptor.
+                out.finish();
             }
         }
         if (cancelled) {
