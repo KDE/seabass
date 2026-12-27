@@ -641,6 +641,25 @@ bool engineCuesStayBehind(const domain::Track &track, const EngineMainCueUntouch
            && holdsCuesADjSet(*engine, untouched) && !domain::anyCueAtAGuess(cuesToTake(track, untouched));
 }
 
+std::string namesUnreadWarning(const std::vector<std::string> &titles)
+{
+    constexpr std::size_t Named = 10;
+    std::string names;
+    for (std::size_t i = 0; i < titles.size() && i < Named; ++i) {
+        names += (i == 0 ? "\"" : ", \"") + titles[i] + "\"";
+    }
+    if (titles.size() > Named) {
+        names += " and " + std::to_string(titles.size() - Named) + " more";
+    }
+    const std::string remedy = " Export your library from rekordbox again first.";
+    if (titles.size() == 1) {
+        return "The artist, album or key of " + names
+               + " could not be read from export.pdb, so it may go to the other stick without them." + remedy;
+    }
+    return "The artist, album or key of " + std::to_string(titles.size()) + " tracks could not be read from export.pdb ("
+           + names + "), so they may go to the other stick without them." + remedy;
+}
+
 std::string engineCuesStayBehindWarning(const std::vector<std::string> &titles)
 {
     constexpr std::size_t Named = 10;
@@ -1652,6 +1671,19 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
         }
         if (!behind.empty()) {
             prepared.warnings.push_back(playlist_export_rules::engineCuesStayBehindWarning(behind));
+        }
+    }
+    {
+        std::vector<std::string> unread;
+        for (const Row &row : prepared.rows) {
+            const bool copying = row.status == Row::Status::Copy || (row.status == Row::Status::Unsure && row.choice == "copy");
+            if (const auto track = sourceTrackOf.find(row.sourceFile);
+                copying && track != sourceTrackOf.end() && track->second->namesUnread) {
+                unread.push_back(track->second->title);
+            }
+        }
+        if (!unread.empty()) {
+            prepared.warnings.push_back(playlist_export_rules::namesUnreadWarning(unread));
         }
     }
     if (prepared.openQuestions > 0 || !prepared.fits || !playlist) {

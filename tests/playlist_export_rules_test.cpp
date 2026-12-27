@@ -463,6 +463,23 @@ void cuesOfTheLibraryThatPlacesThem()
     std::cout << "Engine cues that stay behind are said OK\n";
 }
 
+// #506: tracks to copy whose artist, album or key export.pdb could not
+// read are named, with what to do.
+void namesUnreadSaid()
+{
+    using seabass::gui::playlist_export_rules::namesUnreadWarning;
+    require(namesUnreadWarning({"One"})
+                == "The artist, album or key of \"One\" could not be read from export.pdb, so it may go to the other "
+                   "stick without them. Export your library from rekordbox again first.",
+            "one track by its title: " + namesUnreadWarning({"One"}));
+    const std::string many = namesUnreadWarning(std::vector<std::string>(12, "T"));
+    require(many.find("The artist, album or key of 12 tracks could not be read from export.pdb (\"T\"") == 0
+                && many.find("\"T\" and 2 more), so they may go") != std::string::npos
+                && many.find("Export your library from rekordbox again first.") != std::string::npos,
+            "many tracks in one warning: " + many);
+    std::cout << "tracks with unread names are said OK\n";
+}
+
 // A track whose Engine row holds nothing a DJ placed: only the main cue
 // Engine's analysis set on the first beat, a few hundred ms in, as every
 // track Engine DJ or a player analysed and nobody cued has (junk_cue.hpp:
@@ -671,6 +688,7 @@ int main()
     theTemposThatDiffer();
     cuesOfTheLibraryThatPlacesThem();
     rekordboxHotCuesOverEnginesUntouchedMainCue();
+    namesUnreadSaid();
     mainCueToldByItsRow();
     return 0;
 }

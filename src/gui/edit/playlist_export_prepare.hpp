@@ -308,6 +308,11 @@ bool engineCuesStayBehind(const domain::Track &track, const EngineMainCueUntouch
 // What the overview says of the tracks (`titles`) that is so for.
 std::string engineCuesStayBehindWarning(const std::vector<std::string> &titles);
 
+// What the overview says of the tracks to copy (`titles`) whose artist,
+// album or key export.pdb could not read (Track::namesUnread, #506): the
+// other stick may get them without those.
+std::string namesUnreadWarning(const std::vector<std::string> &titles);
+
 // The libraries `formats` names ("rekordbox", "onelibrary", "engine"),
 // each as the page names it, joined by ", ".
 std::string librariesNamed(const std::vector<std::string> &formats);
