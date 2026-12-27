@@ -2831,10 +2831,11 @@ QString ScanController::namesUnreadNote() const
     if (unread == 0) {
         return {};
     }
-    return unread == 1 ? QStringLiteral("The artist, album or key of 1 track could not be read from export.pdb, so it "
-                                        "shows empty here. Export your library from rekordbox again.")
-                       : QStringLiteral("The artist, album or key of %1 tracks could not be read from export.pdb, so "
-                                        "they show empty here. Export your library from rekordbox again.")
+    return unread == 1 ? QStringLiteral("The title, artist, album or key of 1 track could not be read from "
+                                        "export.pdb, so it shows empty here. Export your library from rekordbox again.")
+                       : QStringLiteral("The title, artist, album or key of %1 tracks could not be read from "
+                                        "export.pdb, so they show empty here. Export your library from rekordbox "
+                                        "again.")
                              .arg(unread);
 }
 

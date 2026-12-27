@@ -52,11 +52,13 @@ QString namesUnreadText(int tracks)
         "export your library from rekordbox again, delete the \"Engine Library\" folder on the stick and create the "
         "library again, best before the stick is used on a player: what a player saved in that library goes with "
         "the folder.");
-    return tracks == 1 ? QStringLiteral("The artist, album or key of 1 track could not be read from export.pdb, so "
-                                        "the new library has that track without them. To give it those: %1")
+    return tracks == 1 ? QStringLiteral("The title, artist, album or key of 1 track could not be read from "
+                                        "export.pdb, so the new library has that track without them. To give it "
+                                        "those: %1")
                              .arg(remedy)
-                       : QStringLiteral("The artist, album or key of %1 tracks could not be read from export.pdb, so "
-                                        "the new library has those tracks without them. To give them those: %2")
+                       : QStringLiteral("The title, artist, album or key of %1 tracks could not be read from "
+                                        "export.pdb, so the new library has those tracks without them. To give them "
+                                        "those: %2")
                              .arg(tracks)
                              .arg(remedy);
 }

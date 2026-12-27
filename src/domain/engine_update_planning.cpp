@@ -1121,7 +1121,7 @@ private:
                     // A text that says "Tick it" already gets no second one.
                     const bool saysTick = text.find("Tick it") != std::string::npos;
                     text += (!text.empty() && text.back() == '.' ? " " : ". ");
-                    text += "Its artist, album or key could not be read from export.pdb, so " + engineName
+                    text += "Its title, artist, album or key could not be read from export.pdb, so " + engineName
                         + " would get it without them, and no later Sync puts them in. Export your library from "
                           "rekordbox again"
                         + (saysTick ? "." : ", or tick it to add it as it is.");

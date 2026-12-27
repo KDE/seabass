@@ -705,11 +705,12 @@ std::string namesUnreadWarning(const std::vector<std::string> &titles)
     }
     const std::string remedy = " Export your library from rekordbox again first.";
     if (titles.size() == 1) {
-        return "The artist, album or key of " + names
+        return "The title, artist, album or key of " + names
                + " could not be read from export.pdb, so it may go to the other stick without them." + remedy;
     }
-    return "The artist, album or key of " + std::to_string(titles.size()) + " tracks could not be read from export.pdb ("
-           + names + "), so they may go to the other stick without them." + remedy;
+    return "The title, artist, album or key of " + std::to_string(titles.size())
+           + " tracks could not be read from export.pdb (" + names
+           + "), so they may go to the other stick without them." + remedy;
 }
 
 std::string engineCuesStayBehindWarning(const std::vector<std::string> &titles)
