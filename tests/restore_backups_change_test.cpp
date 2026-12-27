@@ -1759,6 +1759,11 @@ int main()
             }
             return runSaveLoop({change}, ctx);
         };
+        if (!afterCutOff) {
+            // On FAT the time of a file just written can't tell a write yet,
+            // and what doesn't read then isn't replaced (#517).
+            fs::last_write_time(saved.pdb, fs::file_time_type::clock::now() - std::chrono::minutes(1));
+        }
         // Nothing tells what that save wrote, so both files are asked about.
         const seabass::gui::UndoAsked yes = afterCutOff ? runOnce({}).undoAsk : seabass::gui::UndoAsked{};
         seabass::infrastructure::readStopsAtForTesting() = [&](const std::string &path) -> std::optional<std::size_t> {
