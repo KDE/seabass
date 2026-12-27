@@ -5461,6 +5461,21 @@ if(TARGET seabass_edit)
     set_tests_properties(playlist_diff_controller_test PROPERTIES LABELS "integration"
         ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
 
+    # Play Music From a Folder (#458): the list, its tags, search and sort.
+    add_executable(folder_player_controller_test
+        src/gui/folder_player_controller.cpp
+        tests/folder_player_controller_test.cpp
+    )
+    target_include_directories(folder_player_controller_test PRIVATE src tests)
+    if(TARGET seabass_taglib)
+        target_link_libraries(folder_player_controller_test PRIVATE seabass_taglib)
+    endif()
+    target_link_libraries(folder_player_controller_test PRIVATE seabass_gui_stick_events_testing seabass_core
+        Qt6::Core Qt6::Concurrent Qt6::Qml Qt6::Test)
+    add_test(NAME folder_player_controller_test COMMAND folder_player_controller_test)
+    set_tests_properties(folder_player_controller_test PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 1200)
+
     # Sync after Rekordbox Export through its controller, on a copy of the
     # anonymized fixture: the proposal's counts, the ticks and their
     # dependencies, an answered conflict, a small save through the session

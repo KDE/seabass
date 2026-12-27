@@ -1,0 +1,408 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// Play Music From a Folder (#458): what is listed of a folder, and how it
+// is read, searched and sorted. Real files where the file system or TagLib
+// decides, made-up ones where only the order of events does.
+
+#include <atomic>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iostream>
+#include <memory>
+#include <optional>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include <QAbstractItemModelTester>
+#include <QCoreApplication>
+#include <QElapsedTimer>
+#include <QPersistentModelIndex>
+#include <QStringList>
+
+#include "folder_link.hpp"
+#include "folder_music_fixture.hpp"
+#include "gui/folder_player_controller.hpp"
+#include "infrastructure/cleanup/audio_file_walk.hpp"
+#include "infrastructure/long_paths.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+#include "scratch_path.hpp"
+#include "wait_until.hpp"
+
+namespace fs = std::filesystem;
+namespace audio = seabass::test_fixture::audio;
+namespace music = seabass::test_fixture::folder_music;
+using seabass::application::CancellationToken;
+using seabass::application::FileMetadata;
+using seabass::gui::FolderPlayerController;
+using seabass::gui::folderTrackFor;
+using seabass::tests::waitUntil;
+
+namespace
+{
+
+int failures = 0;
+
+void check(bool ok, const std::string &what)
+{
+    if (!ok) {
+        std::cerr << "FAILED: " << what << std::endl;
+        ++failures;
+    }
+}
+
+QString asQString(const fs::path &path)
+{
+    return QString::fromStdString(seabass::pathToGenericUtf8(path));
+}
+
+QVariant value(FolderPlayerController &folder, int row, const char *role)
+{
+    auto *tracks = folder.tracks();
+    return tracks->data(tracks->index(row), tracks->roleNames().key(role));
+}
+
+QStringList titles(FolderPlayerController &folder)
+{
+    QStringList all;
+    for (int row = 0; row < folder.tracks()->rowCount(); ++row) {
+        all << value(folder, row, "title").toString();
+    }
+    return all;
+}
+
+bool finished(FolderPlayerController &folder)
+{
+    return waitUntil([&] { return !folder.scanning() && !folder.readingTags(); });
+}
+
+// A probe that answers from the file's name alone, and holds at one file
+// until it is let go.
+class MadeUpProbe : public seabass::application::TrackMetadataProbe
+{
+public:
+    std::optional<FileMetadata> read(const std::string &path) override
+    {
+        const std::string name = path.substr(path.find_last_of('/') + 1);
+        if (name == holdAt) {
+            holding = true;
+            while (!letGo) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
+        }
+        ++reads;
+        FileMetadata tags;
+        tags.title = titleOf ? titleOf(name) : "Title of " + name;
+        tags.artist = "Artist " + std::string(1, name.back());
+        tags.durationSeconds = 60.0;
+        return tags;
+    }
+    std::string holdAt;
+    std::function<std::string(const std::string &)> titleOf;
+    std::atomic<bool> holding{false};
+    std::atomic<bool> letGo{false};
+    std::atomic<int> reads{0};
+};
+
+FolderPlayerController::Scan madeUpScan(const std::string &folder, int count)
+{
+    FolderPlayerController::Scan scan;
+    scan.opened = true;
+    for (int i = 0; i < count; ++i) {
+        std::string number = std::to_string(i);
+        number.insert(0, 6 - number.size(), '0');
+        scan.tracks.push_back(folderTrackFor(folder + "/" + number));
+    }
+    return scan;
+}
+
+void listsRealFiles(const fs::path &scratch)
+{
+    const fs::path root = scratch / "real";
+    music::writeTaggedMp3(root / "z.mp3", "Alpha", "Zed", "One");
+    music::writeTaggedMp3(root / "sub" / "y.mp3", "Beta", "Young", "Two");
+    music::writePlayableWav(root / "no tags.wav");
+    audio::writeFile(root / "broken.mp3", "this is no music at all");
+    audio::writeFile(root / "o.opus", "not even Opus");
+    audio::writeFile(root / "._z.mp3", "what a Mac leaves beside a file");
+    audio::writeFile(root / "notes.txt", "no music");
+
+    FolderPlayerController folder;
+    QAbstractItemModelTester tester(folder.tracks(), QAbstractItemModelTester::FailureReportingMode::Fatal);
+    folder.openFolder(asQString(root));
+    check(folder.scanning(), "the folder is read in the background");
+    check(finished(folder), "the reading never ended");
+    check(folder.errorMessage().isEmpty(), "a folder that opens has no error");
+    check(folder.folderName() == QStringLiteral("real"), "the folder's name");
+    check(folder.fileCount() == 5, "five files are music, Opus among them, and no other");
+    check(!seabass::infrastructure::cleanup::isAudioExtension("o.opus"),
+          "the list that decides what may be deleted has no Opus");
+#ifdef SEABASS_HAVE_TAGLIB
+    check(titles(folder)
+              == QStringList({QStringLiteral("broken.mp3"), QStringLiteral("no tags.wav"), QStringLiteral("o.opus"),
+                              QStringLiteral("Beta"), QStringLiteral("Alpha")}),
+          "by path, with the title, or the file's name where there is none");
+    const int alpha = folder.rowOf(asQString(root / "z.mp3"));
+    check(alpha == 4, "the row of a file");
+    check(value(folder, alpha, "artist").toString() == QStringLiteral("Zed"), "the artist");
+    check(value(folder, alpha, "album").toString() == QStringLiteral("One"), "the album");
+    check(value(folder, alpha, "durationSeconds").toDouble() > 5.0, "the length");
+    check(value(folder, 1, "durationSeconds").toDouble() > 50.0, "the length of a file without tags");
+    check(value(folder, 0, "durationSeconds").toDouble() == 0.0, "a broken file has no length");
+    check(folder.tagsDone() == 5, "every file was looked at");
+    check(folder.notes().size() == 1 && folder.notes().first().startsWith(QStringLiteral("2 files could not be read")),
+          "the broken files are said");
+
+    folder.sortByColumn(QStringLiteral("artist"));
+    check(titles(folder).mid(3) == QStringList({QStringLiteral("Beta"), QStringLiteral("Alpha")}), "by artist");
+    folder.sortByColumn(QStringLiteral("artist"));
+    check(titles(folder).first() == QStringLiteral("Alpha") && !folder.sortAscending(), "by artist, the other way");
+    folder.sortByColumn(QStringLiteral("artist"));
+    check(folder.sortField().isEmpty() && titles(folder).first() == QStringLiteral("broken.mp3"), "by path again");
+    folder.setSearchText(QStringLiteral("  zed  ALPHA "));
+    check(titles(folder) == QStringList(QStringLiteral("Alpha")), "every word, wherever it is, in any case");
+    folder.setSearchText(QStringLiteral("nothing has this"));
+    check(folder.tracks()->rowCount() == 0 && folder.fileCount() == 5, "a search without a match");
+#endif
+}
+
+void findsAccents(const fs::path &scratch)
+{
+    // One name as Linux writes it, one as a Mac does.
+    const fs::path root = scratch / seabass::pathFromUtf8("M\xc3\xbcsik");
+    audio::writeFile(root / seabass::pathFromUtf8("K\xc3\xb6lsch.mp3"), "x");
+    audio::writeFile(root / seabass::pathFromUtf8("Bjo\xcc\x88rk.mp3"), "x");
+    FolderPlayerController folder;
+    folder.openFolder(asQString(root));
+    check(finished(folder), "the reading never ended");
+    check(folder.fileCount() == 2, "files with accents are listed");
+    folder.setSearchText(QString::fromUtf8("K\xc3\x96LSCH"));
+    check(folder.tracks()->rowCount() == 1, "found in capitals");
+    folder.setSearchText(QString::fromUtf8("bj\xc3\xb6rk"));
+    check(folder.tracks()->rowCount() == 1, "found however the accent is stored");
+}
+
+void saysWhatItCannotRead(const fs::path &scratch)
+{
+    const fs::path root = scratch / "unreadable";
+    fs::create_directories(root / "empty");
+    audio::writeFile(root / "a file.mp3", "x");
+
+    FolderPlayerController folder;
+    folder.openFolder(asQString(root / "gone"));
+    check(finished(folder), "the reading never ended");
+    check(folder.errorMessage().contains(QStringLiteral("gone")) && !folder.listed(), "a folder that is gone is said");
+    folder.openFolder(asQString(root / "a file.mp3"));
+    check(finished(folder), "the reading never ended");
+    check(!folder.errorMessage().isEmpty() && !folder.listed(), "a file is no folder");
+    folder.openFolder(asQString(root / "empty"));
+    check(finished(folder), "the reading never ended");
+    check(folder.errorMessage().isEmpty() && folder.listed() && folder.fileCount() == 0,
+          "an empty folder is no error, and is told from one not read yet");
+
+    // A part that cannot be read, as the walk tells it.
+    folder.setProbeForTesting(std::make_shared<MadeUpProbe>());
+    folder.setScannerForTesting([](const std::string &at, const CancellationToken &) {
+        auto scan = madeUpScan(at, 2);
+        scan.incomplete = true;
+        return scan;
+    });
+    folder.openFolder(QStringLiteral("/made/up"));
+    check(finished(folder), "the reading never ended");
+    check(folder.fileCount() == 2 && folder.errorMessage().isEmpty(), "what can be read is listed");
+    check(folder.notes().size() == 1 && folder.notes().first().startsWith(QStringLiteral("Some of this folder")),
+          "and the rest is said");
+    // The next folder starts without the last one's notes.
+    folder.setScannerForTesting([](const std::string &at, const CancellationToken &) { return madeUpScan(at, 1); });
+    folder.openFolder(QStringLiteral("/made/up/too"));
+    check(finished(folder) && folder.notes().isEmpty(), "a note stayed for the next folder");
+}
+
+void survivesALinkLoop(const fs::path &scratch)
+{
+    const fs::path root = scratch / "loop";
+    audio::writeFile(root / "in" / "one.mp3", "x");
+    const std::string why = seabass::testing::linkFolder(root, root / "in" / "round");
+    check(why.empty(), "a check that cannot make its link has checked nothing: " + why);
+    FolderPlayerController folder;
+    folder.openFolder(asQString(root));
+    check(finished(folder), "a link to the folder itself is walked for ever");
+    check(folder.fileCount() == 1, "the file is listed once");
+    check(!folder.notes().isEmpty() && folder.notes().first().startsWith(QStringLiteral("1 entry was left out")),
+          "the link is said");
+    seabass::testing::unlinkFolder(root / "in" / "round");
+}
+
+void stopsAndStartsAgain()
+{
+    auto letGo = std::make_shared<std::atomic<bool>>(false);
+    auto toldToStop = std::make_shared<std::atomic<bool>>(false);
+    FolderPlayerController folder;
+    const auto probe = std::make_shared<MadeUpProbe>();
+    folder.setProbeForTesting(probe);
+    // The first folder answers only once let go, as a sleeping server does.
+    folder.setScannerForTesting([letGo, toldToStop](const std::string &at, const CancellationToken &cancel) {
+        while (at == "/slow" && !*letGo) {
+            *toldToStop = cancel.cancelled();
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        return madeUpScan(at, at == "/slow" ? 7 : 3);
+    });
+    folder.openFolder(QStringLiteral("/slow"));
+    folder.openFolder(QStringLiteral("/quick"));
+    check(finished(folder), "the second folder waits for the first");
+    check(folder.fileCount() == 3, "the second folder is listed");
+    check(waitUntil([&] { return toldToStop->load(); }), "the first was never told to stop");
+    *letGo = true;
+    waitUntil([] { return false; }, 200);  // its late answer, if it comes at all
+    check(folder.fileCount() == 3 && folder.folderPath() == QStringLiteral("/quick"), "the first folder's late answer was taken");
+
+    *letGo = false;
+    folder.openFolder(QStringLiteral("/slow"));
+    folder.stop();
+    check(!folder.scanning() && !folder.listed(), "stopping while the files are looked for");
+    *letGo = true;
+
+    // Stopped among the tags: what is listed stays, and no more is read.
+    probe->reads = 0;
+    probe->holdAt = "000001";
+    folder.openFolder(QStringLiteral("/quick"));
+    check(waitUntil([&] { return probe->holding.load(); }), "the tags are never read");
+    folder.stop();
+    check(!folder.readingTags() && folder.fileCount() == 3, "stopping among the tags");
+    probe->letGo = true;
+    waitUntil([] { return false; }, 200);
+    check(probe->reads == 2, "the reading went on after it was stopped");
+}
+
+// Rows that match a search as their tags come in are added between those in
+// sight; none of those moves before the reading is over.
+void searchesWhileItReads()
+{
+    FolderPlayerController folder;
+    const auto probe = std::make_shared<MadeUpProbe>();
+    probe->holdAt = "000300";
+    probe->titleOf = [](const std::string &name) {
+        return name == "000000" || name == "000200" || name == "000599" ? "a hit" : "nothing";
+    };
+    folder.setProbeForTesting(probe);
+    folder.setScannerForTesting([](const std::string &at, const CancellationToken &) { return madeUpScan(at, 600); });
+    QAbstractItemModelTester tester(folder.tracks(), QAbstractItemModelTester::FailureReportingMode::Fatal);
+    folder.openFolder(QStringLiteral("/made/up"));
+    folder.setSearchText(QStringLiteral("hit"));
+    check(waitUntil([&] { return probe->holding.load() && folder.tracks()->rowCount() > 0; }),
+          "the matches so far are not shown while the rest is read");
+    int resets = 0;
+    int inserts = 0;
+    QObject::connect(folder.tracks(), &QAbstractItemModel::modelReset, &folder, [&] { ++resets; });
+    QObject::connect(folder.tracks(), &QAbstractItemModel::rowsInserted, &folder, [&] { ++inserts; });
+    probe->letGo = true;
+    check(finished(folder), "the reading never ended");
+    check(folder.tracks()->rowCount() == 3, "the last match is missing");
+    check(resets == 0 && inserts > 0, "the list was taken as new for another row");
+}
+
+void sortsWithoutLosingARow()
+{
+    FolderPlayerController folder;
+    folder.setProbeForTesting(std::make_shared<MadeUpProbe>());
+    folder.setScannerForTesting([](const std::string &at, const CancellationToken &) { return madeUpScan(at, 30); });
+    QAbstractItemModelTester tester(folder.tracks(), QAbstractItemModelTester::FailureReportingMode::Fatal);
+    folder.openFolder(QStringLiteral("/made/up"));
+    check(finished(folder), "the reading never ended");
+    const QPersistentModelIndex kept(folder.tracks()->index(3));
+    folder.sortByColumn(QStringLiteral("title"));
+    folder.sortByColumn(QStringLiteral("title"));
+    check(kept.row() == 26 && folder.rowOf(QStringLiteral("/made/up/000003")) == 26, "a row is lost over a sort");
+}
+
+// Twenty thousand files: the limit is far more than any machine needs, and
+// only something that grows with the square of them reaches it.
+void takesTwentyThousandFiles()
+{
+    constexpr int Files = 20000;
+    FolderPlayerController folder;
+    folder.setProbeForTesting(std::make_shared<MadeUpProbe>());
+    folder.setScannerForTesting([](const std::string &at, const CancellationToken &) { return madeUpScan(at, Files); });
+    QElapsedTimer timer;
+    timer.start();
+    folder.sortByColumn(QStringLiteral("artist"));
+    folder.openFolder(QStringLiteral("/made/up"));
+    folder.setSearchText(QStringLiteral("title"));
+    check(finished(folder), "the reading never ended");
+    check(folder.tracks()->rowCount() == Files && folder.tagsDone() == Files, "files are missing");
+    folder.setSearchText(QString());
+    QString last;
+    bool sorted = true;
+    for (int row = 0; row < Files; ++row) {
+        const QString artist = value(folder, row, "artist").toString();
+        sorted = sorted && last <= artist;
+        last = artist;
+    }
+    check(sorted, "not sorted by artist once every tag is read");
+    std::cout << "20,000 files took " << timer.elapsed() << " ms" << std::endl;
+    check(timer.elapsed() < 120000, "20,000 files take too long");
+}
+
+#ifdef SEABASS_HAVE_TAGLIB
+// Longer than Windows takes without its long form (infrastructure/long_paths.hpp).
+void readsTagsBehindALongPath(const fs::path &scratch)
+{
+    using seabass::infrastructure::longPathSafe;
+    fs::path deep = scratch / "long";
+    fs::create_directories(deep);
+    for (int i = 0; i < 6; ++i) {
+        deep /= std::string(50, static_cast<char>('a' + i));
+        fs::create_directory(longPathSafe(deep));
+    }
+    const fs::path file = deep / "deep.mp3";
+    {
+        const std::string bytes =
+            audio::id3Tag({music::textFrame("TIT2", "Down here"), music::textFrame("TPE1", "A"), music::textFrame("TALB", "B")})
+            + audio::mp3Frames(400);
+        std::ofstream out(longPathSafe(file), std::ios::binary);
+        out << bytes;
+    }
+    FolderPlayerController folder;
+    folder.setScannerForTesting([path = seabass::pathToGenericUtf8(file)](const std::string &, const CancellationToken &) {
+        FolderPlayerController::Scan scan;
+        scan.opened = true;
+        scan.tracks.push_back(folderTrackFor(path));
+        return scan;
+    });
+    folder.openFolder(asQString(scratch / "long"));
+    check(finished(folder), "the reading never ended");
+    check(titles(folder) == QStringList(QStringLiteral("Down here")), "the tags behind a long path are not read");
+}
+#endif
+
+}  // namespace
+
+int main(int argc, char **argv)
+{
+    const fs::path scratch = seabass::testing::scratchRoot() / "folder_player_controller_test";
+    seabass::testing::sandboxSeabassHome(scratch / "home");
+    QCoreApplication app(argc, argv);
+
+    listsRealFiles(scratch);
+    findsAccents(scratch);
+    saysWhatItCannotRead(scratch);
+    survivesALinkLoop(scratch);
+    stopsAndStartsAgain();
+    searchesWhileItReads();
+    sortsWithoutLosingARow();
+    takesTwentyThousandFiles();
+#ifdef SEABASS_HAVE_TAGLIB
+    readsTagsBehindALongPath(scratch);
+#endif
+
+    if (failures == 0) {
+        std::cout << "folder_player_controller_test OK" << std::endl;
+    }
+    return failures == 0 ? 0 : 1;
+}

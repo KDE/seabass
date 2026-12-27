@@ -77,6 +77,11 @@ struct AudioFileWalkResult
     // Links below the root that were passed over, and on Windows folders
     // that are only online: for a caller that says what its list lacks.
     std::size_t linksLeftOut = 0;
+
+    // Folders this user may not read. On Linux and macOS DirectoryReader
+    // lists such a folder as an empty one, and `incomplete` stays off for
+    // it, as it always has; Windows refuses it and sets `incomplete`.
+    std::size_t foldersDenied = 0;
 };
 
 // Refuse for anything whose results may be deleted. Follow only for a

@@ -136,6 +136,21 @@ private:
     std::vector<Entry> m_entries;
 };
 
+// Whether a folder that listed nothing is one this user may not read. Not
+// asked of the folder a file system keeps for its own repairs, nor on
+// Windows, where the reader has said so already.
+bool listsNothingBecauseDenied(const fs::path &directory)
+{
+#if defined(_WIN32)
+    (void)directory;
+    return false;
+#else
+    std::error_code ec;
+    const fs::directory_iterator asked(directory, ec);
+    return ec == std::errc::permission_denied && directory.filename() != "lost+found";
+#endif
+}
+
 AudioFileWalkResult walkImpl(const std::string &root, const application::CancellationToken &cancel, LinkedRoot linkedRoot,
                              std::vector<application::AudioFileOnDisk> *playlists,
                              const std::vector<std::string> &alsoTaken)
@@ -185,7 +200,9 @@ AudioFileWalkResult walkImpl(const std::string &root, const application::Cancell
         AccentedNames accented;
         fs::path child;
         std::error_code nextEc;
+        bool listedNothing = true;
         while (reader.next(child, nextEc)) {
+            listedNothing = false;
             cancel.throwIfCancelled();
 
             // The name, where the stick may store it otherwise.
@@ -284,6 +301,8 @@ AudioFileWalkResult walkImpl(const std::string &root, const application::Cancell
         }
         if (nextEc) {
             result.incomplete = true;
+        } else if (listedNothing && listsNothingBecauseDenied(directory)) {
+            ++result.foldersDenied;
         }
         if (listedDecomposed) {
             std::string stored = folder.stored.empty() ? pathToGenericUtf8(directory) : folder.stored;
