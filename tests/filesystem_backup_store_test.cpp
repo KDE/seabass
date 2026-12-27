@@ -14,6 +14,8 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 #include <filesystem>
 #include <fstream>
@@ -25,6 +27,7 @@
 #include "infrastructure/backup/stick_space.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/file_clock.hpp"
+#include "infrastructure/library_watch.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/settle_for_put_back.hpp"
 #include "infrastructure/unreadable_for_testing.hpp"
@@ -1026,37 +1029,51 @@ int main()
         }
 
         // Another program has it to itself from before the first look, or
-        // only while Seabass makes its copy, and has written it by the time
-        // the content to put back is there. A log it had to itself as well may
-        // be its own and stays; ours goes aside (#492).
+        // from the moment Seabass makes its copy, which then fails, and has
+        // written it by the time the content to put back is there. A log it had
+        // to itself as well may be its own and stays; ours goes aside (#492).
         for (const bool theirLogToo : {true, false}) {
+            using Clock = std::chrono::steady_clock;
             const fs::path held = root / "wal" / "held.db";
             const fs::path log = root / "wal" / "held.db-journal";
+            const fs::path noLog = root / "wal" / "held.db-wal";
             static const std::string Magic("\xd9\xd5\x05\xf9\x20\xa1\x63\xd7", 8);
             writeFile(held, "generation 1");
             writeFile(log, Magic + "a log");
-            bool copies = false;
             bool holds = theirLogToo;
+            bool notRead = false;
             const auto isHeld = [&](const std::string &file) {
-                const bool was = holds;
-                // The last file of the look before the copy.
-                holds = holds || (copies && file == pathToUtf8(log));
-                return was && (file == pathToUtf8(held) || (theirLogToo && file == pathToUtf8(log)));
+                return holds && (file == pathToUtf8(held) || (theirLogToo && file == pathToUtf8(log)));
+            };
+            // SQLite is not let at it, try after try, without a hold that a
+            // look between them would find. The hold begins in the last one.
+            std::optional<Clock::time_point> first;
+            const auto beforeOpen = [&](const std::string &) {
+                first = first.value_or(Clock::now());
+                notRead = true;
+                if (Clock::now() - *first > std::chrono::milliseconds(1700)) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+                    holds = true;
+                    fs::create_directory(noLog);  // no copy can be made
+                }
             };
             seabass::infrastructure::DatabasePutBack theirs;
             theirs.target = held;
             theirs.stickGone = [] { return false; };
             theirs.writeTo = [&](const std::string &path) {
                 assert(holds && "held until now");
+                fs::remove(noLog);
                 writeFile(held, "theirs, generation 2");
-                holds = copies = false;
+                holds = false;
                 writeFile(seabass::pathFromUtf8(path), "generation 0");
                 return true;
             };
             std::function<seabass::infrastructure::MayReplace()> notAsked;
-            seabass::infrastructure::fileIsUnreadableForTesting() = isHeld;
+            seabass::infrastructure::fileIsUnreadableForTesting() = [&](const std::string &file) {
+                return isHeld(file) || (file == pathToUtf8(held) && std::exchange(notRead, false));
+            };
             seabass::infrastructure::fileIsOpenForTesting() = isHeld;
-            seabass::infrastructure::setSettleForPutBackHooksForTesting([&](const std::string &) { copies = !theirLogToo; }, {}, theirLogToo);
+            seabass::infrastructure::setSettleForPutBackHooksForTesting({}, {}, theirLogToo, beforeOpen);
             const auto prepared = seabass::infrastructure::settleForPutBack(theirs, failure, notAsked);
             seabass::infrastructure::setSettleForPutBackHooksForTesting({}, {}, false);
             seabass::infrastructure::fileIsUnreadableForTesting() = nullptr;
@@ -1067,8 +1084,83 @@ int main()
             } else {
                 assert(!fs::exists(log) && "a hold that only the copy met is remembered");
             }
-            std::cout << "case: a database held " << (theirLogToo ? "with its log" : "while it is copied") << " and written OK\n";
+            std::cout << "case: a database held " << (theirLogToo ? "with its log" : "as it is copied") << " and written OK\n";
         }
+    }
+
+    // What the watch of an undo knows by itself (#500).
+    {
+        using namespace seabass::infrastructure;
+        struct Watcher : OpenFileWaitWatcher
+        {
+            bool theyWrote = false;
+            std::vector<std::string> older;
+            void begins(const std::vector<std::string> &) override {}
+            bool stickIsThere() const override { return true; }
+            bool changed(bool) override { return theyWrote; }
+            bool mayTry() const override { return true; }
+            void ends(bool) override {}
+            void olderLogStayed(const std::string &log) override { older.push_back(log); }
+        };
+        const fs::path db = root / "watched" / "m.db";
+        const fs::path log = root / "watched" / "m.db-journal";
+        bool holds = false;
+        // Held as the undo looks, let go of and written before it asks: the
+        // log beside it is of the older one. Not one they held as well.
+        for (const bool theirLogToo : {false, true}) {
+            writeFile(db, "generation 1");
+            writeFile(log, "a log of generation 1");
+            const auto isHeld = [&](const std::string &file) {
+                return holds && (file == pathToUtf8(db) || (theirLogToo && file == pathToUtf8(log)));
+            };
+            fileIsUnreadableForTesting() = isHeld;
+            fileIsOpenForTesting() = isHeld;
+            Watcher watcher;
+            LibraryWatch watch([] { return false; });
+            holds = true;
+            watch.look(pathToUtf8(db));
+            holds = false;
+            writeFile(db, "theirs, generation 2");
+            std::string why;
+            assert(watch.mayReplace(pathToUtf8(db), why) == MayReplace::Changed);
+            assert(watcher.older == (theirLogToo ? std::vector<std::string>{} : std::vector<std::string>{pathToUtf8(log)}));
+        }
+        fs::remove(log);
+        std::cout << "case: a watched database held at the look says which log is older OK\n";
+
+        // A database the save created, held as the undo comes to remove it,
+        // and written: the wait ends without one try, and it stays.
+        fs::remove(db);
+        FilesystemBackupStore store(pathToUtf8(root / "Seabass4" / "backups"));
+        const auto record = store.backup({}, "sync");
+        store.recordAbsent(record.id, {pathToUtf8(db)});
+        writeFile(db, "generation 1");
+        Watcher watcher;
+        LibraryWatch watch([] { return false; });
+        watch.look(pathToUtf8(db));
+        store.setLibraryWatch(&watch);
+        int asked = 0;
+        const auto isHeld = [&](const std::string &file) {
+            if (file != pathToUtf8(db) || !holds) {
+                return false;
+            }
+            if (++asked == 6) {
+                writeFile(db, "theirs, generation 2");
+                watcher.theyWrote = true;
+                holds = false;
+            }
+            return true;
+        };
+        fileIsUnreadableForTesting() = isHeld;
+        fileIsOpenForTesting() = isHeld;
+        // From right before the removal: a look before that would see it.
+        FilesystemBackupStore::setBeforeRemoveEntryForTesting([&](const std::string &) { holds = true; });
+        const bool restored = store.restore(record.id);
+        FilesystemBackupStore::setBeforeRemoveEntryForTesting(nullptr);
+        fileIsUnreadableForTesting() = nullptr;
+        fileIsOpenForTesting() = nullptr;
+        assert(watcher.theyWrote && !restored && fs::exists(db) && readFile(db) == "theirs, generation 2");
+        std::cout << "case: a database the save created and another program wrote is not removed OK\n";
     }
 
     // And a sidecar it could NOT remove fails the restore rather than
