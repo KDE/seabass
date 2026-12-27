@@ -2954,5 +2954,126 @@ int main()
                      "by another program or unreadable, it is kept aside with its record and the error says so) OK\n";
     }
 
+    // ---- Placing fails: a log an earlier restore left, or a name taken meanwhile (#511) ----
+    // A log an earlier restore that stopped left aside is taken along when
+    // its record names m.db then. Another program may write m.db after that:
+    // right before its rename, it is asked again, like this run's own. And
+    // where another program made a new log under the name meanwhile, this
+    // run's own stays aside, as one in doubt. Each kept log is named once,
+    // in the error, with what to do; the sweep does not name it again.
+    {
+        const fs::path dir = root / "putbackearlier";
+        const fs::path mine = dir / "mine";
+        makeCheckpointedWalStick(mine);
+        const fs::path mineZip = dir / "MINE.zip";
+        assert(seabass::application::BackupStick::execute(backupOptionsFor(mine, mineZip)).status
+               == seabass::application::BackupOutcomeStatus::Complete);
+        enum class Variant
+        {
+            LiveAndEarlierUnreadable,  // case 44's setup before #511: a folder in place of m.db
+            EarlierAloneWritten,       // m.db written in place, same size and time
+            NameTaken,                 // another program makes a new m.db-wal
+        };
+        const std::string advice = "keep the stick out of players, rekordbox and Engine DJ until it is restored. Close "
+                                   "any other program that uses the stick, then restore again";
+        int n = 0;
+        for (const Variant variant : {Variant::LiveAndEarlierUnreadable, Variant::EarlierAloneWritten, Variant::NameTaken}) {
+            const std::string label = variant == Variant::LiveAndEarlierUnreadable ? "live and earlier, m.db unreadable"
+                                      : variant == Variant::EarlierAloneWritten    ? "earlier alone, m.db written"
+                                                                                   : "the name taken meanwhile";
+            const fs::path target = dir / ("t" + std::to_string(n++));
+            const fs::path main = target / "Engine Library" / "Database2" / "m.db";
+            makeWalWithCommitsInLog(main);
+            const fs::path wal(seabass::pathToUtf8(main) + "-wal");
+            const fs::path aside(seabass::pathToUtf8(wal) + ".seabass-restore-aside");
+            const fs::path second(seabass::pathToUtf8(wal) + ".seabass-restore-aside.2");
+            const fs::path asideRecord(seabass::pathToUtf8(aside) + ".main");
+            const fs::path secondRecord(seabass::pathToUtf8(second) + ".main");
+            const std::string liveWal = readFile(wal);
+            const std::string stale(6000, 'S');
+            const std::string theirWal(4096, 'N');
+            if (variant == Variant::EarlierAloneWritten) {
+                // Its log folded into m.db, which grows by a table, so its
+                // header is not the backup's and it is placed; no live log
+                // beside it.
+                sqlite3 *db = openDb(main);
+                execSql(db, "PRAGMA wal_checkpoint(TRUNCATE);");
+                execSql(db, "CREATE TABLE extra(x BLOB); INSERT INTO extra VALUES (randomblob(20000));");
+                execSql(db, "PRAGMA wal_checkpoint(TRUNCATE);");
+                sqlite3_close(db);
+                removeEmptySidecars(main);
+                assert(!fs::exists(wal));
+            }
+            if (variant != Variant::NameTaken) {
+                // Its record names this very m.db: it may go back, as far
+                // as the first look can tell.
+                writeFile(aside, stale, 1'700'000'000);
+                writeAsideRecord(main, aside);
+            }
+            std::string theirs;
+            seabass::application::restoreBeforePlacingMainHookForTesting = [&](const fs::path &destination) {
+                if (variant == Variant::LiveAndEarlierUnreadable) {
+                    fs::remove(destination);
+                    writeFile(destination / "in-the-way" / "keep.txt", "x", 1'700'000'000);
+                    return;
+                }
+                const fs::path temp(seabass::pathToUtf8(destination) + ".seabass-restore-tmp");
+                fs::remove(temp);
+                fs::create_directory(temp);
+                if (variant == Variant::EarlierAloneWritten) {
+                    const auto time = fs::last_write_time(destination);
+                    std::string bytes = readFile(destination);
+                    bytes[bytes.size() - 100] = static_cast<char>(bytes[bytes.size() - 100] ^ 0x5a);
+                    {
+                        std::ofstream out(destination, std::ios::binary | std::ios::trunc);
+                        out << bytes;
+                    }
+                    fs::last_write_time(destination, time);
+                    theirs = bytes;
+                } else {
+                    assert(!fs::exists(wal));
+                    writeFile(wal, theirWal, 1'700'000'000);
+                }
+            };
+            const auto summary = overlayRestore(mineZip, target);
+            seabass::application::restoreBeforePlacingMainHookForTesting = nullptr;
+            std::string errors;
+            for (const std::string &e : summary.writeErrors) {
+                errors += e + " | ";
+            }
+            std::string warnings;
+            for (const std::string &w : summary.warnings) {
+                warnings += w + " | ";
+            }
+            const auto has = [&](const std::string &text) { return errors.find(text) != std::string::npos; };
+            bool ok = summary.writeErrors.size() == 1 && has(advice) && warnings.find("seabass-restore-aside") == std::string::npos;
+            const bool staleKept = fs::exists(aside) && readFile(aside) == stale && fs::exists(asideRecord);
+            switch (variant) {
+            case Variant::LiveAndEarlierUnreadable:
+                ok = ok && !fs::exists(wal) && staleKept && fs::exists(second) && readFile(second) == liveWal
+                     && fs::exists(secondRecord) && has("m.db-wal.seabass-restore-aside.2 (m.db could not be read")
+                     && has("m.db-wal.seabass-restore-aside (m.db could not be read");
+                break;
+            case Variant::EarlierAloneWritten:
+                ok = ok && !fs::exists(wal) && staleKept && !fs::exists(second) && readFile(main) == theirs
+                     && has("m.db-wal.seabass-restore-aside (m.db was written while it was moved aside");
+                break;
+            case Variant::NameTaken:
+                ok = ok && fs::exists(wal) && readFile(wal) == theirWal && fs::exists(aside) && readFile(aside) == liveWal
+                     && fs::exists(asideRecord)
+                     && has("m.db-wal.seabass-restore-aside (m.db-wal is there again, made by another program perhaps)");
+                break;
+            }
+            if (!ok) {
+                std::cerr << "case 49 (" << label << "): m.db-wal there " << fs::exists(wal) << ", earlier aside kept with its record "
+                          << staleKept << ", .2 there " << fs::exists(second) << "; errors: " << errors
+                          << " warnings: " << warnings << "\n";
+            }
+            assert(ok);
+        }
+        std::cout << "case 49 (#511: placing fails; a log an earlier restore left is asked again before it goes back, "
+                     "a name taken meanwhile keeps this run's log aside; each named once, with what to do) OK\n";
+    }
+
     return 0;
 }
