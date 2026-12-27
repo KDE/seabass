@@ -1313,7 +1313,9 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
                 prepared.nameNeeded = true;
                 prepared.nameNeededWhy = "The other stick has the folder \"" + spelled(folder)
                                          + "\" with its accents stored more than one way, so the playlist cannot go "
-                                           "into one of them. Give it a new name there.";
+                                           "into one of them. Give it a new name there, at the top level, or rename "
+                                           "the folder in Browse on that stick so that every library spells it "
+                                           "alike, then export again.";
             }
         }
     }

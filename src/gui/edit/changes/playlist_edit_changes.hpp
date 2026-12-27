@@ -918,6 +918,14 @@ public:
         Q_ASSERT_X(!m_toIndex, "AddToPlaylistChange::findByTitles", "placing at a toIndex goes by path");
         m_titles = std::move(titles);
     }
+    // With findByTitles: `library` spells the playlist its own way, its
+    // accent stored otherwise (#512), and finds it by these titles. One
+    // change for the track all the same: one unit, counted once.
+    void findByTitlesIn(const QString &library, std::vector<std::string> titles)
+    {
+        Q_ASSERT_X(!m_toIndex, "AddToPlaylistChange::findByTitlesIn", "placing at a toIndex goes by path");
+        m_titlesIn[library] = std::move(titles);
+    }
     // Leaves a library alone where the path is another playlist by now.
     void onlyOf(OnlyPlaylist only) { m_only = std::move(only); }
 
@@ -951,6 +959,10 @@ private:
     bool m_importLeftOut = false;
     QStringList m_leftOutFolders;
     std::vector<std::string> m_titles;
+    std::map<QString, std::vector<std::string>> m_titlesIn;
+    // The titles and the path `library` finds the playlist by.
+    const std::vector<std::string> &titlesIn(const QString &library) const;
+    std::string playlistIn(const QString &library) const;
     OnlyPlaylist m_only;
     QString m_shownIn;
     bool m_foundInPlaylist = false;

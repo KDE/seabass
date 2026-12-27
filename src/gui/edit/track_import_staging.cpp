@@ -123,7 +123,8 @@ std::string playlistRefusal(const ImportPlaylist &playlist, const ImportTarget &
                          "and a playlist beside it would look the same." + whatToDo;
             }
             if (!ownSpellings) {
-                return stickHas + names({library}) + " than here (\"" + alikes.front()->path
+                return "The stick has \"" + playlist.path + "\" with its accents stored another way in "
+                       + names({library}) + " than here (\"" + alikes.front()->path
                        + "\"), so the tracks would go into a second playlist that looks the same." + whatToDo;
             }
             (*ownSpellings)[library] = alikes.front()->titles;
@@ -598,36 +599,26 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
                                            : "it was not imported");
                     continue;
                 }
-                // One entry per spelling among the libraries.
-                std::vector<std::pair<std::string, QStringList>> bySpelling;
-                for (const QString &library : libraries) {
-                    const std::string path = spelledIn(library).first;
-                    const auto same = std::find_if(bySpelling.begin(), bySpelling.end(),
-                                                   [&](const auto &spelling) { return spelling.first == path; });
-                    if (same == bySpelling.end()) {
-                        bySpelling.push_back({path, {library}});
-                    } else {
-                        same->second << library;
+                // One entry for the track in every library, each finding the
+                // playlist by its own spelling (#512): one unit, counted
+                // once, taken out and cancelled whole.
+                auto add = std::make_shared<AddToPlaylistChange>(target.pioneerRoot, target.enginePath, list.path, file,
+                                                                 title, libraries);
+                add->stageForImport();
+                if (byTitles) {
+                    add->findByTitles(list.titles);
+                    for (const auto &[library, titles] : foundOwn[i]) {
+                        add->findByTitlesIn(library, titles);
                     }
-                }
-                for (const auto &[path, spelledLibraries] : bySpelling) {
-                    auto add = std::make_shared<AddToPlaylistChange>(target.pioneerRoot, target.enginePath, path, file,
-                                                                     title, spelledLibraries);
-                    add->stageForImport();
-                    if (byTitles || foundOwn[i].count(spelledLibraries.front()) > 0) {
-                        add->findByTitles(spelledIn(spelledLibraries.front()).second);
-                    }
-                    if (import) {
-                        // "/Contents/..." is what the import's own unit key is made of.
-                        add->tieTo(import->unitKeys().last());
-                    }
-                    adds.push_back(std::move(add));
                 }
                 if (import) {
+                    // "/Contents/..." is what the import's own unit key is made of.
+                    add->tieTo(import->unitKeys().last());
                     firstImport = firstImport ? firstImport : import;
                 } else {
                     onStickSources.push_back(carrier);
                 }
+                adds.push_back(std::move(add));
             }
             if (adds.empty()) {
                 if (!foundCreatedIn[i].isEmpty()) {
