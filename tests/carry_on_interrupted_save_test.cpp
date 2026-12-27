@@ -114,6 +114,7 @@
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "folder_link.hpp"
 #include "nothing_else_running.hpp"
 #include "progress_wait.hpp"
 #include "pulled_stick.hpp"
@@ -2264,7 +2265,9 @@ int main(int argc, char **argv)
         // 19k. A file the system will not answer for (a link to itself in
         //      its place: ELOOP, not "not found"): refused as unreadable,
         //      nothing written, the offer stays; put right, Undo goes.
-        {
+        if (seabass::testing::diskHoldsNoLinks(scratch)) {
+            std::cout << "case 19k (a file that does not answer) NOT CHECKED here: this disk holds no links\n";
+        } else {
             auto [stick, session] = savedOn("nineteen-k");
             const fs::path file = stick->standIns[1];
             const std::string saved = read(file);

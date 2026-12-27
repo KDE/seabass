@@ -28,6 +28,7 @@
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/undo_fingerprint.hpp"
 #include "infrastructure/unreadable_for_testing.hpp"
+#include "folder_link.hpp"
 
 namespace fs = std::filesystem;
 using namespace seabass;
@@ -345,7 +346,9 @@ int main(int argc, char **argv)
     // 13. A file the system will not answer for (a link to itself: ELOOP,
     //     not "not found") is unreadable, not absent, and so is a -wal
     //     beside a database that will not answer.
-    {
+    if (seabass::testing::diskHoldsNoLinks(scratch)) {
+        std::cout << "case 13 (a file that does not answer) NOT CHECKED here: this disk holds no links\n";
+    } else {
         const fs::path dir = scratch / "thirteen";
         fs::remove_all(dir);
         fs::create_directories(dir);
