@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <string>
 #include <system_error>
 #include <string_view>
@@ -343,6 +344,44 @@ private:
     DurableWriteObserver *m_outer;
 };
 
+// Told of every close behind closeLater() that failed while it lives, for
+// the files under `root` and those named with add(). For a writer whose
+// files are flushed together after their closes: a file that could not be
+// closed is in doubt, and the flush has to say so. Two sticks written at
+// once each have their own, so one's failure neither stops the other nor
+// is used up by it. By path and not by device: a pulled stick's folder is
+// on another device by then, or on none.
+//
+// What a close can say at all depends on the filesystem. On vfat, exFAT and
+// ext4 under Linux it says nothing: close() answers only what a filesystem's
+// flush operation does, and these have none (fat_file_release() drops what
+// its own flush answered). A write such a stick lost is said by syncfs() or
+// fsync(), which every flush here asks after the closes. A filesystem that
+// has the operation (FUSE, a network drive) may say it at the close, and
+// need not say it again; this is where that is kept.
+class LateCloses
+{
+public:
+    explicit LateCloses(const std::string &root = {});
+    ~LateCloses();
+    LateCloses(const LateCloses &) = delete;
+    LateCloses &operator=(const LateCloses &) = delete;
+
+    // `file` as well, by the name closeLater() is given for it.
+    void add(const std::string &file);
+    // Returns once each of its files handed over so far is closed. Not kept
+    // waiting by another stick's, unless those hold every closing thread.
+    void wait() const noexcept;
+    // The first failure, and the file it was; empty when there was none. It
+    // stays: asked again, it says the same.
+    std::error_code failure(std::string *file = nullptr) const;
+
+    struct Told;
+
+private:
+    std::unique_ptr<Told> m_told;
+};
+
 // Many files made durable together instead of one by one. Each write()
 // puts the bytes under a temp name beside the file and flushes nothing;
 // commit() flushes the filesystem once for all of them, then renames each
@@ -403,7 +442,7 @@ private:
         std::string digest;
     };
     std::vector<Entry> m_entries;
-    std::uint64_t m_failedClosesBefore = 0;
+    LateCloses m_lateCloses;
 };
 
 // Appends `data` to the file at `path`, creating it if needed, and
@@ -474,7 +513,11 @@ bool flushFilesystemOf(const std::string &path);
 // failed" (the data may not be on the device). On Failed, `error` holds
 // what the system said.
 enum class FilesystemFlush { Done, Unsupported, Failed };
-FilesystemFlush flushFilesystemOfChecked(const std::string &path, std::error_code &error);
+// With `closes`, whose files are on that filesystem, only those are waited
+// for first, and a close of theirs that failed is a Failed too: every writer
+// that hands files over before a flush passes it.
+FilesystemFlush flushFilesystemOfChecked(const std::string &path, std::error_code &error,
+                                         const LateCloses *closes = nullptr);
 
 // Puts files written without a flush apiece on the device, and what was
 // removed or renamed under `root` with them: each filesystem among `root`
@@ -484,8 +527,10 @@ FilesystemFlush flushFilesystemOfChecked(const std::string &path, std::error_cod
 // a whole filesystem (Windows) each file on its own. For a writer that
 // writes thousands of small files and says "done" only once they are all
 // on the stick: a constant number of flushes, not one per file or folder.
-// False, with `error` naming what could not be flushed and why.
-bool flushWrittenFiles(const std::string &root, const std::vector<std::string> &files, std::string &error);
+// False, with `error` naming what could not be flushed and why. `closes` as
+// for flushFilesystemOfChecked().
+bool flushWrittenFiles(const std::string &root, const std::vector<std::string> &files, std::string &error,
+                       const LateCloses *closes = nullptr);
 
 // For tests only: stands in for the system's flush, answering as
 // flushFilesystemOfChecked() does. {} puts the real one back. Set only
@@ -512,8 +557,14 @@ void setFilesystemFlushForTests(FilesystemFlushForTests flush);
 // file: a close drops every POSIX lock this process holds on the file,
 // including SQLite's own, from any descriptor.
 //
+// The closing threads and their queue are shared by every stick: one that
+// hangs at eight closes, or has 64 files queued, still holds up a writer to
+// another, and so does a lock's release, which waits for every close (its
+// file does not say which stick it is for). LateCloses::wait() is the one
+// wait that is a stick's own.
+//
 // `fd` is a file already flushed, or one of a DeferredDurableWrites batch,
-// which flushes it later, after the closes, with `name` its path (the name
+// a restore or an import, which flush it later, after the closes, with `name` its path (the name
 // it will have, if it is a temp) and `firstBytes` the start of what it
 // holds. An SQLite file by either is closed here and now.
 #if !defined(_WIN32)
@@ -532,6 +583,10 @@ std::size_t deferredClosesPending();
 // For tests: every close waits this long first, so that one still pending
 // can be seen. Zero, the default, for no wait.
 void setDeferredCloseDelayForTesting(unsigned milliseconds);
+// For tests: asked with the name before each close behind closeLater(); an
+// errno it answers is what that close then fails with (the file is closed all
+// the same). {} takes it away again.
+void setDeferredCloseFailureForTesting(std::function<int(const std::string &name)> failure);
 
 // A wait on the deferred closes (a writer blocked because 64 descriptors are
 // queued, or a drain) that lasts longer than a slice (5 s) says so, again

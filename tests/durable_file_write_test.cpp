@@ -5,6 +5,7 @@
 #include <cassert>
 #include <cerrno>
 #include <chrono>
+#include <condition_variable>
 #include <thread>
 #include <vector>
 #if defined(_WIN32)
@@ -328,6 +329,78 @@ int main()
         drainDeferredCloses();
         assert(WorkCounters::instance().snapshot().failedDeferredCloses == failedBefore + 1);
         std::cout << "case 10 (a failed deferred close is counted) OK\n";
+    }
+
+    // A flush says a close that failed for the files it was asked about, and
+    // only for those: of two folders written at once, as two sticks are, one
+    // whose closes fail does not stop the other, and the other's flush does
+    // not use its failure up. Nor does one wait for the other's closes.
+    {
+        drainDeferredCloses();
+        const std::string one = seabass::pathToUtf8(root / "one");
+        const std::string two = seabass::pathToUtf8(root / "two");
+        const std::string beside = seabass::pathToUtf8(root / "two more");  // starts with the name of `two`
+        for (const std::string &folder : {one, two, beside}) {
+            fs::create_directories(seabass::pathFromUtf8(folder));
+        }
+        const auto handOver = [](const std::string &file) {
+            const int fd = ::open(file.c_str(), O_CREAT | O_WRONLY | O_CLOEXEC, 0644);
+            assert(fd >= 0);
+            closeLater(fd, file, "not a header");
+        };
+        std::mutex lock;
+        std::condition_variable changed;
+        bool hangs = true;
+        setDeferredCloseFailureForTesting([&](const std::string &name) {
+            if (name.compare(0, two.size() + 1, two + "/") != 0) {
+                return 0;
+            }
+            std::unique_lock<std::mutex> guard(lock);
+            changed.wait(guard, [&] { return !hangs; });
+            return EIO;
+        });
+        const LateCloses ofOne(one + "/");
+        const LateCloses ofTwo(two);
+        const LateCloses ofBeside(beside);
+        LateCloses named;
+        named.add(two + "/b.DAT");
+        handOver(two + "/b.DAT");
+        handOver(one + "/a.DAT");
+        handOver(beside + "/c.DAT");
+        std::error_code error;
+        assert(flushFilesystemOfChecked(one, error, &ofOne) == FilesystemFlush::Done && !error);
+        assert(deferredClosesPending() > 0 && "the other folder's close was not waited for");
+        {
+            const std::lock_guard<std::mutex> guard(lock);
+            hangs = false;
+        }
+        changed.notify_all();
+        std::string why;
+        assert(!flushWrittenFiles(two, {two + "/b.DAT"}, why, &ofTwo));
+        assert(why.find(std::generic_category().message(EIO)) != std::string::npos);
+        std::string file;
+        assert(ofTwo.failure(&file) == std::errc::io_error && file == two + "/b.DAT");
+        assert(named.failure() == std::errc::io_error);
+        assert(flushWrittenFiles(one, {one + "/a.DAT"}, why, &ofOne) && !ofOne.failure());
+        assert(flushWrittenFiles(beside, {beside + "/c.DAT"}, why, &ofBeside) && !ofBeside.failure());
+        // It stays until its own writer is gone; one that starts later is not told.
+        assert(flushFilesystemOfChecked(two, error, &ofTwo) == FilesystemFlush::Failed && error == std::errc::io_error);
+        assert(!LateCloses(two).failure());
+
+        // A batch fails for a close of its own files, not for another's.
+        DeferredDurableWrites batchOne;
+        DeferredDurableWrites batchTwo;
+        assert(batchOne.write(one + "/cover.jpg", "jpeg") && batchTwo.write(two + "/cover.jpg", "jpeg"));
+        assert(batchOne.commit(why) && fs::exists(seabass::pathFromUtf8(one + "/cover.jpg")));
+        assert(!batchTwo.commit(why) && why.find("a file could not be closed") != std::string::npos);
+        assert(!fs::exists(seabass::pathFromUtf8(two + "/cover.jpg")));
+
+        // An SQLite file is closed at once, and its failure told all the same.
+        const LateCloses ofDatabase(two);
+        handOver(two + "/m.db");
+        assert(ofDatabase.failure() == std::errc::io_error);
+        setDeferredCloseFailureForTesting({});
+        std::cout << "case 10a (a close that failed fails the flush of its own files, and no other) OK\n";
     }
 #endif
 

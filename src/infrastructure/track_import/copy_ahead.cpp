@@ -10,6 +10,7 @@
 #include <string>
 #include <system_error>
 #include <thread>
+#include <utility>
 
 #include "application/path_key.hpp"
 #include "application/ports/cancellation_token.hpp"
@@ -79,7 +80,10 @@ bool inside(const fs::path &root, const fs::path &path)
 }  // namespace
 
 struct CopyAhead::State {
+    explicit State(fs::path root) : stickRoot(std::move(root)), closes(pathToUtf8(stickRoot)) {}
+
     fs::path stickRoot;
+    LateCloses closes;  // of the copies made here
     std::vector<CopyAheadFile> files;
     Options options;
     application::CancellationToken cancel;
@@ -316,9 +320,8 @@ struct CopyAhead::State {
 };
 
 CopyAhead::CopyAhead(fs::path stickRoot, std::vector<CopyAheadFile> files, Options options)
-    : m_state(std::make_unique<State>())
+    : m_state(std::make_unique<State>(std::move(stickRoot)))
 {
-    m_state->stickRoot = std::move(stickRoot);
     m_state->files = std::move(files);
     m_state->options = std::move(options);
     m_state->copied.resize(m_state->files.size());
@@ -461,9 +464,9 @@ std::string CopyAhead::flush()
         "them was added. "
         "Check that the stick is still plugged in, then import again.";
     try {
-        // flushFilesystemOfChecked() waits for the closes first.
+        // It waits for the closes first, and fails if one of them did.
         std::error_code error;
-        const FilesystemFlush flushed = flushFilesystemOfChecked(pathToUtf8(m_state->stickRoot), error);
+        const FilesystemFlush flushed = flushFilesystemOfChecked(pathToUtf8(m_state->stickRoot), error, &m_state->closes);
         if (flushed == FilesystemFlush::Failed) {
             return failed;
         }

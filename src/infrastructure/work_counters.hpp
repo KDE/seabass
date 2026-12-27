@@ -86,10 +86,9 @@ public:
     // its close. Once per record and once per call that adds to it, so a
     // save that notes created files one by one pays it per file.
     void noteBackupManifestWrite() { m_backupManifestWrites.fetch_add(1, std::memory_order_relaxed); }
-    // A close handed to the pool behind closeLater() that failed. The
-    // file was flushed and checked before, so its bytes are not in doubt,
-    // but a close that fails is never passed over in silence either: the
-    // pool says so on stderr and counts it here.
+    // A close handed to the pool behind closeLater() that failed, of
+    // whatever stick. Said on stderr and counted here; whoever flushes the
+    // file only after its close asks LateCloses, which knows the file.
     void noteFailedDeferredClose() { m_failedDeferredCloses.fetch_add(1, std::memory_order_relaxed); }
     // A flush SQLite asked for and got: a commit, a journal, a folder. Only
     // counted once the scratch database VFS is installed

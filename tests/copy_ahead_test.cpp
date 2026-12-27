@@ -9,11 +9,13 @@
 #include <algorithm>
 #include <atomic>
 #include <cassert>
+#include <cerrno>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #include "infrastructure/durable_file_write.hpp"
@@ -402,6 +404,40 @@ int main()
         fs::remove_all(stick / "Contents" / "Artist");
         std::cout << "case 9 (the destructor removes what the save did not take) OK\n";
     }
+
+#if !defined(_WIN32)
+    // 9b. A copy whose close failed, which comes later and on another
+    //     thread: the flush says so and nothing is taken as copied. One that
+    //     failed on another stick meanwhile is none of this import's.
+    {
+        std::string failing = "a.mp3";
+        seabass::infrastructure::setDeferredCloseFailureForTesting(
+            [&](const std::string &name) { return name.find(failing) != std::string::npos ? EIO : 0; });
+        {
+            CopyAhead copy(stick, plan("NineB"), roomy());
+            assert(copy.start().empty());
+            copy.wait();
+            assert(copy.flush().find("could not be written out to the stick") != std::string::npos);
+            assert(!copy.copied(0)->flushed);
+        }
+        seabass::infrastructure::drainDeferredCloses();
+        assert(filesUnder(stick).empty());
+        failing = "elsewhere";
+        {
+            CopyAhead copy(stick, plan("NineB"), roomy());
+            assert(copy.start().empty());
+            const fs::path other = stick.parent_path() / "elsewhere.jpg";
+            assert(seabass::infrastructure::writeFileDurablyAtomic(seabass::pathToUtf8(other), "jpeg"));
+            copy.wait();
+            assert(copy.flush().empty());
+            fs::remove(other);
+        }
+        seabass::infrastructure::setDeferredCloseFailureForTesting({});
+        seabass::infrastructure::drainDeferredCloses();
+        fs::remove_all(stick / "Contents");
+        std::cout << "case 9b (a copy that could not be closed fails the flush, another stick's does not) OK\n";
+    }
+#endif
 
     // 10. A waiting file left by an import that was interrupted (the
     //     stick pulled): the next copy to that place replaces it, and the

@@ -31,8 +31,11 @@
 #include <ios>
 #include <list>
 #include <map>
+#include <memory>
 #include <mutex>
+#include <set>
 #include <sstream>
+#include <string>
 #include <string_view>
 #include <system_error>
 #include <thread>
@@ -222,6 +225,38 @@ bool appendDurably(const fs::path &path, const std::string &data)
 
 #else
 
+// `path` in the one spelling the closes are compared in.
+std::string closeKey(const std::string &path)
+{
+    std::string key = pathToUtf8(pathFromUtf8(path).lexically_normal());
+    while (key.size() > 1 && key.back() == '/') {
+        key.pop_back();
+    }
+    return key;
+}
+
+}  // namespace
+
+struct LateCloses::Told
+{
+    std::string root;             // closeKey(), empty for none
+    std::set<std::string> files;  // closeKey()
+    std::error_code error;
+    std::string failed;
+
+    bool concerns(const std::string &key) const
+    {
+        if (files.count(key) != 0) {
+            return true;
+        }
+        return !root.empty() && key.compare(0, root.size(), root) == 0
+            && (key.size() == root.size() || root.back() == '/' || key[root.size()] == '/');
+    }
+};
+
+namespace
+{
+
 // The threads behind closeLater(). Made once and never destroyed: a
 // descriptor still handed over when the process ends is closed by the
 // kernel, and a static destructor that writes a file late cannot find the
@@ -252,14 +287,14 @@ public:
         if (m_threads == 0) {
             // No thread could be started: closed here, as before.
             guard.unlock();
-            ::close(fd);
+            closeNow(fd, name);
             return;
         }
         // A bound on the descriptors open at once: past it the writer
         // waits for a close, as it did before the pool.
         waitSliced(guard, m_room, "a writer waits for room to hand a file over: ", &name,
                    [this] { return m_queue.size() < MaxQueued; });
-        m_queue.push_back({fd, name});
+        m_queue.push_back({fd, name, closeKey(name)});
         m_work.notify_one();
     }
 
@@ -270,6 +305,74 @@ public:
                    [this] { return m_queue.empty() && m_busy == 0; });
     }
 
+    // As drain(), for the files `told` is about.
+    void drain(const LateCloses::Told &told)
+    {
+        std::unique_lock<std::mutex> guard(m_lock);
+        waitSliced(guard, m_idle, "a drain waits for the deferred closes of ", &told.root, [&] {
+            const auto concerned = [&told](const Closing &item) { return told.concerns(item.key); };
+            return std::none_of(m_queue.begin(), m_queue.end(), concerned)
+                && std::none_of(m_closing.begin(), m_closing.end(), concerned);
+        });
+    }
+
+    // Closes the file here and now; a failure is counted, said, and told to
+    // whom it concerns. Never retried: on Linux the descriptor is gone
+    // whatever close() returned.
+    void closeNow(int fd, const std::string &name)
+    {
+        std::function<int(const std::string &)> failure;
+        {
+            const std::lock_guard<std::mutex> guard(m_lock);
+            failure = m_failure;
+        }
+        int error = ::close(fd) != 0 ? errno : 0;
+        if (failure) {
+            if (const int wanted = failure(name)) {
+                error = wanted;
+            }
+        }
+        if (error == 0) {
+            return;
+        }
+        const std::error_code why(error, std::generic_category());
+        WorkCounters::instance().noteFailedDeferredClose();
+        std::cerr << "durable write: a deferred close failed (" << why.message() << ")\n";
+        const std::string key = closeKey(name);
+        const std::lock_guard<std::mutex> guard(m_lock);
+        for (LateCloses::Told *told : m_told) {
+            if (!told->error && told->concerns(key)) {
+                told->error = why;
+                told->failed = name;
+            }
+        }
+    }
+
+    void tell(LateCloses::Told *told)
+    {
+        const std::lock_guard<std::mutex> guard(m_lock);
+        m_told.push_back(told);
+    }
+
+    void tellNoMore(LateCloses::Told *told)
+    {
+        const std::lock_guard<std::mutex> guard(m_lock);
+        m_told.erase(std::remove(m_told.begin(), m_told.end(), told), m_told.end());
+    }
+
+    void add(LateCloses::Told &told, const std::string &file)
+    {
+        const std::string key = closeKey(file);
+        const std::lock_guard<std::mutex> guard(m_lock);
+        told.files.insert(key);
+    }
+
+    std::pair<std::error_code, std::string> failureOf(const LateCloses::Told &told)
+    {
+        const std::lock_guard<std::mutex> guard(m_lock);
+        return {told.error, told.failed};
+    }
+
     std::size_t pending()
     {
         const std::lock_guard<std::mutex> guard(m_lock);
@@ -278,6 +381,11 @@ public:
 
     void setDelay(unsigned milliseconds) { m_delayMs.store(milliseconds); }
     void setSlice(unsigned milliseconds) { m_sliceMs.store(std::max(1u, milliseconds)); }
+    void setFailure(std::function<int(const std::string &)> failure)
+    {
+        const std::lock_guard<std::mutex> guard(m_lock);
+        m_failure = std::move(failure);
+    }
     void setObserver(std::function<void(const std::string &)> observer)
     {
         const std::lock_guard<std::mutex> guard(m_lock);
@@ -306,8 +414,8 @@ private:
             std::string text = std::string("durable write: ") + what + (name ? *name : std::string()) + ", still waiting after "
                                + std::to_string(slices * m_sliceMs.load()) + " ms; queue " + std::to_string(m_queue.size())
                                + ", closing " + std::to_string(m_busy) + "; closing now:";
-            for (const std::string &closing : m_closing) {
-                text += " " + closing;
+            for (const Closing &closing : m_closing) {
+                text += " " + closing.name;
             }
             text += "; queued first:";
             std::size_t shown = 0;
@@ -364,13 +472,11 @@ private:
         ::pthread_setname_np(::pthread_self(), "seabass-close");
 #endif
         for (;;) {
-            int fd = -1;
-            std::list<std::string>::iterator closing;
+            std::list<Closing>::iterator closing;
             {
                 std::unique_lock<std::mutex> guard(m_lock);
                 m_work.wait(guard, [this] { return !m_queue.empty(); });
-                fd = m_queue.front().fd;
-                m_closing.push_back(std::move(m_queue.front().name));
+                m_closing.push_back(std::move(m_queue.front()));
                 closing = std::prev(m_closing.end());
                 m_queue.pop_front();
                 ++m_busy;
@@ -381,24 +487,17 @@ private:
             }
             // Most files were flushed before they came here, so what
             // close() says about the data has been said by fsync() already.
-            // A file of a DeferredDurableWrites batch was not: the batch
-            // flushes after every close is done (flushFilesystemOfChecked()
-            // drains first) and fails if any close failed meanwhile. A
-            // failure is counted and said (never retried: on Linux the
-            // descriptor is gone whatever close() returned).
-            if (::close(fd) != 0) {
-                const int error = errno;
-                WorkCounters::instance().noteFailedDeferredClose();
-                std::cerr << "durable write: a deferred close failed (" << std::generic_category().message(error)
-                          << ")\n";
-            }
+            // A file of a DeferredDurableWrites batch, a restore or an
+            // import was not: those flush after their closes are done, and
+            // fail if one of them failed (LateCloses). The item is this
+            // thread's alone until it is erased below.
+            closeNow(closing->fd, closing->name);
             {
                 const std::lock_guard<std::mutex> guard(m_lock);
                 m_closing.erase(closing);
                 --m_busy;
-                if (m_queue.empty() && m_busy == 0) {
-                    m_idle.notify_all();
-                }
+                // Each time: a wait may be for some of the files only.
+                m_idle.notify_all();
             }
         }
     }
@@ -411,9 +510,12 @@ private:
     {
         int fd;
         std::string name;
+        std::string key;  // closeKey(name)
     };
     std::deque<Closing> m_queue;
-    std::list<std::string> m_closing;  // the files the close threads are on, for a wait that does not end
+    std::list<Closing> m_closing;  // the files the close threads are on
+    std::vector<LateCloses::Told *> m_told;
+    std::function<int(const std::string &)> m_failure;
     std::function<void(const std::string &)> m_observer;
     std::atomic<unsigned> m_sliceMs{5000};
     std::size_t m_busy = 0;
@@ -1379,10 +1481,7 @@ bool writeFileDurablyAtomicDirectoryLater(const std::string &path, const std::st
     return writeAtomic(path, data, DirectorySync::Later, WhenOpen::Wait);
 }
 
-DeferredDurableWrites::DeferredDurableWrites()
-    : m_failedClosesBefore(WorkCounters::instance().snapshot().failedDeferredCloses)
-{
-}
+DeferredDurableWrites::DeferredDurableWrites() = default;
 
 DeferredDurableWrites::~DeferredDurableWrites()
 {
@@ -1406,6 +1505,7 @@ bool DeferredDurableWrites::write(const std::string &path, const std::string &da
     // Noted before the write: a temp that fails halfway is still taken away.
     m_entries.push_back({path, pathToUtf8(tempPath), writeObserver,
                          writeObserver ? writeObserver->digest(path, data) : std::string()});
+    m_lateCloses.add(pathToUtf8(tempPath));
     if (!writeFileDurably(tempPath, data, closeLaterAllowed, /*flush=*/false)) {
         keepFirst(m_entries.size() - 1);
         return false;
@@ -1535,9 +1635,8 @@ bool DeferredDurableWrites::commit(std::string &error)
             }
         }
     }
-    // A close that failed may have been one of these files', and its data
-    // is then in doubt: the batch fails rather than guess which.
-    if (WorkCounters::instance().snapshot().failedDeferredCloses != m_failedClosesBefore) {
+    // The data of a file whose close failed is in doubt.
+    if (m_lateCloses.failure()) {
         return failWith(m_entries.front().path, "a file could not be closed");
     }
     // Every temp is on the device: now the names. A rename that fails
@@ -1675,7 +1774,21 @@ std::size_t deferredClosesPending()
     return 0;
 }
 
+// Nothing is closed later on Windows.
+struct LateCloses::Told
+{
+};
+LateCloses::LateCloses(const std::string &) {}
+LateCloses::~LateCloses() = default;
+void LateCloses::add(const std::string &) {}
+void LateCloses::wait() const noexcept {}
+std::error_code LateCloses::failure(std::string *) const
+{
+    return {};
+}
+
 void setDeferredCloseDelayForTesting(unsigned) {}
+void setDeferredCloseFailureForTesting(std::function<int(const std::string &)>) {}
 void setDeferredWaitSliceForTesting(unsigned) {}
 void setDeferredCloseStallObserverForTesting(std::function<void(const std::string &)>) {}
 
@@ -1692,7 +1805,42 @@ void closeLater(int fd, const std::string &name, std::string_view firstBytes)
             // here instead, so the descriptor is never lost.
         }
     }
-    ::close(fd);
+    DeferredCloses::instance().closeNow(fd, name);
+}
+
+LateCloses::LateCloses(const std::string &root) : m_told(std::make_unique<Told>())
+{
+    if (!root.empty()) {
+        m_told->root = closeKey(root);
+    }
+    DeferredCloses::instance().tell(m_told.get());
+}
+
+LateCloses::~LateCloses()
+{
+    DeferredCloses::instance().tellNoMore(m_told.get());
+}
+
+void LateCloses::add(const std::string &file)
+{
+    DeferredCloses::instance().add(*m_told, file);
+}
+
+void LateCloses::wait() const noexcept
+{
+    try {
+        DeferredCloses::instance().drain(*m_told);
+    } catch (...) {
+    }
+}
+
+std::error_code LateCloses::failure(std::string *file) const
+{
+    const auto [error, failed] = DeferredCloses::instance().failureOf(*m_told);
+    if (error && file != nullptr) {
+        *file = failed;
+    }
+    return error;
 }
 
 void startDeferredCloses() noexcept
@@ -1720,6 +1868,11 @@ std::size_t deferredClosesPending()
 void setDeferredCloseDelayForTesting(unsigned milliseconds)
 {
     DeferredCloses::instance().setDelay(milliseconds);
+}
+
+void setDeferredCloseFailureForTesting(std::function<int(const std::string &)> failure)
+{
+    DeferredCloses::instance().setFailure(std::move(failure));
 }
 
 void setDeferredWaitSliceForTesting(unsigned milliseconds)
@@ -1764,13 +1917,10 @@ void setFileFlushObserverForTests(FileFlushObserverForTests observer)
     fileFlushObserverForTests() = std::move(observer);
 }
 
-FilesystemFlush flushFilesystemOfChecked(const std::string &path, std::error_code &error)
+namespace
 {
-    error.clear();
-    // The closes first: on a FAT stick a close still writes the file's
-    // directory entry, and this is the flush that is meant to leave
-    // nothing behind.
-    drainDeferredCloses();
+FilesystemFlush flushNow(const std::string &path, std::error_code &error)
+{
     WorkCounters::instance().noteFilesystemFlush();
     if (const FilesystemFlushForTests &standIn = filesystemFlushForTests(); standIn) {
         return standIn(path, error);
@@ -1802,8 +1952,30 @@ FilesystemFlush flushFilesystemOfChecked(const std::string &path, std::error_cod
     return FilesystemFlush::Done;
 #endif
 }
+}  // namespace
 
-bool flushWrittenFiles(const std::string &root, const std::vector<std::string> &files, std::string &error)
+FilesystemFlush flushFilesystemOfChecked(const std::string &path, std::error_code &error, const LateCloses *closes)
+{
+    error.clear();
+    // The closes first: on a FAT stick a close still writes the file's
+    // directory entry, and this is the flush that is meant to leave
+    // nothing behind.
+    if (closes == nullptr) {
+        drainDeferredCloses();
+        return flushNow(path, error);
+    }
+    closes->wait();
+    const FilesystemFlush flushed = flushNow(path, error);
+    if (flushed == FilesystemFlush::Failed) {
+        return flushed;
+    }
+    // Asked after the flush, which still puts the other files out.
+    error = closes->failure();
+    return error ? FilesystemFlush::Failed : flushed;
+}
+
+bool flushWrittenFiles(const std::string &root, const std::vector<std::string> &files, std::string &error,
+                       const LateCloses *closes)
 {
     error.clear();
     // The files by filesystem: the root's first, then any other a folder
@@ -1859,7 +2031,7 @@ bool flushWrittenFiles(const std::string &root, const std::vector<std::string> &
     }
     for (const Group &group : groups) {
         std::error_code flushError;
-        const FilesystemFlush flushed = flushFilesystemOfChecked(group.folder, flushError);
+        const FilesystemFlush flushed = flushFilesystemOfChecked(group.folder, flushError, closes);
         if (flushed == FilesystemFlush::Failed) {
             noteDeviceWriteError(pathFromUtf8(group.folder) / "entry", flushError);
             error = "could not flush " + group.folder + ": " + flushError.message();
