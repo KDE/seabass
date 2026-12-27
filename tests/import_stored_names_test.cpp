@@ -172,13 +172,18 @@ void run(const fs::path &root, bool onVolume)
         check(saved.error.isEmpty(), "saved " + saved.error.toStdString());
         const std::string whole = pathToGenericUtf8(root) + wanted;
         const std::string pioneer = pathToUtf8(root / "PIONEER");
-        const auto lists = [&](const std::vector<domain::Track> &tracks, const std::string &library) {
-            check(tracks.size() == 1 && tracks[0].filePath == whole,
+        const auto lists = [&](const std::vector<domain::Track> &tracks, const std::string &library, const std::string &path) {
+            check(tracks.size() == 1 && tracks[0].filePath == path,
                   library + " has the stored name: " + (tracks.empty() ? std::string("no row") : tracks[0].filePath));
         };
-        lists(infrastructure::rekordbox::KaitaiRekordboxReader(pioneer).readAll(), "export.pdb");
-        lists(infrastructure::onelibrary::OneLibraryReader(pioneer).readAll(), "OneLibrary");
-        lists(infrastructure::engine::LibdjinteropEngineReader(pathToUtf8(root / "Engine Library")).readAll(), "Engine");
+        lists(infrastructure::rekordbox::KaitaiRekordboxReader(pioneer).readAll(), "export.pdb", whole);
+        lists(infrastructure::onelibrary::OneLibraryReader(pioneer).readAll(), "OneLibrary", whole);
+        // An Engine row has a folder that is there as the disk spells it
+        // (engineRelativePath()). A Mac's own disk has it decomposed, and
+        // only sameEntryForTesting says that it stores another name;
+        // asListed() below is what such a disk really does.
+        lists(infrastructure::engine::LibdjinteropEngineReader(pathToUtf8(root / "Engine Library")).readAll(), "Engine",
+              onVolume || secondName ? whole : pathToGenericUtf8(file));
         check(fs::exists(file), "the file is there");
     }
     if (!onVolume) {
@@ -226,6 +231,35 @@ void run(const fs::path &root, bool onVolume)
     }
 }
 
+// Nothing made up: a disk that lists a name as it stores it, as a Mac's own
+// and every disk off a Mac. The three libraries have that name, all the same.
+void asListed(const fs::path &root)
+{
+    check(!infrastructure::listsNamesDecomposed(root), "this disk lists names as it stores them");
+    const fs::path file = root / "Music" / pathFromUtf8(FolderDecomposed) / pathFromUtf8(NameDecomposed);
+    writeWav(file, 44100, 5);
+    fs::create_directories(root / "PIONEER");
+    const auto created = infrastructure::local::createEmptyLibraries(
+        pathToUtf8(root), {}, "2026-12-26", application::NullProgressReporter::instance(), application::CancellationToken::none());
+    check(created.errorMessage.empty(), "as listed: the stick has empty libraries " + created.errorMessage);
+    const PreparedImport prepared = offer(root, root / "Music");
+    const auto imports = importsOf(prepared);
+    check(imports.size() == 1 && imports[0]->inPlace(), "as listed: taken where it is " + prepared.refusal);
+    if (imports.size() != 1) {
+        return;
+    }
+    const SaveLoopResult saved =
+        testing::saveChanges({imports[0]}, pathToQString(root / "PIONEER"), pathToQString(root / "Engine Library"));
+    check(saved.error.isEmpty(), "as listed: saved " + saved.error.toStdString());
+    const std::string pioneer = pathToUtf8(root / "PIONEER");
+    for (const auto &tracks : {infrastructure::rekordbox::KaitaiRekordboxReader(pioneer).readAll(),
+                               infrastructure::onelibrary::OneLibraryReader(pioneer).readAll(),
+                               infrastructure::engine::LibdjinteropEngineReader(pathToUtf8(root / "Engine Library")).readAll()}) {
+        check(tracks.size() == 1 && tracks[0].filePath == pathToGenericUtf8(file),
+              "as listed: in the library under the disk's name: " + (tracks.empty() ? std::string("no row") : tracks[0].filePath));
+    }
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -249,6 +283,8 @@ int main(int argc, char **argv)
     // As on a Mac: the composed name opens the entry listed decomposed.
     run(scratch / "stick", false);
     infrastructure::sameEntryForTesting = {};
+    fs::create_directories(scratch / "stick as listed");
+    asListed(scratch / "stick as listed");
     fs::remove_all(scratch);
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
