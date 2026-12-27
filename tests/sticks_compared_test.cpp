@@ -1,0 +1,333 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// Update Backup Stick (#348) reads two whole sticks and tells what the main
+// one has otherwise: made from copies of the anonymized fixture, with a
+// stand-in file for each track, as the fixture has no audio.
+
+// Before sqlite3.h, whose macros have the names of its constants.
+#include "onelibrary_rows_fixture.hpp"
+
+#include "engine_change_fixture.hpp"
+#include "application/path_key.hpp"
+#include "gui/edit/sticks_compared.hpp"
+#include "gui/library_catalog_cache.hpp"
+#include "infrastructure/fs_remove.hpp"
+#include "infrastructure/local/backup_stick_note_file.hpp"
+#include "infrastructure/paths/twin_names.hpp"
+#include "nothing_else_running.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cstddef>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <string>
+#include <system_error>
+#include <vector>
+
+using namespace seabass;
+using domain::NotCompared;
+using domain::StickDifference;
+namespace fs = std::filesystem;
+
+namespace
+{
+
+int failed = 0;
+
+void check(bool ok, const std::string &what)
+{
+    std::cout << (ok ? "ok: " : "FAILED: ") << what << std::endl;
+    failed += ok ? 0 : 1;
+}
+
+void require(bool ok, const std::string &what)
+{
+    if (!ok) {
+        std::cerr << "FAIL: " << what << std::endl;
+        std::exit(1);
+    }
+}
+
+application::StickIdentity stickNamed(const std::string &serial)
+{
+    application::StickIdentity identity;
+    identity.hardwareSerial = serial;
+    identity.filesystemUuid = serial;
+    identity.label = "STICK";
+    return identity;
+}
+
+struct TwoSticks
+{
+    testing::EngineChangeStick a;
+    testing::EngineChangeStick b;
+
+    TwoSticks(const fs::path &fixture, const std::string &name)
+        : a(testing::makeEngineChangeStick(fixture, name + "_a")), b(testing::makeEngineChangeStick(fixture, name + "_b"))
+    {
+    }
+
+    gui::SticksCompared compare() const
+    {
+        // Another program wrote them, as far as the cache knows.
+        for (const auto *stick : {&a, &b}) {
+            gui::LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(stick->root));
+        }
+        return gui::compareTwoSticks(a.engineUtf8(), stickNamed("A-1"), b.engineUtf8(), stickNamed("B-2"),
+                                     application::NullProgressReporter::instance(), application::CancellationToken::none());
+    }
+};
+
+std::string onStick(const gui::StickToCompare &stick, const std::string &file)
+{
+    return file.substr(stick.root.size());
+}
+
+void writeFile(const fs::path &file, std::size_t bytes)
+{
+    fs::create_directories(file.parent_path());
+    std::ofstream(file, std::ios::binary | std::ios::trunc) << std::string(bytes, 'a');
+}
+
+// Every library file and song, to tell that nothing is written.
+std::map<std::string, std::string> contents(const testing::EngineChangeStick &stick)
+{
+    std::map<std::string, std::string> all;
+    for (const char *folder : {"PIONEER", "Engine Library", "Contents"}) {
+        for (const auto &entry : fs::recursive_directory_iterator(stick.root / folder)) {
+            if (entry.is_regular_file()) {
+                all[pathToUtf8(entry.path())] = testing::fileBytes(entry.path());
+            }
+        }
+    }
+    return all;
+}
+
+std::string told(const domain::StickComparison &comparison)
+{
+    std::string text;
+    for (const StickDifference &one : comparison.differences) {
+        text += "[" + one.format + " kind " + std::to_string(static_cast<int>(one.kind)) + " verdict "
+            + std::to_string(static_cast<int>(one.verdict)) + " " + one.placeOnA + "]";
+        if (text.size() > 600) {
+            return text + "...";
+        }
+    }
+    return text;
+}
+
+bool toldOf(const gui::SticksCompared &compared, NotCompared::Reason reason, const std::string &placeOnA)
+{
+    return std::any_of(compared.comparison.notCompared.begin(), compared.comparison.notCompared.end(),
+                       [&](const NotCompared &one) { return one.reason == reason && one.placeOnA == placeOnA; });
+}
+
+const StickDifference *only(const gui::SticksCompared &compared)
+{
+    return compared.comparison.differences.size() == 1 ? &compared.comparison.differences.front() : nullptr;
+}
+
+void run(const fs::path &fixture)
+{
+    TwoSticks sticks(fixture, "sticks_compared");
+
+    // The fixture as it is: no song is there.
+    gui::SticksCompared now = sticks.compare();
+    require(now.main.libraries.size() == 3 && now.backup.libraries.size() == 3 && !now.main.files.empty(),
+            "all three libraries of both are read");
+    check(!now.main.inDoubt.empty() && now.main.inDoubt.begin()->second == "its file is not on the stick"
+              && now.paired.pairing.sizesOnA.empty(),
+          "without the files every track is in doubt, and why");
+
+    std::size_t bytes = 1000;
+    for (const domain::Track &file : now.main.files) {
+        if (file.filePath.starts_with(now.main.root + "/") && file.streamingSource.empty()) {
+            ++bytes;
+            writeFile(pathFromUtf8(now.main.root + onStick(now.main, file.filePath)), bytes);
+            writeFile(pathFromUtf8(now.backup.root + onStick(now.main, file.filePath)), bytes);
+        }
+    }
+    const auto before = contents(sticks.a);
+    const auto beforeOnB = contents(sticks.b);
+    now = sticks.compare();
+    check(now.main.inDoubt.empty() && now.backup.inDoubt.empty(), "with them none is");
+    check(now.comparison.differences.empty(), "two sticks alike have no difference: " + told(now.comparison));
+    check(!now.note && now.noteTrouble.empty() && !now.comparison.inCommon.tracks.empty()
+              && !now.comparison.inCommon.playlists.empty(),
+          "no note yet, and what they have in common is known");
+    check(contents(sticks.a) == before && contents(sticks.b) == beforeOnB, "and neither stick is written");
+
+    // A track in OneLibrary, to change below.
+    const auto &rows = now.main.libraries.at("onelibrary").rows;
+    require(!rows.empty(), "OneLibrary has rows");
+    std::string song;
+    for (const domain::Track &file : now.main.files) {
+        const auto sizeOf = now.paired.pairing.sizesOnA.find(domain::stickPlaceKey(
+            file.filePath, now.main.root, [](const std::string &path) { return application::normalizedPathKey(path); }));
+        if (sizeOf != now.paired.pairing.sizesOnA.end() && sizeOf->first == rows.front().place) {
+            song = onStick(now.main, file.filePath);
+        }
+    }
+    require(!song.empty(), "its file is known");
+    const std::string place = rows.front().place;
+    std::string quoted;
+    for (const char c : song) {
+        quoted += c == '\'' ? std::string("''") : std::string(1, c);
+    }
+    const auto onOneLibrary = [&](const testing::EngineChangeStick &stick, const std::string &set) {
+        testing::execOnOneLibrary(pathToUtf8(stick.root), "UPDATE content SET " + set + " WHERE path = '" + quoted + "'");
+    };
+
+    std::string contentId;
+    for (const domain::Track &row : infrastructure::onelibrary::OneLibraryReader(pathToUtf8(sticks.a.pioneer)).readTracks()) {
+        if (row.filePath == now.main.root + song) {
+            contentId = row.sourceId;
+        }
+    }
+    require(!contentId.empty(), "and its row");
+
+    // OneLibrary's own word on the size is not the file's.
+    onOneLibrary(sticks.a, "fileSize = 77");
+    now = sticks.compare();
+    check(now.paired.pairing.sizesOnA.at(place) == fs::file_size(pathFromUtf8(now.main.root + song))
+              && now.comparison.differences.empty(),
+          "the size is measured, not taken from OneLibrary: " + told(now.comparison));
+
+    // Two comments: without a note nobody knows whose is the newer.
+    onOneLibrary(sticks.a, "djComment = 'from A'");
+    onOneLibrary(sticks.b, "djComment = 'from B'");
+    now = sticks.compare();
+    const StickDifference *one = only(now);
+    check(one && one->kind == StickDifference::Kind::Comment && one->verdict == StickDifference::Verdict::Ask && !one->ticked(),
+          "without a note a comment is asked about: " + told(now.comparison));
+
+    // With one it is the main stick's, or the backup's own.
+    onOneLibrary(sticks.a, "djComment = 'both'");
+    onOneLibrary(sticks.b, "djComment = 'both'");
+    application::BackupStickNote note;
+    note.mainStick = stickNamed("A-1");
+    note.backup = stickNamed("B-2");
+    note.updatedAtUnix = 1;
+    note.writer = "test";
+    note.inCommon = sticks.compare().comparison.inCommon;
+    std::string error;
+    const auto writeNote = [&] {
+        require(infrastructure::local::writeBackupStickNote(sticks.b.root, note, [](const std::string &) {}, &error),
+                "the note is written: " + error);
+    };
+    writeNote();
+    onOneLibrary(sticks.a, "djComment = 'from A'");
+    now = sticks.compare();
+    one = only(now);
+    check(now.note && one && one->verdict == StickDifference::Verdict::TakeFromA && one->ticked() && one->placeOnA == place,
+          "with a note it is taken from the main stick: " + told(now.comparison));
+    onOneLibrary(sticks.a, "djComment = 'both'");
+    onOneLibrary(sticks.b, "djComment = 'at a gig'");
+    now = sticks.compare();
+    one = only(now);
+    check(one && one->verdict == StickDifference::Verdict::BackupsOwn, "or is the backup's own: " + told(now.comparison));
+    onOneLibrary(sticks.b, "djComment = 'both'");
+
+    // Tags written on the main stick only: another size, the same song.
+    const fs::path songOnA = pathFromUtf8(now.main.root + song);
+    const std::size_t size = fs::file_size(songOnA);
+    writeFile(songOnA, size + 500);
+    onOneLibrary(sticks.a, "djComment = 'from A'");
+    now = sticks.compare();
+    one = only(now);
+    check(one && one->verdict == StickDifference::Verdict::TakeFromA && !now.paired.pairing.leftOutOnA.contains(place),
+          "a song with its tags written is still paired: " + told(now.comparison));
+
+    // Its file gone from the main stick: said, and never "removed".
+    fs::remove(songOnA);
+    now = sticks.compare();
+    check(now.comparison.differences.empty() && toldOf(now, NotCompared::Reason::FileInDoubt, place)
+              && now.main.inDoubt.at(place) == "its file is not on the stick",
+          "a song whose file is missing is told and not compared: " + told(now.comparison));
+    writeFile(songOnA, size);
+
+    // A name this computer cannot open, on the backup.
+    const fs::path songOnB = pathFromUtf8(now.backup.root + song);
+    infrastructure::doubtAboutNameForTesting = [&](const fs::path &path) {
+        return path == songOnB ? infrastructure::nameTroubleCode(infrastructure::NameTrouble::Unopenable) : std::error_code();
+    };
+    now = sticks.compare();
+    check(std::any_of(now.comparison.notCompared.begin(), now.comparison.notCompared.end(),
+                      [&](const NotCompared &one) {
+                          return one.reason == NotCompared::Reason::FileInDoubt && one.placeOnB == place;
+                      }),
+          "a doubt about the backup's file is told");
+    check(now.comparison.differences.empty() && now.main.inDoubt.empty()
+              && now.backup.inDoubt.at(place)
+                  == infrastructure::nameTroubleCode(infrastructure::NameTrouble::Unopenable).message(),
+          "a song the backup's name of which cannot be opened is not compared: " + told(now.comparison));
+    infrastructure::doubtAboutNameForTesting = nullptr;
+
+    // Of another stick, or damaged: no note.
+    note.mainStick = stickNamed("C-3");
+    writeNote();
+    now = sticks.compare();
+    one = only(now);
+    check(!now.note && now.noteTrouble.empty() && one && one->verdict == StickDifference::Verdict::Ask,
+          "another stick's note is none: " + told(now.comparison));
+    std::ofstream(infrastructure::paths::stickBackupNote(sticks.b.root), std::ios::binary | std::ios::trunc) << "broken";
+    now = sticks.compare();
+    check(!now.note && !now.noteTrouble.empty() && only(now), "a damaged note is none, and that is said: " + now.noteTrouble);
+    onOneLibrary(sticks.a, "djComment = 'both'");
+
+    // A second file whose name differs only in capitals, on both: each is
+    // paired with its own.
+    std::string capitals = song;
+    std::transform(capitals.begin(), capitals.end(), capitals.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+    capitals.replace(0, capitals.find('/', 1), song.substr(0, song.find('/', 1)));
+    if (!fs::exists(pathFromUtf8(now.main.root + capitals))) {
+        for (const auto *stick : {&sticks.a, &sticks.b}) {
+            const std::string root = pathToUtf8(stick->root);
+            const std::string id = testing::copyOneLibraryRow(root, contentId);
+            testing::execOnOneLibrary(root, "UPDATE content SET path = '" + capitals + "' WHERE content_id = " + id);
+            writeFile(pathFromUtf8(root + capitals), 77);
+        }
+        now = sticks.compare();
+        check(!now.paired.pairing.leftOutOnA.contains(place) && now.comparison.differences.empty()
+                  && toldOf(now, NotCompared::Reason::TwoRows, place),
+              "two names apart in capitals are each their own: " + told(now.comparison));
+    }
+
+    // One library of the backup cannot be read; the others are compared.
+    std::ofstream(pathFromUtf8(sticks.b.db), std::ios::binary | std::ios::trunc) << std::string(8192, 'x');
+    now = sticks.compare();
+    check(now.backup.libraries.at("engine").unreadable && now.comparison.differences.empty()
+              && std::any_of(now.comparison.notCompared.begin(), now.comparison.notCompared.end(),
+                             [](const NotCompared &told) {
+                                 return told.reason == NotCompared::Reason::LibraryUnreadable && told.format == "engine";
+                             })
+              && now.comparison.inCommon.playlists.contains("onelibrary"),
+          "an unreadable library is told, never taken for an empty one: " + told(now.comparison));
+
+    application::CancellationToken cancelled;
+    cancelled.cancel();
+    bool stopped = false;
+    try {
+        gui::readStickToCompare(sticks.a.engineUtf8(), application::NullProgressReporter::instance(), cancelled);
+    } catch (const application::OperationCancelled &) {
+        stopped = true;
+    }
+    check(stopped, "a cancel ends the read");
+}
+
+}  // namespace
+
+int main(int argc, char **argv)
+{
+    tests::assumeNothingElseRunning();
+    require(argc == 2, "the fixture library is named");
+    run(pathFromUtf8(argv[1]));
+    return failed == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+}

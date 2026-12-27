@@ -7590,6 +7590,19 @@ endif()
     set_tests_properties(playlist_export_test PROPERTIES LABELS "integration"
         ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
 
+    # #348: two sticks read whole, and what the main one has otherwise.
+    add_executable(sticks_compared_test tests/sticks_compared_test.cpp
+        src/gui/edit/sticks_compared.cpp src/gui/stick_catalogs.cpp)
+    target_include_directories(sticks_compared_test PRIVATE src tests)
+    target_link_libraries(sticks_compared_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB DjInterop SQLite::SQLite3)
+    if(NOT WIN32)
+        target_link_libraries(sticks_compared_test PRIVATE ${CMAKE_DL_LIBS})
+    endif()
+    add_test(NAME sticks_compared_test COMMAND sticks_compared_test
+        ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
+    set_tests_properties(sticks_compared_test PROPERTIES LABELS "integration"
+        ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
+
     # #347: the rules the export decides by, without a stick.
     add_executable(playlist_export_rules_test tests/playlist_export_rules_test.cpp
         src/gui/edit/playlist_export_prepare.cpp src/gui/stick_catalogs.cpp)
