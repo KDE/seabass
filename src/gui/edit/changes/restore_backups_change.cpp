@@ -462,6 +462,22 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalOrQuestion(SaveContext
         }
         UndoAskedFile now;
         now.present = there;
+        // After a finished save: whether its size, its time or a log that was
+        // not beside its database says that it was written since. Of a file
+        // that does not read nothing else can (#519).
+        const auto writtenSince = [&] {
+            if (m_cutOffMode || !m_after || !there) {
+                return false;
+            }
+            if (log_) {
+                const auto of = m_after->find(application::normalizedPathKey(file.substr(0, file.rfind('-'))));
+                return of != m_after->end() && of->second.present && of->second.readable
+                    && (file.ends_with("-wal") ? of->second.wal : of->second.journal).empty();
+            }
+            return known && known->present && known->readable
+                && (known->size != now.size
+                    || (known->modified != now.modified && !infrastructure::onlyAZoneShift(known->modified, now.modified)));
+        };
         // It did not read. Asked about when it is damaged, not held open, and
         // the undo replaces or removes it; refused otherwise (#428).
         const auto didNotRead = [&] {
@@ -482,7 +498,7 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalOrQuestion(SaveContext
                 damagedLibraries.push_back(file);
             }
             ask.emplace(key, now);
-            if (marked) {
+            if (marked || writtenSince()) {
                 knownChanged.insert(key);
             }
             damagedKeys.insert(key);
@@ -520,6 +536,14 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalOrQuestion(SaveContext
             // As the last finished save left it, or a song a cut-off run
             // copied, while its time stands: no read of the whole.
             proven = known && fullySame(*known, path);
+            // A log is compared with its database, whose fingerprint has it.
+            if (!m_cutOffMode && m_after && log_ && !proven) {
+                const std::string database = file.substr(0, file.rfind('-'));
+                const auto of = m_after->find(application::normalizedPathKey(database));
+                proven = of != m_after->end()
+                    && infrastructure::compareUndoFingerprintWithFile(of->second, pathFromUtf8(database))
+                        == UndoFingerprintVerdict::Same;
+            }
             if (const auto it = m_writes.landed.find(key); !proven && it != m_writes.landed.end()) {
                 for (const auto &landed : it->second) {
                     proven = proven || fullySame(landed, path);
@@ -556,7 +580,8 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalOrQuestion(SaveContext
         if (proven && !marked && !unknownForGood) {
             continue;
         }
-        if (marked) {
+        const bool changed = marked || writtenSince();
+        if (changed) {
             knownChanged.insert(key);
         }
         if (there && now.whole.empty()) {
@@ -568,7 +593,7 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalOrQuestion(SaveContext
             now.whole = *whole;
         }
         ask.emplace(key, now);
-        log.push_back((marked ? "changed since " : "not proven ") + file);
+        log.push_back((changed ? "changed since " : "not proven ") + file);
     }
     if (unreadable.isEmpty() && ask.empty()) {
         return std::nullopt;
@@ -596,7 +621,8 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalOrQuestion(SaveContext
             return ChangeOutcome::failure(
                 QStringLiteral("Undo Last Save did not restore anything: Seabass could not read %1 on %2 to check that "
                                "nothing was written to %3 since that save. Close any program that may have %3 open, then "
-                               "press Undo Last Save again.")
+                               "press Undo Last Save again. A damaged file may stay unreadable: if you have a full "
+                               "backup of this stick from before the save, you can restore it in Manage Backups.")
                     .arg(what, on, plural ? QStringLiteral("them") : QStringLiteral("it")));
         }
         return ChangeOutcome::failure(

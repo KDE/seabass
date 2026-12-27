@@ -173,7 +173,12 @@ std::string companionHash(const fs::path &file, bool &readable)
     if (size == 0) {
         return {};
     }
-    const auto hash = hashOf(file, 0, size);
+    auto hash = hashOf(file, 0, size);
+    if (const auto &hook = readStopsAtForTesting()) {
+        if (const auto stop = hook(pathToUtf8(file)); stop && *stop < size) {
+            hash.reset();
+        }
+    }
     readable = readable && hash.has_value();
     return hash.value_or(std::string());
 }

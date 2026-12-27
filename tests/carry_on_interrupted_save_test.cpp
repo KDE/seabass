@@ -2243,7 +2243,8 @@ int main(int argc, char **argv)
             check(error == QStringLiteral("Undo Last Save did not restore anything: Seabass could not read the rekordbox "
                                           "library on USB Stick S5 to check that nothing was written to it since that "
                                           "save. Close any program that may have it open, then press Undo Last Save "
-                                          "again."),
+                                          "again. A damaged file may stay unreadable: if you have a full backup of this "
+                                          "stick from before the save, you can restore it in Manage Backups."),
                   "case 19f: the words: " + error.toStdString());
             check(stick->lines() == std::vector<int>{1, 1, 1} && session->canUndo(), "case 19f: nothing written, the offer stays");
             const QString again = undo(session).value("error").toString();
@@ -2309,7 +2310,9 @@ int main(int argc, char **argv)
                 infrastructure::fileIsUnreadableForTesting() = nullptr;
                 expected = start + QStringLiteral("Seabass could not read Seabass's own notes on USB Stick S5 to check that "
                                                   "nothing was written to them since that save. Close any program that may "
-                                                  "have them open, then press Undo Last Save again.");
+                                                  "have them open, then press Undo Last Save again. A damaged file may "
+                                                  "stay unreadable: if you have a full backup of this stick from before "
+                                                  "the save, you can restore it in Manage Backups.");
             } else {
                 std::vector<fs::path> changed = notes;
                 QString things = QStringLiteral("Seabass's own notes");
@@ -4612,16 +4615,16 @@ int main(int argc, char **argv)
                   "case 35a: and says so: " + undone.value("notes").toString().toStdString());
             std::cout << "case 35a (a damaged database: asked, then replaced) done\n";
         }
-        // 35m. The same after a save that finished (#519): closing programs
+        // 35r. The same after a save that finished (#519): closing programs
         //      does not make a damaged database read again, so it is asked
         //      about there too. A no writes nothing and leaves the undo on
         //      offer; an edit staged again after the save is spoken for in
         //      the question. A file that changed since still refuses, and so
         //      does a stick that does not read elsewhere.
         for (const std::string part : {"asked", "changed too", "the stick"}) {
-            const std::string what = "case 35m, " + part;
-            Stick stick(scratch / ("thirty-five-m-" + part.substr(0, 5)));
-            LibraryEditSession *session = open(QStringLiteral("lib-s5-35m-") + QString::fromStdString(part), stick);
+            const std::string what = "case 35r, " + part;
+            Stick stick(scratch / ("thirty-five-r-" + part.substr(0, 5)));
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-35r-") + QString::fromStdString(part), stick);
             const fs::path db = stick.engine / "Database2" / "m.db";
             check(runSql(db, "PRAGMA journal_mode=DELETE; CREATE TABLE t (x TEXT); INSERT INTO t VALUES ('before')"),
                   what + ": a database made");
@@ -4629,7 +4632,7 @@ int main(int argc, char **argv)
             write(pdb, std::string(8192, 'p'));
             QSignalSpy finished(session, &LibraryEditSession::saveFinished);
             pulled = false;
-            session->stage(std::make_unique<HalfChange>(QStringLiteral("test:35m"), false, db, stick.files(), false, false));
+            session->stage(std::make_unique<HalfChange>(QStringLiteral("test:35r"), false, db, stick.files(), false, false));
             session->save();
             check(finishOne(finished).value("error").toString().isEmpty() && !session->interruptedSave() && session->canUndo(),
                   what + ": saved");
@@ -4639,7 +4642,7 @@ int main(int argc, char **argv)
                 write(stick.standIns[1], read(stick.standIns[1]) + "changed since\n");
             }
             if (part == "asked") {
-                check(session->stageAgain(std::make_unique<LineChange>(stick.files(), false, "again\n", QStringLiteral("test:35m-again"))),
+                check(session->stageAgain(std::make_unique<LineChange>(stick.files(), false, "again\n", QStringLiteral("test:35r-again"))),
                       what + ": an edit staged again");
             }
             const QVariantMap first = undo(session);
@@ -4681,6 +4684,73 @@ int main(int argc, char **argv)
             check(undone.value("notes").toString().contains(QStringLiteral("One file was damaged on the stick (m.db)")),
                   what + ": and says so: " + undone.value("notes").toString().toStdString());
             std::cout << what << " (after a finished save: asked, then replaced) done\n";
+        }
+        // 35s. As 35r, and written since that save: by a player before it was
+        //      damaged, between the question and the yes, or into a log that
+        //      does not read. The question says so. Another library with a log
+        //      that is as the save left it is not named beside it.
+        for (const std::string part : {"written", "after asking", "log", "other log"}) {
+            const std::string what = "case 35s, " + part;
+            Stick stick(scratch / ("thirty-five-s-" + part.substr(0, 3)));
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-35s-") + QString::fromStdString(part), stick);
+            const fs::path db = stick.engine / "Database2" / "m.db";
+            check(runSql(db, "PRAGMA journal_mode=DELETE; CREATE TABLE t (x TEXT); INSERT INTO t VALUES ('before')"),
+                  what + ": a database made");
+            write(stick.pioneer / "rekordbox" / "export.pdb", std::string(8192, 'p'));
+            if (part == "other log") {
+                fs::path beside = stick.standIns[1];
+                beside += "-wal";
+                write(beside, "frames from before the save\n");
+            }
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            pulled = false;
+            session->stage(std::make_unique<HalfChange>(QStringLiteral("test:35s"), false, db, stick.files(), false, false));
+            session->save();
+            check(finishOne(finished).value("error").toString().isEmpty() && session->canUndo(), what + ": saved");
+            const QString damaged = QStringLiteral(
+                "Seabass can't read the Engine library any more. It is damaged. Seabass can replace it from the backup, but "
+                "can't keep a copy of what is there now.");
+            const QString changed = QStringLiteral("\n\nThe Engine library was changed after that save, by a player or another program.");
+            if (part == "after asking") {
+                const testing::ReadStops stops(damage(db));
+                const QString first = undo(session).value("undoQuestion").toString();
+                check(first == damaged + LosesSince, what + ": asked first: " + first.toStdString());
+            }
+            fs::path log = db;
+            log += "-wal";
+            const fs::path &bad = part == "log" ? log : db;
+            // The size stays: only the time tells.
+            if (part == "log") {
+                write(log, std::string(4096, 'w'));
+            } else {
+                write(db, read(db));
+                fs::last_write_time(db, fs::last_write_time(db) - std::chrono::seconds(7));
+            }
+            const std::string there = read(bad);
+            const testing::ReadStops stops(damage(bad));
+            QString said;
+            if (part == "after asking") {
+                finished.clear();
+                session->undoLastSaveOverAsked();
+                said = finishOne(finished).value("undoQuestion").toString();
+            } else {
+                said = undo(session).value("undoQuestion").toString();
+            }
+            check(said == damaged + changed + LosesSince, what + ": the question: " + said.toStdString());
+            check(read(bad) == there && stick.lines() == std::vector<int>{1, 1, 1} && session->canUndo(),
+                  what + ": nothing is written");
+            if (part == "other log") {
+                continue;
+            }
+            if (said.isEmpty() || !session->canUndo()) {
+                check(false, what + ": no question to say yes to, the rest is not tried");
+                continue;
+            }
+            finished.clear();
+            session->undoLastSaveOverAsked();
+            const QString error = finishOne(finished).value("error").toString();
+            check(error.isEmpty() && rowsOf(db) == "before " && stick.asBefore(), what + ": yes: undone: " + error.toStdString());
+            std::cout << what << " (written since a finished save: said) done\n";
         }
         // 35b. Another file does not read either, a catalog or the backup
         //      itself: the stick, not the file. Nothing asked, nothing
