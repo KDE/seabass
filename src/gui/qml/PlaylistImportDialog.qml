@@ -112,6 +112,7 @@ SeabassDialog {
                         required property int notFound
                         required property bool clash
                         required property bool clashIsFolder
+                        required property bool clashSpelledTwoWays
                         required property int answer
                         required property string secondName
                         required property bool alreadyOnStick
@@ -224,7 +225,9 @@ SeabassDialog {
                                 objectName: "playlistImportClashText"
                                 Layout.fillWidth: true
                                 wrapMode: Text.WordWrap
-                                text: row.clashIsFolder
+                                text: row.clashSpelledTwoWays
+                                    ? qsTr("The stick has \"%1\" with its accents stored more than one way, as two playlists or folders, so it is not known which one the tracks are for. It can only become a second playlist. To add to one of them, discard this import, rename the others in Browse, and drop the folder again.").arg(row.wantedName)
+                                    : row.clashIsFolder
                                     ? qsTr("The stick has a folder called \"%1\", so it can only become a second playlist.").arg(row.wantedName)
                                     : qsTr("\"%1\" is on the stick already. What happens to it?").arg(row.wantedName)
                             }
@@ -232,7 +235,7 @@ SeabassDialog {
                                 objectName: "playlistImportAddMissing"
                                 Accessible.onToggleAction: click()
                                 Accessible.onPressAction: click()
-                                visible: !row.clashIsFolder
+                                visible: !row.clashIsFolder && !row.clashSpelledTwoWays
                                 checked: row.answer === 1
                                 text: qsTr("Add the missing tracks to it")
                                 onClicked: dialog.importModel.setAnswer(row.index, 1)

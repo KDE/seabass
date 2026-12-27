@@ -57,6 +57,8 @@ QVariant PlaylistImportModel::data(const QModelIndex &index, int role) const
         return !row.stickName.empty();
     case ClashIsFolderRole:
         return row.stickNodeIsFolder;
+    case ClashSpelledTwoWaysRole:
+        return row.stickSpelledTwoWays;
     case AnswerRole:
         return static_cast<int>(row.answer);
     case SecondNameRole:
@@ -95,6 +97,7 @@ QHash<int, QByteArray> PlaylistImportModel::roleNames() const
             {ProblemsRole, "problems"},
             {ClashRole, "clash"},
             {ClashIsFolderRole, "clashIsFolder"},
+            {ClashSpelledTwoWaysRole, "clashSpelledTwoWays"},
             {AnswerRole, "answer"},
             {SecondNameRole, "secondName"},
             {AlreadyOnStickRole, "alreadyOnStick"},

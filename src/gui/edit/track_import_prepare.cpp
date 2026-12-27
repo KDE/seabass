@@ -20,6 +20,7 @@
 #include <optional>
 
 #include "application/path_key.hpp"
+#include "application/playlist_name_rule.hpp"
 #include "application/ports/progress_reporter.hpp"
 #include "application/ports/track_metadata_probe.hpp"
 #include "application/ports/track_tag_reader.hpp"
@@ -655,8 +656,12 @@ PreparedImport prepareTrackImportOn(const ImportRequest &request, const applicat
             return OnStickTrack{};
         }
         OnStickTrack track = known->second.track;
+        // By the name, its accent stored either way (#512): a library
+        // may spell the playlist its own way.
+        const std::string wanted = application::playlistNameKey(playlist);
         for (const auto &[library, playlists] : known->second.playlistsIn) {
-            if (playlists.count(playlist) > 0) {
+            if (std::any_of(playlists.begin(), playlists.end(),
+                            [&](const std::string &name) { return application::playlistNameKey(name) == wanted; })) {
                 track.inPlaylist << QString::fromStdString(library);
             }
         }

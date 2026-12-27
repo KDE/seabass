@@ -47,6 +47,7 @@ public:
         ProblemsRole,  // entries that are not one file (unsure, streams, nested); missing ones are NotFoundRole's
         ClashRole,     // the stick has a playlist or folder of its name
         ClashIsFolderRole,
+        ClashSpelledTwoWaysRole,  // a library has its name stored two ways (#512): only a second one
         AnswerRole,    // 0 asks, 1 adds the missing tracks to it, 2 makes a second one
         SecondNameRole,
         AlreadyOnStickRole,

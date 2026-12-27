@@ -170,13 +170,27 @@ PlaylistImportSection::PlaylistImportSection(std::vector<FoundPlaylist> found, s
                 wanted.count(sameName(base)) == 0 ? base : domain::uniquePlaylistName(base, wantedOrOnStick, sameName);
             wanted.insert(sameName(row.wantedName));
             wantedOrOnStick.insert(sameName(row.wantedName));
+            // The stick's nodes of that name, its accent stored either way
+            // (#512). One per library is one playlist, which each library
+            // may spell its own way: "Add the missing tracks" adds them to
+            // it in each, under that library's spelling. Two in one library
+            // are two that look the same, and only a second one is offered.
+            std::map<std::string, int> nodesIn;
+            const StickPlaylistNode *exact = nullptr;
+            const StickPlaylistNode *first = nullptr;
             for (const StickPlaylistNode &node : m_stick) {
-                // By the stick's own spelling: "Add the missing tracks"
-                // adds them to that one.
-                if (application::comparePlaylistNames(node.name, row.wantedName) == application::PlaylistNameMatch::Same) {
-                    row.stickName = node.name;
-                    row.stickNodeIsFolder = row.stickNodeIsFolder || node.folder;
+                if (application::comparePlaylistNames(node.name, row.wantedName) != application::PlaylistNameMatch::Same) {
+                    continue;
                 }
+                first = first ? first : &node;
+                exact = node.name == row.wantedName ? &node : exact;
+                row.stickNodeIsFolder = row.stickNodeIsFolder || node.folder;
+                for (const std::string &library : node.libraries) {
+                    row.stickSpelledTwoWays = row.stickSpelledTwoWays || ++nodesIn[library] > 1;
+                }
+            }
+            if (first) {
+                row.stickName = (exact ? exact : first)->name;
             }
         }
         m_userTicked.push_back(row.ticked);
@@ -211,7 +225,8 @@ void PlaylistImportSection::settle()
             row.secondName = domain::uniquePlaylistName(m_baseNames[i], taken, sameName);
             taken.insert(sameName(row.secondName));
             const auto contents = m_stickContents.find(row.stickName);
-            if (!row.stickNodeIsFolder && contents != m_stickContents.end() && !row.members.empty()) {
+            if (!row.stickNodeIsFolder && !row.stickSpelledTwoWays && contents != m_stickContents.end()
+                && !row.members.empty()) {
                 row.alreadyOnStick = std::all_of(row.members.begin(), row.members.end(), [&](const PlaylistImportMember &m) {
                     const std::string onStick = m.plan ? stickPathOf(*m.plan, m_stickRoot) : std::string();
                     return !onStick.empty() && contents->second.count(m_pathKey(onStick)) > 0;
@@ -284,7 +299,8 @@ bool PlaylistImportSection::setStickAnswer(std::size_t row, StickClashAnswer ans
         return false;
     }
     PlaylistImportRow &r = m_rows[row];
-    if (r.stickName.empty() || r.alreadyOnStick || (r.stickNodeIsFolder && answer == StickClashAnswer::AddMissing)) {
+    if (r.stickName.empty() || r.alreadyOnStick
+        || ((r.stickNodeIsFolder || r.stickSpelledTwoWays) && answer == StickClashAnswer::AddMissing)) {
         return false;
     }
     r.answer = answer;

@@ -18,6 +18,7 @@
 #include <set>
 
 #include "application/path_key.hpp"
+#include "application/playlist_name_rule.hpp"
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/progress_reporter.hpp"
 #include "application/ports/track_metadata_probe.hpp"
@@ -1259,6 +1260,63 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
     // titles, never by cutting a spelled path (#347).
     prepared.targetTitles = prepared.playlistTitles;
     prepared.suggestedName = prepared.playlistTitles.back();
+    // A folder B has of the same name with its accents stored another way
+    // is that folder (#512): the playlist goes into it, by B's spelling,
+    // not into a second one made beside it. Spelled more than one way on
+    // B, which one is meant is not known. One differing only in capitals
+    // is another folder: made, and said.
+    std::string folderCapitals;
+    if (prepared.targetTitles.size() > 1) {
+        std::vector<std::pair<std::string, PlaylistPathsRead>> reads;
+        for (const std::string &format : present) {
+            reads.emplace_back(format, playlistPathsIn(format, catalogPathForFormat(targetLibrary, format)));
+        }
+        for (std::size_t level = 0; level + 1 < prepared.targetTitles.size() && !prepared.nameNeeded; ++level) {
+            std::set<std::string> otherSpellings;
+            bool exact = false;
+            PlaylistWhereabouts capitals;
+            for (const auto &[format, read] : reads) {
+                for (const PlaylistPathsRead::Node &node : read.nodes) {  // unreadable: said below
+                    if (node.titles.size() != level + 1
+                        || !std::equal(node.titles.begin(), node.titles.end() - 1, prepared.targetTitles.begin())) {
+                        continue;
+                    }
+                    const std::string &title = node.titles.back();
+                    const application::PlaylistNameMatch match =
+                        application::comparePlaylistNames(title, prepared.targetTitles[level]);
+                    if (match == application::PlaylistNameMatch::Same) {
+                        if (title == prepared.targetTitles[level]) {
+                            exact = true;
+                        } else {
+                            otherSpellings.insert(title);
+                        }
+                    } else if (match == application::PlaylistNameMatch::SameButCapitals) {
+                        capitals.lookAlikes.push_back(
+                            {QString::fromStdString(format), node.path, node.titles, true, node.folder});
+                    }
+                }
+            }
+            const std::vector<std::string> folder(prepared.targetTitles.begin(),
+                                                  prepared.targetTitles.begin() + static_cast<std::ptrdiff_t>(level + 1));
+            if (otherSpellings.empty()) {
+                if (!exact && folderCapitals.empty()) {
+                    folderCapitals = capitalsOnlyWords(
+                        capitals,
+                        "The export makes the folder \"" + spelled(folder)
+                            + "\" beside it. If you meant that one, rename one of the two in Browse so they match, "
+                              "then export again.",
+                        {}, "The other stick already has");
+                }
+            } else if (otherSpellings.size() == 1 && !exact) {
+                prepared.targetTitles[level] = *otherSpellings.begin();
+            } else {
+                prepared.nameNeeded = true;
+                prepared.nameNeededWhy = "The other stick has the folder \"" + spelled(folder)
+                                         + "\" with its accents stored more than one way, so the playlist cannot go "
+                                           "into one of them. Give it a new name there.";
+            }
+        }
+    }
     PlaylistTitlesWhereabouts where = playlistWhereaboutsByTitles(targetPioneer, targetEngine, prepared.targetTitles);
     // B's playlist of the same name with its accents stored another way
     // is the playlist of that name (#512): asked about as one of the same
@@ -1271,7 +1329,7 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
         }
     }
     bool spelledTwoWays = false;
-    if (!sameSpellings.empty() && where.unreadable.isEmpty()) {
+    if (!sameSpellings.empty() && where.unreadable.isEmpty() && !prepared.nameNeeded) {
         if (sameSpellings.size() == 1 && where.having.isEmpty()) {
             prepared.targetTitles = *sameSpellings.begin();
             where = playlistWhereaboutsByTitles(targetPioneer, targetEngine, prepared.targetTitles);
@@ -1472,6 +1530,9 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
             !capitals.empty()) {
             prepared.warnings.push_back(capitals);
         }
+    }
+    if (playlist && (playlist->create || playlist->createWhereMissing) && !folderCapitals.empty()) {
+        prepared.warnings.push_back(folderCapitals);
     }
 
     // The rows, and the files to copy.

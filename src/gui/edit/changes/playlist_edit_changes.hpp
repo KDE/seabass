@@ -156,6 +156,9 @@ struct PlaylistWhereabouts
         std::string path;
         std::vector<std::string> titles;
         bool capitalsOnly = false;
+        // A folder there, as its library counts one; Engine's
+        // playlists by path are never marked.
+        bool folder = false;
     };
     std::vector<LookAlike> lookAlikes;
 };

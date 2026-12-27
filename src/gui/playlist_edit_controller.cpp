@@ -698,6 +698,21 @@ QString PlaylistEditController::treeEditReliesOnRemoved(const QStringList &relie
     return {};
 }
 
+namespace
+{
+// `there`'s look-alikes in `libraries` alone: a move reaches no other.
+PlaylistWhereabouts lookAlikesIn(const PlaylistWhereabouts &there, const QStringList &libraries)
+{
+    PlaylistWhereabouts near;
+    for (const PlaylistWhereabouts::LookAlike &alike : there.lookAlikes) {
+        if (libraries.contains(alike.library)) {
+            near.lookAlikes.push_back(alike);
+        }
+    }
+    return near;
+}
+}  // namespace
+
 bool PlaylistEditController::movePlaylist(const QString &rekordboxPath, const QString &enginePath,
                                           const QStringList &playlistTitles, const QStringList &parentTitles,
                                           const QString &beforeSibling)
@@ -920,6 +935,16 @@ bool PlaylistEditController::movePlaylistWithRefusal(const QString &rekordboxPat
                               return;
                           }
                           stageMove();
+                          // One there differing only in capitals (#512) is
+                          // moved beside, and said.
+                          if (const std::string capitals = capitalsOnlyWords(
+                                  lookAlikesIn(there, where.having),
+                                  "\"" + playlistTitles.back().toStdString()
+                                      + "\" is moved beside it when you Save. If you meant to keep them apart, "
+                                        "take the move back.");
+                              !capitals.empty()) {
+                              notifyLookAlike(QString::fromStdString(capitals));
+                          }
                       },
                       refuse);
            },
@@ -1113,7 +1138,13 @@ QString PlaylistEditController::moveIntoTwinRefusal(const QString &title, const 
         }
     }
     if (clash.isEmpty()) {
-        return {};
+        // The same name there with its accents stored another way (#512),
+        // in a library the move reaches: two that look alike side by side.
+        const std::string same = sameNameWords(
+            lookAlikesIn(there, having), "\"" + title.toStdString()
+                                             + "\" is not moved there. Rename one of the two first, or move it "
+                                               "somewhere else.");
+        return QString::fromStdString(same);
     }
     const QString target = parentTitles.join(QLatin1Char('/'));
     const QString place = target.isEmpty() ? QStringLiteral("The top level")

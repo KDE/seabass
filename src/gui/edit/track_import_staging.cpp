@@ -50,9 +50,16 @@ namespace
 // With `capitalsNote` (a found playlist, #461), a new one is asked about
 // names that look the same too (#512), and what to say of one that differs
 // only in capitals is set there.
+// One the tracks are added to that a library has with its accent stored
+// another way (#512) is that library's own: with `ownSpellings` its titles
+// there are set in it, and the tracks go into it. Without, or with that
+// name stored two ways in one library, or as a folder, it is refused: a
+// second one that looks the same would be made, or which one the tracks
+// are for is not known.
 std::string playlistRefusal(const ImportPlaylist &playlist, const ImportTarget &target, QStringList &createdIn,
                             OnlyPlaylist &only, const PlaylistTreesRead *trees = nullptr,
-                            std::string *capitalsNote = nullptr)
+                            std::string *capitalsNote = nullptr,
+                            std::map<QString, std::vector<std::string>> *ownSpellings = nullptr)
 {
     // With its titles, the playlist is found by them (#347): a title
     // may hold a "/", and another node may read as the same path.
@@ -93,6 +100,36 @@ std::string playlistRefusal(const ImportPlaylist &playlist, const ImportTarget &
             lacking << library;
         }
     }
+    if (!playlist.mustBeNew && !playlist.create) {
+        // Its look-alikes by library, an accent stored another way: one
+        // is that library's own, more are two that look the same.
+        std::map<QString, std::vector<const PlaylistWhereabouts::LookAlike *>> alikeIn;
+        for (const PlaylistWhereabouts::LookAlike &alike : where.lookAlikes) {
+            if (!alike.capitalsOnly) {
+                alikeIn[alike.library].push_back(&alike);
+            }
+        }
+        const std::string stickHas = "The stick has \"" + playlist.path + "\" with its accents stored more than one way in ";
+        const std::string whatToDo = " Rename one of them in Browse and Save, then import again.";
+        for (const auto &[library, alikes] : alikeIn) {
+            const bool folder = std::any_of(alikes.begin(), alikes.end(),
+                                            [](const PlaylistWhereabouts::LookAlike *a) { return a->folder; });
+            if (where.having.contains(library) || alikes.size() > 1) {
+                return stickHas + names({library}) + ", so it is not known which one the tracks are for." + whatToDo;
+            }
+            if (folder) {
+                return "In " + names({library}) + " the stick has a folder \"" + alikes.front()->path
+                       + "\", the same name with its accents stored another way, so the tracks cannot go into it "
+                         "and a playlist beside it would look the same." + whatToDo;
+            }
+            if (!ownSpellings) {
+                return stickHas + names({library}) + " than here (\"" + alikes.front()->path
+                       + "\"), so the tracks would go into a second playlist that looks the same." + whatToDo;
+            }
+            (*ownSpellings)[library] = alikes.front()->titles;
+            lacking.removeAll(library);
+        }
+    }
     if (playlist.mustBeNew && (!where.having.isEmpty() || !titled.spellingShared.isEmpty())) {
         return "A playlist or folder called \"" + playlist.path
                + "\" is on the stick now, made since the folder was looked at. Drop the folder again to choose what "
@@ -109,7 +146,7 @@ std::string playlistRefusal(const ImportPlaylist &playlist, const ImportTarget &
         }
         *capitalsNote = capitalsOnlyWords(where, "\"" + playlist.path
                                                      + "\" is made beside it when you Save. If you meant that one, "
-                                                       "discard this import, rename one of the two in Browse so they "
+                                                       "discard this import, rename the stick's one in Browse to "
                                                        "match, and drop the folder again.");
     }
     const bool makes = playlist.create || (playlist.createWhereMissing && !lacking.isEmpty());
@@ -119,7 +156,7 @@ std::string playlistRefusal(const ImportPlaylist &playlist, const ImportTarget &
     if (makes) {
         createdIn = playlist.create ? target.libraries : lacking;
     }
-    if (!playlist.create && !playlist.createWhereMissing && asSet(where.having) != asSet(where.onStick)) {
+    if (!playlist.create && !playlist.createWhereMissing && !lacking.isEmpty()) {
         return "The playlist \"" + playlist.path + "\" is not in every library on the stick (not in "
                + names(lacking) + "), so the tracks would be listed in some libraries and not in others.";
     }
@@ -207,9 +244,11 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
     }
     std::vector<QStringList> foundCreatedIn(found.size());
     std::vector<std::string> foundNotes(found.size());
+    std::vector<std::map<QString, std::vector<std::string>>> foundOwn(found.size());
     for (std::size_t i = 0; i < found.size(); ++i) {
         OnlyPlaylist byPath;
-        if (std::string why = playlistRefusal(found[i], target, foundCreatedIn[i], byPath, foundTrees, &foundNotes[i]);
+        if (std::string why = playlistRefusal(found[i], target, foundCreatedIn[i], byPath, foundTrees, &foundNotes[i],
+                                              &foundOwn[i]);
             !why.empty()) {
             staged.refusal = std::move(why);
             return staged;
@@ -448,7 +487,21 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
         for (std::size_t i = 0; i < found.size(); ++i) {
             const ImportPlaylist &list = found[i];
             const bool byTitles = importTitlesSpell(list.titles, list.path);
-            if (const std::string why = rehearsal.usePlaylist(list.path, !foundCreatedIn[i].isEmpty(), list.titles);
+            // A library spelling it its own way (#512) gets the tracks in
+            // its own: its path and titles there.
+            const auto spelledIn = [&](const QString &library) {
+                const auto own = foundOwn[i].find(library);
+                if (own == foundOwn[i].end()) {
+                    return std::make_pair(list.path, list.titles);
+                }
+                std::string path;
+                for (const std::string &title : own->second) {
+                    path += (path.empty() ? "" : "/") + title;
+                }
+                return std::make_pair(path, own->second);
+            };
+            const auto [rekordboxPath, rekordboxTitles] = spelledIn(QStringLiteral("rekordbox"));
+            if (const std::string why = rehearsal.usePlaylist(rekordboxPath, !foundCreatedIn[i].isEmpty(), rekordboxTitles);
                 !why.empty()) {
                 const std::string refusal = "The playlist \"" + list.path + "\" cannot take the tracks: " + why
                                             + ". Untick it, or rename its playlist file, then import the folder again.";
@@ -545,20 +598,36 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
                                            : "it was not imported");
                     continue;
                 }
-                auto add = std::make_shared<AddToPlaylistChange>(target.pioneerRoot, target.enginePath, list.path, file,
-                                                                 title, libraries);
-                add->stageForImport();
-                if (byTitles) {
-                    add->findByTitles(list.titles);
+                // One entry per spelling among the libraries.
+                std::vector<std::pair<std::string, QStringList>> bySpelling;
+                for (const QString &library : libraries) {
+                    const std::string path = spelledIn(library).first;
+                    const auto same = std::find_if(bySpelling.begin(), bySpelling.end(),
+                                                   [&](const auto &spelling) { return spelling.first == path; });
+                    if (same == bySpelling.end()) {
+                        bySpelling.push_back({path, {library}});
+                    } else {
+                        same->second << library;
+                    }
+                }
+                for (const auto &[path, spelledLibraries] : bySpelling) {
+                    auto add = std::make_shared<AddToPlaylistChange>(target.pioneerRoot, target.enginePath, path, file,
+                                                                     title, spelledLibraries);
+                    add->stageForImport();
+                    if (byTitles || foundOwn[i].count(spelledLibraries.front()) > 0) {
+                        add->findByTitles(spelledIn(spelledLibraries.front()).second);
+                    }
+                    if (import) {
+                        // "/Contents/..." is what the import's own unit key is made of.
+                        add->tieTo(import->unitKeys().last());
+                    }
+                    adds.push_back(std::move(add));
                 }
                 if (import) {
-                    // "/Contents/..." is what the import's own unit key is made of.
-                    add->tieTo(import->unitKeys().last());
                     firstImport = firstImport ? firstImport : import;
                 } else {
                     onStickSources.push_back(carrier);
                 }
-                adds.push_back(std::move(add));
             }
             if (adds.empty()) {
                 if (!foundCreatedIn[i].isEmpty()) {

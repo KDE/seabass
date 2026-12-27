@@ -91,7 +91,8 @@ StickPlaylists stickPlaylistsOf(const PlannedImport &planned)
         }
     }
     for (const std::string &name : order) {
-        stick.topLevel.push_back({name, folderByName[name]});
+        stick.topLevel.push_back({name, folderByName[name],
+                                  std::vector<std::string>(librariesHolding[name].begin(), librariesHolding[name].end())});
         // In every library that holds the playlist.
         std::set<std::string> every;
         bool first = true;

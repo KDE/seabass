@@ -3997,8 +3997,8 @@ TestCase {
             function addPlaylist(name, tracks) {
                 append({name: name, wantedName: name, file: "/home/dj/Crate/" + name + ".m3u", ticked: true,
                         tickable: true, refusal: "", tracks: tracks, outside: 0, problems: 0, clash: false,
-                        clashIsFolder: false, answer: 0, secondName: "", alreadyOnStick: false, nothingToAdd: false,
-                        notFound: 0, guessed: 0, guessedFiles: ""});
+                        clashIsFolder: false, clashSpelledTwoWays: false, answer: 0, secondName: "",
+                        alreadyOnStick: false, nothingToAdd: false, notFound: 0, guessed: 0, guessedFiles: ""});
             }
         }
     }

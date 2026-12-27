@@ -48,6 +48,10 @@ struct StickPlaylistNode
     // A folder in at least one library: it takes no tracks, so a row of
     // that name may only make a second one, and still asks.
     bool folder = false;
+    // The libraries that have a node of this very spelling (#512): one
+    // name stored two ways in one library is two playlists or folders.
+    // Empty: not known, taken for one per library.
+    std::vector<std::string> libraries;
 };
 
 // The answer to a clash with the stick: the same three as
@@ -119,6 +123,10 @@ struct PlaylistImportRow
     // The stick's node of wantedName; empty: no clash with the stick.
     std::string stickName;
     bool stickNodeIsFolder = false;  // AddMissing is not offered then
+    // A library of the stick has the name stored two ways, its accent
+    // composed and not (#512): two that look the same, and which one the
+    // tracks are for is not known. AddMissing is not offered then either.
+    bool stickSpelledTwoWays = false;
     StickClashAnswer answer = StickClashAnswer::Ask;
     // What NewName names it: free of the stick's names and of every other
     // row's names, whatever the answers. Empty without a clash.
