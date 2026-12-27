@@ -4,8 +4,12 @@
 
 #include "infrastructure/local/engine_update_stick_facts.hpp"
 
+#include <ios>
+#include <iostream>
 #include <stdexcept>
+#include <utility>
 
+#include "domain/catalog_damage.hpp"
 #include "infrastructure/engine/engine_import_state.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/local/deleted_tracks_record.hpp"
@@ -40,7 +44,18 @@ application::EngineUpdateStickFacts readEngineUpdateStickFacts(const std::string
     }
     facts.currentSequence = importState.librarySequence;
 
-    facts.rekordboxPlaylists = rekordbox::rekordboxPlaylistTree(pioneerRoot);
+    try {
+        facts.rekordboxPlaylists = rekordbox::rekordboxPlaylistTree(pioneerRoot);
+    } catch (const std::ios_base::failure &) {
+        throw;  // the file, not an entry in it
+    } catch (const std::exception &e) {
+        // A damaged playlist entry (#508): said as the catalog read says it,
+        // with what to do, never in the parser's own words.
+        std::cerr << "warning: export.pdb playlists are damaged and were not read: " << e.what() << "\n";
+        domain::CatalogDamage damage;
+        damage.playlistsUnread = e.what();
+        throw domain::CatalogDamaged(std::move(damage));
+    }
     facts.enginePlaylists = engine::listEnginePlaylists(engineLibraryPath);
     facts.enginePdbImportKey = engine::readEnginePdbImportKeys(engineLibraryPath);
 
