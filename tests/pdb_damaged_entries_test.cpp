@@ -353,6 +353,50 @@ void syncOffersNoRemovalCase(const fs::path &fixture, const fs::path &scratch)
     std::cout << "sync with a track entry left out: no removal offered OK\n";
 }
 
+// A comment export.pdb could not read (#508) is no empty comment: Sync
+// neither clears Engine's on the strength of it nor asks, whatever Engine
+// did with its own since the record.
+void syncLeavesUnreadCommentCase()
+{
+    for (const std::string engineComment : {"fine comment", "Engine's own comment"}) {
+        domain::Track recorded;
+        recorded.format = "rekordbox";
+        recorded.sourceId = "1";
+        recorded.title = "c-track";
+        recorded.filePath = "/stick/Contents/c-track.mp3";
+        recorded.comment = "fine comment";
+        domain::Track now = recorded;
+        now.comment.clear();
+        now.commentUnread = true;
+        domain::Track engine = recorded;
+        engine.format = "engine";
+        engine.sourceId = "e1";
+        engine.comment = engineComment;
+
+        domain::EngineUpdateInput in;
+        in.rekordbox = {now};
+        in.engine = {engine};
+        in.stickRelativeOf = [](const std::string &path) { return path; };
+        in.pathKeyOf = [](const std::string &path) { return path; };
+        in.baseline = domain::baselineFrom({recorded}, {}, 1, in.stickRelativeOf, in.pathKeyOf);
+        const auto proposal = domain::EngineUpdatePlanner::plan(in);
+        const std::string key = domain::commentItemKey(recorded.filePath);
+        for (const auto &m : proposal.metadataToEngine) {
+            assert(m.field != domain::MetadataEdit::Field::Comment && "no comment written over Engine's");
+        }
+        for (const auto &m : proposal.restoresToRekordbox) {
+            assert(m.field != domain::MetadataEdit::Field::Comment && "nor over rekordbox's");
+        }
+        for (const auto &c : proposal.conflicts) {
+            if (c.header.key == key) {
+                std::cerr << "asked: " << c.header.reasonText << "\n";
+            }
+            assert(c.header.key != key && "nothing asked on an unread comment");
+        }
+    }
+    std::cout << "sync with an unread comment: nothing planned on it OK\n";
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -368,6 +412,7 @@ int main(int argc, char **argv)
     playlistEntriesCase(fixture, scratch);
     keyLookupCase(fixture, scratch);
     syncOffersNoRemovalCase(fixture, scratch);
+    syncLeavesUnreadCommentCase();
     fs::remove_all(scratch);
     return 0;
 }
