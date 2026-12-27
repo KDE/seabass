@@ -631,6 +631,7 @@ std::vector<domain::Track> KaitaiRekordboxReader::readCatalog(application::Progr
 {
     std::vector<domain::Track> tracks;
     m_analyzePathBySourceId.clear();
+    m_damage = {};
 
     const std::filesystem::path pdbPath = pathFromUtf8(m_pioneerRoot) / "rekordbox" / "export.pdb";
     std::ifstream ifs(pdbPath, std::ifstream::binary);
@@ -796,8 +797,20 @@ std::vector<domain::Track> KaitaiRekordboxReader::readCatalog(application::Progr
     }
 
     // Playlists: track id -> playlist path(s), see playlistMembershipsOf.
-    const std::unordered_map<uint32_t, std::vector<domain::PlaylistMembership>> playlistsByTrackId =
-        playlistMembershipsOf(pdb);
+    // A damaged playlist entry (#508) costs the playlists, all of them: a
+    // track in some of its playlists would say it left the others. The
+    // tracks come back in none, and m_damage says why.
+    std::unordered_map<uint32_t, std::vector<domain::PlaylistMembership>> playlistsByTrackId;
+    try {
+        playlistsByTrackId = playlistMembershipsOf(pdb);
+    } catch (const std::exception &e) {
+        playlistsByTrackId.clear();
+        m_damage.playlistsUnread = e.what();
+        if (m_damage.playlistsUnread.empty()) {
+            m_damage.playlistsUnread = "a playlist entry does not read";
+        }
+        std::cerr << "warning: export.pdb playlists are damaged and were not read: " << e.what() << "\n";
+    }
 
     // Pre-pass: count rows across the tracks table's pages (cheap -- just
     // reads page headers, no per-row parsing) so progress can show a real
@@ -824,16 +837,43 @@ std::vector<domain::Track> KaitaiRekordboxReader::readCatalog(application::Progr
                     if (!row->present()) {
                         continue;
                     }
-                    auto *rowTrack = dynamic_cast<Pdb::track_row_t *>(row->body());
-                    if (!rowTrack) {
+                    // A damaged track entry (#508): one whose file path
+                    // does not read is left out and counted, since nothing
+                    // says which file it is; a damaged title, file name,
+                    // comment or analysis path keeps the track, marked.
+                    Pdb::track_row_t *rowTrack = nullptr;
+                    std::string trackFilePath;
+                    try {
+                        rowTrack = dynamic_cast<Pdb::track_row_t *>(row->body());
+                        if (!rowTrack) {
+                            continue;
+                        }
+                        trackFilePath = sqlText(rowTrack->file_path());
+                    } catch (const std::exception &e) {
+                        ++m_damage.tracksLeftOut;
+                        std::cerr << "warning: export.pdb track row";
+                        if (rowTrack) {
+                            std::cerr << " id=" << rowTrack->id();
+                        }
+                        std::cerr << " is damaged and was left out, its file path does not read: " << e.what() << "\n";
                         continue;
                     }
+                    const auto textOf = [&](auto read, const char *field, bool &unread) -> std::string {
+                        try {
+                            return sqlText(read());
+                        } catch (const std::exception &e) {
+                            unread = true;
+                            std::cerr << "warning: export.pdb track row id=" << rowTrack->id() << ": its " << field
+                                      << " is damaged and was not read: " << e.what() << "\n";
+                            return {};
+                        }
+                    };
 
                     domain::Track track;
                     track.sourceId = std::to_string(rowTrack->id());
                     track.format = "rekordbox";
-                    track.title = sqlText(rowTrack->title());
-                    track.filename = sqlText(rowTrack->filename());
+                    track.title = textOf([&] { return rowTrack->title(); }, "title", track.namesUnread);
+                    track.filename = textOf([&] { return rowTrack->filename(); }, "file name", track.namesUnread);
                     auto albumIt = albumNameById.find(rowTrack->album_id());
                     if (albumIt != albumNameById.end()) {
                         track.album = albumIt->second;
@@ -852,7 +892,6 @@ std::vector<domain::Track> KaitaiRekordboxReader::readCatalog(application::Progr
                     } else if (rowTrack->artist_id() != 0) {
                         track.namesUnread = true;
                     }
-                    std::string trackFilePath = sqlText(rowTrack->file_path());
                     if (!trackFilePath.empty()) {
                         // make_preferred(): trackFilePath is rekordbox's own
                         // forward-slash convention regardless of platform,
@@ -922,7 +961,7 @@ std::vector<domain::Track> KaitaiRekordboxReader::readCatalog(application::Progr
                     if (rowTrack->rating() > 0) {
                         track.rating = rowTrack->rating();
                     }
-                    track.comment = sqlText(rowTrack->comment());
+                    track.comment = textOf([&] { return rowTrack->comment(); }, "comment", track.commentUnread);
                     auto playlistsIt = playlistsByTrackId.find(rowTrack->id());
                     if (playlistsIt != playlistsByTrackId.end()) {
                         track.playlists = playlistsIt->second;
@@ -930,7 +969,10 @@ std::vector<domain::Track> KaitaiRekordboxReader::readCatalog(application::Progr
 
                     // The analysis files are read by readAnalysis(), not
                     // here: one folder per track, fifty times this pass.
-                    std::string analyzePath = sqlText(rowTrack->analyze_path());
+                    // One that does not read leaves the cues unread, not
+                    // none.
+                    std::string analyzePath =
+                        textOf([&] { return rowTrack->analyze_path(); }, "analysis path", track.cuesDamaged);
                     if (!analyzePath.empty()) {
                         track.analysisFile = analyzePath;
                         m_analyzePathBySourceId[track.sourceId] = std::move(analyzePath);
@@ -945,6 +987,9 @@ std::vector<domain::Track> KaitaiRekordboxReader::readCatalog(application::Progr
     }
 
     progress.finish();
+    if (m_damage.any() && !m_tolerateDamage) {
+        throw domain::CatalogDamaged(m_damage);
+    }
     return tracks;
 }
 
@@ -970,13 +1015,19 @@ std::unordered_map<std::string, std::string> KaitaiRekordboxReader::analyzePaths
                     if (!row->present()) {
                         continue;
                     }
-                    auto *rowTrack = dynamic_cast<Pdb::track_row_t *>(row->body());
-                    if (!rowTrack) {
+                    // A damaged entry has no path to give (#508): the
+                    // catalog pass left it out or marked its cues unread.
+                    try {
+                        auto *rowTrack = dynamic_cast<Pdb::track_row_t *>(row->body());
+                        if (!rowTrack) {
+                            continue;
+                        }
+                        std::string analyzePath = sqlText(rowTrack->analyze_path());
+                        if (!analyzePath.empty()) {
+                            result[std::to_string(rowTrack->id())] = std::move(analyzePath);
+                        }
+                    } catch (const std::exception &) {
                         continue;
-                    }
-                    std::string analyzePath = sqlText(rowTrack->analyze_path());
-                    if (!analyzePath.empty()) {
-                        result[std::to_string(rowTrack->id())] = std::move(analyzePath);
                     }
                 }
             }
