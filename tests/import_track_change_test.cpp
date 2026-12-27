@@ -788,8 +788,13 @@ int main(int argc, char **argv)
         assert(ownerOf("Contents/Old/t.flac", &listed) == AnlzOwner::AnotherFile && "only from the root");
         assert(ownerOf("/Contents/new/T.flac", nullptr) == AnlzOwner::FormerPlace
                && "another spelling of its own name, no file of its own: the rows are not needed");
+        // Where capitals tell files apart, that spelling can be a file of its
+        // own. On APFS, NTFS and FAT it opens the track's own file.
+        const bool capitalsTellApart = !fs::exists(root / "Contents" / "New" / "T.flac");
         put("/Contents/New/T.flac");
-        assert(ownerOf("/Contents/New/T.flac", &listed) == AnlzOwner::AnotherFile && "that spelling a file of its own");
+        assert(ownerOf("/Contents/New/T.flac", &listed)
+                   == (capitalsTellApart ? AnlzOwner::AnotherFile : AnlzOwner::FormerPlace)
+               && "that spelling a file of its own, or the track's own file");
 
         const std::optional<std::string> renamed = withAnlzPlace(files.dat, place);
         assert(renamed && anlzNamesPlace(*renamed, place) && !anlzNamesPlace(*renamed, input.trackPath));
