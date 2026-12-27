@@ -307,6 +307,15 @@ void syncOffersNoRemovalCase(const fs::path &fixture, const fs::path &scratch)
         e.sourceId = "e" + t.sourceId;
         engine.push_back(std::move(e));
     }
+    {
+        // Engine's own track, which no record has: kept as it always was,
+        // said as it always was.
+        domain::Track own = engine.front();
+        own.sourceId = "e-own";
+        own.title = "s-engine-own";
+        own.filePath = (stick / "Contents" / "own.mp3").generic_string();
+        engine.push_back(std::move(own));
+    }
     const domain::Track *lostRow = byTitle(recorded, "s-lost");
     assert(lostRow);
     const std::string lostPath = lostRow->filePath;
@@ -343,6 +352,14 @@ void syncOffersNoRemovalCase(const fs::path &fixture, const fs::path &scratch)
            "it. Seabass removes no track while one is missing. Export your library from rekordbox again.") {
         std::cerr << "said: " << kept->header.reasonText << "\n";
         assert(false && "the kept row says what happened, why and what to do");
+    }
+
+    const auto own = std::find_if(proposal.engineOwnKept.begin(), proposal.engineOwnKept.end(),
+                                  [&](const auto &k) { return k.engine.title == "s-engine-own"; });
+    assert(own != proposal.engineOwnKept.end());
+    if (own->header.reasonText != "Engine DJ added this track after Seabass last recorded the stick") {
+        std::cerr << "said: " << own->header.reasonText << "\n";
+        assert(false && "Engine's own track is said as before: no record ever had it in rekordbox");
     }
 
     // The same read whole: the removal is what a whole list asks.
