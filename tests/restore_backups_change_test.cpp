@@ -26,7 +26,12 @@
 #include <thread>
 #include <vector>
 
-#if !defined(_WIN32)
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
 #include <unistd.h>
 #endif
 
@@ -1070,6 +1075,108 @@ int main()
         }
         std::cout << "case 16h (a database SQLite never got into is not said to be written) OK\n";
     }
+
+#if defined(_WIN32)
+    // 16i. The same gap between the last look and SQLite's open, and here the
+    //      other program takes m.db with no sharing. SQLite on Windows tries a
+    //      refused open again for more than a second, so it gets in once they
+    //      let go. If they wrote nothing, the undo goes on. If they wrote it
+    //      whole, theirs stays, and our log is set aside: it is of the older one.
+    //      If they keep it, it is as it was, its log beside it.
+    bool failed16i = false;
+    enum class Hold { Short, ShortAndWritten, Stays };
+    for (const Hold hold : {Hold::Short, Hold::ShortAndWritten, Hold::Stays}) {
+        const std::string what = hold == Hold::Short ? "held for a second" : hold == Hold::ShortAndWritten ? "held for a second and written" : "held throughout";
+        const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_no_sharing");
+        const SavedStick saved(scratch.path);
+        const fs::path backupDir = scratch.path / "Seabass" / "backups";
+        const fs::path library = scratch.path / "Engine Library" / "Database2" / "m.db";
+        const std::string db = seabass::pathToUtf8(library);
+        const fs::path wal = seabass::pathFromUtf8(db + "-wal");
+        fs::create_directories(library.parent_path());
+        const auto run = [&db](const char *sql, bool folds) {
+            sqlite3 *handle = nullptr;
+            bool ran = sqlite3_open(db.c_str(), &handle) == SQLITE_OK;
+            sqlite3_db_config(handle, SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, folds ? 0 : 1, nullptr);
+            ran = ran && sqlite3_exec(handle, sql, nullptr, nullptr, nullptr) == SQLITE_OK;
+            sqlite3_close(handle);
+            return ran;
+        };
+        bool ok = run("PRAGMA journal_mode=WAL; CREATE TABLE t(x); INSERT INTO t VALUES ('before')", true);
+        const std::string before = read(library);
+        FilesystemBackupStore store(seabass::pathToUtf8(backupDir));
+        const std::string id = store.backup({db}, "one-more").id;
+        ok = ok && run("INSERT INTO t VALUES ('theirs')", true);
+        const std::string theirs = read(library);
+        write(library, before);
+        ok = ok && run("INSERT INTO t VALUES ('after')", false);
+        const std::string ours = read(wal);
+        ok = ok && !ours.empty() && theirs != before && read(library) == before;
+        std::vector<UndoableBackup> backups = saved.backups;
+        backups.front() = UndoableBackup{seabass::gui::pathToQString(backupDir), QString::fromStdString(id)};
+
+        HANDLE held = INVALID_HANDLE_VALUE;
+        bool wrote = hold != Hold::ShortAndWritten;
+        std::thread other;
+        const auto takeIt = [&](const std::string &file) {
+            if (file != db || held != INVALID_HANDLE_VALUE) {
+                return;
+            }
+            held = CreateFileW(library.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (held == INVALID_HANDLE_VALUE || hold == Hold::Stays) {
+                return;
+            }
+            other = std::thread([&] {
+                std::this_thread::sleep_for(std::chrono::seconds(1));
+                if (hold == Hold::ShortAndWritten) {
+                    DWORD written = 0;
+                    wrote = WriteFile(held, theirs.data(), static_cast<DWORD>(theirs.size()), &written, nullptr)
+                        && written == theirs.size() && SetEndOfFile(held) && FlushFileBuffers(held);
+                }
+                CloseHandle(held);
+            });
+        };
+        FilesystemBackupStore::setSettleHooksForTesting({}, {}, false, takeIt);
+        const auto started = std::chrono::steady_clock::now();
+        const SaveLoopResult result = runUndo(saved.pioneer, backups);
+        const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
+        FilesystemBackupStore::setSettleHooksForTesting({}, {}, false);
+        ok = ok && held != INVALID_HANDLE_VALUE;
+        if (other.joinable()) {
+            other.join();
+        } else if (held != INVALID_HANDLE_VALUE) {
+            CloseHandle(held);
+        }
+        const bool sameBytes = read(library) == (hold == Hold::ShortAndWritten ? theirs : before);
+        const bool ourLog = fs::exists(wal) && read(wal) == ours;
+        // Beside theirs under its own name, SQLite would play it into theirs.
+        const bool logAside = !fs::exists(wal) && !fs::exists(seabass::pathFromUtf8(db + "-journal"))
+            && read(seabass::pathFromUtf8(db + "-wal.seabass-aside")) == ours;
+        std::string rows;
+        sqlite3 *after = nullptr;
+        sqlite3_open(db.c_str(), &after);
+        sqlite3_exec(after, "SELECT x FROM t", [](void *all, int, char **value, char **) {
+            *static_cast<std::string *>(all) += std::string(value[0]) + ' ';
+            return 0;
+        }, &rows, nullptr);
+        sqlite3_close(after);
+        const std::string anlz = read(saved.anlz);
+        std::cout << "case 16i, " << what << ": " << took << " ms, rows " << rows << ", m.db as expected " << sameBytes << ", our log there "
+                  << ourLog << ", set aside " << logAside << ", \"" << anlz << "\", \"" << result.error.toStdString() << "\"\n";
+        const bool right = hold == Hold::Short ? result.error.isEmpty() && rows == "before " && anlz == "anlz-before"
+            : hold == Hold::ShortAndWritten
+            ? sameBytes && logAside && rows == "before theirs " && anlz == "anlz-after" && result.error.contains(QStringLiteral("another program changed"))
+            : sameBytes && ourLog && rows == "before after " && anlz == "anlz-after" && result.error.contains(QStringLiteral("another program has it open"));
+        if (!ok || !wrote || !right) {
+            std::cerr << "FAILED: case 16i, m.db " << what << ": set up " << ok << ", wrote " << wrote << std::endl;
+            failed16i = true;
+        }
+    }
+    if (failed16i) {
+        return 1;
+    }
+    std::cout << "case 16i (a database taken with no sharing right before SQLite opens it) OK\n";
+#endif
 
     // 16d. What the undo wrote itself is nobody else's: one library in two
     //      backups goes back to the older. Nor is one another program only
