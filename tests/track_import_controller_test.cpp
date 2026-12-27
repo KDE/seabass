@@ -7700,7 +7700,7 @@ int main(int argc, char **argv)
                 assert(!session->saveOwed() && !registry->anySaveOwed());
             };
 
-            // Marks 230 to 244: their own, so that no later case's file
+            // Marks 230 to 253: their own, so that no later case's file
             // has these bytes.
             // (a) Free Up Space's Save: its files go, the import waits on,
             //     staged, its copies taken off, and says why.
@@ -7789,6 +7789,103 @@ int main(int argc, char **argv)
                 assert(onStickNamed("discarded one.wav") && onStickNamed("discarded two.wav"));
                 assert(fs::exists(kept) && "Free Up Space's discarded tick deleted nothing");
                 controller.resultClosed();
+            }
+            // (e) Free Up Space's Save pressed while the copy is still
+            //     written out, before the question about possible
+            //     duplicates is answered: as (a), never the import too.
+            const auto pause = [&]() {
+                const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+                while (std::chrono::steady_clock::now() < until) {
+                    QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+                    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                }
+            };
+            const auto offerHeldInFlush = [&](const std::string &folder, std::int16_t mark) {
+                writeWav(computer / folder / (folder + " one.wav"), 44100, mark);
+                writeWav(computer / folder / (folder + " two.wav"), 44100, static_cast<std::int16_t>(mark + 1));
+                writeWav(computer / folder / "now one.wav", 44100, static_cast<std::int16_t>(mark + 2));
+                importNow(computer / folder, QString::fromStdString(folder));
+                holdTheFlush();
+                assert(controller.copyingAhead() && controller.lastResult().value("possibleDuplicates").toInt() == 1);
+            };
+            {
+                offerHeldInFlush("flushfree", 245);
+                const fs::path gone = tickFreeUp();
+                const std::set<QString> imports = importIds();
+                applied.clear();
+                session->save(FreeUpSpaceOwner);
+                assert(!session->writing() && session->saveOwed());
+                flushHeld->store(false);
+                ended();
+                std::cout << "  33j2 (e) said: " << controller.errorMessage().toStdString() << "\n";
+                assert(!fs::exists(gone) && importIds() == imports && session->pendingCountOf(FreeUpSpaceOwner) == 0);
+                for (const QString &id : imports) {
+                    assert(applied[id] == 0 && "no import change applied");
+                }
+                assert(controller.errorMessage().contains(QLatin1String("Free Up Space's Save ran")));
+                assert(!onStickNamed("flushfree one.wav"));
+                session->discard();
+                controller.resultClosed();
+            }
+
+            // (f) And with Analyse again asked during the flush: Free Up
+            //     Space's Save is no Save of the import. It saves its own
+            //     part; Analyse again goes as it would without the copy,
+            //     refused while Free Up Space's ticks are staged, in its own
+            //     words, not as "Save was pressed first"; the import waits
+            //     for its own Save.
+            {
+                offerHeldInFlush("flushanew", 248);
+                const fs::path gone = tickFreeUp();
+                const int analysedBefore = analysed->load();
+                assert(controller.analyseUnanalysedAgain());
+                session->save(FreeUpSpaceOwner);
+                flushHeld->store(false);
+                const bool settled = waitUntil([&] {
+                    return !finished.isEmpty() && !controller.busy()
+                        && !controller.copyingAhead() && !session->writing() && lockFree() && waitingFiles().empty();
+                }, 120000);
+                if (!settled) {
+                    std::cerr << "  33j2 (f) no end: saves " << finished.size() << ", analysed "
+                              << (analysed->load() - analysedBefore) << ", busy " << controller.busy() << ", copying "
+                              << controller.copyingAhead() << ", writing " << session->writing() << ", owed "
+                              << session->saveOwed() << ", waiting files " << waitingFiles().size() << ", said "
+                              << controller.errorMessage().toStdString() << "\n";
+                }
+                assert(settled);
+                pause();
+                std::cout << "  33j2 (f) saves " << finished.size() << ", said: "
+                          << controller.errorMessage().toStdString() << "\n";
+                assert(finished.size() == 1 && !fs::exists(gone) && !session->saveOwed());
+                assert(session->pendingCountOf(FreeUpSpaceOwner) == 0 && session->pendingCount() > 0);
+                assert(!controller.errorMessage().contains(QLatin1String("pressed first")));
+                assert(controller.errorMessage().contains(QLatin1String("Save or discard the edits")));
+                assert(analysed->load() == analysedBefore);
+                assert(!onStickNamed("flushanew one.wav"));
+                session->discard();
+                controller.resultClosed();
+            }
+
+            // (g) Free Up Space's Save while the import waits, its part
+            //     discarded before that Save runs: nothing to save, and the
+            //     import goes on waiting for the answer.
+            {
+                offerWithDuplicate("edgefree", 251);
+                tickFreeUp();
+                const std::set<QString> imports = importIds();
+                applied.clear();
+                session->save(FreeUpSpaceOwner);
+                assert(session->discardPart(FreeUpSpaceOwner));
+                pause();
+                std::cout << "  33j2 (g) awaiting " << controller.aheadAwaitingAnswer() << ", said: "
+                          << controller.errorMessage().toStdString() << "\n";
+                assert(finished.isEmpty() && !session->writing() && !session->saveOwed());
+                assert(controller.aheadAwaitingAnswer() && waitingFiles().size() == 2);
+                assert(!controller.errorMessage().contains(QLatin1String("could not start")));
+                controller.resultClosed();
+                ended();
+                assert(appliedOnce(imports) && session->pendingCount() == 0);
+                assert(onStickNamed("edgefree one.wav") && onStickNamed("edgefree two.wav"));
             }
             QObject::disconnect(countApplied);
             finished.clear();

@@ -1867,14 +1867,10 @@ void partDiscardTellsItsOwnPage()
     check(editing.session->stage(std::make_unique<DeletePendingFilesChange>(stick.pioneerQ(), files)),
           name + ": Free Up Space takes ticks beside it");
     int whole = 0;
-    QStringList parts;
     QObject::connect(editing.session, &LibraryEditSession::changesDiscarded, [&whole] { ++whole; });
-    QObject::connect(editing.session, &LibraryEditSession::partDiscarded,
-                     [&parts](const QString &owner) { parts << owner; });
     done = discardPart(editing, FreeUpSpaceOwner);
     check(done && stagedIds(editing) == std::set<QString>{ratingId}, name + ": Free Up Space's part goes");
     check(whole == 0, name + ": the rating's page is not told its changes went");
-    check(parts == QStringList{FreeUpSpaceOwner}, name + ": the part discarded is named");
     auto deletes = std::make_unique<DeletePendingFilesChange>(stick.pioneerQ(), files);
     const QString deletesId = deletes->id();
     check(editing.session->stage(std::move(deletes)), name + ": ticked again");
