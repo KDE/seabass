@@ -331,13 +331,17 @@ struct Track
     // may be ticked or written on the strength of it.
     bool genreUnread = false;
     // export.pdb's row names an artist, album or key row that could not be
-    // read (#506): that name is empty for that reason, not because the
-    // track has none. A new row made from this track would go without it.
+    // read (#506), or its own title does not read (#508): that name is
+    // empty for that reason, not because the track has none. A new row
+    // made from this track would go without it.
     bool namesUnread = false;
     // Of those, the key: set beside namesUnread. A key empty for that
     // reason is no gap another copy may fill, where an unread artist says
     // nothing about the key.
     bool keyUnread = false;
+    // export.pdb's row holds a comment that does not read (#508): `comment`
+    // is empty for that reason. It never counts as agreeing or as cleared.
+    bool commentUnread = false;
     // Set by collapseCatalogRows(): another row spells this path differently,
     // and whether both mean one file could not be told. Neither may be
     // removed as a copy of the other.

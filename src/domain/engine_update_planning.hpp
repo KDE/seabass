@@ -711,6 +711,10 @@ struct EngineUpdateInput
     // Not Known: what the DJ deleted could not be read, and every add is
     // unticked.
     DeletionNotes deletionNotes = DeletionNotes::Known;
+    // Track entries of export.pdb the read had to leave out (#508,
+    // domain::CatalogDamage::tracksLeftOut): any of Engine's tracks may be
+    // one of them, so none counts as removed in rekordbox.
+    std::size_t rekordboxTracksLeftOut = 0;
 };
 
 // #361: Engine's playlist that holds tracks and playlists at once is a

@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "application/ports/library_reader.hpp"
+#include "domain/catalog_damage.hpp"
 #include "domain/rekordbox_baseline.hpp"
 #include "domain/track.hpp"
 #include "infrastructure/rekordbox/anlz_byte_source.hpp"
@@ -122,6 +123,16 @@ public:
     // Tracks of another format, or with no analysis file, are left alone.
     void fillCues(std::vector<domain::Track> &tracks) override;
 
+    // A damaged track entry whose file path does not read, or a damaged
+    // playlist entry (#508): by default the read stops with
+    // domain::CatalogDamaged once it has read the rest, since a caller
+    // taking the list whole would take what is missing for something the
+    // DJ removed. Tolerated, the read gives what did read and damage()
+    // says what was left out.
+    void setTolerateDamagedEntries(bool tolerate) { m_tolerateDamage = tolerate; }
+    // What the last readTracks() or readAll() left out.
+    const domain::CatalogDamage &damage() const { return m_damage; }
+
 private:
     std::vector<domain::Track> readCatalog(application::ProgressReporter &progress);
     void readAnalysis(std::vector<domain::Track> &tracks, application::ProgressReporter &progress,
@@ -134,6 +145,8 @@ private:
     // Filled by readCatalog(), so a fillCues() after readTracks() on the
     // same reader does not parse export.pdb a second time.
     std::unordered_map<std::string, std::string> m_analyzePathBySourceId;
+    bool m_tolerateDamage = false;
+    domain::CatalogDamage m_damage;
 };
 
 // export.pdb's whole playlist tree, folders included, as baselineFrom and
