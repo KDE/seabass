@@ -139,6 +139,18 @@ inline void moveFolder(const std::filesystem::path &from, const std::filesystem:
 
 }  // namespace pulled_stick_detail
 
+// Whether SEABASS_TEST_STICKS_IN is set: a test may then put every stick
+// there, not only the ones it pulls.
+inline bool sticksGoElsewhere()
+{
+#if defined(_WIN32)
+    const wchar_t *const set = ::_wgetenv(L"SEABASS_TEST_STICKS_IN");
+    return set && *set;
+#else
+    return false;
+#endif
+}
+
 // Makes the folder `mount` one that pullStick() can take away, with what
 // it holds; an absent one is made, empty. On Windows its contents move to
 // "<mount>.real" beside it, or to SEABASS_TEST_STICKS_IN (above). Nothing

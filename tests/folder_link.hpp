@@ -68,16 +68,21 @@ constexpr std::size_t ReparseHeaderBytes = 8;
 
 }  // namespace folder_link_detail
 
-// Whether the disk `folder` is on can hold no link of any kind: FAT32 and
-// exFAT on Windows. Only for a test run on such a disk on purpose, to say
-// which case it leaves out. Any other reason a link cannot be made is not
+// Whether the disk `folder` is on, a junction followed, can hold no link of
+// any kind: FAT32 and exFAT on Windows. Only for a test run on such a disk
+// on purpose, to say which case it leaves out. Any other reason a link cannot be made is not
 // this one, and still fails the test.
 inline bool diskHoldsNoLinks(const std::filesystem::path &folder)
 {
 #if defined(_WIN32)
+    std::error_code ec;
+    std::filesystem::path real = std::filesystem::canonical(folder, ec);
+    if (ec) {
+        real = std::filesystem::absolute(folder).make_preferred();
+    }
     wchar_t root[MAX_PATH + 1] = {};
     DWORD flags = 0;
-    return ::GetVolumePathNameW(std::filesystem::absolute(folder).make_preferred().c_str(), root, MAX_PATH + 1) != 0
+    return ::GetVolumePathNameW(real.c_str(), root, MAX_PATH + 1) != 0
         && ::GetVolumeInformationW(root, nullptr, 0, nullptr, nullptr, &flags, nullptr, 0) != 0
         && (flags & FILE_SUPPORTS_REPARSE_POINTS) == 0;
 #else

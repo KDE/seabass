@@ -154,9 +154,10 @@ fs::path awayOf(const fs::path &folder)
     away += ".away";
     return away;
 }
-// With SEABASS_TEST_STICKS_IN (pulled_stick.hpp), cases 10, 14, 18j and 21
-// have only the folder they pull on the other disk, the rest of the stick
-// stays with the scratch folder; the others have the whole stick there.
+// With SEABASS_TEST_STICKS_IN (pulled_stick.hpp) every case has its whole
+// stick on the other disk, pulled or not. Only cases 10, 14, 18j and 21
+// have just the folder they pull there, and the rest of the stick with the
+// scratch folder.
 void makePullable(const fs::path &folder)
 {
     const std::string why = seabass::testing::makePullable(folder);
@@ -759,8 +760,9 @@ private:
     std::vector<std::string> m_standIns;
 };
 
-// Whether a case takes the stick's folder away (pull()).
-enum class Pullable { No, Yes };
+// Whether a case takes the stick's folder away (pull()), or only a folder
+// on it, which it makes pullable itself.
+enum class Pullable { No, Yes, OneFolder };
 
 struct Stick
 {
@@ -773,7 +775,7 @@ struct Stick
         : root(where), pioneer(where / "PIONEER"), engine(where / "Engine Library")
     {
         fs::remove_all(root);
-        if (pullable == Pullable::Yes) {
+        if (pullable == Pullable::Yes || (pullable == Pullable::No && seabass::testing::sticksGoElsewhere())) {
             makePullable(root);
         }
         standIns = {pioneer / "rekordbox" / "stand-in-pdb", pioneer / "rekordbox" / "stand-in-onelibrary",
@@ -936,6 +938,15 @@ int main(int argc, char **argv)
     const std::string cleared = seabass::testing::removeWithSticks(scratch);
     check(cleared.empty(), cleared);
     fs::create_directories(scratch);
+    // Most cases pull a stick, and where that can't be done each waits for
+    // the pull until its time is up.
+    if (seabass::testing::diskHoldsNoLinks(scratch)) {
+        std::cerr << "FAILED: NOTHING CHECKED: no stick can be pulled on this disk, it holds no links. Run this with the "
+                     "scratch folder on another disk, and SEABASS_TEST_STICKS_IN naming a folder on this one\n";
+        return 1;
+    }
+    const bool sticksHoldNoLinks = seabass::testing::sticksGoElsewhere()
+        && seabass::testing::diskHoldsNoLinks(pathFromUtf8(qEnvironmentVariable("SEABASS_TEST_STICKS_IN").toStdString()));
     seabass::testing::sandboxSeabassHome(scratch / "home");
     seabass::testing::sandboxSettings(scratch / "config");
     QCoreApplication app(argc, argv);
@@ -1240,7 +1251,7 @@ int main(int argc, char **argv)
 
     // ---- 10. byte for byte, in every format's folder; made files gone ----------------------------------
     if (runs(1)) {
-        Stick stick(scratch / "ten");
+        Stick stick(scratch / "ten", Pullable::OneFolder);
         std::vector<std::string> before;
         for (std::size_t i = 0; i < stick.standIns.size(); ++i) {
             std::string bytes = "format " + std::to_string(i) + std::string("\0\x01\xff\r\n", 5) + Before;
@@ -1397,7 +1408,7 @@ int main(int argc, char **argv)
     // ---- 14. a file that could not be seen is named --------------------------------------------------
     if (runs(1)) {
         registry.discardAll();
-        Stick stick(scratch / "fourteen");
+        Stick stick(scratch / "fourteen", Pullable::OneFolder);
         const fs::path folder = stick.pioneer / "rekordbox" / "dbdir";
         makePullable(folder);
         write(folder / "x.db", Before);
@@ -1919,7 +1930,7 @@ int main(int argc, char **argv)
         // once the stick is back it puts back and saves.
         {
             const std::string TreeLine = "the tree edit\n";
-            Stick stick(scratch / "eighteen-j");
+            Stick stick(scratch / "eighteen-j", Pullable::OneFolder);
             LibraryEditSession *session = open(QStringLiteral("lib-s5-18j"), stick);
             QSignalSpy finished(session, &LibraryEditSession::saveFinished);
             pulled = false;
@@ -2049,7 +2060,7 @@ int main(int argc, char **argv)
         const auto backupsOf = [](const Stick &stick) { return stick.root / "Seabass" / "backups"; };
         for (const int number : {20, 21, 22}) {
             const std::string c = "case " + std::to_string(number);
-            Stick stick(scratch / ("pulled-" + std::to_string(number)), number == 21 ? Pullable::No : Pullable::Yes);
+            Stick stick(scratch / ("pulled-" + std::to_string(number)), number == 21 ? Pullable::OneFolder : Pullable::Yes);
             LibraryEditSession *session = open(QStringLiteral("lib-s5-%1").arg(number), stick);
             check(pullMidSave(session, stick), c + ": the pull leaves an interrupted save");
             pulled = false;
@@ -2315,7 +2326,7 @@ int main(int argc, char **argv)
         // 19k. A file the system will not answer for (a link to itself in
         //      its place: ELOOP, not "not found"): refused as unreadable,
         //      nothing written, the offer stays; put right, Undo goes.
-        if (seabass::testing::diskHoldsNoLinks(scratch)) {
+        if (sticksHoldNoLinks) {
             std::cout << "case 19k (a file that does not answer) NOT CHECKED here: this disk holds no links\n";
         } else {
             auto [stick, session] = savedOn("nineteen-k");
