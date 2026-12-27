@@ -1108,6 +1108,17 @@ private:
                                                 + engineName + " does not",
                                             state);
                 }
+                // An artist, album or key export.pdb could not read (#506)
+                // would be missing from Engine's new row for good: no later
+                // Sync compares those names. Offered, unticked, saying so.
+                if (r->namesUnread) {
+                    std::string &text = add.header.reasonText;
+                    text += (!text.empty() && text.back() == '.' ? " " : ". ");
+                    text += "Its artist, album or key could not be read from export.pdb, so " + engineName
+                        + " would get it without them, and no later Sync puts them in. Export it from rekordbox "
+                          "again, or tick it to add it as it is.";
+                    add.header.checkedByDefault = false;
+                }
                 addedKeys.insert(key);
                 out.tracksToAdd.push_back(std::move(add));
                 continue;
@@ -4926,14 +4937,15 @@ private:
     // so is its place in a playlist, or the save would bring it along, and
     // a playlist with only such tracks in it, or it would be made empty.
     // The same for one that may be deleted, but that is still to be synced
-    // (EngineUpdateItemHeader::forDeletedTrack).
+    // (EngineUpdateItemHeader::forDeletedTrack), and for a new track whose
+    // names could not be read (#506).
     void untickWhatNeedsADeletedTrack()
     {
         std::set<std::string> unticked;
         std::set<std::string> deleted;
         for (auto &add : out.tracksToAdd) {
             const bool isDeleted = add.header.reason == EngineUpdateReason::DeletedBefore;
-            if (isDeleted || add.header.reason == EngineUpdateReason::DeletionsUnread) {
+            if (isDeleted || add.header.reason == EngineUpdateReason::DeletionsUnread || add.rekordbox.namesUnread) {
                 unticked.insert(add.header.key);
             }
             if (isDeleted) {
