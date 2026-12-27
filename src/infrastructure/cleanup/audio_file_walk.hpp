@@ -73,6 +73,10 @@ struct AudioFileWalkResult
     bool rootIsLink = false;
 
     std::size_t directoriesVisited = 0;
+
+    // Links below the root that were passed over, and on Windows folders
+    // that are only online: for a caller that says what its list lacks.
+    std::size_t linksLeftOut = 0;
 };
 
 // Refuse for anything whose results may be deleted. Follow only for a
@@ -96,7 +100,11 @@ struct ImportFileWalkResult
     std::vector<application::AudioFileOnDisk> playlistFiles;
 };
 
+// `alsoTaken` are further extensions (lower case, with the dot) this one
+// caller lists as audio. For a list that is only read, never one whose
+// files may be deleted: isAudioExtension() stays closed.
 ImportFileWalkResult walkImportFiles(const std::string &root, const application::CancellationToken &cancel,
-                                     LinkedRoot linkedRoot = LinkedRoot::Refuse);
+                                     LinkedRoot linkedRoot = LinkedRoot::Refuse,
+                                     const std::vector<std::string> &alsoTaken = {});
 
 }  // namespace seabass::infrastructure::cleanup

@@ -55,7 +55,8 @@ std::string lowerExtension(const std::string &path)
 }
 
 AudioFileWalkResult walkImpl(const std::string &root, const application::CancellationToken &cancel, LinkedRoot linkedRoot,
-                             std::vector<application::AudioFileOnDisk> *playlists);
+                             std::vector<application::AudioFileOnDisk> *playlists,
+                             const std::vector<std::string> &alsoTaken);
 
 }  // namespace
 
@@ -72,13 +73,14 @@ bool isAudioExtension(const std::string &path)
 AudioFileWalkResult walkAudioFiles(const std::string &root, const application::CancellationToken &cancel,
                                    LinkedRoot linkedRoot)
 {
-    return walkImpl(root, cancel, linkedRoot, nullptr);
+    return walkImpl(root, cancel, linkedRoot, nullptr, {});
 }
 
-ImportFileWalkResult walkImportFiles(const std::string &root, const application::CancellationToken &cancel, LinkedRoot linkedRoot)
+ImportFileWalkResult walkImportFiles(const std::string &root, const application::CancellationToken &cancel, LinkedRoot linkedRoot,
+                                     const std::vector<std::string> &alsoTaken)
 {
     ImportFileWalkResult out;
-    out.tree = walkImpl(root, cancel, linkedRoot, &out.playlistFiles);
+    out.tree = walkImpl(root, cancel, linkedRoot, &out.playlistFiles, alsoTaken);
     return out;
 }
 
@@ -135,7 +137,8 @@ private:
 };
 
 AudioFileWalkResult walkImpl(const std::string &root, const application::CancellationToken &cancel, LinkedRoot linkedRoot,
-                             std::vector<application::AudioFileOnDisk> *playlists)
+                             std::vector<application::AudioFileOnDisk> *playlists,
+                             const std::vector<std::string> &alsoTaken)
 {
     AudioFileWalkResult result;
     if (root.empty()) {
@@ -205,7 +208,8 @@ AudioFileWalkResult walkImpl(const std::string &root, const application::Cancell
                 continue;
             }
             if (fs::is_symlink(status)) {
-                continue;  // never followed, never reported
+                ++result.linksLeftOut;
+                continue;  // never followed, only counted
             }
             if (fs::is_directory(status)) {
                 // Asked again of folderKind(): on Windows a junction or a
@@ -221,10 +225,17 @@ AudioFileWalkResult walkImpl(const std::string &root, const application::Cancell
                     if (!accentedName.empty()) {
                         accented.add(child, accentedName, nullptr, pending.size() - 1);
                     }
+                } else {
+                    ++result.linksLeftOut;
                 }
-                continue;  // a link: never followed, never reported
+                continue;  // a link: never followed, only counted
             }
             if (!fs::is_regular_file(status)) {
+                // Where MSVC's library puts a junction or an online folder.
+                std::error_code otherEc;
+                if (isLink(child, otherEc) && !otherEc) {
+                    ++result.linksLeftOut;
+                }
                 continue;
             }
             // Asked again of the system: MinGW's library calls a file
@@ -234,6 +245,8 @@ AudioFileWalkResult walkImpl(const std::string &root, const application::Cancell
             if (isLink(child, linkEc) || linkEc) {
                 if (linkEc) {
                     result.incomplete = true;
+                } else {
+                    ++result.linksLeftOut;
                 }
                 continue;
             }
@@ -254,7 +267,8 @@ AudioFileWalkResult walkImpl(const std::string &root, const application::Cancell
                 note(*playlists);
                 continue;
             }
-            if (!isAudioExtension(path)) {
+            if (!isAudioExtension(path)
+                && std::find(alsoTaken.begin(), alsoTaken.end(), lowerExtension(path)) == alsoTaken.end()) {
                 continue;
             }
 

@@ -231,8 +231,28 @@ int main()
         assert(!listed(tree / "linked-dir" / "far.m3u"));
         // The audio-only walk still sees no playlist file as audio.
         assert(walkAudioFiles(seabass::pathToGenericUtf8(tree), CancellationToken()).files.size() == 1);
+        assert(r.tree.linksLeftOut == 2);
         assert(seabass::testing::unlinkFolder(tree / "linked-dir").empty());
         std::cout << "case 7 (import walk: audio + playlist files, links neither followed nor reported) OK\n";
+    }
+
+    // Case 8: the folder player lists Opus files (#458), and only it: the
+    // shared list also decides what Clean Up may delete, and has none.
+    {
+        const fs::path tree = root / "opus";
+        writeFile(tree / "one.mp3");
+        writeFile(tree / "deep" / "Two.OPUS");
+        writeFile(tree / "three.txt");
+        const std::string at = seabass::pathToGenericUtf8(tree);
+        const auto player = walkImportFiles(at, CancellationToken(), LinkedRoot::Follow, {".opus"});
+        assert(player.tree.files.size() == 2);
+        assert(found(player.tree, tree / "deep" / "Two.OPUS"));
+        assert(player.tree.linksLeftOut == 0);
+
+        assert(!isAudioExtension("Two.opus"));
+        assert(walkAudioFiles(at, CancellationToken()).files.size() == 1);
+        assert(walkImportFiles(at, CancellationToken()).tree.files.size() == 1);
+        std::cout << "case 8 (Opus for the caller that asks for it, never in the shared list) OK\n";
     }
 
     fs::remove_all(root);
