@@ -130,6 +130,7 @@ std::vector<PendingDeletionOutcome> applyPendingDeletions(const std::vector<Pend
                         outcome.failureReason = "another program changed it";
                     } else if (lastReplaceFoundFileOpen()) {
                         outcome.failureReason = "another program has it open";
+                        outcome.open = true;
                         openAtOneTry = oneTry.has_value();
                     } else if (seen.answer == Answer::CannotTell) {
                         outcome.failureReason = std::move(seen.why);
@@ -191,6 +192,9 @@ std::vector<PendingDeletionOutcome> applyPendingDeletions(const std::vector<Pend
                 outcomes[i] = deleteEntry(safeToDelete[i], asNow, openAtOneTry);
                 if (openAtOneTry) {
                     outcomes[i].failureReason = "it is still open, in Seabass or another program";
+                }
+                if (onFileProcessed) {
+                    onFileProcessed(outcomes.size());  // asks about the stick, too
                 }
             }
         }

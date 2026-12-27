@@ -376,9 +376,7 @@ ChangeOutcome DeletePendingFilesChange::apply(SaveContext &ctx)
     // The one place in the app that permanently destroys real audio file
     // content (infrastructure/cleanup/pending_deletion_applier.cpp), asked
     // to stop between two files by the save's cancel, and by the stick
-    // going away (#232): a file under a stick that went answers "not
-    // there", which the applier takes for one already deleted and clears
-    // from the list.
+    // going away (#232): what is left of the list cannot be reached then.
     application::CancellationToken pulled;
     const auto outcomes = infrastructure::cleanup::applyPendingDeletions(
         resolution.safeToDelete, deletionRoot, manifest, application::CancellationToken::either(pulled, ctx.cancel()),
@@ -399,6 +397,7 @@ ChangeOutcome DeletePendingFilesChange::apply(SaveContext &ctx)
 
     int removed = 0;
     int failed = 0;
+    int failedOpen = 0;  // of those: somebody has the file open
     std::uint64_t freed = 0;
     int otherNamed = 0;
     int otherStillListed = 0;  // of those: the other file is on the list too
@@ -443,6 +442,7 @@ ChangeOutcome DeletePendingFilesChange::apply(SaveContext &ctx)
                 break;
             case Status::Failed:
                 ++failed;
+                failedOpen += outcome.open ? 1 : 0;
                 if (firstFailure.isEmpty()) {
                     // Named: the reason may ask for that very file to be renamed.
                     firstFailure = QString::fromStdString(outcome.entry.filePath + ": " + outcome.failureReason);
@@ -510,10 +510,16 @@ ChangeOutcome DeletePendingFilesChange::apply(SaveContext &ctx)
                                                          "still have.")));
     }
     if (failed > 0) {
-        ctx.addSummaryNote(QStringLiteral("%1 could not be deleted (%2) and %3 still on the stick and still listed. "
-                                          "Check the stick, then try again.")
+        ctx.addSummaryNote(QStringLiteral("%1 could not be deleted (%2) and %3 still on the stick and still listed. %4")
                                .arg(count(failed, "file", "files"), firstFailure,
-                                    failed == 1 ? QStringLiteral("is") : QStringLiteral("are")));
+                                    failed == 1 ? QStringLiteral("is") : QStringLiteral("are"),
+                                    failedOpen == 0 ? QStringLiteral("Check the stick, then try again.")
+                                        : failedOpen < failed
+                                        ? QStringLiteral("Close what is open and check the stick, then open Free Up Space "
+                                                         "again.")
+                                        : failed == 1
+                                        ? QStringLiteral("Close it there, then open Free Up Space again.")
+                                        : QStringLiteral("Close them there, then open Free Up Space again.")));
     }
     if (notReached > 0) {
         ctx.addSummaryNote(QStringLiteral("Stopped at your request: %1 not deleted, still on the stick and still listed.")
@@ -534,10 +540,14 @@ ChangeOutcome DeletePendingFilesChange::apply(SaveContext &ctx)
                                           "deleted files may be listed again. Deleting them again clears them; "
                                           "nothing else was lost."));
     } else if (!manifestNotUpdated.empty() && otherNamed > 0) {
-        ctx.addSummaryNote(QStringLiteral("The list of files waiting to be deleted could not be updated, so %1 still on "
-                                          "it. Nothing was lost. To clear %2, delete %2 there again.")
-                               .arg(otherNamed == 1 ? QStringLiteral("that name is") : QStringLiteral("those names are"),
-                                    otherNamed == 1 ? QStringLiteral("it") : QStringLiteral("them")));
+        ctx.addSummaryNote(QStringLiteral("The list of files waiting to be deleted could not be updated, so %1")
+                               .arg(otherNamed == 1
+                                        ? QStringLiteral("that name is still on it, and hides the file from Clean Up "
+                                                         "Duplicates. Tick it in Free Up Space once more to clear the "
+                                                         "name; the file stays.")
+                                        : QStringLiteral("those names are still on it, and hide the files from Clean Up "
+                                                         "Duplicates. Tick them in Free Up Space once more to clear the "
+                                                         "names; the files stay.")));
     }
     // An entry cleared changed the list, which Undo puts back.
     return removed + otherNamed == 0 ? ChangeOutcome::skip() : ChangeOutcome::success();

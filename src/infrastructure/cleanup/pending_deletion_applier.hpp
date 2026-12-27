@@ -35,6 +35,7 @@ struct PendingDeletionOutcome
     };
     Status status = Status::Failed;
     std::string failureReason;  // only set when status == Failed
+    bool open = false;          // Failed because somebody has it open
     std::string otherName;      // only set when status == OtherName: that file
 };
 

@@ -97,6 +97,7 @@
 #include "infrastructure/local/kept_rekordbox_analysis_file.hpp"
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
 #include "infrastructure/cleanup/stray_file_scan.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "nothing_else_running.hpp"
@@ -813,6 +814,41 @@ int main(int argc, char **argv)
         check(fs::exists(held / "inside.dat") && notes.contains(QStringLiteral("could not be deleted")),
               "named: it is not deleted and that is said: " + notes.toStdString());
         check(notes.contains(QStringLiteral("Contents/held.mp3")), "named: the file is named: " + notes.toStdString());
+        check(notes.contains(QStringLiteral("Check the stick, then try again.")), "named: and what helps: " + notes.toStdString());
+    }
+
+    // One that another program keeps open: the page says what it waits for,
+    // and the summary to close it. Nothing is wrong with the stick, unless
+    // another file could not be deleted for a reason of its own.
+    for (const bool andAnother : {false, true}) {
+        const Stick stick = freshStick(scratch, andAnother ? "STICKOPEN2" : "STICKOPEN");
+        const std::string open = plantFile(stick.root / "Contents" / "open.mp3");
+        std::vector<PendingDeletion> entries{entryFor(open)};
+        if (andAnother) {
+            plantFile(stick.root / "Contents" / "folder.mp3" / "inside.dat");
+            entries.push_back(entryFor(seabass::pathToUtf8(stick.root / "Contents" / "folder.mp3")));
+        }
+        for (const PendingDeletion &entry : entries) {
+            PendingDeletionManifest(seabass::pathToUtf8(stick.manifest), seabass::pathToUtf8(stick.root)).append(entry);
+        }
+        const QString pioneer = pathToQString(stick.pioneer);
+        auto change = std::make_shared<DeletePendingFilesChange>(pioneer, entries);
+        seabass::application::CancellationToken token;
+        seabass::application::NullProgressReporter quiet;
+        QStringList said;
+        seabass::gui::SaveContext ctx(token, quiet, [&said](const QString &status) { said << status; }, pioneer, QString());
+        seabass::infrastructure::fileIsOpenForTesting() = [&](const std::string &path) { return path == open; };
+        const auto result = seabass::gui::runSaveLoop({change}, ctx);
+        seabass::infrastructure::fileIsOpenForTesting() = nullptr;
+        const QString notes = result.notes.join(QLatin1Char('\n'));
+        check(fs::exists(seabass::pathFromUtf8(open)) && notes.contains(QStringLiteral("another program has it open")),
+              "open: it stays and the reason is said: " + notes.toStdString());
+        check(said.contains(QStringLiteral("Waiting for open.mp3, which another program has open")),
+              "open: the wait is said: " + said.join(QLatin1Char('|')).toStdString());
+        check(notes.contains(andAnother ? QStringLiteral("Close what is open and check the stick, then open Free Up Space again.")
+                                        : QStringLiteral("Close it there, then open Free Up Space again."))
+                  && notes.contains(QStringLiteral("heck the stick")) == andAnother,
+              "open: and what helps: " + notes.toStdString());
     }
 
     // Case 13: a library that cannot be looked at may still need the files.
