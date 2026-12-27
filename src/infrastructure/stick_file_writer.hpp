@@ -1,0 +1,64 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <span>
+#include <string>
+
+#include "infrastructure/stick_backup/posix_archive_file.hpp"
+
+namespace seabass::infrastructure
+{
+
+// Writes one new file of a stick from its first byte to its last, as a
+// restore, a clone and an import do for thousands of them: the one place
+// that knows how a stick wants that done.
+//
+//   - A large file is sent on to the stick every SettleBytes, at the stick's
+//     pace (PosixArchiveFile::settle()): held back by the cache and sent at
+//     once it took twice as long on a FAT32 stick, with a bar that stood
+//     still. A file below that is never sent on by itself: on macOS that is
+//     an fsync(), and there are thousands of small ones.
+//   - The close comes later, on another thread (closeLater()): on a FAT stick
+//     mounted with "flush" each close waits a tenth of a second.
+//
+// It flushes nothing: whoever writes the files flushes them together, with
+// a LateCloses that names those whose close failed. Not for a database and
+// its logs, nor for a file that must be whole at its name after a pull:
+// those go through the durable writes.
+class StickFileWriter
+{
+public:
+    static constexpr std::uint64_t SettleBytes = std::uint64_t{1} << 20;
+
+    // Opens `file` for writing, made if missing and emptied if not. Every
+    // call here throws what PosixArchiveFile throws when the stick refuses.
+    // `name` is the one the file ends up with, when `file` is a temporary
+    // one renamed afterwards: closeLater() closes a database at once by it.
+    StickFileWriter(const std::filesystem::path &file, std::string name);
+    // Without finish() the file is closed here and now, so that it can be
+    // taken away.
+    ~StickFileWriter() = default;
+    StickFileWriter(const StickFileWriter &) = delete;
+    StickFileWriter &operator=(const StickFileWriter &) = delete;
+
+    void append(std::span<const std::byte> bytes);
+    // Everything is written: hands the file over to be closed. It can be
+    // read, renamed and given its time right after. On Windows, where an
+    // open file cannot be renamed, it is closed on return.
+    void finish();
+
+private:
+    std::unique_ptr<stick_backup::PosixArchiveFile> m_file;
+    std::string m_name;
+    std::string m_firstBytes;  // what closeLater() is told the file starts with
+    std::uint64_t m_sinceSettled = 0;
+};
+
+}  // namespace seabass::infrastructure

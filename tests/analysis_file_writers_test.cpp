@@ -165,6 +165,9 @@ const std::map<std::string, Entry> &knownWriters()
          {Kind::NeverAnalysis, "none: it reads the open flags to refuse a write open on a stick a backup has"}},
         {"infrastructure/stick_backup/backup_artwork_lookup.cpp", {Kind::NeverAnalysis, "a cover read from a backup"}},
         {"infrastructure/stick_backup/posix_archive_file.cpp", {Kind::NeverAnalysis, "the stick backup's archive"}},
+        {"infrastructure/stick_file_writer.cpp",
+         {Kind::NeverAnalysis, "the writer of a stick's files; those who use it are listed here themselves"}},
+        {"infrastructure/stick_file_writer.hpp", {Kind::NeverAnalysis, "the declaration of the same"}},
         {"infrastructure/track_import/verified_file_copy.cpp", {Kind::NeverAnalysis, "an imported audio file"}},
         {"infrastructure/zip_archive_reader.cpp", {Kind::NeverAnalysis, "a browsed backup's entry, on the computer"}},
         {"infrastructure/zip_archive_writer.cpp", {Kind::NeverAnalysis, "a zip archive"}},
@@ -191,6 +194,8 @@ const std::regex &rawWrite()
         // Renames, links and replacements under other names.
         R"(|\brename\(|\brenameEntry\(|\b_wrename\(|\bMoveFile(W|A)?\(|\bReplaceFile(W|A)?\(|\bCreateHardLink(W|A)?\()"
         R"(|\bcreate_(hard_link|symlink|directory_symlink)\(|\bQFile::link\b|\bresize_file\()"
+        // The writer of a stick's files (#524).
+        R"(|\bStickFileWriter\b)"
         // Qt's other ways to create or cut a file.
         R"(|QIODevice::Truncate|QIODevice::NewOnly|\bQTemporaryFile\b)"
         // A SQLite database opened to be written.
