@@ -487,8 +487,21 @@ int main(int argc, char **argv)
         assert(unreadSession);
         assert(!unreadable.setGenre(unreadPioneer, unreadEngine, unreadFile, QStringLiteral("T"), QString(),
                                     QStringLiteral("Ours")));
-        assert(unreadable.errorMessage().contains(QStringLiteral("export.pdb cannot be read"))
-               && unreadable.errorMessage().contains(QStringLiteral("set the genre in rekordbox")));
+        assert(unreadable.errorMessage()
+               == QStringLiteral("This genre can't be changed: Seabass can't read it in export.pdb. "
+                                 "Set it in rekordbox and export the stick again."));
+        // The same words for OneLibrary, naming its file, and for both.
+        {
+            TrackRows rows;
+            rows.oneLibrary.genresReadable = false;
+            assert(unreadableGenreRefusal(rows)
+                   == QStringLiteral("This genre can't be changed: Seabass can't read it in exportLibrary.db. "
+                                     "Set it in rekordbox and export the stick again."));
+            rows.rekordbox.genresReadable = false;
+            assert(unreadableGenreRefusal(rows)
+                   == QStringLiteral("This genre can't be changed: Seabass can't read it in export.pdb and "
+                                     "exportLibrary.db. Set it in rekordbox and export the stick again."));
+        }
         assert(unreadSession->pendingCount() == 0 && !unreadable.hasStagedGenre(unreadFile));
         // The pane is told so before anyone types (#370 editor): not
         // readable, why and what to do.

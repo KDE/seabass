@@ -334,13 +334,14 @@ QString unreadableGenreRefusal(const TrackRows &rows)
 {
     QStringList where;
     if (!rows.rekordbox.genresReadable) {
-        where << QStringLiteral("its genre in export.pdb cannot be read (a genre row there may be damaged)");
+        where << QStringLiteral("export.pdb");
     }
     if (!rows.oneLibrary.genresReadable) {
-        where << QStringLiteral("OneLibrary names a genre for it that is not in its list of genres");
+        where << QStringLiteral("exportLibrary.db");
     }
-    return QStringLiteral("This genre cannot be changed: ") + where.join(QStringLiteral(", and "))
-        + QStringLiteral(". Leave it as it is, or set the genre in rekordbox and export the stick again.");
+    return QStringLiteral("This genre can't be changed: Seabass can't read it in %1. "
+                          "Set it in rekordbox and export the stick again.")
+        .arg(where.join(QStringLiteral(" and ")));
 }
 
 bool genreTooLong(const std::string &genre)

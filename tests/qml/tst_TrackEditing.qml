@@ -1470,7 +1470,8 @@ TestCase {
         verify(!findChild(editor, "genreField").visible, "a click does not edit it");
         const note = findChild(env.panel, "genreUnreadableNote");
         verify(note.visible);
-        verify(note.text.indexOf("export.pdb") >= 0 && note.text.indexOf("rekordbox") >= 0, note.text);
+        compare(note.text, "This genre can't be changed: Seabass can't read it in export.pdb. "
+                + "Set it in rekordbox and export the stick again.");
         verify(env.panel.trackEditable, "the rating is still editable");
     }
 
