@@ -281,6 +281,33 @@ void playlistEntriesCase(const fs::path &fixture, const fs::path &scratch)
     std::cout << "damaged playlist entry: the tree and memberships read alone say so OK\n";
 }
 
+// The review of #508, N1: a file name that does not read set namesUnread,
+// so Sync and Create Engine Library said the title, artist, album or key
+// were missing. The name is the file path's last part, which did read.
+void fileNameCase(const fs::path &fixture, const fs::path &scratch)
+{
+    const fs::path stick = scratch / "filename";
+    const fs::path pdb = copyFixture(fixture, stick);
+    {
+        PdbRowWriter writer(pathToUtf8(pdb));
+        auto t = newTrack("f-name");
+        t.pathOnStick = "/Contents/A/B/Zzfilenamebroken.mp3";
+        (void)writer.addTrack(t);
+        assert(writer.commit());
+    }
+    damageString(pdb, "Zzfilenamebroken.mp3");
+    domain::CatalogDamage damage;
+    const auto tracks = tolerantRead(stick / "PIONEER", &damage);
+    assert(!damage.any());
+    const domain::Track *t = byTitle(tracks, "f-name");
+    assert(t);
+    if (t->namesUnread || t->filename != "Zzfilenamebroken.mp3") {
+        std::cerr << "namesUnread " << t->namesUnread << ", filename \"" << t->filename << "\"\n";
+        assert(false && "a file name that does not read is the path's last part, and no name is unread");
+    }
+    std::cout << "damaged file name: taken from the file path OK\n";
+}
+
 // findTrackFiles(tempoAndKey) names the key a track's row points at: one
 // damaged row elsewhere in the keys table cost it the key (#508).
 void keyLookupCase(const fs::path &fixture, const fs::path &scratch)
@@ -628,6 +655,7 @@ int main(int argc, char **argv)
     syncLeavesUnreadCommentCase();
     artworkEntryCase(fixture, scratch);
     recordKeepsLeftOutCase();
+    fileNameCase(fixture, scratch);
     fs::remove_all(scratch);
     return 0;
 }
