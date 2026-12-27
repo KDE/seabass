@@ -1570,6 +1570,11 @@ bool FilesystemBackupStore::restoreFromArchive(const fs::path &recordDir, const 
             return false;
         }
         ++*filesWritten;
+        if (library) {
+            // Ours now, and looked at anew below: when that is not reached,
+            // it is not one another program changed.
+            m_libraryWatch->forget(pathToUtf8(target));
+        }
         constexpr std::int64_t Year2000 = 946'684'800;
         const std::int64_t recorded = opened.reader->entries()[index].mtimeUnix;
         if (recorded > Year2000) {

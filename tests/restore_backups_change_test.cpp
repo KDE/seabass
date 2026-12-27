@@ -813,6 +813,47 @@ int main()
     }
     std::cout << "case 16e (a library saved right before it is replaced is left alone) OK\n";
 
+    // 16f. It fails after it replaced the database, at the -shm beside it: the
+    //      new m.db is the undo's own, and goes back with the rest.
+    {
+        const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_shm");
+        const SavedStick saved(scratch.path);
+        const fs::path backupDir = scratch.path / "Seabass" / "backups";
+        const fs::path library = scratch.path / "Engine Library" / "Database2" / "m.db";
+        const fs::path shm = library.parent_path() / "m.db-shm";
+        FilesystemBackupStore store(seabass::pathToUtf8(backupDir));
+        write(library, "before");
+        const std::string id = store.backup({seabass::pathToUtf8(library)}, "one-more").id;
+        write(library, "after");
+        std::vector<UndoableBackup> backups = saved.backups;
+        backups.front() = UndoableBackup{seabass::gui::pathToQString(backupDir), QString::fromStdString(id)};
+        int asked = 0;
+        FilesystemBackupStore::setBeforeRemovalForTesting([&](const std::string &file) {
+            if (file != seabass::pathToUtf8(shm)) {
+                return;
+            }
+            if (++asked == 1) {
+                write(shm / "in the way", "cannot be removed as a file");
+            } else {
+                fs::remove_all(shm);
+            }
+        });
+        const SaveLoopResult result = [&] {
+            const seabass::infrastructure::NeverWait noWait;
+            CancellationToken token;
+            SaveContext ctx(token, application::NullProgressReporter::instance(), {}, seabass::gui::pathToQString(saved.pioneer), {});
+            return runSaveLoop({std::make_shared<RestoreBackupsChange>(backups)}, ctx);
+        }();
+        FilesystemBackupStore::setBeforeRemovalForTesting(nullptr);
+        if (asked == 0 || read(library) != "after" || read(saved.anlz) != "anlz-after" || !result.error.contains(QStringLiteral("m.db-shm"))
+            || result.error.contains(QStringLiteral("another program changed"))) {
+            std::cerr << "FAILED: an undo that stops after it replaced m.db: asked " << asked << " \"" << read(library) << "\" \""
+                      << read(saved.anlz) << "\" " << result.error.toStdString() << std::endl;
+            return 1;
+        }
+    }
+    std::cout << "case 16f (a database the undo replaced before it stopped goes back with the rest) OK\n";
+
     // 16d. What the undo wrote itself is nobody else's: one library in two
     //      backups goes back to the older. Nor is one another program only
     //      holds for a moment.
