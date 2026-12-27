@@ -6,6 +6,7 @@
 // free function takes, and the grid's transform cache per thread.
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -85,27 +86,46 @@ std::vector<float> longTrack(double seconds = 600.0)
 // How a cancel from another thread lands, measured as the time from the
 // cancel to the call's return.
 struct Landing {
+    // The result said Cancelled.
     bool cancelled = false;
-    bool beforeCancel = false;
+    // cancel() had returned before the work did. Told by the order of two
+    // atomic operations, not by the clock: the canceller sets a flag after
+    // cancel() returns, the work reads it right after it returns. When it
+    // reads false and the result is not Cancelled, the work was finished
+    // before the cancel took effect, and nothing was measured.
+    bool cancelReturnedFirst = false;
+    // What else a cancelled result must be (no beats, still cancelled when
+    // asked again), checked wherever it said Cancelled.
+    bool restHolds = true;
     double latencyMs = 0.0;
 };
+
+// Called by the canceller between its stamp and cancel(): only this test's
+// own check of itself sets it, to hold the canceller until the work ended.
+std::function<void()> holdCancellerForTesting;
 
 // Runs `work` (which returns whether its result said Cancelled) on this
 // thread, and `cancel` on another after `delay`.
 Landing cancelDuring(const std::function<bool()> &work, const std::function<void()> &cancel, Clock::duration delay)
 {
     Clock::time_point cancelledAt{};
+    std::atomic<bool> cancelReturned{false};
     std::thread canceller([&] {
         std::this_thread::sleep_for(delay);
         cancelledAt = Clock::now();
+        if (holdCancellerForTesting) {
+            holdCancellerForTesting();
+        }
         cancel();
+        cancelReturned.store(true, std::memory_order_release);
     });
     const bool cancelled = work();
+    const bool cancelReturnedFirst = cancelReturned.load(std::memory_order_acquire);
     const Clock::time_point returnedAt = Clock::now();
     canceller.join();
     Landing landing;
     landing.cancelled = cancelled;
-    landing.beforeCancel = returnedAt < cancelledAt;
+    landing.cancelReturnedFirst = cancelReturnedFirst;
     landing.latencyMs = ms(returnedAt - cancelledAt);
     return landing;
 }
@@ -119,34 +139,43 @@ double allowedMs(double wholeMs)
 }
 
 double worstLatencyMs = 0.0;
-int skippedSamples = 0;
+int triesTooLate = 0;
 
-// Each share of the work is one sample. On a loaded machine the clock says
-// little about one try, so a sample is judged on its best try:
-// - When the work ended before the cancel, nothing was measured: the
-//   sample is tried again with half the delay, and skipped (never failed)
-//   if even a 1 ms delay comes too late.
-// - A landing over the limit is tried again, up to three times: a busy
-//   machine delays one try, an unchecked loop is slow on every one.
-// Whether the result says Cancelled is checked on every try that measured.
+// Each share of the work is one sample, judged on its best try. A try
+// whose result is not Cancelled measured nothing, for one of two reasons:
+// - the work was finished before the cancel took effect (cancel() had not
+//   returned when the work did);
+// - cancel() returned first, but the work had passed its last check for
+//   a cancel by then, or it missed the cancel.
+// Either way the sample is tried again with half the delay, so that more
+// of the work is still to do when the cancel comes, down to a cancel at
+// once. Every sample ends with a result that says Cancelled, or fails: it
+// is never skipped.
+// A landing over the limit is tried again, up to three times: a busy
+// machine delays one try, an unchecked loop is slow on every one.
 void checkLandings(const std::string &what, double wholeMs, const std::function<Landing(Clock::duration)> &run)
 {
     constexpr int SlowTries = 3;
+    constexpr int EarlierTries = 8;
     for (const double share : {0.1, 0.3, 0.5}) {
         const std::string at = what + " cancelled at " + std::to_string(static_cast<int>(share * 100)) + " %";
         double delayMs = wholeMs * share;
         double bestMs = -1.0;
         int slowTries = 0;
-        while (slowTries < SlowTries) {
+        int earlierTries = 0;
+        int finishedFirst = 0;
+        int notCancelledThoughInTime = 0;
+        while (slowTries < SlowTries && earlierTries < EarlierTries) {
             const Landing landing = run(std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(delayMs)));
-            if (landing.beforeCancel) {
-                if (delayMs <= 1.0) {
-                    break;
-                }
-                delayMs = std::max(1.0, delayMs / 2.0);
+            if (!landing.cancelled) {
+                ++(landing.cancelReturnedFirst ? notCancelledThoughInTime : finishedFirst);
+                ++triesTooLate;
+                ++earlierTries;
+                // The last try cancels at once.
+                delayMs = earlierTries + 1 >= EarlierTries ? 0.0 : delayMs / 2.0;
                 continue;
             }
-            check(landing.cancelled, at + ": the result is not Cancelled");
+            check(landing.restHolds, at + ": the result says Cancelled, but not all a cancelled one must");
             bestMs = bestMs < 0.0 ? landing.latencyMs : std::min(bestMs, landing.latencyMs);
             if (bestMs <= allowedMs(wholeMs)) {
                 break;
@@ -154,15 +183,22 @@ void checkLandings(const std::string &what, double wholeMs, const std::function<
             ++slowTries;
         }
         if (bestMs < 0.0) {
-            ++skippedSamples;
-            std::cout << at << ": skipped, the work ended before every cancel (" << wholeMs << " ms in all)\n";
+            check(false, at + ": the result is not Cancelled in " + std::to_string(EarlierTries) + " tries, the last cancelled at once ("
+                             + std::to_string(finishedFirst) + " ended before the cancel took effect, "
+                             + std::to_string(notCancelledThoughInTime) + " after cancel() had returned; " + std::to_string(wholeMs)
+                             + " ms in all)");
             continue;
         }
         check(bestMs <= allowedMs(wholeMs),
               at + ": took " + std::to_string(bestMs) + " ms to land at best of " + std::to_string(SlowTries) + " tries, more than "
                   + std::to_string(allowedMs(wholeMs)));
         worstLatencyMs = std::max(worstLatencyMs, bestMs);
-        std::cout << at << ": landed in " << bestMs << " ms (whole " << wholeMs << " ms)\n";
+        std::cout << at << ": landed in " << bestMs << " ms (whole " << wholeMs << " ms";
+        if (earlierTries > 0) {
+            std::cout << ", after " << finishedFirst << " tries that ended before the cancel and " << notCancelledThoughInTime
+                      << " that ended after it, uncancelled";
+        }
+        std::cout << ")\n";
     }
 }
 
@@ -180,9 +216,8 @@ void aGridFinishStopsWhenCancelled(const std::vector<float> &track)
         BeatGridAnalysis result;
         Landing landing = cancelDuring([&] { result = analyzer.finish(); return result.error == AnalysisError::Cancelled; },
                                        [&] { analyzer.cancel(); }, delay);
-        landing.cancelled = landing.cancelled && result.beats.empty();
         // Spent: asked again, still cancelled.
-        landing.cancelled = landing.cancelled && analyzer.finish().error == AnalysisError::Cancelled;
+        landing.restHolds = result.beats.empty() && analyzer.finish().error == AnalysisError::Cancelled;
         return landing;
     });
 }
@@ -201,7 +236,7 @@ void aKeyFinishStopsWhenCancelled(const std::vector<float> &track)
         KeyAnalysis result;
         Landing landing = cancelDuring([&] { result = analyzer.finish(); return result.error == AnalysisError::Cancelled; },
                                        [&] { analyzer.cancel(); }, delay);
-        landing.cancelled = landing.cancelled && analyzer.finish().error == AnalysisError::Cancelled;
+        landing.restHolds = analyzer.finish().error == AnalysisError::Cancelled;
         return landing;
     });
 }
@@ -218,13 +253,16 @@ void anAnalyzerFinishStopsWhenCancelled(const std::vector<float> &track)
         Analyzer analyzer(Rate);
         analyzer.feed(track);
         Analysis result;
-        return cancelDuring(
+        Landing landing = cancelDuring(
             [&] {
                 result = analyzer.finish();
-                return result.grid.error == AnalysisError::Cancelled && result.key.error == AnalysisError::Cancelled
-                    && result.waveform.error == AnalysisError::Cancelled && result.grid.beats.empty();
+                return result.grid.error == AnalysisError::Cancelled || result.key.error == AnalysisError::Cancelled
+                    || result.waveform.error == AnalysisError::Cancelled;
             },
             [&] { analyzer.cancel(); }, delay);
+        landing.restHolds = result.grid.error == AnalysisError::Cancelled && result.key.error == AnalysisError::Cancelled
+            && result.waveform.error == AnalysisError::Cancelled && result.grid.beats.empty();
+        return landing;
     });
 }
 
@@ -243,7 +281,7 @@ void aMixFinishStopsWhenCancelled(const std::vector<float> &track)
         MixMeasures result;
         Landing landing = cancelDuring([&] { result = meter.finish(grid.beats); return result.error == AnalysisError::Cancelled; },
                                        [&] { meter.cancel(); }, delay);
-        landing.cancelled = landing.cancelled && meter.finish(grid.beats).error == AnalysisError::Cancelled;
+        landing.restHolds = meter.finish(grid.beats).error == AnalysisError::Cancelled;
         return landing;
     });
 }
@@ -258,9 +296,13 @@ void aFeedStopsWhenCancelled(const std::vector<float> &track)
     const double wholeMs = ms(Clock::now() - start);
     checkLandings("analyzer feed", wholeMs, [&](Clock::duration delay) {
         Analyzer analyzer(Rate);
+        // feed() says nothing itself, and finish() after it is cancelled
+        // whenever the cancel came: a feed is measured only where cancel()
+        // returned before it did.
         Landing landing = cancelDuring([&] { analyzer.feed(track); return true; }, [&] { analyzer.cancel(); }, delay);
+        landing.cancelled = landing.cancelReturnedFirst;
         const Analysis result = analyzer.finish();
-        landing.cancelled = result.grid.error == AnalysisError::Cancelled && result.key.error == AnalysisError::Cancelled
+        landing.restHolds = result.grid.error == AnalysisError::Cancelled && result.key.error == AnalysisError::Cancelled
             && result.waveform.error == AnalysisError::Cancelled;
         return landing;
     });
@@ -342,12 +384,16 @@ void theFreeFunctionsTakeAStop(const std::vector<float> &track)
     checkLandings("analyze with a stop", wholeMs, [&](Clock::duration delay) {
         std::stop_source source;
         Analysis result;
-        return cancelDuring(
+        Landing landing = cancelDuring(
             [&] {
                 result = analyze(track, Rate, {}, source.get_token());
-                return result.grid.error == AnalysisError::Cancelled;
+                return result.grid.error == AnalysisError::Cancelled || result.key.error == AnalysisError::Cancelled
+                    || result.waveform.error == AnalysisError::Cancelled;
             },
             [&] { source.request_stop(); }, delay);
+        landing.restHolds = result.grid.error == AnalysisError::Cancelled && result.key.error == AnalysisError::Cancelled
+            && result.waveform.error == AnalysisError::Cancelled;
+        return landing;
     });
 }
 
@@ -417,7 +463,7 @@ int main()
     anAnalyzerFinishStopsWhenCancelled(track);
     aMixFinishStopsWhenCancelled(track);
     std::cout << "worst landing: " << worstLatencyMs << " ms\n";
-    std::cout << "samples skipped (the work ended before every cancel): " << skippedSamples << '\n';
+    std::cout << "tries that measured nothing (not Cancelled, tried again earlier): " << triesTooLate << '\n';
     if (failures > 0) {
         std::cout << failures << " checks failed\n";
         return 1;
