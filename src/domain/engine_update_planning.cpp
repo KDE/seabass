@@ -1133,10 +1133,15 @@ private:
             }
 
             // Engine lists it, rekordbox does not.
-            if (in.rekordboxTracksLeftOut > 0) {
-                // Unless export.pdb holds track entries the read left out
-                // (#508): this may be one of them, and a removal would be
-                // ticked on the strength of a damaged file.
+            // A removal, or a question offering one, unless export.pdb
+            // holds track entries the read left out (#508): this may be
+            // one of them, and a removal would be ticked on the strength
+            // of a damaged file. Engine's own tracks stay as they are said.
+            const bool removalOffered = base ? b != nullptr : [&] {
+                const auto importIt = in.enginePdbImportKey.find(e->sourceId);
+                return importIt == in.enginePdbImportKey.end() || importIt->second != 0;
+            }();
+            if (in.rekordboxTracksLeftOut > 0 && removalOffered) {
                 const std::size_t leftOut = in.rekordboxTracksLeftOut;
                 EngineOwnItem kept;
                 kept.engine = *e;
