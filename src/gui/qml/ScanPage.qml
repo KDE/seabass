@@ -6605,8 +6605,11 @@ Page {
                     iconName: "dialog-warning"
                     color: Theme.conflictText
                     wrapMode: Text.WordWrap
-                    text: qsTr("The playlists could not be read: %1. The list below may be incomplete.")
-                        .arg(scanController.playlistReadError)
+                    // Of a list below only when there is one (#508).
+                    text: scanController.playlistTreeRows.length > 0
+                        ? qsTr("The playlists could not be read: %1. The list below may be incomplete.")
+                            .arg(scanController.playlistReadError)
+                        : qsTr("The playlists could not be read: %1.").arg(scanController.playlistReadError)
                 }
 
                 // Track entries of a damaged export.pdb the read left out
