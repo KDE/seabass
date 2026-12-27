@@ -6,6 +6,7 @@
 
 #include "application/path_key.hpp"
 #include "infrastructure/long_paths.hpp"
+#include "infrastructure/paths/presence.hpp"
 #include "infrastructure/paths/twin_names.hpp"
 
 #include <system_error>
@@ -99,8 +100,12 @@ std::error_code doubtAboutName([[maybe_unused]] const fs::path &target, [[maybe_
 std::error_code nameTroubleAt(const std::string &utf8Path, NameListings *listings)
 {
     try {
-        const std::error_code doubt = doubtAboutName(fromUtf8(utf8Path), listings);
-        return doubt.category() == nameTroubleCategory() ? doubt : std::error_code();
+        const fs::path path = fromUtf8(utf8Path);
+        const std::error_code doubt = doubtAboutName(path, listings);
+        if (!doubt || doubt.category() == nameTroubleCategory()) {
+            return doubt;
+        }
+        return lookAt(path).notThere() ? nameTroubleCode(NameTrouble::Unread) : std::error_code();
     } catch (const std::exception &) {
         return {};  // a path that is not UTF-8
     }

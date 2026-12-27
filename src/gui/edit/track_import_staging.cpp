@@ -280,7 +280,10 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
                            infrastructure::nameTroubleAt(pathToUtf8(place), &namesListed)) {
                 // There, and this Mac cannot open it: the copy would be a
                 // second file of its name (#477).
-                leave("/" + entry.destination + " is on the stick already: " + trouble.message());
+                leave((trouble == infrastructure::nameTroubleCode(infrastructure::NameTrouble::Unread)
+                           ? "whether /" + entry.destination + " is on the stick already is not known: "
+                           : "/" + entry.destination + " is on the stick already: ")
+                      + trouble.message());
                 continue;
             }
             // And every folder on the way has to be one, or be free: a

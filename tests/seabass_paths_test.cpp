@@ -13,7 +13,9 @@
 #include <optional>
 #include <string>
 
+#include "infrastructure/fs_remove.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/paths/twin_names.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
 #include "scratch_path.hpp"
@@ -223,6 +225,27 @@ int main()
         assert(answer(accented).answer == Answer::Gone);
         // Nothing but the root to tell by, until the stick has its list.
         assert(answer(atTheRoot).answer == Answer::CannotTell);
+        // Or a library's folder: every folder on the way may be gone.
+        for (const char *library : {"PIONEER", "Engine Library"}) {
+            fs::create_directories(root / library);
+            assert(answer(atTheRoot).answer == Answer::Gone);
+            fs::remove(root / library);
+            assert(answer(atTheRoot).answer == Answer::CannotTell);
+        }
+        // A folder that could not be listed (#477): the two questions agree of
+        // a file that reads as not there, and one that opens is there.
+        {
+            using namespace seabass::infrastructure;
+            const std::string open = seabass::pathToUtf8(root / "Contents" / seabass::pathFromUtf8("\xc3\x9c.mp3"));
+            std::ofstream(seabass::pathFromUtf8(open)) << "audio";
+            doubtAboutNameForTesting = [](const fs::path &) { return std::make_error_code(std::errc::io_error); };
+            assert(nameTroubleAt(accented) == nameTroubleCode(NameTrouble::Unread) && !cannotOpenByName(nameTroubleAt(accented)));
+            assert(answer(accented).answer == Answer::CannotTell);
+            assert(!nameTroubleAt(open) && answer(open).answer == Answer::There);
+            doubtAboutNameForTesting = nullptr;
+            assert(!nameTroubleAt(accented));
+            fs::remove(seabass::pathFromUtf8(open));
+        }
         fs::create_directories(stickPendingDeletions(root).parent_path());
         std::ofstream(stickPendingDeletions(root)) << "";
         assert(answer(atTheRoot).answer == Answer::Gone);

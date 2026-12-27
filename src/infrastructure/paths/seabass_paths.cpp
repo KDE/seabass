@@ -484,8 +484,9 @@ namespace
 {
 
 // Whether the stick `file` belongs to is in: the first folder on the way to
-// it is there, or the stick's list of files to delete. The root alone does
-// not tell: a stick pulled out can leave its empty mount folder.
+// it is there, or a library's folder, or the stick's list of files to delete.
+// The root alone does not tell: a stick pulled out can leave its empty mount
+// folder.
 bool stickIsIn(const std::string &file, const std::string &stickRoot)
 {
     const fs::path root = pathFromUtf8(stickRoot);
@@ -496,6 +497,7 @@ bool stickIsIn(const std::string &file, const std::string &stickRoot)
     const std::optional<std::string> below = spellingBelowStickRoot(stickRoot, file);
     const fs::path way = below ? pathFromUtf8(below->substr(1)) : fs::path();
     return (way.has_parent_path() && fs::is_directory(longPathSafe(root / *way.begin()), ec))
+        || fs::is_directory(longPathSafe(root / "PIONEER"), ec) || fs::is_directory(longPathSafe(root / "Engine Library"), ec)
         || fs::exists(longPathSafe(stickPendingDeletions(root)), ec);
 }
 

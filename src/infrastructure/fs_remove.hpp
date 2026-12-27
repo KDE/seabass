@@ -53,8 +53,9 @@ std::error_code doubtAboutName(const std::filesystem::path &target, NameListings
 
 // The NameTrouble of a file a library names, or nothing: the Mac cannot tell it
 // from another file, or cannot open it although it is there (#477). Never
-// "missing", and nothing of it is to be removed, repaired or copied. A folder
-// that could not be read is no answer here: looking at the file says that.
+// "missing", and nothing of it is to be removed, repaired or copied. Unread is
+// for a file that reads as not there in a folder that could not be listed, as
+// isItGone() has it; of one that is there such a folder says nothing.
 std::error_code nameTroubleAt(const std::string &utf8Path, NameListings *listings = nullptr);
 // The same, whether it is the second of the two.
 bool cannotOpenByName(const std::error_code &trouble);

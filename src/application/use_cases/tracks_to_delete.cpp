@@ -99,7 +99,7 @@ public:
                 // file by it, or none (#477).
                 if (const std::error_code trouble = infrastructure::nameTroubleAt(row.filePath, &namesListed)) {
                     const bool closed = infrastructure::cannotOpenByName(trouble);
-                    m_unsure.emplace(key, Unsure{!closed, closed});
+                    m_unsure.emplace(key, Unsure{trouble == infrastructure::nameTroubleCode(infrastructure::NameTrouble::Twins), closed});
                 }
             }
         }
@@ -237,7 +237,7 @@ std::optional<std::vector<std::string>> spellingsOfOtherFiles(const std::string 
         if (const std::error_code trouble = infrastructure::nameTroubleAt(spelling, &namesListed)) {
             const bool closed = infrastructure::cannotOpenByName(trouble);
             if (twoFiles) {
-                *twoFiles = !closed;
+                *twoFiles = trouble == infrastructure::nameTroubleCode(infrastructure::NameTrouble::Twins);
             }
             if (cannotOpen) {
                 *cannotOpen = closed;

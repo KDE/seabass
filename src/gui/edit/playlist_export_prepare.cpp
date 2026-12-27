@@ -1574,7 +1574,10 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
         // Nor one that is there and that this Mac cannot open: the copy
         // would be a second file of its name (#477).
         if (const std::error_code trouble = infrastructure::nameTroubleAt(onB, &namesListed)) {
-            notCopied[file] = "the other stick has a file at /" + place + ": " + trouble.message();
+            notCopied[file] = (trouble == infrastructure::nameTroubleCode(infrastructure::NameTrouble::Unread)
+                                   ? "whether the other stick has a file at /"
+                                   : "the other stick has a file at /")
+                + place + ": " + trouble.message();
             continue;
         }
         cancel.throwIfCancelled();

@@ -24,6 +24,7 @@
 #include "infrastructure/fs_remove.hpp"
 #include "infrastructure/paths/presence.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/paths/twin_names.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
 #include "scratch_path.hpp"
@@ -241,6 +242,26 @@ void run(const fs::path &volume)
                        && infrastructure::paths::isRowOfFile(ofA, ofB, folders) == told
                        && application::SyncLibraries::sameFileOnDisk(ofA, ofB) == std::optional<bool>(!c.hasB),
                    std::string(c.folder) + ": the rows of " + (c.hasB ? "the two are not taken for each other's" : "A are its own"));
+        }
+        // What every place that removes, repairs or copies by a library's path
+        // asks (#477): no name in doubt is missing, and one that is missing is.
+        {
+            using infrastructure::NameTrouble;
+            infrastructure::NameListings listings;
+            infrastructure::paths::FolderNames folders;
+            const std::error_code wanted = !c.hasB ? std::error_code()
+                : infrastructure::nameTroubleCode(c.hasA ? NameTrouble::Twins : NameTrouble::Unopenable);
+            const std::error_code trouble = infrastructure::nameTroubleAt(pathToUtf8(asked), &listings);
+            const bool looksGone = infrastructure::lookAt(asked).notThere();
+            const auto gone = infrastructure::paths::isItGone(pathToUtf8(asked), pathToUtf8(volume), folders);
+            using Answer = infrastructure::paths::IsItGone::Answer;
+            expect(trouble == wanted && gone.answer == (looksGone ? Answer::CannotTell : Answer::There),
+                   std::string(c.folder) + ": the name is " + (trouble ? trouble.message() : std::string("no trouble"))
+                       + ", and the file is not gone: " + gone.why);
+            const std::string absent = pathToUtf8(folder / pathFromUtf8(Missing));
+            expect(!infrastructure::nameTroubleAt(absent, &listings)
+                       && infrastructure::paths::isItGone(absent, pathToUtf8(volume), folders).answer == Answer::Gone,
+                   std::string(c.folder) + ": a missing name beside it is missing");
         }
         // The product looks before it writes.
         std::string seen = infrastructure::lookAt(asked).isFile() ? "seen" : "not seen";

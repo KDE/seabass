@@ -27,6 +27,7 @@ namespace seabass::infrastructure
 enum class NameTrouble {
     Twins = 1,   // two entries of a folder are one name to this computer
     Unopenable,  // the folder lists it, and it cannot be opened
+    Unread,      // not there, and a folder on the way could not be listed (nameTroubleAt())
 };
 
 inline const std::error_category &nameTroubleCategory()
@@ -39,6 +40,10 @@ inline const std::error_category &nameTroubleCategory()
         }
         std::string message(int trouble) const override
         {
+            if (trouble == static_cast<int>(NameTrouble::Unread)) {
+                return "a folder on the way to it could not be read, so whether it is there is not known. Check the stick, "
+                       "then scan again";
+            }
             return trouble == static_cast<int>(NameTrouble::Twins)
                 ? "two names here differ only in how an accent is stored, and this Mac cannot tell them apart. "
                   "Rename one of them on a Windows or Linux computer, then run Library Health if a library lists it"

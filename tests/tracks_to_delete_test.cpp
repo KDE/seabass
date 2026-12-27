@@ -266,6 +266,19 @@ int main()
                 what + "and for one file");
         infrastructure::doubtAboutNameForTesting = nullptr;
     }
+    // In a folder that could not be listed: in doubt, and neither of the two.
+    {
+        infrastructure::doubtAboutNameForTesting = [](const fs::path &) { return std::make_error_code(std::errc::io_error); };
+        const std::string lost = pathToUtf8(folder / "lost.mp3");
+        const auto scan = application::tracksInNoPlaylist({{"rekordbox", {row("rekordbox", lost, "Lost")}}}, saying(true));
+        require(scan.tracks.size() == 1 && scan.tracks[0].fileUnsure && !scan.tracks[0].cannotOpen && !scan.tracks[0].twoFiles,
+                "a file in an unread folder is in doubt");
+        bool twoFiles = true;
+        bool cannotOpen = true;
+        require(!application::spellingsOfOtherFiles(lost, {{lost}}, saying(true), &twoFiles, &cannotOpen) && !cannotOpen && !twoFiles,
+                "and for one file");
+        infrastructure::doubtAboutNameForTesting = nullptr;
+    }
     // A stop is heard while the paths are read.
     {
         bool stopped = false;
