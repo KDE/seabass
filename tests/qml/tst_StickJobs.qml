@@ -713,6 +713,10 @@ TestCase {
         tryCompare(controller, "busy", false, 30000);
         tryCompare(findChild(opened.page, "cancelDecisionDialog"), "opened", true, 5000);
         tryCompare(StickJobs, "running", true, 5000);
+        // StickJobs takes the run's end in a queued settle: until then it
+        // still says the backup runs. Each wait above may hold at once and
+        // turn no event, and a dialog without transitions opens at once.
+        tryCompare(StickJobs, "runningKind", "pending", 5000);
         const dialog = askToClose(win);
         compare(dialog.title, "A backup waits for an answer");
         compare(dialog.headline, "The backup of JOBK was cancelled and asks whether to keep what it copied. Close "
