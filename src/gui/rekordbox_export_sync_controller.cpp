@@ -984,6 +984,9 @@ void RekordboxExportSyncController::stageSelected()
         if (untickedWithADependency(row)) {
             continue;  // unticked with what it depends on: offered, not declined
         }
+        if (row.wentWithAnother) {
+            continue;  // and so when that was ticked again since (#503)
+        }
         declined[row.header.key] = row.header.rekordboxState;
         for (const auto &item : row.header.cueItems) {
             declined[item.key] = item.rekordboxState;

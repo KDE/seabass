@@ -987,6 +987,7 @@ bool RekordboxExportSyncListModel::setKeysIncluded(std::vector<std::string> keys
     }
 
     bool changed = false;
+    const std::set<std::string> asked(keys.begin(), keys.end());
     std::vector<std::string> pending = std::move(keys);
     std::set<std::string> seen;
     while (!pending.empty()) {
@@ -1003,6 +1004,7 @@ bool RekordboxExportSyncListModel::setKeysIncluded(std::vector<std::string> keys
                 // One item: every row of the key goes with it.
                 if (row.included != included) {
                     row.included = included;
+                    row.wentWithAnother = !included && !asked.count(key);
                     changed = true;
                 }
                 if (included) {
@@ -1147,6 +1149,13 @@ void RekordboxExportSyncListModel::setSectionIncluded(Section section, bool incl
         const int at = rowIndexOfUid(uid);
         if (at >= 0 && m_rows[static_cast<std::size_t>(at)].included != included) {
             setIncluded(at, included);
+        }
+    }
+    if (!included) {
+        // A no to all of the section, also to what had gone out with
+        // something else before. After the loop, which sets the flag too.
+        for (auto &row : m_rows) {
+            row.wentWithAnother = row.wentWithAnother && row.section != section;
         }
     }
 }

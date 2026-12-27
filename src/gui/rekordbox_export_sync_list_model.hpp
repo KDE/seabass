@@ -164,6 +164,9 @@ public:
         std::string artworkPath;
         std::string fallbackArtworkPath;
         bool included = false;
+        // Unticked only because something it needs was: no "no" of the
+        // person's to record, also when that is ticked again (#503).
+        bool wentWithAnother = false;
         QString resolvedSide;
         // Unique for the life of the model, never reused: what an answer's
         // rows name their conflict by while indexes move.

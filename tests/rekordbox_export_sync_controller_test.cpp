@@ -1198,6 +1198,42 @@ void testDeclinedByDependency(const fs::path &fixture)
                  "members) OK\n";
 }
 
+// 9b. A new playlist unticked and ticked again (#503): its members went out
+//     with it and stay out, but nobody said no to them, so the save records
+//     none as declined and the next Sync offers them. Clearing their section
+//     afterwards is a no to each.
+void testWentWithAnother(const fs::path &fixture)
+{
+    for (const bool sectionCleared : {false, true}) {
+        const auto stick = testing::makeEngineChangeStick(fixture, "export_sync_went_with_another");
+        RekordboxExportSyncController controller;
+        analyze(controller, stick);
+        assert(controller.errorMessage().isEmpty());
+        const int create = firstRow(controller, Section::Playlists, QStringLiteral("createPlaylist"));
+        const std::string createKey = rowsOf(controller)[static_cast<std::size_t>(create)].header.key;
+        std::vector<std::string> members;
+        for (int m : rowsDependingOn(controller, createKey)) {
+            controller.setIncluded(m, true);
+            members.push_back(rowsOf(controller)[static_cast<std::size_t>(m)].header.key);
+        }
+        assert(!members.empty() && included(controller, create));
+        controller.setIncluded(create, false);
+        controller.setIncluded(create, true);
+        if (sectionCleared) {
+            controller.setSectionIncluded(QStringLiteral("membership"), false);
+        }
+        controller.stageSelected();
+        assert(controller.errorMessage().isEmpty());
+        saveAndWait(sessionOf(stick), controller, [](LibraryEditSession *s, RekordboxExportSyncController &) { s->save(); });
+        const auto baseline = testing::readBaseline(stick);
+        assert(baseline && !baseline->declined.count(createKey));
+        for (const auto &key : members) {
+            assert((baseline->declined.count(key) == 1) == sectionCleared);
+        }
+    }
+    std::cout << "case 9b (what went out with a playlist ticked again is not declined, a cleared section is) OK\n";
+}
+
 // 12. Issue #99 on a copy of the fixture's stick: rekordbox gives a
 //     deleted playlist's id to a new, unrelated one. The record says id N
 //     was "Reused Old" holding tracks Q, and Engine has "Reused Old"
@@ -2773,6 +2809,7 @@ int main(int argc, char **argv)
     testSmallSave(fixture);
     testOrderOnFirstRun(fixture);
     testDeclinedByDependency(fixture);
+    testWentWithAnother(fixture);
     testCancelUnits(fixture);
     testEmptyAnswerWithARecord(fixture);
     testReusedPlaylistId(fixture, ReusedSave::Members);
