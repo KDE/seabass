@@ -7700,10 +7700,12 @@ int main(int argc, char **argv)
                 assert(!session->saveOwed() && !registry->anySaveOwed());
             };
 
+            // Marks 230 to 244: their own, so that no later case's file
+            // has these bytes.
             // (a) Free Up Space's Save: its files go, the import waits on,
             //     staged, its copies taken off, and says why.
             {
-                offerWithDuplicate("freeup", 82);
+                offerWithDuplicate("freeup", 230);
                 const fs::path gone = tickFreeUp();
                 const std::set<QString> imports = importIds();
                 assert(!imports.empty());
@@ -7730,7 +7732,7 @@ int main(int argc, char **argv)
             // (b) The import page's Save: the import saved, once, Free Up
             //     Space's ticks staged.
             {
-                offerWithDuplicate("ownsave", 85);
+                offerWithDuplicate("ownsave", 233);
                 const fs::path kept = tickFreeUp();
                 const std::set<QString> imports = importIds();
                 applied.clear();
@@ -7748,7 +7750,7 @@ int main(int argc, char **argv)
             //     everything, each change once.
             for (const bool both : {true, false}) {
                 const std::string folder = both ? "bothsaves" : "quitsave";
-                offerWithDuplicate(folder, static_cast<std::int16_t>(both ? 88 : 91));
+                offerWithDuplicate(folder, static_cast<std::int16_t>(both ? 236 : 239));
                 const fs::path gone = tickFreeUp();
                 const std::set<QString> imports = importIds();
                 applied.clear();
@@ -7768,7 +7770,7 @@ int main(int argc, char **argv)
             // (d) Free Up Space's part discarded after the import's Save was
             //     pressed: the import's Save still runs.
             {
-                offerWithDuplicate("discarded", 94);
+                offerWithDuplicate("discarded", 242);
                 const fs::path kept = tickFreeUp();
                 const std::set<QString> imports = importIds();
                 applied.clear();
