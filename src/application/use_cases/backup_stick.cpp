@@ -557,7 +557,7 @@ public:
         // all new tracks at once.
         for (const auto &[path, row] : opened.rowsByPath) {
             if (row->kind == ManifestRow::Kind::File && path.starts_with("PIONEER/USBANLZ/")) {
-                m_analysed.insert(path.substr(0, path.rfind('/')));
+                m_analysed.insert(path.substr(0, path.rfind('/')));  // path-ok: a file path on the stick
             }
         }
     }
@@ -574,7 +574,7 @@ public:
         if (m_removed.count(normalizedPathKey(path)) != 0) {
             return false;
         }
-        for (std::size_t slash = path.find('/'); slash != std::string::npos; slash = path.find('/', slash + 1)) {
+        for (std::size_t slash = path.find('/'); slash != std::string::npos; slash = path.find('/', slash + 1)) {  // path-ok: a file path on the stick
             const std::string parent = path.substr(0, slash);
             const auto old = m_opened.rowsByPath.find(parent);
             if (m_removed.count(normalizedPathKey(parent)) != 0
@@ -583,7 +583,7 @@ public:
             }
         }
         // The files of one track's analysis belong together.
-        return !path.starts_with("PIONEER/USBANLZ/") || m_analysed.count(path.substr(0, path.rfind('/'))) == 0;
+        return !path.starts_with("PIONEER/USBANLZ/") || m_analysed.count(path.substr(0, path.rfind('/'))) == 0;  // path-ok: a file path on the stick
     }
 
 private:
@@ -730,7 +730,7 @@ RunPlan planRun(const BackupStickOptions &options, const OpenedArchive &opened)
         if (!plan.walk.couldNotLookAt(path) || seenIsDirectory.count(plan.stickPath(path)) != 0) {
             return false;
         }
-        for (std::size_t slash = path.find('/'); slash != std::string::npos; slash = path.find('/', slash + 1)) {
+        for (std::size_t slash = path.find('/'); slash != std::string::npos; slash = path.find('/', slash + 1)) {  // path-ok: a file path on the stick
             const auto parent = seenIsDirectory.find(plan.stickPath(path.substr(0, slash)));
             if (parent != seenIsDirectory.end() && !parent->second) {
                 return false;
