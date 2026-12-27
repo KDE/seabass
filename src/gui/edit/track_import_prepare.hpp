@@ -34,12 +34,17 @@ struct ImportRequest
     // Library folder; either may be empty.
     QString rekordboxPath;
     QString enginePath;
-    // None: the tracks go into the libraries and into no playlist.
+    // The one playlist the tracks were dropped onto or asked into (a
+    // playlist of the page, a new one named for the drop, Own Recordings'):
+    // every track offered goes into it. None: the tracks go into the
+    // libraries and into no playlist. Not the playlists of playlist files
+    // found in a folder: those are `foundPlaylists`.
     std::optional<ImportPlaylist> playlist;
-    // The playlist files of the offered folders the person chose to take
-    // along (#461), each with its own members (ImportPlaylist::sources),
-    // beside `playlist`. The members from outside the folders are in
-    // `offered` as files.
+    // The playlists of the playlist files found in the offered folders that
+    // the person chose to take along (#461), each with its own members
+    // (ImportPlaylist::sources), beside `playlist` and never instead of it:
+    // a track goes into those whose file names it. The members from
+    // outside the folders are in `offered` as files.
     std::vector<ImportPlaylist> foundPlaylists;
     // Source files the plan called a possible duplicate, to import all
     // the same.
