@@ -257,6 +257,26 @@ struct PlaylistPathsRead
 };
 PlaylistPathsRead playlistPathsIn(const std::string &catalog, const std::string &path);
 
+// Every library's playlist tree on the stick, each read once: for asking
+// many playlists' whereabouts (playlistWhereaboutsByTitlesIn) of one
+// read, as the track import does for the playlists of a folder (#461).
+// A library not on the stick is not in `libraries`; one that could not be
+// read is, `unreadable`.
+struct PlaylistTreesRead
+{
+    struct Library
+    {
+        QString name;  // "rekordbox", "onelibrary", "engine"
+        bool unreadable = false;
+        PlaylistPathsRead read;
+    };
+    std::vector<Library> libraries;
+};
+PlaylistTreesRead readPlaylistTrees(const QString &pioneerRoot, const QString &enginePath);
+// playlistWhereaboutsByTitles(), of trees read before.
+PlaylistTitlesWhereabouts playlistWhereaboutsByTitlesIn(const PlaylistTreesRead &trees,
+                                                        const std::vector<std::string> &titles);
+
 // Every library's playlists and the pairings (#361), read from the stick,
 // and what Browse allows on them because of a pairing. Browse asks it when a
 // rename is staged and Library Health before its text names one (#420), so
@@ -661,12 +681,15 @@ public:
     // title may hold a "/" (createPlaylistIn's makeFolders).
     void makeFoldersFrom(std::vector<std::string> titles) { m_folderTitles = std::move(titles); }
     // Made only where no library has a playlist or a folder of its titles
-    // when the save begins (#461): read in beforeSave(), under the save's
-    // lock and before its first write, and a node there stops the save
-    // before anything is written, instead of the playlist being taken as
-    // one made since. The person answered a clash with the names the
-    // stick had when the folder was looked at.
+    // when the save begins (#461). The person answered a clash with the
+    // names the stick had when the folder was looked at. Asked in
+    // refusalBeforeSave(), under the save's lock and before its undo copy,
+    // so a node there refuses the save with nothing written and the batch
+    // still staged; asked again in beforeSave() as the last guard, which
+    // fails the save before its first write. The stick's playlist trees
+    // are read once per save for every such playlist of it.
     void mustBeNew() { m_mustBeNew = true; }
+    QString refusalBeforeSave(SaveContext &ctx) override;
     void beforeSave(SaveContext &ctx) override;
     bool looksAtStickBeforeSave() const override { return m_mustBeNew; }
 
@@ -703,6 +726,9 @@ private:
     std::vector<std::string> m_folderTitles;
     bool m_mustBeNew = false;
     QString m_notNewRefusal;  // beforeSave()'s finding
+    // Why a playlist made only if new cannot be made now, empty when it
+    // can; worded for a batch still staged, or for a save under way.
+    QString notNewNow(SaveContext &ctx, bool stagedStill) const;
 };
 
 // Deletes a playlist from every library on the stick named, each through

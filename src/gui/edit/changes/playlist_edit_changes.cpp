@@ -2382,28 +2382,55 @@ std::uint32_t pdbMakeFolders(infrastructure::rekordbox::PdbRowWriter &rows, cons
     return parentId;
 }
 
+PlaylistTreesRead readPlaylistTrees(const QString &pioneerRoot, const QString &enginePath)
+{
+    PlaylistTreesRead trees;
+    const auto read = [&](const char *library, const std::string &catalogFile, const std::string &root) {
+        PlaylistTreesRead::Library one;
+        one.name = QString::fromLatin1(library);
+        std::error_code ec;
+        const bool there = std::filesystem::exists(pathFromUtf8(catalogFile), ec);
+        if (!ec && !there) {
+            return;
+        }
+        one.unreadable = static_cast<bool>(ec);
+        if (!ec) {
+            one.read = playlistPathsIn(library, root);
+            one.unreadable = !one.read.error.empty();
+        }
+        trees.libraries.push_back(std::move(one));
+    };
+    const std::string pioneer = pioneerRoot.toStdString();
+    if (!pioneer.empty()) {
+        read("rekordbox", exportPdbOf(pioneer), pioneer);
+        read("onelibrary", infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), pioneer);
+    }
+    const std::string engine = enginePath.toStdString();
+    if (!engine.empty()) {
+        read("engine", engineDbOf(engine), engine);
+    }
+    return trees;
+}
+
 PlaylistTitlesWhereabouts playlistWhereaboutsByTitles(const QString &pioneerRoot, const QString &enginePath,
                                                       const std::vector<std::string> &titles)
 {
+    return playlistWhereaboutsByTitlesIn(readPlaylistTrees(pioneerRoot, enginePath), titles);
+}
+
+PlaylistTitlesWhereabouts playlistWhereaboutsByTitlesIn(const PlaylistTreesRead &trees,
+                                                        const std::vector<std::string> &titles)
+{
     PlaylistTitlesWhereabouts where;
     const std::string spelled = joinedTitles(titles);
-    const auto look = [&](const char *library, const std::string &catalogFile, const std::string &root) {
-        std::error_code ec;
-        const bool there = std::filesystem::exists(pathFromUtf8(catalogFile), ec);
-        if (ec) {
-            where.onStick << QString::fromLatin1(library);
-            where.unreadable << QString::fromLatin1(library);
-            return;
+    for (const PlaylistTreesRead::Library &one : trees.libraries) {
+        const QString library = one.name;
+        where.onStick << library;
+        if (one.unreadable) {
+            where.unreadable << library;
+            continue;
         }
-        if (!there) {
-            return;
-        }
-        where.onStick << QString::fromLatin1(library);
-        const PlaylistPathsRead read = playlistPathsIn(library, root);
-        if (!read.error.empty()) {
-            where.unreadable << QString::fromLatin1(library);
-            return;
-        }
+        const PlaylistPathsRead &read = one.read;
         int count = 0;
         bool folder = false;
         bool holding = false;
@@ -2418,8 +2445,8 @@ PlaylistTitlesWhereabouts playlistWhereaboutsByTitles(const QString &pioneerRoot
         for (const PlaylistPathsRead::Node &node : read.nodes) {
             if (!titles.empty() && node.titles.size() == titles.size()
                 && std::equal(titles.begin(), titles.end() - 1, node.titles.begin())
-                && ++atLevel[node.titles.back()] == 2 && !where.levelTwice.count(QString::fromLatin1(library))) {
-                where.levelTwice[QString::fromLatin1(library)] = node.titles.back();
+                && ++atLevel[node.titles.back()] == 2 && !where.levelTwice.count(library)) {
+                where.levelTwice[library] = node.titles.back();
             }
             if (node.titles == titles) {
                 ++count;
@@ -2432,29 +2459,20 @@ PlaylistTitlesWhereabouts playlistWhereaboutsByTitles(const QString &pioneerRoot
             }
         }
         if (count > 0) {
-            where.having << QString::fromLatin1(library);
+            where.having << library;
         }
         if (count > 1) {
-            where.several << QString::fromLatin1(library);
+            where.several << library;
         }
         if (count > 0 && folder) {
-            where.folders << QString::fromLatin1(library);
+            where.folders << library;
         }
         if (count > 0 && holding) {
-            where.holdingOthers << QString::fromLatin1(library);
+            where.holdingOthers << library;
         }
         if (shared) {
-            where.spellingShared << QString::fromLatin1(library);
+            where.spellingShared << library;
         }
-    };
-    const std::string pioneer = pioneerRoot.toStdString();
-    if (!pioneer.empty()) {
-        look("rekordbox", exportPdbOf(pioneer), pioneer);
-        look("onelibrary", infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), pioneer);
-    }
-    const std::string engine = enginePath.toStdString();
-    if (!engine.empty()) {
-        look("engine", engineDbOf(engine), engine);
     }
     return where;
 }
@@ -3617,31 +3635,73 @@ std::vector<BackupTarget> CreatePlaylistChange::filesToBackup(SaveContext &) con
     return backupsFor(m_libraries, m_pioneerRoot, m_enginePath, CreateLabel, /*writesMarks=*/true);
 }
 
-void CreatePlaylistChange::beforeSave(SaveContext &ctx)
+namespace
 {
-    m_notNewRefusal.clear();
-    if (!m_mustBeNew) {
-        return;
+// The stick's playlist trees as the save found them, for every playlist
+// made only if new (#461): read once per save, however many.
+struct TreesForSave
+{
+    std::map<std::string, PlaylistTreesRead> byLibraries;
+};
+
+const PlaylistTreesRead &playlistTreesForSave(SaveContext &ctx, const QString &pioneerRoot, const QString &enginePath)
+{
+    auto &trees = ctx.sharedForWholeSave<TreesForSave>("create-playlist:trees",
+                                                       [] { return std::make_unique<TreesForSave>(); });
+    const std::string key = pioneerRoot.toStdString() + '\n' + enginePath.toStdString();
+    auto read = trees.byLibraries.find(key);
+    if (read == trees.byLibraries.end()) {
+        ctx.status(QStringLiteral("Checking the stick's playlists"));
+        read = trees.byLibraries.emplace(key, readPlaylistTrees(pioneerRoot, enginePath)).first;
     }
-    // Read only: nothing is written before the first change applies.
+    return read->second;
+}
+}  // namespace
+
+QString CreatePlaylistChange::notNewNow(SaveContext &ctx, bool stagedStill) const
+{
+    if (!m_mustBeNew) {
+        return {};
+    }
     const std::vector<std::string> titles = m_folderTitles.empty() ? std::vector<std::string>{m_playlist} : m_folderTitles;
-    const PlaylistTitlesWhereabouts where = playlistWhereaboutsByTitles(m_pioneerRoot, m_enginePath, titles);
+    const PlaylistTitlesWhereabouts where =
+        playlistWhereaboutsByTitlesIn(playlistTreesForSave(ctx, m_pioneerRoot, m_enginePath), titles);
     const QString name = QString::fromStdString(m_playlist);
+    // Refused before the undo copy, the batch waits still: the person
+    // takes it back before the folder is dropped again.
+    const QString again = stagedStill ? QStringLiteral("Take the import back, then drop the folder again")
+                                      : QStringLiteral("Drop the folder again");
     if (!where.unreadable.isEmpty()) {
         QStringList libraries;
         for (const QString &library : where.unreadable) {
             libraries << QString::fromStdString(domain::catalogDisplayName(library.toStdString()));
         }
-        m_notNewRefusal = QStringLiteral("The playlists of %1 could not be read to check that \"%2\" is still a new "
-                                         "name on the stick. Check that the stick is connected and drop the folder "
-                                         "again.")
-                              .arg(libraries.join(QStringLiteral(", ")), name);
-    } else if (!where.having.isEmpty() || !where.spellingShared.isEmpty()) {
-        m_notNewRefusal = QStringLiteral("A playlist or folder called \"%1\" is on the stick now, made since the folder "
-                                         "was looked at. Nothing was written. Drop the folder again to choose what "
-                                         "happens to it.")
-                              .arg(name);
+        return QStringLiteral("The playlists of %1 could not be read to check that \"%2\" is still a new name on "
+                              "the stick, so nothing was written. Check that the stick is connected. %3 to import "
+                              "it.")
+            .arg(libraries.join(QStringLiteral(", ")), name, again);
     }
+    if (!where.having.isEmpty() || !where.spellingShared.isEmpty()) {
+        return QStringLiteral("A playlist or folder called \"%1\" is on the stick now, made since the folder was "
+                              "looked at, so nothing was written. %2 to choose what happens to it.")
+            .arg(name, again);
+    }
+    return {};
+}
+
+QString CreatePlaylistChange::refusalBeforeSave(SaveContext &ctx)
+{
+    const QString refusal = notNewNow(ctx, true);
+    if (!refusal.isEmpty()) {
+        ctx.log().record("playlist-create: \"" + m_playlist + "\" refused before the save: " + refusal.toStdString());
+    }
+    return refusal;
+}
+
+void CreatePlaylistChange::beforeSave(SaveContext &ctx)
+{
+    // Read only: nothing is written before the first change applies.
+    m_notNewRefusal = notNewNow(ctx, false);
     if (!m_notNewRefusal.isEmpty()) {
         ctx.log().record("playlist-create: \"" + m_playlist + "\" refused before writing: " + m_notNewRefusal.toStdString());
     }
