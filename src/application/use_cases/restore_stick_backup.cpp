@@ -118,8 +118,8 @@ std::string whyNotBesideItsDatabase(const fs::path &main, const fs::path &aside)
         return name + " could not be read to tell whether it is still the database it belongs to";
     }
     if (now != recorded) {
-        return name + " was written while it was moved aside, by another program perhaps, so it may not belong to "
-                      "it any more";
+        return name + " was written while it was moved aside, by another program perhaps, so the log may not "
+                      "belong to it any more";
     }
     return {};
 }
@@ -1269,8 +1269,8 @@ using infrastructure::backup::availableBytes;
 // the backup has) is made, if not there yet, and flushed right before the
 // rename: until the log is written, it marks the database as standing
 // without it (#481). `markMade` says this run made it. `keptAsides` gets
-// the logs this run moved aside and kept there, named in the error, when
-// the database beside them may not be theirs any more (#511).
+// the logs kept aside and named in the error when the database could not be
+// placed (#511): the sweep does not name them again.
 // Returns an error message or empty.
 std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, const ManifestRow *row,
                        const fs::path &destination, std::size_t chunkSize,
@@ -1373,14 +1373,18 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
             bool isBack = false;     // put back under its own name
         };
         std::vector<MovedAside> movedAside;
-        // A log of this run's kept aside because the database beside it may
-        // not be the one it belongs to any more (#511).
+        // A log kept aside because the database beside it may not be the one
+        // it belongs to any more, or because another program took its name
+        // meanwhile (#511).
         bool keptInDoubt = false;
-        // Puts back what may go back: this run's own first, but only beside
-        // the database it was moved from (whyNotBesideItsDatabase()), then
-        // one an earlier run left whose record names the main file here,
-        // the second aside (the newer) before the first, and never over a
-        // name already taken. Names in `kept` the ones that stay aside.
+        // Puts back what may go back: this run's own first, then one an
+        // earlier run left whose record named the main file here when it
+        // was taken along, the second aside (the newer) before the first,
+        // never over a name already taken, and each only beside the database
+        // its record names right before its rename (whyNotBesideItsDatabase()):
+        // another program may have written it since. Names in `kept` the
+        // ones that stay aside, and adds them to `keptAsides`: said there,
+        // the sweep does not name them again.
         auto putBack = [&](std::string *kept) {
             bool allBack = true;
             for (const bool now : {true, false}) {
@@ -1392,9 +1396,12 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
                     const bool taken = fs::exists(fs::symlink_status(longPathSafe(moved.side), backEc));
                     // The -shm holds nothing of the database, and has no record.
                     const bool isLog = !engine::endsWith(pathToUtf8(moved.side), "-shm");
-                    const std::string doubt = moved.movedNow && isLog && moved.mayPutBack && !taken
+                    const std::string doubt = isLog && moved.mayPutBack && !taken
                                                   ? whyNotBesideItsDatabase(destination, moved.aside)
                                                   : std::string();
+                    // A write between this check and the rename is not seen:
+                    // a rename cannot be made to depend on the content, so
+                    // that much narrower window stays.
                     if (moved.mayPutBack && !taken && doubt.empty()) {
                         fs::rename(longPathSafe(moved.aside), longPathSafe(moved.side), backEc);
                         if (!backEc) {
@@ -1407,20 +1414,24 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
                     if (now) {
                         allBack = false;
                     }
-                    if (!doubt.empty()) {
-                        // Kept with its record: a later restore or backup
-                        // reads it, and finds it names another main file.
+                    // Kept with its record: a later restore or backup reads
+                    // it, and finds whether it names the main file there.
+                    // This run's own log whose name another program took is
+                    // as much a sign that one is at work.
+                    if (!doubt.empty() || (moved.movedNow && isLog && taken)) {
                         keptInDoubt = true;
+                    }
+                    if (kept != nullptr) {
                         if (keptAsides != nullptr) {
                             keptAsides->push_back(moved.aside);
                         }
-                    }
-                    if (kept != nullptr) {
                         // Each with its own reason: a log whose record
                         // matched is kept only because its name is taken.
                         const std::string why = !doubt.empty()       ? doubt
                                                 : !moved.mayPutBack ? "nothing says it belongs to the database here"
                                                 : taken             ? pathToUtf8(moved.side.filename()) + " is there again"
+                                                                          + (moved.movedNow ? ", made by another program perhaps"
+                                                                                            : "")
                                                                     : "it could not be renamed back (" + backEc.message() + ")";
                         *kept += (kept->empty() ? "" : ", ") + pathToUtf8(moved.aside.filename()) + " (" + why + ")";
                     }
@@ -1443,8 +1454,11 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
         };
         // What to do about a log kept in doubt.
         auto inDoubtAdvice = [&]() {
-            return keptInDoubt ? std::string(". SQLite does not read a log under that name, and ") + entry.name
-                                     + " is left as it is now. Close any other program that uses the stick, then "
+            return keptInDoubt ? ". " + entry.name + " is left as it is now, without the latest changes in the log "
+                                     "kept aside: keep the stick out of players, "
+                                     + std::string(domain::product_names::kRekordbox) + " and "
+                                     + std::string(domain::product_names::kEngineDj)
+                                     + " until it is restored. Close any other program that uses the stick, then "
                                        "restore again"
                                : std::string();
         };
@@ -2660,8 +2674,9 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     std::vector<std::string> written;
     // Temporary copies a "could not replace" kept: the one copy left of a file, so the sweep leaves them.
     std::vector<std::string> keptTemps;
-    // Logs this run moved aside and kept, named in its write error (#511):
-    // the sweep does not name them again as left by an earlier restore.
+    // Logs kept aside and named in a write error (#511): the sweep does not
+    // name them again, nor as left by an earlier restore when this run moved
+    // them.
     std::vector<fs::path> keptAsides;
     // How much of `written` is on the drive already, and how much is not: the
     // data goes out in groups while the restore runs (by default about 64 MB or
