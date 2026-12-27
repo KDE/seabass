@@ -186,6 +186,42 @@ bool asideRecordNamesAnotherFile(const fs::path &main, const fs::path &aside)
     return now->size != recorded->size || now->hash != recorded->hash;
 }
 
+bool asideKeptInDoubt(const fs::path &aside)
+{
+    std::ifstream in(longPathSafe(asideRecordPath(aside)), std::ios::binary);
+    if (!in) {
+        return false;
+    }
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    bool had = false;
+    withoutKeptInDoubtLine(text, &had);
+    return had && !in.bad();
+}
+
+std::optional<hashing::Sha256Digest> contentHashOf(const fs::path &path, std::uintmax_t size)
+{
+    if (readFailsForTests() && readFailsForTests()(path)) {
+        return std::nullopt;
+    }
+    std::ifstream in(longPathSafe(path), std::ios::binary);
+    if (!in) {
+        return std::nullopt;
+    }
+    hashing::Sha256 hasher;
+    std::string chunk(1u << 20, '\0');
+    std::uintmax_t read = 0;
+    while (in) {
+        in.read(chunk.data(), static_cast<std::streamsize>(chunk.size()));
+        const std::size_t got = static_cast<std::size_t>(in.gcount());
+        hasher.update(std::string_view(chunk.data(), got));
+        read += got;
+    }
+    if (in.bad() || read != size) {
+        return std::nullopt;
+    }
+    return hasher.finish();
+}
+
 void setMainFileRecordReadFailsForTests(std::function<bool(const fs::path &)> fails)
 {
     readFailsForTests() = std::move(fails);

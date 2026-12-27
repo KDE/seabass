@@ -127,9 +127,11 @@ struct PlacedMain
 };
 
 // Empty when `placed` still stands as it was placed; otherwise why not.
-// Size and time first, the content only when they match. One whose
-// content cannot be read is told by its size and time, as Undo does (#492):
-// another program may hold it open.
+// Another size is another database. Otherwise the content decides, as it
+// is known for certain: a time the drive or system rounds or sets late is
+// no write. One whose content could be read when placed and cannot now
+// (held by another program, after the wait for that) cannot be told: the
+// log is kept, as at the put-back.
 std::string whyNotAsPlaced(const PlacedMain &placed)
 {
     const std::string name = pathToUtf8(placed.path.filename());
@@ -137,27 +139,20 @@ std::string whyNotAsPlaced(const PlacedMain &placed)
     if (!now.looked) {
         return name + " could not be looked at after it was restored";
     }
-    if (now != placed.look) {
-        return name + " was written after it was restored, by another program perhaps";
+    const std::string written = name + " was written after it was restored, by another program perhaps";
+    if (now.size != placed.look.size) {
+        return written;
     }
-    std::ifstream in(longPathSafe(placed.path), std::ios::binary);
-    if (!in) {
-        return {};
+    std::optional<infrastructure::hashing::Sha256Digest> content;
+    infrastructure::readWhileOpen(pathToUtf8(placed.path), [&] {
+        content = contentHashOf(placed.path, now.size);
+        return content.has_value();
+    });
+    if (!content) {
+        return name + " could not be read after it was restored, so it cannot be told whether another program "
+                      "wrote it";
     }
-    infrastructure::hashing::Sha256 hasher;
-    std::string chunk(1u << 20, '\0');
-    std::uintmax_t read = 0;
-    while (in) {
-        in.read(chunk.data(), static_cast<std::streamsize>(chunk.size()));
-        const std::size_t got = static_cast<std::size_t>(in.gcount());
-        hasher.update(std::string_view(chunk.data(), got));
-        read += got;
-    }
-    if (in.bad() || read != now.size) {
-        return {};
-    }
-    return hasher.finish() == placed.sha256 ? std::string()
-                                           : name + " was written after it was restored, by another program perhaps";
+    return *content == placed.sha256 ? std::string() : written;
 }
 
 // Why the log moved aside as `aside` may not go back beside `main` after the
@@ -1352,13 +1347,14 @@ using infrastructure::backup::availableBytes;
 // the backup's own log of a database this run placed, is that database as
 // placed: the log goes in only beside it unchanged, and never over a log
 // that is there; otherwise it stays under its temporary name, the mark
-// (#511).
+// (#511), and `keptApart` is set: the error names it, the sweep does not.
 // Returns an error message or empty.
 std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, const ManifestRow *row,
                        const fs::path &destination, std::size_t chunkSize,
                        const std::function<void(std::uint64_t)> &progress, bool replaceSidecars = false, std::vector<std::string> *warnings = nullptr,
                        bool *logsKeptAside = nullptr, const fs::path &logMark = {}, bool *markMade = nullptr,
-                       std::vector<fs::path> *keptAsides = nullptr, const PlacedMain *placedMain = nullptr)
+                       std::vector<fs::path> *keptAsides = nullptr, const PlacedMain *placedMain = nullptr,
+                       bool *keptApart = nullptr)
 {
     const CentralEntry &entry = reader.entries()[planned.index];
     if (row == nullptr) {
@@ -1468,8 +1464,10 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
         // and each only beside the database its record names, asked right
         // before its rename (whyNotBesideItsDatabase()): another program may
         // have written it since. Never over a name another program took
-        // meanwhile: renameNoReplace(), not a look and a rename, which would
-        // replace a log made while the database was hashed. Between the
+        // meanwhile, its own or the other log's: renameNoReplace(). On most
+        // drives that cannot replace; on a Mac with FAT or exFAT, and on
+        // drivers without the flag, it is a look and then a rename, a gap
+        // of microseconds that cannot be made smaller from here. Between the
         // check and the rename a write to the database is not seen: a rename
         // cannot depend on content, so that narrower window stays. The -shm
         // goes back only with its -wal, else it is dropped: SQLite rebuilds
@@ -1500,7 +1498,17 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
                         infrastructure::removeEntry(moved.aside, dropFailure);
                         continue;
                     }
-                    bool taken = fs::symlink_status(longPathSafe(moved.side), backEc).type() != fs::file_type::not_found;
+                    const fs::file_type sideType = fs::symlink_status(longPathSafe(moved.side), backEc).type();
+                    // The other log's name: one there now that this run did
+                    // not put back does not belong with this one.
+                    fs::path otherLog = destination;
+                    otherLog += engine::endsWith(pathToUtf8(moved.side), "-wal") ? "-journal" : "-wal";
+                    const bool otherBack = std::any_of(movedAside.begin(), movedAside.end(), [&](const MovedAside &m) {
+                        return m.isBack && m.side == otherLog;
+                    });
+                    const bool otherThere =
+                        !otherBack && fs::symlink_status(longPathSafe(otherLog), backEc).type() != fs::file_type::not_found;
+                    bool taken = sideType != fs::file_type::not_found || otherThere;
                     const std::string doubt = moved.mayPutBack && !taken
                                                   ? whyNotBesideItsDatabase(destination, moved.aside, moved.atMove)
                                                   : std::string();
@@ -1546,8 +1554,10 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
                             const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
                             in.close();
                             const std::string marked = withKeptInDoubtLine(text);
+                            std::error_code goneEc;
                             if (marked != text && !infrastructure::writeFileDurablyAtomic(pathToUtf8(record), marked)
-                                && warnings != nullptr) {
+                                && warnings != nullptr
+                                && fs::exists(longPathSafe(destination.parent_path()), goneEc)) {
                                 warnings->push_back(entry.name + ": what " + pathToUtf8(moved.aside.filename())
                                                     + " is kept aside for could not be noted beside it, so a backup "
                                                       "of the stick may take the database without it. Restore again "
@@ -1563,9 +1573,13 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
                         // matched is kept only because its name is taken.
                         const std::string why = !doubt.empty()       ? doubt
                                                 : !moved.mayPutBack ? "nothing says it belongs to the database here"
-                                                : taken             ? pathToUtf8(moved.side.filename()) + " is there again"
-                                                                          + (moved.movedNow ? ", made by another program perhaps"
-                                                                                            : "")
+                                                : taken && otherThere
+                                                    ? pathToUtf8(otherLog.filename())
+                                                          + " is there, made by another program perhaps"
+                                                : taken && sideType == fs::file_type::none
+                                                    ? pathToUtf8(moved.side.filename()) + " could not be looked at"
+                                                : taken ? pathToUtf8(moved.side.filename()) + " is there again"
+                                                              + (moved.movedNow ? ", made by another program perhaps" : "")
                                                                     : "it could not be renamed back (" + renameError + ")";
                         *kept += (kept->empty() ? "" : ", ") + pathToUtf8(moved.aside.filename()) + " ("
                                  + (moved.movedNow ? "" : "left by an earlier restore that stopped; ") + why + ")";
@@ -1755,26 +1769,49 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
         if (placedMain != nullptr) {
             // SQLite never asks whether a log belongs to the database beside
             // it: one written since it was placed would get the backup's
-            // log replayed over it.
+            // log replayed over it. The rename is renameNoReplace(): on a Mac with
+            // FAT or exFAT, and on drivers without the flag, that is a look
+            // and then a rename, with a gap of microseconds.
             const std::string mainName = pathToUtf8(placedMain->path.filename());
             const std::string advice = ". Don't use the stick in players, " + std::string(domain::product_names::kRekordbox)
                                        + " or " + std::string(domain::product_names::kEngineDj)
                                        + " yet. Close other programs that use it, then restore again. That replaces "
                                          "the library with the one in the backup, and the changes another program made";
+            // The other log's name as well: a -journal made while the -wal
+            // goes in, or the other way round, does not belong with it.
+            fs::path otherLog = placedMain->path;
+            otherLog += engine::endsWith(pathToUtf8(destination), "-wal") ? "-journal" : "-wal";
+            std::error_code otherEc;
+            const fs::file_type otherType = fs::symlink_status(longPathSafe(otherLog), otherEc).type();
+            const auto keptApartBecause = [&](const std::string &why) {
+                if (keptApart != nullptr) {
+                    *keptApart = true;
+                }
+                return "could not write " + entry.name + ": " + why;
+            };
             if (const std::string why = whyNotAsPlaced(*placedMain); !why.empty()) {
-                return "could not write " + entry.name + ": " + why + ", so the backup's log may not belong to it any "
-                       "more. Seabass left " + mainName + " as it is and kept the log apart, as "
-                       + pathToUtf8(temp.filename()) + advice;
+                return keptApartBecause(why + ", so the backup's log may not belong to it any more. Seabass left "
+                                        + mainName + " as it is and kept the log apart, as "
+                                        + pathToUtf8(temp.filename()) + advice);
+            }
+            if (otherType != fs::file_type::not_found) {
+                const std::string otherName = pathToUtf8(otherLog.filename());
+                return keptApartBecause(
+                    (otherType == fs::file_type::none ? otherName + " could not be looked at"
+                                                      : otherName + " is there, made by another program perhaps")
+                    + ", so Seabass left it and " + mainName + " as they are and kept the backup's log apart, as "
+                    + pathToUtf8(temp.filename()) + advice);
             }
             const NoReplaceRename placed = renameNoReplace(pathToUtf8(temp), pathToUtf8(destination));
             if (placed.status == NoReplaceRename::Status::TargetExists) {
-                return "could not write " + entry.name + ": " + pathToUtf8(destination.filename())
-                       + " is there, made by another program perhaps, so Seabass left it and " + mainName
-                       + " as they are and kept the backup's log apart, as " + pathToUtf8(temp.filename()) + advice;
+                return keptApartBecause(pathToUtf8(destination.filename())
+                                        + " is there, made by another program perhaps, so Seabass left it and "
+                                        + mainName + " as they are and kept the backup's log apart, as "
+                                        + pathToUtf8(temp.filename()) + advice);
             }
             if (placed.status == NoReplaceRename::Status::Failed) {
-                return "could not write " + entry.name + ": " + placed.error + ". The backup's log is kept apart, as "
-                       + pathToUtf8(temp.filename()) + ". Restore again";
+                return keptApartBecause(placed.error + ". The backup's log is kept apart, as "
+                                        + pathToUtf8(temp.filename()) + ". Restore again");
             }
             if (placed.oldNameRemains) {
                 fs::remove(longPathSafe(temp), ec);
@@ -2855,6 +2892,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     std::vector<std::string> written;
     // Temporary copies a "could not replace" kept: the one copy left of a file, so the sweep leaves them.
     std::vector<std::string> keptTemps;
+    std::set<std::string> marksNamedInErrors;  // logs kept apart under their temporary name, said in an error (#511)
     // Logs kept aside and named in a write error (#511): the sweep does not
     // name them again, nor as left by an earlier restore when this run moved
     // them.
@@ -3091,10 +3129,11 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         bool logsKeptAside = false;
         const auto placedIt = file.databaseMember && !replaceSidecars ? placedMains.find(file.setMainPath) : placedMains.end();
         const PlacedMain *placedMain = placedIt == placedMains.end() ? nullptr : &placedIt->second;
+        bool logKeptApart = false;
         std::string error = file.databaseMember
                                 ? writeEntry(*opened.reader, file, row, destination, options.chunkSize, wroteSoFar,
                                              replaceSidecars, &summary.warnings, &logsKeptAside, logMark, &markMade,
-                                             &keptAsides, placedMain)
+                                             &keptAsides, placedMain, &logKeptApart)
                                 : writeInPlace(*opened.reader, file, row, destination, options.chunkSize, wroteSoFar,
                                                &keptTemps);
         if (logsKeptAside) {
@@ -3135,6 +3174,9 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                 if (fs::exists(fs::symlink_status(longPathSafe(mark), markEc))) {
                     infrastructure::fsyncDirectoryContaining(pathToUtf8(mark));
                     keptTemps.push_back(normalizedPathKey(pathToGenericUtf8(mark)));
+                    if (logKeptApart) {
+                        marksNamedInErrors.insert(normalizedPathKey(pathToGenericUtf8(mark)));
+                    }
                 }
             }
             // A yanked stick would otherwise produce one error per
@@ -3429,7 +3471,9 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         }
         for (const auto &[mark, mainPath] : keptMarks) {
             std::error_code markEc;
-            if (fs::exists(fs::symlink_status(longPathSafe(options.targetRoot / seabass::pathFromUtf8(mark)), markEc))) {
+            const fs::path markPath = options.targetRoot / seabass::pathFromUtf8(mark);
+            if (marksNamedInErrors.count(normalizedPathKey(pathToGenericUtf8(markPath))) == 0
+                && fs::exists(fs::symlink_status(longPathSafe(markPath), markEc))) {
                 summary.warnings.push_back(mark + " was kept: it marks " + mainPath
                                            + " as placed by a restore that did not write its log. Restore a backup "
                                              "that holds that database to finish it");
@@ -3541,7 +3585,11 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     }
     std::vector<std::string> coverFiles;  // stick-relative, what the covers copied below are kept in
     bool coverStepFailed = false;
-    if (makesCoversLabelProof(options, *opened.manifest) && fs::is_regular_file(longPathSafe(targetDatabase), ec)) {
+    // Not into a database this run could not place: the restore left it as
+    // it is, another program's perhaps, or standing without its log (#511).
+    const bool engineSetNotPlaced = engineMain != nullptr && setsNotPlaced.count(engineMain->setMainPath) != 0;
+    if (makesCoversLabelProof(options, *opened.manifest) && !engineSetNotPlaced
+        && fs::is_regular_file(longPathSafe(targetDatabase), ec)) {
         // Still writing, as far as the steps a page shows go: a write,
         // and one that only some restores make.
         report(RestoreProgress::Phase::Writing);

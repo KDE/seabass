@@ -10,6 +10,7 @@
 #include "application/use_cases/archive_refusal.hpp"
 #include "application/use_cases/archive_rewrite.hpp"
 #include "domain/library_fingerprint.hpp"
+#include "domain/product_names.hpp"
 
 #include <algorithm>
 #include <array>
@@ -518,6 +519,7 @@ struct RunPlan
         bool beingWritten = false;  // the restore was writing the backup's own log
         bool keptOld = false;  // the backup keeps its earlier copy of the set
         bool oldWhole = false;  // that copy is known to be whole
+        bool inDoubt = false;  // kept aside by a restore that left the database as another program made it (#511)
     };
     std::map<std::string, WithoutLog> withoutLog;
     std::uint64_t bytesToRead = 0;
@@ -691,6 +693,7 @@ RunPlan planRun(const BackupStickOptions &options, const OpenedArchive &opened)
             recordless = !fs::exists(fs::symlink_status(asideRecordPath(left), ec));
         }
         RunPlan::WithoutLog set{side, leftover, recordless, beingWritten, false};
+        set.inDoubt = !beingWritten && asideKeptInDoubt(left);
         // Off a read-only stick a restore cannot be finished: the database
         // is read as it stands, unless the backup has a copy of the set.
         set.keptOld = plan.earlierRow(opened, *mainDb) != nullptr;
@@ -1785,6 +1788,12 @@ BackupStickOutcome BackupStick::executeRun(const BackupStickOptions &options, Pr
                 where += " Its " + suffix + " waits as " + set.leftover + ".";
                 if (set.recordless) {
                     where += " If restoring again leaves that file there, copy it off the stick and remove it.";
+                } else if (set.inDoubt) {
+                    // The other way out, for someone who keeps working on
+                    // the stick: otherwise every backup keeps the old copy.
+                    where += " If " + std::string(domain::product_names::kEngineDj)
+                        + " opens the library on the stick and you want to keep it, copy that file off the stick, "
+                          "then remove it from the stick. The next backup then takes the library as it is.";
                 }
             } else {
                 where += " If it still says so after that, remove " + set.leftover

@@ -6,8 +6,11 @@
 
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
+
+#include "infrastructure/hashing/sha256.hpp"
 
 namespace seabass::infrastructure::stick_backup
 {
@@ -47,6 +50,9 @@ inline constexpr std::string_view AsideKeptInDoubtLine = "kept-in-doubt\n";
 // `record` with that line, once.
 std::string withKeptInDoubtLine(const std::string &record);
 
+// Whether the record beside `aside` has that line.
+bool asideKeptInDoubt(const std::filesystem::path &aside);
+
 // How `main` compares with the record beside `aside`, cheapest first: size
 // and time, and only when both are the same the SHA-256 of all of it.
 enum class AsideRecordAnswer
@@ -59,7 +65,11 @@ enum class AsideRecordAnswer
 };
 AsideRecordAnswer compareWithAsideRecord(const std::filesystem::path &main, const std::filesystem::path &aside);
 
-// For tests only: mainFileRecord() reads no content of a file this answers
+// The SHA-256 of `path`'s content, read whole: nothing when it cannot be
+// read, or gives another number of bytes than `size`.
+std::optional<hashing::Sha256Digest> contentHashOf(const std::filesystem::path &path, std::uintmax_t size);
+
+// For tests only: mainFileRecord() and contentHashOf() read no content of a file this answers
 // true for, as of one another program holds open with no sharing; its size
 // and time can still be looked at. {} takes it away again.
 void setMainFileRecordReadFailsForTests(std::function<bool(const std::filesystem::path &)> fails);
