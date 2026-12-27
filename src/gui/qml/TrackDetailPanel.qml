@@ -380,8 +380,9 @@ Pane {
         // the pane moved on, and the text did not go with it.
         if (panel.trackEditController !== null && droppedFor.length > 0) {
             panel.trackEditController.noteDroppedComment(droppedFor);
-        } else if (panel.trackEditController !== null && droppedGenreFor.length > 0) {
-            panel.trackEditController.noteDroppedGenre(droppedGenreFor);
+        }
+        if (panel.trackEditController !== null && droppedGenreFor.length > 0) {
+            panel.trackEditController.noteDroppedGenre(droppedGenreFor, droppedFor.length > 0);
         }
         panel.pendingPositionMs = -1;
         panel.pendingLoopEndMs = -1;

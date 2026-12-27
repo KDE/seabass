@@ -182,10 +182,10 @@ Item {
             }
             Keys.onEscapePressed: root.finish(false)
             onAccepted: root.finish(true)
+            // A suggestion takes no focus when clicked, so losing it always
+            // ends the edit, also with the pointer resting on the list.
             onActiveFocusChanged: {
-                // Not while a suggestion is being clicked: that click takes
-                // the focus for a moment and gives it back.
-                if (!activeFocus && !suggestionHover.hovered) {
+                if (!activeFocus) {
                     root.finish(true);
                 }
             }
@@ -193,10 +193,11 @@ Item {
         // "250 of 255", near the cap and past it, where it turns red.
         Label {
             objectName: "genreCounter"
-            visible: root.maxLength - field.text.length <= 10
+            // The text as the cap counts it: cleaned of blanks at the ends.
+            visible: root.maxLength - field.text.trim().length <= 10
             Layout.alignment: Qt.AlignRight
-            text: field.text.length + " of " + root.maxLength
-            color: field.text.length > root.maxLength ? Theme.danger : Theme.textMuted
+            text: field.text.trim().length + " of " + root.maxLength
+            color: field.text.trim().length > root.maxLength ? Theme.danger : Theme.textMuted
             font.pointSize: Theme.fontSmall
             font.family: Theme.dataFamily
         }
@@ -204,9 +205,6 @@ Item {
             id: offered
             Layout.fillWidth: true
             spacing: 0
-            HoverHandler {
-                id: suggestionHover
-            }
             // A spelling the stick holds: offered, never put in its place.
             Label {
                 objectName: "genreSpelling"

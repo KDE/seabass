@@ -117,8 +117,9 @@ public:
     // turned to another track: errorMessage says so, with why the last
     // refused staging was refused.
     Q_INVOKABLE void noteDroppedComment(const QString &title);
-    // The same for a genre (#370).
-    Q_INVOKABLE void noteDroppedGenre(const QString &title);
+    // The same for a genre (#370); `afterComment` keeps what
+    // noteDroppedComment() said just before, so both are said.
+    Q_INVOKABLE void noteDroppedGenre(const QString &title, bool afterComment = false);
     Q_INVOKABLE void clearError() { setErrorMessage({}); }
 
     // Stars 1 to 5, or -1 for none; `original` is the value the stick has

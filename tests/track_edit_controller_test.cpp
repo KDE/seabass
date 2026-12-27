@@ -535,6 +535,14 @@ int main(int argc, char **argv)
         assert(controller.genreSpelling(QStringLiteral("  deep HOUSE ")) == QStringLiteral("Deep House"));
         assert(controller.genreSpelling(QStringLiteral("Deep House")).isEmpty() && "the stick's own spelling");
         assert(controller.genreSpelling(QStringLiteral("Deep Houses")).isEmpty() && "another genre");
+        // R3-N4: blanks at the ends are cleaned at staging anyway.
+        assert(controller.genreSpelling(QStringLiteral(" Deep House ")).isEmpty() && "only blanks differ");
+        // R3-N1: a comment and a genre dropped at one switch are both said.
+        controller.noteDroppedComment(QStringLiteral("A"));
+        controller.noteDroppedGenre(QStringLiteral("B"), true);
+        assert(controller.errorMessage().contains(QStringLiteral("The comment typed for \"A\""))
+               && controller.errorMessage().contains(QStringLiteral("The genre typed for \"B\"")));
+        controller.clearError();
         assert(controller.setGenre(pioneer, engine, file, QStringLiteral("T"), QStringLiteral("Deep House"),
                                    QStringLiteral("deep HOUSE")));
         assert(controller.stagedGenre(file) == QStringLiteral("deep HOUSE") && "written as typed");

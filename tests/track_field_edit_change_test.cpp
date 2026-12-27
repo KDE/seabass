@@ -1773,16 +1773,17 @@ int main(int argc, char **argv)
             const TrackRows now = buildStickPathIndex(s.pioneerQ(), s.engineQ()).rowsFor(file);
             assert(!(pdbSide ? now.rekordbox.genresReadable : now.oneLibrary.genresReadable));
             const auto result = saveChanges({change}, s.pioneerQ(), s.engineQ());
-            expectLeftAlone(result, change->id(), false,
-                            QStringLiteral("T was left alone: a library names a genre for it that Seabass cannot read."));
+            const QString unreadNote = QStringLiteral("T was left alone: Seabass can't read the genres in %1. "
+                                                      "Set the genre in rekordbox and export the stick again.")
+                                           .arg(pdbSide ? QStringLiteral("export.pdb") : QStringLiteral("exportLibrary.db"));
+            expectLeftAlone(result, change->id(), false, unreadNote);
             assert(change->genresWritten().empty());
             assert(s.copiesOf(file).at("engine").genre != "Ours");
             // Built after the genre became unreadable (R2-S2): left alone
             // the same, never written over.
             const auto late = genreChange(s, file, "Ours");
             const auto lateResult = saveChanges({late}, s.pioneerQ(), s.engineQ());
-            expectLeftAlone(lateResult, late->id(), false,
-                            QStringLiteral("T was left alone: a library names a genre for it that Seabass cannot read."));
+            expectLeftAlone(lateResult, late->id(), false, unreadNote);
             assert(late->genresWritten().empty() && s.copiesOf(file).at("engine").genre != "Ours");
         }
         std::cout << "case 28 (a genre a library cannot read leaves the edit alone) OK\n";
@@ -1940,7 +1941,8 @@ int main(int argc, char **argv)
         const auto rating = ratingChange(s, damaged, 2);
         const auto result = saveChanges({genre, rating}, s.pioneerQ(), s.engineQ());
         expectLeftAlone(result, genre->id(), false,
-                        QStringLiteral("T was left alone: a library names a genre for it that Seabass cannot read."));
+                        QStringLiteral("T was left alone: Seabass can't read the genres in export.pdb. "
+                                       "Set the genre in rekordbox and export the stick again."));
         assert(result.appliedIds.contains(rating->id()));
         assert(genre->genresWritten().empty());
         const TrackRows after = buildStickPathIndex(s.pioneerQ(), s.engineQ()).rowsFor(bare);

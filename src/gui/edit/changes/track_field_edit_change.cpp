@@ -323,11 +323,21 @@ QString unreadableRatingNote(const QString &name)
         + chooseAnewAdvice();
 }
 
-QString unreadableGenreNote(const QString &name)
+QString unreadableGenreNote(const QString &name, const TrackRows &rows)
 {
+    // The genres, not "its genre": over a damaged genres table a track that
+    // names none is left alone too (#370).
+    QStringList where;
+    if (!rows.rekordbox.genresReadable) {
+        where << QStringLiteral("export.pdb");
+    }
+    if (!rows.oneLibrary.genresReadable) {
+        where << QStringLiteral("exportLibrary.db");
+    }
     return name
-        + QStringLiteral(" was left alone: a library names a genre for it that Seabass cannot read. ")
-        + chooseAnewAdvice();
+        + QStringLiteral(" was left alone: Seabass can't read the genres in %1. "
+                         "Set the genre in rekordbox and export the stick again.")
+              .arg(where.join(QStringLiteral(" and ")));
 }
 
 QString unreadableGenreRefusal(const TrackRows &rows)
@@ -678,7 +688,7 @@ void TrackFieldEditChange::beforeSave(SaveContext &ctx)
     // save after it.
     if (field == TrackField::Genre && (!now.rekordbox.genresReadable || !now.oneLibrary.genresReadable)) {
         m_sinceStaged = 4;
-        m_listingNote = unreadableGenreNote(subject());
+        m_listingNote = unreadableGenreNote(subject(), now);
         return;
     }
     if (!sameSinceStaged(m_rows.rekordbox, now.rekordbox, field, m_value)

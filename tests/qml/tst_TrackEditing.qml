@@ -1414,6 +1414,18 @@ TestCase {
         keyClick(Qt.Key_Return);
         tryCompare(field, "visible", false);
         compare(env.controller.stagedGenre(other.filePath), "Zz Typed Genre");
+        // Tab away with the pointer resting on the suggestions (R3-N3):
+        // the edit ends all the same.
+        field = beginGenreEditing(env);
+        field.selectAll();
+        paste(field, "zz");
+        const resting = findChild(editor, "genreSuggestion0");
+        tryVerify(() => resting !== null && resting.visible, 5000);
+        waitForPolish(testCase.Window.window);
+        mouseMove(resting, resting.width / 2, resting.height / 2);
+        keyClick(Qt.Key_Tab);
+        tryCompare(field, "visible", false, 5000, "the edit ends");
+        compare(env.controller.stagedGenre(other.filePath), "zz");
         // Empty: no genre, staged as a change for a track that had one.
         show(env, again);
         field = beginGenreEditing(env);
@@ -1439,6 +1451,13 @@ TestCase {
         const counter = findChild(editor, "genreCounter");
         verify(counter.visible);
         compare(counter.text, "256 of 255");
+        // A blank at the end is cleaned before the cap (R3-N2): counted
+        // as the cap counts.
+        field.selectAll();
+        paste(field, "g".repeat(255) + " ");
+        compare(counter.text, "255 of 255");
+        field.selectAll();
+        paste(field, "g".repeat(256));
         keyClick(Qt.Key_Return);
         verify(field.visible, "the field stays open");
         verify(!env.controller.hasStagedGenre(track.filePath), "nothing staged");

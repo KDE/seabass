@@ -100,7 +100,7 @@ TrackRows findTrackRows(const QString &pioneerRoot, const QString &enginePath, c
 // replace, so the edit is left alone (#425).
 QString unreadableRatingNote(const QString &name);
 // The same for a genre a library names and holds no name for (#370).
-QString unreadableGenreNote(const QString &name);
+QString unreadableGenreNote(const QString &name, const TrackRows &rows);
 // Why a genre edit of a track whose genre Seabass cannot read is refused,
 // and what to do: which library, as `rows` say (#370).
 QString unreadableGenreRefusal(const TrackRows &rows);

@@ -434,10 +434,14 @@ void TrackEditController::noteDroppedComment(const QString &title)
     setErrorMessage(m_lastRefusal.isEmpty() ? said : said + QLatin1Char(' ') + m_lastRefusal);
 }
 
-void TrackEditController::noteDroppedGenre(const QString &title)
+void TrackEditController::noteDroppedGenre(const QString &title, bool afterComment)
 {
-    const QString said = QStringLiteral("The genre typed for \"%1\" was not staged.").arg(title);
-    setErrorMessage(m_lastRefusal.isEmpty() ? said : said + QLatin1Char(' ') + m_lastRefusal);
+    QString said = QStringLiteral("The genre typed for \"%1\" was not staged.").arg(title);
+    if (!m_lastRefusal.isEmpty()) {
+        said += QLatin1Char(' ') + m_lastRefusal;
+    }
+    // After noteDroppedComment(): both are said.
+    setErrorMessage(afterComment && !m_errorMessage.isEmpty() ? m_errorMessage + QLatin1Char(' ') + said : said);
 }
 
 bool TrackEditController::answer(const QString &filePath, TrackRows &rows, CommentLimit &limit, QString &why) const
@@ -612,7 +616,7 @@ void TrackEditController::stageLeftAloneAgain()
             continue;
         }
         if (field == TrackField::Genre && (!rows.rekordbox.genresReadable || !rows.oneLibrary.genresReadable)) {
-            settle(unreadableGenreNote(edit.name));
+            settle(unreadableGenreNote(edit.name, rows));
             continue;
         }
         if (heldEverywhere(edit.value, rows)) {
@@ -919,7 +923,8 @@ QString TrackEditController::genreSpelling(const QString &typed) const
         }
         found = QString::fromStdString(name);
     }
-    return found == typed ? QString() : found;
+    // Blanks at the ends are cleaned at staging: no reason to offer.
+    return found == typed.trimmed() ? QString() : found;
 }
 
 bool TrackEditController::hasStagedGenre(const QString &filePath) const
