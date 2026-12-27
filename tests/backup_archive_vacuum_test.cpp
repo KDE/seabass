@@ -3343,5 +3343,81 @@ int main()
                      "the set and is not complete) OK\n";
     }
 
+
+    // ---- The backup's own log goes in only beside the database just placed (#511) ----
+    // The backup holds m.db with its -wal. The restore places m.db, then
+    // writes the backup's -wal and renames it in. Another program that
+    // writes m.db in between (in place, same size and time: only the content
+    // tells), or makes its own m.db-wal, must not find the backup's log put
+    // beside or over it: the log stays under its temporary name, which marks
+    // m.db as standing without its log (#481), and the error says so.
+    {
+        const fs::path dir = root / "backuplog";
+        const fs::path source = dir / "source";
+        const fs::path sourceMain = source / "Engine Library" / "Database2" / "m.db";
+        makeWalWithCommitsInLog(sourceMain);
+        const std::string backupWal = readFile(fs::path(seabass::pathToUtf8(sourceMain) + "-wal"));
+        const fs::path zip = dir / "WITHLOG.zip";
+        assert(seabass::application::BackupStick::execute(backupOptionsFor(source, zip)).status
+               == seabass::application::BackupOutcomeStatus::Complete);
+        const std::string advice = "Don't use the stick in players, rekordbox or Engine DJ yet. Close other programs that "
+                                   "use it, then restore again.";
+        const std::string theirWal(4096, 'N');
+        int failures = 0;
+        for (const char label : std::string("UWN")) {
+            const fs::path target = dir / std::string(1, label);
+            makeCheckpointedWalStick(target);  // m.db of other content, no -wal
+            const fs::path main = target / "Engine Library" / "Database2" / "m.db";
+            const fs::path wal(seabass::pathToUtf8(main) + "-wal");
+            const fs::path mark(seabass::pathToUtf8(wal) + ".seabass-restore-tmp");
+            bool acted = false;
+            seabass::application::restoreDatabaseStepHookForTesting = [&](const fs::path &destination) {
+                if (acted || destination != wal || label == 'U') {
+                    return;
+                }
+                acted = true;
+                if (label == 'W') {
+                    const auto time = fs::last_write_time(main);
+                    std::string bytes = readFile(main);
+                    bytes[bytes.size() - 100] = static_cast<char>(bytes[bytes.size() - 100] ^ 0x5a);
+                    {
+                        std::ofstream out(main, std::ios::binary | std::ios::trunc);
+                        out << bytes;
+                    }
+                    fs::last_write_time(main, time);
+                } else {
+                    writeFile(wal, theirWal, 1'700'000'000);
+                }
+            };
+            const auto summary = overlayRestore(zip, target);
+            seabass::application::restoreDatabaseStepHookForTesting = nullptr;
+            std::string errors;
+            for (const std::string &e : summary.writeErrors) {
+                errors += e + " | ";
+            }
+            const auto has = [&](const std::string &text) { return errors.find(text) != std::string::npos; };
+            const bool markKept = fs::exists(mark) && readFile(mark) == backupWal;
+            bool ok = false;
+            if (label == 'U') {
+                ok = summary.writeErrors.empty() && fs::exists(wal) && readFile(wal) == backupWal && !fs::exists(mark);
+            } else if (label == 'W') {
+                ok = acted && summary.writeErrors.size() == 1 && !fs::exists(wal) && markKept
+                     && has("m.db was written after it was restored") && has(advice);
+            } else {
+                ok = acted && summary.writeErrors.size() == 1 && fs::exists(wal) && readFile(wal) == theirWal && markKept
+                     && has("m.db-wal is there") && has(advice);
+            }
+            if (!ok) {
+                ++failures;
+                std::cerr << "case 52 " << label << ": hook ran " << acted << ", m.db-wal there " << fs::exists(wal)
+                          << ", the backup's log kept under its temporary name " << markKept << "; errors: " << errors
+                          << "\n";
+            }
+        }
+        assert(failures == 0);
+        std::cout << "case 52 (#511: the backup's own log goes in only beside the database just placed, never over "
+                     "another program's log) OK\n";
+    }
+
     return 0;
 }
