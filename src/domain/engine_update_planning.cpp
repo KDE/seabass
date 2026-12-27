@@ -4061,7 +4061,7 @@ private:
                     out.engineOwnKept.push_back(std::move(kept));
                 } else {
                     out.metadataToEngine.push_back(toEngine(rv, true, EngineUpdateReason::NoBaselineAddition,
-                                                            "No earlier record of this stick: rekordbox has a rating ("
+                                                            noRecordOpening() + "rekordbox has a rating ("
                                                                 + starsText(rv) + ") and " + engineName
                                                                 + " has none"));
                 }
@@ -4154,8 +4154,7 @@ private:
                     out.engineOwnKept.push_back(std::move(kept));
                 } else {
                     out.metadataToEngine.push_back(toEngine(true, EngineUpdateReason::NoBaselineAddition,
-                                                            "No earlier record of this stick: rekordbox has a comment "
-                                                            "and "
+                                                            noRecordOpening() + "rekordbox has a comment and "
                                                                 + engineName + " has none"));
                 }
             }
@@ -4163,6 +4162,14 @@ private:
             planGenre(key, *r, *e, unrecordedGenres);
         }
         askUnrecordedGenres(unrecordedGenres);
+    }
+
+    // A value of a track the record does not hold: on a stick with a
+    // record that is the track's (one saved without a row, #508), not the
+    // stick's.
+    std::string noRecordOpening() const
+    {
+        return base ? "No earlier record of this track: " : "No earlier record of this stick: ";
     }
 
     std::string foldedGenre(const std::string &genre) const { return in.foldGenre ? in.foldGenre(genre) : genre; }
@@ -4503,9 +4510,9 @@ private:
             return;
         }
         CueEdit edit{cueHeader(items, true, false, EngineUpdateReason::NoBaselineCues,
-                               ontoEngine ? "No earlier record of this stick: rekordbox's cues go to " + engineName
+                               ontoEngine ? noRecordOpening() + "rekordbox's cues go to " + engineName
                                        + ", as Sync Cue Points decides"
-                                          : "No earlier record of this stick: " + engineName
+                                          : noRecordOpening() + engineName
                                        + "'s cues go to rekordbox, as Sync Cue Points decides"),
                      plan, key};
         (ontoEngine ? out.cuesToEngine : out.cuesToRekordbox).push_back(std::move(edit));
