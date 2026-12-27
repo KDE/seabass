@@ -984,6 +984,11 @@ fs::path stickRekordboxBaselineMore(const fs::path &stickRoot)
     return stickDir(stickRoot) / "rekordbox-baseline-more.tsv.gz";
 }
 
+fs::path stickBackupNote(const fs::path &stickRoot)
+{
+    return stickDir(stickRoot) / "backup-of.tsv.gz";
+}
+
 fs::path stickBeatGridLedger(const fs::path &stickRoot)
 {
     return stickDir(stickRoot) / "beat-grids.tsv";

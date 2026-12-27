@@ -588,6 +588,7 @@ add_library(seabass_core STATIC
     src/domain/disk_usage.cpp
     src/domain/duplicate_cleanup.cpp
     src/domain/library_fingerprint.cpp
+    src/application/backup_stick_note.cpp
     src/application/catalog_digest.cpp
     src/application/library_file_name.cpp
     src/application/phased_progress.cpp
@@ -605,6 +606,7 @@ add_library(seabass_core STATIC
     src/domain/library_consistency.cpp
     src/domain/moved_files.cpp
     src/domain/stick_track_matching.cpp
+    src/domain/stick_comparison.cpp
     src/domain/imported_track.cpp
     src/domain/track_import_plan.cpp
     src/domain/playlist_file.cpp
@@ -701,6 +703,7 @@ add_library(seabass_core STATIC
     src/infrastructure/local/local_cue_store.cpp
     src/infrastructure/local/app_data_directory.cpp
     src/infrastructure/local/rekordbox_baseline_file.cpp
+    src/infrastructure/local/backup_stick_note_file.cpp
     src/infrastructure/local/rekordbox_baseline_more_file.cpp
     src/infrastructure/local/deleted_tracks_record.cpp
     src/infrastructure/local/beat_grid_ledger_file.cpp
@@ -853,6 +856,7 @@ target_link_libraries(seabass_core PUBLIC rekordbox_format DjInterop ZLIB::ZLIB 
 # and this is a library. Do not rely on a name to do it.
 add_library(seabass_core_testing STATIC
     src/application/path_key.cpp
+    src/application/backup_stick_note.cpp
     src/application/genre_spelling.cpp
     src/infrastructure/scratch_database_vfs.cpp
     src/application/prefetch_registry.cpp
@@ -907,6 +911,7 @@ add_library(seabass_core_testing STATIC
     src/domain/library_fingerprint.cpp
     src/domain/moved_files.cpp
     src/domain/stick_track_matching.cpp
+    src/domain/stick_comparison.cpp
     src/domain/imported_track.cpp
     src/domain/track_import_plan.cpp
     src/domain/playlist_file.cpp
@@ -954,6 +959,7 @@ add_library(seabass_core_testing STATIC
     src/infrastructure/local/browsed_backup_root.cpp
     src/infrastructure/local/browsed_backup_file.cpp
     src/infrastructure/local/rekordbox_baseline_file.cpp
+    src/infrastructure/local/backup_stick_note_file.cpp
     src/infrastructure/local/rekordbox_baseline_more_file.cpp
     src/infrastructure/local/deleted_tracks_record.cpp
     src/infrastructure/local/beat_grid_ledger_file.cpp
@@ -3761,6 +3767,15 @@ add_test(NAME adopt_agreed_test COMMAND adopt_agreed_test)
 add_executable(rekordbox_baseline_file_test tests/rekordbox_baseline_file_test.cpp)
 target_link_libraries(rekordbox_baseline_file_test PRIVATE seabass_core_testing ZLIB::ZLIB)
 add_test(NAME rekordbox_baseline_file_test COMMAND rekordbox_baseline_file_test)
+
+# Update Backup Stick (#348): who changed what between two sticks, against
+# the note of what both had in common; and the note's file.
+foreach(test stick_comparison_test backup_stick_note_file_test)
+    add_executable(${test} tests/${test}.cpp)
+    target_link_libraries(${test} PRIVATE seabass_core_testing ZLIB::ZLIB)
+    target_include_directories(${test} PRIVATE src)
+    add_test(NAME ${test} COMMAND ${test})
+endforeach()
 
 add_executable(rekordbox_baseline_more_file_test tests/rekordbox_baseline_more_file_test.cpp)
 target_link_libraries(rekordbox_baseline_more_file_test PRIVATE seabass_core_testing ZLIB::ZLIB)

@@ -5,16 +5,10 @@
 #include "application/path_key.hpp"
 #include "infrastructure/local/rekordbox_baseline_file.hpp"
 
-#include <charconv>
-#include <cctype>
 #include <cmath>
-#include <concepts>
 #include <fstream>
-#include <limits>
-#include <locale>
 #include <map>
 #include <set>
-#include <sstream>
 #include <stdexcept>
 #include <string_view>
 #include <system_error>
@@ -22,6 +16,7 @@
 
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/local/gzip_text.hpp"
+#include "infrastructure/local/record_text.hpp"
 #include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -55,64 +50,6 @@ constexpr std::size_t MaxInflatedBytes = 128u * 1024u * 1024u;
 // What the header-only read inflates at most before it gives up finding
 // the first newline.
 constexpr std::size_t MaxHeaderBytes = 64u * 1024u;
-
-std::vector<std::string_view> splitTabs(std::string_view line)
-{
-    std::vector<std::string_view> fields;
-    std::size_t start = 0;
-    while (true) {
-        const std::size_t tab = line.find('\t', start);
-        if (tab == std::string_view::npos) {
-            fields.push_back(line.substr(start));
-            return fields;
-        }
-        fields.push_back(line.substr(start, tab - start));
-        start = tab + 1;
-    }
-}
-
-template<std::integral T>
-bool parseInteger(std::string_view text, T &out)
-{
-    if (text.empty()) {
-        return false;
-    }
-    const auto result = std::from_chars(text.data(), text.data() + text.size(), out);
-    return result.ec == std::errc() && result.ptr == text.data() + text.size();
-}
-
-// Streams in the classic locale rather than std::from_chars and
-// std::to_chars for doubles, which macOS 12's libc++ does not have.
-bool parseDouble(std::string_view text, double &out)
-{
-    if (text.empty() || std::isspace(static_cast<unsigned char>(text.front()))) {
-        return false;
-    }
-    std::istringstream in{std::string(text)};
-    in.imbue(std::locale::classic());
-    in >> out;
-    return !in.fail() && in.eof() && std::isfinite(out);
-}
-
-// max_digits10 digits read back as the same double, so a position
-// survives the file to the bit.
-std::string formatDouble(double value)
-{
-    std::ostringstream out;
-    out.imbue(std::locale::classic());
-    out.precision(std::numeric_limits<double>::max_digits10);
-    out << value;
-    return out.str();
-}
-
-bool parseBool(std::string_view text, bool &out)
-{
-    if (text == "0" || text == "1") {
-        out = text == "1";
-        return true;
-    }
-    return false;
-}
 
 char originLetter(ValueOrigin origin)
 {

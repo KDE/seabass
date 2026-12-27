@@ -346,6 +346,10 @@ fs::path stickRekordboxBaseline(const fs::path &stickRoot);
 // and bound to it by its #sha256 line (rekordbox_baseline_more_file.hpp).
 // Everything that treats the record specially treats this file the same.
 fs::path stickRekordboxBaselineMore(const fs::path &stickRoot);
+// <stick>/Seabass/backup-of.tsv.gz, on a backup stick: which stick it is a
+// backup of, and what both had in common after the last update (#348,
+// backup_stick_note_file.hpp). Cannot be rebuilt either.
+fs::path stickBackupNote(const fs::path &stickRoot);
 // <stick>/Seabass/beat-grids.tsv -- per track, the beat grid Copy Beat
 // Grids last wrote to Engine, so a later copy can tell its own grid from
 // one the DJ set on the player. Not in the caches directory either: it
