@@ -652,7 +652,8 @@ std::vector<domain::Track> KaitaiRekordboxReader::readCatalog(application::Progr
     // bogus string length throws from row->body() and the row's id is not
     // readable either. The row is skipped and named on stderr; a track that
     // points at it finds no row: a genre then comes back genreUnread (the
-    // "could not be read" state), the other names stay empty.
+    // "could not be read" state), an artist, album or key leaves its name
+    // empty and the track namesUnread.
     const auto warnDamagedRow = [](const char *table, const std::exception &e) {
         std::cerr << "warning: export.pdb " << table << " row is damaged and was skipped: " << e.what() << "\n";
     };
@@ -836,6 +837,8 @@ std::vector<domain::Track> KaitaiRekordboxReader::readCatalog(application::Progr
                     auto albumIt = albumNameById.find(rowTrack->album_id());
                     if (albumIt != albumNameById.end()) {
                         track.album = albumIt->second;
+                    } else if (rowTrack->album_id() != 0) {
+                        track.namesUnread = true;  // names an album row that is not there
                     }
                     auto genreIt = genreNameById.find(rowTrack->genre_id());
                     if (genreIt != genreNameById.end()) {
@@ -846,6 +849,8 @@ std::vector<domain::Track> KaitaiRekordboxReader::readCatalog(application::Progr
                     auto artistIt = artistNameById.find(rowTrack->artist_id());
                     if (artistIt != artistNameById.end()) {
                         track.artist = artistIt->second;
+                    } else if (rowTrack->artist_id() != 0) {
+                        track.namesUnread = true;
                     }
                     std::string trackFilePath = sqlText(rowTrack->file_path());
                     if (!trackFilePath.empty()) {
@@ -909,6 +914,8 @@ std::vector<domain::Track> KaitaiRekordboxReader::readCatalog(application::Progr
                     auto keyIt = keyNameById.find(rowTrack->key_id());
                     if (keyIt != keyNameById.end()) {
                         track.key = keyIt->second;
+                    } else if (rowTrack->key_id() != 0) {
+                        track.namesUnread = true;
                     }
                     track.playCount = rowTrack->play_count();
                     if (rowTrack->rating() > 0) {
