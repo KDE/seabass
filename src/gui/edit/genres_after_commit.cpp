@@ -70,7 +70,12 @@ GenreLibraries readGenreLibraries(const std::string &stickRoot, const std::strin
         addError(out.error, "the stick has no export.pdb");
     } else {
         try {
-            out.rekordbox = infrastructure::rekordbox::KaitaiRekordboxReader(pioneer).readTracks();
+            // A track entry left out (#508) has no rekordbox row here, so
+            // its recorded genre is carried; every other track's is read.
+            // Genres need no playlists, so damaged ones stop nothing here.
+            infrastructure::rekordbox::KaitaiRekordboxReader reader(pioneer);
+            reader.setTolerateDamagedEntries(true);
+            out.rekordbox = reader.readTracks();
         } catch (const std::exception &e) {
             addError(out.error, std::string("export.pdb could not be read: ") + e.what());
         }
