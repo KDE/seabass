@@ -19,7 +19,7 @@
 //
 //   seabass-backup-stick-note<TAB>1<TAB>updatedAtUnix<TAB>writer
 //   s<TAB>main|backup<TAB>serial<TAB>filesystemUuid<TAB>label<TAB>capacityBytes
-//   t<TAB>placeOnBackup<TAB>placeOnMain
+//   t<TAB>placeOnBackup<TAB>placeOnMain<TAB>sizeOnBackup<TAB>sizeOnMain   (bytes, 0: not known)
 //   r<TAB>format<TAB>rating|-<TAB>comment<TAB>genre<TAB>grid<TAB>waveforms
 //   c<TAB>hot|memory<TAB>pad<TAB>positionMs<TAB>loop(0|1)<TAB>loopEndMs<TAB>comment
 //   p<TAB>format<TAB>folder(0|1)<TAB>title<TAB>...   (the folders above, then its own)
@@ -28,7 +28,8 @@
 //   #sha256<TAB>hex-of-everything-above
 //
 // An r belongs to the t above it, a c to the r, an m to the p. A cue's
-// colour is not kept: it never decides whether two cues are the same.
+// colour is not kept: it never decides whether two cues are the same. Grid
+// and waveforms are digests, not the data.
 namespace seabass::infrastructure::local
 {
 
@@ -36,10 +37,12 @@ inline constexpr int BackupStickNoteFormatVersion = 1;
 
 // nullopt with `error` empty: the stick has no note. nullopt with `error`
 // set, naming the file: it has one that is damaged, half there or of another
-// version. To the comparison both are no note.
+// version. To the comparison both are no note. `newer` is set to whether it is
+// whole and of a later version, which a save should not replace unasked.
 //
 // `error` is required; a null pointer throws std::invalid_argument.
-std::optional<application::BackupStickNote> readBackupStickNote(const std::filesystem::path &stickRoot, std::string *error);
+std::optional<application::BackupStickNote> readBackupStickNote(const std::filesystem::path &stickRoot, std::string *error,
+                                                                bool *newer = nullptr);
 
 // Replaces the note: a reader sees the old file or the new one. `beforeWrite`
 // gets the file's path (UTF-8) before anything on the stick changes, so that

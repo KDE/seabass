@@ -90,7 +90,9 @@ public:
                 }
                 int version = 0;
                 if (m_fields.size() < 2 || !parseInteger(m_fields[1], version) || version != BackupStickNoteFormatVersion) {
-                    *problem = "it is of another format version than " + std::to_string(BackupStickNoteFormatVersion);
+                    m_newer = version > BackupStickNoteFormatVersion;
+                    *problem = "it is of " + std::string(m_newer ? "a newer" : "another") + " format version than "
+                        + std::to_string(BackupStickNoteFormatVersion);
                     return std::nullopt;
                 }
             }
@@ -105,6 +107,8 @@ public:
         }
         return std::move(m_note);
     }
+
+    bool newer() const { return m_newer; }
 
 private:
     bool header()
@@ -151,13 +155,13 @@ private:
 
     bool track()
     {
-        if (m_fields.size() != 3 || m_fields[1].empty() || m_fields[2].empty()) {
+        if (m_fields.size() != 5 || m_fields[1].empty() || m_fields[2].empty()) {
             return false;
         }
         const auto [entry, added] = m_note.inCommon.tracks.try_emplace(m_fields[1]);
         entry->second.placeOnA = m_fields[2];
         m_track = &entry->second;
-        return added;
+        return added && parseInteger(m_fields[3], m_track->sizeOnB) && parseInteger(m_fields[4], m_track->sizeOnA);
     }
 
     bool row()
@@ -226,6 +230,7 @@ private:
 
     BackupStickNote m_note;
     std::vector<std::string> m_fields;
+    bool m_newer = false;
     bool m_main = false;
     bool m_backup = false;
     SticksInCommon::Track *m_track = nullptr;
@@ -259,7 +264,7 @@ std::string serialize(const BackupStickNote &note)
                      std::to_string(stick.capacityBytes)});
     }
     for (const auto &[place, track] : note.inCommon.tracks) {
-        out += line({"t", place, track.placeOnA});
+        out += line({"t", place, track.placeOnA, std::to_string(track.sizeOnB), std::to_string(track.sizeOnA)});
         for (const auto &[format, row] : track.rows) {
             out += line({"r", format, row.rating ? std::to_string(*row.rating) : "-", row.comment, row.genre, row.grid, row.waveforms});
             for (const CuePoint &cue : row.cues) {
@@ -287,12 +292,15 @@ std::string serialize(const BackupStickNote &note)
 
 }  // namespace
 
-std::optional<BackupStickNote> readBackupStickNote(const fs::path &stickRoot, std::string *error)
+std::optional<BackupStickNote> readBackupStickNote(const fs::path &stickRoot, std::string *error, bool *newer)
 {
     if (error == nullptr) {
         throw std::invalid_argument("readBackupStickNote: the error out-parameter is required");
     }
     error->clear();
+    if (newer != nullptr) {
+        *newer = false;
+    }
     const fs::path file = paths::stickBackupNote(stickRoot);
     const auto refuse = [&](const std::string &problem) {
         *error = pathToUtf8(file) + ": " + problem;
@@ -319,8 +327,12 @@ std::optional<BackupStickNote> readBackupStickNote(const fs::path &stickRoot, st
         return refuse(problem);
     }
     const std::optional<std::string_view> body = verifiedBody(text, &problem);
-    std::optional<BackupStickNote> note = body ? Parser().parse(*body, &problem) : std::nullopt;
+    Parser parser;
+    std::optional<BackupStickNote> note = body ? parser.parse(*body, &problem) : std::nullopt;
     if (!note) {
+        if (newer != nullptr) {
+            *newer = parser.newer();
+        }
         return refuse(problem);
     }
     return note;
@@ -341,6 +353,9 @@ bool writeBackupStickNote(const fs::path &stickRoot, const BackupStickNote &note
     // Read back before it is written: a note this Seabass would refuse later
     // is worth nothing.
     const std::string text = serialize(note);
+    if (text.size() > MaxInflatedBytes) {
+        return refuse("it would be too large");
+    }
     std::string problem;
     const std::optional<std::string_view> body = verifiedBody(text, &problem);
     if (!body || !Parser().parse(*body, &problem)) {

@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <map>
 #include <optional>
 #include <set>
@@ -30,10 +31,11 @@ struct ComparedRow
     std::optional<int> rating;
     std::string comment;
     std::string genre;
+    bool genreUnread = false;  // Track::genreUnread: `genre` says nothing
     std::vector<CuePoint> cues;
     // The cues are not known: damaged, or placed at a guessed rate.
     bool cuesUnread = false;
-    // Anything that tells one beat grid, or one set of waveforms, from
+    // A digest that tells one beat grid, or one set of waveforms, from
     // another; empty when the track has none. Unset: not looked at, or not
     // readable, and then nothing is said about it.
     std::optional<std::string> grid;
@@ -55,6 +57,8 @@ struct ComparedLibrary
     bool unreadable = false;
     std::vector<ComparedRow> rows;
     std::vector<ComparedPlaylist> playlists;
+    // The rows were read and the playlists not.
+    bool playlistsUnread = false;
     // A row whose path could not be read: a track missing here may be it.
     bool someRowsUnplaced = false;
 };
@@ -74,8 +78,12 @@ struct TrackPairing
     };
     std::vector<Pair> same;
     // Tracks that could not be paired for certain: nothing is said of them.
+    // One that is in `same` too is paired: it is what another was unsure of.
     std::set<std::string> leftOutOnA;
     std::set<std::string> leftOutOnB;
+    // The size of the file at each place; none where it is not known.
+    std::map<std::string, std::uint64_t> sizesOnA;
+    std::map<std::string, std::uint64_t> sizesOnB;
 };
 
 // What both sticks had alike after the last update, item by item. Only what
@@ -96,6 +104,10 @@ struct SticksInCommon
     struct Track
     {
         std::string placeOnA;
+        // Of the file on each stick, 0 where not known. With both otherwise
+        // now, the places hold another file and the entry says nothing of it.
+        std::uint64_t sizeOnA = 0;
+        std::uint64_t sizeOnB = 0;
         std::map<std::string, Row> rows;  // by format; there: both had the track in it
     };
     struct Member
@@ -134,7 +146,7 @@ struct StickDifference
     };
     enum class Verdict {
         TakeFromA,    // A changed it, or B lacks it
-        RemovedOnA,   // gone from A, on B as it was: never ticked by itself
+        RemovedOnA,   // gone from A, on B as it was with all below it: never ticked by itself
         BackupsOwn,   // B's own, left alone
         Ask,          // both changed it, or nothing says who did
     };
@@ -175,7 +187,11 @@ struct NotCompared
         TwoRows,            // the library has two entries for the file
         TrackNotTold,       // may be one whose path could not be read
         CuesUnread,
+        GenreUnread,
         TwoCuesOnAPad,
+        CuesApart,          // by no more than a decoder may shift them, and the note has none:
+                            // nobody knows whether a cue was moved
+        PlaylistsUnread,    // the rows were read
         TwoPlaylists,       // of one name in one folder
         FolderAndPlaylist,  // a folder on one stick, a playlist on the other
         MembersUnread,

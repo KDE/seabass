@@ -9,6 +9,7 @@
 #include <functional>
 #include <iterator>
 #include <tuple>
+#include <unordered_set>
 #include <utility>
 
 #include "domain/cue_tolerance.hpp"
@@ -102,6 +103,33 @@ std::string joined(const std::vector<std::string> &parts)
     return text;
 }
 
+// The parts of what joined() made.
+std::vector<std::string> partsOf(const std::string &text)
+{
+    std::vector<std::string> parts;
+    for (std::size_t at = 0; at < text.size();) {
+        const std::size_t colon = text.find(':', at);
+        std::size_t length = 0;
+        for (std::size_t i = at; i < colon && i < text.size(); ++i) {
+            if (text[i] < '0' || text[i] > '9' || length > text.size()) {
+                return {};  // not a key of ours
+            }
+            length = length * 10 + static_cast<std::size_t>(text[i] - '0');
+        }
+        if (colon == std::string::npos || length > text.size() - colon - 1) {
+            return {};
+        }
+        parts.push_back(text.substr(colon + 1, length));
+        at = colon + 1 + length;
+    }
+    return parts;
+}
+
+std::string kindText(Kind kind)
+{
+    return std::to_string(static_cast<int>(kind));
+}
+
 // A pad. Engine has a cue and a loop on each, rekordbox one of the two.
 using Pad = std::pair<int, bool>;
 
@@ -125,21 +153,21 @@ std::vector<CuePoint> memoryCuesOf(const std::vector<CuePoint> &cues)
 }
 
 // For each of `cues` the one of `others` at its place, the nearest pairs
-// first and none taken twice.
+// first, those of one name before others, and none taken twice.
 std::vector<std::optional<std::size_t>> nearest(const std::vector<CuePoint> &cues, const std::vector<CuePoint> &others)
 {
-    std::vector<std::tuple<double, std::size_t, std::size_t>> pairs;
+    std::vector<std::tuple<double, bool, std::size_t, std::size_t>> pairs;
     for (std::size_t i = 0; i < cues.size(); ++i) {
         for (std::size_t j = 0; j < others.size(); ++j) {
             if (sameCuePlace(cues[i], others[j], CueFallbackToleranceMs)) {
-                pairs.emplace_back(std::abs(cues[i].positionMs - others[j].positionMs), i, j);
+                pairs.emplace_back(std::abs(cues[i].positionMs - others[j].positionMs), nameOf(cues[i]) != nameOf(others[j]), i, j);
             }
         }
     }
     std::sort(pairs.begin(), pairs.end());
     std::vector<std::optional<std::size_t>> of(cues.size());
     std::vector<bool> taken(others.size());
-    for (const auto &[distance, i, j] : pairs) {
+    for (const auto &[distance, renamed, i, j] : pairs) {
         if (!of[i] && !taken[j]) {
             of[i] = j;
             taken[j] = true;
@@ -159,7 +187,7 @@ class Walk
 {
 public:
     Walk(const ComparedStick &a, const ComparedStick &b, const TrackPairing &pairing, const SticksInCommon *note)
-        : m_a(a), m_b(b), m_pairing(pairing)
+        : m_a(a), m_b(b), m_pairing(pairing), m_leftOutOnA(pairing.leftOutOnA), m_leftOutOnB(pairing.leftOutOnB)
     {
         if (note != nullptr) {
             m_note = *note;
@@ -167,6 +195,8 @@ public:
         for (const TrackPairing::Pair &pair : pairing.same) {
             m_onB[pair.placeOnA] = pair.placeOnB;
             m_onA[pair.placeOnB] = pair.placeOnA;
+            m_leftOutOnA.erase(pair.placeOnA);
+            m_leftOutOnB.erase(pair.placeOnB);
         }
         for (const auto &[format, library] : b) {
             for (const ComparedRow &row : library.rows) {
@@ -179,7 +209,7 @@ public:
                 m_placesOnA.insert(row.place);
             }
         }
-        followMovedFiles();
+        followFiles();
         m_out.inCommon = m_note;
     }
 
@@ -196,12 +226,19 @@ public:
             const ComparedLibrary *onB = entryOf(m_b, format);
             if ((onA && onA->unreadable) || (onB && onB->unreadable)) {
                 leaveOut(Reason::LibraryUnreadable, format);
+                m_silentLibraries.insert(format);
             } else if (onA == nullptr || onB == nullptr) {
                 leaveOut(onA ? Reason::LibraryOnlyOnA : Reason::LibraryOnlyOnB, format);
+                m_silentLibraries.insert(format);
             } else {
                 m_format = format;
                 tracks(*onA, *onB);
-                playlists(*onA, *onB);
+                if (onA->playlistsUnread || onB->playlistsUnread) {
+                    leaveOut(Reason::PlaylistsUnread, format);
+                    m_silentPlaylists.insert(format);
+                } else {
+                    playlists(*onA, *onB);
+                }
             }
         }
         std::erase_if(m_out.inCommon.tracks, [](const auto &entry) { return entry.second.rows.empty(); });
@@ -221,12 +258,14 @@ private:
         return noted != nullptr && !m_placesOnB.contains(*noted) ? *noted : "A" + placeOnA;
     }
 
-    // A file moved on either stick keeps its entry in the note.
-    void followMovedFiles()
+    // A file moved on either stick keeps its entry in the note, and one that
+    // is another file on both by now has none.
+    void followFiles()
     {
         for (const auto &[placeOnB, track] : m_note.tracks) {
             m_notedByA.emplace(track.placeOnA, placeOnB);
         }
+        std::map<std::string, std::string> movedTo;  // empty: gone
         for (const TrackPairing::Pair &pair : m_pairing.same) {
             const std::string *noted = entryOf(m_notedByA, pair.placeOnA);
             if (m_note.tracks.contains(pair.placeOnB) || noted == nullptr || m_placesOnB.contains(*noted)) {
@@ -237,16 +276,37 @@ private:
             entry.key() = pair.placeOnB;
             m_note.tracks.insert(std::move(entry));
             m_notedByA[pair.placeOnA] = pair.placeOnB;
-            for (auto &[format, playlists] : m_note.playlists) {
-                for (auto &[titles, playlist] : playlists) {
-                    for (SticksInCommon::Member &member : playlist.members) {
-                        if (member.placeOnB == before) {
-                            member.placeOnB = pair.placeOnB;
-                        }
-                    }
-                }
+            movedTo[before] = pair.placeOnB;
+        }
+        std::set<std::string> replaced;
+        for (const TrackPairing::Pair &pair : m_pairing.same) {
+            const auto *track = entryOf(m_note.tracks, pair.placeOnB);
+            if (track != nullptr && otherSize(m_pairing.sizesOnA, pair.placeOnA, track->sizeOnA)
+                && otherSize(m_pairing.sizesOnB, pair.placeOnB, track->sizeOnB)) {
+                m_notedByA.erase(track->placeOnA);
+                m_note.tracks.erase(pair.placeOnB);
+                replaced.insert(pair.placeOnB);
             }
         }
+        if (movedTo.empty() && replaced.empty()) {
+            return;
+        }
+        for (auto &[format, playlists] : m_note.playlists) {
+            for (auto &[titles, playlist] : playlists) {
+                for (SticksInCommon::Member &member : playlist.members) {
+                    if (const std::string *place = entryOf(movedTo, member.placeOnB)) {
+                        member.placeOnB = *place;
+                    }
+                }
+                std::erase_if(playlist.members, [&](const SticksInCommon::Member &member) { return replaced.contains(member.placeOnB); });
+            }
+        }
+    }
+
+    static bool otherSize(const std::map<std::string, std::uint64_t> &sizes, const std::string &place, std::uint64_t noted)
+    {
+        const std::uint64_t *size = entryOf(sizes, place);
+        return size != nullptr && *size != 0 && noted != 0 && *size != noted;
     }
 
     void leaveOut(Reason reason, const std::string &format, const std::string &placeOnA = {}, const std::string &placeOnB = {},
@@ -268,6 +328,17 @@ private:
         m_out.differences.push_back(std::move(difference));
     }
 
+    // The difference just added could not be looked at in full this time: a
+    // "no" to it holds, although A's side of it looks otherwise.
+    void keepNo()
+    {
+        StickDifference &one = m_out.differences.back();
+        if (const std::string *declined = entryOf(m_note.declined, one.key)) {
+            one.declinedBefore = true;
+            one.stateOnA = *declined;
+        }
+    }
+
     // The library's rows by place; those of a file it has twice are left out.
     std::map<std::string, const ComparedRow *> rowsOf(const ComparedLibrary &library, bool onA)
     {
@@ -285,21 +356,43 @@ private:
     bool leftOutOnA(const std::string &place) const
     {
         const std::string *onB = entryOf(m_onB, place);
-        return m_pairing.leftOutOnA.contains(place) || m_twiceOnA.contains(place) || (onB && m_twiceOnB.contains(*onB));
+        return m_leftOutOnA.contains(place) || m_twiceOnA.contains(place) || m_notToldOnA.contains(place)
+            || (onB && m_twiceOnB.contains(*onB));
     }
     bool leftOutOnB(const std::string &place) const
     {
         const std::string *onA = entryOf(m_onA, place);
-        return m_pairing.leftOutOnB.contains(place) || m_twiceOnB.contains(place) || (onA && m_twiceOnA.contains(*onA));
+        return m_leftOutOnB.contains(place) || m_twiceOnB.contains(place) || m_notToldOnB.contains(place)
+            || (onA && m_twiceOnA.contains(*onA));
+    }
+
+    // Nothing is said of the track in this library, so a "no" to anything of
+    // it holds. By the name the note has for it too.
+    void silentOnA(const std::string &place)
+    {
+        m_silentTracks.insert({m_format, idOfA(place)});
+        if (const std::string *noted = entryOf(m_notedByA, place)) {
+            m_silentTracks.insert({m_format, *noted});
+        }
+    }
+    void silentItem(Kind kind, const std::string &id)
+    {
+        m_silentItems.insert({m_format, kindText(kind), id});
     }
 
     void tracks(const ComparedLibrary &a, const ComparedLibrary &b)
     {
+        m_askedFirst.clear();
         m_otherVersion.clear();
+        m_notToldOnA.clear();
+        m_notToldOnB.clear();
+        m_listsOnA.reset();
+        m_listsOnB.reset();
         const auto rowsOnA = rowsOf(a, true);
         const auto rowsOnB = rowsOf(b, false);
         for (const auto &[place, row] : rowsOnA) {
             if (leftOutOnA(place)) {
+                silentOnA(place);
                 continue;
             }
             const std::string *pair = entryOf(m_onB, place);
@@ -307,18 +400,22 @@ private:
             if (other != rowsOnB.end()) {
                 compareRows(*row, *other->second);
             } else {
-                onlyOnA(place, pair ? *pair : std::string(), b);
+                onlyOnA(*row, pair ? *pair : std::string(), a, b);
             }
         }
         for (const auto &[place, row] : rowsOnB) {
             const std::string *pair = entryOf(m_onA, place);
-            if (!leftOutOnB(place) && !(pair && rowsOnA.contains(*pair))) {
+            if (leftOutOnB(place)) {
+                m_silentTracks.insert({m_format, place});
+            } else if (!(pair && rowsOnA.contains(*pair))) {
                 onlyOnB(*row, pair ? *pair : std::string(), a, b);
             }
         }
         // An entry of a track neither has in this library any more says
         // nothing: should it come back, it is new.
-        if (!a.someRowsUnplaced && !b.someRowsUnplaced) {
+        if (a.someRowsUnplaced || b.someRowsUnplaced) {
+            m_unplacedLibraries.insert(m_format);
+        } else {
             for (auto &[placeOnB, track] : m_out.inCommon.tracks) {
                 if (!rowsOnB.contains(placeOnB) && !rowsOnA.contains(track.placeOnA)) {
                     track.rows.erase(m_format);
@@ -334,24 +431,35 @@ private:
         return track ? entryOf(track->rows, m_format) : nullptr;
     }
 
-    void onlyOnA(const std::string &placeOnA, const std::string &placeOnB, const ComparedLibrary &b)
+    void onlyOnA(const ComparedRow &row, const std::string &placeOnB, const ComparedLibrary &a, const ComparedLibrary &b)
     {
         if (b.someRowsUnplaced || (placeOnB.empty() && m_unplacedOnB)) {
-            leaveOut(Reason::TrackNotTold, m_format, placeOnA, placeOnB);
+            leaveOut(Reason::TrackNotTold, m_format, row.place, placeOnB);
+            silentOnA(row.place);
+            m_notToldOnA.insert(row.place);
             return;
         }
-        const std::string id = idOfA(placeOnA);
+        const std::string id = idOfA(row.place);
         StickDifference difference;
-        difference.placeOnA = placeOnA;
+        difference.placeOnA = row.place;
         difference.placeOnB = placeOnB;
-        Decision decision{false, noted(id) ? Verdict::BackupsOwn : Verdict::TakeFromA};
+        Decision decision{false, Verdict::TakeFromA};
         // B has a file where the note has this one, and it was not taken for
         // it: another version on one of them.
-        const std::string *before = entryOf(m_notedByA, placeOnA);
+        const std::string *before = entryOf(m_notedByA, row.place);
         if (placeOnB.empty() && before != nullptr && m_placesOnB.contains(*before)) {
-            decision = {false, Verdict::Ask, false};
+            decision.verdict = Verdict::Ask;
             m_otherVersion.insert(id);
+        } else if (const SticksInCommon::Row *was = noted(id)) {
+            // B took it out. A question if A has worked on it since.
+            const bool changed = otherSize(m_pairing.sizesOnA, row.place, m_note.tracks.at(id).sizeOnA)
+                || changedSince(row, id, *was, listsOf(a, m_listsOnA, true));
+            decision.verdict = changed ? Verdict::Ask : Verdict::BackupsOwn;
         }
+        if (decision.verdict != Verdict::TakeFromA) {
+            m_askedFirst.insert(id);
+        }
+        m_compared.insert({m_format, id});
         add(std::move(difference), decision, id, {}, "there");
     }
 
@@ -359,6 +467,8 @@ private:
     {
         if (a.someRowsUnplaced) {
             leaveOut(Reason::TrackNotTold, m_format, placeOnA, row.place);
+            m_silentTracks.insert({m_format, row.place});
+            m_notToldOnB.insert(row.place);
             return;
         }
         StickDifference difference;
@@ -366,24 +476,64 @@ private:
         difference.placeOnB = row.place;
         Decision decision{false, Verdict::BackupsOwn};
         if (const SticksInCommon::Row *before = noted(row.place)) {
-            const std::string &was = m_note.tracks.at(row.place).placeOnA;
-            const bool anotherVersion = placeOnA.empty() && m_placesOnA.contains(was);
-            const bool changed = !anotherVersion && changedOnB(row, *before, b);
+            const SticksInCommon::Track &was = m_note.tracks.at(row.place);
+            const bool anotherVersion = placeOnA.empty() && m_placesOnA.contains(was.placeOnA);
             if (anotherVersion) {
                 m_otherVersion.insert(row.place);
             }
-            decision = anotherVersion || changed ? Decision{false, Verdict::Ask} : Decision{false, Verdict::RemovedOnA};
+            const bool changed = anotherVersion || otherSize(m_pairing.sizesOnB, row.place, was.sizeOnB)
+                || changedSince(row, row.place, *before, listsOf(b, m_listsOnB, false));
+            decision.verdict = changed ? Verdict::Ask : Verdict::RemovedOnA;
         }
+        m_compared.insert({m_format, row.place});
         add(std::move(difference), decision, row.place, {}, {});
     }
 
-    // Whether B's row has anything the note does not have of it: work done on
-    // B since, which goes with the track if it is removed.
-    bool changedOnB(const ComparedRow &row, const SticksInCommon::Row &before, const ComparedLibrary &b) const
+    // What a stick's playlists hold that the note does not have in them.
+    struct Lists
     {
-        if (row.rating != before.rating || row.comment != before.comment || row.genre != before.genre || row.cuesUnread
-            || row.cues.size() != before.cues.size() || (row.grid && *row.grid != before.grid)
-            || (row.waveforms && *row.waveforms != before.waveforms)) {
+        bool unread = false;
+        std::unordered_set<std::string> added;  // tracks in a playlist the note has without them
+        // Of each playlist not read in full, what the note has in it: any
+        // other track may be in it.
+        std::vector<std::unordered_set<std::string>> unreadHeld;
+    };
+
+    // Gone through once for the library, when the first track asks.
+    const Lists &listsOf(const ComparedLibrary &library, std::optional<Lists> &lists, bool onA) const
+    {
+        if (lists) {
+            return *lists;
+        }
+        lists.emplace();
+        lists->unread = library.playlistsUnread;
+        const auto *noted = entryOf(m_note.playlists, m_format);
+        for (const ComparedPlaylist &playlist : library.playlists) {
+            const auto *before = noted ? entryOf(*noted, playlist.titles) : nullptr;
+            std::unordered_set<std::string> held;
+            for (const SticksInCommon::Member &member : before ? before->members : std::vector<SticksInCommon::Member>()) {
+                held.insert(member.placeOnB);
+            }
+            for (const std::string &place : playlist.members) {
+                std::string id = onA ? idOfA(place) : place;
+                if (!held.contains(id)) {
+                    lists->added.insert(std::move(id));
+                }
+            }
+            if (playlist.membersUnread) {
+                lists->unreadHeld.push_back(std::move(held));
+            }
+        }
+        return *lists;
+    }
+
+    // Whether a stick's row has anything the note does not have of it, or may
+    // have: work done on that stick since, which goes with the track.
+    static bool changedSince(const ComparedRow &row, const std::string &id, const SticksInCommon::Row &before, const Lists &lists)
+    {
+        const auto other = [](const std::optional<std::string> &now, const std::string &was) { return now ? *now != was : !was.empty(); };
+        if (row.rating != before.rating || row.comment != before.comment || row.genreUnread || row.genre != before.genre || row.cuesUnread
+            || row.cues.size() != before.cues.size() || other(row.grid, before.grid) || other(row.waveforms, before.waveforms)) {
             return true;
         }
         std::vector<bool> found(before.cues.size());
@@ -399,16 +549,8 @@ private:
             }
             found[i] = true;
         }
-        const auto *lists = entryOf(m_note.playlists, m_format);
-        return std::any_of(b.playlists.begin(), b.playlists.end(), [&](const ComparedPlaylist &playlist) {
-            if (std::find(playlist.members.begin(), playlist.members.end(), row.place) == playlist.members.end()) {
-                return false;
-            }
-            const auto *list = lists ? entryOf(*lists, playlist.titles) : nullptr;
-            return list == nullptr
-                || std::none_of(list->members.begin(), list->members.end(),
-                                [&](const SticksInCommon::Member &member) { return member.placeOnB == row.place; });
-        });
+        return lists.unread || lists.added.contains(id)
+            || std::any_of(lists.unreadHeld.begin(), lists.unreadHeld.end(), [&](const auto &held) { return !held.contains(id); });
     }
 
     void compareRows(const ComparedRow &a, const ComparedRow &b)
@@ -417,6 +559,13 @@ private:
         const SticksInCommon::Row before = noteRow ? *noteRow : SticksInCommon::Row();
         SticksInCommon::Track &track = m_out.inCommon.tracks[b.place];
         track.placeOnA = a.place;
+        if (const std::uint64_t *size = entryOf(m_pairing.sizesOnA, a.place)) {
+            track.sizeOnA = *size;
+        }
+        if (const std::uint64_t *size = entryOf(m_pairing.sizesOnB, b.place)) {
+            track.sizeOnB = *size;
+        }
+        m_compared.insert({m_format, b.place});
         SticksInCommon::Row &next = track.rows[m_format];
 
         const auto differs = [&](Kind kind, const Decision &decision, const std::string &detail, std::string stateOnA,
@@ -445,23 +594,40 @@ private:
             differs(Kind::Rating, rating, {}, a.rating ? std::to_string(*a.rating) : std::string());
         }
         text(Kind::Comment, a.comment, b.comment, before.comment, next.comment);
-        text(Kind::Genre, a.genre, b.genre, before.genre, next.genre);
-        if (a.grid && b.grid) {
+        if (a.genreUnread || b.genreUnread) {
+            leaveOut(Reason::GenreUnread, m_format, a.place, b.place);
+            silentItem(Kind::Genre, b.place);
+        } else {
+            text(Kind::Genre, a.genre, b.genre, before.genre, next.genre);
+        }
+        if (!a.grid || !b.grid) {
+            silentItem(Kind::Grid, b.place);
+        } else {
             text(Kind::Grid, *a.grid, *b.grid, before.grid, next.grid);
         }
-        if (a.waveforms && b.waveforms) {
+        if (!a.waveforms || !b.waveforms) {
+            silentItem(Kind::Waveforms, b.place);
+        } else {
             text(Kind::Waveforms, *a.waveforms, *b.waveforms, before.waveforms, next.waveforms);
         }
 
         const bool engine = m_format == "engine";
         const auto padsOnA = padsOf(a.cues, engine);
         const auto padsOnB = padsOf(b.cues, engine);
-        if (a.cuesUnread || b.cuesUnread || anyCueAtAGuess(a.cues) || anyCueAtAGuess(b.cues)) {
-            leaveOut(Reason::CuesUnread, m_format, a.place, b.place);
+        const auto silentCues = [&](Reason reason) {
+            leaveOut(reason, m_format, a.place, b.place);
+            silentItem(Kind::HotCue, b.place);
+            silentItem(Kind::MemoryCue, b.place);
+        };
+        const auto noPlace = [](const CuePoint &cue) { return !std::isfinite(cue.positionMs) || !std::isfinite(cue.loopEndMs); };
+        if (a.cuesUnread || b.cuesUnread || anyCueAtAGuess(a.cues) || anyCueAtAGuess(b.cues)
+            || std::any_of(a.cues.begin(), a.cues.end(), noPlace) || std::any_of(b.cues.begin(), b.cues.end(), noPlace)) {
+            silentCues(Reason::CuesUnread);
         } else if (!padsOnA || !padsOnB) {
-            leaveOut(Reason::TwoCuesOnAPad, m_format, a.place, b.place);
+            silentCues(Reason::TwoCuesOnAPad);
         } else {
             next.cues.clear();
+            bool apart = false;
             const auto settle = [&](Kind kind, const MaybeCue &onA, const MaybeCue &onB, const CuePoint *noted, const std::string &detail) {
                 const Decision decision = decideCue(onA, onB, noted);
                 if (decision.level) {
@@ -473,12 +639,16 @@ private:
                 if (noted != nullptr) {
                     next.cues.push_back(*noted);
                 } else if (onlyRounded(onA, onB)) {
+                    apart = true;
                     return;
                 }
                 differs(kind, decision, detail, stateOf(onA), onA, onB);
             };
             hotCues(*padsOnA, *padsOnB, before.cues, engine, settle);
             memoryCues(memoryCuesOf(a.cues), memoryCuesOf(b.cues), memoryCuesOf(before.cues), settle);
+            if (apart) {
+                silentCues(Reason::CuesApart);
+            }
         }
     }
 
@@ -535,11 +705,27 @@ private:
 
     using ByTitles = std::map<std::vector<std::string>, const ComparedPlaylist *>;
 
+    void silentPlaylist(const std::vector<std::string> &titles)
+    {
+        for (const Kind kind : {Kind::Playlist, Kind::Member, Kind::Order, Kind::PlaylistRenamed}) {
+            silentItem(kind, joined(titles));
+        }
+    }
+
+    // Whether a playlist only one stick has is as the note has it.
+    static bool asNoted(const ComparedPlaylist &playlist, const std::vector<std::string> &ids, const SticksInCommon::Playlist &before)
+    {
+        return !playlist.membersUnread && playlist.folder == before.folder
+            && std::equal(ids.begin(), ids.end(), before.members.begin(), before.members.end(),
+                          [](const std::string &id, const SticksInCommon::Member &member) { return member.placed && member.placeOnB == id; });
+    }
+
     ByTitles byTitles(const ComparedLibrary &library, std::set<std::vector<std::string>> &twice)
     {
         ByTitles lists;
         for (const ComparedPlaylist &playlist : library.playlists) {
             if (!lists.emplace(playlist.titles, &playlist).second && twice.insert(playlist.titles).second) {
+                silentPlaylist(playlist.titles);
                 leaveOut(Reason::TwoPlaylists, m_format, {}, {}, playlist.titles);
             }
         }
@@ -572,10 +758,20 @@ private:
                 StickDifference difference;
                 difference.kind = Kind::Playlist;
                 difference.titles = titles;
-                add(std::move(difference), {false, notedList(titles) ? Verdict::BackupsOwn : Verdict::TakeFromA}, joined(titles), {},
-                    "there " + joined(idsOnA(*playlist)));
+                const std::vector<std::string> ids = idsOnA(*playlist);
+                const SticksInCommon::Playlist *before = notedList(titles);
+                // B took it out. A question if A has worked on it since.
+                const Verdict verdict = before == nullptr ? Verdict::TakeFromA
+                    : asNoted(*playlist, ids, *before)    ? Verdict::BackupsOwn
+                                                          : Verdict::Ask;
+                add(std::move(difference), {false, verdict}, joined(titles), {}, "there " + joined(ids));
+                if (playlist->membersUnread
+                    || std::any_of(playlist->members.begin(), playlist->members.end(), [&](const std::string &place) { return leftOutOnA(place); })) {
+                    keepNo();
+                }
             } else if (playlist->folder != other->second->folder) {
                 leaveOut(Reason::FolderAndPlaylist, m_format, {}, {}, titles);
+                silentPlaylist(titles);
             } else {
                 comparePlaylists(*playlist, *other->second, notedList(titles));
             }
@@ -586,12 +782,7 @@ private:
             }
             Decision decision{false, Verdict::BackupsOwn};
             if (const SticksInCommon::Playlist *before = notedList(titles)) {
-                const bool asItWas = !playlist->membersUnread && playlist->folder == before->folder
-                    && std::equal(playlist->members.begin(), playlist->members.end(), before->members.begin(), before->members.end(),
-                                  [](const std::string &place, const SticksInCommon::Member &member) {
-                                      return member.placed && member.placeOnB == place;
-                                  });
-                decision = asItWas ? Decision{false, Verdict::RemovedOnA} : Decision{false, Verdict::Ask};
+                decision.verdict = asNoted(*playlist, playlist->members, *before) ? Verdict::RemovedOnA : Verdict::Ask;
             }
             StickDifference difference;
             difference.kind = Kind::Playlist;
@@ -602,6 +793,40 @@ private:
             std::erase_if(*next, [&](const auto &entry) { return !onA.contains(entry.first) && !onB.contains(entry.first); });
         }
         renamed(onA, onB, first);
+        keepWhatIsBelow(onB, first);
+    }
+
+    // Taking a folder away takes all that is in it: a question, unless every
+    // one of those is gone from A too and as it was. Engine has playlists
+    // below playlists as well.
+    void keepWhatIsBelow(const ByTitles &onB, std::size_t first)
+    {
+        const auto removed = [](const StickDifference &one) { return one.kind == Kind::Playlist && one.verdict == Verdict::RemovedOnA; };
+        std::set<std::vector<std::string>> going;
+        for (std::size_t i = first; i < m_out.differences.size(); ++i) {
+            if (removed(m_out.differences[i])) {
+                going.insert(m_out.differences[i].titles);
+            }
+        }
+        if (going.empty()) {
+            return;
+        }
+        std::set<std::vector<std::string>> above;
+        for (const auto &[titles, playlist] : onB) {
+            if (!going.contains(titles)) {
+                for (std::vector<std::string> folder = titles; folder.size() > 1;) {
+                    folder.pop_back();
+                    if (!above.insert(folder).second) {
+                        break;
+                    }
+                }
+            }
+        }
+        for (std::size_t i = first; i < m_out.differences.size(); ++i) {
+            if (removed(m_out.differences[i]) && above.contains(m_out.differences[i].titles)) {
+                m_out.differences[i].verdict = Verdict::Ask;
+            }
+        }
     }
 
     void comparePlaylists(const ComparedPlaylist &a, const ComparedPlaylist &b, const SticksInCommon::Playlist *note)
@@ -614,6 +839,7 @@ private:
         }
         if (a.membersUnread || b.membersUnread) {
             leaveOut(Reason::MembersUnread, m_format, {}, {}, a.titles);
+            silentPlaylist(a.titles);
             return;
         }
         // The tracks each has, without those nothing is said about.
@@ -658,8 +884,10 @@ private:
             difference.titles = a.titles;
             difference.placeOnA = isOnA ? placeOnA.at(id) : (entryOf(m_onA, id) ? m_onA.at(id) : std::string());
             difference.placeOnB = isOnA ? (entryOf(m_onB, placeOnA.at(id)) ? m_onB.at(placeOnA.at(id)) : std::string()) : id;
+            // A new place in a playlist does not bring back unasked a track
+            // that B took out.
             const Verdict verdict = m_otherVersion.contains(id) ? Verdict::Ask
-                : isOnA ? (known ? Verdict::BackupsOwn : Verdict::TakeFromA)
+                : isOnA ? (known ? Verdict::BackupsOwn : m_askedFirst.contains(id) ? Verdict::Ask : Verdict::TakeFromA)
                                           : (known ? Verdict::RemovedOnA : Verdict::BackupsOwn);
             add(std::move(difference), {false, verdict}, joined(a.titles), id, isOnA ? "there" : "");
         };
@@ -682,7 +910,7 @@ private:
 
         const bool sameOrder = commonOnA == commonOnB && !repeats;
         if (!sameOrder) {
-            order(a, b, commonOnA, commonOnB, orderBefore, note != nullptr && !repeats);
+            order(a, b, commonOnA, commonOnB, orderBefore, note != nullptr && !repeats, !silent.empty());
         }
         // The next note: what both have, placed where the order is alike;
         // and what it had of the rest, whose place no longer counts.
@@ -713,7 +941,7 @@ private:
     }
 
     void order(const ComparedPlaylist &a, const ComparedPlaylist &b, const std::vector<std::string> &onA,
-               const std::vector<std::string> &onB, const std::vector<std::string> &before, bool known)
+               const std::vector<std::string> &onB, const std::vector<std::string> &before, bool known, bool someSilent)
     {
         if (a.members.size() == b.members.size()
             && std::equal(a.members.begin(), a.members.end(), b.members.begin(),
@@ -735,6 +963,9 @@ private:
         difference.kind = Kind::Order;
         difference.titles = a.titles;
         add(std::move(difference), decision, joined(a.titles), {}, joined(onA));
+        if (someSilent) {
+            keepNo();
+        }
     }
 
     // One playlist gone from A and one new there with just its tracks: most
@@ -774,24 +1005,41 @@ private:
         }
     }
 
+    // Whether nothing was said about the item of this key.
+    bool notCompared(const std::vector<std::string> &key) const
+    {
+        if (key.size() != 4) {
+            return false;
+        }
+        const std::string &format = key[0];
+        const bool list = key[1] == kindText(Kind::Playlist) || key[1] == kindText(Kind::Order) || key[1] == kindText(Kind::PlaylistRenamed);
+        const bool member = key[1] == kindText(Kind::Member);
+        if (m_silentLibraries.contains(format) || m_silentItems.contains({format, key[1], key[2]})
+            || ((list || member) && m_silentPlaylists.contains(format))) {
+            return true;
+        }
+        const std::pair<std::string, std::string> track(format, member ? key[3] : key[2]);
+        return !list && (m_silentTracks.contains(track) || (m_unplacedLibraries.contains(format) && !m_compared.contains(track)));
+    }
+
     void remember(const std::set<std::string> &declinedNow)
     {
-        // Only for items that still differ, or whose library was not read.
+        // For items that still differ, and those that were not compared.
         std::map<std::string, std::string> declined;
         for (const StickDifference &one : m_out.differences) {
             if (one.declinedBefore || declinedNow.contains(one.key)) {
                 declined[one.key] = one.stateOnA;
             }
         }
-        for (const NotCompared &out : m_out.notCompared) {
-            if (out.reason != Reason::LibraryUnreadable) {
-                continue;
+        std::set<std::string> differ;
+        if (!m_note.declined.empty()) {
+            for (const StickDifference &one : m_out.differences) {
+                differ.insert(one.key);
             }
-            const std::string prefix = joined({out.format});
-            for (const auto &[key, state] : m_note.declined) {
-                if (key.starts_with(prefix)) {
-                    declined.emplace(key, state);
-                }
+        }
+        for (const auto &[key, state] : m_note.declined) {
+            if (!differ.contains(key) && notCompared(partsOf(key))) {
+                declined.emplace(key, state);
             }
         }
         m_out.inCommon.declined = std::move(declined);
@@ -800,6 +1048,8 @@ private:
     const ComparedStick &m_a;
     const ComparedStick &m_b;
     const TrackPairing &m_pairing;
+    std::set<std::string> m_leftOutOnA;
+    std::set<std::string> m_leftOutOnB;
     SticksInCommon m_note;
     StickComparison m_out;
     std::string m_format;  // of the library being compared
@@ -810,7 +1060,21 @@ private:
     std::set<std::string> m_placesOnB;
     std::set<std::string> m_twiceOnA;  // in this library
     std::set<std::string> m_twiceOnB;
-    std::set<std::string> m_otherVersion;  // in this library: which file is meant is asked
+    std::set<std::string> m_notToldOnA;
+    std::set<std::string> m_notToldOnB;
+    // In this library: tracks B took out or that are asked about. A new place
+    // of theirs in a playlist is asked about too.
+    std::set<std::string> m_askedFirst;
+    std::set<std::string> m_otherVersion;  // which file is meant is asked
+    std::optional<Lists> m_listsOnA;
+    std::optional<Lists> m_listsOnB;
+    // What was not compared, by format, to keep each "no" about it.
+    std::set<std::string> m_silentLibraries;
+    std::set<std::string> m_silentPlaylists;
+    std::set<std::string> m_unplacedLibraries;
+    std::set<std::vector<std::string>> m_silentItems;  // format, kind, id
+    std::set<std::pair<std::string, std::string>> m_silentTracks;
+    std::set<std::pair<std::string, std::string>> m_compared;
     bool m_unplacedOnB = false;
 };
 

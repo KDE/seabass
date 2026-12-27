@@ -98,6 +98,8 @@ BackupStickNote fullNote()
     note.writer = "Seabass 2.0";
     auto &track = note.inCommon.tracks["contents/b/ü one.mp3"];
     track.placeOnA = "contents/a/one.mp3";
+    track.sizeOnA = 5000000001;
+    track.sizeOnB = 7;
     auto &row = track.rows["rekordbox"];
     row.rating = 0;
     row.comment = "two\nlines, a\ttab and a \\";
@@ -139,7 +141,8 @@ bool sameNote(const BackupStickNote &a, const BackupStickNote &b)
     }
     for (const auto &[place, track] : a.inCommon.tracks) {
         const auto other = b.inCommon.tracks.find(place);
-        if (other == b.inCommon.tracks.end() || other->second.placeOnA != track.placeOnA || other->second.rows.size() != track.rows.size()) {
+        if (other == b.inCommon.tracks.end() || other->second.placeOnA != track.placeOnA || other->second.sizeOnA != track.sizeOnA
+            || other->second.sizeOnB != track.sizeOnB || other->second.rows.size() != track.rows.size()) {
             return false;
         }
         for (const auto &[format, row] : track.rows) {
@@ -277,7 +280,11 @@ void theFile()
     refused(zipped(body), "no hash line");
     refused(zipped(with("House", "Techno") + text.substr(body.size())), "a changed word");
     refused(signedText(with("note\t1\t", "note\t2\t")), "a newer version");
-    check(error.find("version") != std::string::npos, "is told as that: " + error);
+    check(error.find("newer format version") != std::string::npos, "is told as that: " + error);
+    bool newer = false;
+    check(!readBackupStickNote(root, &error, &newer) && newer, "so that a save can leave it");
+    refused(zipped(with("note\t1\t", "note\t2\t") + text.substr(body.size())), "a newer version, damaged");
+    check(!readBackupStickNote(root, &error, &newer) && !newer, "is only damaged");
     refused(signedText(with("seabass-backup-stick-note", "seabass-rekordbox-baseline")), "another record");
     refused(signedText(with("\ns\tbackup", "\ns\tmain")), "one stick named twice");
     refused(signedText(body.substr(0, body.find("\ns\tbackup") + 1)), "one stick missing");
@@ -287,7 +294,9 @@ void theFile()
     refused(signedText(with("\nr\tengine", "\nm\t1\tx\nr\tengine")), "a member outside a playlist");
     refused(signedText(body + "c\tmemory\t0\t1\t0\t0\t\n"), "a cue outside a track");
     refused(signedText(body + "x\tkey\\n2\tother\n"), "one item twice");
-    refused(signedText(body + "t\tcontents/b/two.mp3\ty\n"), "one track twice");
+    refused(signedText(body + "t\tcontents/b/two.mp3\ty\t0\t0\n"), "one track twice");
+    refused(signedText(with("\t7\t5000000001\n", "\t7\n")), "a track with one size");
+    refused(signedText(with("\t7\t5000000001\n", "\t-7\t5000000001\n")), "a size that is none");
     refused(signedText(body + "x\tbad\\q\t\n"), "a bad escape");
     refused(signedText(""), "nothing in it");
 

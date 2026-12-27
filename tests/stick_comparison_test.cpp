@@ -11,6 +11,7 @@
 
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -261,7 +262,11 @@ void cues()
         sticks.rowA().cues[0].color = "#ff0000";
         expect(sticks.compare(&note), "", "a rounding, and a colour, are no change");
         sticks.rowA().cues[1].positionMs = 5052;
-        expect(sticks.compare(), "", "without a note, a decoder's shift is none either");
+        const StickComparison apart = sticks.compare();
+        expect(apart, "", "without a note, a decoder's shift is no difference");
+        check(leftOut(apart, Reason::CuesApart), "but it is told: the DJ may have moved it");
+        check(leftOut(sticks.compare(&apart.inCommon), Reason::CuesApart), "the next time too");
+        check(!leftOut(sticks.compare(&note), Reason::CuesApart), "with a note there is nothing to wonder");
         expect(sticks.compare(&note), "memory cue take", "with one it is known that A moved it");
         const auto next = sticks.compare().inCommon;
         check(next.tracks.at("b/one").rows.at("rekordbox").cues.size() == 2, "but the shifted cue is not noted as alike");
@@ -282,6 +287,9 @@ void cues()
         sticks.rowA().cues = {memory(1000, "a"), memory(1040, "b")};
         sticks.rowB().cues = {memory(1040, "b"), memory(1000, "a")};
         expect(sticks.compare(), "", "two cues near each other, in another order");
+        sticks.rowA().cues = {memory(1000, "a"), memory(1000, "b")};
+        sticks.rowB().cues = {memory(1000, "b"), memory(1000, "a")};
+        expect(sticks.compare(), "", "two at one place pair by name");
     }
     {
         Sticks sticks;
@@ -393,12 +401,14 @@ void tracks()
         sticks.libA().someRowsUnplaced = true;
         dropFrom(sticks, true);
         const StickComparison result = sticks.compare(&note);
-        check(said(result).find("track") == std::string::npos, "a row of A with no path: B's track may be it, not deleted");
+        expect(result, "", "a row of A with no path: B's track may be it, neither it nor its place in a playlist is gone");
+        check(result.inCommon.playlists.at("rekordbox").at({"Sets", "Friday"}).members.size() == 3, "the note keeps its place");
         check(leftOut(result, Reason::TrackNotTold), "and that is told");
         Sticks other;
         other.libB().someRowsUnplaced = true;
         dropFrom(other, false);
-        check(said(other.compare()).find("track") == std::string::npos, "a row of B with no path: not new either");
+        expect(other.compare(), "", "a row of B with no path: not new either, nor in the playlist");
+        expect(other.compare(&note), "", "nor with a note");
     }
     {
         Sticks sticks;
@@ -458,6 +468,192 @@ void libraries()
     const StickComparison missing = two.compare();
     check(missing.differences[0].kind == Kind::Track && missing.differences[0].placeOnB == "b/one",
           "a track B has in the other library only is not a new file");
+}
+
+// What could not be read is neither new nor gone.
+void unread()
+{
+    const SticksInCommon note = level(Sticks());
+    for (const bool onA : {true, false}) {
+        const std::string side = onA ? " on A" : " on B";
+        Sticks genre;
+        ComparedRow &row = onA ? genre.rowA() : genre.rowB();
+        row.genre.clear();
+        row.genreUnread = true;
+        for (const SticksInCommon *with : {&note, static_cast<const SticksInCommon *>(nullptr)}) {
+            const StickComparison result = genre.compare(with);
+            expect(result, "", "a genre not read" + side);
+            check(leftOut(result, Reason::GenreUnread), "is told" + side);
+            check(result.inCommon.tracks.at("b/one").rows.at("rekordbox").genre == (with ? "House" : ""), "the note keeps what it had" + side);
+        }
+
+        Sticks tree;
+        ComparedLibrary &library = onA ? tree.libA() : tree.libB();
+        library.playlists.clear();
+        library.playlistsUnread = true;
+        tree.rowA().rating = 5;
+        for (const SticksInCommon *with : {&note, static_cast<const SticksInCommon *>(nullptr)}) {
+            const StickComparison result = tree.compare(with);
+            expect(result, with ? "rating take" : "rating ask", "playlists not read" + side + ": the tracks are compared all the same");
+            check(leftOut(result, Reason::PlaylistsUnread), "and it is told" + side);
+            if (with) {
+                check(result.inCommon.playlists.at("rekordbox").size() == 2, "the note keeps the playlists" + side);
+            }
+        }
+
+        Sticks cue;
+        (onA ? cue.rowA() : cue.rowB()).cues[1].positionMs = std::numeric_limits<double>::infinity();
+        const StickComparison result = cue.compare(&note);
+        expect(result, "", "a cue at no place" + side);
+        check(leftOut(result, Reason::CuesUnread), "counts as not read" + side);
+    }
+
+    // Gone from A, and B's cannot be vouched for: a question.
+    const auto gone = [&](const std::function<void(Sticks &)> &onB, const std::string &expected, const std::string &what) {
+        Sticks sticks;
+        sticks.libA().rows.erase(sticks.libA().rows.begin());
+        sticks.listA().erase(sticks.listA().begin());
+        onB(sticks);
+        expect(sticks.compare(&note), expected, what);
+    };
+    const std::string plain = "track removed, member removed";
+    const std::string asks = "track ask, member removed";
+    gone([](Sticks &) {}, plain, "gone from A, B's as noted");
+    gone([](Sticks &s) { s.rowB().grid.reset(); }, asks, "B's grid not looked at");
+    gone([](Sticks &s) { s.rowB().waveforms.reset(); }, asks, "B's waveforms not looked at");
+    gone([](Sticks &s) { s.rowB().genre.clear(); s.rowB().genreUnread = true; }, asks, "B's genre not read");
+    gone([](Sticks &s) { s.libB().playlists.push_back({{"Gig"}, false, {}, true}); }, asks + ", playlist own", "it may be in a playlist of B's not read in full");
+    gone([](Sticks &s) { s.libB().playlists[1].membersUnread = true; }, "track removed", "the playlist the note has it in says nothing new");
+    gone([](Sticks &s) { s.libB().playlistsUnread = true; s.libB().playlists.clear(); }, "track ask", "nor may B's playlists be known at all");
+}
+
+// Whether the entry in the note is of the file that is there now.
+void otherFiles()
+{
+    const auto sized = [](Sticks &sticks, std::uint64_t onA, std::uint64_t onB) {
+        sticks.pairing.sizesOnA = {{"a/one", onA}, {"a/two", 20}};
+        sticks.pairing.sizesOnB = {{"b/one", onB}, {"b/two", 20}};
+    };
+    Sticks first;
+    sized(first, 10, 10);
+    const SticksInCommon note = level(first);
+    check(note.tracks.at("b/one").sizeOnA == 10 && note.tracks.at("b/one").sizeOnB == 10 && note.tracks.at("b/three").sizeOnA == 0,
+          "the note has the sizes");
+    const auto run = [&](std::uint64_t onA, std::uint64_t onB, const std::string &expected, const std::string &what) {
+        Sticks sticks;
+        sized(sticks, onA, onB);
+        sticks.rowA().rating = 5;
+        const StickComparison result = sticks.compare(&note);
+        expect(result, expected, what);
+        return result;
+    };
+    run(10, 10, "rating take", "the same file");
+    const StickComparison replaced = run(11, 11, "rating ask", "another song at the place on both: the note does not speak of it");
+    const SticksInCommon::Track &now = replaced.inCommon.tracks.at("b/one");
+    check(now.sizeOnA == 11 && !now.rows.at("rekordbox").rating && now.rows.at("rekordbox").comment == "said", "and is begun anew");
+    run(11, 10, "rating take", "tags written on A: still the file");
+    run(0, 11, "rating take", "a size not known says nothing");
+    run(11, 0, "rating take", "on either stick");
+
+    // Replaced on the one stick that still has it.
+    Sticks gone;
+    sized(gone, 10, 12);
+    gone.libA().rows.erase(gone.libA().rows.begin());
+    gone.listA().erase(gone.listA().begin());
+    expect(gone.compare(&note), "track ask, member removed", "gone from A, and another file on B");
+}
+
+// B took it out, and A has worked on it since.
+void deletedOnB()
+{
+    const SticksInCommon note = level(Sticks());
+    const auto run = [&](const std::function<void(Sticks &)> &onA, const std::string &expected, const std::string &what) {
+        Sticks sticks;
+        sticks.libB().rows.erase(sticks.libB().rows.begin());
+        sticks.listB().erase(sticks.listB().begin());
+        onA(sticks);
+        const StickComparison result = sticks.compare(&note);
+        expect(result, expected, what);
+        sameAgain(sticks, result, what);
+    };
+    run([](Sticks &) {}, "track own, member own", "A's as noted");
+    run([](Sticks &s) { s.rowA().cues.push_back(hot(4, 4)); }, "track ask, member own", "A set a cue since");
+    run([](Sticks &s) { s.rowA().rating = 5; }, "track ask, member own", "A rated it since");
+    run([](Sticks &s) { s.libA().playlists.push_back({{"New"}, false, {"a/one", "a/two"}, false}); }, "track ask, playlist take, member own",
+        "A put it into a new playlist");
+    // A playlist both have: its place there does not come unasked.
+    Sticks both;
+    both.libA().playlists.push_back({{"Later"}, false, {"a/two"}, false});
+    both.libB().playlists.push_back({{"Later"}, false, {"b/two"}, false});
+    const SticksInCommon later = level(both);
+    both.libB().rows.erase(both.libB().rows.begin());
+    both.listB().erase(both.listB().begin());
+    both.libA().playlists[2].members.push_back("a/one");
+    const StickComparison again = both.compare(&later);
+    expect(again, "track ask, member ask, member own", "nor into one both have");
+    for (const StickDifference &one : again.differences) {
+        check(!one.ticked(), "none of it is ticked");
+    }
+
+    const auto list = [&](const std::function<void(Sticks &)> &onA, const std::string &expected, const std::string &what) {
+        Sticks sticks;
+        sticks.libB().playlists.pop_back();
+        onA(sticks);
+        const StickComparison result = sticks.compare(&note);
+        expect(result, expected, what);
+        sameAgain(sticks, result, what);
+    };
+    list([](Sticks &) {}, "playlist own", "a playlist deleted on B");
+    list([](Sticks &s) { s.listA().pop_back(); }, "playlist ask", "A took a track out of it since");
+    list([](Sticks &s) { std::swap(s.listA()[0], s.listA()[1]); }, "playlist ask", "A reordered it since");
+    list([](Sticks &s) { s.libA().playlists[1].membersUnread = true; }, "playlist ask", "A's not read in full");
+}
+
+// Gone from A, with others below it on B.
+void folders()
+{
+    const SticksInCommon note = level(Sticks());
+    const auto run = [&](const std::function<void(Sticks &)> &onB, const std::string &expected, const std::string &what) {
+        Sticks sticks;
+        sticks.libA().playlists.clear();
+        onB(sticks);
+        const StickComparison result = sticks.compare(&note);
+        expect(result, expected, what);
+        sameAgain(sticks, result, what);
+    };
+    run([](Sticks &) {}, "playlist removed, playlist removed", "a folder with all in it");
+    run([](Sticks &s) { s.libB().playlists.push_back({{"Sets", "Gig"}, false, {"b/two"}, false}); },
+        "playlist ask, playlist removed, playlist own", "B has a playlist of its own in it");
+    run([](Sticks &s) { s.libB().playlists.push_back({{"Sets", "2026", "Gig"}, false, {"b/two"}, false}); },
+        "playlist ask, playlist own, playlist removed", "or deeper down");
+    run([](Sticks &s) { s.listB().pop_back(); }, "playlist ask, playlist ask", "B changed the one in it");
+    run([](Sticks &s) { s.libB().playlists.push_back({{"Sets2"}, false, {"b/two"}, false}); },
+        "playlist removed, playlist removed, playlist own", "one beside it does not matter");
+    // Engine: a playlist below a playlist.
+    Sticks engine("engine");
+    engine.libA().playlists[0] = engine.libB().playlists[0] = {{"Sets"}, false, {}, false};
+    const SticksInCommon known = level(engine);
+    engine.libA().playlists.clear();
+    expect(engine.compare(&known), "playlist removed, playlist removed", "Engine's, both as noted");
+    engine.listB().pop_back();
+    expect(engine.compare(&known), "playlist ask, playlist ask", "a playlist with another below it");
+}
+
+// A copy of a track is unsure of the one the track itself is.
+void sureAndUnsure()
+{
+    Sticks sticks;
+    ComparedRow copy = sticks.rowA();
+    copy.place = "a/copy";
+    sticks.libA().rows.push_back(copy);
+    const SticksInCommon note = level(Sticks());
+    sticks.pairing.leftOutOnA = {"a/copy"};
+    sticks.pairing.leftOutOnB = {"b/one"};
+    for (const SticksInCommon *with : {&note, static_cast<const SticksInCommon *>(nullptr)}) {
+        expect(sticks.compare(with), "", "in the playlist on both, though another is unsure of it");
+    }
+    sticks.rowA().comment = "new";
+    expect(sticks.compare(&note), "comment take", "and it is compared");
 }
 
 void playlists()
@@ -610,6 +806,66 @@ void nextNote()
     unread.libA().unreadable = true;
     check(unread.compare(&refused.inCommon).inCommon.declined.size() == 1, "a library not read keeps it");
 
+    // A no outlives a time when the item could not be looked at.
+    const auto keeps = [&](const Edit &edit, const std::function<void(Sticks &)> &onList, const std::function<void(Sticks &)> &blind,
+                           const std::string &expected, const std::string &what) {
+        Sticks sticks;
+        if (edit) {
+            edit(sticks.rowA());
+        }
+        if (onList) {
+            onList(sticks);
+        }
+        const StickComparison first = sticks.compare(&note);
+        std::set<std::string> all;
+        for (const StickDifference &one : first.differences) {
+            all.insert(one.key);
+        }
+        const SticksInCommon said = sticks.compare(&note, all).inCommon;
+        Sticks hidden = sticks;
+        blind(hidden);
+        const StickComparison between = hidden.compare(&said);
+        for (const StickDifference &one : between.differences) {
+            check(!one.ticked(), what + ": nothing is ticked meanwhile");
+        }
+        expect(sticks.compare(&between.inCommon), expected, what);
+    };
+    const Edit cue = [](ComparedRow &row) { row.cues.push_back(hot(5, 5)); };
+    const auto member = [](Sticks &s) {
+        s.libA().playlists.push_back({{"More"}, false, {"a/one"}, false});
+    };
+    keeps(cue, {}, [](Sticks &s) { s.rowB().cuesUnread = true; }, "hot cue take declined", "cues not read");
+    keeps(cue, {}, [](Sticks &s) { s.rowA().cues.push_back(hot(5, 9)); }, "hot cue take declined", "two on a pad");
+    keeps(cue, {}, [](Sticks &s) { s.libB().rows.push_back(s.rowB()); }, "hot cue take declined", "two rows");
+    keeps(cue, {}, [](Sticks &s) { s.pairing.leftOutOnA = {"a/one"}; s.pairing.leftOutOnB = {"b/one"}; }, "hot cue take declined",
+          "a track left out");
+    keeps([](ComparedRow &row) { row.genre = "x"; }, {}, [](Sticks &s) { s.rowB().genreUnread = true; }, "genre take declined", "a genre not read");
+    keeps([](ComparedRow &row) { row.grid = "x"; }, {}, [](Sticks &s) { s.rowB().grid.reset(); }, "grid take declined", "a grid not looked at");
+    keeps([](ComparedRow &row) { row.waveforms = "x"; }, {}, [](Sticks &s) { s.rowA().waveforms.reset(); }, "waveforms take declined",
+          "waveforms not looked at");
+    keeps({}, member, [](Sticks &s) { s.libB().playlistsUnread = true; }, "playlist take declined", "playlists not read");
+    keeps({}, member, [](Sticks &s) { s.libA().playlists.push_back(s.libA().playlists.back()); }, "playlist take declined", "two playlists of a name");
+    keeps({}, member, [](Sticks &s) { s.libA().playlists.back().membersUnread = true; }, "playlist take declined", "a playlist not read in full");
+    keeps({}, [](Sticks &s) { std::swap(s.listA()[0], s.listA()[2]); }, [](Sticks &s) { s.libB().playlists[1].membersUnread = true; },
+          "order take declined", "an order in one not read in full");
+    keeps({}, [](Sticks &s) { std::swap(s.listA()[0], s.listA()[2]); },
+          [](Sticks &s) { s.pairing.leftOutOnA = {"a/two"}; s.pairing.leftOutOnB = {"b/two"}; }, "order ask declined",
+          "an order with a track left out, whose place is not known after that");
+    keeps({}, [](Sticks &s) {
+        s.libA().rows.push_back(s.rowA());
+        s.libA().rows.back().place = "a/four";
+        s.listA().push_back("a/four");
+    }, [](Sticks &s) { s.libB().someRowsUnplaced = true; }, "track take declined, member take declined", "a new track, and rows with no path");
+    keeps({}, [](Sticks &s) {
+        s.libA().rows.push_back(s.rowA());
+        s.libA().rows.back().place = "a/four";
+    }, [](Sticks &s) {
+        s.libA().rows.pop_back();
+        s.libA().someRowsUnplaced = true;
+    }, "track take declined", "a new track whose own path could not be read");
+    Sticks alikeNow;
+    check(alikeNow.compare(&refused.inCommon).inCommon.declined.empty(), "an item compared and alike keeps none");
+
     // Keys tell the items apart.
     std::set<std::string> keys;
     for (const StickDifference &one : before.differences) {
@@ -625,6 +881,11 @@ int main()
     cues();
     tracks();
     libraries();
+    unread();
+    otherFiles();
+    deletedOnB();
+    folders();
+    sureAndUnsure();
     playlists();
     nextNote();
     if (failures != 0) {
