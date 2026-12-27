@@ -2351,9 +2351,19 @@ void TrackImportController::finishAhead(bool staged)
             // same changes, and takes long; the copy goes first, and the
             // batch waits for Save.
             // Save pressed during the flush, before or after: that Save is
-            // answered, with the batch as it was analysed.
+            // answered, with the batch as it was analysed. Free Up Space's
+            // Save alone is no Save of the import (#471): it saves its own
+            // part, and never the import before its possible duplicates
+            // are answered.
+            const bool freeUpAsked = m_aheadSaveAsked && m_session->owedPart() == FreeUpSpaceOwner;
             if (later == AheadLater::AnalyseAgain) {
-                if (m_aheadSaveAsked) {
+                if (freeUpAsked) {
+                    // Run once the copy is off (runOwedSave()); Analyse
+                    // again goes as without the copy: while Free Up
+                    // Space's ticks are staged, refused in its own words.
+                    m_aheadSaveAsked = false;
+                    m_aheadSaveOwed = true;
+                } else if (m_aheadSaveAsked) {
                     setErrorSource(QStringLiteral("import"));
                     setErrorMessage(aheadLaterNotDone(later, true));
                     saveAhead();
@@ -2372,7 +2382,9 @@ void TrackImportController::finishAhead(bool staged)
             // Possible duplicates still wait for an answer: the save waits
             // for it too, so that it does not leave out tracks the person
             // still takes in. Closed already, or Save pressed: saved now.
-            if (m_resultOpen && !m_possibleDuplicates.empty() && !m_aheadSaveAsked) {
+            if (m_resultOpen && !m_possibleDuplicates.empty() && freeUpAsked) {
+                m_aheadAnsweringPress = true;  // as pressed while the answer waits
+            } else if (m_resultOpen && !m_possibleDuplicates.empty() && !m_aheadSaveAsked) {
                 m_aheadAwaiting = true;
                 emit aheadChanged();
                 return;
