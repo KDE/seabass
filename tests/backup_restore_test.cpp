@@ -1851,7 +1851,17 @@ int main()
                           << ", links as they were " << linksAsTheyWere << ", covers copied " << result.coversCopied
                           << ", renamed " << result.coverLinksRenamed << "\n";
             }
-            assert(untouched && sameTime && linksAsTheyWere);
+            // And said: a set that was written but not whole (a salvaged
+            // part) skips the step too, and is not otherwise told about it.
+            const bool said = std::any_of(result.warnings.begin(), result.warnings.end(), [](const std::string &w) {
+                return w.find("covers still depend on another drive's name, because its database was not "
+                              "restored whole")
+                       != std::string::npos;
+            });
+            if (!said) {
+                std::cerr << "labelproof-not-placed: no warning that the covers were not made label-proof\n";
+            }
+            assert(untouched && sameTime && linksAsTheyWere && said);
             std::cout << "case labelproof-not-placed (#511: a database the restore could not place gets no cover "
                          "rows and keeps its time) OK\n";
         }
