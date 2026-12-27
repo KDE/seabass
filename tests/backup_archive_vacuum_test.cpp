@@ -3272,5 +3272,76 @@ int main()
                      "taken out; an earlier log put back is named) OK\n";
     }
 
+
+    // ---- A log kept in doubt is not lost sight of by the next backup (#511) ----
+    // A restore could not place m.db, and another program wrote m.db
+    // meanwhile, so the restore kept m.db's log aside. The person backs the
+    // stick up instead of restoring again. Its record names another m.db
+    // now, as the old log of a database a restore replaced would; but m.db
+    // may lack that log's changes, or with a -journal be half written. So
+    // the backup keeps its earlier copy of the set and is not complete.
+    {
+        const fs::path dir = root / "doubtbackup";
+        const fs::path mine = dir / "mine";
+        makeCheckpointedWalStick(mine);
+        const fs::path mineZip = dir / "MINE.zip";
+        assert(seabass::application::BackupStick::execute(backupOptionsFor(mine, mineZip)).status
+               == seabass::application::BackupOutcomeStatus::Complete);
+        int failures = 0;
+        for (const std::string suffix : {"-wal", "-journal"}) {
+            const fs::path stick = dir / ("stick" + suffix);
+            const fs::path main = stick / "Engine Library" / "Database2" / "m.db";
+            if (suffix == "-wal") {
+                makeWalWithCommitsInLog(main);
+            } else {
+                const auto [hotMain, hotJournal] = makeHotJournalPair(dir / "hot");
+                fs::create_directories(main.parent_path());
+                fs::copy_file(hotMain, main);
+                fs::copy_file(hotJournal, fs::path(seabass::pathToUtf8(main) + "-journal"));
+            }
+            writeFile(stick / "Tracks" / "song.mp3", std::string(3000, 's'), 1'700'000'000);
+            const fs::path stickZip = dir / ("STICK" + suffix + ".zip");
+            const auto first = seabass::application::BackupStick::execute(backupOptionsFor(stick, stickZip));
+            assert(first.status == seabass::application::BackupOutcomeStatus::Complete);
+            const fs::path aside(seabass::pathToUtf8(main) + suffix + ".seabass-restore-aside");
+            seabass::application::restoreBeforePlacingMainHookForTesting = [&](const fs::path &destination) {
+                const fs::path temp(seabass::pathToUtf8(destination) + ".seabass-restore-tmp");
+                fs::remove(temp);
+                fs::create_directory(temp);
+                const auto time = fs::last_write_time(destination);
+                std::string bytes = readFile(destination);
+                bytes[bytes.size() - 100] = static_cast<char>(bytes[bytes.size() - 100] ^ 0x5a);
+                {
+                    std::ofstream out(destination, std::ios::binary | std::ios::trunc);
+                    out << bytes;
+                }
+                fs::last_write_time(destination, time);
+            };
+            const auto restored = overlayRestore(mineZip, stick);
+            seabass::application::restoreBeforePlacingMainHookForTesting = nullptr;
+            assert(restored.writeErrors.size() == 1 && fs::exists(aside));
+            const auto next = seabass::application::BackupStick::execute(backupOptionsFor(stick, stickZip));
+            const std::string db = "Engine Library/Database2/m.db";
+            const bool keptOld = std::find(next.unfinishedRestoreKept.begin(), next.unfinishedRestoreKept.end(), db)
+                                 != next.unfinishedRestoreKept.end();
+            PosixArchiveFile archiveFile(stickZip, PosixArchiveFile::OpenMode::ReadOnly);
+            const auto reader = Zip64Reader::tryOpen(archiveFile);
+            assert(reader);
+            const BackupStatus written =
+                BackupManifest::parse(reader->readEntryToString(*reader->findEntry(ManifestEntryName)))->status;
+            const bool ok = next.notAllRead && written != BackupStatus::Complete && keptOld
+                            && next.unfinishedRestore.find(db) != std::string::npos;
+            if (!ok) {
+                ++failures;
+                std::cerr << "case 51 (" << suffix << "): not all read " << next.notAllRead << ", backup status "
+                          << static_cast<int>(written) << ", keeps its earlier copy " << keptOld << "; said: \""
+                          << next.unfinishedRestore << "\"\n";
+            }
+        }
+        assert(failures == 0);
+        std::cout << "case 51 (#511: a log a failed restore kept in doubt: the next backup keeps its earlier copy of "
+                     "the set and is not complete) OK\n";
+    }
+
     return 0;
 }

@@ -802,7 +802,7 @@ void afterAStoppedRestore()
 {
     const std::string one = "PIONEER/rekordbox/exportLibrary.db";
     const std::string wayOut = "Restore again, or use Carry On, then back up.";
-    enum class Record { Matches, Missing, OtherTime, Empty, Cut, OtherSize, OtherHash };
+    enum class Record { Matches, Missing, OtherTime, Empty, Cut, OtherSize, OtherHash, InDoubt };
     struct Way
     {
         std::string log;
@@ -824,6 +824,11 @@ void afterAStoppedRestore()
         {"-journal", tmp, Record::Missing, "the backup's -journal half written"},
         {"-journal", ".seabass-restore-aside", Record::OtherSize, "a -journal aside of a database of another size", false},
         {"-wal", ".seabass-restore-aside", Record::OtherHash, "a -wal aside of another database of the same size", false},
+        // A failed restore kept it because another program wrote the
+        // database meanwhile (#511): its record names another database,
+        // but the one there may lack the log.
+        {"-wal", ".seabass-restore-aside", Record::InDoubt, "a -wal a failed restore kept aside in doubt"},
+        {"-journal", ".seabass-restore-aside", Record::InDoubt, "a -journal a failed restore kept aside in doubt"},
         {"-wal", ".seabass-restore-aside", Record::Matches, "an empty -wal aside", false, true},
         {"", tmp, Record::Missing, "the database's own temporary file", false},
     };
@@ -861,6 +866,8 @@ void afterAStoppedRestore()
                         record = record.substr(0, record.find('\n') + 1) + "1" + record.substr(sizeEnd);
                     } else if (way.record == Record::OtherHash) {
                         record = record.substr(0, timeEnd + 1) + std::string(64, '0') + "\n";
+                    } else if (way.record == Record::InDoubt) {
+                        record = record.substr(0, timeEnd + 1) + std::string(64, '0') + "\n" + "kept-in-doubt\n";
                     }
                     writeFile(asideRecordPath(leftover), record);
                 }
