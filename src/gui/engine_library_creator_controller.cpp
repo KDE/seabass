@@ -46,13 +46,19 @@ EngineLibraryCreatorController::RunForTesting &runForTesting()
 // holds but could not read (#506), and what to do.
 QString namesUnreadText(int tracks)
 {
-    return (tracks == 1 ? QStringLiteral("The artist, album or key of 1 track could not be read from export.pdb, so "
-                                         "the new library has that track without them. Export it from rekordbox "
-                                         "again, then create the library again.")
-                        : QStringLiteral("The artist, album or key of %1 tracks could not be read from export.pdb, so "
-                                         "the new library has those tracks without them. Export them from rekordbox "
-                                         "again, then create the library again.")
-                              .arg(tracks));
+    // The creator refuses a stick that has a library, and no Sync puts
+    // the names in later: the folder goes first (as EngineSchemaChoice says).
+    const QString remedy = QStringLiteral(
+        "export your library from rekordbox again, delete the \"Engine Library\" folder on the stick and create the "
+        "library again, best before the stick is used on a player: what a player saved in that library goes with "
+        "the folder.");
+    return tracks == 1 ? QStringLiteral("The artist, album or key of 1 track could not be read from export.pdb, so "
+                                        "the new library has that track without them. To give it those: %1")
+                             .arg(remedy)
+                       : QStringLiteral("The artist, album or key of %1 tracks could not be read from export.pdb, so "
+                                        "the new library has those tracks without them. To give them those: %2")
+                             .arg(tracks)
+                             .arg(remedy);
 }
 }  // namespace
 

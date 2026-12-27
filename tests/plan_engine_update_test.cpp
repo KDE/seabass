@@ -11,6 +11,7 @@
 
 #include "application/use_cases/plan_engine_update.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <chrono>
 #include <filesystem>
@@ -395,6 +396,20 @@ void testDeletedBefore()
         assert(p.playlistsToCreate.size() == 1 && p.playlistsToCreate[0].header.checkedByDefault);
     };
     check(EngineUpdatePlanner::plan(buildEngineUpdateInput(rekordbox, {}, facts)));
+
+    // #506: deleted before and its names unread: one "Tick it", not two.
+    {
+        std::vector<Track> unread = rekordbox;
+        unread[0].namesUnread = true;
+        const auto p = EngineUpdatePlanner::plan(buildEngineUpdateInput(unread, {}, facts));
+        const auto first = std::find_if(p.tracksToAdd.begin(), p.tracksToAdd.end(),
+                                        [](const auto &add) { return add.rekordbox.sourceId == "1"; });
+        assert(first != p.tracksToAdd.end() && !first->header.checkedByDefault);
+        assert(first->header.reasonText
+               == "You deleted this track on 25 December 2001. rekordbox has exported it again. Tick it to have it in "
+                  "Engine DJ. Its artist, album or key could not be read from export.pdb, so Engine DJ would get it "
+                  "without them, and no later Sync puts them in. Export your library from rekordbox again.");
+    }
 
     // A record from before the delete lists the track in both libraries:
     // Engine lacks it because the DJ deleted it, not by a choice in Engine.

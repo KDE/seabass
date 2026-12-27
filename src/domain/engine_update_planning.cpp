@@ -1113,10 +1113,13 @@ private:
                 // Sync compares those names. Offered, unticked, saying so.
                 if (r->namesUnread) {
                     std::string &text = add.header.reasonText;
+                    // A text that says "Tick it" already gets no second one.
+                    const bool saysTick = text.find("Tick it") != std::string::npos;
                     text += (!text.empty() && text.back() == '.' ? " " : ". ");
                     text += "Its artist, album or key could not be read from export.pdb, so " + engineName
-                        + " would get it without them, and no later Sync puts them in. Export it from rekordbox "
-                          "again, or tick it to add it as it is.";
+                        + " would get it without them, and no later Sync puts them in. Export your library from "
+                          "rekordbox again"
+                        + (saysTick ? "." : ", or tick it to add it as it is.");
                     add.header.checkedByDefault = false;
                 }
                 addedKeys.insert(key);

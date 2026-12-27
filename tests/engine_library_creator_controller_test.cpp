@@ -379,8 +379,10 @@ void unreadNamesSaid(const QString &rekordbox)
     check(waitUntil([&] { return !controller.busy() && !controller.statusMessage().isEmpty(); }), "the run ends");
     const QString said = controller.statusMessage();
     check(said.contains(QStringLiteral("The artist, album or key of 2 tracks could not be read from export.pdb, so "
-                                       "the new library has those tracks without them. Export them from rekordbox "
-                                       "again, then create the library again.")),
+                                       "the new library has those tracks without them. To give them those: export "
+                                       "your library from rekordbox again, delete the \"Engine Library\" folder "
+                                       "on the stick and create the library again, best before the stick is used "
+                                       "on a player: what a player saved in that library goes with the folder.")),
           "unread names said with what to do: \"" + said.toStdString() + "\"");
     EngineLibraryCreatorController::setRunForTesting({});
 }

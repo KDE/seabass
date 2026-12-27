@@ -2089,7 +2089,7 @@ TestCase {
         verify(notice !== null, "the notice is in the sidebar");
         tryCompare(notice, "visible", true);
         compare(notice.text, "The artist, album or key of 2 tracks could not be read from export.pdb, so they "
-                + "show empty here. Export those tracks from rekordbox again to repair it.");
+                + "show empty here. Export your library from rekordbox again.");
         browseFixture.releaseCues();
         browseFixture.waitForScans();
 

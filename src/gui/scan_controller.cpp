@@ -2773,9 +2773,9 @@ QString ScanController::namesUnreadNote() const
         return {};
     }
     return unread == 1 ? QStringLiteral("The artist, album or key of 1 track could not be read from export.pdb, so it "
-                                        "shows empty here. Export that track from rekordbox again to repair it.")
+                                        "shows empty here. Export your library from rekordbox again.")
                        : QStringLiteral("The artist, album or key of %1 tracks could not be read from export.pdb, so "
-                                        "they show empty here. Export those tracks from rekordbox again to repair it.")
+                                        "they show empty here. Export your library from rekordbox again.")
                              .arg(unread);
 }
 
