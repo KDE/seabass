@@ -322,6 +322,10 @@ UnusedFilesScan scanUnusedFiles(const std::string &stickRoot, const std::vector<
                         return scan;
                     }
                 }
+            } catch (const domain::CatalogDamaged &e) {
+                // Its own sentences, with what to do (#508).
+                scan.refusal = std::string("Which files export.pdb names is unknown, so nothing is offered: ") + e.what();
+                return scan;
             } catch (const std::exception &e) {
                 scan.refusal = std::string("export.pdb could not be read as a database (") + e.what()
                                + "), so which files it names is unknown. Nothing is offered.";
