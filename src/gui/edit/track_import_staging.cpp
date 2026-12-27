@@ -429,7 +429,8 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
             const bool byTitles = importTitlesSpell(list.titles, list.path);
             if (const std::string why = rehearsal.usePlaylist(list.path, !foundCreatedIn[i].isEmpty(), list.titles);
                 !why.empty()) {
-                const std::string refusal = "The playlist \"" + list.path + "\" cannot take the tracks: " + why + ".";
+                const std::string refusal = "The playlist \"" + list.path + "\" cannot take the tracks: " + why
+                                            + ". Untick it, or rename its playlist file, then import the folder again.";
                 staged = StagedImport{};
                 staged.refusal = refusal;
                 return false;
@@ -448,11 +449,27 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
                     continue;
                 }
                 const auto [carrier, entry] = carrierOf(source);
+                if (list.takenOut.count(source) > 0 || list.takenOut.count(carrier) > 0) {
+                    leaveEntry(source, "you took it out of the import");
+                    continue;
+                }
                 std::string file;
                 QString title;
                 std::shared_ptr<ImportTrackChange> import;
                 QStringList libraries = target.libraries;
+                // Two names of one file on the stick: in once, asked of the
+                // rehearsal once.
+                const auto namedTwice = [&](const std::string &onStickFile) {
+                    if (filesIn.insert(application::normalizedPathKey(onStickFile)).second) {
+                        return false;
+                    }
+                    leaveEntry(source, "the playlist names this track twice; it goes in once");
+                    return true;
+                };
                 if (const auto imported = importedFrom.find(carrier); imported != importedFrom.end()) {
+                    if (namedTwice(imported->second.file)) {
+                        continue;
+                    }
                     if (const std::string why = rehearsal.enterRow(imported->second.row); !why.empty()) {
                         leaveEntry(source, "the playlist cannot take it: " + why);
                         continue;
@@ -486,7 +503,7 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
                             libraries << library;
                         }
                     }
-                    if (libraries.isEmpty()) {
+                    if (libraries.isEmpty() || namedTwice(entry->existingPath)) {
                         continue;
                     }
                     if (libraries.contains(QStringLiteral("rekordbox"))) {
@@ -505,10 +522,6 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
                                        : entry->verdict == domain::ImportVerdict::Import
                                            ? "it was not imported, for the reason given with the track"
                                            : "it was not imported");
-                    continue;
-                }
-                if (!filesIn.insert(application::normalizedPathKey(file)).second) {
-                    leaveEntry(source, "it is the file another one of the playlist is on the stick as");
                     continue;
                 }
                 auto add = std::make_shared<AddToPlaylistChange>(target.pioneerRoot, target.enginePath, list.path, file,

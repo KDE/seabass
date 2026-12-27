@@ -38,13 +38,16 @@ std::string sameName(const std::string &name)
     return name;
 }
 
-// A file named " .m3u" or "...m3u" gives no name a person can read.
+// A file named " .m3u" or "...m3u" gives no name a person can read. The
+// spaces at either end go, as Browse's New Playlist drops them.
 std::string readableName(const std::string &stem)
 {
     if (stem.find_first_not_of(" \t.") == std::string::npos) {
         return FallbackPlaylistName;
     }
-    return stem;
+    const auto first = stem.find_first_not_of(" \t");
+    const auto last = stem.find_last_not_of(" \t");
+    return stem.substr(first, last - first + 1);
 }
 
 // The plan puts the file on the stick, or finds it there.

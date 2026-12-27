@@ -10,6 +10,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -86,6 +87,9 @@ struct ImportPlaylist
     // the stick's lock before it writes (#461: the person was asked about
     // the names the stick had when the folder was looked at, not since).
     bool mustBeNew = false;
+    // Sources the person took out of this playlist, or out of the whole
+    // import, while it waited (#461): left out of it, and said so.
+    std::set<std::string> takenOut;
 };
 
 // A file that is imported, or on the stick, but not put into one of the

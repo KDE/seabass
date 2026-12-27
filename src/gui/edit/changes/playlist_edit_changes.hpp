@@ -685,10 +685,12 @@ public:
     // names the stick had when the folder was looked at. Asked in
     // refusalBeforeSave(), under the save's lock and before its undo copy,
     // so a node there refuses the save with nothing written and the batch
-    // still staged; asked again in beforeSave() as the last guard, which
-    // fails the save before its first write. The stick's playlist trees
-    // are read once per save for every such playlist of it.
+    // still staged; asked again in beforeSave() of the same trees, a guard
+    // for a save that did not ask first, which fails the save before its
+    // first write. The stick's playlist trees are read once per save for
+    // every such playlist of it.
     void mustBeNew() { m_mustBeNew = true; }
+    bool madeOnlyIfNew() const { return m_mustBeNew; }
     QString refusalBeforeSave(SaveContext &ctx) override;
     void beforeSave(SaveContext &ctx) override;
     bool looksAtStickBeforeSave() const override { return m_mustBeNew; }

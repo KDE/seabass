@@ -175,6 +175,12 @@ void testBlankAndAccentedNames()
     again.push_back(found("/imp/Caf\xc3\xa9.m3u", {"a.mp3"}, f));
     const auto t = section(std::move(again), {{"Caf\xc3\xa9", false}});
     assert(t.rows()[0].stickName == "Caf\xc3\xa9" && t.rows()[0].secondName == "Caf\xc3\xa9 (2)" && !t.ready());
+    // Spaces at the ends of the file's name go, as Browse's New Playlist
+    // drops them: "  Set .m3u" is the stick's "Set", asked about.
+    std::vector<FoundPlaylist> spaced;
+    spaced.push_back(found("/imp/  Set .m3u", {"a.mp3"}, f));
+    const auto u = section(std::move(spaced), {{"Set", false}});
+    assert(u.rows()[0].wantedName == "Set" && u.rows()[0].stickName == "Set");
 }
 
 // Members in order, each file once; outside ones unticked and marked;

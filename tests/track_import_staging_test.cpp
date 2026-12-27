@@ -866,6 +866,33 @@ int main(int argc, char **argv)
         assert(staged7.addedToPlaylist.size() == 2);
         std::cout << "case 7 (three found playlists: each made before its first import, entries after) OK\n";
 
+        // 7k. Taken out by hand (#461 R2): the stick's track out of A only
+        //     stays in C; x3 taken out of the import leaves B, x2 still in
+        //     it. Each is said with the reason the person gave.
+        {
+            std::vector<ImportPlaylist> takenLists = lists;
+            takenLists[0].takenOut.insert(src("kept.mp3"));
+            takenLists[1].takenOut.insert(src("x3.mp3"));
+            const StagedImport taken =
+                stageTrackImport(plan7, there, tags, probe, "2026-12-27", std::nullopt, known, takenLists);
+            assert(taken.refusal.empty());
+            std::map<std::string, std::vector<std::string>> entriesOf;
+            for (const auto &change : taken.changes) {
+                if (const auto add = std::dynamic_pointer_cast<AddToPlaylistChange>(change)) {
+                    entriesOf[add->playlist()].push_back(add->filePath());
+                }
+            }
+            assert(entriesOf["Found A"].size() == 2 && entriesOf["Found B"].size() == 1 && entriesOf["Found C"].size() == 1);
+            assert(entriesOf["Found C"].front() == onFound("Contents/Found/kept0.mp3"));
+            assert(taken.entriesLeftOut.size() == 2);
+            for (const EntryLeftOut &out : taken.entriesLeftOut) {
+                assert(out.why == "you took it out of the import");
+                assert((out.playlist == "Found A" && out.sourceFile == src("kept.mp3"))
+                       || (out.playlist == "Found B" && out.sourceFile == src("x3.mp3")));
+            }
+        }
+        std::cout << "case 7k (taken out by hand: out of that playlist only, said why) OK\n";
+
         // 7b. A cancel keeps whole units: whatever has landed, every
         //     playlist an entry that lands goes into lands too, every
         //     playlist that lands gets an entry, and an entry's import
@@ -970,7 +997,7 @@ int main(int argc, char **argv)
         // Refused before the undo copy, the batch still waiting: the text
         // names the playlist and says what to do.
         if (late.error.indexOf(QStringLiteral("\"Made Since\" is on the stick now")) < 0
-            || late.error.indexOf(QStringLiteral("Take the import back, then drop the folder again")) < 0) {
+            || late.error.indexOf(QStringLiteral("Press Discard import, then drop the folder again")) < 0) {
             std::cerr << "case 7e: the save did not check the name again: \"" << late.error.toStdString() << "\"\n";
             assert(false);
         }
@@ -1226,6 +1253,197 @@ int main(int argc, char **argv)
         fs::remove_all(longStick.root);
         std::cout << "case 8 (a very long title, artist or album: the batch is saved, " << longStaged.staged.size()
                   << " staged, " << longStaged.leftOut.size() << " left out with a reason) OK\n";
+    }
+
+    // 9. The save of found playlists going wrong (#461 S5), on a stick of
+    //    its own: two playlists, Nine A (n1, n2) and Nine B (n3).
+    {
+        const testing::EngineChangeStick nine = testing::makeEngineChangeStick(fixture, "track_import_staging_nine");
+        testing::levelImportCounter(nine);
+        ImportTarget there{pathToQString(nine.root), nine.pioneerPath(), nine.enginePath(), AllThree};
+        const auto onNine = [&](const std::string &destination) {
+            return pathToUtf8((nine.root / pathFromUtf8(destination)).make_preferred());
+        };
+        const auto src = [&](const char *name) { return pathToUtf8(computer / name); };
+        domain::ImportPlan plan9;
+        for (const char *name : {"n1", "n2", "n3"}) {
+            plan9.entries.push_back(
+                offer(computer, std::string(name) + ".mp3", name, std::string("Contents/Nine/") + name + ".mp3"));
+        }
+        // n1 again under another name: the same file (OfferedTwice).
+        plan9.entries.push_back(offer(computer, "n1 again.mp3", "n1", "Contents/Nine/n1 again.mp3"));
+        plan9.entries.back().verdict = domain::ImportVerdict::OfferedTwice;
+        plan9.entries.back().existingPath = src("n1.mp3");
+        const auto newList = [](const std::string &name, std::vector<std::string> sources) {
+            ImportPlaylist list;
+            list.path = name;
+            list.titles = {name};
+            list.create = true;
+            list.mustBeNew = true;
+            list.sources = std::move(sources);
+            return list;
+        };
+        const std::vector<ImportPlaylist> lists = {newList("Nine A", {src("n1.mp3"), src("n2.mp3"), src("n1 again.mp3")}),
+                                                   newList("Nine B", {src("n3.mp3")})};
+        const auto stage = [&] {
+            const StagedImport staged =
+                stageTrackImport(plan9, there, tags, probe, "2026-12-27", std::nullopt, nullptr, lists);
+            assert(staged.refusal.empty() && staged.staged.size() == 3);
+            return staged;
+        };
+        const auto stickUntouched = [&](const char *name) {
+            for (const char *file : {"Contents/Nine/n1.mp3", "Contents/Nine/n2.mp3", "Contents/Nine/n3.mp3"}) {
+                if (fs::exists(pathFromUtf8(onNine(file)))) {
+                    std::cerr << name << ": " << file << " is on the stick\n";
+                    assert(false);
+                }
+            }
+            for (const char *list : {"Nine A", "Nine B"}) {
+                if (!playlistWhereabouts(nine.pioneerPath(), nine.enginePath(), list).having.isEmpty()) {
+                    std::cerr << name << ": " << list << " is on the stick\n";
+                    assert(false);
+                }
+            }
+        };
+
+        // 9a. Two entries that are one file: the copy's entry is said, the
+        //     track goes in once.
+        const StagedImport staged9 = stage();
+        assert(staged9.entriesLeftOut.size() == 1);
+        assert(staged9.entriesLeftOut.front().playlist == "Nine A"
+               && staged9.entriesLeftOut.front().sourceFile == src("n1 again.mp3")
+               && staged9.entriesLeftOut.front().why == "the playlist names this track twice; it goes in once");
+        std::cout << "case 9a (two entries that are one file: in once, the second said) OK\n";
+
+        // 9b. A clash in the second of the two playlists, made since the
+        //     look: the save writes nothing, not even the first playlist.
+        {
+            auto since = std::make_shared<CreatePlaylistChange>(nine.pioneerPath(), nine.enginePath(), "Nine B",
+                                                                QStringList{QStringLiteral("engine")});
+            assert(testing::saveChanges({since}, nine.pioneerPath(), nine.enginePath()).error.isEmpty());
+            const SaveLoopResult late = testing::saveChanges(staged9.changes, nine.pioneerPath(), nine.enginePath());
+            assert(late.error.indexOf(QStringLiteral("\"Nine B\" is on the stick now")) >= 0);
+            assert(late.appliedIds.isEmpty() && late.backups.empty());
+            assert(!fs::exists(pathFromUtf8(onNine("Contents/Nine/n1.mp3"))));
+            assert(playlistWhereabouts(nine.pioneerPath(), nine.enginePath(), "Nine A").having.isEmpty());
+            auto away = std::make_shared<DeletePlaylistChange>(nine.pioneerPath(), nine.enginePath(), "Nine B",
+                                                               QStringList{QStringLiteral("engine")});
+            assert(testing::saveChanges({away}, nine.pioneerPath(), nine.enginePath()).error.isEmpty());
+            stickUntouched("case 9b");
+        }
+        std::cout << "case 9b (a clash in the second playlist: nothing written, the first not either) OK\n";
+
+        // 9c. A library that cannot be read at Save: nothing written, the
+        //     person told to check the stick and press Save again, and the
+        //     same changes saved once it reads again.
+        {
+            const fs::path pdb = nine.pioneer / "rekordbox" / "export.pdb";
+            const fs::path aside = nine.root / "export.pdb.aside";
+            fs::rename(pdb, aside);
+            fs::create_directories(pdb);  // a folder in its place: not read
+            const SaveLoopResult unread = testing::saveChanges(staged9.changes, nine.pioneerPath(), nine.enginePath());
+            fs::remove(pdb);
+            fs::rename(aside, pdb);
+            if (unread.error.indexOf(QStringLiteral("Check that the stick is connected, then press Save again. Your "
+                                                    "import still waits.")) < 0
+                || unread.error.indexOf(QStringLiteral("drop the folder")) >= 0) {
+                std::cerr << "case 9c: \"" << unread.error.toStdString() << "\"\n";
+                assert(false);
+            }
+            assert(unread.appliedIds.isEmpty() && unread.backups.empty());
+            stickUntouched("case 9c");
+        }
+        std::cout << "case 9c (a library unread at Save: nothing written, Save again said) OK\n";
+
+        // 9d. A save that fails halfway, after Nine A's import, goes back
+        //     whole; saved again it lands, and Undo Last Save takes all of
+        //     it off.
+        {
+            class FailHere : public PendingChange
+            {
+            public:
+                QString id() const override { return QStringLiteral("test:fail-here"); }
+                QString description() const override { return QStringLiteral("Fails"); }
+                QString unit() const override { return QStringLiteral("failures"); }
+                QStringList formatsTouched() const override { return {}; }
+                ChangeOutcome apply(SaveContext &) override
+                {
+                    return ChangeOutcome::failure(QStringLiteral("The stick went away."));
+                }
+            };
+            std::vector<std::shared_ptr<PendingChange>> changes = staged9.changes;
+            const auto firstImport = std::find_if(changes.begin(), changes.end(), [](const auto &change) {
+                return std::dynamic_pointer_cast<ImportTrackChange>(change) != nullptr;
+            });
+            changes.insert(firstImport + 1, std::make_shared<FailHere>());
+            const SaveLoopResult failed = testing::saveChanges(changes, nine.pioneerPath(), nine.enginePath());
+            if (!failed.rolledBack || failed.error.isEmpty()) {
+                std::cerr << "case 9d: rolled back " << failed.rolledBack << ", error \"" << failed.error.toStdString()
+                          << "\"\n";
+                assert(false);
+            }
+            stickUntouched("case 9d, failed");
+            const SaveLoopResult saved = testing::saveChanges(staged9.changes, nine.pioneerPath(), nine.enginePath());
+            assert(saved.error.isEmpty() && !saved.cancelled);
+            const std::vector<std::string> a = {onNine("Contents/Nine/n1.mp3"), onNine("Contents/Nine/n2.mp3")};
+            assert(playlistOf(infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(nine.pioneer)), "Nine A") == a);
+            assert(playlistOf(infrastructure::engine::LibdjinteropEngineReader(nine.engineUtf8()), "Nine A") == a);
+            const SaveLoopResult undone = testing::undoSave(saved, nine.pioneerPath(), nine.enginePath());
+            if (!undone.error.isEmpty()) {
+                std::cerr << "case 9d: undo: " << undone.error.toStdString() << "\n";
+                assert(false);
+            }
+            for (const auto &row : infrastructure::engine::LibdjinteropEngineReader(nine.engineUtf8()).readAll()) {
+                assert(row.filePath != a[0] && row.filePath != a[1]);
+            }
+            for (const char *list : {"Nine A", "Nine B"}) {
+                assert(playlistWhereabouts(nine.pioneerPath(), nine.enginePath(), list).having.isEmpty());
+            }
+        }
+        std::cout << "case 9d (a save failing halfway goes back whole; saved again, Undo takes it off) OK\n";
+
+        // 9e. The playlist deleted on the stick between the staging and the
+        //     save: the add says so in the save's summary, not only the log.
+        {
+            const StagedImport again = stage();
+            std::vector<std::shared_ptr<PendingChange>> withoutMake;
+            for (const auto &change : again.changes) {
+                const auto make = std::dynamic_pointer_cast<CreatePlaylistChange>(change);
+                if (!(make && make->playlistEdited() == QLatin1String("Nine B"))) {
+                    withoutMake.push_back(change);
+                }
+            }
+            const SaveLoopResult saved = testing::saveChanges(withoutMake, nine.pioneerPath(), nine.enginePath());
+            assert(saved.error.isEmpty());
+            const QString notes = saved.notes.join(QLatin1Char('\n'));
+            if (notes.indexOf(QStringLiteral("\"n3, Stager\" was not added to \"Nine B\" in")) < 0
+                || notes.indexOf(QStringLiteral("that playlist is no longer on the stick")) < 0) {
+                std::cerr << "case 9e: notes \"" << notes.toStdString() << "\"\n";
+                assert(false);
+            }
+        }
+        std::cout << "case 9e (the playlist gone by the save: said in its summary) OK\n";
+
+        // 9f. A playlist export.pdb cannot take refuses the import with the
+        //     next step: untick it, or rename its file.
+        {
+            // A name longer than an export.pdb row can hold.
+            const std::string tooLong(5000, 'L');
+            ImportPlaylist twice;
+            twice.path = tooLong;
+            twice.titles = {tooLong};
+            twice.create = true;
+            twice.sources = std::vector<std::string>{src("n1.mp3")};
+            const StagedImport refused =
+                stageTrackImport(plan9, there, tags, probe, "2026-12-27", std::nullopt, nullptr, {twice});
+            if (refused.refusal.find("Untick it, or rename its playlist file, then import the folder again.")
+                == std::string::npos) {
+                std::cerr << "case 9f: \"" << refused.refusal << "\"\n";
+                assert(false);
+            }
+        }
+        std::cout << "case 9f (a playlist export.pdb cannot take: the refusal says what to do) OK\n";
+        fs::remove_all(nine.root);
     }
 
     std::cout << "track_import_staging_test: all cases passed\n";

@@ -100,7 +100,8 @@ struct PlaylistImportProblem
 struct PlaylistImportRow
 {
     std::string file;  // the playlist file, absolute
-    // The file's name, composed (FallbackPlaylistName when blank), with
+    // The file's name, composed and without spaces at its ends
+    // (FallbackPlaylistName when blank), with
     // "(2)" ... when an earlier file of this import has it, the number
     // free of the stick's names too: the name the row wants.
     std::string wantedName;

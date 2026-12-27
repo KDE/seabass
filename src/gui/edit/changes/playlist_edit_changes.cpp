@@ -3667,20 +3667,21 @@ QString CreatePlaylistChange::notNewNow(SaveContext &ctx, bool stagedStill) cons
     const PlaylistTitlesWhereabouts where =
         playlistWhereaboutsByTitlesIn(playlistTreesForSave(ctx, m_pioneerRoot, m_enginePath), titles);
     const QString name = QString::fromStdString(m_playlist);
-    // Refused before the undo copy, the batch waits still: the person
-    // takes it back before the folder is dropped again.
-    const QString again = stagedStill ? QStringLiteral("Take the import back, then drop the folder again")
-                                      : QStringLiteral("Drop the folder again");
+    // A library not read: the batch waits, and the next Save asks again.
     if (!where.unreadable.isEmpty()) {
         QStringList libraries;
         for (const QString &library : where.unreadable) {
             libraries << QString::fromStdString(domain::catalogDisplayName(library.toStdString()));
         }
         return QStringLiteral("The playlists of %1 could not be read to check that \"%2\" is still a new name on "
-                              "the stick, so nothing was written. Check that the stick is connected. %3 to import "
-                              "it.")
-            .arg(libraries.join(QStringLiteral(", ")), name, again);
+                              "the stick, so nothing was written. Check that the stick is connected, then press Save "
+                              "again. Your import still waits.")
+            .arg(libraries.join(QStringLiteral(", ")), name);
     }
+    // A clash: refused before the undo copy, the batch waits still, and the
+    // person discards it before the folder is dropped again to answer it.
+    const QString again = stagedStill ? QStringLiteral("Press Discard import, then drop the folder again")
+                                      : QStringLiteral("Drop the folder again");
     if (!where.having.isEmpty() || !where.spellingShared.isEmpty()) {
         return QStringLiteral("A playlist or folder called \"%1\" is on the stick now, made since the folder was "
                               "looked at, so nothing was written. %2 to choose what happens to it.")
@@ -3700,7 +3701,9 @@ QString CreatePlaylistChange::refusalBeforeSave(SaveContext &ctx)
 
 void CreatePlaylistChange::beforeSave(SaveContext &ctx)
 {
-    // Read only: nothing is written before the first change applies.
+    // Read only: nothing is written before the first change applies. The
+    // trees refusalBeforeSave() read, under the same lock of the same save:
+    // a guard for a save that did not ask it, not a second look.
     m_notNewRefusal = notNewNow(ctx, false);
     if (!m_notNewRefusal.isEmpty()) {
         ctx.log().record("playlist-create: \"" + m_playlist + "\" refused before writing: " + m_notNewRefusal.toStdString());
@@ -4702,8 +4705,24 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
     } catch (const std::exception &e) {
         return ChangeOutcome::failure(QString::fromStdString(e.what()));
     }
+    // Deleted since the add was staged (another page, or a player): said
+    // in the save's summary, not only in the log (#461).
+    QStringList gone;
     for (const auto &why : leftAlone) {
         ctx.log().record("playlist-add: \"" + m_filePath + "\" not added to \"" + m_playlist + "\" there: " + why);
+        for (const auto &[says, library] : {std::pair{"rekordbox has no such playlist", "rekordbox"},
+                                            std::pair{"OneLibrary has no such playlist", "onelibrary"},
+                                            std::pair{"Engine has no such playlist", "engine"}}) {
+            if (why == says) {
+                gone << QString::fromLatin1(library);
+            }
+        }
+    }
+    if (!gone.isEmpty()) {
+        noteLeftAlone(ctx, id(),
+                      QStringLiteral("\"%1\" was not added to \"%2\" in %3: that playlist is no longer on the stick. "
+                                     "Make it again, then add the track to it.")
+                          .arg(m_title, QString::fromStdString(m_playlist), spokenLibraries(gone)));
     }
     folders = leftAloneIn(folders, m_leftOutFolders);
     if (!folders.isEmpty()) {

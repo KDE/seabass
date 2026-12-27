@@ -678,6 +678,22 @@ PreparedImport prepareTrackImportOn(const ImportRequest &request, const applicat
             return prepared;
         }
     }
+    // Each copy offered twice under the source that carries it.
+    {
+        std::map<std::string, std::string> earlier;
+        for (const domain::ImportPlanEntry &entry : plan.entries) {
+            if (entry.verdict == domain::ImportVerdict::OfferedTwice && !entry.existingPath.empty()) {
+                earlier[entry.offered.file.filePath] = entry.existingPath;
+            }
+        }
+        for (const auto &[copy, first] : earlier) {
+            std::string carrier = first;
+            for (std::size_t hops = 0; hops < earlier.size() && earlier.count(carrier) > 0; ++hops) {
+                carrier = earlier.at(carrier);
+            }
+            prepared.copiesOf[carrier].push_back(copy);
+        }
+    }
     // The stick's playlist trees, read once for every playlist found in
     // the folders (#461), on the bar as the check and with Cancel after.
     std::optional<PlaylistTreesRead> trees;

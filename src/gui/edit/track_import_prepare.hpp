@@ -141,6 +141,9 @@ struct PreparedImport
     // Those among them the plan called a possible duplicate: the person
     // may ask for them all the same (ImportRequest::importAnyway).
     std::vector<std::string> possibleDuplicates;
+    // Of each source that carries another copy offered (OfferedTwice), the
+    // copies: taken out by hand, a track goes with all its copies (#461).
+    std::map<std::string, std::vector<std::string>> copiesOf;
     // Of the staged tracks, those that are on the stick already and are
     // not copied; bytesToCopy counts the others.
     int inPlace = 0;
