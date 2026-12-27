@@ -387,6 +387,42 @@ void unreadNamesSaid(const QString &rekordbox)
     EngineLibraryCreatorController::setRunForTesting({});
 }
 
+// #508: tracks created without a cover export.pdb could not read are
+// counted on the page and in the summary, with what to do about it.
+void unreadArtworkSaid(const QString &rekordbox)
+{
+    for (const int tracks : {1, 3}) {
+        EngineLibraryCreatorController::setRunForTesting([tracks](const QString &) {
+            seabass::gui::EngineLibraryCreationTaskResult result;
+            result.tracksCreated = 3;
+            result.tracksTotal = 3;
+            result.tracksWithArtworkUnread = tracks;
+            result.stickWritten = true;
+            return result;
+        });
+        setStick("one");
+        EngineLibraryCreatorController controller;
+        controller.readStick(rekordbox);
+        controller.create(rekordbox, 2, QStringLiteral("T"));
+        check(waitUntil([&] { return !controller.busy() && !controller.statusMessage().isEmpty(); }), "the run ends");
+        const QString remedy = QStringLiteral(
+            "export your library from rekordbox again, delete the \"Engine Library\" folder on the stick and create "
+            "the library again, best before the stick is used on a player: what a player saved in that library goes "
+            "with the folder.");
+        const QString expected = tracks == 1
+            ? QStringLiteral("The cover of 1 track could not be read from export.pdb, so the new library has that "
+                             "track without one. To give it one: ")
+                + remedy
+            : QStringLiteral("The covers of 3 tracks could not be read from export.pdb, so the new library has those "
+                             "tracks without them. To give them those: ")
+                + remedy;
+        const QString said = controller.statusMessage();
+        check(said.contains(expected), "unread covers said with what to do: \"" + said.toStdString() + "\"");
+        check(!said.contains(QStringLiteral("title, artist")), "and no names said unread");
+    }
+    EngineLibraryCreatorController::setRunForTesting({});
+}
+
 } // namespace
 
 int main(int argc, char **argv)
@@ -421,6 +457,7 @@ int main(int argc, char **argv)
     pulledCreateRunsAgain(stick, rekordbox);
     pulledCreateCarriesOn(stick, rekordbox);
     unreadNamesSaid(rekordbox);
+    unreadArtworkSaid(rekordbox);
     EditSessionRegistry::setStickIdentityProbeForTesting({});
 
     fs::remove_all(scratch);

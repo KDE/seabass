@@ -275,6 +275,21 @@ int main()
         std::cout << "case 3b (a track with unread names is counted) OK\n";
     }
 
+    // Case 3c (#508): a track whose cover export.pdb could not read goes
+    // in without one, and is counted, as the names are.
+    {
+        fs::path unreadPath = root / "Engine Library Unread Cover";
+        Track unread = makeTrack("r4d", "Unread Cover", "Artist", pathToUtf8(root / "song1.mp3"));
+        unread.artworkUnread = true;
+        std::vector<Track> tracks = {unread, makeTrack("r4e", "Whole", "Artist", pathToUtf8(root / "song2.mp3"))};
+        auto result = EngineLibraryCreator::create(pathToUtf8(unreadPath), tracks, EngineSchemaGeneration::V2, {});
+        assert(result.errorMessage.empty());
+        assert(result.tracksCreated == 2);
+        assert(result.tracksWithArtworkUnread == 1);
+        assert(result.tracksWithNamesUnread == 0);
+        std::cout << "case 3c (a track with an unread cover is counted) OK\n";
+    }
+
     // Case 4: the Information row is where Engine keeps it -- exactly one,
     // at id 1 -- at every schema generation this feature offers.
     //
