@@ -165,10 +165,11 @@ void testBlankAndAccentedNames()
     // "Playlist" is on the stick: that row asks, the other does not.
     assert(blank->stickName == "Playlist" && dots->stickName.empty());
     assert(blank->secondName == "Playlist (3)");
-    // Byte for byte, as the stick's playlist editing compares: the
-    // decomposed spelling on the stick is another name, and so is "Cafe".
+    // The decomposed spelling on the stick is the same name with its
+    // accent stored another way (#512): it asks, by the stick's spelling.
+    // "Cafe" is another name.
     const auto *accented = byFile.at("/imp/Caf\xc3\xa9.m3u");
-    assert(accented->wantedName == "Caf\xc3\xa9" && accented->stickName.empty() && accented->name == "Caf\xc3\xa9");
+    assert(accented->wantedName == "Caf\xc3\xa9" && accented->stickName == "Cafe\xcc\x81" && accented->name.empty());
     assert(byFile.at("/imp/x/Cafe.m3u")->wantedName == "Cafe");
     // The same spelling on the stick clashes.
     std::vector<FoundPlaylist> again;
@@ -181,6 +182,33 @@ void testBlankAndAccentedNames()
     spaced.push_back(found("/imp/  Set .m3u", {"a.mp3"}, f));
     const auto u = section(std::move(spaced), {{"Set", false}});
     assert(u.rows()[0].wantedName == "Set" && u.rows()[0].stickName == "Set");
+}
+
+// Names that look the same (#512): the stick's "Café" stored decomposed
+// is the folder's "Café", asked about, added to by the stick's own
+// spelling; a second name skips the stick's numbered one stored
+// decomposed too. A name differing only in capitals is another playlist,
+// made beside it.
+void testLookAlikeNames()
+{
+    const auto f = facts({"/imp/a.mp3"});
+    std::vector<FoundPlaylist> lists;
+    lists.push_back(found("/imp/Caf\xc3\xa9.m3u", {"a.mp3"}, f));
+    auto s = section(std::move(lists), {{"Cafe\xcc\x81", false}, {"Cafe\xcc\x81 (2)", false}});
+    giveFacts(s);
+    const auto &r = s.rows()[0];
+    assert(r.stickName == "Cafe\xcc\x81" && r.answer == StickClashAnswer::Ask && r.name.empty() && !s.ready());
+    assert(r.secondName == "Caf\xc3\xa9 (3)");
+    assert(s.setStickAnswer(0, StickClashAnswer::AddMissing) && s.rows()[0].name == "Cafe\xcc\x81");
+    const auto written = s.playlistsToWrite();
+    assert(written.size() == 1 && written[0].name == "Cafe\xcc\x81" && written[0].addToStick);
+    assert(s.setStickAnswer(0, StickClashAnswer::NewName) && s.rows()[0].name == "Caf\xc3\xa9 (3)");
+
+    std::vector<FoundPlaylist> capitals;
+    capitals.push_back(found("/imp/house.m3u", {"a.mp3"}, f));
+    auto t = section(std::move(capitals), {{"House", false}});
+    giveFacts(t);
+    assert(t.rows()[0].stickName.empty() && t.rows()[0].name == "house" && t.ready());
 }
 
 // Members in order, each file once; outside ones unticked and marked;
@@ -849,6 +877,7 @@ int main(int argc, char **argv)
         {"testNeedsPathKey", testNeedsPathKey},
         {"testWithoutFile", testWithoutFile},
         {"testOutsideTickedSettlesOnce", testOutsideTickedSettlesOnce},
+        {"testLookAlikeNames", testLookAlikeNames},
     };
     if (argc > 1) {
         bool found = false;

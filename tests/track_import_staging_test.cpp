@@ -1034,6 +1034,44 @@ int main(int argc, char **argv)
         assert(playlistOf(infrastructure::engine::LibdjinteropEngineReader(found.engineUtf8()), "Theirs") == both);
         std::cout << "case 7f (the missing tracks added to the stick's playlist, made where a library lacked it) OK\n";
 
+        // 7l. Names that look the same (#512). The stick's "Café Since",
+        //     made after the look with its accent stored decomposed, is
+        //     the found playlist's "Café Since": refused when staged, and
+        //     by a save staged before it. "theirs" beside the stick's
+        //     "Theirs" is made, and the staging says so.
+        {
+            const std::string composed = "Caf\u00e9 Since";
+            const StagedImport early = stageTrackImport(plan7, there, tags, probe, "2026-12-27", std::nullopt, known,
+                                                        {newList(composed, {src("kept.mp3")})});
+            if (!early.refusal.empty() || early.changes.empty()) {
+                std::cerr << "case 7l: staged before the stick's one was made: " << early.refusal << "\n";
+                assert(false);
+            }
+            auto decomposed = std::make_shared<CreatePlaylistChange>(found.pioneerPath(), found.enginePath(),
+                                                                     "Cafe\u0301 Since", QStringList{QStringLiteral("engine")});
+            const SaveLoopResult madeDecomposed = testing::saveChanges({decomposed}, found.pioneerPath(), found.enginePath());
+            assert(madeDecomposed.error.isEmpty());
+            const StagedImport accent = stageTrackImport(plan7, there, tags, probe, "2026-12-27", std::nullopt, known,
+                                                         {newList(composed, {src("kept.mp3")})});
+            std::cerr << "  7l accent: " << accent.refusal << "\n";
+            assert(accent.changes.empty() && accent.refusal.find("accents stored another way") != std::string::npos
+                   && "the same name, its accent stored another way, is the stick's");
+            const SaveLoopResult lateAccent = testing::saveChanges(early.changes, found.pioneerPath(), found.enginePath());
+            std::cerr << "  7l accent at Save: " << lateAccent.error.toStdString() << "\n";
+            assert(lateAccent.error.indexOf(QStringLiteral("is on the stick now")) >= 0 && lateAccent.appliedIds.isEmpty()
+                   && "the save checks the name again, accents stored either way");
+            assert(testing::undoSave(madeDecomposed, found.pioneerPath(), found.enginePath()).error.isEmpty());
+
+            const StagedImport capitals = stageTrackImport(plan7, there, tags, probe, "2026-12-27", std::nullopt, known,
+                                                           {newList("theirs", {src("kept.mp3")})});
+            std::cerr << "  7l capitals: " << capitals.refusal << " | " << capitals.note << "\n";
+            assert(capitals.refusal.empty() && capitals.playlistsWritten == std::vector<std::string>{"theirs"});
+            assert(capitals.note.find("\"Theirs\"") != std::string::npos
+                   && capitals.note.find("only the capitals differ") != std::string::npos
+                   && "a found playlist differing only in capitals is made, and said");
+        }
+        std::cout << "case 7l (names that look the same: an accent stored another way is the stick's name, capitals said) OK\n";
+
         // 7g. A track the folder holds twice (OfferedTwice): the playlist
         //     naming the second copy gets the first copy's import, and one
         //     naming a second copy of a track the stick has gets that file.
