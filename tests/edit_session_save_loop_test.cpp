@@ -529,6 +529,10 @@ int main()
         writeBig(second, 2 * chunkBytes + 1);
         const std::string bigPath = pathToUtf8(big);
         const std::string secondPath = pathToUtf8(second);
+        // Written a moment ago, on FAT they would be read before the copy too.
+        for (const std::string &file : {pdb, bigPath, secondPath}) {
+            fs::last_write_time(pathFromUtf8(file), fs::file_time_type::clock::now() - std::chrono::minutes(1));
+        }
         // Asked by the store as it reads each file into the archive, and by
         // nothing else here. When second.db is first read, the ticks so far
         // are the first label's.
