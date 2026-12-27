@@ -5320,10 +5320,26 @@ void testDamagedPdbEntry(const fs::path &fixture)
     lost.filePath = engineFile;
     lost.playlists.clear();
     recorded.push_back(lost);
-    testing::plantBaseline(stick, d::baselineFrom(
-                                      recorded, tree, testing::FixtureSequence,
-                                      [&](const std::string &p) { return seabass::application::stickRelativePathOf(p, rootText); },
-                                      [](const std::string &p) { return seabass::application::normalizedPathKey(p); }));
+    const d::RekordboxBaseline planted = d::baselineFrom(
+        recorded, tree, testing::FixtureSequence,
+        [&](const std::string &p) { return seabass::application::stickRelativePathOf(p, rootText); },
+        [](const std::string &p) { return seabass::application::normalizedPathKey(p); });
+    testing::plantBaseline(stick, planted);
+    // The genres the record knows, every track's (#368): a save with a
+    // track left out forgets none of them (the review's R2).
+    std::map<seabass::infrastructure::local::GenreTrack, std::string> genresBefore;
+    for (const auto &row : planted.tracks) {
+        const auto t = std::find_if(recorded.begin(), recorded.end(), [&](const d::Track &x) {
+            return seabass::application::stickRelativePathOf(x.filePath, rootText) == row.stickRelativePath;
+        });
+        genresBefore[{row.pathKey, row.stickRelativePath}] = t == recorded.end() ? std::string() : t->genre;
+    }
+    {
+        std::string error;
+        const bool written = seabass::infrastructure::local::writeRekordboxBaselineGenres(
+            stick.root, genresBefore, [](const std::string &) {}, &error);
+        assert(written && "precondition: the record's genres planted");
+    }
 
     std::cout << "  damaging the entry of " << lostPath << "\n";
     const std::string wholeBytes = bytes;
@@ -5369,6 +5385,17 @@ void testDamagedPdbEntry(const fs::path &fixture)
     assert(engineAfter.size() >= engineBefore && "no track left Engine");
     assert(controller.errorMessage().isEmpty() && count(controller, "tracksToRemove") == 0
            && "and the analysis after the save offers none either");
+    const auto genresAfter = seabass::infrastructure::local::recordedGenres(
+        seabass::infrastructure::local::readRekordboxBaselineMore(stick.root));
+    std::size_t genresKept = 0;
+    for (const auto &[track, genre] : genresBefore) {
+        if (genresAfter.genreOf(track.first, track.second) == genre) {
+            ++genresKept;
+        }
+    }
+    std::cerr << "  genres recorded: " << genresBefore.size() << " before the save, " << genresKept
+              << " of them after it\n";
+    assert(genresKept == genresBefore.size() && "a save with a track left out forgets no recorded genre");
     std::cout << "case 25a (#508: a damaged track entry with a record: Sync reads on and offers no removal) OK\n";
 
     // The next export reads whole again, and nothing changed since: the
