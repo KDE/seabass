@@ -1020,9 +1020,12 @@ int main(int argc, char **argv)
                 holds = false;
                 let = true;
                 if (writes) {
+                    // Never the byte that is there: an encrypted page ends
+                    // in a checksum, so any one value is there now and then.
+                    const char last = read(library.db).back();
                     std::fstream db(library.db, std::ios::in | std::ios::out | std::ios::binary);
                     db.seekp(-1, std::ios::end);
-                    db.put('!');
+                    db.put(static_cast<char>(last ^ 1));
                     db.close();
                     theirs = read(library.db);
                 }
