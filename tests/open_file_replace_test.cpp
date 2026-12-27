@@ -129,6 +129,14 @@ private:
     std::thread m_close;
 };
 
+// A log SQLite would play into the database beside it: a journal is one by
+// its first bytes only.
+std::string logBytes(const fs::path &log, const std::string &text)
+{
+    static const std::string Magic("\xd9\xd5\x05\xf9\x20\xa1\x63\xd7", 8);
+    return (pathToUtf8(log).ends_with("-journal") ? Magic : std::string()) + text;
+}
+
 // Another program that shares `held` with nobody for `time`, and writes
 // "theirs" into `changes` after 300 ms, when there is one. On Windows it
 // really has the file, and writes it through its own handle.
@@ -140,8 +148,9 @@ public:
     // save slowed by a loaded machine may look later than any time from
     // the start, and a change made before Seabass looks at all is not one
     // it can tell from its own.
+    // `itsLog`: a log it writes as well, right before `changes`.
     HeldAndChanged(const fs::path &held, const fs::path &changes, std::chrono::milliseconds time = 800ms,
-                   bool fromFirstAsk = false)
+                   bool fromFirstAsk = false, const fs::path &itsLog = {})
         : m_asked(!fromFirstAsk)
     {
 #if defined(_WIN32)
@@ -171,7 +180,7 @@ public:
         };
         infrastructure::fileIsOpenForTesting() = answer;
         infrastructure::fileIsUnreadableForTesting() = answer;
-        m_thread = std::thread([this, held, changes, time] {
+        m_thread = std::thread([this, held, changes, time, itsLog] {
             while (!m_asked && !m_stop) {
                 std::this_thread::sleep_for(5ms);
             }
@@ -180,6 +189,9 @@ public:
                 return;
             }
             std::this_thread::sleep_for(300ms);
+            if (!itsLog.empty()) {
+                write(itsLog, logBytes(itsLog, "their log"));
+            }
             if (changes == held) {
                 writeHeld(held);
             } else if (!changes.empty()) {
@@ -1336,6 +1348,45 @@ int main()
             check(!fs::exists(wal), "the log put back before that is not left beside it");
         } else {
             check(read(wal) == "wal after" && read(shm) == "shm", "with the log it had at the time");
+        }
+    }
+    // The rollback's on FAT, whose time does not tell a write for two
+    // seconds: a held m.db cannot be read then, so its log is still under
+    // its own name when m.db turns out to be theirs. It is ours and goes
+    // aside; a log they wrote themselves stays theirs. With no step the time
+    // tells at once, and it ends the same.
+    // `refused`: SQLite's settling fails at once, so m.db is still held at the
+    // last resort; else the read of it for a copy waits until it is let go.
+    for (const auto &[oneStep, refused] : {std::pair{true, true}, std::pair{true, false}, std::pair{false, true}, std::pair{false, false}}) {
+        for (const char *suffix : {"-wal", "-journal"}) {
+            for (const bool theirOwn : {false, true}) {
+                const std::string what = std::string("theirs in the rollback") + (oneStep ? ", in one step" : "") + (refused ? ", not settled, " : ", ") + suffix
+                                         + (theirOwn ? ", with a log of their own" : "");
+                std::optional<testing::OneTimeStep> step;
+                if (oneStep) {
+                    step.emplace(1s);
+                }
+                const Stick stick("theirs_and_our_log");
+                const fs::path log = pathFromUtf8(pathToUtf8(stick.db) + suffix);
+                write(log, logBytes(log, "log before"));
+                infrastructure::backup::FilesystemBackupStore::setSettleHooksForTesting({}, {}, refused);
+                std::unique_ptr<HeldAndChanged> other;
+                const SaveLoopResult result = stick.save({change(stick.db, [&](SaveContext &) {
+                    (void)writes(log, logBytes(log, "log after"));
+                    (void)writes(stick.db, "db after");
+                    other = std::make_unique<HeldAndChanged>(stick.db, stick.db, 800ms, true, theirOwn ? log : fs::path());
+                    return ChangeOutcome::failure("refused on purpose");
+                })});
+                other.reset();
+                infrastructure::backup::FilesystemBackupStore::setSettleHooksForTesting({}, {}, false);
+                check(read(stick.db) == "theirs", what + ": m.db stays theirs");
+                if (theirOwn) {
+                    check(fs::exists(log) && read(log) == logBytes(log, "their log"), what + ": and so does their log");
+                } else {
+                    check(!fs::exists(log), what + ": ours is not left beside it");
+                }
+                leftToThem(stick, result, "the Engine library", what);
+            }
         }
     }
     // A stick that goes while the save waits for export.pdb, with m.db

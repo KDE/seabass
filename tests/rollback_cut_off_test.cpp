@@ -1057,6 +1057,83 @@ int main(int argc, char **argv)
             }
             std::cout << what << " done\n";
         }
+        // 17. The same while the content is written beside a database whose
+        //     log SQLite could not settle: the other program puts a database
+        //     of its own there. Our log beside it would be played into it by
+        //     the next program that opens it. `early`: it has the database
+        //     from before Seabass first looks at it, and lets go before
+        //     Seabass asks.
+        for (const auto &[inOneStep, early] : {std::pair{true, false}, std::pair{false, false}, std::pair{true, true}, std::pair{false, true}}) {
+            const std::string what = "case 17 " + kind(encrypted) + (inOneStep ? ", in one step" : "") + (early ? ", held early" : "");
+            const Library library = makeLibrary(scratch / ("seventeen-" + kind(encrypted)), encrypted);
+            const fs::path own = scratch / "seventeen-theirs" / library.db.filename();
+            write(own, read(library.db));
+            {
+                Connection other(own, encrypted);
+                other.db.exec("INSERT INTO t VALUES (9001, 'theirs', 'x');");
+                if (early) {
+                    // Of another size: with no time to go by, that is all
+                    // that tells for one held at the first look.
+                    other.db.exec("CREATE TABLE more AS SELECT hex(zeroblob(50000)) AS filler;");
+                }
+            }
+            const std::string theirs = read(own);
+            check(!fs::exists(beside(own, "-wal")), what + ": theirs is whole in one file");
+            const Found alone = openedByAPlayer(own, encrypted);
+            std::optional<testing::OneTimeStep> step;
+            if (inOneStep) {
+                step.emplace(std::chrono::seconds(1));
+            }
+            std::atomic<bool> holds{false};
+            bool let = false;
+            Cuts cuts(library);
+            if (early) {
+                FilesystemBackupStore::setSettleHooksForTesting([&](const std::string &) { holds = !let; }, {}, true);
+            } else {
+                cuts.settling(true);
+            }
+            infrastructure::fileIsUnreadableForTesting() = [&](const std::string &file) {
+                return holds && pathFromUtf8(file) == library.db;
+            };
+            infrastructure::fileIsOpenForTesting() = [&](const std::string &file) {
+                if (!holds || pathFromUtf8(file) != library.db) {
+                    return false;
+                }
+                if (early) {
+                    return true;
+                }
+                holds = false;
+                let = true;
+                write(library.db, theirs);
+                return true;
+            };
+            infrastructure::setDurableStepFailureForTests([&](const std::string &path, infrastructure::DurableStep) {
+                if (let || path.find(".seabass-restored") == std::string::npos) {
+                    return 0;
+                }
+                holds = !early;
+                if (early) {
+                    let = true;
+                    write(library.db, theirs);
+                }
+                return 0;
+            });
+            const Ran ran = save(library, twoChangesLeavingTheLog(library, cuts));
+            infrastructure::fileIsUnreadableForTesting() = nullptr;
+            infrastructure::fileIsOpenForTesting() = nullptr;
+            infrastructure::setDurableStepFailureForTests(nullptr);
+            const std::string said = ran.result.error.toStdString();
+            check(let, what + ": the other program wrote it");
+            check(!fs::exists(beside(library.db, "-wal")), what + ": our log is not beside it");
+            const Found found = openedByAPlayer(library.db, encrypted);
+            std::cout << "  " << what << ": " << (found.problem.empty() ? found.rows : "DAMAGED (" + found.problem + ")")
+                      << "; said: " << said << "\n";
+            check(alone.problem.empty() && alone.rows.find("theirs:1:") != std::string::npos && found.problem.empty()
+                      && found.rows == alone.rows,
+                  what + ": it reads as theirs, with no row of ours: " + found.rows + found.problem);
+            check(said.find("another program") != std::string::npos, what + ": and that is said: " + said);
+            std::cout << what << " done\n";
+        }
         // 12. SQLite refused, and the log can no longer be looked at.
         {
             const std::string what = "case 12 " + kind(encrypted);
