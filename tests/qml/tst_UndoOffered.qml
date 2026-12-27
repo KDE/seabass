@@ -147,6 +147,7 @@ TestCase {
             property string errorMessage: ""
             property string statusMessage: ""
             property string introText: ""
+            property string tracksLeftOutNote: ""
             readonly property var legendTexts: ({})
             signal scanCancelled()
             function analyze() {}
