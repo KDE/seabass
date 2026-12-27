@@ -2765,6 +2765,20 @@ void ScanController::setErrorMessage(const QString &message, bool accessDenied, 
     emit errorMessageChanged();
 }
 
+QString ScanController::namesUnreadNote() const
+{
+    const auto unread = std::count_if(m_allTracks.begin(), m_allTracks.end(),
+                                      [](const domain::Track &track) { return track.namesUnread; });
+    if (unread == 0) {
+        return {};
+    }
+    return unread == 1 ? QStringLiteral("The artist, album or key of 1 track could not be read from export.pdb, so it "
+                                        "shows empty here. Export that track from rekordbox again to repair it.")
+                       : QStringLiteral("The artist, album or key of %1 tracks could not be read from export.pdb, so "
+                                        "they show empty here. Export those tracks from rekordbox again to repair it.")
+                             .arg(unread);
+}
+
 void ScanController::setPlaylistsRead(const QString &error)
 {
     const bool unreadable = !error.isEmpty();

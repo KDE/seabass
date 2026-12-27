@@ -306,6 +306,10 @@ class ScanController : public QObject
     Q_PROPERTY(bool playlistsUnreadable READ playlistsUnreadable NOTIFY playlistNamesChanged)
     // Why the playlists of the last scan could not be read.
     Q_PROPERTY(QString playlistReadError READ playlistReadError NOTIFY playlistNamesChanged)
+    // What Browse says of the last scan's tracks whose artist, album or key
+    // export.pdb could not read (Track::namesUnread, #506): how many, and
+    // what to do. Empty when there are none.
+    Q_PROPERTY(QString namesUnreadNote READ namesUnreadNote NOTIFY playlistNamesChanged)
     Q_PROPERTY(QVariantMap playlistTrackCounts READ playlistTrackCounts NOTIFY playlistNamesChanged)
     // The sidebar's tree: one row per playlist in playlistNames and per
     // folder, in the players' order, as {path, name, depth, folder, playlist,
@@ -402,6 +406,7 @@ public:
     QStringList playlistNames() const { return m_playlistNames; }
     bool playlistsUnreadable() const { return m_playlistsUnreadable; }
     QString playlistReadError() const { return m_playlistReadError; }
+    QString namesUnreadNote() const;
     QVariantMap playlistTrackCounts() const { return m_playlistTrackCounts; }
     QVariantList playlistTreeRows() const { return m_playlistTreeRows; }
     QStringList collapsedPlaylistFolders() const { return m_collapsedPlaylistFolders; }

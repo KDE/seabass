@@ -6265,6 +6265,21 @@ Page {
                         .arg(scanController.playlistReadError)
                 }
 
+                // Tracks whose artist, album or key export.pdb could not
+                // read (#506): counted where the other reading notes are.
+                IconLabel {
+                    objectName: "namesUnreadNotice"
+                    visible: scanController.namesUnreadNote.length > 0
+                    Layout.fillWidth: true
+                    Layout.leftMargin: Theme.tightSpacing
+                    Layout.rightMargin: Theme.tightSpacing
+                    Layout.bottomMargin: Theme.tightSpacing
+                    iconName: "dialog-warning"
+                    color: Theme.conflictText
+                    wrapMode: Text.WordWrap
+                    text: scanController.namesUnreadNote
+                }
+
                 PlaylistListView {
                     id: playlistSidebarList
                     objectName: "playlistList"
