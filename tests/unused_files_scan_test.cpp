@@ -22,6 +22,7 @@
 #include "fixture_copy.hpp"
 #include "infrastructure/cleanup/unused_files_scan.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "scratch_path.hpp"
 
 namespace fs = std::filesystem;
@@ -65,6 +66,35 @@ std::set<std::string> names(const UnusedFilesScan &scan)
     return out;
 }
 
+// A string of export.pdb overwritten, its text and all (#508): its header
+// made a long string's with a length no row holds, so the row's text does
+// not read, and the text itself garbled, so no scan of the bytes finds the
+// path in it either. The text must be in the file once, as a whole short
+// string. False when it is not.
+bool garbleString(std::string &bytes, const std::string &text)
+{
+    const std::size_t at = bytes.find(text);
+    if (at == std::string::npos || at == 0 || bytes.find(text, at + 1) != std::string::npos) {
+        return false;
+    }
+    const auto header = static_cast<unsigned char>(bytes[at - 1]);
+    if (header != (((text.size() + 1) * 2 + 1) & 0xff)) {
+        return false;
+    }
+    bytes[at - 1] = '\x40';
+    bytes[at] = '\x01';
+    bytes[at + 1] = '\0';
+    for (std::size_t i = at + 2; i < at + text.size(); ++i) {
+        bytes[i] = 'x';
+    }
+    return true;
+}
+
+std::string pioneerPart(const std::string &path)
+{
+    const std::size_t from = path.rfind("/PIONEER/");
+    return from == std::string::npos ? std::string() : path.substr(from);
+}
 
 }  // namespace
 
@@ -278,6 +308,74 @@ int main(int argc, char **argv)
             check(!refused.usable && refused.files.empty(), "a '%' in a live analysis path: nothing offered: " + refused.refusal);
             check(refused.refusal.find("not whole") != std::string::npos, "it is the cross-check that refuses: " + refused.refusal);
         }
+    }
+    // #508: a track's analysis path, its text overwritten. The row reads
+    // without it, so export.pdb names none of that track's files, and with
+    // only export.pdb on the stick they would be offered: the scan refuses.
+    // The same for a track whose artwork row does not read.
+    for (const bool artwork : {false, true}) {
+        const fs::path stick = fresh(artwork ? "garbled-artwork" : "garbled-analysis");
+        fs::remove(stick / "PIONEER" / "rekordbox" / "exportLibrary.db");
+        fs::remove(stick / "PIONEER" / "rekordbox" / "exportLibrary.db-wal");
+        fs::remove(stick / "PIONEER" / "rekordbox" / "exportLibrary.db-shm");
+        const fs::path pdb = stick / "PIONEER" / "rekordbox" / "export.pdb";
+        std::string bytes;
+        {
+            std::ifstream in(pdb, std::ios::binary);
+            bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        }
+        std::string garbled;
+        {
+            seabass::infrastructure::rekordbox::KaitaiRekordboxReader reader(seabass::pathToUtf8(stick / "PIONEER"));
+            for (const auto &track : reader.readAll()) {
+                const std::string path = pioneerPart(artwork ? track.artworkPath : track.analysisFile);
+                if (!path.empty() && garbleString(bytes, path)) {
+                    garbled = path;
+                    break;
+                }
+            }
+        }
+        check(!garbled.empty(), "a live path spelled once in export.pdb");
+        fs::remove(pdb);
+        put(pdb, bytes);
+        std::vector<std::string> files;
+        if (artwork) {
+            const std::string medium = garbled.substr(0, garbled.size() - 4) + "_m.jpg";
+            for (const std::string &file : {garbled, medium}) {
+                put(stick / file.substr(1), "art");
+                files.push_back(file.substr(1));
+            }
+        } else {
+            const std::string stem = garbled.substr(1, garbled.size() - 5);
+            for (const char *ext : {".DAT", ".EXT"}) {
+                if (fs::exists(stick / (stem + ext))) {
+                    files.push_back(stem + ext);
+                }
+            }
+            check(!files.empty(), "the track's analysis files are on the stick");
+        }
+        {
+            seabass::infrastructure::rekordbox::KaitaiRekordboxReader reader(seabass::pathToUtf8(stick / "PIONEER"));
+            reader.setTolerateDamagedEntries(true);
+            bool marked = false;
+            for (const auto &track : reader.readAll()) {
+                marked = marked || (artwork ? track.artworkUnread : track.cuesDamaged && track.analysisFile.empty());
+            }
+            check(marked, "the reader marks the track");
+            check(bytes.find(garbled.substr(9)) == std::string::npos, "the bytes no longer hold the path");
+        }
+        const UnusedFilesScan scan = scanOf(stick);
+        const std::set<std::string> offered = names(scan);
+        for (const std::string &file : files) {
+            check(offered.count(file) == 0, "a file of the track whose row does not name it is not offered: " + file);
+        }
+        const std::string expected = artwork
+            ? "A track's cover in export.pdb could not be read, because its entry is damaged, so which image "
+              "it uses is unknown. Nothing is offered. Export your library from rekordbox again."
+            : "A track's analysis path in export.pdb could not be read, because its entry is damaged, so "
+              "which files it uses is unknown. Nothing is offered. Export your library from rekordbox again.";
+        check(!scan.usable && scan.files.empty() && scan.refusal == expected,
+              std::string(artwork ? "artwork" : "analysis") + " unread: refused, saying so: " + scan.refusal);
     }
     // Backslashes in a path a source writes.
     {
