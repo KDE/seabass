@@ -9510,6 +9510,16 @@ target_link_libraries(rig_journal_state PRIVATE seabass_core)
 add_executable(rig_fake_dj tools/rig_fake_dj.cpp)
 set_target_properties(rig_fake_dj PROPERTIES OUTPUT_NAME rekordbox)
 
+# The held-open round (tools/rig-held-open.sh, #520), on Windows: a program
+# that has a library open as Engine DJ does, named "Engine DJ" for what
+# Seabass has to show, and the checks that ask Windows who has it.
+add_executable(rig_hold_library tools/rig_hold_library.cpp)
+set_target_properties(rig_hold_library PROPERTIES OUTPUT_NAME "Engine DJ")
+target_link_libraries(rig_hold_library PRIVATE SQLite::SQLite3)
+add_executable(rig_held_open tools/rig_held_open.cpp)
+target_include_directories(rig_held_open PRIVATE src)
+target_link_libraries(rig_held_open PRIVATE seabass_core SQLite::SQLite3)
+
 # Release rig: Manage Backups deletes one test archive -- refused while
 # another process is writing it, archive and journal gone afterwards.
 add_executable(rig_delete_backup tools/rig_delete_backup.cpp)
