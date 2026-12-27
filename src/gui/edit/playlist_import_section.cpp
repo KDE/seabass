@@ -5,6 +5,7 @@
 #include "gui/edit/playlist_import_section.hpp"
 
 #include "application/path_key.hpp"
+#include "application/playlist_name_rule.hpp"
 
 #include <algorithm>
 #include <map>
@@ -30,12 +31,13 @@ std::size_t depthOf(const std::string &file)
     return static_cast<std::size_t>(std::count_if(file.begin(), file.end(), separator));
 }
 
-// The stick's playlist editing compares a top-level name title for title,
-// byte for byte (playlistWhereaboutsByTitles: node.titles == titles), and
-// so does this: the dialog and the save never disagree.
+// The stick's playlist editing takes a name with its accent stored
+// another way for the same name (#512, application::comparePlaylistNames),
+// and so does this: the dialog and the save never disagree. Capitals
+// still make another name.
 std::string sameName(const std::string &name)
 {
-    return name;
+    return application::playlistNameKey(name);
 }
 
 // A file named " .m3u" or "...m3u" gives no name a person can read. The
@@ -151,7 +153,7 @@ PlaylistImportSection::PlaylistImportSection(std::vector<FoundPlaylist> found, s
     std::set<std::string> wanted;
     std::set<std::string> wantedOrOnStick;
     for (const StickPlaylistNode &node : m_stick) {
-        wantedOrOnStick.insert(node.name);
+        wantedOrOnStick.insert(sameName(node.name));
     }
     m_rows.reserve(found.size());
     m_baseNames.reserve(found.size());
@@ -164,11 +166,14 @@ PlaylistImportSection::PlaylistImportSection(std::vector<FoundPlaylist> found, s
         if (row.refusal.empty()) {
             // A number only this import needs is one the stick has not got
             // either: "Set (2)" never asks to be added to the stick's own.
-            row.wantedName = wanted.count(base) == 0 ? base : domain::uniquePlaylistName(base, wantedOrOnStick, sameName);
-            wanted.insert(row.wantedName);
-            wantedOrOnStick.insert(row.wantedName);
+            row.wantedName =
+                wanted.count(sameName(base)) == 0 ? base : domain::uniquePlaylistName(base, wantedOrOnStick, sameName);
+            wanted.insert(sameName(row.wantedName));
+            wantedOrOnStick.insert(sameName(row.wantedName));
             for (const StickPlaylistNode &node : m_stick) {
-                if (node.name == row.wantedName) {
+                // By the stick's own spelling: "Add the missing tracks"
+                // adds them to that one.
+                if (application::comparePlaylistNames(node.name, row.wantedName) == application::PlaylistNameMatch::Same) {
                     row.stickName = node.name;
                     row.stickNodeIsFolder = row.stickNodeIsFolder || node.folder;
                 }
@@ -189,11 +194,11 @@ void PlaylistImportSection::settle()
     ++m_settles;
     std::set<std::string> taken;
     for (const StickPlaylistNode &node : m_stick) {
-        taken.insert(node.name);
+        taken.insert(sameName(node.name));
     }
     for (const PlaylistImportRow &row : m_rows) {
         if (row.refusal.empty()) {
-            taken.insert(row.wantedName);
+            taken.insert(sameName(row.wantedName));
         }
     }
     for (std::size_t i = 0; i < m_rows.size(); ++i) {
@@ -204,7 +209,7 @@ void PlaylistImportSection::settle()
         row.alreadyOnStick = false;
         if (!row.stickName.empty()) {
             row.secondName = domain::uniquePlaylistName(m_baseNames[i], taken, sameName);
-            taken.insert(row.secondName);
+            taken.insert(sameName(row.secondName));
             const auto contents = m_stickContents.find(row.stickName);
             if (!row.stickNodeIsFolder && contents != m_stickContents.end() && !row.members.empty()) {
                 row.alreadyOnStick = std::all_of(row.members.begin(), row.members.end(), [&](const PlaylistImportMember &m) {

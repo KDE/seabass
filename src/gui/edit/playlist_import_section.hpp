@@ -30,8 +30,9 @@
 //
 // Names are compared as the stick's playlist editing compares them
 // ("There is already a playlist or folder that reads ..."): title for
-// title, byte for byte, folders counted; a name made from a file name is
-// composed first (NFC). Two kinds of clash are kept apart. Two files of
+// title, folders counted, a name with its accent stored another way the
+// same name (#512, application::comparePlaylistNames), capitals another
+// one; a name made from a file name is composed first (NFC). Two kinds of clash are kept apart. Two files of
 // one name in this import: the later becomes "Name (2)" by itself, with a
 // number the stick has not got either. A name the stick has already: the row asks "Add
 // the missing tracks to it" or "Make a second one: Name (2)", with no

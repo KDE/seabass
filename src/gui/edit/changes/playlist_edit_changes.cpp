@@ -3758,7 +3758,10 @@ QString CreatePlaylistChange::notNewNow(SaveContext &ctx, bool stagedStill) cons
     // person discards it before the folder is dropped again to answer it.
     const QString again = stagedStill ? QStringLiteral("Press Discard import, then drop the folder again")
                                       : QStringLiteral("Drop the folder again");
-    if (!where.having.isEmpty() || !where.spellingShared.isEmpty()) {
+    // Its name with the accent stored another way is its name too (#512).
+    const bool storedOtherwise = std::any_of(where.lookAlikes.begin(), where.lookAlikes.end(),
+                                             [](const PlaylistWhereabouts::LookAlike &alike) { return !alike.capitalsOnly; });
+    if (!where.having.isEmpty() || !where.spellingShared.isEmpty() || storedOtherwise) {
         return QStringLiteral("A playlist or folder called \"%1\" is on the stick now, made since the folder was "
                               "looked at, so nothing was written. %2 to choose what happens to it.")
             .arg(name, again);

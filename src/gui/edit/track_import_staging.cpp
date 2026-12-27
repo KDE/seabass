@@ -47,8 +47,12 @@ namespace
 // the stick, as stageTrackImport() asks it; empty when it can. Sets the
 // libraries the save makes it in, and which playlist it is for the save
 // to check again.
+// With `capitalsNote` (a found playlist, #461), a new one is asked about
+// names that look the same too (#512), and what to say of one that differs
+// only in capitals is set there.
 std::string playlistRefusal(const ImportPlaylist &playlist, const ImportTarget &target, QStringList &createdIn,
-                            OnlyPlaylist &only, const PlaylistTreesRead *trees = nullptr)
+                            OnlyPlaylist &only, const PlaylistTreesRead *trees = nullptr,
+                            std::string *capitalsNote = nullptr)
 {
     // With its titles, the playlist is found by them (#347): a title
     // may hold a "/", and another node may read as the same path.
@@ -93,6 +97,20 @@ std::string playlistRefusal(const ImportPlaylist &playlist, const ImportTarget &
         return "A playlist or folder called \"" + playlist.path
                + "\" is on the stick now, made since the folder was looked at. Drop the folder again to choose what "
                  "happens to it.";
+    }
+    // A found playlist made new is not made beside the stick's one of the
+    // same name stored another way, made since the look (which asks about
+    // it): its tracks would go to a second one that looks the same. One
+    // differing only in capitals is made, and the import says so.
+    if (capitalsNote && playlist.mustBeNew) {
+        if (std::string same = sameNameWords(where, "Drop the folder again to choose what happens to it.");
+            !same.empty()) {
+            return same;
+        }
+        *capitalsNote = capitalsOnlyWords(where, "\"" + playlist.path
+                                                     + "\" is made beside it when you Save. If you meant that one, "
+                                                       "discard this import, rename one of the two in Browse so they "
+                                                       "match, and drop the folder again.");
     }
     const bool makes = playlist.create || (playlist.createWhereMissing && !lacking.isEmpty());
     if (makes && !byTitles && playlist.path.find('/') != std::string::npos) {  // path-ok: a name with a slash is refused, never cut
@@ -188,9 +206,11 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
         foundTrees = &*treesRead;
     }
     std::vector<QStringList> foundCreatedIn(found.size());
+    std::vector<std::string> foundNotes(found.size());
     for (std::size_t i = 0; i < found.size(); ++i) {
         OnlyPlaylist byPath;
-        if (std::string why = playlistRefusal(found[i], target, foundCreatedIn[i], byPath, foundTrees); !why.empty()) {
+        if (std::string why = playlistRefusal(found[i], target, foundCreatedIn[i], byPath, foundTrees, &foundNotes[i]);
+            !why.empty()) {
             staged.refusal = std::move(why);
             return staged;
         }
@@ -575,6 +595,9 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
             appended.insert(appended.end(), adds.begin(), adds.end());
             staged.addedToPlaylist.insert(staged.addedToPlaylist.end(), onStickSources.begin(), onStickSources.end());
             staged.playlistsWritten.push_back(list.path);
+            if (!foundNotes[i].empty()) {
+                staged.note += (staged.note.empty() ? "" : " ") + foundNotes[i];
+            }
         }
         staged.changes.insert(staged.changes.end(), appended.begin(), appended.end());
         return true;
