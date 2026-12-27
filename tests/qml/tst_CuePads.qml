@@ -6,6 +6,7 @@ import QtQuick
 import QtQuick.Controls
 import QtTest
 import SeabassGui
+import "PixelScale.js" as PixelScale
 
 // The hot cue pads under the zoomed waveform (#102): a free pad pressed gets
 // a cue under the line, a taken one jumps, Q takes the cue to the beat, and
@@ -879,6 +880,95 @@ TestCase {
         compare(t.pad(6).toolTipText, "Set hot cue 6 under the line");
         if (screenshotDir && screenshotDir.length > 0) {
             grabImage(testCase).save(screenshotDir + "/cue-pads-states.png");
+        }
+    }
+
+    // The menu button's icon is as far in from the pad's right edge as the
+    // number is from its left (#498), in the ink drawn, and the button still
+    // reaches the edge. In a row of eight and on the narrow pads of two rows.
+    function test_menuIconGap_data() {
+        return [{tag: "wide", width: 1400, height: 800, columns: 8}, {tag: "narrow", width: 700, height: 500, columns: 4}];
+    }
+    function test_menuIconGap(data) {
+        const player = createTemporaryObject(playerComponent, testCase, {position: 60120});
+        // A long name, a loop with a name and a dot not saved, beside the rest.
+        const maps = testCase.padMaps().map((pad) => pad.pad === 6
+            ? Object.assign({}, pad, {state: "taken", name: "A rather long name for one pad", color: "#20c670", positionMs: 100050})
+            : pad.pad === 7 ? Object.assign({}, pad, {state: "loop", name: "Build", positionMs: 120050, unsaved: true,
+                                                      change: "Hot cue 7 renamed"})
+            : pad);
+        const pads = createTemporaryObject(padsComponent, testCase, {pads: maps});
+        const w = createTemporaryObject(windowComponent, testCase, {width: data.width, height: data.height, player: player,
+                                                                      pads: pads});
+        w.requestActivate();
+        tryCompare(w, "active", true);
+        const popup = w.popup;
+        popup.openLoaded();
+        tryCompare(popup, "opened", true);
+        waitForPolish(w);
+        // No hover ring or tooltip on a pad.
+        mouseMove(w.contentItem, 1, 1);
+        waitForPolish(w);
+        compare(part(popup, "cuePadGrid").columns, data.columns);
+        // One grab of the whole window: grabImage() crops by an item's own x
+        // and y, which are not the window's for a pad in the popup.
+        const image = grabImage(w.contentItem);
+        if (screenshotDir && screenshotDir.length > 0) {
+            image.save(screenshotDir + "/cue-pads-menu-gap-" + data.tag + ".png");
+        }
+        const s = PixelScale.scale(image, w.contentItem);
+        for (const number of [1, 6, 7]) {
+            const pad = part(popup, "cuePad" + number);
+            const button = findChild(pad, "cuePadMenuButton");
+            verify(button.visible, "pad " + number + " has a menu");
+            compare(button.mapToItem(pad, button.width, 0).x, pad.width, "pad " + number + ": the button reaches the edge");
+            const at = pad.mapToItem(null, 0, 0);
+            const ground = pad.cueColor;
+            const ink = pad.ink;
+            const isInk = (c) => {
+                const fromInk = Math.abs(c.r - ink.r) + Math.abs(c.g - ink.g) + Math.abs(c.b - ink.b);
+                const fromGround = Math.abs(c.r - ground.r) + Math.abs(c.g - ground.g) + Math.abs(c.b - ground.b);
+                return fromInk < fromGround;
+            };
+            // Columns with ink in the middle third, where the number and the
+            // icon's lines are and the corners are not.
+            const left0 = Math.round(at.x * s);
+            const right0 = Math.round((at.x + pad.width) * s);
+            const top = Math.round((at.y + pad.height / 3) * s);
+            const bottom = Math.round((at.y + pad.height * 2 / 3) * s);
+            let first = -1;
+            let last = -1;
+            for (let x = left0; x < right0; ++x) {
+                for (let y = top; y < bottom; ++y) {
+                    if (isInk(image.pixel(x, y))) {
+                        first = first < 0 ? x : first;
+                        last = x;
+                        break;
+                    }
+                }
+            }
+            verify(first >= 0, "pad " + number + " has ink");
+            const left = (first - left0) / s;
+            const right = (right0 - 1 - last) / s;
+            verify(Math.abs(left - right) <= 1.5, "pad " + number + ": the number " + left + " px in from the left, the icon "
+                   + right + " px from the right");
+            verify(right >= Theme.tightSpacing - 0.5, "pad " + number + ": the icon " + right + " px from the edge");
+        }
+        // Nothing on a narrow pad goes over another part of it.
+        for (const number of [2, 4, 6, 7]) {
+            const pad = part(popup, "cuePad" + number);
+            const button = findChild(pad, "cuePadMenuButton");
+            const buttonLeft = button.mapToItem(pad, 0, 0).x;
+            const name = findChild(pad, "cuePadName");
+            verify(name.mapToItem(pad, name.width, 0).x <= buttonLeft + 0.5, "pad " + number + ": the name ends before the menu");
+            const dot = findChild(pad, "cuePadUnsavedDot");
+            if (dot.visible) {
+                verify(dot.mapToItem(pad, dot.width, 0).x <= buttonLeft + 0.5, "pad " + number + ": the dot is left of the menu");
+            }
+            const mark = findChild(pad, "cuePadLoopMark");
+            if (mark.visible) {
+                verify(mark.mapToItem(pad, mark.width, 0).x <= buttonLeft + 0.5, "pad " + number + ": the loop mark is left of the menu");
+            }
         }
     }
 
