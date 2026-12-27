@@ -55,7 +55,7 @@ struct SticksCompared
 };
 
 // What the main stick has otherwise than its backup. Writes neither: not for
-// the GUI thread.
+// the GUI thread. Throws std::runtime_error when one has no library.
 SticksCompared compareTwoSticks(const std::string &mainLibrary, const application::StickIdentity &mainStick,
                                 const std::string &backupLibrary, const application::StickIdentity &backupStick,
                                 application::ProgressReporter &progress, const application::CancellationToken &cancel);

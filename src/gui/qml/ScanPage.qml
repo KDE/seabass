@@ -8,6 +8,7 @@ import QtQuick.Dialogs
 import QtQuick.Layouts
 import QtQuick.Templates as T
 import SeabassGui
+import "common/OtherSticks.js" as OtherSticks
 import "common/SaveSummary.js" as SaveSummary
 
 Page {
@@ -59,38 +60,11 @@ Page {
     // two sticks may share one. Of those that do, name adds that place.
     // Asked when the playlist menu opens.
     function exportSticks() {
-        const sticks = root.mediaController?.sticks ?? null;
-        if (sticks === null) {
-            return [];
-        }
-        const others = [];
-        const count = sticks.rowCount();
-        for (let i = 0; i < count; ++i) {
-            const stick = sticks.get(i);
-            const rekordbox = stick.hasRekordbox ? (stick.rekordboxPath ?? "") : "";
-            const engine = stick.hasEngine ? (stick.enginePath ?? "") : "";
-            const same = (rekordbox.length > 0 && rekordbox === root.rekordboxPath)
-                || (engine.length > 0 && engine === root.enginePath);
-            if (same || stick.isBrowsedBackup) {
-                continue;
-            }
-            const place = stick.mountPoint ?? "";
-            const other = {
-                key: [place, stick.devicePath ?? "", rekordbox, engine].find(id => id.length > 0) ?? "",
-                label: stick.label, name: stick.label, place: place,
-                rekordboxPath: rekordbox, enginePath: engine, libraryId: stick.libraryId ?? ""};
-            others.push({stick: stick, other: other});
-        }
-        const labels = others.map(entry => entry.other.label).concat([root.stickLabel]);
-        return others.map(({stick, other}) => {
-            if (other.label.length === 0) {
-                other.name = other.place.length > 0 ? other.place : qsTr("The other stick");
-            } else if (labels.filter(label => label === other.label).length > 1 && other.key.length > 0) {
-                other.name = qsTr("%1 (%2)").arg(other.label).arg(other.key);
-            }
-            other.refusal = root.exportRefusal(stick, other);
-            return other;
-        });
+        return OtherSticks.list(root.mediaController?.sticks ?? null, root.rekordboxPath, root.enginePath, root.stickLabel)
+            .map(({stick, other}) => {
+                other.refusal = root.exportRefusal(stick, other);
+                return other;
+            });
     }
     // Why no playlist can go to that stick, as one line; "" when it can.
     function exportRefusal(stick, other) {

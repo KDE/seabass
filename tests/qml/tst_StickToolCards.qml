@@ -200,10 +200,11 @@ TestCase {
             {tag: "sync without Engine", group: "sync", stick: {hasEngine: false, enginePath: ""},
              expected: ["Sync Cue Points", "Metadata", "Restore Metadata", "Create Engine Library"]},
             {tag: "backup", group: "backup", stick: {},
-             expected: ["Full Stick Backup", "Restore Backup", "Manage Backups", "Format USB Stick"]},
+             expected: ["Full Stick Backup", "Restore Backup", "Manage Backups", "Update Backup Stick", "Format USB Stick"]},
             {tag: "backup with a newer copy elsewhere", group: "backup", stick: {},
              advice: {updateSource: spareUpdateSource()},
-             expected: ["Full Stick Backup", "Update Stick", "Restore Backup", "Manage Backups", "Format USB Stick"]},
+             expected: ["Full Stick Backup", "Update Stick", "Restore Backup", "Manage Backups",
+                        "Update Backup Stick", "Format USB Stick"]},
             {tag: "backup of an empty stick", group: "backup", stick: {hasRekordbox: false, hasEngine: false},
              advice: {cloneSource: mainCloneSource(true)},
              expected: ["Restore Backup", "Create Backup USB Stick", "Create Libraries", "Format USB Stick"]},
@@ -300,6 +301,7 @@ TestCase {
             {tag: "Full Stick Backup", group: "backup", signalName: "fullStickBackupRequested", args: main},
             {tag: "Restore Backup", group: "backup", signalName: "restoreStickBackupRequested",
              args: ["/media/MAIN", "/dev/sdb1", "", "MAIN"]},
+            {tag: "Update Backup Stick", group: "backup", signalName: "updateBackupStickRequested", args: main},
             {tag: "Manage Backups", group: "backup", signalName: "manageBackupsRequested", args: ["MAIN", ""]},
             {tag: "Metadata", group: "sync", signalName: "metadataBackupRequested",
              args: main.concat(["lib-main"])},
@@ -363,7 +365,7 @@ TestCase {
         const plain = {
             "explore": ["Browse Library", "Compare Playlists", "Library Statistics", "USB Stick Performance"],
             "sync": ["Metadata"],
-            "backup": ["Format USB Stick"],
+            "backup": ["Update Backup Stick", "Format USB Stick"],
         };
         // A newer copy elsewhere, so Update Stick is among the cards.
         const advice = {"/media/MAIN": makeAdvice({updateSource: spareUpdateSource()})};
@@ -575,9 +577,9 @@ TestCase {
         compare(spy.signalArguments[0][3], "/media/SPARE");
     }
 
-    // Two cards answer to the experimental setting, Beat Grids & Waveforms
-    // (since 2026-11-19) and Create Libraries (#367, below); every card that used to be gated is there with it
-    // off, Sync after Rekordbox Export since 2026-10-10 and Create Engine
+    // Three cards answer to the experimental setting: Beat Grids & Waveforms
+    // (since 2026-11-19), Create Libraries (#367) and Update Backup Stick
+    // (#348). Every card that used to be gated is there with it off, Sync after Rekordbox Export since 2026-10-10 and Create Engine
     // Library since 2026-11-19.
     function test_onlyTheExperimentalCardsAnswerToTheSetting() {
         const settings = fakeAppSettings();
@@ -596,6 +598,9 @@ TestCase {
                 compare(c.experimental, false, title + " must not be marked experimental");
             }
         }
+        compare(card(makeCards(stick, "backup", {}), "Update Backup Stick").experimental, true);
+        compare(card(makeCards(stick, "backup", {}, {appSettingsController: settings}), "Update Backup Stick").visible,
+                false, "Update Backup Stick is behind the setting");
         const off = makeCards(stick, "sync", {}, {appSettingsController: settings});
         compare(card(off, "Create Engine Library").visible, true, "Create Engine Library is out of the setting");
         // No Engine library on this stick: no Sync after Rekordbox Export.
@@ -937,7 +942,7 @@ TestCase {
         // updates a drive it does not have.
         const backup = makeCards(folder, "backup", {"/home/dj/restored": makeAdvice({updateSource: spareUpdateSource()})});
         compare(JSON.stringify(shownTitles(backup)),
-                JSON.stringify(["Full Stick Backup", "Manage Backups"]));
+                JSON.stringify(["Full Stick Backup", "Manage Backups", "Update Backup Stick"]));
         // A folder with no library has nothing to restore through either.
         const bare = makeCards(makeStick({isFolder: true, devicePath: "", hasRekordbox: false, hasEngine: false}),
                                "backup", {});
@@ -1336,6 +1341,8 @@ TestCase {
             {tag: "restore: clean up", job: "restore", group: "maintain", title: "Clean Up Duplicates",
              reason: restore + "Open it" + restoreWhen},
             {tag: "restore: manage backups", job: "restore", group: "backup", title: "Manage Backups",
+             reason: restore + "Open it" + restoreWhen},
+            {tag: "restore: update backup stick", job: "restore", group: "backup", title: "Update Backup Stick",
              reason: restore + "Open it" + restoreWhen},
             {tag: "backup: browse stays open", job: "backup", group: "explore", title: "Browse Library", reason: ""},
             {tag: "backup: sync stays open", job: "backup", group: "sync", title: "Sync Cue Points", reason: ""},

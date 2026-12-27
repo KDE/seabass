@@ -697,6 +697,8 @@ TestCase {
             {title: "Restore Backup", signalName: "restoreStickBackupRequested",
              args: ["/media/MAIN", "/dev/sdb1", "/b/MAIN.zip", "MAIN"]},
             {title: "Manage Backups", signalName: "manageBackupsRequested", args: ["MAIN", "/b/MAIN.zip"]},
+            {title: "Update Backup Stick", signalName: "updateBackupStickRequested",
+             args: ["MAIN", "/media/MAIN/PIONEER", "/media/MAIN/Engine Library"]},
         ];
         for (const c of cases) {
             const spy = createTemporaryObject(spyComponent, testCase, {target: page, signalName: c.signalName});
@@ -961,7 +963,7 @@ TestCase {
         }
         var writes = ["Full Stick Backup", "Update Stick", "Restore Backup", "Manage Backups", "Clean Up Duplicates", "Library Health", "Restore Metadata",
                       "Create Engine Library", "Sync Cue Points", "Sync after rekordbox Export", "Beat Grids & Waveforms",
-                      "Device Profile",
+                      "Device Profile", "Update Backup Stick",
                       "Format USB Stick"];
         for (var j = 0; j < writes.length; ++j) {
             var w = findCard(page, mp, writes[j]);
@@ -1292,7 +1294,7 @@ TestCase {
             explore: ["Browse Library", "Compare Playlists", "Library Statistics", "Device Profile",
                       "USB Stick Performance"],
             sync: ["Sync Cue Points", "Metadata", "Restore Metadata", "Create Engine Library"],
-            backup: ["Full Stick Backup", "Restore Backup", "Manage Backups", "Format USB Stick"],
+            backup: ["Full Stick Backup", "Restore Backup", "Manage Backups", "Update Backup Stick", "Format USB Stick"],
             maintain: ["Clean Up Duplicates", "Cues on Duplicate Copies", "Clean Up Stray Cues", "Align Cue Points", "Clean Up Recordings",
                        "Free Up Space", "Library Health"],
         };

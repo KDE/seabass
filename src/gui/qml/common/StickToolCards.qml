@@ -43,7 +43,7 @@ Item {
                      || root.showRestoreMetadata || root.showCreateEngine);
         case "backup":
             return !(root.showFullStickBackup || root.showUpdateStick || root.showRestoreBackup
-                     || root.showManageBackups || root.showCreateBackupStick || root.showCreateLibraries
+                     || root.showManageBackups || root.showUpdateBackupStick || root.showCreateBackupStick || root.showCreateLibraries
                      || root.showFormat);
         case "maintain":
             return !(root.showCleanUp || root.showLibraryHealth);
@@ -83,6 +83,7 @@ Item {
     signal manageBackupsRequested(string stickLabel, string currentArchivePath)
     signal formatUsbRequested()
     signal restoreStickBackupRequested(string mountPoint, string devicePath, string archivePath, string stickLabel)
+    signal updateBackupStickRequested(string stickLabel, string rekordboxPath, string enginePath)
     signal metadataBackupRequested(string stickLabel, string rekordboxPath, string enginePath, string libraryId)
     signal metadataRestoreRequested(string stickLabel, string rekordboxPath, string enginePath, string libraryId)
     signal cloneStickRequested(string sourceLabel, string sourceRekordboxPath, string sourceEnginePath,
@@ -271,6 +272,10 @@ Item {
     // local folder holds that the stick does not.
     readonly property bool showUpdateStick: root.writable && root.updateSource !== null && root.devicePath.length > 0
     readonly property bool showManageBackups: root.writable
+    // This stick against the one it is backed up on (#348). Experimental
+    // (docs/experimental-features.md): it only compares so far.
+    readonly property bool showUpdateBackupStick: root.writable
+        && root.appSettingsController.experimentalFeaturesEnabled === true
     readonly property bool showMetadataBackup: root.hasKnownLibrary
     readonly property bool showRestoreMetadata: root.writable
     // Only when another mounted stick has a library to copy onto this
@@ -833,6 +838,24 @@ Item {
                 enabled: root.restoreReason.length === 0
                 disabledReason: root.restoreReason
                 onClicked: root.manageBackupsRequested(root.label, root.currentArchivePath)
+            }
+            // Reads two sticks, writes neither: no lock and no write
+            // protection stands in its way.
+            ActionCard {
+                objectName: "updateBackupStickCard"
+                large: root.large
+                Layout.preferredWidth: grid.cellWidth
+                Layout.maximumWidth: grid.cellWidth
+                Layout.fillHeight: true
+                cardTitle: "Update Backup Stick"
+                cardSubtitle: "Compare this stick with the USB stick it is backed up on"
+                cardIcon: "exchange-positions"
+                experimental: true
+                experimentalFeaturesEnabled: root.appSettingsController.experimentalFeaturesEnabled
+                visible: root.group === "backup" && root.showUpdateBackupStick
+                enabled: root.restoreReason.length === 0
+                disabledReason: root.restoreReason
+                onClicked: root.updateBackupStickRequested(root.label, root.rekordboxPath, root.enginePath)
             }
             // Copying another mounted stick's live library onto this
             // empty one, through a fresh backup of it.

@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <exception>
 #include <set>
+#include <stdexcept>
 #include <system_error>
 #include <utility>
 
@@ -163,6 +164,12 @@ SticksCompared compareTwoSticks(const std::string &mainLibrary, const applicatio
     result.main = readStickToCompare(mainLibrary, progress, cancel);
     result.backup = readStickToCompare(backupLibrary, progress, cancel);
     cancel.throwIfCancelled();
+    // Two sticks with nothing on them would be alike.
+    for (const StickToCompare *stick : {&result.main, &result.backup}) {
+        if (stick->libraries.empty()) {
+            throw std::runtime_error("No library was found at " + stick->root + ".");
+        }
+    }
 
     result.note = infrastructure::local::readBackupStickNote(pathFromUtf8(result.backup.root), &result.noteTrouble,
                                                              &result.noteNewer);

@@ -1265,6 +1265,12 @@ ApplicationWindow {
                 rekordboxPath: rekordboxPath,
                 mediaController: mediaCtrl,
             })
+            onUpdateBackupStickRequested: (stickLabel, rekordboxPath, enginePath) => stackView.push(updateBackupStickPageComponent, {
+                stickLabel: stickLabel,
+                rekordboxPath: rekordboxPath,
+                enginePath: enginePath,
+                mediaController: mediaCtrl,
+            })
             onLibrariesCreatorRequested: (stickLabel, mountPoint) => stackView.push(librariesCreatorPageComponent, {
                 stickLabel: stickLabel,
                 mountPoint: mountPoint,
@@ -1657,6 +1663,11 @@ ApplicationWindow {
     Component {
         id: librariesCreatorPageComponent
         LibrariesCreatorPage {}
+    }
+
+    Component {
+        id: updateBackupStickPageComponent
+        UpdateBackupStickPage {}
     }
 
     Component {

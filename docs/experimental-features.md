@@ -343,6 +343,16 @@ from day one.
   DJ, an AlphaTheta and a Denon player each load such a stick, empty and
   after an import, and the Denon player offers no import.
 
+- **Update Backup Stick** (added 2026-12-27, #348) — what a stick has
+  otherwise than the stick it is backed up on: tracks, playlists, cue
+  points, beat grids and waveforms, ratings, comments and genres, in each
+  library both have. It reads the two sticks whole and writes neither;
+  there is no Save yet. Which stick a difference comes from it can only
+  tell once an update has left its note on the backup stick, so until then
+  it asks about most. A track whose file is missing, or whose name two
+  files share, is named and not compared, and the order of the playlists
+  among each other is not compared at all. Still owed: the update itself.
+
 - **Save as FLAC** (added 2026-11-26 as "Keep this recording", #147, Own
   Recordings step 3) — on Clean Up Recordings, a WAV the DJ hardware
   recorded onto the stick becomes a FLAC with artist, track name, album,

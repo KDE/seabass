@@ -107,6 +107,7 @@ set(SEABASS_GUI_QML_FILES
     qml/common/CoverUrl.js
     qml/common/RowWaveformUrl.js
     qml/common/HomeModel.js
+    qml/common/OtherSticks.js
     qml/common/SaveSummary.js
     qml/common/StackLeave.js
     qml/common/HomeRail.qml
@@ -214,6 +215,7 @@ set(SEABASS_GUI_QML_FILES
     qml/LibraryHealthHubPage.qml
     qml/StickStatisticsPage.qml
     qml/PlaylistDiffPage.qml
+    qml/UpdateBackupStickPage.qml
     qml/ExportPlaylistPage.qml
     qml/StickPerformancePage.qml
     qml/TreemapView.qml
@@ -364,6 +366,8 @@ set(SEABASS_GUI_SOURCES
     edit/track_import_prepare.cpp
     edit/playlist_export_prepare.hpp
     edit/playlist_export_prepare.cpp
+    edit/sticks_compared.hpp
+    edit/sticks_compared.cpp
     edit/track_delete_plan.hpp
     edit/track_delete_plan.cpp
     edit/track_reanalysis_prepare.hpp
@@ -386,6 +390,8 @@ set(SEABASS_GUI_SOURCES
     stick_statistics_controller.cpp
     playlist_diff_controller.hpp
     playlist_diff_controller.cpp
+    backup_update_controller.hpp
+    backup_update_controller.cpp
     stick_performance_controller.hpp
     stick_performance_controller.cpp
     engine_library_creator_controller.hpp

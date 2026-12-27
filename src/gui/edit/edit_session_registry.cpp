@@ -1338,6 +1338,21 @@ QString EditSessionRegistry::strongStickIdentityAt(const QString &stickRoot)
     return probed.strong ? probed.id : QString();
 }
 
+application::StickIdentity EditSessionRegistry::stickIdentityAt(const QString &stickRoot) const
+{
+    if (const auto &probe = stickIdentityProbe(); probe && !stickRoot.isEmpty()) {
+        application::StickIdentity identity;
+        if (const ProbedIdentity probed = probe(stickRoot); probed.strong) {
+            identity.filesystemUuid = probed.id.toStdString();
+        }
+        return identity;
+    }
+    if (stickRoot.isEmpty() || !m_mediaController) {
+        return {};
+    }
+    return m_mediaController->lastKnownIdentity(stickRoot.toStdString()).value_or(application::StickIdentity{});
+}
+
 QVariantMap EditSessionRegistry::unfinishedRestoreAt(const QString &mountPoint)
 {
     const QString id = strongStickIdentityAt(mountPoint);
@@ -2120,6 +2135,14 @@ QString EditSessionRegistry::libraryReadRefusal(const QString &root) const
                                       "backup. Nothing was written: save again when the backup is done, or press "
                                       "Cancel on the Metadata Backup page first.")
                     .arg(stick);
+            }
+            if (reads.reader == LibraryReader::BackupCompare) {
+                const QString name = jobStickName(root);
+                return QStringLiteral("Not saved: Seabass is reading %1 right now to compare it with another stick, and "
+                                      "a write to it now would mix the stick before and after in that. Nothing was "
+                                      "written: save again when the comparison is there, or close Update Backup Stick "
+                                      "first.")
+                    .arg(name.isEmpty() ? QStringLiteral("the stick") : name);
             }
             QString reader = stickNameFor(reads.readerId, reads.readerLabel);
             if (reads.reader == LibraryReader::ExportPrepare) {

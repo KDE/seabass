@@ -461,6 +461,7 @@ Page {
     signal syncRequested(string stickLabel, string rekordboxPath, string enginePath)
     // The stick card's "Engine needs syncing" badge: Sync after Rekordbox
     // Export for this stick.
+    signal updateBackupStickRequested(string stickLabel, string rekordboxPath, string enginePath)
     signal rekordboxExportSyncRequested(string stickLabel, string rekordboxPath, string enginePath)
     // Sync's Beat Grids & Waveforms card.
     signal beatGridsWaveformsRequested(string stickLabel, string rekordboxPath, string enginePath)
@@ -892,6 +893,8 @@ Page {
                                 root.beatGridsWaveformsRequested(stickLabel, rekordboxPath, enginePath)
                             onFullStickBackupRequested: (stickLabel, rekordboxPath, enginePath) =>
                                 root.fullStickBackupRequested(stickLabel, rekordboxPath, enginePath)
+                            onUpdateBackupStickRequested: (stickLabel, rekordboxPath, enginePath) =>
+                                root.updateBackupStickRequested(stickLabel, rekordboxPath, enginePath)
                             onManageBackupsRequested: (stickLabel, currentArchivePath) =>
                                 root.manageBackupsRequested(stickLabel, currentArchivePath)
                             onFormatUsbRequested: root.formatUsbRequested()

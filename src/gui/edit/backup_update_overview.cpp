@@ -233,7 +233,7 @@ private:
             file = m_backup.fileAt(placeOnB);
         }
         if (file == nullptr || file->title.empty()) {
-            return place.substr(place.rfind('/') + 1);
+            return place.substr(place.rfind('/') + 1);  // path-ok: a file's path
         }
         return file->artist.empty() ? file->title : file->artist + ": " + file->title;
     }
@@ -317,9 +317,9 @@ private:
         case Kind::MemoryCue:
             return one.cueOnA || one.cueOnB ? cueLine(one) : std::string();
         case Kind::Grid:
-            return "Another beat grid";
+            return analysisLine("beat grid", "Another beat grid", a ? a->grid : std::nullopt, b ? b->grid : std::nullopt);
         case Kind::Waveforms:
-            return "Other waveforms";
+            return analysisLine("waveforms", "Other waveforms", a ? a->waveforms : std::nullopt, b ? b->waveforms : std::nullopt);
         case Kind::Playlist: {
             const bool onMain = one.verdict != Verdict::RemovedOnA && one.verdict != Verdict::BackupsOwn;
             const domain::ComparedPlaylist *playlist = onMain ? m_main.playlist(one.format, one.titles) : nullptr;
@@ -358,6 +358,16 @@ private:
         return text;
     }
 
+    // One stick may have none at all.
+    static std::string analysisLine(const std::string &what, const std::string &another, const std::optional<std::string> &onMain,
+                                    const std::optional<std::string> &onBackup)
+    {
+        if (onMain && onMain->empty()) {
+            return "No " + what + " on the main stick";
+        }
+        return onBackup && onBackup->empty() ? "No " + what + " on the backup stick" : another;
+    }
+
     static void finish(Row &row)
     {
         BackupUpdateRow &shown = row.shown;
@@ -380,6 +390,11 @@ private:
         // By the order of the reasons, each text once with all it is about.
         std::map<std::pair<int, std::string>, std::set<std::string>> texts;
         for (const auto &[place, why] : m_compared.paired.whyLeftOut) {
+            // A stick can have hundreds of these, and they are no question.
+            if (const domain::Track *file = m_main.fileAt(place); file != nullptr && !file->streamingSource.empty()) {
+                texts[{-2, "Streaming tracks are no files, so an update leaves them out."}].insert(nameOf(place, std::string()));
+                continue;
+            }
             texts[{-1, "Seabass cannot tell which track of the backup stick this is."}].insert(nameOf(place, std::string()) + " ("
                                                                                               + why + ")");
         }

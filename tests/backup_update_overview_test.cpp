@@ -181,6 +181,20 @@ int main()
                   && shown.groups[1].rows[0].ticked && text(&shown.groups[1].rows[0]) == "Somebody|Song one|Other waveforms",
               "questions come first, one for each thing, and take nothing else with them");
     }
+    for (const bool onMain : {true, false}) {
+        Made made;
+        domain::ComparedRow &with = (onMain ? made.compared.backup : made.compared.main).libraries["engine"].rows[0];
+        domain::ComparedRow &without = (onMain ? made.compared.main : made.compared.backup).libraries["engine"].rows[0];
+        with.grid = with.waveforms = "digest";
+        without.grid = without.waveforms = "";
+        made.add(Kind::Grid, Verdict::TakeFromA, "engine", "one");
+        made.add(Kind::Waveforms, Verdict::TakeFromA, "engine", "one");
+        const auto shown = made.shown();
+        const std::string stick = onMain ? "main stick" : "backup stick";
+        const std::string said = text(onlyRow(shown, Group::Analysis));
+        check(said == "Somebody|Song one|No beat grid on the " + stick + "|No waveforms on the " + stick,
+              "a stick without an analysis is said to have none: " + said);
+    }
     {
         Made made;
         for (const char *format : {"rekordbox", "engine"}) {
@@ -259,6 +273,8 @@ int main()
     {
         Made made;
         made.compared.paired.whyLeftOut[Made::place("one")] = "the same name, but another size";
+        made.compared.paired.whyLeftOut[Made::place("five")] = "a streaming track, which is no file to copy";
+        made.compared.main.files[4].streamingSource = "Beatport";
         made.compared.main.inDoubt[Made::place("two")] = "its file is not on the stick";
         const auto say = [&made](NotCompared::Reason reason, const std::string &format, const std::string &name) {
             NotCompared one;
@@ -271,11 +287,13 @@ int main()
         say(NotCompared::Reason::FileInDoubt, "rekordbox", "two");
         say(NotCompared::Reason::LibraryUnreadable, "onelibrary", "");
         const auto shown = made.shown();
-        check(shown.notCompared.size() == 3
-                  && shown.notCompared[0].names == std::vector<std::string>{"Somebody: Song one (the same name, but another size)"}
-                  && shown.notCompared[1].text == "The OneLibrary library cannot be read on one of the sticks, so nothing in it is compared."
-                  && shown.notCompared[1].names.empty() && shown.notCompared[2].text == "On the main stick: its file is not on the stick"
-                  && shown.notCompared[2].names == std::vector<std::string>{"Somebody: Song two"},
+        check(shown.notCompared.size() == 4
+                  && shown.notCompared[0].text == "Streaming tracks are no files, so an update leaves them out."
+                  && shown.notCompared[0].names == std::vector<std::string>{"Somebody: Song five"}
+                  && shown.notCompared[1].names == std::vector<std::string>{"Somebody: Song one (the same name, but another size)"}
+                  && shown.notCompared[2].text == "The OneLibrary library cannot be read on one of the sticks, so nothing in it is compared."
+                  && shown.notCompared[2].names.empty() && shown.notCompared[3].text == "On the main stick: its file is not on the stick"
+                  && shown.notCompared[3].names == std::vector<std::string>{"Somebody: Song two"},
               "what is not compared is said once, with why");
         check(!shown.hasNote && shown.noteTrouble.empty(), "no note is no trouble");
         made.compared.noteTrouble = "zlib code -3";

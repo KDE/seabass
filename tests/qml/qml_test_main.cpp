@@ -92,6 +92,8 @@
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "gui/edit/save_context.hpp"
+#include "gui/edit/sticks_compared.hpp"
+#include "infrastructure/local/backup_stick_note_file.hpp"
 #include "gui/edit/save_loop.hpp"
 #include "application/ports/cancellation_token.hpp"
 #include "gui/sync_controller.hpp"
@@ -1205,6 +1207,81 @@ public:
             return static_cast<bool>(out);
         }
         return false;
+    }
+
+    // stickCopy() with a stand-in file for each song its libraries name:
+    // the fixture has no audio. Two such copies are two sticks alike.
+    Q_INVOKABLE QString stickCopyWithSongs(const QString &fixtureRoot)
+    {
+        const QString stick = stickCopy(fixtureRoot);
+        if (stick.isEmpty()) {
+            return {};
+        }
+        try {
+            const auto read = seabass::gui::readStickToCompare((stick + QStringLiteral("/PIONEER")).toStdString(),
+                                                               seabass::application::NullProgressReporter::instance(),
+                                                               seabass::application::CancellationToken::none());
+            std::size_t bytes = 1000;
+            for (const seabass::domain::Track &song : read.files) {
+                if (!song.filePath.starts_with(read.root + "/") || !song.streamingSource.empty()) {
+                    continue;
+                }
+                const auto file = seabass::pathFromUtf8(song.filePath);
+                std::filesystem::create_directories(file.parent_path());
+                std::ofstream(file, std::ios::binary) << std::string(++bytes, 'a');
+            }
+        } catch (const std::exception &e) {
+            qWarning() << "stickCopyWithSongs:" << e.what();
+            return {};
+        }
+        forgetCatalogs(stick);
+        return stick;
+    }
+
+    // Runs `sql` on a stick copy's Engine library, as another program would.
+    Q_INVOKABLE bool changeEngineLibrary(const QString &stickRoot, const QString &sql)
+    {
+        sqlite3 *db = nullptr;
+        const std::string file = (stickRoot + "/Engine Library/Database2/m.db").toStdString();
+        const bool ok = sqlite3_open_v2(file.c_str(), &db, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK
+            && sqlite3_exec(db, sql.toStdString().c_str(), nullptr, nullptr, nullptr) == SQLITE_OK;
+        if (!ok) {
+            qWarning() << "changeEngineLibrary:" << sqlite3_errmsg(db);
+        }
+        sqlite3_close(db);
+        forgetCatalogs(stickRoot);
+        return ok;
+    }
+
+    // Why a save of that stick would be refused now, as another reads it.
+    Q_INVOKABLE QString readRefusalOf(const QString &stickRoot) const
+    {
+        return seabass::gui::EditSessionRegistry::instance()->libraryReadRefusal(stickRoot);
+    }
+
+    // Leaves on `backup` the note an update from `main` would: what the two
+    // have in common as they are. The ids are the sticks' strong ones.
+    Q_INVOKABLE QString noteAnUpdate(const QString &main, const QString &mainId, const QString &backup,
+                                     const QString &backupId)
+    {
+        try {
+            seabass::application::BackupStickNote note;
+            note.mainStick.filesystemUuid = mainId.toStdString();
+            note.backup.filesystemUuid = backupId.toStdString();
+            note.updatedAtUnix = 1;
+            note.writer = "test";
+            note.inCommon = seabass::gui::compareTwoSticks((main + QStringLiteral("/PIONEER")).toStdString(), note.mainStick,
+                                                           (backup + QStringLiteral("/PIONEER")).toStdString(), note.backup,
+                                                           seabass::application::NullProgressReporter::instance(),
+                                                           seabass::application::CancellationToken::none())
+                                .comparison.inCommon;
+            std::string error;
+            seabass::infrastructure::local::writeBackupStickNote(seabass::gui::pathFromQString(backup), note,
+                                                                 [](const std::string &) {}, &error);
+            return QString::fromStdString(error);
+        } catch (const std::exception &e) {
+            return QString::fromUtf8(e.what());
+        }
     }
 
     // Gives export.pdb's track `trackId` on the stick at `stickRoot` the

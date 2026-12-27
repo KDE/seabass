@@ -24,6 +24,7 @@
 #include <string>
 
 #include "application/ports/library_edit_lock_store.hpp"
+#include "application/stick_identity.hpp"
 #include "gui/edit/library_edit_session.hpp"
 
 namespace seabass::gui
@@ -526,7 +527,7 @@ public:
     // is held (#371). Set and let go on the GUI thread, by the session.
     // `reader`: what reads them, which the refusal names. The token may
     // be let go on any thread: a worker's copy goes when the worker does.
-    enum class LibraryReader { Save, MetadataBackup, ExportPrepare };
+    enum class LibraryReader { Save, MetadataBackup, ExportPrepare, BackupCompare };
     std::shared_ptr<void> holdLibraryReads(const QStringList &paths, const QString &readerRoot,
                                            const QString &readerId, const QString &readerLabel,
                                            LibraryReader reader = LibraryReader::Save);
@@ -561,6 +562,9 @@ public:
     // fails open on empty: it refuses only on two strong ids that differ,
     // so a stick that cannot be told apart is never refused for it (#114).
     QString strongStickIdentityAt(const QString &stickRoot);
+    // All that is known of the stick at `stickRoot`, from the list; empty
+    // for one that is not on it.
+    application::StickIdentity stickIdentityAt(const QString &stickRoot) const;
     using StickIdentityProbe = std::function<ProbedIdentity(const QString &stickRoot)>;
     // Tests: stands in for the stick at a path, which in a test is a
     // folder on the developer's disk. Empty restores the real one.

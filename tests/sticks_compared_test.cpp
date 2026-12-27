@@ -26,6 +26,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <stdexcept>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -136,6 +137,16 @@ const StickDifference *only(const gui::SticksCompared &compared)
 void run(const fs::path &fixture)
 {
     TwoSticks sticks(fixture, "sticks_compared");
+
+    try {
+        gui::compareTwoSticks(sticks.a.engineUtf8(), stickNamed("A-1"), pathToUtf8(sticks.b.root / "gone" / "PIONEER"),
+                              stickNamed("B-2"), application::NullProgressReporter::instance(),
+                              application::CancellationToken::none());
+        check(false, "a stick with no library is an error");
+    } catch (const std::runtime_error &e) {
+        check(std::string(e.what()).starts_with("No library was found at "),
+              std::string("a stick with no library is an error: ") + e.what());
+    }
 
     // The fixture as it is: no song is there.
     gui::SticksCompared now = sticks.compare();
