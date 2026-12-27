@@ -5,6 +5,7 @@
 #include "gui/product_names.hpp"
 #include "gui/edit/changes/free_up_space_changes.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <exception>
@@ -12,6 +13,7 @@
 #include <map>
 #include <stdexcept>
 
+#include "application/path_key.hpp"
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/progress_reporter.hpp"
 #include "application/use_cases/fill_file_sizes.hpp"
@@ -399,6 +401,7 @@ ChangeOutcome DeletePendingFilesChange::apply(SaveContext &ctx)
     int failed = 0;
     std::uint64_t freed = 0;
     int otherNamed = 0;
+    int otherStillListed = 0;  // of those: the other file is on the list too
     QString firstFailure;
     QString firstOtherNamed;
     using Status = infrastructure::cleanup::PendingDeletionOutcome::Status;
@@ -427,6 +430,10 @@ ChangeOutcome DeletePendingFilesChange::apply(SaveContext &ctx)
                 break;
             case Status::OtherName:
                 ++otherNamed;
+                otherStillListed += std::any_of(listed.begin(), listed.end(), [&](const auto &entry) {
+                    return entry.filePath != outcome.entry.filePath
+                        && application::normalizedPathKey(entry.filePath) == application::normalizedPathKey(outcome.otherName);
+                }) ? 1 : 0;
                 if (firstOtherNamed.isEmpty()) {
                     firstOtherNamed = pathToQString(pathFromUtf8(outcome.entry.filePath).filename());
                 }
@@ -482,14 +489,25 @@ ChangeOutcome DeletePendingFilesChange::apply(SaveContext &ctx)
     }
     if (otherNamed == 1) {
         ctx.addSummaryNote(QStringLiteral("%1: the stick has a file whose name spells an accented letter differently. "
-                                          "Seabass can't tell whether it is the one you deleted, so it stays. Clean Up "
-                                          "Duplicates lists it if it's a copy of a track you still have.")
-                               .arg(firstOtherNamed));
+                                          "Seabass can't tell whether it is the one you deleted, so it stays. %2")
+                               .arg(firstOtherNamed,
+                                    otherStillListed == 1
+                                        ? QStringLiteral("Free Up Space still lists it.")
+                                        : QStringLiteral("Clean Up Duplicates lists it if it's a copy of a track you "
+                                                         "still have.")));
     } else if (otherNamed > 1) {
         ctx.addSummaryNote(QStringLiteral("%1 files, the first %2: the stick has files whose names spell an accented letter "
                                           "differently. Seabass can't tell whether they are the ones you deleted, so they "
-                                          "stay. Clean Up Duplicates lists those that are copies of a track you still have.")
-                               .arg(QString::number(otherNamed), firstOtherNamed));
+                                          "stay. %3")
+                               .arg(QString::number(otherNamed), firstOtherNamed,
+                                    otherStillListed == otherNamed
+                                        ? QStringLiteral("Free Up Space still lists them.")
+                                        : otherStillListed > 0
+                                        ? QStringLiteral("Free Up Space still lists %1 of them. Clean Up Duplicates "
+                                                         "lists the others that are copies of a track you still have.")
+                                              .arg(otherStillListed)
+                                        : QStringLiteral("Clean Up Duplicates lists those that are copies of a track you "
+                                                         "still have.")));
     }
     if (failed > 0) {
         ctx.addSummaryNote(QStringLiteral("%1 could not be deleted (%2) and %3 still on the stick and still listed. "
@@ -515,6 +533,11 @@ ChangeOutcome DeletePendingFilesChange::apply(SaveContext &ctx)
         ctx.addSummaryNote(QStringLiteral("The list of files waiting to be deleted could not be updated, so the "
                                           "deleted files may be listed again. Deleting them again clears them; "
                                           "nothing else was lost."));
+    } else if (!manifestNotUpdated.empty() && otherNamed > 0) {
+        ctx.addSummaryNote(QStringLiteral("The list of files waiting to be deleted could not be updated, so %1 still on "
+                                          "it. Nothing was lost. To clear %2, delete %2 there again.")
+                               .arg(otherNamed == 1 ? QStringLiteral("that name is") : QStringLiteral("those names are"),
+                                    otherNamed == 1 ? QStringLiteral("it") : QStringLiteral("them")));
     }
     // An entry cleared changed the list, which Undo puts back.
     return removed + otherNamed == 0 ? ChangeOutcome::skip() : ChangeOutcome::success();

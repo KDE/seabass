@@ -281,12 +281,6 @@ bool PendingDeletionManifest::readAll(std::vector<PendingDeletion> &result) cons
     return readFrom(in, result);
 }
 
-bool PendingDeletionManifest::isThere() const
-{
-    std::error_code ec;
-    return std::filesystem::exists(longPathSafe(pathFromUtf8(m_manifestPath)), ec);
-}
-
 bool PendingDeletionManifest::readFrom(std::istream &in, std::vector<PendingDeletion> &result)
 {
     std::string line;

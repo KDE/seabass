@@ -498,6 +498,37 @@ int main()
         outcomes = applyPendingDeletions(manifest.list(), pathToUtf8(root), manifest);
         assert(outcomes.size() == 1 && outcomes[0].status == PendingDeletionOutcome::Status::AlreadyAbsent);
         assert(manifest.list().empty());
+
+        // Both names on the list: the file is deleted by its own, whichever
+        // comes first, so nothing is left to say of the other.
+        for (const bool storedFirst : {false, true}) {
+            touch(stored);
+            manifest.append(makeEntry(pathToUtf8(storedFirst ? stored : listed)));
+            manifest.append(makeEntry(pathToUtf8(storedFirst ? listed : stored)));
+            outcomes = applyPendingDeletions(manifest.list(), pathToUtf8(root), manifest);
+            assert(outcomes.size() == 2 && !fs::exists(stored));
+            assert(outcomes[storedFirst ? 0 : 1].status == PendingDeletionOutcome::Status::Deleted);
+            assert(outcomes[storedFirst ? 1 : 0].status == PendingDeletionOutcome::Status::AlreadyAbsent);
+            assert(manifest.list().empty());
+        }
+
+        // There when it was first looked at, and deleted by another program
+        // during the wait: it is gone, and the other file is not it.
+        touch(stored);
+        touch(listed);
+        manifest.append(makeEntry(pathToUtf8(listed)));
+        seabass::infrastructure::fileIsOpenForTesting() = [&](const std::string &path) {
+            if (path == pathToUtf8(listed) && fs::exists(listed)) {
+                fs::remove(listed);
+                return true;
+            }
+            return false;
+        };
+        outcomes = applyPendingDeletions(manifest.list(), pathToUtf8(root), manifest);
+        seabass::infrastructure::fileIsOpenForTesting() = nullptr;
+        assert(outcomes.size() == 1 && outcomes[0].status == PendingDeletionOutcome::Status::AlreadyAbsent);
+        assert(fs::exists(stored) && manifest.list().empty());
+
         seabass::infrastructure::removeTreeBestEffort(root / "Contents");
         std::cout << "case: a file with its accent stored another way is left and its entry goes OK\n";
     }
@@ -631,7 +662,8 @@ int main()
         PendingDeletionManifest manifest(list);
         const std::string held = pathToUtf8(root / "Contents" / "held.mp3");
         const std::string playing = pathToUtf8(root / "Contents" / "playing.mp3");
-        for (const std::string &name : {held, playing}) {
+        const std::string keptOpen = pathToUtf8(root / "Contents" / "kept open.mp3");
+        for (const std::string &name : {held, playing, keptOpen}) {
             touch(pathFromUtf8(name));
             PendingDeletion entry;
             entry.filePath = name;
@@ -650,7 +682,7 @@ int main()
                 listAsked = listAsked.value_or(Clock::now());
                 return Clock::now() - *listAsked < std::chrono::milliseconds(700);
             }
-            return path == held || (path == playing && (!asked || Clock::now() - *asked < std::chrono::milliseconds(100)));
+            return path == held || path == keptOpen || (path == playing && (!asked || Clock::now() - *asked < std::chrono::milliseconds(100)));
         };
         std::string notUpdated;
         const auto outcomes = applyPendingDeletions(entries, pathToUtf8(root), manifest,
@@ -659,13 +691,16 @@ int main()
         seabass::infrastructure::letGoOfFile() = nullptr;
         seabass::infrastructure::fileIsOpenForTesting() = nullptr;
         everyEntryReportedOnce(entries, outcomes, false);
-        assert(outcomes.size() == 2);
+        assert(outcomes.size() == 3);
         assert(outcomes[0].status == Status::Failed && outcomes[0].failureReason == "another program has it open");
+        assert(outcomes[2].status == Status::Failed
+               && outcomes[2].failureReason == "it is still open, in Seabass or another program");
         assert(outcomes[1].status == Status::Deleted && "the player had let go of it");
         assert(!fs::exists(pathFromUtf8(playing)) && fs::exists(pathFromUtf8(held)));
         assert(listAsked && notUpdated.empty() && "the list has the save's own wait");
-        assert(manifest.list().size() == 1);
+        assert(manifest.list().size() == 2);
         fs::remove(pathFromUtf8(held));
+        fs::remove(pathFromUtf8(keptOpen));
     }
     std::cout << "case: with the time used up, the player's song still goes and the list is written OK\n";
 

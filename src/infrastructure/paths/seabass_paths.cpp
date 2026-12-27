@@ -479,6 +479,27 @@ OtherAccentForms otherAccentForms(const std::string &file, const std::string &st
     return found;
 }
 
+namespace
+{
+
+// Whether the stick `file` belongs to is in: the first folder on the way to
+// it is there, or the stick's list of files to delete. The root alone does
+// not tell: a stick pulled out can leave its empty mount folder.
+bool stickIsIn(const std::string &file, const std::string &stickRoot)
+{
+    const fs::path root = pathFromUtf8(stickRoot);
+    std::error_code ec;
+    if (!fs::is_directory(longPathSafe(root), ec)) {
+        return false;
+    }
+    const std::optional<std::string> below = spellingBelowStickRoot(stickRoot, file);
+    const fs::path way = below ? pathFromUtf8(below->substr(1)) : fs::path();
+    return (way.has_parent_path() && fs::is_directory(longPathSafe(root / *way.begin()), ec))
+        || fs::exists(longPathSafe(stickPendingDeletions(root)), ec);
+}
+
+}  // namespace
+
 IsItGone isItGone(const std::string &file, const std::string &stickRoot, FolderNames &folders)
 {
     using Answer = IsItGone::Answer;
@@ -506,6 +527,17 @@ IsItGone isItGone(const std::string &file, const std::string &stickRoot, FolderN
         return {Answer::CannotTell, {}, doubt.message()};
     }
     OtherAccentForms others = otherAccentForms(file, stickRoot, folders);
+    // A file of a stick that was pulled out is not gone. Looked at once more
+    // after that: the stick may be back since the first look.
+    if (!stickIsIn(file, stickRoot)) {
+        return {Answer::CannotTell, {}, "the stick was taken out"};
+    }
+    if (existsAsWindowsSaysIt(path, ec)) {
+        return {Answer::There, {}, {}};
+    }
+    if (ec) {
+        return {Answer::CannotTell, {}, "could not tell whether the file is still there: " + ec.message()};
+    }
     if (!others.files.empty()) {
         return {Answer::OtherName, std::move(others.files.front()), {}};
     }

@@ -244,8 +244,8 @@ struct IsItGone
         // Not there under this name, and another file's name differs only in
         // how an accented letter is written (otherAccentForms()): `other`.
         OtherName,
-        // `why`: the filesystem, a folder on the way, or a name this computer
-        // lists and cannot open (doubtAboutName()).
+        // `why`: the filesystem, a folder on the way, a name this computer
+        // lists and cannot open (doubtAboutName()), or the stick is out.
         CannotTell
     };
     Answer answer = Answer::CannotTell;

@@ -38,26 +38,6 @@ std::vector<PendingDeletionOutcome> applyPendingDeletions(const std::vector<Pend
     std::vector<PendingDeletionOutcome> outcomes;
     std::set<std::string> processed;
 
-    // A file that is not there is gone only while the stick is in: a pulled
-    // one has no file either, and its entry has to stay for the next time.
-    const auto lookFor = [&](const std::string &file, const fs::path &path, paths::FolderNames &folders) {
-        paths::IsItGone seen = paths::isItGone(file, stickRoot, folders);
-        if (seen.answer == Answer::Gone || seen.answer == Answer::OtherName) {
-            std::error_code ec;
-            const fs::path root = longPathSafe(pathFromUtf8(stickRoot));
-            const fs::path folder = path.parent_path();
-            const bool stickIsIn = fs::is_directory(root, ec)
-                && (manifest.isThere() || (folder != root && fs::is_directory(folder, ec)));
-            if (!stickIsIn) {
-                seen = {Answer::CannotTell, {}, "the stick was taken out"};
-            } else if (existsAsWindowsSaysIt(path, ec) || ec) {
-                // The stick was out at the first look and is back.
-                seen = {ec ? Answer::CannotTell : Answer::There, {}, ec.message()};
-            }
-        }
-        return seen;
-    };
-
     // The wait for open files ends with this block: the list below is
     // written under the save's own.
     {
@@ -109,7 +89,7 @@ std::vector<PendingDeletionOutcome> applyPendingDeletions(const std::vector<Pend
             }
 
             const fs::path path = longPathSafe(pathFromUtf8(entry.filePath));
-            paths::IsItGone seen = lookFor(entry.filePath, path, folders);
+            paths::IsItGone seen = paths::isItGone(entry.filePath, stickRoot, folders);
             if (seen.answer == Answer::There) {
                 if (const FoldersOnTheWay way = foldersOnTheWay(entry.filePath, stickRoot); way != FoldersOnTheWay::SticksOwn) {
                     // The spelling check above passes a path that leaves the
@@ -136,7 +116,7 @@ std::vector<PendingDeletionOutcome> applyPendingDeletions(const std::vector<Pend
                 const bool ended = retryWhileOpen(entry.filePath, [&] {
                     failure.clear();
                     paths::FolderNames asNow;
-                    seen = lookFor(entry.filePath, path, asNow);
+                    seen = paths::isItGone(entry.filePath, stickRoot, asNow);
                     return seen.answer == Answer::There ? removeEntry(entry.filePath, failure)
                                                         : seen.answer != Answer::CannotTell;
                 });
@@ -162,6 +142,9 @@ std::vector<PendingDeletionOutcome> applyPendingDeletions(const std::vector<Pend
                     }
                     return outcome;
                 }
+                // It was there and somebody else deleted it: gone, also where
+                // another file of almost its name is left.
+                seen.answer = Answer::Gone;
             }
             if (seen.answer == Answer::CannotTell) {
                 outcome.failureReason = std::move(seen.why);
@@ -206,7 +189,21 @@ std::vector<PendingDeletionOutcome> applyPendingDeletions(const std::vector<Pend
                 }
                 bool openAtOneTry = false;
                 outcomes[i] = deleteEntry(safeToDelete[i], asNow, openAtOneTry);
+                if (openAtOneTry) {
+                    outcomes[i].failureReason = "it is still open, in Seabass or another program";
+                }
             }
+        }
+    }
+
+    // The file left for its other name was on the list too, and is deleted:
+    // nothing stays.
+    paths::FolderNames asLeft;
+    for (PendingDeletionOutcome &outcome : outcomes) {
+        if (outcome.status == Status::OtherName
+            && paths::isItGone(outcome.otherName, stickRoot, asLeft).answer == Answer::Gone) {
+            outcome.status = Status::AlreadyAbsent;
+            outcome.otherName.clear();
         }
     }
 

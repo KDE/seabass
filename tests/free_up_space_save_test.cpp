@@ -1073,6 +1073,29 @@ int main(int argc, char **argv)
         check(listed(stick) == std::set<std::string>{onList}, label + "Undo brings the entry back, and not the deleted file's");
         registry->closeSession(libraryId);
     }
+    // The other file is on the list too and was not ticked: Clean Up
+    // Duplicates hides it, and Free Up Space is where it is found.
+    {
+        const Stick stick = freshStick(scratch, "STICK18C");
+        const std::string other = plantFile(stick.root / "Contents" / seabass::pathFromUtf8("Caf\xc3\xa9.mp3"));
+        const PendingDeletion ticked = entryFor(seabass::pathToUtf8(stick.root) + "/Contents/Cafe\xcc\x81.mp3");
+        PendingDeletionManifest manifest(seabass::pathToUtf8(stick.manifest), seabass::pathToUtf8(stick.root));
+        manifest.append(ticked);
+        manifest.append(entryFor(other));
+        const QString pioneer = pathToQString(stick.pioneer);
+        const QString libraryId = registry->libraryIdForPath(pioneer);
+        LibraryEditSession *session = registry->openSession(libraryId, QStringLiteral("STICK18C"), pioneer, QString());
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        check(session->stage(std::make_unique<DeletePendingFilesChange>(pioneer, std::vector<PendingDeletion>{ticked})),
+              "18, both listed: staged");
+        session->save();
+        const QString notes = waitForSave(finished).value("notes").toString();
+        check(fs::exists(seabass::pathFromUtf8(other)) && listed(stick) == std::set<std::string>{other},
+              "18, both listed: the file stays, and stays listed");
+        check(notes.contains(QStringLiteral("Free Up Space still lists it.")) && !notes.contains(QStringLiteral("Clean Up")),
+              "18, both listed: the summary names the page that shows it: " + notes.toStdString());
+        registry->closeSession(libraryId);
+    }
 
     // Case 19 (#501): the same of a kept original analysis, listed as one of
     // a track that is gone: its track is there, so the only copy stays.

@@ -8,12 +8,15 @@
 #include <cassert>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <optional>
 #include <string>
 
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+
+#include "scratch_path.hpp"
 
 namespace fs = std::filesystem;
 using namespace seabass::infrastructure::paths;
@@ -199,6 +202,44 @@ int main()
     assert(localRoot().filename() == "Seabass");
     assert(localRoot().is_absolute() || seabass::pathToUtf8(*localRoot().begin()) == ".");
     std::cout << "case 5 (the default local root is <home>/Seabass) OK\n";
+
+    // A file is gone only from a stick that is in: pulled out, also where its
+    // empty mount folder is left, nothing is known of it.
+    {
+        const fs::path root = seabass::testing::scratchRoot() / "seabass_paths_is_it_gone";
+        const fs::path away = seabass::pathFromUtf8(seabass::pathToUtf8(root) + "-away");
+        fs::remove_all(root);
+        fs::remove_all(away);
+        fs::create_directories(root / "Contents");
+        const std::string inFolder = seabass::pathToUtf8(root / "Contents" / "Artist" / "gone.mp3");
+        const std::string accented = seabass::pathToUtf8(root / "Contents" / seabass::pathFromUtf8("Caf\xc3\xa9.mp3"));
+        const std::string atTheRoot = seabass::pathToUtf8(root / "gone.mp3");
+        const auto answer = [&](const std::string &file) {
+            FolderNames folders;
+            return isItGone(file, seabass::pathToUtf8(root), folders);
+        };
+        using Answer = IsItGone::Answer;
+        assert(answer(inFolder).answer == Answer::Gone);
+        assert(answer(accented).answer == Answer::Gone);
+        // Nothing but the root to tell by, until the stick has its list.
+        assert(answer(atTheRoot).answer == Answer::CannotTell);
+        fs::create_directories(stickPendingDeletions(root).parent_path());
+        std::ofstream(stickPendingDeletions(root)) << "";
+        assert(answer(atTheRoot).answer == Answer::Gone);
+        fs::rename(root, away);
+        for (const bool emptyFolderLeft : {false, true}) {
+            if (emptyFolderLeft) {
+                fs::create_directories(root);
+            }
+            for (const std::string &file : {inFolder, accented, atTheRoot}) {
+                const IsItGone seen = answer(file);
+                assert(seen.answer == Answer::CannotTell && seen.why == "the stick was taken out");
+            }
+        }
+        fs::remove_all(root);
+        fs::remove_all(away);
+        std::cout << "case 6 (nothing is gone from a stick that was taken out) OK\n";
+    }
 
     std::cout << "all cases passed\n";
     return 0;
