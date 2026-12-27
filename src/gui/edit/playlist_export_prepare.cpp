@@ -713,6 +713,21 @@ std::string namesUnreadWarning(const std::vector<std::string> &titles)
            + "), so they may go to the other stick without them." + remedy;
 }
 
+std::string cuesUnreadWarning(const std::vector<std::string> &)
+{
+    return {};
+}
+
+std::string artworkUnreadWarning(const std::vector<std::string> &)
+{
+    return {};
+}
+
+std::string commentUnreadWarning(const std::vector<std::string> &)
+{
+    return {};
+}
+
 std::string engineCuesStayBehindWarning(const std::vector<std::string> &titles)
 {
     constexpr std::size_t Named = 10;

@@ -313,6 +313,13 @@ std::string engineCuesStayBehindWarning(const std::vector<std::string> &titles);
 // other stick may get them without those.
 std::string namesUnreadWarning(const std::vector<std::string> &titles);
 
+// The same of the tracks to copy whose cue points, cover or comment
+// export.pdb could not read (Track::cuesDamaged, ::artworkUnread,
+// ::commentUnread, #508).
+std::string cuesUnreadWarning(const std::vector<std::string> &titles);
+std::string artworkUnreadWarning(const std::vector<std::string> &titles);
+std::string commentUnreadWarning(const std::vector<std::string> &titles);
+
 // The libraries `formats` names ("rekordbox", "onelibrary", "engine"),
 // each as the page names it, joined by ", ".
 std::string librariesNamed(const std::vector<std::string> &formats);
