@@ -808,7 +808,6 @@ RekordboxBaseline nextBaseline(const RekordboxBaseline *previous, const std::vec
                                const std::function<std::string(const std::string &)> &pathKeyOf, BaselineGaps *gaps,
                                std::size_t tracksLeftOut)
 {
-    (void)tracksLeftOut;
     RekordboxBaseline next = baselineFrom(rekordboxNow, playlists, sequence, stickRelativeOf, pathKeyOf, gaps);
     if (previous) {
         next.engineUuid = previous->engineUuid;
@@ -860,6 +859,58 @@ RekordboxBaseline nextBaseline(const RekordboxBaseline *previous, const std::vec
     }
     for (const auto &[key, hash] : declined) {
         kept.insert(key);
+    }
+    if (previous && tracksLeftOut > 0) {
+        // Track entries were left out of this read (#508): any track the
+        // record has and the list lacks may be one of them, so the record
+        // keeps its row, its places and what was left out of a Sync about
+        // it. One really gone from rekordbox is then offered for removal at
+        // the next whole read, as nothing is while one is missing.
+        std::set<std::string> listed;
+        for (const auto &row : next.tracks) {
+            listed.insert(row.pathKey);
+        }
+        std::set<std::string> missing;
+        for (const auto &row : previous->tracks) {
+            if (!listed.contains(row.pathKey)) {
+                missing.insert(row.pathKey);
+            }
+        }
+        for (const auto &key : missing) {
+            kept.insert(trackItemKey(key));
+        }
+        for (const auto &playlist : previous->playlists) {
+            for (const auto &member : playlist.members) {
+                if (missing.contains(member)) {
+                    kept.insert(memberItemKey(playlist.id, member));
+                }
+            }
+        }
+        const std::string genreHead = genreItemKey({});
+        for (const auto &[key, hash] : previous->declined) {
+            const auto parsed = parseItemKey(key);
+            const std::string pathKey = parsed ? parsed->pathKey
+                : key.rfind(genreHead, 0) == 0 ? key.substr(genreHead.size())
+                                                : std::string();
+            if (!pathKey.empty() && missing.contains(pathKey)) {
+                kept.insert(key);
+            }
+        }
+    }
+    // A comment that did not read was not compared (#508): the record
+    // keeps the one it had, and its answer; a track it did not have is not
+    // recorded as having none.
+    for (const Track &track : rekordboxNow) {
+        if (!track.commentUnread) {
+            continue;
+        }
+        const std::string key = pathKeyOf(stickRelativeOf(track.filePath));
+        if (previous && previous->findTrack(key)) {
+            kept.insert(commentItemKey(key));
+        } else {
+            std::erase_if(next.tracks, [&](const BaselineTrack &t) { return t.pathKey == key; });
+            next.trackIndex.invalidate();
+        }
     }
     keepPreviousItems(next, previous, kept);
 
