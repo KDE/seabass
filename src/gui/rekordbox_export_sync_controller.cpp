@@ -1637,7 +1637,20 @@ qint64 RekordboxExportSyncController::currentSequence() const
 
 QString RekordboxExportSyncController::tracksLeftOutNote() const
 {
-    return {};
+    const std::size_t leftOut = m_analysis ? m_analysis->rekordboxTracksLeftOut : 0;
+    if (leftOut == 0) {
+        return {};
+    }
+    const QString remedy = QStringLiteral(" Export your library from rekordbox again.");
+    if (leftOut == 1) {
+        return QStringLiteral("1 track could not be read from export.pdb, because its entry is damaged, so this "
+                              "Sync leaves it out, and removes no track from Engine DJ until it reads.")
+            + remedy;
+    }
+    return QStringLiteral("%1 tracks could not be read from export.pdb, because their entries are damaged, so this "
+                          "Sync leaves them out, and removes no track from Engine DJ until they read.")
+               .arg(leftOut)
+        + remedy;
 }
 
 QString RekordboxExportSyncController::introText() const

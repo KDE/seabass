@@ -484,12 +484,26 @@ Page {
                         text: root.controller.proposalEmpty && root.controller.cuesDiffer
                             ? qsTr("The tracks and playlists in %1 match this stick's %2 library. Only cue points "
                               + "differ.").arg(FormatLabels.label("engine")).arg(FormatLabels.rekordbox)
+                            : root.controller.proposalEmpty && root.controller.tracksLeftOutNote.length > 0
+                            ? "Engine already matches what could be read of this stick's rekordbox library."
                             : root.controller.proposalEmpty && root.controller.hasBaseline
                             ? "This stick is in sync: Engine already matches its rekordbox library."
                             : root.controller.proposalEmpty
                             ? "Engine already matches this stick's rekordbox library."
                             : qsTr("%1 has changed the library on this stick. This page brings everything back "
                               + "in step with %2.").arg(FormatLabels.rekordbox).arg(FormatLabels.label("engine"))
+                    }
+
+                    // Track entries of a damaged export.pdb the analysis
+                    // left out (#508): counted, with what to do.
+                    IconLabel {
+                        objectName: "tracksLeftOutNotice"
+                        Layout.fillWidth: true
+                        visible: root.controller.analyzed && root.controller.tracksLeftOutNote.length > 0
+                        iconName: "dialog-warning"
+                        color: Theme.conflictText
+                        wrapMode: Text.WordWrap
+                        text: root.controller.tracksLeftOutNote
                     }
 
                     Label {
