@@ -22,6 +22,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <string>
 
 #include "gui/stick_backup_paths.hpp"
 #include "gui/edit/edit_session_registry.hpp"
@@ -1454,7 +1455,7 @@ void RestoreStickBackupController::applySummary(const RestoreSummary &s)
     // Said after the counts: files that only looked up to date, and the
     // covers on a restore that got as far as those.
     QString notesAfter;
-    for (const std::string &sentence : {application::repairedSentence(s), application::spellingSentence(s), application::coverLinksSentence(s)}) {
+    for (const std::string &sentence : {application::libraryKeptSentence(s), application::repairedSentence(s), application::spellingSentence(s), application::coverLinksSentence(s)}) {
         if (!sentence.empty()) {
             notesAfter += QLatin1Char(' ') + QString::fromStdString(sentence);
         }

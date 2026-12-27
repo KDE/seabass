@@ -2027,6 +2027,15 @@ bool folderIsWritable(const fs::path &folder)
 
 }  // namespace
 
+std::string libraryKeptSentence(const RestoreSummary &summary)
+{
+    std::string names;
+    for (const std::string &library : summary.librariesKept) {
+        names += (names.empty() ? "" : ", ") + library;
+    }
+    return names.empty() ? names : "Already on the drive from this backup, so not written: " + names + ".";
+}
+
 std::string coverLinksSentence(const RestoreSummary &summary)
 {
     if (summary.coverLinksLabel.empty()) {
@@ -3593,6 +3602,24 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
             break;
         }
     }
+    for (const auto &[main, library] : {std::pair{"PIONEER/rekordbox/export.pdb", "DeviceLibrary"},
+                                        std::pair{"PIONEER/rekordbox/exportLibrary.db", "OneLibrary"}}) {
+        bool there = false;
+        bool allKept = true;
+        for (const PlannedEntry &file : plan.files) {
+            const bool log = file.name == std::string(main) + "-wal" || file.name == std::string(main) + "-journal";
+            there = there || file.name == main;
+            allKept = allKept && ((file.name != main && !log) || file.unchanged);
+        }
+        if (there && allKept) {
+            summary.librariesKept.push_back(library);
+        }
+    }
+    const bool engineKept = engineMain != nullptr && engineMain->unchanged && setsNotPlaced.count(engineMain->name) == 0
+        && mainsPlaced.count(engineMain->name) == 0;
+    if (engineKept) {
+        summary.librariesKept.emplace_back(domain::product_names::kEngineDjLibrary);
+    }
     std::vector<std::string> coverFiles;  // stick-relative, what the covers copied below are kept in
     bool coverStepFailed = false;
     // Not into a database this run could not place: the restore left it as
@@ -3650,6 +3677,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                     }
                 }
             }
+            std::erase(summary.librariesKept, domain::product_names::kEngineDjLibrary);  // the covers went into it
             summary.coversCopied = proof.copied;
             summary.coverLinksRenamed = proof.renamed;
             summary.coverLinksLeft = proof.left;

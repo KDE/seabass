@@ -407,7 +407,15 @@ struct RestoreSummary
     int coverLinksRenamed = 0;
     int coverLinksLeft = 0;
     std::string coverLinksLabel;
+    // The libraries this run did not write, by the names a DJ knows: the
+    // target had the backup's, compared byte for byte, or for Engine what an
+    // earlier restore made of the backup's.
+    std::vector<std::string> librariesKept;
 };
+
+// "Already on the drive from this backup, so not written: ..." with
+// librariesKept, or empty: a run that leaves a library alone says so (#518).
+std::string libraryKeptSentence(const RestoreSummary &summary);
 
 // "1361 covers copied into the Engine library, 0 renamed to WS_NEW.",
 // or empty when the restore had no player links to deal with.
