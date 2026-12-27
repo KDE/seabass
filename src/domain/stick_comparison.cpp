@@ -198,6 +198,17 @@ public:
             m_leftOutOnA.erase(pair.placeOnA);
             m_leftOutOnB.erase(pair.placeOnB);
         }
+        // After those: a doubt counts for more than a pair.
+        m_leftOutOnA.insert(pairing.inDoubtOnA.begin(), pairing.inDoubtOnA.end());
+        m_leftOutOnB.insert(pairing.inDoubtOnB.begin(), pairing.inDoubtOnB.end());
+        for (const TrackPairing::Pair &pair : pairing.same) {
+            if (inDoubt(pair)) {
+                m_leftOutOnA.insert(pair.placeOnA);
+                m_leftOutOnB.insert(pair.placeOnB);
+                m_doubtOnA.insert(pair.placeOnA);
+                m_doubtOnB.insert(pair.placeOnB);
+            }
+        }
         for (const auto &[format, library] : b) {
             for (const ComparedRow &row : library.rows) {
                 m_placesOnB.insert(row.place);
@@ -258,6 +269,11 @@ private:
         return noted != nullptr && !m_placesOnB.contains(*noted) ? *noted : "A" + placeOnA;
     }
 
+    bool inDoubt(const TrackPairing::Pair &pair) const
+    {
+        return m_pairing.inDoubtOnA.contains(pair.placeOnA) || m_pairing.inDoubtOnB.contains(pair.placeOnB);
+    }
+
     // A file moved on either stick keeps its entry in the note, and one that
     // is another file on both by now has none.
     void followFiles()
@@ -268,7 +284,7 @@ private:
         std::map<std::string, std::string> movedTo;  // empty: gone
         for (const TrackPairing::Pair &pair : m_pairing.same) {
             const std::string *noted = entryOf(m_notedByA, pair.placeOnA);
-            if (m_note.tracks.contains(pair.placeOnB) || noted == nullptr || m_placesOnB.contains(*noted)) {
+            if (inDoubt(pair) || m_note.tracks.contains(pair.placeOnB) || noted == nullptr || m_placesOnB.contains(*noted)) {
                 continue;
             }
             const std::string before = *noted;
@@ -281,7 +297,7 @@ private:
         std::set<std::string> replaced;
         for (const TrackPairing::Pair &pair : m_pairing.same) {
             const auto *track = entryOf(m_note.tracks, pair.placeOnB);
-            if (track != nullptr && otherSize(m_pairing.sizesOnA, pair.placeOnA, track->sizeOnA)
+            if (track != nullptr && !inDoubt(pair) && otherSize(m_pairing.sizesOnA, pair.placeOnA, track->sizeOnA)
                 && otherSize(m_pairing.sizesOnB, pair.placeOnB, track->sizeOnB)) {
                 m_notedByA.erase(track->placeOnA);
                 m_note.tracks.erase(pair.placeOnB);
@@ -391,11 +407,14 @@ private:
         const auto rowsOnA = rowsOf(a, true);
         const auto rowsOnB = rowsOf(b, false);
         for (const auto &[place, row] : rowsOnA) {
+            const std::string *pair = entryOf(m_onB, place);
             if (leftOutOnA(place)) {
                 silentOnA(place);
+                if (m_doubtOnA.contains(place)) {
+                    leaveOut(Reason::FileInDoubt, m_format, place, pair ? *pair : std::string());
+                }
                 continue;
             }
-            const std::string *pair = entryOf(m_onB, place);
             const auto other = pair ? rowsOnB.find(*pair) : rowsOnB.end();
             if (other != rowsOnB.end()) {
                 compareRows(*row, *other->second);
@@ -407,6 +426,9 @@ private:
             const std::string *pair = entryOf(m_onA, place);
             if (leftOutOnB(place)) {
                 m_silentTracks.insert({m_format, place});
+                if (m_doubtOnB.contains(place) && !(pair && rowsOnA.contains(*pair))) {
+                    leaveOut(Reason::FileInDoubt, m_format, pair ? *pair : std::string(), place);
+                }
             } else if (!(pair && rowsOnA.contains(*pair))) {
                 onlyOnB(*row, pair ? *pair : std::string(), a, b);
             }
@@ -460,7 +482,33 @@ private:
             m_askedFirst.insert(id);
         }
         m_compared.insert({m_format, id});
+        difference.partlyReadOnA = tellUnread(row, nullptr) || !row.grid || !row.waveforms;
         add(std::move(difference), decision, id, {}, "there");
+    }
+
+    // Says what could not be read of a track, on either stick where both have
+    // it. Whether there was anything.
+    bool tellUnread(const ComparedRow &a, const ComparedRow *b)
+    {
+        bool any = false;
+        const auto tell = [&](Reason reason, bool unread) {
+            if (unread) {
+                leaveOut(reason, m_format, a.place, b ? b->place : std::string());
+                any = true;
+            }
+        };
+        tell(Reason::CuesUnread, cuesNotKnown(a) || (b && cuesNotKnown(*b)));
+        tell(Reason::GenreUnread, a.genreUnread || (b && b->genreUnread));
+        tell(Reason::GridUnread, a.gridUnread || (b && b->gridUnread));
+        tell(Reason::WaveformsUnread, a.waveformsUnread || (b && b->waveformsUnread));
+        return any;
+    }
+
+    static bool cuesNotKnown(const ComparedRow &row)
+    {
+        return row.cuesUnread || anyCueAtAGuess(row.cues) || std::any_of(row.cues.begin(), row.cues.end(), [](const CuePoint &cue) {
+                   return !std::isfinite(cue.positionMs) || !std::isfinite(cue.loopEndMs);
+               });
     }
 
     void onlyOnB(const ComparedRow &row, const std::string &placeOnA, const ComparedLibrary &a, const ComparedLibrary &b)
@@ -533,6 +581,7 @@ private:
     {
         const auto other = [](const std::optional<std::string> &now, const std::string &was) { return now ? *now != was : !was.empty(); };
         if (row.rating != before.rating || row.comment != before.comment || row.genreUnread || row.genre != before.genre || row.cuesUnread
+            || row.gridUnread || row.waveformsUnread
             || row.cues.size() != before.cues.size() || other(row.grid, before.grid) || other(row.waveforms, before.waveforms)) {
             return true;
         }
@@ -594,18 +643,18 @@ private:
             differs(Kind::Rating, rating, {}, a.rating ? std::to_string(*a.rating) : std::string());
         }
         text(Kind::Comment, a.comment, b.comment, before.comment, next.comment);
+        tellUnread(a, &b);
         if (a.genreUnread || b.genreUnread) {
-            leaveOut(Reason::GenreUnread, m_format, a.place, b.place);
             silentItem(Kind::Genre, b.place);
         } else {
             text(Kind::Genre, a.genre, b.genre, before.genre, next.genre);
         }
-        if (!a.grid || !b.grid) {
+        if (!a.grid || !b.grid || a.gridUnread || b.gridUnread) {
             silentItem(Kind::Grid, b.place);
         } else {
             text(Kind::Grid, *a.grid, *b.grid, before.grid, next.grid);
         }
-        if (!a.waveforms || !b.waveforms) {
+        if (!a.waveforms || !b.waveforms || a.waveformsUnread || b.waveformsUnread) {
             silentItem(Kind::Waveforms, b.place);
         } else {
             text(Kind::Waveforms, *a.waveforms, *b.waveforms, before.waveforms, next.waveforms);
@@ -614,17 +663,15 @@ private:
         const bool engine = m_format == "engine";
         const auto padsOnA = padsOf(a.cues, engine);
         const auto padsOnB = padsOf(b.cues, engine);
-        const auto silentCues = [&](Reason reason) {
-            leaveOut(reason, m_format, a.place, b.place);
+        const auto silentCues = [&] {
             silentItem(Kind::HotCue, b.place);
             silentItem(Kind::MemoryCue, b.place);
         };
-        const auto noPlace = [](const CuePoint &cue) { return !std::isfinite(cue.positionMs) || !std::isfinite(cue.loopEndMs); };
-        if (a.cuesUnread || b.cuesUnread || anyCueAtAGuess(a.cues) || anyCueAtAGuess(b.cues)
-            || std::any_of(a.cues.begin(), a.cues.end(), noPlace) || std::any_of(b.cues.begin(), b.cues.end(), noPlace)) {
-            silentCues(Reason::CuesUnread);
+        if (cuesNotKnown(a) || cuesNotKnown(b)) {
+            silentCues();
         } else if (!padsOnA || !padsOnB) {
-            silentCues(Reason::TwoCuesOnAPad);
+            leaveOut(Reason::TwoCuesOnAPad, m_format, a.place, b.place);
+            silentCues();
         } else {
             next.cues.clear();
             bool apart = false;
@@ -647,7 +694,8 @@ private:
             hotCues(*padsOnA, *padsOnB, before.cues, engine, settle);
             memoryCues(memoryCuesOf(a.cues), memoryCuesOf(b.cues), memoryCuesOf(before.cues), settle);
             if (apart) {
-                silentCues(Reason::CuesApart);
+                leaveOut(Reason::CuesApart, m_format, a.place, b.place);
+                silentCues();
             }
         }
     }
@@ -764,9 +812,14 @@ private:
                 const Verdict verdict = before == nullptr ? Verdict::TakeFromA
                     : asNoted(*playlist, ids, *before)    ? Verdict::BackupsOwn
                                                           : Verdict::Ask;
+                difference.partlyReadOnA = playlist->membersUnread
+                    || std::any_of(playlist->members.begin(), playlist->members.end(), [&](const std::string &place) { return leftOutOnA(place); });
+                const bool partly = difference.partlyReadOnA;
+                if (playlist->membersUnread) {
+                    leaveOut(Reason::MembersUnread, m_format, {}, {}, titles);
+                }
                 add(std::move(difference), {false, verdict}, joined(titles), {}, "there " + joined(ids));
-                if (playlist->membersUnread
-                    || std::any_of(playlist->members.begin(), playlist->members.end(), [&](const std::string &place) { return leftOutOnA(place); })) {
+                if (partly) {
                     keepNo();
                 }
             } else if (playlist->folder != other->second->folder) {
@@ -1049,6 +1102,9 @@ private:
     const ComparedStick &m_b;
     const TrackPairing &m_pairing;
     std::set<std::string> m_leftOutOnA;
+    // Of the left out ones, those whose file is in doubt.
+    std::set<std::string> m_doubtOnA = m_pairing.inDoubtOnA;
+    std::set<std::string> m_doubtOnB = m_pairing.inDoubtOnB;
     std::set<std::string> m_leftOutOnB;
     SticksInCommon m_note;
     StickComparison m_out;

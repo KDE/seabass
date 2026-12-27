@@ -43,7 +43,8 @@ std::string said(const StickComparison &result)
     std::string text;
     for (const StickDifference &one : result.differences) {
         text += (text.empty() ? "" : ", ") + KindNames[static_cast<std::size_t>(one.kind)] + " "
-            + VerdictNames[static_cast<std::size_t>(one.verdict)] + (one.bothChanged ? " both" : "") + (one.declinedBefore ? " declined" : "");
+            + VerdictNames[static_cast<std::size_t>(one.verdict)] + (one.bothChanged ? " both" : "") + (one.declinedBefore ? " declined" : "")
+            + (one.partlyReadOnA ? " partly" : "");
     }
     return text;
 }
@@ -606,7 +607,7 @@ void deletedOnB()
     list([](Sticks &) {}, "playlist own", "a playlist deleted on B");
     list([](Sticks &s) { s.listA().pop_back(); }, "playlist ask", "A took a track out of it since");
     list([](Sticks &s) { std::swap(s.listA()[0], s.listA()[1]); }, "playlist ask", "A reordered it since");
-    list([](Sticks &s) { s.libA().playlists[1].membersUnread = true; }, "playlist ask", "A's not read in full");
+    list([](Sticks &s) { s.libA().playlists[1].membersUnread = true; }, "playlist ask partly", "A's not read in full");
 }
 
 // Gone from A, with others below it on B.
@@ -654,6 +655,134 @@ void sureAndUnsure()
     }
     sticks.rowA().comment = "new";
     expect(sticks.compare(&note), "comment take", "and it is compared");
+}
+
+// A pair one side of which is in doubt is not compared, and its track is not
+// taken for one that only one stick has. The note keeps what it had.
+void doubtBeatsAPair()
+{
+    const SticksInCommon note = level(Sticks());
+    for (const bool onA : {true, false}) {
+        Sticks sticks;
+        (onA ? sticks.pairing.inDoubtOnA : sticks.pairing.inDoubtOnB) = {onA ? "a/one" : "b/one"};
+        sticks.rowA().comment = "new";
+        sticks.rowA().cues.clear();
+        std::swap(sticks.listA()[1], sticks.listA()[2]);
+        for (const SticksInCommon *with : {&note, static_cast<const SticksInCommon *>(nullptr)}) {
+            const StickComparison result = sticks.compare(with);
+            expect(result, with ? "order take" : "order ask", std::string("in doubt on ") + (onA ? "A" : "B"));
+            check(result.notCompared.size() == 1 && result.notCompared[0].reason == Reason::FileInDoubt
+                      && result.notCompared[0].placeOnA == "a/one" && result.notCompared[0].placeOnB == "b/one",
+                  "and it is told once, with both places");
+            const auto kept = result.inCommon.tracks.find("b/one");
+            check(with ? kept != result.inCommon.tracks.end() && kept->second.rows.at("rekordbox").comment == "said"
+                       : kept == result.inCommon.tracks.end(),
+                  "the note has what it had of it");
+        }
+        // The file moved on B, says the pair, and is another size on both: the
+        // note does not follow either.
+        sticks = Sticks();
+        sticks.rowB().place = "b/moved";
+        std::replace(sticks.listB().begin(), sticks.listB().end(), std::string("b/one"), std::string("b/moved"));
+        sticks.pairing.same = {{"a/one", "b/moved"}};
+        (onA ? sticks.pairing.inDoubtOnA : sticks.pairing.inDoubtOnB) = {onA ? "a/one" : "b/moved"};
+        const StickComparison moved = sticks.compare(&note);
+        expect(moved, "", "a doubtful pair says nothing of a move");
+        check(moved.inCommon.tracks.contains("b/one") && !moved.inCommon.tracks.contains("b/moved"), "and the note keeps the place");
+        SticksInCommon sized = note;
+        sized.tracks.at("b/one").sizeOnA = sized.tracks.at("b/one").sizeOnB = 5;
+        sticks = Sticks();
+        sticks.pairing.sizesOnA = {{"a/one", 6}};
+        sticks.pairing.sizesOnB = {{"b/one", 6}};
+        (onA ? sticks.pairing.inDoubtOnA : sticks.pairing.inDoubtOnB) = {onA ? "a/one" : "b/one"};
+        check(sticks.compare(&sized).inCommon.tracks.contains("b/one"), "nor of another file");
+        // On one stick only.
+        sticks = Sticks();
+        ComparedLibrary &other = onA ? sticks.libB() : sticks.libA();
+        other.rows.erase(other.rows.begin());
+        other.playlists[1].members.erase(other.playlists[1].members.begin());
+        (onA ? sticks.pairing.inDoubtOnA : sticks.pairing.inDoubtOnB) = {onA ? "a/one" : "b/one"};
+        const StickComparison alone = sticks.compare(&note);
+        expect(alone, "", "one in doubt on one stick only is neither new nor gone");
+        check(alone.notCompared.size() == 1 && alone.notCompared[0].reason == Reason::FileInDoubt
+                  && alone.notCompared[0].placeOnA == (onA ? "a/one" : "") && alone.notCompared[0].placeOnB == (onA ? "" : "b/one"),
+              "and it is told");
+    }
+}
+
+// Something new on A of which a part could not be read: taken, with the
+// flag, and what could not be read is told.
+void newAndPartlyRead()
+{
+    const auto run = [](const Edit &edit, std::optional<Reason> reason, const std::string &what) {
+        Sticks sticks;
+        sticks.libB().rows.erase(sticks.libB().rows.begin());
+        sticks.libB().playlists[1].members.erase(sticks.libB().playlists[1].members.begin());
+        edit(sticks.rowA());
+        const StickComparison result = sticks.compare();
+        expect(result, reason ? "track take partly, member take" : "track take, member take", what);
+        check(result.notCompared.size() == (reason ? 1u : 0u), what + ": told once");
+        if (reason && result.notCompared.size() == 1) {
+            const NotCompared &told = result.notCompared.front();
+            check(told.reason == *reason && told.placeOnA == "a/one" && told.placeOnB.empty(), what + ": what, and of which track");
+        }
+    };
+    run([](ComparedRow &) {}, std::nullopt, "all of it read");
+    run([](ComparedRow &row) { row.cuesUnread = true; }, Reason::CuesUnread, "its cues not read");
+    run([](ComparedRow &row) { row.genreUnread = true; }, Reason::GenreUnread, "its genre not read");
+    run([](ComparedRow &row) { row.gridUnread = true; }, Reason::GridUnread, "its grid not read");
+    run([](ComparedRow &row) { row.waveformsUnread = true; }, Reason::WaveformsUnread, "its waveforms not read");
+    for (const bool grid : {true, false}) {
+        Sticks sticks;
+        sticks.libB().rows.erase(sticks.libB().rows.begin());
+        sticks.libB().playlists[1].members.erase(sticks.libB().playlists[1].members.begin());
+        (grid ? sticks.rowA().grid : sticks.rowA().waveforms).reset();
+        const StickComparison result = sticks.compare();
+        expect(result, "track take partly, member take", "its analysis not looked at");
+        check(result.notCompared.empty(), "which is not told");
+    }
+
+    Sticks sticks;
+    sticks.libB().playlists.pop_back();
+    sticks.libA().playlists[1].membersUnread = true;
+    StickComparison result = sticks.compare();
+    expect(result, "playlist take partly", "a playlist not read in full");
+    check(leftOut(result, Reason::MembersUnread), "and it is told");
+    sticks.libA().playlists[1].membersUnread = false;
+    sticks.pairing.inDoubtOnA = {"a/two"};
+    expect(sticks.compare(), "playlist take partly", "a playlist with a track in doubt");
+}
+
+// A grid or waveforms not readable on either stick: told, not compared, and
+// the note keeps its own. Not looked at says nothing.
+void analysisNotRead()
+{
+    const SticksInCommon note = level(Sticks());
+    for (const bool onA : {true, false}) {
+        for (const bool grid : {true, false}) {
+            const std::string what = std::string(grid ? "a grid" : "waveforms") + " not read on " + (onA ? "A" : "B");
+            Sticks sticks;
+            sticks.rowA().grid = sticks.rowA().waveforms = "new";
+            ComparedRow &row = onA ? sticks.rowA() : sticks.rowB();
+            (grid ? row.gridUnread : row.waveformsUnread) = true;
+            const StickComparison result = sticks.compare(&note);
+            expect(result, grid ? "waveforms take" : "grid take", what);
+            check(result.notCompared.size() == 1 && leftOut(result, grid ? Reason::GridUnread : Reason::WaveformsUnread), what + ": told");
+            const auto &kept = result.inCommon.tracks.at("b/one").rows.at("rekordbox");
+            check(kept.grid == "grid" && kept.waveforms == "waves", what + ": the note keeps its own");
+            (grid ? row.gridUnread : row.waveformsUnread) = false;
+            (grid ? row.grid : row.waveforms).reset();
+            check(sticks.compare(&note).notCompared.empty(), what + ": not looked at is not told");
+            // Gone from A, and B's may have been changed since.
+            if (!onA) {
+                Sticks gone;
+                gone.libA().rows.erase(gone.libA().rows.begin());
+                gone.listA().erase(gone.listA().begin());
+                (grid ? gone.rowB().gridUnread : gone.rowB().waveformsUnread) = true;
+                expect(gone.compare(&note), "track ask, member removed", what + ", the track gone from A");
+            }
+        }
+    }
 }
 
 void playlists()
@@ -845,7 +974,8 @@ void nextNote()
           "waveforms not looked at");
     keeps({}, member, [](Sticks &s) { s.libB().playlistsUnread = true; }, "playlist take declined", "playlists not read");
     keeps({}, member, [](Sticks &s) { s.libA().playlists.push_back(s.libA().playlists.back()); }, "playlist take declined", "two playlists of a name");
-    keeps({}, member, [](Sticks &s) { s.libA().playlists.back().membersUnread = true; }, "playlist take declined", "a playlist not read in full");
+    keeps({}, member, [](Sticks &s) { s.libA().playlists.back().membersUnread = true; s.libA().playlists.back().members.clear(); },
+          "playlist take declined", "a playlist not read in full");
     keeps({}, [](Sticks &s) { std::swap(s.listA()[0], s.listA()[2]); }, [](Sticks &s) { s.libB().playlists[1].membersUnread = true; },
           "order take declined", "an order in one not read in full");
     keeps({}, [](Sticks &s) { std::swap(s.listA()[0], s.listA()[2]); },
@@ -886,6 +1016,9 @@ int main()
     deletedOnB();
     folders();
     sureAndUnsure();
+    doubtBeatsAPair();
+    newAndPartlyRead();
+    analysisNotRead();
     playlists();
     nextNote();
     if (failures != 0) {

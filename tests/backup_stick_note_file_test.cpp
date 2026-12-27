@@ -9,17 +9,22 @@
 
 #include "infrastructure/local/backup_stick_note_file.hpp"
 
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iostream>
 #include <iterator>
 #include <limits>
+#include <locale>
 #include <sstream>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/local/gzip_text.hpp"
+#include "infrastructure/local/record_text.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "scratch_path.hpp"
@@ -124,6 +129,34 @@ BackupStickNote fullNote()
     note.inCommon.declined["9:rekordbox1:4"] = "";
     note.inCommon.declined["key\n2"] = "state";
     return note;
+}
+
+// The short ways for whole numbers, and the one stream for the others, give
+// what a new stream gives, also after a text that is no number.
+void numbers()
+{
+    using infrastructure::local::formatDouble;
+    using infrastructure::local::parseDouble;
+    for (const double value : {0.0, -0.0, 1.0, -5.0, 217370.0, 999999999999999.0, 1e15, 123456789012345678.0, 1e17, 1e300, 0.1,
+                               1234.0 + 1.0 / 3.0, 1e-7, 5e-324}) {
+        std::ostringstream plain;
+        plain.imbue(std::locale::classic());
+        plain.precision(17);
+        plain << value;
+        const std::string text = formatDouble(value);
+        check(text == plain.str(), "written as before: " + plain.str() + ", not " + text);
+        double back = 1;
+        check(value == 5e-324 || (parseDouble(text, back) && back == value && std::signbit(back) == std::signbit(value)),
+              "read back the same: " + text);
+        for (const char *bad : {"", " 1", "x", "1x", "1.5 ", "1e999", "nan"}) {
+            check(!parseDouble(bad, back), std::string("not a number: \"") + bad + "\"");
+        }
+    }
+    for (const auto &[text, value] : std::vector<std::pair<std::string, double>>{
+             {"007", 7}, {"123456789012345", 123456789012345.0}, {"1234567890123456", 1234567890123456.0}, {"1.50", 1.5}, {"1e3", 1000}, {"+3", 3}}) {
+        double read = 0;
+        check(parseDouble(text, read) && read == value, "read: " + text);
+    }
 }
 
 bool sameIdentity(const StickIdentity &a, const StickIdentity &b)
@@ -319,6 +352,7 @@ void theFile()
 int main()
 {
     whoseNote();
+    numbers();
     theFile();
     if (failures != 0) {
         std::cerr << failures << " checks failed\n";

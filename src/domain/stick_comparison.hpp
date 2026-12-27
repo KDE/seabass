@@ -36,10 +36,13 @@ struct ComparedRow
     // The cues are not known: damaged, or placed at a guessed rate.
     bool cuesUnread = false;
     // A digest that tells one beat grid, or one set of waveforms, from
-    // another; empty when the track has none. Unset: not looked at, or not
-    // readable, and then nothing is said about it.
+    // another; empty when the track has none. Unset: not looked at, and then
+    // nothing is said about it.
     std::optional<std::string> grid;
     std::optional<std::string> waveforms;
+    // They are there and could not be read: that is said.
+    bool gridUnread = false;
+    bool waveformsUnread = false;
 };
 
 struct ComparedPlaylist
@@ -81,6 +84,11 @@ struct TrackPairing
     // One that is in `same` too is paired: it is what another was unsure of.
     std::set<std::string> leftOutOnA;
     std::set<std::string> leftOutOnB;
+    // Places whose file a Mac cannot open or tell from another's (#477), and
+    // others in doubt. The track there and the one it is paired with are told
+    // (FileInDoubt) and not compared: `same` may have the wrong one of the two.
+    std::set<std::string> inDoubtOnA;
+    std::set<std::string> inDoubtOnB;
     // The size of the file at each place; none where it is not known.
     std::map<std::string, std::uint64_t> sizesOnA;
     std::map<std::string, std::uint64_t> sizesOnB;
@@ -160,6 +168,10 @@ struct StickDifference
     bool bothChanged = false;
     // The DJ said no to just this the last time.
     bool declinedBefore = false;
+    // A's side was not read or looked at in full, or it is a playlist with a track nothing
+    // is said about: whoever writes it to B must not take what is missing for
+    // empty. StickComparison::notCompared has what could not be read.
+    bool partlyReadOnA = false;
 
     std::string placeOnA;  // of the track; empty where a stick lacks it
     std::string placeOnB;
@@ -185,9 +197,12 @@ struct NotCompared
         LibraryOnlyOnA,     // B has no such library
         LibraryOnlyOnB,
         TwoRows,            // the library has two entries for the file
+        FileInDoubt,        // TrackPairing::inDoubtOnA and B
         TrackNotTold,       // may be one whose path could not be read
         CuesUnread,
         GenreUnread,
+        GridUnread,
+        WaveformsUnread,
         TwoCuesOnAPad,
         CuesApart,          // by no more than a decoder may shift them, and the note has none:
                             // nobody knows whether a cue was moved

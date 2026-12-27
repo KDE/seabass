@@ -8,6 +8,7 @@
 #include <charconv>
 #include <cmath>
 #include <concepts>
+#include <cstdint>
 #include <limits>
 #include <locale>
 #include <sstream>
@@ -53,8 +54,20 @@ inline bool parseDouble(std::string_view text, double &out)
     if (text.empty() || std::isspace(static_cast<unsigned char>(text.front()))) {
         return false;
     }
-    std::istringstream in{std::string(text)};
-    in.imbue(std::locale::classic());
+    // Most are whole milliseconds, and a stream for each, or a new one for each
+    // of the others, costs seconds in a record of a large library. Up to 15 digits a double is exact.
+    if (std::uint64_t whole = 0; text.size() <= 15 && text.find_first_not_of("0123456789") == std::string_view::npos) {
+        std::from_chars(text.data(), text.data() + text.size(), whole);
+        out = static_cast<double>(whole);
+        return true;
+    }
+    thread_local std::istringstream in = [] {
+        std::istringstream made;
+        made.imbue(std::locale::classic());
+        return made;
+    }();
+    in.clear();
+    in.str(std::string(text));
     in >> out;
     return !in.fail() && in.eof() && std::isfinite(out);
 }
@@ -63,9 +76,16 @@ inline bool parseDouble(std::string_view text, double &out)
 // survives the file to the bit.
 inline std::string formatDouble(double value)
 {
-    std::ostringstream out;
-    out.imbue(std::locale::classic());
-    out.precision(std::numeric_limits<double>::max_digits10);
+    if (value >= 0 && !std::signbit(value) && value < 1e15 && value == std::floor(value)) {
+        return std::to_string(static_cast<std::uint64_t>(value));  // as the stream has it
+    }
+    thread_local std::ostringstream out = [] {
+        std::ostringstream made;
+        made.imbue(std::locale::classic());
+        made.precision(std::numeric_limits<double>::max_digits10);
+        return made;
+    }();
+    out.str({});
     out << value;
     return out.str();
 }

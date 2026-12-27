@@ -4,7 +4,9 @@
 
 #include "infrastructure/local/backup_stick_note_file.hpp"
 
+#include <deque>
 #include <fstream>
+#include <initializer_list>
 #include <stdexcept>
 #include <string_view>
 #include <system_error>
@@ -73,15 +75,18 @@ public:
             const std::string_view text = body.substr(start, end - start);
             start = end + 1;
             ++number;
-            const std::vector<std::string_view> raw = splitTabs(text);
-            m_fields.clear();
-            for (const std::string_view field : raw) {
+            m_fields = splitTabs(text);
+            m_unescaped.clear();
+            for (std::string_view &field : m_fields) {
+                if (field.find('\\') == std::string_view::npos) {
+                    continue;
+                }
                 std::optional<std::string> value = unescapeManifestField(field);
                 if (!value) {
                     *problem = "line " + std::to_string(number) + " is badly escaped";
                     return std::nullopt;
                 }
-                m_fields.push_back(std::move(*value));
+                field = m_unescaped.emplace_back(std::move(*value));
             }
             if (number == 1) {
                 if (m_fields[0] != Magic) {
@@ -122,7 +127,7 @@ private:
 
     bool line()
     {
-        const std::string &kind = m_fields[0];
+        const std::string_view kind = m_fields[0];
         // A line that belongs to the one above it has to stand right there.
         if (kind == "c") {
             return m_row != nullptr && cue();
@@ -158,7 +163,7 @@ private:
         if (m_fields.size() != 5 || m_fields[1].empty() || m_fields[2].empty()) {
             return false;
         }
-        const auto [entry, added] = m_note.inCommon.tracks.try_emplace(m_fields[1]);
+        const auto [entry, added] = m_note.inCommon.tracks.try_emplace(std::string(m_fields[1]));
         entry->second.placeOnA = m_fields[2];
         m_track = &entry->second;
         return added && parseInteger(m_fields[3], m_track->sizeOnB) && parseInteger(m_fields[4], m_track->sizeOnA);
@@ -169,7 +174,7 @@ private:
         if (m_fields.size() != 7 || m_fields[1].empty()) {
             return false;
         }
-        const auto [entry, added] = m_track->rows.try_emplace(m_fields[1]);
+        const auto [entry, added] = m_track->rows.try_emplace(std::string(m_fields[1]));
         m_row = &entry->second;
         if (m_fields[2] != "-") {
             int rating = 0;
@@ -206,7 +211,7 @@ private:
             return false;
         }
         const auto [entry, added] =
-            m_note.inCommon.playlists[m_fields[1]].try_emplace(std::vector<std::string>(m_fields.begin() + 3, m_fields.end()));
+            m_note.inCommon.playlists[std::string(m_fields[1])].try_emplace(std::vector<std::string>(m_fields.begin() + 3, m_fields.end()));
         entry->second.folder = folder;
         m_playlist = &entry->second;
         return added;
@@ -229,7 +234,8 @@ private:
     }
 
     BackupStickNote m_note;
-    std::vector<std::string> m_fields;
+    std::vector<std::string_view> m_fields;  // of the line, into the text or m_unescaped
+    std::deque<std::string> m_unescaped;
     bool m_newer = false;
     bool m_main = false;
     bool m_backup = false;
@@ -240,51 +246,63 @@ private:
 
 // ---- writing -------------------------------------------------------
 
-std::string line(const std::vector<std::string> &fields)
+void addField(std::string &out, std::string_view field)
 {
-    std::string out;
-    for (const std::string &field : fields) {
-        out += (out.empty() ? "" : "\t") + escapeManifestField(field);
+    if (field.find_first_of("\t\n\\") == std::string_view::npos) {
+        out += field;
+    } else {
+        out += escapeManifestField(field);
     }
-    return out + '\n';
 }
 
-std::string flag(bool value)
+// `more`: fields after those, on the same line.
+void addLine(std::string &out, std::initializer_list<std::string_view> fields, const std::vector<std::string> &more = {})
+{
+    for (const std::string_view field : fields) {
+        addField(out, field);
+        out += '\t';
+    }
+    for (const std::string &field : more) {
+        addField(out, field);
+        out += '\t';
+    }
+    out.back() = '\n';
+}
+
+std::string_view flag(bool value)
 {
     return value ? "1" : "0";
 }
 
 std::string serialize(const BackupStickNote &note)
 {
-    std::string out = line({std::string(Magic), std::to_string(BackupStickNoteFormatVersion),
-                            std::to_string(note.updatedAtUnix), note.writer});
+    std::string out;
+    addLine(out, {Magic, std::to_string(BackupStickNoteFormatVersion), std::to_string(note.updatedAtUnix), note.writer});
     for (const bool main : {true, false}) {
         const StickIdentity &stick = main ? note.mainStick : note.backup;
-        out += line({"s", main ? "main" : "backup", stick.hardwareSerial, stick.filesystemUuid, stick.label,
-                     std::to_string(stick.capacityBytes)});
+        addLine(out, {"s", main ? "main" : "backup", stick.hardwareSerial, stick.filesystemUuid, stick.label,
+                      std::to_string(stick.capacityBytes)});
     }
     for (const auto &[place, track] : note.inCommon.tracks) {
-        out += line({"t", place, track.placeOnA, std::to_string(track.sizeOnB), std::to_string(track.sizeOnA)});
+        addLine(out, {"t", place, track.placeOnA, std::to_string(track.sizeOnB), std::to_string(track.sizeOnA)});
         for (const auto &[format, row] : track.rows) {
-            out += line({"r", format, row.rating ? std::to_string(*row.rating) : "-", row.comment, row.genre, row.grid, row.waveforms});
+            addLine(out, {"r", format, row.rating ? std::to_string(*row.rating) : std::string("-"), row.comment, row.genre, row.grid, row.waveforms});
             for (const CuePoint &cue : row.cues) {
-                out += line({"c", cue.kind == CuePoint::Kind::Hot ? "hot" : "memory", std::to_string(cue.hotCueNumber),
-                             formatDouble(cue.positionMs), flag(cue.isLoop), formatDouble(cue.loopEndMs), cue.comment});
+                addLine(out, {"c", cue.kind == CuePoint::Kind::Hot ? "hot" : "memory", std::to_string(cue.hotCueNumber),
+                              formatDouble(cue.positionMs), flag(cue.isLoop), formatDouble(cue.loopEndMs), cue.comment});
             }
         }
     }
     for (const auto &[format, playlists] : note.inCommon.playlists) {
         for (const auto &[titles, playlist] : playlists) {
-            std::vector<std::string> fields{"p", format, flag(playlist.folder)};
-            fields.insert(fields.end(), titles.begin(), titles.end());
-            out += line(fields);
+            addLine(out, {"p", format, flag(playlist.folder)}, titles);
             for (const SticksInCommon::Member &member : playlist.members) {
-                out += line({"m", flag(member.placed), member.placeOnB});
+                addLine(out, {"m", flag(member.placed), member.placeOnB});
             }
         }
     }
     for (const auto &[key, state] : note.inCommon.declined) {
-        out += line({"x", key, state});
+        addLine(out, {"x", key, state});
     }
     const std::string hex = hashing::toHex(hashing::Sha256::of(out));
     return out + std::string(TrailerPrefix) + hex + '\n';
