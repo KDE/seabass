@@ -69,7 +69,8 @@ public:
         ContentStamp stamp;
         stamp.stamp = earlier;
         stamp.m_writtenSince = true;
-        stamp.m_held = earlier.present && !earlier.headRead;
+        // By whoever wrote it: at either look, as it may have been let go of.
+        stamp.m_held = (earlier.present && !earlier.headRead) || (is.present && !is.headRead);
         return stamp;
     }
     // Whether it was, so that a log looked at in between may be of either.

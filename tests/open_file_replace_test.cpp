@@ -28,6 +28,7 @@
 #include <string>
 #include <mutex>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -1406,6 +1407,8 @@ int main()
     // clock says so: they write their log at the k-th look, and m.db at once or
     // some looks later. Their log is never taken for the older one (#517). Or
     // they write m.db alone: the log beside it is Seabass's, and goes aside.
+    // Or they take and write m.db between Seabass's two looks at it and let go
+    // at once: that they had it to themselves is still known (#523).
     // Left out: a log they wrote before Seabass first looked, and m.db after.
     int theirsLeft = 0;
     int eitherLeft = 0;
@@ -1413,8 +1416,13 @@ int main()
 #if !defined(_WIN32)
     for (const bool inUndo : {false, true}) {
         for (const char *suffix : {"-wal", "-journal"}) {
-            for (const auto &[later, alone] : {std::pair{0, false}, std::pair{9, false}, std::pair{0, true}}) {
-                for (int k = later == 0 ? 1 : 4; k <= 12; ++k) {  // the first looks: m.db, -wal, -journal
+            for (const auto &[later, alone, brief] : {std::tuple{0, false, false}, std::tuple{9, false, false}, std::tuple{0, true, false}, std::tuple{0, true, true}}) {
+                // Let go of at once, it is seen by a single look. Only at the
+                // first ones is that enough: they are kept to go by.
+                if (brief && inUndo) {
+                    continue;
+                }
+                for (int k = later == 0 ? 1 : 4; k <= (brief ? 4 : 12); ++k) {  // the first looks: m.db, -wal, -journal
                     const Stick stick("theirs_at_each_look");
                     const fs::path log = pathFromUtf8(pathToUtf8(stick.db) + suffix);
                     const fs::path dir = stick.root / "Seabass" / "backups";
@@ -1441,8 +1449,34 @@ int main()
                         open = !closes || Clock::now() < *closes;
                         return open && file == stick.db;
                     };
-                    infrastructure::fileIsOpenForTesting() = holds;
-                    infrastructure::fileIsUnreadableForTesting() = holds;
+                    // They have it only from the k-th look on, and let go once
+                    // they were seen to have it, or by the next look.
+                    bool has = false;
+                    int reads = 0;
+                    const auto briefly = [&](const std::string &path, bool asked) {
+                        const std::lock_guard<std::recursive_mutex> guard(lock);
+                        const fs::path file = pathFromUtf8(path);
+                        if (!open || (file != stick.db && file != log)) {
+                            return false;
+                        }
+                        if (!has && !asked && ++looks == k) {
+                            write(stick.db, "theirs");
+                            has = true;
+                        }
+                        if (!has || file != stick.db) {
+                            return false;
+                        }
+                        reads += asked ? 0 : 1;
+                        open = !asked && reads < 2;
+                        return asked || reads < 2;
+                    };
+                    if (brief) {
+                        infrastructure::fileIsOpenForTesting() = [&](const std::string &path) { return briefly(path, true); };
+                        infrastructure::fileIsUnreadableForTesting() = [&](const std::string &path) { return briefly(path, false); };
+                    } else {
+                        infrastructure::fileIsOpenForTesting() = holds;
+                        infrastructure::fileIsUnreadableForTesting() = holds;
+                    }
                     const auto theyOpenIt = [&] {
                         const std::lock_guard<std::recursive_mutex> guard(lock);
                         open = looks == 0;
@@ -1467,7 +1501,7 @@ int main()
                     infrastructure::fileIsOpenForTesting() = nullptr;
                     infrastructure::fileIsUnreadableForTesting() = nullptr;
                     const std::string what = std::string(inUndo ? "an undo" : "a rollback") + ", their " + suffix + " at look " + std::to_string(k)
-                                             + (alone ? ", m.db alone" : ", m.db " + std::to_string(later) + " looks later");
+                                             + (brief ? ", m.db alone and let go at once" : alone ? ", m.db alone" : ", m.db " + std::to_string(later) + " looks later");
                     if (read(stick.db) == "theirs" && alone) {
                         ++theirsLeft;
                         // Written while Seabass took its first looks, the log
@@ -1487,7 +1521,7 @@ int main()
         }
     }
     check(theirsLeft >= 115, "they wrote m.db in most of them: " + std::to_string(theirsLeft));
-    check(eitherLeft > 0 && eitherLeft <= 8, "a log that may be of either is rare: " + std::to_string(eitherLeft) + ", " + std::to_string(before) + " before the first look");
+    check(eitherLeft > 0 && eitherLeft <= 12, "a log that may be of either is rare: " + std::to_string(eitherLeft) + ", " + std::to_string(before) + " before the first look");
 #endif
     // Both held, and the wait is for export.pdb: that m.db is theirs is known
     // before anything of it is put back, or in the save itself already. Our
