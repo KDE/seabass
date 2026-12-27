@@ -120,6 +120,10 @@ class RekordboxExportSyncController : public StagedCueEditController
     // or no such track is staged. The save's summary says the same of
     // what landed, by the switches at the save.
     Q_PROPERTY(QString analysisOffNote READ analysisOffNote NOTIFY analysisOffNoteChanged)
+    // #508: the track entries of a damaged export.pdb this analysis left
+    // out, with what that means for the Sync and what to do. Empty when
+    // every entry read.
+    Q_PROPERTY(QString tracksLeftOutNote READ tracksLeftOutNote NOTIFY analysisChanged)
 
 public:
     explicit RekordboxExportSyncController(QObject *parent = nullptr);
@@ -146,6 +150,7 @@ public:
     int startCueOverEngineCount() const { return m_model.startCueOverEngineCount(); }
     bool canStage() const;
     QString analysisOffNote() const;
+    QString tracksLeftOutNote() const;
 
     // Read-only. The stick's DetectedStick.label, .rekordboxPath and
     // .enginePath; both catalogs are needed.

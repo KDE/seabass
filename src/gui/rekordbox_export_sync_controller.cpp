@@ -1635,6 +1635,11 @@ qint64 RekordboxExportSyncController::currentSequence() const
     return m_analysis ? static_cast<qint64>(m_analysis->proposal.currentSequence) : 0;
 }
 
+QString RekordboxExportSyncController::tracksLeftOutNote() const
+{
+    return {};
+}
+
 QString RekordboxExportSyncController::introText() const
 {
     if (!m_analysis) {
