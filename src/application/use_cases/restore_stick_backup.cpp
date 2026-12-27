@@ -124,6 +124,7 @@ struct PlacedMain
     fs::path path;
     MainLook look;
     infrastructure::hashing::Sha256Digest sha256{};
+    std::set<fs::path> logsPlaced;  // its logs this run put in beside it since
 };
 
 // Empty when `placed` still stands as it was placed; otherwise why not.
@@ -1782,7 +1783,11 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
             fs::path otherLog = placedMain->path;
             otherLog += engine::endsWith(pathToUtf8(destination), "-wal") ? "-journal" : "-wal";
             std::error_code otherEc;
-            const fs::file_type otherType = fs::symlink_status(longPathSafe(otherLog), otherEc).type();
+            // One this run put in beside it is the backup's own, as the
+            // put-back counts one it put back.
+            const fs::file_type otherType = placedMain->logsPlaced.count(otherLog) != 0
+                                                ? fs::file_type::not_found
+                                                : fs::symlink_status(longPathSafe(otherLog), otherEc).type();
             const auto keptApartBecause = [&](const std::string &why) {
                 if (keptApart != nullptr) {
                     *keptApart = true;
@@ -3190,6 +3195,9 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                 return summary;
             }
         } else {
+            if (placedIt != placedMains.end()) {
+                placedIt->second.logsPlaced.insert(destination);
+            }
             if (replaceSidecars) {
                 mainsPlaced.insert(file.name);
                 if (row != nullptr) {
