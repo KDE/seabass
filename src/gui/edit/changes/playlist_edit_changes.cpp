@@ -3632,18 +3632,18 @@ void CreatePlaylistChange::beforeSave(SaveContext &ctx)
         for (const QString &library : where.unreadable) {
             libraries << QString::fromStdString(domain::catalogDisplayName(library.toStdString()));
         }
-        m_notNewRefusal = QStringLiteral("The playlists of %1 could not be read to check that "%2" is still a new "
+        m_notNewRefusal = QStringLiteral("The playlists of %1 could not be read to check that \"%2\" is still a new "
                                          "name on the stick. Check that the stick is connected and drop the folder "
                                          "again.")
                               .arg(libraries.join(QStringLiteral(", ")), name);
     } else if (!where.having.isEmpty() || !where.spellingShared.isEmpty()) {
-        m_notNewRefusal = QStringLiteral("A playlist or folder called "%1" is on the stick now, made since the folder "
+        m_notNewRefusal = QStringLiteral("A playlist or folder called \"%1\" is on the stick now, made since the folder "
                                          "was looked at. Nothing was written. Drop the folder again to choose what "
                                          "happens to it.")
                               .arg(name);
     }
     if (!m_notNewRefusal.isEmpty()) {
-        ctx.log().record("playlist-create: "" + m_playlist + "" refused before writing: " + m_notNewRefusal.toStdString());
+        ctx.log().record("playlist-create: \"" + m_playlist + "\" refused before writing: " + m_notNewRefusal.toStdString());
     }
 }
 
