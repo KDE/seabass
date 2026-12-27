@@ -31,6 +31,7 @@
 #include <QSignalSpy>
 #include <QThreadPool>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <future>
@@ -842,6 +843,92 @@ int main(int argc, char **argv)
         assert(waitFor(&b, &TrackEditController::commentLimitChanged, [&] { return !b.indexReading(); }));
         assert(b.unstageGenreBatch(QStringLiteral("P")));
         assert(b.stagedGenre(x) == QStringLiteral("Mine") && !b.hasStagedGenre(y) && "one Undo, Mine again");
+        b.unstageGenre(x);
+
+        // R6-S1: three batches on x, two of one genre, over "Mine" typed by
+        // hand: P1 and P2 "House", then P3 "Techno". In every order of
+        // Undo, x holds the genre of the last batch still there (else
+        // Mine), y P1's and z P2's while each stands, and each count is
+        // what its Undo would change.
+        {
+            const QStringList order{QStringLiteral("P1"), QStringLiteral("P2"), QStringLiteral("P3")};
+            const std::map<QString, QString> genreOf{{QStringLiteral("P1"), QStringLiteral("House")},
+                                                     {QStringLiteral("P2"), QStringLiteral("House")},
+                                                     {QStringLiteral("P3"), QStringLiteral("Techno")}};
+            QStringList undos = order;
+            std::sort(undos.begin(), undos.end());
+            do {
+                assert(b.setGenre(rb, en, x, QStringLiteral("T"), xShown, QStringLiteral("Mine")));
+                assert(b.setGenreForTracks(rb, en, p1, QStringLiteral("House"), QStringLiteral("P1")) == 2);
+                assert(b.setGenreForTracks(rb, en, p2, QStringLiteral("House"), QStringLiteral("P2")) == 1);
+                assert(b.setGenreForTracks(rb, en, QVariantList{row(x)}, QStringLiteral("Techno"), QStringLiteral("P3")) == 1);
+                QStringList left = order;
+                const auto check = [&] {
+                    const QString top = left.isEmpty() ? QStringLiteral("Mine") : genreOf.at(left.back());
+                    if (b.stagedGenre(x) != top) {
+                        std::cerr << "after undoing " << undos.join(QLatin1Char(',')).toStdString() << " up to "
+                                  << left.join(QLatin1Char(',')).toStdString() << " left: x is "
+                                  << b.stagedGenre(x).toStdString() << ", not " << top.toStdString() << "\n";
+                        assert(false);
+                    }
+                    assert(b.hasStagedGenre(y) == left.contains(QStringLiteral("P1")));
+                    assert(b.hasStagedGenre(z) == left.contains(QStringLiteral("P2")));
+                    for (const QString &batch : order) {
+                        int expected = 0;
+                        if (left.contains(batch)) {
+                            expected = batch == QStringLiteral("P3") ? 0 : 1;  // y or z
+                            const QString under = left.size() > 1 ? genreOf.at(left.at(left.size() - 2)) : QStringLiteral("Mine");
+                            expected += left.back() == batch && under != genreOf.at(batch) ? 1 : 0;
+                        }
+                        if (b.genreBatchCount(batch) != expected) {
+                            std::cerr << batch.toStdString() << " counts " << b.genreBatchCount(batch) << ", not "
+                                      << expected << ", with " << left.join(QLatin1Char(',')).toStdString() << " left\n";
+                            assert(false);
+                        }
+                    }
+                };
+                check();
+                for (const QString &batch : undos) {
+                    assert(b.unstageGenreBatch(batch));
+                    left.removeAll(batch);
+                    check();
+                }
+                b.unstageGenre(x);
+            } while (std::next_permutation(undos.begin(), undos.end()));
+        }
+
+        // R6-N1: while a save writes, Undo takes nothing back (the session
+        // would keep the change) and says why. The save fails: a file
+        // where the backups folder goes.
+        assert(b.setGenre(rb, en, x, QStringLiteral("T"), xShown, QStringLiteral("Mine")));
+        assert(b.setGenreForTracks(rb, en, p1, QStringLiteral("House"), QStringLiteral("P")) == 2);
+        {
+            const fs::path backups = pathFromUtf8(infrastructure::backup::backupDirForStickRoot(pathToUtf8(unread)));
+            const fs::path aside = backups.parent_path() / "backups-aside";
+            const bool had = fs::exists(backups);
+            if (had) {
+                fs::rename(backups, aside);
+            }
+            std::ofstream(backups) << "in the way";
+            QSignalSpy failed(s8f, &LibraryEditSession::saveFinished);
+            s8f->save();
+            assert(s8f->writing() && "the save runs");
+            assert(!b.unstageGenreBatch(QStringLiteral("P")) && "refused while it writes");
+            assert(b.errorMessage().startsWith(QStringLiteral("The genres were not taken back: ")));
+            assert(b.stagedGenre(x) == QStringLiteral("House") && b.stagedGenre(y) == QStringLiteral("House")
+                   && b.genreBatchCount(QStringLiteral("P")) == 2 && "everything as it was");
+            assert(waitFor(s8f, &LibraryEditSession::saveFinished, [&] { return !failed.isEmpty(); }));
+            assert(!failed.takeFirst().at(0).toMap().value(QStringLiteral("error")).toString().isEmpty());
+            fs::remove(backups);
+            if (had) {
+                fs::rename(aside, backups);
+            }
+        }
+        assert(s8f->pendingCount() == 2);
+        b.readIndex(rb, en);
+        assert(waitFor(&b, &TrackEditController::commentLimitChanged, [&] { return !b.indexReading(); }));
+        assert(b.unstageGenreBatch(QStringLiteral("P")));
+        assert(b.stagedGenre(x) == QStringLiteral("Mine") && !b.hasStagedGenre(y));
         b.unstageGenre(x);
 
         // After a Save no batch is left: the saved genre is the stick's.

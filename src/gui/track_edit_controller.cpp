@@ -468,7 +468,7 @@ bool TrackEditController::attachSession(const QString &rekordboxPath, const QStr
         m_session = session;
         m_leftAlone.clear();
         // Another stick's session: its batches are not this one's (R4-M1).
-        m_genreBatches.clear();
+        m_genreStacks.clear();
         if (m_session) {
             connect(m_session, &LibraryEditSession::aboutToSave, this, [this]() {
                 emit saveStarting();
@@ -675,7 +675,7 @@ void TrackEditController::forgetAll()
     m_leftAlone.clear();
     m_stagedAgain.clear();
     // Nothing a batch staged is left to take back (R4-M1).
-    m_genreBatches.clear();
+    m_genreStacks.clear();
     m_stageSerial.clear();
     if (!m_staged.empty()) {
         m_staged.clear();
@@ -1005,20 +1005,19 @@ quint64 TrackEditController::genreSerialOf(const QString &filePath) const
     return serial == m_stageSerial.end() ? 0 : serial->second;
 }
 
-bool TrackEditController::genreBatchOwns(const GenreBatch &batch, const QString &file) const
+std::optional<std::string> TrackEditController::GenreStack::genreWithout(const QString &batch) const
 {
-    const auto entry = batch.entries.find(file);
-    return entry != batch.entries.end() && entry->second.serial != 0 && genreSerialOf(file) == entry->second.serial;
-}
-
-std::optional<QString> TrackEditController::otherGenreBatchOwning(const QString &batch, const QString &file) const
-{
-    for (const auto &[name, other] : m_genreBatches) {
-        if (name != batch && genreBatchOwns(other, file)) {
-            return name;
+    for (auto layer = layers.rbegin(); layer != layers.rend(); ++layer) {
+        if (layer->batch != batch) {
+            return layer->genre;
         }
     }
-    return std::nullopt;
+    return bottom ? std::optional<std::string>(bottom->toStdString()) : std::nullopt;
+}
+
+bool TrackEditController::GenreStack::holds(const QString &batch) const
+{
+    return std::any_of(layers.begin(), layers.end(), [&](const GenreLayer &layer) { return layer.batch == batch; });
 }
 
 QVariantMap TrackEditController::genreBatchPlan(const QStringList &filePaths, const QString &genre,
@@ -1177,10 +1176,6 @@ int TrackEditController::setGenreForTracks(const QString &rekordboxPath, const Q
         files << file;
         titles.emplace(file, track.value(QStringLiteral("title")).toString());
     }
-    // Kept up to date as each is staged: the page asks genreBatchCount as
-    // each stage changes pendingRevision.
-    GenreBatch &staged = m_genreBatches[batch];
-    staged = GenreBatch{text, rekordboxPath, enginePath, {}};
     int planned = 0;
     int count = 0;
     for (const QString &file : onceEach(files)) {
@@ -1192,32 +1187,36 @@ int TrackEditController::setGenreForTracks(const QString &rekordboxPath, const Q
         if (!rows.refusal().empty() || !rows.rekordbox.genresReadable || !rows.oneLibrary.genresReadable) {
             continue;
         }
-        const bool hadOwn = hasStagedGenre(file);
-        const std::optional<QString> other = hadOwn ? otherGenreBatchOwning(batch, file) : std::nullopt;
-        if (hadOwn ? stagedGenre(file) == cleaned : holdsGenreExactly(rows, text)) {
-            // Another batch staged this genre for it (a track in two
-            // playlists): this batch names it too, so taking the other back
-            // leaves it staged (R4-S2). Staged by hand, or on the stick
-            // already: not this batch's.
-            if (other) {
-                staged.entries[file] = GenreBatch::Entry{genreSerialOf(file), titles[file], std::nullopt, std::nullopt};
+        const GenreLayer layer{batch, text};
+        const TrackFieldValue value{TrackField::Genre, std::nullopt, text};
+        // Batches staged already: this one goes on top, staged unless the
+        // genre is the same (R6-S1).
+        const auto had = m_genreStacks.find(file);
+        if (GenreStack *stack = had != m_genreStacks.end() && genreStackLive(file, had->second) ? &had->second : nullptr) {
+            if (stack->layers.back().genre == text) {
+                stack->layers.push_back(layer);
+                continue;
+            }
+            ++planned;
+            if (stage(rekordboxPath, enginePath, file, titles[file], value, rows)) {
+                stack->serial = genreSerialOf(file);
+                stack->layers.push_back(layer);
+                ++count;
             }
             continue;
         }
+        // Staged by hand, or on the stick already, as typed: not this
+        // batch's.
+        const bool hadOwn = hasStagedGenre(file);
+        if (hadOwn ? stagedGenre(file) == cleaned : holdsGenreExactly(rows, text)) {
+            continue;
+        }
         ++planned;
-        // What taking this batch back gives the file again: the genre
-        // staged under it, by hand or by another batch, which then owns
-        // the file again (R5-S2).
-        const std::optional<QString> before = hadOwn ? std::optional<QString>(stagedGenre(file)) : std::nullopt;
-        if (stage(rekordboxPath, enginePath, file, titles[file], TrackFieldValue{TrackField::Genre, std::nullopt, text},
-                  rows)) {
-            // Staged as this batch's, the serial that change was given.
-            staged.entries[file] = GenreBatch::Entry{genreSerialOf(file), titles[file], before, other};
+        const std::optional<QString> bottom = hadOwn ? std::optional<QString>(stagedGenre(file)) : std::nullopt;
+        if (stage(rekordboxPath, enginePath, file, titles[file], value, rows)) {
+            m_genreStacks[file] = GenreStack{genreSerialOf(file), titles[file], rekordboxPath, enginePath, bottom, {layer}};
             ++count;
         }
-    }
-    if (staged.entries.empty()) {
-        m_genreBatches.erase(batch);
     }
     if (count < planned && errorMessage().isEmpty()) {
         setErrorMessage(QStringLiteral("Only %1 of %2 tracks got the genre \u201C%3\u201D: the stick took no more "
@@ -1233,7 +1232,8 @@ int TrackEditController::setGenreForTracks(const QString &rekordboxPath, const Q
                             .arg(cleaned)
                             .arg(errorMessage()));
     }
-    // Asked again by the page: the entries named by another batch too.
+    // Asked again by the page: a batch with the same genre changes no
+    // staged value.
     ++m_pendingRevision;
     emit pendingChanged();
     return count;
@@ -1241,89 +1241,76 @@ int TrackEditController::setGenreForTracks(const QString &rekordboxPath, const Q
 
 int TrackEditController::genreBatchCount(const QString &batch) const
 {
-    const auto it = m_genreBatches.find(batch);
-    if (it == m_genreBatches.end()) {
-        return 0;
-    }
+    // What its Undo changes: a file whose staged genre is another without
+    // this batch's layer (R5-N2).
     int count = 0;
-    for (const auto &[file, entry] : it->second.entries) {
-        // One another batch owns too stays when this one is taken back:
-        // not counted (R5-N2).
-        count += genreBatchOwns(it->second, file) && !otherGenreBatchOwning(batch, file) ? 1 : 0;
+    for (const auto &[file, stack] : m_genreStacks) {
+        count += genreStackLive(file, stack) && stack.holds(batch)
+                     && stack.genreWithout(batch) != std::optional<std::string>(stack.layers.back().genre);
     }
     return count;
 }
 
 bool TrackEditController::unstageGenreBatch(const QString &batch)
 {
-    const auto it = m_genreBatches.find(batch);
-    if (it == m_genreBatches.end()) {
+    // A stack whose top is no longer the staged genre (typed over by hand,
+    // taken back, written) goes.
+    std::erase_if(m_genreStacks, [&](const auto &entry) { return !genreStackLive(entry.first, entry.second); });
+    QStringList files;
+    for (const auto &[file, stack] : m_genreStacks) {
+        if (stack.holds(batch)) {
+            files << file;
+        }
+    }
+    if (files.isEmpty()) {
         return true;
     }
-    // A genre typed by hand under the batch is staged again with the
-    // stick's rows as read now: never without them (R4-S1).
-    if (m_indexState != IndexState::Ready) {
-        setErrorMessage(QStringLiteral("The genres were not taken back: %1")
-                            .arg(m_indexState == IndexState::Failed
-                                     ? paneText(m_indexReason)
-                                     : QStringLiteral("Seabass is still reading the stick. Try again in a moment.")));
-        readIndex(it->second.rekordboxPath, it->second.enginePath);
+    // What lies under the batch is staged again with the stick's rows as
+    // read now, never without them (R4-S1), and never while a save writes:
+    // the session would keep what this page took back (R6-N1).
+    const QString why = m_indexState == IndexState::Failed ? paneText(m_indexReason)
+                        : m_indexState != IndexState::Ready
+                            ? QStringLiteral("Seabass is still reading the stick. Try again in a moment.")
+                        : m_session && m_session->writing() ? m_session->writeRefusalText()
+                                                            : QString();
+    if (!why.isEmpty()) {
+        setErrorMessage(QStringLiteral("The genres were not taken back: %1").arg(why));
+        if (m_indexState != IndexState::Ready) {
+            const GenreStack &any = m_genreStacks.at(files.front());
+            readIndex(any.rekordboxPath, any.enginePath);
+        }
         return false;
     }
-    const GenreBatch taken = it->second;
-    m_genreBatches.erase(it);
-    for (const auto &[file, entry] : taken.entries) {
-        // Only what is still the batch's own staged change: a genre staged
-        // over it since, by hand or by another batch, stays (R4-M1). A
-        // batch staged over it gives back what was under this one, as
-        // this one would have (R5-S2).
-        if (!genreBatchOwns(taken, file)) {
-            for (auto &[name, over] : m_genreBatches) {
-                const auto above = over.entries.find(file);
-                if (above != over.entries.end() && above->second.under == batch) {
-                    above->second.before = entry.before;
-                    above->second.under = entry.under;
+    int kept = 0;
+    for (const QString &file : files) {
+        GenreStack &stack = m_genreStacks.at(file);
+        const std::optional<std::string> after = stack.genreWithout(batch);
+        if (after != std::optional<std::string>(stack.layers.back().genre)) {
+            // Staged before the batch's change goes: refused, it stays.
+            if (after) {
+                if (!stage(stack.rekordboxPath, stack.enginePath, file, stack.title,
+                           TrackFieldValue{TrackField::Genre, std::nullopt, *after}, m_index.rowsFor(file.toStdString()))) {
+                    ++kept;
+                    continue;
                 }
-            }
-            continue;
-        }
-        // Another batch names the same change: it stays staged as that
-        // one's, which takes over what to give back.
-        bool shared = false;
-        for (auto &[name, other] : m_genreBatches) {
-            if (genreBatchOwns(other, file)) {
-                shared = true;
-                auto &kept = other.entries[file];
-                if (!kept.before) {
-                    kept.before = entry.before;
-                    kept.under = entry.under;
-                }
-                break;
+                stack.serial = genreSerialOf(file);
+            } else {
+                unstage(TrackField::Genre, file);
             }
         }
-        if (shared) {
-            continue;
-        }
-        unstage(TrackField::Genre, file);
-        if (entry.before
-            && stage(taken.rekordboxPath, taken.enginePath, file, entry.title,
-                     TrackFieldValue{TrackField::Genre, std::nullopt, entry.before->toStdString()},
-                     m_index.rowsFor(file.toStdString()))
-            && entry.under) {
-            // The batch under it owns the file again, with what it gives
-            // back itself.
-            const auto under = m_genreBatches.find(*entry.under);
-            if (under != m_genreBatches.end()) {
-                const auto own = under->second.entries.find(file);
-                if (own != under->second.entries.end()) {
-                    own->second.serial = genreSerialOf(file);
-                }
-            }
+        std::erase_if(stack.layers, [&](const GenreLayer &layer) { return layer.batch == batch; });
+        // No batch left: what is staged is the hand genre, or nothing.
+        if (stack.layers.empty()) {
+            m_genreStacks.erase(file);
         }
     }
     ++m_pendingRevision;
     emit pendingChanged();
-    return true;
+    if (kept > 0) {
+        setErrorMessage(QStringLiteral("The genre of %1 tracks was not taken back: Seabass could not stage the genre "
+                                       "under it. Take the batch back again once the stick is free.").arg(kept));
+    }
+    return kept == 0;
 }
 
 bool TrackEditController::hasStagedGenre(const QString &filePath) const

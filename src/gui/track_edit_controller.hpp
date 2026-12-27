@@ -252,35 +252,38 @@ private:
     QPointer<LibraryEditSession> m_session;
     // By change id: what is staged, for the queries, and for which file.
     std::map<QString, TrackFieldValue> m_staged;
-    // The genre batches staged (setGenreForTracks): the genre and, for
-    // each file the batch names, the staging of its genre it names (the
-    // serial of its own change, or of another batch's of the same genre),
-    // and the genre staged under it, which taking the batch back stages
-    // again: typed by hand, or another batch's (`under`, which then owns
-    // the file again).
-    struct GenreBatch
+    // The genre batches staged (setGenreForTracks), by file: the genre
+    // staged under every batch (typed by hand, or none), then one layer
+    // per batch, the top one staged, and that staging's serial. A file
+    // whose staged genre is another staging (typed by hand, taken back,
+    // written) has no stack any more.
+    struct GenreLayer
     {
-        struct Entry
-        {
-            quint64 serial = 0;
-            QString title;
-            std::optional<QString> before;
-            std::optional<QString> under;
-        };
+        QString batch;
         std::string genre;
+    };
+    struct GenreStack
+    {
+        quint64 serial = 0;
+        QString title;
         QString rekordboxPath;
         QString enginePath;
-        std::map<QString, Entry> entries;
+        std::optional<QString> bottom;
+        std::vector<GenreLayer> layers;
+        // The genre staged were the batch's layer not there (none: none).
+        std::optional<std::string> genreWithout(const QString &batch) const;
+        bool holds(const QString &batch) const;
     };
     // Each staged change's serial, by change id: which staging it is.
     std::map<QString, quint64> m_stageSerial;
     quint64 m_lastStageSerial = 0;
     quint64 genreSerialOf(const QString &filePath) const;
-    // The batch's staging is still the file's staged genre change.
-    bool genreBatchOwns(const GenreBatch &batch, const QString &file) const;
-    // The name of another batch whose staging is the file's staged genre.
-    std::optional<QString> otherGenreBatchOwning(const QString &batch, const QString &file) const;
-    std::map<QString, GenreBatch> m_genreBatches;
+    // Its top staging is still the file's staged genre.
+    bool genreStackLive(const QString &file, const GenreStack &stack) const
+    {
+        return stack.serial != 0 && stack.serial == genreSerialOf(file);
+    }
+    std::map<QString, GenreStack> m_genreStacks;
     std::map<QString, QString> m_files;
     // The track's name in each change's notes, by change id.
     std::map<QString, QString> m_names;
