@@ -285,6 +285,45 @@ int main(int argc, char **argv)
         std::cout << "case 10 (a library that cannot be read: refused) OK\n";
     }
 
+    // 11. A stick Seabass never wrote (no Seabass/backups): looked at
+    //     without the lock, and nothing made on it (a read-only or a full
+    //     stick can be looked at).
+    {
+        const testing::EngineChangeStick fresh =
+            testing::makeEngineChangeStick(pathFromUtf8(argv[1]), "playlist_import_look_fresh");
+        const fs::path backups = pathFromUtf8(infrastructure::backup::backupDirForCatalogPath(pathToUtf8(fresh.pioneer)));
+        fs::remove_all(backups);
+        const PlaylistImportLook look = lookForPlaylists(requestFor(fresh, {pathToUtf8(crate)}), never);
+        assert(look.refusal.empty() && look.section && look.section->rows().size() == 3);
+        if (fs::exists(backups)) {
+            std::cerr << "case 11: the look made " << pathToUtf8(backups) << "\n";
+            assert(false);
+        }
+        fs::remove_all(fresh.root);
+        std::cout << "case 11 (a stick without Seabass's folder: looked at, nothing made) OK\n";
+    }
+
+    // 12. The backups folder there, the lock file not to be opened (a
+    //     folder in its way): refused in words, not the lock's own message.
+    {
+        const testing::EngineChangeStick blocked =
+            testing::makeEngineChangeStick(pathFromUtf8(argv[1]), "playlist_import_look_blocked");
+        const std::string backups = infrastructure::backup::backupDirForCatalogPath(pathToUtf8(blocked.pioneer));
+        fs::remove_all(pathFromUtf8(backups));
+        fs::create_directories(pathFromUtf8(infrastructure::backup::writeLockPathForBackupDir(backups)));
+        const PlaylistImportLook look = lookForPlaylists(requestFor(blocked, {pathToUtf8(crate)}), never);
+        assert(!look.section);
+        if (look.refusal
+            != "Seabass could not open its lock file on the stick, so the stick's playlists were not read: the stick "
+               "may be read only or full. Check that the stick is connected and can be written to, then drop the "
+               "folder again.") {
+            std::cerr << "case 12: refusal \"" << look.refusal << "\"\n";
+            assert(false);
+        }
+        fs::remove_all(blocked.root);
+        std::cout << "case 12 (the lock file cannot be opened: refused in words) OK\n";
+    }
+
     fs::remove_all(computer);
     fs::remove_all(stick.root);
     std::cout << "playlist_import_look_test OK\n";

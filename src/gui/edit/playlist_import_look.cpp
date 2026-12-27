@@ -175,19 +175,33 @@ PlaylistImportLook lookForPlaylists(const ImportRequest &request, const applicat
         }
     }
     // The stick is read under its write lock: a save or a copy writing it
-    // now would leave playlists half written, and a clash missed.
+    // now would leave playlists half written, and a clash missed. A stick
+    // without Seabass's backups folder has never been written by Seabass,
+    // and a save makes that folder before it locks: it is read without the
+    // lock and nothing is made on it, so a read-only or a full stick can be
+    // looked at too. What the look found is only a question: the save
+    // checks every clash again under its own lock before it writes.
     std::vector<std::unique_ptr<infrastructure::backup::StickWriteLock>> lock;
     const QString anyLibrary = request.rekordboxPath.isEmpty() ? request.enginePath : request.rekordboxPath;
-    if (!anyLibrary.isEmpty()) {
+    const std::string backups =
+        anyLibrary.isEmpty() ? std::string() : infrastructure::backup::backupDirForCatalogPath(anyLibrary.toStdString());
+    std::error_code noBackups;
+    if (!backups.empty()
+        && std::filesystem::is_directory(infrastructure::longPathSafe(pathFromUtf8(backups)), noBackups)) {
         try {
-            lock = infrastructure::backup::acquireStickLocks(
-                {infrastructure::backup::backupDirForCatalogPath(anyLibrary.toStdString())});
+            lock = infrastructure::backup::acquireStickLocks({backups});
         } catch (const infrastructure::backup::StickBusyError &) {
             look.refusal = "Another Seabass task is writing to this stick. Look for playlists again once it has "
                            "finished.";
             return look;
-        } catch (const std::exception &e) {
-            look.refusal = std::string("The stick could not be read for its playlists: ") + e.what();
+        } catch (const infrastructure::backup::StickGoneError &) {
+            look.refusal = "The stick is not there any more, so its playlists were not read. Check that the stick is "
+                           "connected and drop the folder again.";
+            return look;
+        } catch (const std::exception &) {
+            look.refusal = "Seabass could not open its lock file on the stick, so the stick's playlists were not "
+                           "read: the stick may be read only or full. Check that the stick is connected and can be "
+                           "written to, then drop the folder again.";
             return look;
         }
     }

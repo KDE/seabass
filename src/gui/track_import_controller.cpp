@@ -1039,8 +1039,8 @@ bool TrackImportController::lookForPlaylists(const QString &rekordboxPath, const
     auto *registry = EditSessionRegistry::instance();
     LibraryEditSession *writer = registry->sessionFor(stickIdOf(any));
     if (m_busy || m_ahead || m_aheadFlushing || (writer && writer->writing())) {
-        setErrorMessage(tr("Tracks are being imported onto the stick now. Drop the folder again once that is done "
-                           "to look for its playlists."));
+        setErrorMessage(
+            tr("A save or an import is writing to the stick now. Drop the folder again once it has finished."));
         return false;
     }
     if (m_lookingForPlaylists) {
@@ -1104,7 +1104,9 @@ void TrackImportController::onPlaylistsLooked()
         m_playlistImport.clear();
     } else if (!thrown.isEmpty()) {
         m_playlistImport.setLook(std::nullopt, thrown);
-    } else if (m_lookStick.isEmpty() || stickIdOf(any) != m_lookStick) {
+    } else if (stickIdOf(any) != m_lookStick) {
+        // An id is empty only for a look without a library path; empty on
+        // both sides is the same (no) stick, not a change.
         m_playlistImport.setLook(std::nullopt, tr("The stick changed while its playlists were looked at. Drop the "
                                                   "folder again."));
     } else {

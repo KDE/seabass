@@ -8691,11 +8691,23 @@ int main(int argc, char **argv)
         controller.setPlaylistLookHookForTesting({});
         std::cout << "case 43d (another stick by the end of the look: its answer dropped) OK\n";
 
+        // 43f. A stick known by no id at the start and at the end of the
+        //      look is the same stick: its answer is kept.
+        controller.setStickIdForTesting([](const QString &) { return QString(); });
+        assert(controller.lookForPlaylists(pioneer, engine, listed));
+        assert(lookEnded());
+        assert(found->count() == 1 && found->refusal().isEmpty());
+        controller.setStickIdForTesting({});
+        std::cout << "case 43f (no stick id before and after the look: its answer kept) OK\n";
+
         // 43e. Not while tracks are imported onto the stick: refused, said.
         assert(controller.importFiles(pioneer, engine, listed, QString(), false));
         assert(controller.busy());
         assert(!controller.lookForPlaylists(pioneer, engine, listed2));
-        assert(!controller.errorMessage().isEmpty() && !controller.lookingForPlaylists());
+        assert(controller.errorMessage()
+                   == QLatin1String("A save or an import is writing to the stick now. Drop the folder again once it "
+                                    "has finished."));
+        assert(!controller.lookingForPlaylists());
         assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return !controller.busy(); }));
         controller.resultClosed();
         controller.dropStaged();
