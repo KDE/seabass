@@ -82,12 +82,13 @@ QString artworkUnreadText(int tracks)
 }
 
 // Tracks the new library got without cue points or a comment export.pdb
-// holds but could not read (#508), and what to do.
+// holds but could not read (#508), and what to do. Cue points: export.pdb's
+// analysis path or the analysis file itself, so "from the stick".
 QString cuesUnreadText(int tracks)
 {
-    return (tracks == 1 ? QStringLiteral("The cue points of 1 track could not be read from export.pdb, so the new "
+    return (tracks == 1 ? QStringLiteral("The cue points of 1 track could not be read from the stick, so the new "
                                          "library has that track without them. To give it those: ")
-                        : QStringLiteral("The cue points of %1 tracks could not be read from export.pdb, so the new "
+                        : QStringLiteral("The cue points of %1 tracks could not be read from the stick, so the new "
                                          "library has those tracks without them. To give them those: ")
                               .arg(tracks))
         + unreadRemedy();
