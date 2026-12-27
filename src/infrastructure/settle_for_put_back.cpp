@@ -81,7 +81,19 @@ public:
         for (std::size_t i = 0; i < m_before.size(); ++i) {
             const auto &stamp = m_before[i].stamp;
             m_heldFirst.push_back(m_before[i].wasHeld()
-                                  || (stamp.present && !stamp.headRead && fileIsHeldOpen(pathToUtf8(whereIs(i)))));
+                                  || (stamp.present && !stamp.headRead
+                                      // Let go of right after the look, a log is still not known whose.
+                                      && (i > 0 || fileIsHeldOpen(pathToUtf8(whereIs(i)))))
+                                  || (i > 0 && knownChangedByAnother(pathToUtf8(beside(m_database, suffixOf(i))))));
+        }
+        // Written between the look at the database and those at its logs: the
+        // logs may be of what that program wrote.
+        // Left open, here and in the save's own watches: a log written just
+        // before this look, by a program that has the database with no sharing
+        // and writes that only later. Then the log looks like the older one.
+        // SQLite shares its files, so no program that goes through it does so.
+        if (!lookAt(0).sameAsFarAsRead(m_before.front().stamp)) {
+            m_heldFirst[1] = m_heldFirst[2] = true;
         }
         // It may be let go of before the first question.
         m_databaseWasHeld = m_heldFirst.front();
@@ -139,6 +151,19 @@ public:
             }
         }
         return logs;
+    }
+    // The database, once it or a log of it is seen to be written by another
+    // program, and each log that was: told of, that one is known to be theirs
+    // when they write the database later (#517).
+    std::vector<std::string> writtenByOthers()
+    {
+        std::vector<std::string> files{pathToUtf8(m_database)};
+        for (std::size_t i = 1; i < m_before.size(); ++i) {
+            if (sinceOf(i, lookAt(i)) == Since::Changed) {
+                files.push_back(pathToUtf8(beside(m_database, suffixOf(i))));
+            }
+        }
+        return files;
     }
     Since sinceOfLog(const fs::path &log)
     {
@@ -226,7 +251,7 @@ private:
     fs::path m_notLookedAt;
     bool m_databaseHeldNow = false;
     bool m_databaseWasHeld = false;  // at the first look, or when asked
-    std::vector<bool> m_heldFirst;   // at the first look
+    std::vector<bool> m_heldFirst;   // at the first look; a log also when it may be theirs otherwise
     std::vector<ContentStamp> m_before;  // last: look() reads the rest
 };
 
@@ -276,7 +301,7 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
             }
             switch (since->ask()) {
             case Since::Changed:
-                noteChangedByAnother({pathToUtf8(target)});
+                noteChangedByAnother(since->writtenByOthers());
                 return MayReplace::Changed;
             case Since::CannotTell:
                 failure = since->notLookedAt();
@@ -402,7 +427,7 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
     const auto leftAsItIs = [&] {
         failure = "could not put " + pathToUtf8(target) + " back";
         if (since.since == Since::Changed) {
-            noteChangedByAnother({pathToUtf8(target)});
+            noteChangedByAnother(since.writtenByOthers());
             failure += lastReplaceNote();
         } else {
             failure += ": " + since.notLookedAt();

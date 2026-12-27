@@ -2698,6 +2698,13 @@ infrastructure::MayReplace SaveContext::mayReplace(const std::string &path)
         return MayReplace::NotNow;
     }
     m_changedByOthers.insert(application::normalizedPathKey(database));
+    // Theirs, also when they write the database only later (#517).
+    if (!now.wal.sameAsFarAsRead(before.wal)) {
+        m_changedByOthers.insert(application::normalizedPathKey(database + "-wal"));
+    }
+    if (!now.journal.sameAsFarAsRead(before.journal)) {
+        m_changedByOthers.insert(application::normalizedPathKey(database + "-journal"));
+    }
     return MayReplace::Changed;
 }
 
@@ -2863,7 +2870,10 @@ void SaveContext::WaitWatch::stamp(bool analysisFiles)
             if (!analysis) {
                 is = infrastructure::ContentStamp::of(pathFromUtf8(path), std::move(is.stamp));
             }
-            const bool heldAlone = !analysis && (is.wasHeld() || heldWithNoSharing(path, is.stamp));
+            // A log let go of right after the look is still not known whose.
+            const bool heldAlone = !analysis
+                && (is.wasHeld() || heldWithNoSharing(path, is.stamp)
+                    || (databaseOf(path) != path && is.stamp.present && !is.stamp.headRead));
             m_stamps.push_back({path, !analysis, own,
                                 m_sets.contains(application::normalizedPathKey(databaseOf(path))), heldAlone, std::move(is)});
             // Looked at after each file, here and in compare(): a stick
@@ -2873,6 +2883,16 @@ void SaveContext::WaitWatch::stamp(bool analysisFiles)
                 m_stamps.erase(m_stamps.begin() + static_cast<std::ptrdiff_t>(before), m_stamps.end());
                 return;
             }
+        }
+    }
+    // Written between the look at a database and those at its logs: the logs
+    // may be of what that program wrote.
+    for (const Stamp &database : m_stamps) {
+        if (analysisFiles || !database.path.ends_with(".db") || stampOf(database.path, true).sameAsFarAsRead(database.before.stamp)) {
+            continue;
+        }
+        for (Stamp &log : m_stamps) {
+            log.heldAlone = log.heldAlone || (log.path != database.path && databaseOf(log.path) == database.path);
         }
     }
 }
@@ -2896,8 +2916,10 @@ void SaveContext::WaitWatch::noteOlderLogs(const std::vector<std::string> &chang
             continue;
         }
         for (Stamp &log : m_stamps) {
-            // One held at the first look may be theirs, and one they wrote is.
+            // One held at the first look may be theirs, and one they wrote is,
+            // also where an earlier wait saw that.
             if (log.path == database.path || databaseOf(log.path) != database.path || log.heldAlone || isChanged(log.path)
+                || changedByAnother(log.path)
                 || !log.before.stamp.looked || !log.before.stamp.present || log.before.stamp.size == 0) {
                 continue;
             }
@@ -2911,8 +2933,16 @@ void SaveContext::WaitWatch::noteOlderLogs(const std::vector<std::string> &chang
 
 void SaveContext::WaitWatch::olderLogStayed(const std::string &log)
 {
+    if (changedByAnother(log)) {
+        return;  // seen to be theirs in an earlier wait
+    }
     m_ctx.m_olderLogs.insert_or_assign(application::normalizedPathKey(log),
                                        infrastructure::ContentStamp::of(pathFromUtf8(log)));
+}
+
+bool SaveContext::WaitWatch::changedByAnother(const std::string &file) const
+{
+    return m_ctx.m_changedByOthers.contains(application::normalizedPathKey(file));
 }
 
 bool SaveContext::WaitWatch::compare(const std::function<bool(const Stamp &)> &which)
@@ -3347,7 +3377,9 @@ bool SaveContext::setAsideMixedSidecars(const std::string &dbPath, const std::se
         const fs::path side = pathFromUtf8(dbPath + suffix);
         const std::string key = application::normalizedPathKey(dbPath + suffix);
         const auto older = othersChangedIt ? m_olderLogs.find(key) : m_olderLogs.end();
-        const bool isOlder = older != m_olderLogs.end();
+        // Seen to be theirs is so, also where that was told after it was taken
+        // for the older one: an undo and this save's waits look apart (#517).
+        const bool isOlder = older != m_olderLogs.end() && !m_changedByOthers.contains(key);
         if (othersChangedIt && !isOlder && (!m_restored.contains(key) || m_changedByOthers.contains(key))) {
             continue;
         }

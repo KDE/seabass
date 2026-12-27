@@ -900,6 +900,11 @@ void noteOlderLogStayed(const std::string &log)
     }
 }
 
+bool knownChangedByAnother(const std::string &file)
+{
+    return waitWatcher && waitWatcher->changedByAnother(file);
+}
+
 NeverWait::NeverWait() : m_outer(std::exchange(mayWait, false)) {}
 
 NeverWait::~NeverWait()

@@ -743,6 +743,7 @@ public:
         bool stickIsThere() const override { return m_ctx.stickIsThere(); }
         bool mayTry() const override { return !m_unsettled && !m_cannotTell && !m_ctx.stickWent(); }
         void olderLogStayed(const std::string &log) override;
+        bool changedByAnother(const std::string &file) const override;
 
     private:
         struct Stamp
@@ -751,7 +752,9 @@ public:
             bool head = false;    // its first bytes count too
             bool own = false;     // a file the wait is for
             bool ownSet = false;  // or of the same database
-            bool heldAlone = false;  // another program had it with no sharing: at the stamp, or since for a database
+            // Another program had it with no sharing: at the stamp, or since
+            // for a database. A log also when it may be theirs otherwise.
+            bool heldAlone = false;
             infrastructure::ContentStamp before;
         };
         void stamp(bool analysisFiles);

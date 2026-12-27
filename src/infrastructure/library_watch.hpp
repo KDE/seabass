@@ -56,6 +56,16 @@ public:
             now.files[i] = ContentStamp::of(pathFromUtf8(main + Suffixes[i]), stampOf(main, i));
             now.files[i].goByTimesAhead(m_timeTells, pathFromUtf8(main + Suffixes[i]));
             now.held[i] = now.files[i].wasHeld() || heldWithNoSharing(main, i, now.files[i].stamp);
+            if (i > 0) {
+                // Let go of right after the look, it is still not known whose.
+                now.held[i] = now.held[i] || (now.files[i].stamp.present && !now.files[i].stamp.headRead)
+                              || knownChangedByAnother(main + Suffixes[i]);
+            }
+        }
+        // Written between the look at the database and those at its logs: the
+        // logs may be of what that program wrote.
+        if (!stampOf(main, 0).sameAsFarAsRead(now.files[0].stamp)) {
+            now.held[1] = now.held[2] = true;
         }
         m_libraries[application::normalizedPathKey(main)] = std::move(now);
     }
@@ -75,7 +85,7 @@ public:
         }
         switch (ask(library->second, why)) {
         case Since::Changed:
-            noteChangedByAnother({library->second.main});
+            noteChangedByAnother(writtenByOthers(library->second));
             noteOlderLogs(library->second);
             return MayReplace::Changed;
         case Since::CannotTell:
@@ -100,7 +110,7 @@ public:
         for (auto &[key, library] : m_libraries) {
             std::string why;
             if (ask(library, why) == Since::Changed) {
-                noteChangedByAnother({library.main});
+                noteChangedByAnother(writtenByOthers(library));
                 noteOlderLogs(library);
             }
         }
@@ -112,7 +122,7 @@ private:
         std::string main;
         std::array<ContentStamp, 3> files;
         // Another program had it with no sharing: at the look, or since for
-        // the library's own file.
+        // the library's own file. A log also when it may be theirs otherwise.
         std::array<bool, 3> held{};
     };
 
@@ -134,6 +144,19 @@ private:
     static bool heldWithNoSharing(const std::string &main, std::size_t i, const StickDatabaseStamp::File &is)
     {
         return is.looked && is.present && !is.headRead && fileIsHeldOpen(main + Suffixes[i]);
+    }
+    // The library's own file, once it or a log of it changed, and each log that
+    // did: that one is theirs, also when they write the database later (#517).
+    static std::vector<std::string> writtenByOthers(const Library &library)
+    {
+        std::vector<std::string> files{library.main};
+        for (std::size_t i = 1; i < Suffixes.size(); ++i) {
+            const auto now = stampOf(library.main, i);
+            if (now.looked && library.files[i].stamp.looked && !now.sameAsFarAsRead(library.files[i].stamp)) {
+                files.push_back(library.main + Suffixes[i]);
+            }
+        }
+        return files;
     }
     // A log that stayed as it was while another program had the database to
     // itself and wrote it is of the older one. The rollback moves it (#492).

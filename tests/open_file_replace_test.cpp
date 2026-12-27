@@ -26,6 +26,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <mutex>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -1401,6 +1402,81 @@ int main()
             }
         }
     }
+    // The same, at each moment Seabass looks at m.db or its log, not when a
+    // clock says so: they write their log at the k-th look, and m.db at once or
+    // some looks later. Their log is never taken for the older one (#517).
+    // Left out: a log they wrote before Seabass first looked, and m.db after.
+    int theirsLeft = 0;
+#if !defined(_WIN32)
+    for (const bool inUndo : {false, true}) {
+        for (const char *suffix : {"-wal", "-journal"}) {
+            for (const int later : {0, 9}) {
+                for (int k = later == 0 ? 1 : 4; k <= 12; ++k) {
+                    const Stick stick("theirs_at_each_look");
+                    const fs::path log = pathFromUtf8(pathToUtf8(stick.db) + suffix);
+                    const fs::path dir = stick.root / "Seabass" / "backups";
+                    const std::string id = infrastructure::backup::FilesystemBackupStore(pathToUtf8(dir)).backup({pathToUtf8(stick.db)}, "engine").id;
+                    write(log, logBytes(log, "log before"));
+                    std::recursive_mutex lock;
+                    bool open = false;
+                    int looks = 0;
+                    std::optional<Clock::time_point> closes;
+                    const auto holds = [&](const std::string &path) {
+                        const std::lock_guard<std::recursive_mutex> guard(lock);
+                        const fs::path file = pathFromUtf8(path);
+                        if (!open || (file != stick.db && file != log)) {
+                            return false;
+                        }
+                        ++looks;
+                        if (looks == k) {
+                            write(log, logBytes(log, "their log"));
+                        }
+                        if (looks == k + later) {
+                            write(stick.db, "theirs");
+                            closes = Clock::now() + 60ms;
+                        }
+                        open = !closes || Clock::now() < *closes;
+                        return open && file == stick.db;
+                    };
+                    infrastructure::fileIsOpenForTesting() = holds;
+                    infrastructure::fileIsUnreadableForTesting() = holds;
+                    const auto theyOpenIt = [&] {
+                        const std::lock_guard<std::recursive_mutex> guard(lock);
+                        open = looks == 0;
+                    };
+                    std::shared_ptr<PendingChange> work;
+                    if (inUndo) {
+                        write(log, logBytes(log, "log after"));
+                        write(stick.db, "db after");
+                        infrastructure::backup::FilesystemBackupStore::setBeforeSettleForTesting([&](const std::string &) { theyOpenIt(); });
+                        work = std::make_shared<RestoreBackupsChange>(
+                            std::vector<UndoableBackup>{{pathToQString(dir), QString::fromStdString(id)}});
+                    } else {
+                        work = change(stick.db, [&](SaveContext &) {
+                            (void)writes(log, logBytes(log, "log after"));
+                            (void)writes(stick.db, "db after");
+                            theyOpenIt();
+                            return ChangeOutcome::failure("refused on purpose");
+                        });
+                    }
+                    const SaveLoopResult result = stick.save({work});
+                    infrastructure::backup::FilesystemBackupStore::setBeforeSettleForTesting(nullptr);
+                    infrastructure::fileIsOpenForTesting() = nullptr;
+                    infrastructure::fileIsUnreadableForTesting() = nullptr;
+                    const std::string what = std::string(inUndo ? "an undo" : "a rollback") + ", their " + suffix + " at look " + std::to_string(k)
+                                             + ", m.db " + std::to_string(later) + " looks later";
+                    if (read(stick.db) == "theirs") {
+                        ++theirsLeft;
+                        check(read(log) == logBytes(log, "their log"), what + ": their log stays: " + result.error.toStdString());
+                    } else {
+                        check(k <= 3 && later == 0, what + ": only before the first look can it not be told");
+                    }
+                }
+            }
+        }
+    }
+    check(theirsLeft >= 70, "they wrote m.db in most of them: " + std::to_string(theirsLeft));
+#endif
     // Both held, and the wait is for export.pdb: that m.db is theirs is known
     // before anything of it is put back, or in the save itself already. Our
     // log goes aside all the same.
