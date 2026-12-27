@@ -891,6 +891,33 @@ int main()
         std::cout << "new track with an unread comment said OK\n";
     }
 
+    // #508, the review's R5: that track was saved without a record row,
+    // and the next Sync reads its comment. The stick has a record, the
+    // track has none in it: said so, not "no earlier record of this stick".
+    {
+        World w;
+        w.rekordbox = {rb("1", "Music/A.mp3")};
+        w.engine = {en("e1", "Music/A.mp3")};
+        const auto base = baselineOf(w);
+        w.rekordbox.push_back(rb("2", "Music/B.mp3"));
+        w.rekordbox.back().comment = "bc";
+        w.engine.push_back(en("e2", "Music/B.mp3"));
+        w.rekordbox.back().rating = 3;
+        const auto p = plan(w, base);
+        std::size_t said = 0;
+        for (const auto &m : p.metadataToEngine) {
+            if (m.pathKey != "music/b.mp3") {
+                continue;
+            }
+            ++said;
+            std::cerr << "  said: " << m.header.reasonText << "\n";
+            assert(m.header.reasonText.rfind("No earlier record of this track: ", 0) == 0
+                   && "a stick with a record says the track has none in it");
+        }
+        assert(said == 2 && "precondition: its comment and rating are offered");
+        std::cout << "a track the record lacks on a stick with one said as the track's OK\n";
+    }
+
     // B equals E, rekordbox removed a track: removal, checked.
     {
         World w;
