@@ -134,6 +134,7 @@ RowLayout {
         const pad = {state: "free", name: "", color: Theme.cueColor(null), positionMs: -1,
                      chosenColor: "", known: false, isNew: !!held && held.isNew === true, canEdit: false, differs: false, unsaved: !!held && held.unsaved === true,
                      change: (held && held.change) || "", libraries: [], refusal: "",
+                     pair: false, pairText: "", canSplit: false, loopTo: 0, noFreeText: "",
                      leftAlone: (held && held.leftAlone) || "", inPlayer: cue !== undefined,
                      // The pads are of cues; Engine keeps loops beside them.
                      loopBeside: !!held && held.state !== "loop" && !!cue && cue.isLoop === true};
@@ -148,6 +149,11 @@ RowLayout {
             pad.chosenColor = held.ownColor === true ? "" : held.color || "";
             pad.libraries = held.libraries || [];
             pad.refusal = held.refusal || "";
+            pad.pair = held.pair === true;
+            pad.pairText = held.pairText || "";
+            pad.canSplit = held.canSplit === true;
+            pad.loopTo = held.loopTo || 0;
+            pad.noFreeText = held.noFreeText || "";
             return pad;
         }
         // The stick is not read: the player's cue is shown while it is read,
@@ -275,6 +281,18 @@ RowLayout {
     function clear(number) {
         if (root.begin(number, root.placeNow()) && root.editable(false)) {
             root.cuePads.clear(number);
+        }
+    }
+    // A pad with a hot cue and a loop (#516): "move", "hot" or "loop".
+    function split(number, how) {
+        if (root.begin(number, root.placeNow()) && root.editable(false)) {
+            if (how === "move") {
+                root.cuePads.moveLoop(number);
+            } else if (how === "hot") {
+                root.cuePads.keepHotCue(number);
+            } else {
+                root.cuePads.keepLoop(number);
+            }
         }
     }
 
@@ -489,6 +507,7 @@ RowLayout {
         moveText: root.moveText(padPanel.place)
         onMoveAsked: root.move(padPanel.number, padPanel.place)
         onClearAsked: root.clear(padPanel.number)
+        onSplitAsked: (how) => root.split(padPanel.number, how)
         onEverywhereAsked: {
             if (root.begin(padPanel.number, root.placeNow()) && root.editable(false)) {
                 root.cuePads.setInEveryLibrary(padPanel.number);

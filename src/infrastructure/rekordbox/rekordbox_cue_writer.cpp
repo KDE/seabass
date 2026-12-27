@@ -812,8 +812,18 @@ std::size_t editPad(AnlzFile &file, uint32_t fourcc, int pad, const EditedEntry 
     return found;
 }
 
+// A new entry for pad `pad` in the hot list of `file` of one generation:
+// what `entry` gives for its number in the list.
+void addEntry(AnlzFile &file, uint32_t fourcc, uint32_t pad, const std::function<std::string(std::size_t index)> &make);
+
 // A new entry for `cue` in the hot list of `file` of one generation.
 void addPad(AnlzFile &file, uint32_t fourcc, const domain::CuePoint &cue)
+{
+    addEntry(file, fourcc, static_cast<uint32_t>(cue.hotCueNumber),
+             [&](std::size_t index) { return padEntry(fourcc, cue, {}, index); });
+}
+
+void addEntry(AnlzFile &file, uint32_t fourcc, uint32_t pad, const std::function<std::string(std::size_t index)> &make)
 {
     auto list = std::find_if(file.sections.begin(), file.sections.end(), [&](const AnlzRawSection &section) {
         return section.fourcc == fourcc && readU32BE(section.rawBytes, 12) == CueListTypeHot;
@@ -829,14 +839,13 @@ void addPad(AnlzFile &file, uint32_t fourcc, const domain::CuePoint &cue)
         // Real lists descend by pad, an older rekordbox's ascend.
         const auto byPad = [](const EntryAt &a, const EntryAt &b) { return a.pad < b.pad; };
         const bool ascends = entries.size() > 1 && std::is_sorted(entries.begin(), entries.end(), byPad);
-        const auto pad = static_cast<uint32_t>(cue.hotCueNumber);
         before = std::find_if(entries.begin(), entries.end(),
                               [&](const EntryAt &entry) { return ascends ? entry.pad > pad : entry.pad < pad; });
     }
     const std::size_t at = before != entries.end() ? before->at
         : entries.empty()                          ? entriesStart(*list)
                                                    : entries.back().at + entries.back().length;
-    putEntry(*list, at, 0, padEntry(fourcc, cue, {}, static_cast<std::size_t>(before - entries.begin())));
+    putEntry(*list, at, 0, make(static_cast<std::size_t>(before - entries.begin())));
 }
 
 bool writeCueFiles(const std::string &extPath, const AnlzFile &file, const std::string &extBefore,
@@ -860,14 +869,28 @@ std::optional<PadsInLists> hotCuePadsOf(const std::string &pioneerRoot, const st
     const AnlzFile dat = AnlzFile::readRaw(datAnlzPath(pioneerRoot, analyzePath));
     PadsInLists pads;
     // The cue in the pad's list `which`; none for an entry on no pad.
-    const auto note = [&](std::optional<domain::CuePoint> PadInLists::*which, const auto &entry) -> domain::CuePoint * {
+    const auto note = [&](std::optional<domain::CuePoint> PadInLists::*which, std::optional<domain::CuePoint> PadInLists::*loop,
+                          const auto &entry) -> domain::CuePoint * {
         if (entry.hotCueNumber < 1 || entry.hotCueNumber > pads.size()) {
             return nullptr;
         }
         PadInLists &lists = pads[entry.hotCueNumber - 1];
-        std::optional<domain::CuePoint> &list = lists.*which;
-        lists.twice = lists.twice || list;
-        domain::CuePoint &cue = list.emplace();
+        std::optional<domain::CuePoint> *slot = &(lists.*which);
+        if (*slot) {
+            lists.twice = true;
+            // A hot cue and a loop (#516): the hot cue is the pad's, the loop
+            // beside it. Anything more is two of a kind.
+            if ((*slot)->isLoop != entry.isLoop && !(lists.*loop) && !lists.twiceOfAKind) {
+                if (entry.isLoop) {
+                    slot = &(lists.*loop);
+                } else {
+                    lists.*loop = std::move(*slot);
+                }
+            } else {
+                lists.twiceOfAKind = true;
+            }
+        }
+        domain::CuePoint &cue = slot->emplace();
         cue.kind = domain::CuePoint::Kind::Hot;
         cue.hotCueNumber = static_cast<int>(entry.hotCueNumber);
         cue.positionMs = entry.timeMs;
@@ -887,12 +910,12 @@ std::optional<PadsInLists> hotCuePadsOf(const std::string &pioneerRoot, const st
                 }
                 if (section.fourcc == PcobFourcc) {
                     for (const LegacyCueEntry &entry : AnlzLegacyCueCodec::decodeCues(section.rawBytes)) {
-                        note(&PadInLists::older, entry);
+                        note(&PadInLists::older, &PadInLists::olderLoop, entry);
                     }
                     continue;
                 }
                 for (const RawHotCueEntry &entry : AnlzCueCodec::decodeHotCues(section.rawBytes, CueListTypeHot)) {
-                    if (domain::CuePoint *cue = note(&PadInLists::newer, entry)) {
+                    if (domain::CuePoint *cue = note(&PadInLists::newer, &PadInLists::newerLoop, entry)) {
                         cue->comment = commentOf(entry);
                         cue->color = colourOf(entry);
                     }
@@ -969,9 +992,157 @@ bool RekordboxCueWriter::labelHotCuePad(const std::string &analyzePath, int pad,
                          beforeWrite);
 }
 
-bool RekordboxCueWriter::splitHotCuePad(const std::string &, int, PadSplit, int, const BeforeWrite &)
+namespace
 {
-    throw std::runtime_error("splitHotCuePad: not written yet (#516)");
+
+bool isLoopEntryAt(const AnlzRawSection &section, const EntryAt &entry)
+{
+    return section.rawBytes.at(entry.at + (section.fourcc == PcobFourcc ? 28 : 16)) == 2;
+}
+
+// The hot list entries of one generation, of the files given, on `pad`.
+struct PadEntries
+{
+    std::size_t hot = 0;
+    std::size_t loops = 0;
+};
+PadEntries padEntriesOf(std::initializer_list<AnlzFile *> files, uint32_t fourcc, int pad)
+{
+    PadEntries out;
+    for (AnlzFile *file : files) {
+        for (const AnlzRawSection &section : file->sections) {
+            if (section.fourcc != fourcc) {
+                continue;
+            }
+            // Read when it is another list too: a damaged one stops the write.
+            const std::vector<EntryAt> entries = entriesAt(section);
+            if (readU32BE(section.rawBytes, 12) != CueListTypeHot) {
+                continue;
+            }
+            for (const EntryAt &entry : entries) {
+                if (entry.pad == static_cast<uint32_t>(pad)) {
+                    ++(isLoopEntryAt(section, entry) ? out.loops : out.hot);
+                }
+            }
+        }
+    }
+    return out;
+}
+
+// Takes the entry of `file`'s hot lists of one generation on `pad` that is a
+// loop, or that is not: its bytes, or nothing where there is none.
+std::optional<std::string> takeEntry(AnlzFile &file, uint32_t fourcc, int pad, bool loop)
+{
+    for (AnlzRawSection &section : file.sections) {
+        if (section.fourcc != fourcc || readU32BE(section.rawBytes, 12) != CueListTypeHot) {
+            continue;
+        }
+        for (const EntryAt &entry : entriesAt(section)) {
+            if (entry.pad == static_cast<uint32_t>(pad) && isLoopEntryAt(section, entry) == loop) {
+                std::string bytes = section.rawBytes.substr(entry.at, entry.length);
+                putEntry(section, entry.at, entry.length, std::string());
+                return bytes;
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+}  // namespace
+
+bool RekordboxCueWriter::splitHotCuePad(const std::string &analyzePath, int pad, PadSplit split, int toPad,
+                                        const BeforeWrite &beforeWrite)
+{
+    if (pad < 1 || pad > 8 || (split == PadSplit::MoveLoop && (toPad < 1 || toPad > 8 || toPad == pad))) {
+        throw std::invalid_argument("splitHotCuePad: not a pad 1 to 8, or not another one to move the loop to");
+    }
+    const std::string extPath = extAnlzPath(m_pioneerRoot, analyzePath);
+    const std::string datPath = datAnlzPath(m_pioneerRoot, analyzePath);
+    AnlzFile ext = AnlzFile::readRaw(extPath);
+    std::optional<AnlzFile> dat = AnlzFile::readRaw(datPath);
+    const std::string extBefore = ext.toBytes();
+    const std::string datBefore = dat->toBytes();
+
+    // Everything is looked at before anything changes: a list with two hot
+    // cues or two loops on the pad, one generation with only one of the two,
+    // or a pad to move to that is not free, and nothing is written.
+    const PadEntries newer = padEntriesOf({&ext}, Pco2Fourcc, pad);
+    const PadEntries older = padEntriesOf({&ext, &*dat}, PcobFourcc, pad);
+    const std::string where = " in the cue lists of " + extPath + " and " + datPath;
+    // DeviceLibrary and OneLibrary can name one analysis file: the second
+    // finds it split already, as asked, and leaves it as it is.
+    const auto splitAsAsked = [&] {
+        const PadEntries newerThere = toPad ? padEntriesOf({&ext}, Pco2Fourcc, toPad) : PadEntries{};
+        const PadEntries olderThere = toPad ? padEntriesOf({&ext, &*dat}, PcobFourcc, toPad) : PadEntries{};
+        const auto keeps = [&](const PadEntries &here, const PadEntries &there) {
+            switch (split) {
+            case PadSplit::KeepHot:
+                return here.loops == 0 && here.hot <= 1;
+            case PadSplit::KeepLoop:
+                return here.hot == 0 && here.loops <= 1;
+            case PadSplit::MoveLoop:
+                return here.loops == 0 && here.hot <= 1 && there.hot == 0 && there.loops == here.hot;
+            }
+            return false;
+        };
+        const std::size_t kept = split == PadSplit::KeepLoop ? newer.loops + older.loops : newer.hot + older.hot;
+        return kept > 0 && keeps(newer, newerThere) && keeps(older, olderThere);
+    };
+    if (splitAsAsked()) {
+        return false;
+    }
+    for (const PadEntries &lists : {newer, older}) {
+        if (lists.hot > 1 || lists.loops > 1 || lists.hot != lists.loops) {
+            throw std::runtime_error("hot cue " + std::to_string(pad) + " is not one hot cue and one loop" + where);
+        }
+    }
+    if (newer.hot == 0 && older.hot == 0) {
+        throw std::runtime_error("hot cue " + std::to_string(pad) + " holds no hot cue and loop" + where);
+    }
+    if (split == PadSplit::MoveLoop) {
+        const PadEntries newerThere = padEntriesOf({&ext}, Pco2Fourcc, toPad);
+        const PadEntries olderThere = padEntriesOf({&ext, &*dat}, PcobFourcc, toPad);
+        if (newerThere.hot + newerThere.loops + olderThere.hot + olderThere.loops != 0) {
+            throw std::runtime_error("hot cue " + std::to_string(toPad) + " is not free" + where);
+        }
+    }
+
+    if (split != PadSplit::MoveLoop) {
+        // The one that goes, in each list that has it.
+        const bool loop = split == PadSplit::KeepHot;
+        (void)takeEntry(ext, Pco2Fourcc, pad, loop);
+        if (!takeEntry(ext, PcobFourcc, pad, loop)) {
+            (void)takeEntry(*dat, PcobFourcc, pad, loop);
+        }
+    } else {
+        // Newer players' list: the entry stays where it is, on the other pad.
+        for (AnlzRawSection &section : ext.sections) {
+            if (section.fourcc != Pco2Fourcc || readU32BE(section.rawBytes, 12) != CueListTypeHot) {
+                continue;
+            }
+            for (const EntryAt &entry : entriesAt(section)) {
+                if (entry.pad == static_cast<uint32_t>(pad) && isLoopEntryAt(section, entry)) {
+                    writeU32BE(section.rawBytes, entry.at + 12, static_cast<uint32_t>(toPad));
+                }
+            }
+        }
+        // Older players': its bytes, on the other pad, where rekordbox keeps
+        // that pad: 1 to 3 in the .DAT, 4 to 8 in the .EXT, in the list's
+        // order. The memory list is not touched, nor its end marker.
+        std::optional<std::string> loop = takeEntry(ext, PcobFourcc, pad, true);
+        if (!loop) {
+            loop = takeEntry(*dat, PcobFourcc, pad, true);
+        }
+        if (loop) {
+            writeU32BE(*loop, 12, static_cast<uint32_t>(toPad));
+            addEntry(toPad <= 3 ? *dat : ext, PcobFourcc, static_cast<uint32_t>(toPad),
+                     [&](std::size_t) { return *loop; });
+        }
+    }
+    if (dat->toBytes() == datBefore) {
+        dat.reset();
+    }
+    return writeCueFiles(extPath, ext, extBefore, Rewrite::OnlyIfChanged, datPath, dat, datBefore, beforeWrite);
 }
 
 bool RekordboxCueWriter::writeCuesToAnalysisFile(const std::string &analyzePath,

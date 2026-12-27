@@ -53,6 +53,23 @@ bool isHotOn(const CuePoint &cue, int pad)
     return cue.kind == CuePoint::Kind::Hot && cue.hotCueNumber == pad;
 }
 
+// Engine's hot loop on the pad (#516), which is not the pad's cue there.
+std::optional<CuePoint> loopOnPad(const std::vector<CuePoint> &cues, int pad)
+{
+    for (const CuePoint &cue : cues) {
+        if (isHotOn(cue, pad) && cue.isLoop) {
+            return cue;
+        }
+    }
+    return std::nullopt;
+}
+
+infrastructure::rekordbox::RekordboxCueWriter::PadSplit splitOf(PadEdit::Kind kind)
+{
+    using Split = infrastructure::rekordbox::RekordboxCueWriter::PadSplit;
+    return kind == PadEdit::Kind::MoveLoop ? Split::MoveLoop : kind == PadEdit::Kind::KeepHot ? Split::KeepHot : Split::KeepLoop;
+}
+
 // Whether the pad still holds what it held when the edit was made. Its
 // colour never decides: a pad only recoloured since is the same cue.
 bool padSinceStaged(const std::optional<CuePoint> &staged, const std::optional<CuePoint> &now)
@@ -76,6 +93,14 @@ QString changedSince(int pad, const QString &library)
 }
 
 // Leaving a track once in a library that lists it several times.
+QString padTakenSince(int pad, const QString &library)
+{
+    return QStringLiteral("%1 has a cue point on pad %2 now, where the loop was to go. Open Browse Library again, look at the "
+                          "track, then choose again.")
+        .arg(library)
+        .arg(pad);
+}
+
 QString onceIn(const std::string &format)
 {
     return format == "engine"
@@ -146,6 +171,17 @@ QString cueWords(const CuePoint &cue)
         .arg(tenths / 600)
         .arg(static_cast<double>(tenths % 600) / 10.0, 4, 'f', 1, QLatin1Char('0'));
 }
+
+}  // namespace
+
+QString pairWords(int pad, const CueAndLoop &both)
+{
+    return QStringLiteral("pad %1 holds %2 and %3, and a player shows only one of them.")
+        .arg(QString::number(pad), cueWords(both.hot), cueWords(both.loop));
+}
+
+namespace
+{
 
 // Why the pad of a rekordbox library cannot be edited, by what its two lists
 // have there.
@@ -266,7 +302,7 @@ QString padEditRefusal(const PadEdit &edit, const PadHeld &held, const TrackRows
             .arg(edit.pad);
     }
     if (mp3TimingChangedSince(held, rows)) {
-        if (edit.kind == PadEdit::Kind::Clear || edit.kind == PadEdit::Kind::Label) {
+        if (edit.kind == PadEdit::Kind::Clear || edit.kind == PadEdit::Kind::Label || splitsPad(edit.kind)) {
             return QStringLiteral("the setting \"Correct MP3 cue timing between rekordbox and Engine\" was changed in "
                                   "Preferences after this change was made, and Seabass now reads Engine's cue points at other "
                                   "places. Look at the track in Browse Library, then make the change again.");
@@ -274,6 +310,22 @@ QString padEditRefusal(const PadEdit &edit, const PadHeld &held, const TrackRows
         return QStringLiteral("the setting \"Correct MP3 cue timing between rekordbox and Engine\" was changed in "
                               "Preferences after this change was made, and the cue would be at another place in Engine than "
                               "the one chosen. Look at the track in Browse Library, then make the change again.");
+    }
+    const std::optional<CueAndLoop> both = cueAndLoopOn(held);
+    if (splitsPad(edit.kind)) {
+        if (!both) {
+            return QStringLiteral("pad %1 does not hold a hot cue and a loop any more. Open Browse Library again, look at the "
+                                  "track, then choose again.")
+                .arg(edit.pad);
+        }
+        if (edit.kind == PadEdit::Kind::MoveLoop && (edit.toPad < 1 || edit.toPad > Pads || edit.toPad == edit.pad)) {
+            return QStringLiteral("the loop can only go to another of the pads 1 to %1. Choose one of them.").arg(Pads);
+        }
+        return {};
+    }
+    if (both) {
+        return pairWords(edit.pad, *both)
+            + QStringLiteral(" Move the loop to a free pad or keep only one of the two, then make the change again.");
     }
     if (edit.kind == PadEdit::Kind::Set || edit.kind == PadEdit::Kind::Move) {
         CuePoint cue;
@@ -301,11 +353,6 @@ QString padEditRefusal(const PadEdit &edit, const PadHeld &held, const TrackRows
         return QStringLiteral("no library holds a cue point on pad %1. Choose a pad that has one.").arg(edit.pad);
     }
     return {};
-}
-
-QString pairWords(int, const CueAndLoop &)
-{
-    return {};  // #516: not written yet
 }
 
 TrackPads readTrackPads(const QString &pioneerRoot, const QString &enginePath, const TrackRows &rows)
@@ -390,6 +437,11 @@ TrackPads readTrackPads(const QString &pioneerRoot, const QString &enginePath, c
                 held[i].engine = cueOnPad(*cues, static_cast<int>(i) + 1, "engine");
                 if (held[i].engine) {
                     held[i].engine->positionMs += shiftMs;
+                }
+                held[i].engineLoop = loopOnPad(*cues, static_cast<int>(i) + 1);
+                if (held[i].engineLoop) {
+                    held[i].engineLoop->positionMs += shiftMs;
+                    held[i].engineLoop->loopEndMs += shiftMs;
                 }
             }
         }
@@ -480,6 +532,12 @@ QString CuePadChange::description() const
             : QStringLiteral("Move hot cue %1 of \"%2\"").arg(pad, subject());
     case PadEdit::Kind::Label:
         return QStringLiteral("Change the %3 of hot cue %1 of \"%2\"").arg(pad, subject(), label);
+    case PadEdit::Kind::MoveLoop:
+        return QStringLiteral("Move the loop on pad %1 of \"%2\" to pad %3").arg(pad, subject(), QString::number(m_edit.toPad));
+    case PadEdit::Kind::KeepHot:
+        return QStringLiteral("Keep only the hot cue on pad %1 of \"%2\"").arg(pad, subject());
+    case PadEdit::Kind::KeepLoop:
+        return QStringLiteral("Keep only the loop on pad %1 of \"%2\"").arg(pad, subject());
     case PadEdit::Kind::Clear:
         break;
     }
@@ -496,6 +554,7 @@ QString CuePadChange::verb() const
     return m_edit.kind == PadEdit::Kind::Set     ? QStringLiteral("set")
            : m_edit.kind == PadEdit::Kind::Move  ? QStringLiteral("moved")
            : m_edit.kind == PadEdit::Kind::Label ? QStringLiteral("changed")
+           : splitsPad(m_edit.kind)              ? QStringLiteral("separated")
                                                  : QStringLiteral("cleared");
 }
 
@@ -519,7 +578,7 @@ bool CuePadChange::writesPadOf(const QString &format, const QString &libraryPath
 {
     const bool engine = format == QLatin1String("engine");
     const CatalogRows &rows = engine ? m_rows.engine : format == QLatin1String("onelibrary") ? m_rows.oneLibrary : m_rows.rekordbox;
-    return pad == m_edit.pad
+    return (pad == m_edit.pad || (m_edit.kind == PadEdit::Kind::MoveLoop && pad == m_edit.toPad))
         && application::samePath(libraryPath.toStdString(), (engine ? m_enginePath : m_pioneerRoot).toStdString())
         && std::any_of(rows.ids.begin(), rows.ids.end(), [&](std::int64_t id) { return QString::number(id) == sourceId; });
 }
@@ -595,6 +654,23 @@ void CuePadChange::edit(Library &library) const
 {
     const bool engine = library.row.format == "engine";
     library.after = library.now;
+    if (splitsPad(m_edit.kind)) {
+        // The loop on the pad, or its hot cue: the one the edit moves or
+        // takes away. Every other entry stays as it is.
+        const bool loop = m_edit.kind != PadEdit::Kind::KeepLoop;
+        const auto one = std::find_if(library.after.begin(), library.after.end(),
+                                      [&](const CuePoint &cue) { return isHotOn(cue, m_edit.pad) && cue.isLoop == loop; });
+        library.changes = one != library.after.end();
+        if (!library.changes) {
+            return;
+        }
+        if (m_edit.kind == PadEdit::Kind::MoveLoop) {
+            one->hotCueNumber = m_edit.toPad;
+        } else {
+            library.after.erase(one);
+        }
+        return;
+    }
     const auto at = std::find_if(library.after.begin(), library.after.end(), [&](const CuePoint &cue) {
         return isHotOn(cue, m_edit.pad) && !(engine && cue.isLoop);
     });
@@ -741,8 +817,17 @@ QString CuePadChange::plan(SaveContext &ctx, Plan &plan) const
             return damagedLists(library.row.format);
         }
         const rb::PadInLists &held = library.row.format == "rekordbox" ? m_held.rekordbox : m_held.oneLibrary;
-        if (lists->twice || !padSinceStaged(held.newer, lists->newer) || !padSinceStaged(held.older, lists->older)) {
+        const bool splits = splitsPad(m_edit.kind);
+        if ((splits ? lists->twiceOfAKind || lists->cueAndLoop() != held.cueAndLoop() : lists->twice)
+            || !padSinceStaged(held.newer, lists->newer) || !padSinceStaged(held.older, lists->older)
+            || !padSinceStaged(held.newerLoop, lists->newerLoop) || !padSinceStaged(held.olderLoop, lists->olderLoop)) {
             return changedSince(m_edit.pad, formatLabel(library.row.format));
+        }
+        if (m_edit.kind == PadEdit::Kind::MoveLoop) {
+            const auto there = rb::hotCuePadOf(pioneer, library.row.analysisFile, m_edit.toPad);
+            if (!there || there->any() || there->twice) {
+                return padTakenSince(m_edit.toPad, formatLabel(library.row.format));
+            }
         }
         library.now = *cues;
         edit(library);
@@ -762,8 +847,14 @@ QString CuePadChange::plan(SaveContext &ctx, Plan &plan) const
         }
         library.now = cuesOnStickNow(ctx, engine, library.row, plan.engineWriter.get()).value();
         library.shiftMs = plan.engineWriter->storedCuesShiftMs(library.row.sourceId);
-        if (!padSinceStaged(m_held.engine, cueOnPad(library.now, m_edit.pad, "engine"))) {
+        if (!padSinceStaged(m_held.engine, cueOnPad(library.now, m_edit.pad, "engine"))
+            || (splitsPad(m_edit.kind) && !padSinceStaged(m_held.engineLoop, loopOnPad(library.now, m_edit.pad)))) {
             return changedSince(m_edit.pad, formatLabel("engine"));
+        }
+        if (m_edit.kind == PadEdit::Kind::MoveLoop
+            && std::any_of(library.now.begin(), library.now.end(),
+                           [&](const CuePoint &cue) { return isHotOn(cue, m_edit.toPad); })) {
+            return padTakenSince(m_edit.toPad, formatLabel("engine"));
         }
         // The write gives Engine's list eight pads: one above would go.
         if (std::any_of(library.now.begin(), library.now.end(), [](const CuePoint &cue) {
@@ -788,6 +879,9 @@ QString CuePadChange::plan(SaveContext &ctx, Plan &plan) const
         }
         if (m_edit.kind != PadEdit::Kind::Label) {
             endCueOrigins(ctx, (*part)->root, (*part)->row, m_edit.pad);
+            if (m_edit.kind == PadEdit::Kind::MoveLoop) {
+                endCueOrigins(ctx, (*part)->root, (*part)->row, m_edit.toPad);
+            }
         } else if ((*part)->changes) {
             const std::string &format = (*part)->row.format;
             labelCueOrigins(ctx, (*part)->root, (*part)->row, m_edit.pad, asRead(labelFor(format), format));
@@ -810,7 +904,9 @@ void CuePadChange::write(SaveContext &ctx, Plan &plan, QString &at)
         }
         rb::RekordboxCueWriter writer(library.root);
         const domain::CueLabel label = labelFor(library.row.format);
-        if (labels) {
+        if (splitsPad(m_edit.kind)) {
+            writer.splitHotCuePad(library.row.analysisFile, m_edit.pad, splitOf(m_edit.kind), m_edit.toPad);
+        } else if (labels) {
             writer.labelHotCuePad(library.row.analysisFile, m_edit.pad, label);
         } else {
             writer.writeHotCuePad(library.row.analysisFile, m_edit.pad, padOf(library), moves, label);
@@ -827,7 +923,9 @@ void CuePadChange::write(SaveContext &ctx, Plan &plan, QString &at)
         infrastructure::onelibrary::OneLibraryCueWriter &writer = *plan.oneLibraryWriter;
         const std::vector<std::int64_t> rows = writer.contentIdsWithAnalysisOf(std::stoll(library.row.sourceId));
         const domain::CueLabel label = labelFor(library.row.format);
-        if (labels) {
+        if (splitsPad(m_edit.kind)) {
+            writer.splitHotCuePadForContents(rows, m_edit.pad, splitOf(m_edit.kind), m_edit.toPad);
+        } else if (labels) {
             writer.labelHotCuePadForContents(rows, m_edit.pad, label);
         } else {
             writer.writeHotCuePadForContents(rows, m_edit.pad, padOf(library), moves, label);
@@ -843,7 +941,13 @@ void CuePadChange::write(SaveContext &ctx, Plan &plan, QString &at)
         if (cue) {
             cue->positionMs -= library.shiftMs;
         }
-        if (labels) {
+        if (m_edit.kind == PadEdit::Kind::MoveLoop) {
+            plan.engineWriter->moveEngineLoop(library.row.sourceId, m_edit.pad, m_edit.toPad);
+        } else if (m_edit.kind == PadEdit::Kind::KeepHot) {
+            plan.engineWriter->moveEngineLoop(library.row.sourceId, m_edit.pad, std::nullopt);
+        } else if (m_edit.kind == PadEdit::Kind::KeepLoop) {
+            plan.engineWriter->writeEngineStoredHotCue(library.row.sourceId, m_edit.pad, std::nullopt);
+        } else if (labels) {
             plan.engineWriter->labelEngineHotCue(library.row.sourceId, m_edit.pad, labelFor(library.row.format));
         } else {
             plan.engineWriter->writeEngineStoredHotCue(library.row.sourceId, m_edit.pad, cue);
@@ -927,7 +1031,14 @@ ChangeOutcome CuePadChange::apply(SaveContext &ctx)
     for (const auto &[format, part] : {std::pair<const char *, const std::optional<Library> *>{"rekordbox", &plan.rekordbox},
                                        std::pair<const char *, const std::optional<Library> *>{"onelibrary", &plan.oneLibrary},
                                        std::pair<const char *, const std::optional<Library> *>{"engine", &plan.engine}}) {
-        if (*part && !(*part)->changes) {
+        if (*part && !(*part)->changes && splitsPad(m_edit.kind)) {
+            const QString name = formatLabel(format);
+            ctx.addSummaryInfo(QStringLiteral("\"%1\" has no %2 on pad %3 in %4, so nothing changed there.")
+                                   .arg(title, m_edit.kind == PadEdit::Kind::KeepLoop ? QStringLiteral("hot cue")
+                                                                                      : QStringLiteral("loop"),
+                                        QString::number(m_edit.pad), name),
+                               QStringLiteral("nothing to separate on pad %1 in %2").arg(QString::number(m_edit.pad), name));
+        } else if (*part && !(*part)->changes) {
             const QString name = formatLabel(format);
             ctx.addSummaryInfo(QStringLiteral("\"%1\" has no hot cue %2 in %3, so nothing changed there.")
                                    .arg(title, QString::number(m_edit.pad), name),

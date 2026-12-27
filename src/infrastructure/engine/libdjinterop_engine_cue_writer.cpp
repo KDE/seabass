@@ -319,9 +319,34 @@ void LibdjinteropEngineCueWriter::labelEngineHotCue(const std::string &trackSour
     track->set_hot_cues(slots);
 }
 
-void LibdjinteropEngineCueWriter::moveEngineLoop(const std::string &, int, std::optional<int>)
+void LibdjinteropEngineCueWriter::moveEngineLoop(const std::string &trackSourceId, int pad, std::optional<int> toPad)
 {
-    throw std::runtime_error("moveEngineLoop: not written yet (#516)");
+    if (pad < 1 || pad > HotCueSlotCount || (toPad && (*toPad < 1 || *toPad > HotCueSlotCount || *toPad == pad))) {
+        throw std::invalid_argument("moveEngineLoop: not a pad 1 to 8, or not another one to move the loop to");
+    }
+    auto track = database().track_by_id(std::stoll(trackSourceId));
+    if (!track) {
+        throw std::runtime_error("no Engine track with id=" + trackSourceId);
+    }
+    (void)refuseDamagedBlobs(*track, engine_blobs_for::quickCues | engine_blobs_for::loops, "loops not written");
+    std::vector<std::optional<djinterop::loop>> loops = track->loops();
+    loops.resize(HotCueSlotCount);
+    std::optional<djinterop::loop> &from = loops[static_cast<std::size_t>(pad - 1)];
+    if (!from) {
+        throw std::runtime_error("no loop " + std::to_string(pad) + " on the Engine track with id=" + trackSourceId);
+    }
+    if (toPad) {
+        std::vector<std::optional<djinterop::hot_cue>> cues = track->hot_cues();
+        cues.resize(HotCueSlotCount);
+        const auto at = static_cast<std::size_t>(*toPad - 1);
+        if (loops[at] || cues[at]) {
+            throw std::runtime_error("pad " + std::to_string(*toPad) + " of the Engine track with id=" + trackSourceId
+                                     + " is not free");
+        }
+        loops[at] = std::move(from);
+    }
+    from.reset();
+    track->set_loops(loops);
 }
 
 std::string LibdjinteropEngineCueWriter::audioFileOf(djinterop::track &track) const

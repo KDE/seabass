@@ -317,9 +317,11 @@ public:
     // (#516), as RekordboxCueWriter::splitHotCuePad() has it: the analysis
     // file's entries, and in the cue table the loop's row taken to pad
     // `toPad` (its cue_id and bank list links kept), or the row of the one
-    // that goes taken away with its links. No other row is touched. Throws,
-    // writing nothing, for a table with two hot cues or two loops on the pad,
-    // and for a `toPad` it has a row on.
+    // that goes taken away with its links. A row on `toPad`, which the
+    // analysis files do not hold, goes with its links, as in
+    // writeHotCuePadForContents(); a link that goes is noted. No other row is
+    // touched. Throws, writing nothing, for a table with two hot cues or two
+    // loops on the pad.
     void splitHotCuePadForContents(const std::vector<int64_t> &contentIds, int pad,
                                    rekordbox::RekordboxCueWriter::PadSplit split, int toPad = 0);
 

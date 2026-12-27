@@ -229,7 +229,8 @@ public:
     // of writeCuesToAnalysisFile(). Throws, writing nothing, without both
     // files, on a damaged list, where a list holds two hot cues or two loops
     // on the pad or only one of the two, and for a `toPad` that holds
-    // anything.
+    // anything. Returns false, writing nothing, for files split as asked
+    // already: DeviceLibrary and OneLibrary can name one analysis file.
     enum class PadSplit
     {
         MoveLoop,

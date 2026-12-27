@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "domain/cue_origins.hpp"
+#include "domain/local_restore.hpp"
 #include "domain/engine_pad_colours.hpp"
 #include "domain/mp3_lead_in.hpp"
 #include "infrastructure/engine/engine_cue_label.hpp"
@@ -106,6 +107,11 @@ bool isTheCueThere(const PadEdit &edit, const TrackRows &rows, const PadHeld &he
 PadEdit oneEdit(const PadEdit &first, const PadEdit &then)
 {
     using Kind = PadEdit::Kind;
+    // A pad split is never merged with another edit: CuePadController
+    // refuses the second. Should one come, the later stands alone.
+    if (splitsPad(then.kind) || splitsPad(first.kind)) {
+        return then;
+    }
     if (then.kind == Kind::Set || then.kind == Kind::Clear) {
         // A Set after a Clear is written over the cue still on the stick, so
         // OneLibrary's row of the pad stays, and its place in a hot cue bank
@@ -135,6 +141,9 @@ std::optional<StagedPad> whatChanges(StagedPad staged)
     using Kind = PadEdit::Kind;
     PadEdit &edit = staged.edit;
     const PadHeld &held = staged.held;
+    if (splitsPad(edit.kind)) {
+        return cueAndLoopOn(held) ? std::optional(std::move(staged)) : std::nullopt;
+    }
     if (edit.kind == Kind::Clear) {
         return held.any() ? std::optional(std::move(staged)) : std::nullopt;
     }
@@ -165,14 +174,47 @@ bool splitsPad(PadEdit::Kind kind)
     return kind == PadEdit::Kind::MoveLoop || kind == PadEdit::Kind::KeepHot || kind == PadEdit::Kind::KeepLoop;
 }
 
-std::optional<CueAndLoop> cueAndLoopOn(const PadHeld &)
+std::optional<CueAndLoop> cueAndLoopOn(const PadHeld &held)
 {
-    return std::nullopt;  // #516: not written yet
+    const PadInLists *libraries[] = {&held.rekordbox, &held.oneLibrary};
+    std::optional<CueAndLoop> found;
+    for (const PadInLists *lists : libraries) {
+        if (!lists->any() && !lists->twice) {
+            continue;
+        }
+        if (!lists->cueAndLoop()) {
+            return std::nullopt;
+        }
+        for (const auto &[hot, loop] : {std::pair{&lists->newer, &lists->newerLoop}, std::pair{&lists->older, &lists->olderLoop}}) {
+            if (!*hot) {
+                continue;
+            }
+            if (!found) {
+                found = CueAndLoop{**hot, **loop};
+                continue;
+            }
+            // One hot cue and one loop everywhere, as far apart as the reader
+            // takes for one cue (rekordbox keeps one some 50 ms apart in its
+            // two lists).
+            constexpr double Within = domain::LocalRestorePlanner::PositionToleranceMs;
+            if (std::abs((*hot)->positionMs - found->hot.positionMs) > Within
+                || std::abs((*loop)->positionMs - found->loop.positionMs) > Within) {
+                return std::nullopt;
+            }
+        }
+    }
+    return found;
 }
 
-int firstFreePad(const std::array<PadHeld, 8> &, int, const std::vector<int> &)
+int firstFreePad(const std::array<PadHeld, 8> &held, int pad, const std::vector<int> &taken)
 {
-    return 0;  // #516: not written yet
+    for (int other = 1; other <= static_cast<int>(held.size()); ++other) {
+        if (other != pad && held[static_cast<std::size_t>(other - 1)].isFree()
+            && std::find(taken.begin(), taken.end(), other) == taken.end()) {
+            return other;
+        }
+    }
+    return 0;
 }
 
 bool mp3TimingChangedSince(const PadHeld &held, const TrackRows &rows)

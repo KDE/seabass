@@ -1017,10 +1017,23 @@ void OneLibraryCueWriter::labelHotCuePadForContents(const std::vector<int64_t> &
         [&] { labelPadRows(db, rows, pad, label); });
 }
 
-void OneLibraryCueWriter::splitHotCuePadForContents(const std::vector<int64_t> &, int, rekordbox::RekordboxCueWriter::PadSplit,
-                                                    int)
+void OneLibraryCueWriter::splitHotCuePadForContents(const std::vector<int64_t> &contentIds, int pad,
+                                                    rekordbox::RekordboxCueWriter::PadSplit split, int toPad)
 {
-    throw std::runtime_error("onelibrary: splitHotCuePadForContents is not written yet (#516)");
+    checkNotStale();
+    SqlCipherDb &db = writeConnection();
+    std::string what;
+    const std::vector<int64_t> rows = rowsOfOneAnalysis(db, contentIds, what);
+    if (rows.empty()) {
+        return;
+    }
+    writeFilesThenTable(
+        db, what, rows,
+        [&](rekordbox::RekordboxCueWriter &writer, const std::string &analysisFile,
+            const rekordbox::RekordboxCueWriter::BeforeWrite &beforeWrite) {
+            writer.splitHotCuePad(analysisFile, pad, split, toPad, beforeWrite);
+        },
+        [&] { splitPadRows(db, rows, pad, split, toPad); });
 }
 
 std::vector<int64_t> OneLibraryCueWriter::rowsOfOneAnalysis(SqlCipherDb &db, const std::vector<int64_t> &contentIds,
@@ -1788,6 +1801,121 @@ void OneLibraryCueWriter::labelPadRows(SqlCipherDb &db, const std::vector<int64_
             }
         }
     });
+    refreshStalenessBaseline();
+}
+
+void OneLibraryCueWriter::splitPadRows(SqlCipherDb &db, const std::vector<int64_t> &contentIds, int pad,
+                                       rekordbox::RekordboxCueWriter::PadSplit split, int toPad)
+{
+    using Split = rekordbox::RekordboxCueWriter::PadSplit;
+    struct Table
+    {
+        std::optional<int64_t> hot;  // cue_ids
+        std::optional<int64_t> loop;
+        // Rows on the pad the loop goes to, which the analysis files do not
+        // hold (they were checked free): they go, as writePadRows() lets a
+        // row go that the files do not have.
+        std::vector<int64_t> onToPad;
+        std::map<int64_t, std::string> placeOf;  // cue_id -> "pad B at 1:07.751"
+        int64_t rows = 0;
+    };
+    std::map<int64_t, Table> before;
+    for (const int64_t contentId : contentIds) {
+        Table &table = before[contentId];
+        for (const domain::CueTableEntry &entry : readCueTable(db, contentId)) {
+            ++table.rows;
+            if (split == Split::MoveLoop && entry.kind == toPad) {
+                table.onToPad.push_back(entry.cueId);
+                table.placeOf[entry.cueId] =
+                    entry.understood() ? domain::describeCuePlaces({entry.cue}) : "a cue of kind " + std::to_string(entry.kind);
+                continue;
+            }
+            if (entry.kind != pad) {
+                continue;
+            }
+            std::optional<int64_t> &slot = entry.cue.isLoop ? table.loop : table.hot;
+            if (slot) {
+                throw std::runtime_error("onelibrary: content row " + std::to_string(contentId) + " has two "
+                                         + (entry.cue.isLoop ? "loops" : "hot cues") + " on hot cue " + std::to_string(pad));
+            }
+            slot = entry.cueId;
+            table.placeOf[entry.cueId] = domain::describeCuePlaces({entry.cue});
+        }
+    }
+    std::set<std::string> leftBankLists;
+    db.exec("BEGIN IMMEDIATE;");
+    try {
+        const auto drop = [&](const Table &table, int64_t cueId) {
+            SqlCipherStatement linked(db, "SELECT count(*) FROM hotCueBankList_cue WHERE cue_id = ?");
+            linked.bindInt64(1, cueId);
+            linked.step();
+            if (linked.columnInt64(0) > 0) {
+                leftBankLists.insert(table.placeOf.at(cueId));
+            }
+            for (const char *sql : {"DELETE FROM hotCueBankList_cue WHERE cue_id = ?", "DELETE FROM cue WHERE cue_id = ?"}) {
+                SqlCipherStatement del(db, sql);
+                del.bindInt64(1, cueId);
+                del.run();
+            }
+        };
+        for (const auto &[contentId, table] : before) {
+            if (split == Split::MoveLoop) {
+                for (const int64_t cueId : table.onToPad) {
+                    drop(table, cueId);
+                }
+                if (table.loop) {
+                    SqlCipherStatement update(db, "UPDATE cue SET kind = ? WHERE cue_id = ?");
+                    update.bindInt64(1, toPad);
+                    update.bindInt64(2, *table.loop);
+                    update.run();
+                }
+                continue;
+            }
+            const std::optional<int64_t> &goes = split == Split::KeepHot ? table.loop : table.hot;
+            if (goes) {
+                drop(table, *goes);
+            }
+        }
+        db.exec("COMMIT;");
+    } catch (...) {
+        try {
+            db.exec("ROLLBACK;");
+        } catch (...) {
+        }
+        throw;
+    }
+
+    // Read back: the rows as meant, and as many others as there were.
+    (void)runReadBack([&] {
+        SqlCipherDb &verifyDb = readBackConnection();
+        for (const auto &[contentId, table] : before) {
+            ReadBackStatement rows(verifyDb, "SELECT cue_id, kind FROM cue WHERE content_id = ?");
+            rows.bindInt64(1, contentId);
+            int64_t count = 0;
+            bool asMeant = true;
+            while (rows.step()) {
+                ++count;
+                const int64_t id = rows.columnInt64(0);
+                const int64_t kind = rows.columnInt64(1);
+                if (split == Split::MoveLoop && table.loop && id == *table.loop) {
+                    asMeant = asMeant && kind == toPad;
+                } else if (split != Split::MoveLoop && id == (split == Split::KeepHot ? table.loop : table.hot)) {
+                    asMeant = false;
+                } else if (id == table.hot || id == table.loop) {
+                    asMeant = asMeant && kind == pad;
+                }
+            }
+            const bool removed = split != Split::MoveLoop && (split == Split::KeepHot ? table.loop : table.hot);
+            const auto gone = static_cast<int64_t>(table.onToPad.size()) + (removed ? 1 : 0);
+            if (!asMeant || count != table.rows - gone) {
+                throw std::runtime_error("onelibrary: post-write verification failed, content row " + std::to_string(contentId)
+                                         + " does not hold hot cue " + std::to_string(pad) + " as written");
+            }
+        }
+    });
+    for (const std::string &detail : leftBankLists) {
+        noteBankLinkDropped(detail);
+    }
     refreshStalenessBaseline();
 }
 

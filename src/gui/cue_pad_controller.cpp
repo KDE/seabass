@@ -622,6 +622,25 @@ CuePadController::Shown CuePadController::shown(int pad) const
     if (const auto saved = editOf(m_saved, CuePadChange::idFor(pad, m_file.toStdString()), m_file.toStdString()); !change && saved != m_saved.end()) {
         change = saved->second;
     }
+    // A pad split (#516): the one kept, and the loop on the pad it goes to.
+    const auto loopOf = [&](int on) -> std::optional<CuePoint> {
+        const std::optional<CueAndLoop> both = cueAndLoopOn((*m_held)[static_cast<std::size_t>(on - 1)]);
+        return both ? std::optional(both->loop) : std::nullopt;
+    };
+    if (const int from = loopComingFrom(pad); from != 0) {
+        if (std::optional<CuePoint> loop = loopOf(from)) {
+            loop->hotCueNumber = pad;
+            return {QStringLiteral("loop"), loop, false};
+        }
+    }
+    if (change && splitsPad(change->staged().edit.kind)) {
+        if (change->staged().edit.kind == PadEdit::Kind::KeepLoop) {
+            if (const std::optional<CuePoint> loop = loopOf(pad)) {
+                return {QStringLiteral("loop"), loop, false};
+            }
+        }
+        change = nullptr;
+    }
     if (change) {
         const PadEdit edit = change->staged().edit;
         if (edit.kind == PadEdit::Kind::Clear) {
@@ -675,6 +694,31 @@ QString CuePadController::whyNot(int pad) const
     any.kind = held.any() ? PadEdit::Kind::Clear : PadEdit::Kind::Set;
     const QString why = padEditRefusal(any, held, m_rows);
     return why.isEmpty() ? QString() : QStringLiteral("Hot cue %1 cannot be changed: ").arg(pad) + why;
+}
+
+int CuePadController::loopComingFrom(int pad) const
+{
+    for (int other = 1; other <= Pads; ++other) {
+        const Change change = other == pad ? nullptr : stagedOn(other);
+        if (change && change->staged().edit.kind == PadEdit::Kind::MoveLoop && change->staged().edit.toPad == pad) {
+            return other;
+        }
+    }
+    return 0;
+}
+
+int CuePadController::loopTo(int pad) const
+{
+    if (!m_held) {
+        return 0;
+    }
+    std::vector<int> taken;
+    for (int other = 1; other <= Pads; ++other) {
+        if (other != pad && (stagedOn(other) || loopComingFrom(other) != 0)) {
+            taken.push_back(other);
+        }
+    }
+    return firstFreePad(*m_held, pad, taken);
 }
 
 QVariantMap CuePadController::padMap(int pad) const
@@ -735,6 +779,10 @@ QVariantMap CuePadController::padMap(int pad) const
             && (!change || change->staged().edit.kind == PadEdit::Kind::Label || change->staged().edit.kind == PadEdit::Kind::Move);
     }
     // A cue only staged: taking it back leaves none.
+    // A hot cue and a loop on the pad (#516), and what can become of them.
+    const std::optional<CueAndLoop> both = m_held ? cueAndLoopOn((*m_held)[static_cast<std::size_t>(pad - 1)]) : std::nullopt;
+    const int to = both ? loopTo(pad) : 0;
+    const int from = loopComingFrom(pad);
     const QString id = CuePadChange::idFor(pad, m_file.toStdString());
     const bool isNew = change && change->staged().edit.kind == PadEdit::Kind::Set && m_held
         && !(*m_held)[static_cast<std::size_t>(pad - 1)].any() && editOf(m_saved, id, m_file.toStdString()) == m_saved.end();
@@ -751,8 +799,22 @@ QVariantMap CuePadController::padMap(int pad) const
             {QStringLiteral("isNew"), isNew},
             {QStringLiteral("libraries"), libraries},
             {QStringLiteral("differs"), differs},
-            {QStringLiteral("canEdit"), canEdit() && refusal.isEmpty()},
-            {QStringLiteral("refusal"), refusal},
+            {QStringLiteral("canEdit"), canEdit() && refusal.isEmpty() && from == 0},
+            {QStringLiteral("refusal"), from != 0 ? QStringLiteral("Hot cue %1 cannot be changed now: the loop of pad %2 goes "
+                                                                    "here at the next save. Save first, or take that change "
+                                                                    "back.")
+                                                         .arg(pad)
+                                                         .arg(from)
+                                                   : refusal},
+            {QStringLiteral("pair"), both.has_value()},
+            {QStringLiteral("pairText"), both ? pairWords(pad, *both) : QString()},
+            {QStringLiteral("canSplit"), both && canEdit() && !change},
+            {QStringLiteral("loopTo"), to},
+            {QStringLiteral("noFreeText"),
+             both && to == 0 ? QStringLiteral("The loop cannot go to another pad: every other pad holds a cue point in one "
+                                              "library at least, or has a change not saved yet. Keep one of the two, or "
+                                              "clear another pad first.")
+                             : QString()},
             {QStringLiteral("leftAlone"), leftAlone == m_leftAlone.end() ? QString() : leftAlone->second}};
 }
 
@@ -823,6 +885,20 @@ bool CuePadController::stage(const PadEdit &edit)
     if (addCueStagedOn(m_session->pendingIds(), pad, m_rows, m_rekordboxPath, m_enginePath)) {
         return refuse(notChanged(pad, QStringLiteral("a cue added to it with Add Cue is not saved yet. Save it or take it back, "
                                                      "then make the change again.")));
+    }
+    if (const int from = loopComingFrom(pad); from != 0) {
+        return refuse(notChanged(pad, QStringLiteral("the loop of pad %1 goes here at the next save. Save first, or take that "
+                                                     "change back.")
+                                          .arg(from)));
+    }
+    // A pad split stands alone: it is made on the pad as the stick has it.
+    if (before && (splitsPad(edit.kind) || splitsPad(before->staged().edit.kind))) {
+        return refuse(notChanged(pad, QStringLiteral("it has a change that is not saved yet. Save it or take it back, then "
+                                                     "make this one.")));
+    }
+    if (edit.kind == PadEdit::Kind::MoveLoop && (edit.toPad == 0 || edit.toPad != loopTo(pad))) {
+        return refuse(notChanged(pad, QStringLiteral("no other pad is free in every library for its loop. Keep one of the two, "
+                                                     "or clear another pad first.")));
     }
     // Merged, the cleared pad would stay cleared and nothing be said.
     if (before && before->staged().edit.kind == PadEdit::Kind::Clear
@@ -924,29 +1000,21 @@ bool CuePadController::setInEveryLibrary(int pad)
     return stage(edit);
 }
 
-int CuePadController::loopTo(int) const
+bool CuePadController::moveLoop(int pad)
 {
-    return 0;  // #516: not written yet
+    PadEdit edit{PadEdit::Kind::MoveLoop, pad, 0.0, {}, {}};
+    edit.toPad = isPad(pad) ? loopTo(pad) : 0;
+    return stage(edit);
 }
 
-int CuePadController::loopComingFrom(int) const
+bool CuePadController::keepHotCue(int pad)
 {
-    return 0;  // #516: not written yet
+    return stage({PadEdit::Kind::KeepHot, pad, 0.0, {}, {}});
 }
 
-bool CuePadController::moveLoop(int)
+bool CuePadController::keepLoop(int pad)
 {
-    return refuse(QStringLiteral("Not written yet (#516)."));
-}
-
-bool CuePadController::keepHotCue(int)
-{
-    return refuse(QStringLiteral("Not written yet (#516)."));
-}
-
-bool CuePadController::keepLoop(int)
-{
-    return refuse(QStringLiteral("Not written yet (#516)."));
+    return stage({PadEdit::Kind::KeepLoop, pad, 0.0, {}, {}});
 }
 
 bool CuePadController::takeBackOn(const QString &filePath, int pad)

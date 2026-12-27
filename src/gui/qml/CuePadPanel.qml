@@ -11,6 +11,10 @@ import SeabassGui
 // name to type in, its colours, one click each, and Move Here, Clear, Set in
 // Every Library and Take Back, each only where it applies.
 //
+// A pad that holds a hot cue and a loop, as a Sync of Engine's separate
+// lists leaves it (#516), says so and offers to move the loop to a free pad
+// or to keep one of the two; its other actions wait for that.
+//
 // A colour is staged with its click. The name is with Enter, with a click
 // elsewhere, in the panel or beside it; Escape leaves the name as it was.
 PanelPopup {
@@ -29,6 +33,8 @@ PanelPopup {
 
     signal moveAsked()
     signal clearAsked()
+    // A pad with a hot cue and a loop (#516): "move", "hot" or "loop".
+    signal splitAsked(string how)
     signal everywhereAsked()
     signal takeBackAsked()
     // It closed with a name typed that could not be kept.
@@ -38,6 +44,7 @@ PanelPopup {
     readonly property Item savePlace: SavePlace { popup: root }
 
     readonly property bool usable: root.holds && root.refusal.length === 0
+    readonly property bool pair: !!root.pad && root.pad.pair === true
     readonly property bool nameChanged: nameField.changed
     property string color: ""
     // The colour the arrows are at, which Enter takes.
@@ -126,7 +133,9 @@ PanelPopup {
     focus: true
     // No opening animation (Fluent's clips it).
     enter: Transition {}
-    onOpened: (root.usable ? nameField : root.pad && root.pad.unsaved ? takeBackButton : root.contentItem).forceActiveFocus()
+    onOpened: (root.usable ? nameField
+               : root.pair && root.pad.canSplit ? (root.pad.loopTo > 0 ? moveLoopButton : keepHotButton)
+               : root.pad && root.pad.unsaved ? takeBackButton : root.contentItem).forceActiveFocus()
     onAboutToShow: OpenWaveform.editor = root
     onAboutToHide: {
         OpenWaveform.leave(root);
@@ -173,7 +182,53 @@ PanelPopup {
         }
         Note {
             objectName: "cuePadRefusal"
-            text: root.refusal
+            // A pair's own words are below, with what can be done.
+            text: root.pair && root.pad.canSplit ? "" : root.refusal
+        }
+        Note {
+            objectName: "cuePadPair"
+            visible: root.pair && root.pad.canSplit
+            // A line of its own: the words begin a sentence here.
+            text: root.pair && root.pad.pairText.length > 0 ? root.pad.pairText.charAt(0).toUpperCase() + root.pad.pairText.slice(1) : ""
+            color: Theme.text
+        }
+        Note {
+            objectName: "cuePadNoFreePad"
+            visible: root.pair && root.pad.canSplit && text.length > 0
+            text: root.pair ? root.pad.noFreeText : ""
+        }
+        Flow {
+            objectName: "cuePadSplit"
+            Layout.fillWidth: true
+            visible: root.pair && root.pad.canSplit
+            spacing: Theme.tightSpacing
+            Button {
+                id: moveLoopButton
+                objectName: "cuePadMoveLoop"
+                visible: root.pair && root.pad.loopTo > 0
+                // The one that loses nothing.
+                highlighted: true
+                text: root.pair ? "Move the Loop to Pad " + root.pad.loopTo : ""
+                onClicked: root.act(() => root.splitAsked("move"))
+                Keys.onReturnPressed: moveLoopButton.clicked()
+                Keys.onEnterPressed: moveLoopButton.clicked()
+            }
+            Button {
+                id: keepHotButton
+                objectName: "cuePadKeepHot"
+                text: "Keep Only the Hot Cue"
+                onClicked: root.act(() => root.splitAsked("hot"))
+                Keys.onReturnPressed: keepHotButton.clicked()
+                Keys.onEnterPressed: keepHotButton.clicked()
+            }
+            Button {
+                id: keepLoopButton
+                objectName: "cuePadKeepLoop"
+                text: "Keep Only the Loop"
+                onClicked: root.act(() => root.splitAsked("loop"))
+                Keys.onReturnPressed: keepLoopButton.clicked()
+                Keys.onEnterPressed: keepLoopButton.clicked()
+            }
         }
         CuePadNameField {
             id: nameField
