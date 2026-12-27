@@ -217,6 +217,21 @@ int main()
         std::cout << "case 8c (an unread artist leaves the key a gap to fill) OK\n";
     }
 
+    // #508: the survivor's cover could not be read from export.pdb. Its
+    // row names one, so the save writes no other over it: a takeover
+    // planned here would be counted as done and never happen.
+    {
+        Track a = makeTrack("a", 200.0, 320, 8'000'000);
+        a.artworkUnread = true;
+        Track b = makeTrack("b", 200.0, 128, 3'000'000);
+        b.artworkPath = "/stick/PIONEER/Artwork/00001/b1.jpg";
+        DuplicateGroup group{{a, b}};
+        auto plan = DuplicateCleanupPlanner::plan(linedUp(group));
+        assert(plan.survivor.sourceId == "a");
+        assert(!plan.artworkPathForSurvivor.has_value() && plan.artworkDonorSourceId.empty());
+        std::cout << "case 8d (a cover that could not be read is not a gap to fill) OK\n";
+    }
+
     // Neither copy has bpm/key/artwork -- nothing to propagate, no crash.
     {
         DuplicateGroup group{{makeTrack("a", 200.0, 320, 8'000'000), makeTrack("b", 200.0, 128, 3'000'000)}};
