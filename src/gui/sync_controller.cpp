@@ -743,6 +743,27 @@ SyncTaskResult runAnalyzeTask(QString rekordboxPath, QString enginePath, QString
         result.engineTrackCount = static_cast<int>(engineTracks.size());
         result.oneLibraryTrackCount = static_cast<int>(oneLibraryTracks.size());
 
+        // #516: a row of OneLibrary's cue table holds its pad as much as the
+        // analysis file does, so an Engine loop Sync moves never lands on
+        // one (domain::firstFreePad). Unreadable tables count nothing.
+        if (hasOneLibrary && !oneLibraryTracks.empty()) {
+            try {
+                const infrastructure::onelibrary::OneLibraryCueTables tables(rekordboxPath.toStdString());
+                domain::notePadsInCueTables(rekordboxTracks, oneLibraryTracks, [&tables](const domain::Track &t) {
+                    try {
+                        return tables.of(std::stoll(t.sourceId));
+                    } catch (const std::exception &) {
+                        return std::vector<domain::CueTableEntry>{};
+                    }
+                });
+            } catch (const std::exception &) {
+            }
+        }
+        const auto countPads = [&result](const SyncPlan &plan) {
+            result.padPairTracks += plan.padPairs > 0 ? 1 : 0;
+            result.loopsLeftOutTracks += plan.engineLoopsLeftOut.empty() ? 0 : 1;
+        };
+
         std::vector<SyncPlan> actionable;
         // The matched pairs that may hold cues a few milliseconds off
         // (#121), whatever else Sync plans for them: a cue on both sides
@@ -760,6 +781,7 @@ SyncTaskResult runAnalyzeTask(QString rekordboxPath, QString enginePath, QString
                 if (mayHoldCueOffsets(plan.match)) {
                     offsetCandidates.push_back(plan.match);
                 }
+                countPads(plan);
                 if (plan.direction != SyncPlan::Direction::None || plan.needsChoice) {
                     actionable.push_back(std::move(plan));
                 }
@@ -786,6 +808,7 @@ SyncTaskResult runAnalyzeTask(QString rekordboxPath, QString enginePath, QString
                 if (mayHoldCueOffsets(plan.match)) {
                     offsetCandidates.push_back(plan.match);
                 }
+                countPads(plan);
                 if (plan.direction != SyncPlan::Direction::None || plan.needsChoice) {
                     actionable.push_back(std::move(plan));
                 }
@@ -1004,6 +1027,8 @@ void SyncController::onAnalyzeFinished(SyncTaskResult &&result)
     m_gridsNotCompared = result.gridsNotCompared;
     m_analysisCheckFailed = result.analysisCheckFailed;
     m_unreadCuesText = gui::unreadCuesText(result.unreadCues);
+    m_padPairTracks = result.padPairTracks;
+    m_loopsLeftOutTracks = result.loopsLeftOutTracks;
     m_model.setAnalysis(std::move(result.plans), std::move(result.conflicts), result.analysisOnly, result.riders);
     m_cueOffsets.setFindings(std::move(result.cueOffsets));
     // A repair staged before this re-analysis keeps its mark if its row is
@@ -1245,18 +1270,23 @@ int SyncController::startCueOverEngineCount() const
 
 void SyncController::notePadCounts(const std::vector<SyncPlan> &everyPlan)
 {
-    (void)everyPlan;  // #516 stub
+    int pairs = 0;
+    int leftOut = 0;
+    for (const SyncPlan &plan : everyPlan) {
+        pairs += plan.padPairs > 0 ? 1 : 0;
+        leftOut += plan.engineLoopsLeftOut.empty() ? 0 : 1;
+    }
+    setPadCountsForTesting(pairs, leftOut);
 }
 
 void SyncController::setPadCountsForTesting(int pairTracks, int loopsLeftOutTracks)
 {
-    (void)pairTracks;  // #516 stub
-    (void)loopsLeftOutTracks;
-}
-
-void SyncController::keepBoth(int conflictIndex)
-{
-    (void)conflictIndex;  // #516 stub
+    if (pairTracks == m_padPairTracks && loopsLeftOutTracks == m_loopsLeftOutTracks) {
+        return;
+    }
+    m_padPairTracks = pairTracks;
+    m_loopsLeftOutTracks = loopsLeftOutTracks;
+    emit listChanged();
 }
 
 void SyncController::setAnalysisUncheckedForTesting(int tracks, bool wholeCheckFailed)
@@ -1738,6 +1768,33 @@ void SyncController::resolveConflict(int conflictIndex, bool useSourceA)
     }
     plan.cuesLeftOut = conflict.cuesLeftOut;
     plan.positionToleranceMs = conflict.positionToleranceMs;
+    stageDecision(conflictIndex, std::move(plan));
+}
+
+void SyncController::keepBoth(int conflictIndex)
+{
+    if (conflictIndex < 0 || conflictIndex >= m_model.conflictCount()) {
+        return;
+    }
+    const domain::CrossSourceSyncConflict conflict = m_model.conflicts()[static_cast<size_t>(conflictIndex)];
+    if (conflict.keepBothLabel.empty() || conflict.keepBothDirection == SyncPlan::Direction::None) {
+        return;
+    }
+    // Both loops kept (#516): Engine's own cues and the other side's loop
+    // on its own pad, onto Engine. The next Sync puts Engine's loop on the
+    // other side's first free pad.
+    domain::SyncPlan plan;
+    plan.kind = domain::SyncPlan::Kind::Conflict;
+    plan.match.trackA = conflict.sourceA;
+    plan.match.trackB = conflict.sourceB;
+    plan.direction = conflict.keepBothDirection;
+    plan.cuesToApply = conflict.cuesKeepBoth;
+    plan.positionToleranceMs = conflict.positionToleranceMs;
+    stageDecision(conflictIndex, std::move(plan));
+}
+
+void SyncController::stageDecision(int conflictIndex, domain::SyncPlan plan)
+{
     m_model.addPlan(std::move(plan));
     // The decision is the edit: staged right away, Save writes it. The
     // decision leaves the list only once it is staged; refused, the plan

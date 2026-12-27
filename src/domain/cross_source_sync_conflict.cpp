@@ -191,6 +191,11 @@ std::vector<CrossSourceSyncConflict> CrossSourceConflictDetector::takeHotCueChoi
         choice.reason = plan.reason;
         choice.reasonText = plan.reasonText;
         choice.positionToleranceMs = plan.positionToleranceMs;
+        choice.cuesKeepBoth = plan.cuesIfKeepBoth;
+        choice.keepBothDirection = plan.keepBothDirection;
+        choice.labelA = plan.choiceLabelA;
+        choice.labelB = plan.choiceLabelB;
+        choice.keepBothLabel = plan.keepBothLabel;
         return choice;
     };
 

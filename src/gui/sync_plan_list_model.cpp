@@ -164,6 +164,10 @@ QVariant SyncPlanListModel::data(const QModelIndex &index, int role) const
             return false;
         case ChangedSinceChosenRole:
             return conflictChangedSinceChosen(static_cast<int>(row.index));
+        case OptionLabelsRole:
+            return QVariantList{QString::fromStdString(conflict.labelA), QString::fromStdString(conflict.labelB)};
+        case KeepBothLabelRole:
+            return QString::fromStdString(conflict.keepBothLabel);
         default:
             return {};
         }
@@ -206,6 +210,11 @@ QVariant SyncPlanListModel::data(const QModelIndex &index, int role) const
     case JunkCuesRole:
         return QVariantList{false, false};
     case ReasonRole:
+        // What happens to Engine's loops on rekordbox's pads (#516).
+        return QString::fromStdString(plan.padNote);
+    case OptionLabelsRole:
+        return QVariantList{QString(), QString()};
+    case KeepBothLabelRole:
         return QString();
     case IncludedRole:
         return static_cast<bool>(m_included[row.index]);

@@ -5,6 +5,8 @@
 #include "domain/onelibrary_cue_table.hpp"
 
 #include <algorithm>
+#include <map>
+#include <string>
 
 #include "domain/cue_tolerance.hpp"
 #include "domain/sync_planning.hpp"
@@ -118,9 +120,39 @@ std::vector<CuePoint> cuesOf(const std::vector<CueTableEntry> &entries)
     return cues;
 }
 
-void notePadsInCueTables(std::vector<Track> &, std::vector<Track> &,
-                         const std::function<std::vector<CueTableEntry>(const Track &)> &)
+void notePadsInCueTables(std::vector<Track> &deviceLibraryRows, std::vector<Track> &oneLibraryRows,
+                         const std::function<std::vector<CueTableEntry>(const Track &)> &tableOf)
 {
+    std::map<std::string, std::vector<int>> padsByFile;
+    for (Track &row : oneLibraryRows) {
+        std::vector<int> pads;
+        for (const CueTableEntry &entry : tableOf(row)) {
+            if (entry.kind >= 1 && entry.kind <= 8) {
+                pads.push_back(entry.kind);
+            }
+        }
+        std::sort(pads.begin(), pads.end());
+        pads.erase(std::unique(pads.begin(), pads.end()), pads.end());
+        if (pads.empty()) {
+            continue;
+        }
+        row.padsTakenElsewhere = pads;
+        if (!row.analysisFile.empty()) {
+            std::vector<int> &file = padsByFile[row.analysisFile];
+            file.insert(file.end(), pads.begin(), pads.end());
+        }
+    }
+    for (Track &row : deviceLibraryRows) {
+        const auto found = padsByFile.find(row.analysisFile);
+        if (row.analysisFile.empty() || found == padsByFile.end()) {
+            continue;
+        }
+        std::vector<int> pads = found->second;
+        pads.insert(pads.end(), row.padsTakenElsewhere.begin(), row.padsTakenElsewhere.end());
+        std::sort(pads.begin(), pads.end());
+        pads.erase(std::unique(pads.begin(), pads.end()), pads.end());
+        row.padsTakenElsewhere = std::move(pads);
+    }
 }
 
 }  // namespace seabass::domain

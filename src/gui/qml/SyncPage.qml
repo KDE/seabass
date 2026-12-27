@@ -232,6 +232,19 @@ Page {
     // in the numbers the row already showed.
     function panelSentence(row) {
         if (row.needsDecision) {
+            // #516: Engine's loop and a loop on another pad; the reason in
+            // full (the row's line may be cut), and what each way out does.
+            if (row.keepBothLabel.length > 0) {
+                const own = row.tracks.find(t => t.side !== "engine");
+                const other = root.formatLabel(own ? own.side : "rekordbox");
+                const both = row.keepBothLabel === "Keep Both"
+                    ? "Keep Both gives Engine DJ the loop on " + other + "'s pad as well, and the next Sync puts "
+                        + "Engine DJ's own loop on a free pad in " + other + ". "
+                    : row.keepBothLabel + " gives Engine DJ the loop on " + other + "'s pad as well, and Engine DJ's "
+                        + "own loop stays off " + other + ". ";
+                return row.reason + ". Replacing puts one loop in place of the other. " + both
+                    + "Nothing is written until Save.";
+            }
             if (row.samePair) {
                 return "Whichever side you pick is staged onto the other copy, replacing its cues. "
                     + "Nothing is written until Save.";
@@ -939,6 +952,33 @@ Page {
             }
         }
 
+        // #516: tracks whose rekordbox copy has a hot cue and a loop on one
+        // pad, which a player shows only one of. Sync writes nothing for
+        // them; the pad's menu in Browse Library separates them.
+        WarningBanner {
+            objectName: "padPairsNote"
+            visible: syncController.padPairTrackCount > 0 && !syncController.busy
+            text: {
+                const count = syncController.padPairTrackCount;
+                return count + (count === 1 ? " track has" : " tracks have")
+                    + " a hot cue and a loop on one pad in rekordbox, and a player shows only one. "
+                    + "Separate them in the pad's menu in Browse Library.";
+            }
+        }
+
+        // #516: tracks with a loop of Engine's that no rekordbox pad was
+        // free for: not copied, and kept on Engine.
+        WarningBanner {
+            objectName: "loopsLeftOutNote"
+            visible: syncController.loopsLeftOutTrackCount > 0 && !syncController.busy
+            text: {
+                const count = syncController.loopsLeftOutTrackCount;
+                return count + (count === 1 ? " track has" : " tracks have")
+                    + " a loop of Engine DJ that found no free pad in rekordbox, so it was not copied. "
+                    + "Clear a pad in Browse Library, then Sync again.";
+            }
+        }
+
         // Cues a few milliseconds off (#121): pairs this list calls the
         // same cue, one side of which sits off the sound by what an older
         // build or the player's first load left. Hidden when there are none.
@@ -1026,6 +1066,10 @@ Page {
                 required property var cueChange
                 required property var junkCues
                 required property string reason
+                // #516: a decision's own button texts (empty for "Use These
+                // Cues") and its third way out (empty for none).
+                required property var optionLabels
+                required property string keepBothLabel
                 required property bool included
                 required property bool staged
                 required property string stagedDescription
@@ -1052,8 +1096,9 @@ Page {
                 damagedRemark: (DamagedAudioMarks.revision, row.tracks.map(
                     t => DamagedAudioMarks.remarkFor(t.side || "", root.pathForFormat(t.side || ""), t.filePath || ""))
                     .find(r => r.length > 0) ?? "")
-                // A decision's reason; a ready track's rekordbox analysis.
-                note: needsDecision ? reason : analysis
+                // A decision's reason; a ready track's line on Engine's loops
+                // (#516) and its rekordbox analysis.
+                note: needsDecision ? reason : [reason, analysis].filter(t => t.length > 0).join(" ")
                 selectable: !needsDecision
                 reserveSelectionSpace: true
                 selected: included
@@ -1233,7 +1278,8 @@ Page {
                                         eyebrow: row.needsDecision ? "" : (index === 0 ? "source" : "target")
                                         dimmed: !row.needsDecision && index === 1
                                         cueText: root.sideCueText(row, index)
-                                        actionText: row.needsDecision ? "Use These Cues" : ""
+                                        actionText: !row.needsDecision ? ""
+                                            : (row.optionLabels[index] || "Use These Cues")
                                         actionTooltip: row.samePair
                                             ? "Stage these cues onto the other catalog's copy of this track, "
                                               + "replacing its own; Save writes it"
@@ -1246,6 +1292,21 @@ Page {
                                     }
                                 }
                             }
+
+                            // #516: a decision between two loops has a third
+                                // way out, keeping both (or, with no free pad,
+                                // the loop on rekordbox's pad).
+                                Button {
+                                    objectName: "keepBothButton"
+                                    visible: row.needsDecision && row.keepBothLabel.length > 0
+                                    text: row.keepBothLabel
+                                    enabled: !syncController.busy && !syncController.writing
+                                    HoverHandler { id: keepBothHover }
+                                    ToolTip.visible: keepBothHover.hovered
+                                    ToolTip.text: "Stage keeping both loops: Engine DJ gets the loop on rekordbox's pad, "
+                                        + "and keeps its own; Save writes it"
+                                    onClicked: syncController.keepBoth(row.conflictIndex)
+                                }
 
                             Label {
                                 objectName: "panelSentence"
