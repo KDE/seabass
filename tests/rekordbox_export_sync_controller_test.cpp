@@ -2496,7 +2496,7 @@ void testPlacesFollowTheirTrack()
         const auto before = proposal;
         for (const std::string name : {"a", "b"}) {
             d::EngineUpdateConflict conflict;
-            conflict.header = header("playlist:asked-" + name, {}, false);
+            conflict.header = header("playlist:asked-" + name, {"track:" + name}, false);
             conflict.header.conflict = true;
             conflict.rekordboxSide = "Add";
             conflict.engineSide = "Leave";
