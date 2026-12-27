@@ -300,6 +300,21 @@ UnusedFilesScan scanUnusedFiles(const std::string &stickRoot, const std::vector<
                     return true;
                 };
                 for (const domain::Track &track : reader.readAll()) {
+                    // A row whose analysis path or artwork row does not
+                    // read names files of its own that no scan can see
+                    // (#508): any of them may be one of those.
+                    if (track.cuesDamaged && track.analysisFile.empty()) {
+                        scan.refusal = "A track's analysis path in export.pdb could not be read, because its entry "
+                                       "is damaged, so which files it uses is unknown. Nothing is offered. Export "
+                                       "your library from rekordbox again.";
+                        return scan;
+                    }
+                    if (track.artworkUnread) {
+                        scan.refusal = "A track's cover in export.pdb could not be read, because its entry is "
+                                       "damaged, so which image it uses is unknown. Nothing is offered. Export your "
+                                       "library from rekordbox again.";
+                        return scan;
+                    }
                     if (!track.analysisFile.empty() && !mustBeNamed(track.analysisFile, "an analysis file")) {
                         return scan;
                     }
