@@ -164,8 +164,11 @@ std::string freeUpSpace(const Case &c, const fs::path &folder, const fs::path &a
     infrastructure::cleanup::PendingDeletion entry;
     entry.format = "rekordbox";
     entry.filePath = pathToUtf8(asked);
-    infrastructure::cleanup::PendingDeletionManifest manifest(
-        pathToUtf8(testing::scratchRoot() / (std::string("manifest-") + c.folder)));
+    // The list is on the stick, as in Seabass: a file that is not there counts
+    // as gone only while the stick is in, and the list says that it is (#501).
+    const fs::path list = infrastructure::paths::stickPendingDeletions(folder);
+    fs::create_directories(list.parent_path());
+    infrastructure::cleanup::PendingDeletionManifest manifest(pathToUtf8(list));
     manifest.append(entry);
     const auto outcomes = infrastructure::cleanup::applyPendingDeletions({entry}, pathToUtf8(folder), manifest);
     if (outcomes.size() != 1) {
