@@ -494,6 +494,21 @@ int main()
         assert(adviseStickBackup(input).updateSource.kind == Kind::None);
         input.peers[0].restoredDatabases.clear();
 
+        // The fingerprint is little more than a count of the writes: what a
+        // restore made of an older database can have the one the peer's got
+        // since. The record says which database it was made of.
+        input.liveDatabaseFingerprints = {{"PIONEER/rekordbox/export.pdb", "db-peer"}};
+        input.restoredDatabases = {{"PIONEER/rekordbox/export.pdb", {"db-older", "db-peer", {}}}};
+        assert(adviseStickBackup(input).updateSource.kind == Kind::Stick);
+        // Two clones of one database are the same, two of different ones not.
+        input.peers[0].restoredDatabases = {{"PIONEER/rekordbox/export.pdb", {"db-older", "db-peer", {}}}};
+        assert(adviseStickBackup(input).updateSource.kind == Kind::None);
+        input.peers[0].restoredDatabases = {{"PIONEER/rekordbox/export.pdb", {"db-newer", "db-peer", {}}}};
+        assert(adviseStickBackup(input).updateSource.kind == Kind::Stick);
+        input.restoredDatabases.clear();
+        input.peers[0].restoredDatabases.clear();
+        input.liveDatabaseFingerprints = {{"PIONEER/rekordbox/export.pdb", "db-mine"}};
+
         input.catalogModifiedAtUnix = 0;  // unknown: no ordering, no offer
         assert(adviseStickBackup(input).updateSource.kind == Kind::None);
     }

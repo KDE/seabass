@@ -121,6 +121,20 @@ struct Fixture
         return outcome;
     }
 
+    // The source written this many times, a minute from now: the last row.
+    std::string writeSource(int writes) const
+    {
+        std::string last;
+        for (int i = 0; i < writes; ++i) {
+            last = "Contents/more" + std::to_string(i) + ".mp3";
+            appendEngineDbRow(mdb(source), last);
+        }
+        setMtime(mdb(source), now() + 60);
+        return last;
+    }
+
+    bool targetHolds(const std::string &track) const { return readFile(mdb(target)).find(track) != std::string::npos; }
+
     // What the stick list says about `stick`, with `other` plugged in
     // beside it: the inputs read exactly as BackupAdvisorController and
     // rig_advise read them.
@@ -250,6 +264,87 @@ int main()
         setMtime(Fixture::mdb(f.source), now() + 180);
         f.expect(f.target, f.source, State::Outdated, Kind::Stick, true, "both changed");
         std::cout << "case 3 (target's m.db changed by hand: changed, and diverged once the source moved too) OK\n";
+    }
+
+    // ---- However often the source was written since: the update is offered, and brings it ----
+    // Preparing the covers is a write or two of the restore's own, and the
+    // fingerprint counts writes: the target's can be the one the source has
+    // after as many.
+    int notOffered = 0;
+    int notBrought = 0;
+    for (int writes = 1; writes <= 4; ++writes) {
+        Fixture f("writes" + std::to_string(writes));
+        assert(f.clone().status == CloneStickOutcome::Status::Cloned);
+        const std::string last = f.writeSource(writes);
+        if (const StickBackupAdvice advice = f.advise(f.target, f.source); advice.updateSource.kind != Kind::Stick) {
+            ++notOffered;
+            std::cerr << writes << " write(s) on the source: no update is offered (" << advice.detail << ")\n";
+        }
+        const CloneStickOutcome outcome = f.clone();
+        assert(outcome.status == CloneStickOutcome::Status::Cloned);
+        if (!f.targetHolds(last)) {
+            ++notBrought;
+            std::cerr << writes << " write(s) on the source: the clone run again reports success with "
+                      << outcome.restore.filesWritten << " file(s) written, and the target has the old library\n";
+        }
+    }
+    assert(notOffered == 0 && notBrought == 0);
+    std::cout << "case 3b (any number of writes on the source is offered and brought) OK\n";
+
+    // ---- The clone was written too: its own change shows, and a clone run again is never skipped ----
+    for (int writes = 0; writes <= 4; ++writes) {
+        Fixture f("bothwritten" + std::to_string(writes));
+        assert(f.clone().status == CloneStickOutcome::Status::Cloned);
+        appendEngineDbRow(Fixture::mdb(f.target), "Contents/by-hand.mp3");
+        setMtime(Fixture::mdb(f.target), now() + 120);
+        const std::string last = writes == 0 ? std::string("Contents/a.mp3") : f.writeSource(writes);
+        assert(f.advise(f.target, f.source).state == State::Outdated && "the clone's own change shows");
+        const CloneStickOutcome outcome = f.clone();
+        assert(outcome.status == CloneStickOutcome::Status::Cloned && outcome.restore.filesWritten >= 1);
+        assert(f.targetHolds(last) && !f.targetHolds("Contents/by-hand.mp3"));
+    }
+    std::cout << "case 3c (written since the clone: never read as current, never skipped) OK\n";
+
+    // ---- Without a record that can be read, the library is written ----
+    for (const std::string how : {"gone", "damaged", "of an older version"}) {
+        for (int writes = 1; writes <= 4; ++writes) {
+            Fixture f("norecord");
+            assert(f.clone().status == CloneStickOutcome::Status::Cloned);
+            const fs::path file = f.target / seabass::pathFromUtf8(std::string(sb::RestoredDatabasesPath));
+            const std::string record = readFile(file);
+            fs::remove(file);
+            if (how == "damaged") {
+                writeFile(file, record.substr(0, record.size() / 2), 1'700'000'400);
+            } else if (how != "gone") {
+                writeFile(file, "an older header" + record.substr(record.find('\n')), 1'700'000'400);
+            }
+            assert(sb::readRestoredDatabases(f.target).empty());
+            const std::string last = f.writeSource(writes);
+            const CloneStickOutcome outcome = f.clone();
+            assert(outcome.status == CloneStickOutcome::Status::Cloned && outcome.restore.filesWritten >= 1);
+            assert(f.targetHolds(last));
+            assert(sb::vouchedRestoredDatabases(f.target, "TARGET").size() == 1 && "and noted again");
+        }
+    }
+    std::cout << "case 3d (no record, a damaged or an older one: never skipped) OK\n";
+
+    // ---- Two clones of one backup: the same, until one of them is written ----
+    {
+        Fixture f("twoclones");
+        assert(f.clone().status == CloneStickOutcome::Status::Cloned);
+        const fs::path second = f.root / "SECOND";
+        fs::create_directories(second);
+        CloneStickOptions options = f.options;
+        options.targetRoot = second;
+        options.targetLabel = "SECOND";
+        assert(CloneStick::execute(options).status == CloneStickOutcome::Status::Cloned);
+        f.expect(f.target, second, State::Current, Kind::None, false, "two clones of one backup");
+        f.expect(second, f.target, State::Current, Kind::None, false, "two clones of one backup, the other way");
+        appendEngineDbRow(Fixture::mdb(second), "Contents/by-hand.mp3");
+        setMtime(Fixture::mdb(second), now() + 120);
+        f.expect(f.target, second, State::Current, Kind::Stick, false, "the other clone was written");
+        f.expect(second, f.target, State::Outdated, Kind::None, false, "this clone was written");
+        std::cout << "case 3e (two clones are the same until one is written) OK\n";
     }
 
     // ---- Exact mode: the record is not an extra, and a rerun is clean ----
