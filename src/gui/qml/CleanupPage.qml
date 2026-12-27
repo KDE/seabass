@@ -945,8 +945,9 @@ Page {
                                     label: "data would be lost"
                                     iconName: "dialog-warning"
                                     badgeColor: Theme.conflictText
-                                    tooltipText: "The copies' ratings or comments differ, and only one can be kept. "
-                                        + "Excluded by default; tick to include."
+                                    tooltipText: "The copies' ratings or comments differ, or a copy's comment could not be read "
+                                        + "from export.pdb, and only one can be kept. Excluded by default; tick to "
+                                        + "include."
                                 }
                                 StatusBadge {
                                     objectName: "cuesNotLinedUpBadge"
