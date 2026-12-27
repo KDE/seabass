@@ -3332,8 +3332,13 @@ int main()
                 BackupManifest::parse(reader->readEntryToString(*reader->findEntry(ManifestEntryName)))->status;
             // The other way out, for someone who keeps the library on the
             // stick rather than restore again.
-            const bool wayOut = next.unfinishedRestore.find("copy that file off the stick, then remove it from the stick")
-                                != std::string::npos;
+            const bool wayOut =
+                next.unfinishedRestore.find("copy that file off the stick, then remove it from the stick")
+                    != std::string::npos
+                && next.unfinishedRestore.find("first copy this backup") != std::string::npos
+                && next.unfinishedRestore.find(
+                       "open the stick in Engine DJ and check that all playlists and tracks are there")
+                       != std::string::npos;
             const bool ok = next.notAllRead && written != BackupStatus::Complete && keptOld
                             && next.unfinishedRestore.find(db) != std::string::npos && wayOut;
             if (!ok) {

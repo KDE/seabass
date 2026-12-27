@@ -936,6 +936,21 @@ void afterAStoppedRestore()
                            what + "it names the file set aside, and what to do with one no restore can put back: "
                                + outcome.unfinishedRestore);
                 }
+                if (way.record == Record::InDoubt) {
+                    // The way out for someone who keeps the library on the
+                    // stick: the right program, the backup copied first, and
+                    // a look at all of it, as opening it proves little with
+                    // a -journal set aside (#511).
+                    const std::string &said = outcome.unfinishedRestore;
+                    // Only a backup that keeps an earlier copy has one to keep.
+                    expect((said.find("first copy this backup") != std::string::npos) == update
+                               && said.find("open the stick in rekordbox and check that all playlists and tracks are there")
+                                      != std::string::npos
+                               && said.find("Engine DJ") == std::string::npos
+                               && said.find("copy that file off the stick, then remove it from the stick")
+                                      != std::string::npos,
+                           what + "it gives the other way out, for rekordbox, backup first: " + said);
+                }
                 expect(update ? db != std::nullopt && db->size == 4'000u : db == std::nullopt,
                        what + (update ? "the backup keeps its earlier copy of the database"
                                       : "the backup holds no database"));
