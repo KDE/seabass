@@ -18,9 +18,12 @@
 #include <iterator>
 #include <string>
 #include <typeinfo>
+#include <variant>
 #include <vector>
 
 #include "domain/catalog_damage.hpp"
+#include "domain/engine_update_planning.hpp"
+#include "domain/rekordbox_baseline.hpp"
 #include "domain/track.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
@@ -273,6 +276,83 @@ void keyLookupCase(const fs::path &fixture, const fs::path &scratch)
     std::cout << "damaged key row: another track's key is still found OK\n";
 }
 
+
+// The ticket's first test (#508): one track entry unreadable, with a record
+// of the last sync. The track is not in the list, Engine still has it, and
+// the record had it on both sides: read as "removed in rekordbox", Sync
+// would offer to remove it from Engine, already ticked. Nothing may be
+// removed while a track is left out, since any of Engine's may be it.
+void syncOffersNoRemovalCase(const fs::path &fixture, const fs::path &scratch)
+{
+    const fs::path stick = scratch / "sync";
+    const fs::path pdb = copyFixture(fixture, stick);
+    {
+        PdbRowWriter writer(pathToUtf8(pdb));
+        (void)writer.addTrack(newTrack("s-kept"));
+        auto lost = newTrack("s-lost");
+        lost.pathOnStick = "/Contents/A/B/Zzsyncpathbroken.mp3";
+        (void)writer.addTrack(lost);
+        assert(writer.commit());
+    }
+    std::vector<domain::Track> recorded;
+    {
+        KaitaiRekordboxReader whole(pathToUtf8(stick / "PIONEER"));
+        recorded = whole.readTracks();
+    }
+    assert(recorded.size() == kFixtureTracks + 2);
+    std::vector<domain::Track> engine;
+    for (const auto &t : recorded) {
+        domain::Track e = t;
+        e.format = "engine";
+        e.sourceId = "e" + t.sourceId;
+        engine.push_back(std::move(e));
+    }
+    const domain::Track *lostRow = byTitle(recorded, "s-lost");
+    assert(lostRow);
+    const std::string lostPath = lostRow->filePath;
+
+    damageString(pdb, "/Contents/A/B/Zzsyncpathbroken.mp3");
+    domain::CatalogDamage damage;
+    const auto now = tolerantRead(stick / "PIONEER", &damage);
+    assert(damage.tracksLeftOut == 1 && byTitle(now, "s-lost") == nullptr);
+
+    domain::EngineUpdateInput in;
+    in.rekordbox = now;
+    in.engine = engine;
+    in.stickRelativeOf = [](const std::string &path) { return path; };
+    in.pathKeyOf = [](const std::string &path) { return path; };
+    in.baseline = domain::baselineFrom(recorded, {}, 1, in.stickRelativeOf, in.pathKeyOf);
+    in.rekordboxTracksLeftOut = damage.tracksLeftOut;
+    const auto proposal = domain::EngineUpdatePlanner::plan(in);
+    for (const auto &remove : proposal.tracksToRemove) {
+        std::cerr << "offered: remove " << remove.pathKey << " (" << remove.header.reasonText << ")\n";
+    }
+    assert(proposal.tracksToRemove.empty() && "no removal is offered while a track entry is left out");
+    for (const auto &c : proposal.conflicts) {
+        for (const auto *choices : {&c.rekordboxChoice, &c.engineChoice}) {
+            for (const auto &edit : *choices) {
+                assert(!std::holds_alternative<domain::TrackToRemove>(edit) && "nor asked about");
+            }
+        }
+    }
+    const auto kept = std::find_if(proposal.engineOwnKept.begin(), proposal.engineOwnKept.end(),
+                                   [&](const auto &k) { return k.engine.filePath == lostPath; });
+    assert(kept != proposal.engineOwnKept.end() && "Engine's track is kept, and the row says why");
+    if (kept->header.reasonText
+        != "rekordbox does not list this track now, but 1 track in export.pdb could not be read, and this may be "
+           "it. Seabass removes no track while one is missing. Export your library from rekordbox again.") {
+        std::cerr << "said: " << kept->header.reasonText << "\n";
+        assert(false && "the kept row says what happened, why and what to do");
+    }
+
+    // The same read whole: the removal is what a whole list asks.
+    in.rekordboxTracksLeftOut = 0;
+    const auto whole = domain::EngineUpdatePlanner::plan(in);
+    assert(whole.tracksToRemove.size() == 1 && whole.tracksToRemove.front().engine.filePath == lostPath
+           && "the test would see a removal");
+    std::cout << "sync with a track entry left out: no removal offered OK\n";
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -287,6 +367,7 @@ int main(int argc, char **argv)
     trackEntriesCase(fixture, scratch);
     playlistEntriesCase(fixture, scratch);
     keyLookupCase(fixture, scratch);
+    syncOffersNoRemovalCase(fixture, scratch);
     fs::remove_all(scratch);
     return 0;
 }
