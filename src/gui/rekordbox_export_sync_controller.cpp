@@ -1754,7 +1754,11 @@ bool RekordboxExportSyncController::canRememberExport() const
     if (!m_analysis || !m_analysis->proposal.empty()) {
         return false;
     }
-    return !m_analysis->proposal.hasBaseline;
+    // A first record from a list with track entries left out (#508) would
+    // lack them, with no earlier record to keep them from: a track the DJ
+    // then deletes in Engine would read as new. A Sync of the whole list
+    // makes it.
+    return !m_analysis->proposal.hasBaseline && m_analysis->rekordboxTracksLeftOut == 0;
 }
 
 void RekordboxExportSyncController::rememberExport()

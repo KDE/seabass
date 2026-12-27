@@ -89,7 +89,8 @@ class RekordboxExportSyncController : public StagedCueEditController
     // Analysed, and nothing to write or decide
     // (domain::EngineUpdateProposal::empty).
     Q_PROPERTY(bool proposalEmpty READ proposalEmpty NOTIFY analysisChanged)
-    // Analysed, nothing to write or decide, and the stick has no record:
+    // Analysed, nothing to write or decide, the stick has no record, and
+    // no track entry was left out of export.pdb's read (#508):
     // rememberExport() is offered.
     Q_PROPERTY(bool canRememberExport READ canRememberExport NOTIFY analysisChanged)
     // Writable rows ticked.
