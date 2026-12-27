@@ -80,6 +80,28 @@ QString artworkUnreadText(int tracks)
                               .arg(tracks))
         + unreadRemedy();
 }
+
+// Tracks the new library got without cue points or a comment export.pdb
+// holds but could not read (#508), and what to do.
+QString cuesUnreadText(int tracks)
+{
+    return (tracks == 1 ? QStringLiteral("The cue points of 1 track could not be read from export.pdb, so the new "
+                                         "library has that track without them. To give it those: ")
+                        : QStringLiteral("The cue points of %1 tracks could not be read from export.pdb, so the new "
+                                         "library has those tracks without them. To give them those: ")
+                              .arg(tracks))
+        + unreadRemedy();
+}
+
+QString commentUnreadText(int tracks)
+{
+    return (tracks == 1 ? QStringLiteral("The comment of 1 track could not be read from export.pdb, so the new "
+                                         "library has that track without one. To give it one: ")
+                        : QStringLiteral("The comments of %1 tracks could not be read from export.pdb, so the new "
+                                         "library has those tracks without them. To give them those: ")
+                              .arg(tracks))
+        + unreadRemedy();
+}
 }  // namespace
 
 void EngineLibraryCreatorController::setRunForTesting(RunForTesting run)
@@ -411,6 +433,12 @@ void EngineLibraryCreatorController::onCreateFinished()
         if (result.tracksWithArtworkUnread > 0) {
             said += QLatin1Char(' ') + artworkUnreadText(result.tracksWithArtworkUnread);
         }
+        if (result.tracksWithCuesUnread > 0) {
+            said += QLatin1Char(' ') + cuesUnreadText(result.tracksWithCuesUnread);
+        }
+        if (result.tracksWithCommentUnread > 0) {
+            said += QLatin1Char(' ') + commentUnreadText(result.tracksWithCommentUnread);
+        }
         for (const QString &part : {result.cuesLeftWithoutRate, result.analysisWarning, result.analysisNote}) {
             if (!part.isEmpty()) {
                 said += QLatin1Char(' ') + part;
@@ -441,6 +469,12 @@ void EngineLibraryCreatorController::onCreateFinished()
         }
         if (result.tracksWithArtworkUnread > 0) {
             detailLines << artworkUnreadText(result.tracksWithArtworkUnread);
+        }
+        if (result.tracksWithCuesUnread > 0) {
+            detailLines << cuesUnreadText(result.tracksWithCuesUnread);
+        }
+        if (result.tracksWithCommentUnread > 0) {
+            detailLines << commentUnreadText(result.tracksWithCommentUnread);
         }
         for (const QString &renamed : result.playlistsRenamed) {
             // Named, not done quietly (#326): Engine cannot hold every name

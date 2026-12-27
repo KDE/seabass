@@ -245,6 +245,8 @@ EngineLibraryCreationTaskResult runEngineLibraryCreation(const QString &rekordbo
         result.tracksSkipped = creation.tracksSkipped;
         result.tracksWithNamesUnread = creation.tracksWithNamesUnread;
         result.tracksWithArtworkUnread = creation.tracksWithArtworkUnread;
+        result.tracksWithCuesUnread = creation.tracksWithCuesUnread;
+        result.tracksWithCommentUnread = creation.tracksWithCommentUnread;
         result.cuesCopied = creation.cuesCopied;
         result.tracksTotal = creation.tracksTotal;
         result.cancelled = creation.cancelled;
