@@ -994,8 +994,17 @@ int main()
         OneLibraryCueWriter writer(pathToUtf8(pioneerRoot));
         assert(writer.contentIdsForFile(pathToUtf8(asked)) == std::vector<int64_t>{50} && "one file there: its row");
         if (!oneFile) {
+            // One file that opens by both names, as on a FAT or exFAT stick:
+            // here a hard link stands for that.
+            std::error_code linkEc;
+            fs::create_hard_link(asked, listed, linkEc);
+            if (!linkEc) {
+                assert(writer.contentIdsForFile(pathToUtf8(asked)) == std::vector<int64_t>{50} && "one file: its row");
+                fs::remove(listed);
+            }
             std::ofstream(listed, std::ios::binary) << "another";
             assert(!writer.hasTrackAtPath(pathToUtf8(asked)));
+            assert(writer.whyNotMirrored().find("almost this name") != std::string::npos);
             bool refused = false;
             try {
                 writer.writeCuesForPath(pathToUtf8(asked), sampleCues());

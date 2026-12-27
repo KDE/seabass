@@ -302,7 +302,7 @@ AnnotationOutcome applyAnnotation(SaveContext &ctx, RestoreWriterContext &writer
                     // Not listed there at all, so there is no second copy
                     // of this track to disagree with. Asked rather than
                     // inferred from the exception.
-                    ctx.log().record(std::string(LogTag) + ": OneLibrary does not list this file; nothing to mirror");
+                    ctx.log().record(std::string(LogTag) + ": " + writer.mirror->whyNotMirrored());
                 } else {
                     writer.mirror->writeAnnotationForPath(proposal.stickTrack.filePath, stars, comment);
                     mirrorTookIt = true;

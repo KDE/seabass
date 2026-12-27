@@ -537,6 +537,29 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
             return ChangeOutcome::skip();
         }
     }
+    // Written as a catalog, cues, fields and play count go by path all the
+    // same. The kept copy's OneLibrary row can be another file's with almost
+    // its name (#479): then there is no row at its path, and by its id the
+    // other track would get them.
+    if (oneLibraryWrittenAsCatalog) {
+        const auto entry = std::find_if(catalogsToWrite.begin(), catalogsToWrite.end(),
+                                        [](const auto &catalog) { return catalog.first == "onelibrary"; });
+        auto &oneLibrary = sharedOneLibraryWriter(ctx, entry->second.toStdString());
+        const auto listed = [&](const domain::Track &track) {
+            return track.filePath.empty() || oneLibrary.hasTrackAtPath(track.filePath);
+        };
+        // The page's own OneLibrary reads the missing fields by path too.
+        const bool donorsListed = primaryFormat != "onelibrary"
+            || std::all_of(plan.toRemove.begin(), plan.toRemove.end(), [&](const domain::Track &doomed) {
+                   const std::string &id = doomed.sourceId;
+                   return (id != plan.keyDonorSourceId && id != plan.bpmDonorSourceId && id != plan.artworkDonorSourceId)
+                       || listed(doomed);
+               });
+        if (!listed(plan.survivor) || !donorsListed) {
+            noteGroupLeft(ctx, plan.survivor.title);
+            return ChangeOutcome::skip();
+        }
+    }
 
     // Fallback for anything filesToBackup() did not declare, resolved the
     // same way so it cannot disagree with it -- and so it costs no second

@@ -443,6 +443,52 @@ int main()
         std::cout << "  cleanup-unlisted-survivor: the group is left as it is and named\n";
     }
 
+    // The same on a scanned stick, where the group carries its OneLibrary
+    // rows: the kept copy has one by id, but none is listed at its path, as
+    // when that row is another file's with almost its name (#479). Whichever
+    // library the page shows, that group is left and named, and the other
+    // group of the same save is cleaned up.
+    for (const QString format : {QStringLiteral("rekordbox"), QStringLiteral("onelibrary")}) {
+        const fs::path root = freshCopy("seabass_cleanup_kept_row_elsewhere");
+        std::vector<Track> tracks = mirroredTracks(root, 4, false);
+        assert(tracks.size() == 4);
+        {
+            seabass::infrastructure::onelibrary::OneLibraryCueWriter mirror(seabass::pathToUtf8(root));
+            for (Track &track : tracks) {
+                const auto ids = mirror.contentIdsForFile(track.filePath);
+                assert(!ids.empty());
+                track.catalogRows = {{"rekordbox", track.sourceId, {}}, {"onelibrary", std::to_string(ids.front()), {}}};
+            }
+        }
+        CuePoint extra;
+        extra.kind = CuePoint::Kind::Memory;
+        extra.positionMs = 13579.0;
+        for (const std::size_t doomed : {std::size_t{1}, std::size_t{3}}) {
+            for (auto &row : tracks[doomed].catalogRows) {
+                row.cues = {extra};
+            }
+        }
+        Track kept = withAPathTheMirrorDoesNotKnow(tracks[0], "kept");
+        const auto change = [&](const Track &survivor, const Track &doomed) {
+            return std::make_shared<CleanupGroupChange>(format, seabass::gui::pathToQString(root),
+                                                        cleanupPlan(survivor, {doomed}, true), 2);
+        };
+        auto &noProgress = seabass::application::NullProgressReporter::instance();
+        CancellationToken token;
+        SaveContext ctx(token, noProgress, {}, seabass::gui::pathToQString(root), {});
+        const SaveLoopResult result = runSaveLoop({change(kept, tracks[1]), change(tracks[2], tracks[3])}, ctx);
+        seabass::infrastructure::onelibrary::OneLibraryCueWriter mirror(seabass::pathToUtf8(root));
+        if (!result.error.isEmpty() || result.skippedIds.size() != 1
+            || !result.warning.contains(QString::fromStdString(kept.title)) || !mirror.hasTrackAtPath(tracks[1].filePath)
+            || mirror.hasTrackAtPath(tracks[3].filePath)) {
+            std::cerr << "FAIL: cleanup-kept-row-elsewhere on " << format.toStdString() << ": error \""
+                      << result.error.toStdString() << "\", warning \"" << result.warning.toStdString() << "\", skipped "
+                      << result.skippedIds.size() << "\n";
+            return 1;
+        }
+        std::cout << "  cleanup-kept-row-elsewhere (" << format.toStdString() << "): only that group is left\n";
+    }
+
     // A group with two copies to remove, failing on the second: the
     // first has already had its line written into the stick's list of
     // files waiting to be deleted, and that line has to come back out

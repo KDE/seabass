@@ -140,7 +140,7 @@ QString mirrorCuesOrExplain(infrastructure::onelibrary::OneLibraryCueWriter &mir
 {
     try {
         if (!mirror.hasTrackAtPath(filePath)) {
-            ctx.log().record(logTag + ": OneLibrary does not list this file; nothing to mirror");
+            ctx.log().record(logTag + ": " + mirror.whyNotMirrored());
             return {};
         }
         mirror.writeCuesForPath(filePath, cues);

@@ -92,8 +92,15 @@ bool mayBeTwoFiles(const std::string &stickRoot, const std::string &asked, const
         }
     }
     std::error_code ec;
+    if (!fs::equivalent(a, b, ec) || ec) {
+        return true;
+    }
+#ifdef __APPLE__
     // A Mac opens two such files by either name (twin_names.hpp).
-    return !fs::equivalent(a, b, ec) || ec || troubleWithNames(pathFromUtf8(stickRoot + asked));
+    return static_cast<bool>(troubleWithNames(pathFromUtf8(stickRoot + asked)));
+#else
+    return false;
+#endif
 }
 
 // The content rows whose path names `contentPath` the way the stick's
@@ -114,8 +121,9 @@ bool mayBeTwoFiles(const std::string &stickRoot, const std::string &asked, const
 // Rows in two or more other spellings are not chosen between: nothing
 // says which of them the player reads, so this answers "none", as it did
 // before it folded anything. Nor is a row of another file than the one
-// asked about: mayBeTwoFiles().
-std::vector<int64_t> contentIdsMatching(SqlCipherDb &db, const std::string &stickRoot, const std::string &contentPath)
+// asked about: mayBeTwoFiles(), which `another` then says.
+std::vector<int64_t> contentIdsMatching(SqlCipherDb &db, const std::string &stickRoot, const std::string &contentPath,
+                                        bool *another = nullptr)
 {
     std::vector<int64_t> ids;
     {
@@ -146,6 +154,9 @@ std::vector<int64_t> contentIdsMatching(SqlCipherDb &db, const std::string &stic
         ids.push_back(scan.columnInt64(0));
     }
     if (spelling && mayBeTwoFiles(stickRoot, contentPath, *spelling)) {
+        if (another) {
+            *another = true;
+        }
         return {};
     }
     return ids;
@@ -846,7 +857,15 @@ void OneLibraryCueWriter::removeTrackByPath(const std::string &filePath)
 bool OneLibraryCueWriter::hasTrackAtPath(const std::string &filePath)
 {
     checkNotStale();
-    return !contentIdsMatching(writeConnection(), m_stickRoot, toContentPath(m_stickRoot, filePath)).empty();
+    m_onlyAnotherFile = false;
+    return !contentIdsMatching(writeConnection(), m_stickRoot, toContentPath(m_stickRoot, filePath), &m_onlyAnotherFile)
+                .empty();
+}
+
+std::string OneLibraryCueWriter::whyNotMirrored() const
+{
+    return m_onlyAnotherFile ? "OneLibrary lists a file with almost this name, which is or may be another one; nothing mirrored"
+                             : "OneLibrary does not list this file; nothing to mirror";
 }
 
 void OneLibraryCueWriter::removeTrackByPathReplacingWith(const std::string &doomedFilePath,

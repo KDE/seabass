@@ -251,6 +251,8 @@ public:
     // rekordbox repair mirrors its row removal here -- and that must tell
     // "already done" from "never there" before removing it.
     bool hasTrackAtPath(const std::string &filePath);
+    // For the log, after hasTrackAtPath() said no.
+    std::string whyNotMirrored() const;
 
     // The same removal for one content row, named by id. What a caller
     // holding row ids (Clean Up, whose plan was read from this database)
@@ -480,6 +482,7 @@ private:
 
     std::string m_pioneerRoot;
     std::string m_stickRoot;
+    bool m_onlyAnotherFile = false;  // whyNotMirrored()
     // The stick's PIONEER folder, where the analysis files are: pioneerRoot
     // itself, or realStickRoot/PIONEER when the database is a copy.
     std::string m_anlzRoot;

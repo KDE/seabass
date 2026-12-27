@@ -213,7 +213,7 @@ ChangeOutcome RemoveJunkCueChange::apply(SaveContext &ctx)
             try {
                 auto &oneLibrary = sharedOneLibraryWriter(ctx, root);
                 if (!oneLibrary.hasTrackAtPath(m_track.filePath)) {
-                    ctx.log().record("junk-cue: OneLibrary does not list this file; nothing to mirror");
+                    ctx.log().record("junk-cue: " + oneLibrary.whyNotMirrored());
                 } else {
                     ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(root), "junk-cue-cleanup");
                     oneLibrary.writeCuesForPath(m_track.filePath, remainingCues);

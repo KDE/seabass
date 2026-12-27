@@ -242,7 +242,7 @@ ChangeOutcome AddCueChange::apply(SaveContext &ctx)
         try {
             auto &oneLibrary = sharedOneLibraryWriter(ctx, pioneerRoot);
             if (!oneLibrary.hasTrackAtPath(track->filePath)) {
-                ctx.log().record("add-cue: OneLibrary does not list this file; nothing to mirror");
+                ctx.log().record("add-cue: " + oneLibrary.whyNotMirrored());
             } else {
                 ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneerRoot), "add-cue");
                 oneLibrary.writeCuesForPath(track->filePath, cues);
