@@ -154,6 +154,11 @@ fs::path awayOf(const fs::path &folder)
     away += ".away";
     return away;
 }
+void sayWhichDisk(const fs::path &stick)
+{
+    const std::string why = seabass::testing::sayWhichDisk(stick);
+    check(why.empty(), why);
+}
 // With SEABASS_TEST_STICKS_IN (pulled_stick.hpp) every case has its whole
 // stick on the other disk, pulled or not. Only cases 10, 14, 18j and 21
 // have just the folder they pull there, and the rest of the stick with the
@@ -162,6 +167,7 @@ void makePullable(const fs::path &folder)
 {
     const std::string why = seabass::testing::makePullable(folder);
     check(why.empty(), why);
+    sayWhichDisk(folder);
 }
 void pull(const fs::path &folder)
 {
@@ -777,6 +783,9 @@ struct Stick
         fs::remove_all(root);
         if (pullable == Pullable::Yes || (pullable == Pullable::No && seabass::testing::sticksGoElsewhere())) {
             makePullable(root);
+        } else if (pullable == Pullable::No) {
+            fs::create_directories(root);
+            sayWhichDisk(root);
         }
         standIns = {pioneer / "rekordbox" / "stand-in-pdb", pioneer / "rekordbox" / "stand-in-onelibrary",
                     engine / "Database2" / "stand-in-engine"};

@@ -32,6 +32,7 @@
 // happen is a failed check, never something to go on after in silence.
 
 #include <filesystem>
+#include <iostream>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -149,6 +150,56 @@ inline bool sticksGoElsewhere()
 #else
     return false;
 #endif
+}
+
+// Which disk the folder `folder` is really on, a junction followed.
+struct DiskOf
+{
+    unsigned long serial = 0;
+    std::string fileSystem;  // "FAT32", say; empty where it cannot be told
+    bool operator==(const DiskOf &) const = default;
+};
+inline DiskOf diskOf(const std::filesystem::path &folder)
+{
+    DiskOf disk;
+#if defined(_WIN32)
+    const HANDLE handle = ::CreateFileW(folder.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                        nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) {
+        return disk;
+    }
+    DWORD serial = 0;
+    wchar_t name[MAX_PATH + 1] = {};
+    if (::GetVolumeInformationByHandleW(handle, nullptr, 0, &serial, nullptr, nullptr, name, MAX_PATH + 1)) {
+        disk.serial = serial;
+        disk.fileSystem = pathToUtf8(std::filesystem::path(name));
+    }
+    ::CloseHandle(handle);
+#else
+    (void)folder;
+#endif
+    return disk;
+}
+
+// With SEABASS_TEST_STICKS_IN, says once on which file system `stick` is.
+// Not on the disk that names: why, a failed check. A test that is green
+// there without having been there says something it does not know.
+inline std::string sayWhichDisk(const std::filesystem::path &stick)
+{
+#if defined(_WIN32)
+    if (sticksGoElsewhere()) {
+        const DiskOf wanted = diskOf(std::filesystem::path(::_wgetenv(L"SEABASS_TEST_STICKS_IN")));
+        const DiskOf is = diskOf(stick);
+        std::cout << "stick " << pathToUtf8(stick.filename()) << " is on " << (is.fileSystem.empty() ? "no known disk" : is.fileSystem)
+                  << std::endl;
+        if (is.fileSystem.empty() || is != wanted) {
+            return pathToUtf8(stick) + " is not on the disk SEABASS_TEST_STICKS_IN names (" + wanted.fileSystem + ")";
+        }
+    }
+#else
+    (void)stick;
+#endif
+    return {};
 }
 
 // Makes the folder `mount` one that pullStick() can take away, with what
