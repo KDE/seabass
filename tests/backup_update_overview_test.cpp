@@ -384,13 +384,16 @@ int main()
         say(NotCompared::Reason::LibraryUnreadable, "onelibrary", "");
         const auto shown = made.shown();
         check(shown.notCompared.size() == 4
-                  && shown.notCompared[0].text == "Streaming tracks are no files, so an update leaves them out."
+                  && shown.notCompared[0].text == "Streaming tracks have no file on the stick, so an update leaves them out."
                   && shown.notCompared[0].names == std::vector<std::string>{"Somebody: Song five"}
                   && shown.notCompared[1].names == std::vector<std::string>{"Somebody: Song one (the same name, but another size)"}
                   && shown.notCompared[2].text == "The OneLibrary library cannot be read on one of the sticks, so nothing in it is compared."
                   && shown.notCompared[2].names.empty() && shown.notCompared[3].text == "On the main stick: its file is not on the stick"
                   && shown.notCompared[3].names == std::vector<std::string>{"Somebody: Song two"},
               "what is not compared is said once, with why");
+        const auto &count = shown.notComparedCount;
+        check(count.tracks == 3 && count.playlists == 0 && count.libraries == 1 && !count.more,
+              "the tracks are counted, each once, and not the reasons");
         check(!shown.hasNote && shown.noteTrouble.empty(), "no note is no trouble");
         made.compared.noteTrouble = "zlib code -3";
         check(made.shown().noteTrouble == "What the backup stick knows of its last update cannot be read.", "a damaged one is");
@@ -398,6 +401,33 @@ int main()
         check(made.shown().noteTrouble.starts_with("A newer version of Seabass"), "and one of a later Seabass is another");
         made.compared.note.emplace();
         check(made.shown().hasNote, "a note that holds is said");
+    }
+    {
+        // One track by its place on either stick, two of one name, and a
+        // playlist in two libraries.
+        Made made;
+        made.compared.paired.pairing.same.push_back({Made::place("one"), Made::place("elsewhere")});
+        made.compared.main.files[1].title = "Song one";
+        const auto say = [&made](NotCompared::Reason reason, const std::string &onA, const std::string &onB,
+                                 const std::string &format, const std::vector<std::string> &titles = {}) {
+            made.compared.comparison.notCompared.push_back({reason, format, onA, onB, titles});
+        };
+        say(NotCompared::Reason::CuesUnread, Made::place("one"), Made::place("elsewhere"), "engine");
+        say(NotCompared::Reason::CuesUnread, Made::place("two"), Made::place("two"), "engine");
+        say(NotCompared::Reason::GridUnread, "", Made::place("elsewhere"), "engine");
+        say(NotCompared::Reason::StreamingTracks, "", "", "engine", {"Set", "Friday"});
+        say(NotCompared::Reason::StreamingTracks, "", "", "onelibrary", {"Set", "Friday"});
+        auto shown = made.shown();
+        check(shown.notComparedCount.tracks == 2 && shown.notComparedCount.playlists == 1
+                  && shown.notComparedCount.libraries == 0 && !shown.notComparedCount.more,
+              "a track is one, whichever stick names it");
+        check(shown.notCompared.size() == 4 && shown.notCompared[0].names.size() == 2 && !shown.notCompared[0].ofPlaylists
+                  && shown.notCompared[2].ofPlaylists,
+              "two tracks of one name are two");
+        say(NotCompared::Reason::RowsUnplaced, "", "", "engine");
+        shown = made.shown();
+        check(shown.notComparedCount.more && shown.notComparedCount.libraries == 0,
+              "tracks nobody can count make it more than the number, and their library is compared");
     }
     for (int reason = 0; reason <= static_cast<int>(NotCompared::Reason::StreamingTracks); ++reason) {
         Made made;

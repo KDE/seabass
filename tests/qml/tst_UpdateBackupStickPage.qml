@@ -129,7 +129,7 @@ TestCase {
     // The model's lines as objects; roles as BackupUpdateListModel has them.
     function linesOf(controller) {
         const names = ["kind", "group", "count", "folded", "about", "title", "artist", "lines", "libraries", "declinedBefore",
-                       "artwork", "play"];
+                       "artwork", "play", "counts"];
         const lines = [];
         for (let row = 0; row < controller.rows.rowCount(); ++row) {
             const line = {};
@@ -141,7 +141,8 @@ TestCase {
         return lines;
     }
     function headersOf(controller) {
-        return linesOf(controller).filter(line => line.kind === "header").map(line => line.group + " " + line.count);
+        return linesOf(controller).filter(line => line.kind === "header").map(line =>
+            line.group + " " + (line.counts ? line.counts.tracks : line.count));
     }
 
     function test_theOneOtherStickIsComparedWithAtOnce() {
@@ -201,7 +202,16 @@ TestCase {
         controller.compared = true;
         compare(part(page, "nothingToDo").visible, true);
         compare(part(page, "nothingToDo").text, "No difference found");
-        verify(part(page, "nothingToDo").detail.indexOf("Track colours are not compared") > 0);
+        const never = "Not compared: the order of the playlists, track colours, covers, years and play counts.";
+        verify(part(page, "nothingToDo").detail.endsWith(". " + never), part(page, "nothingToDo").detail);
+        compare(part(page, "alikeText").text, "No difference in what could be compared. " + never);
+        compare(page.headerText("cues", 3, undefined), "Cue points (3)");
+        const counts = (tracks, playlists, libraries, more) =>
+            page.headerText("notCompared", 9, {tracks: tracks, playlists: playlists, libraries: libraries, more: more});
+        compare(counts(23, 0, 0, false), "Not compared (23 tracks)");
+        compare(counts(1, 1, 1, false), "Not compared (1 track, 1 playlist, 1 library)");
+        compare(counts(2, 3, 2, true), "Not compared (2 tracks, 3 playlists, 2 libraries and more)");
+        compare(counts(0, 0, 0, true), "Not compared");
         verify(part(page, "introText").text.indexOf("no track, playlist or library on either stick is changed") > 0);
         compare(page.groupTitle("backupsOwn"), "Left as they are on SPARE");
         compare(page.groupText("backupsOwn"), "On SPARE and not on MAIN. An update would leave them as they are.");
@@ -275,7 +285,38 @@ TestCase {
         compare(part(page, "noNoteText").visible, false);
         compare(stickFixture.readRefusalOf(main), "");
         compare(controller.scanCurrent, controller.scanTotal, "the bar ends full");
+        // Folded, and by the number of tracks.
+        const only = linesOf(controller);
+        compare(only.length, 1, "what is not compared starts folded");
+        compare(only[0].folded, true);
+        const shownHeader = Live.findByObjectName(part(page, "differenceList").itemAtIndex(0), "groupTitle");
+        compare(shownHeader.text, "Not compared (" + page.countsText(only[0].counts) + ")");
         picture(page, "update-backup-stick-alike");
+        mouseClick(part(page, "groupHeader_notCompared"));
+        waitForRendering(page);
+        const notes = linesOf(controller).slice(1);
+        const long = notes.findIndex(note => note.folded !== undefined);
+        verify(long >= 0, "one with many names");
+        verify(notes.every((note, i) => (note.folded === true) === (note.count > 3)));
+        compare(notes[long].folded, true);
+        compare(notes[long].lines.length, 0, "its names wait to be opened");
+        compare(notes[long].counts.tracks + notes[long].counts.playlists, notes[long].count);
+        verify(only[0].counts.tracks >= notes[long].counts.tracks);
+        const longRow = part(page, "differenceList").itemAtIndex(long + 1);
+        compare(Live.findByObjectName(longRow, "noteCount").text, page.countsText(notes[long].counts));
+        picture(page, "update-backup-stick-alike-open");
+        mouseClick(Live.findByObjectName(longRow, "noteFold"));
+        compare(linesOf(controller)[long + 1].folded, false);
+        compare(linesOf(controller)[long + 1].lines.length, notes[long].count);
+        tryVerify(() => Live.findByObjectName(longRow, "rowLines").text.split("\n").length === notes[long].count);
+        mouseClick(Live.findByObjectName(longRow, "noteFold"));
+        compare(linesOf(controller)[long + 1].lines.length, 0);
+        const short = notes.findIndex(note => note.folded === undefined);
+        if (short >= 0) {
+            const before = JSON.stringify(linesOf(controller));
+            controller.toggleFold(short + 1);
+            compare(JSON.stringify(linesOf(controller)), before, "a short one has no fold");
+        }
 
         // Two tracks the backup never had, then the update that noted it.
         // Under names no other library has.
@@ -314,7 +355,7 @@ TestCase {
         // Short: Qt's own buffer for a failure's text is.
         const told = linesOf(controller).filter(line => line.kind === "row").map(line => line.group + ": " + line.title).join("; ");
         compare(headersOf(controller).join(", "),
-                "newTracks 2, playlists 1, cues 1, details 2, removed 3, toldOnly 1, backupsOwn 1, notCompared 4", told);
+                "newTracks 2, playlists 1, cues 1, details 2, removed 3, toldOnly 1, backupsOwn 1, notCompared 311", told);
         const own = linesOf(controller).filter(line => line.group === "backupsOwn" && line.kind === "row")[0];
         compare(own.about, "details");
         verify(own.lines.join(" ").indexOf("from the backup") >= 0, JSON.stringify(own));
@@ -365,7 +406,7 @@ TestCase {
         controllerFixture.setStickStrongIdAt(backup, "CCCC-3333");
         tryCompare(controller, "busy", false, 120000);
         compare(controller.compared, false);
-        compare(controller.errorMessage, "One of the sticks was removed while it was being read. Compare again.");
+        compare(controller.errorMessage, "The stick at " + backup + " was removed while it was being read. Compare again.");
 
         // The same two without a note to go by: it asks.
         mouseClick(part(page, "compareAgainButton"));

@@ -28,7 +28,8 @@ namespace seabass::gui
 class QtProgressReporter;
 
 // The overview of Update Backup Stick as one flat list: a header a group,
-// then its rows, unless it is folded away. What is not compared comes last.
+// then its rows, unless it is folded away. What is not compared comes last,
+// and starts folded; there a note about many has a fold of its own.
 class BackupUpdateListModel : public QAbstractListModel
 {
     Q_OBJECT
@@ -39,16 +40,17 @@ public:
         KindRole = Qt::UserRole + 1,  // "header", "row" or "note"
         GroupRole,                    // "ask", "newTracks", "playlists", "cues", "analysis", "details", "removed", "toldOnly",
                                       // "backupsOwn", "notCompared"
-        CountRole,                    // header: its rows
-        FoldedRole,                   // header
+        CountRole,                    // header: its rows; a note that folds: how many it is about
+        FoldedRole,                   // header, and a note that folds
         AboutRole,                    // row: "track", "details", "cues", "analysis", "playlist"
         TitleRole,                    // a note's text
         ArtistRole,
-        LinesRole,                    // what is otherwise; a note: what it is about
+        LinesRole,                    // what is otherwise; a note: what it is about, unless folded
         LibrariesRole,                // formats
         DeclinedBeforeRole,
         ArtworkRole,                  // a track's cover, or a playlist's thumbnail; a url
         PlayRole,                     // a track: {onMain, format, sourceId, filePath, cues}
+        CountsRole,                   // what is not compared: {tracks, playlists, libraries, more}; a note that folds has its own
     };
 
     explicit BackupUpdateListModel(QObject *parent = nullptr);
@@ -72,9 +74,11 @@ private:
     std::vector<Line> linesNow() const;
     QString groupName(std::size_t group) const;
     std::size_t rowsIn(std::size_t group) const;
+    bool noteFolds(const Line &line) const;
 
     BackupUpdateOverview m_overview;
     std::set<std::size_t> m_folded;
+    std::set<int> m_openNotes;  // of those that fold
     std::vector<Line> m_lines;
 };
 

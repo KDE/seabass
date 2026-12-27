@@ -213,7 +213,7 @@ public:
                     < std::tuple(b.about, application::normalizedPathKey(b.artist), application::normalizedPathKey(b.title));
             });
         }
-        overview.notCompared = notes();
+        overview.notCompared = notes(overview.notComparedCount);
         overview.hasNote = m_compared.note.has_value();
         if (m_compared.noteNewer) {
             overview.noteTrouble = "A newer version of Seabass wrote what the backup stick knows of its last update.";
@@ -475,32 +475,68 @@ private:
         shown.ticked = row.allTicked;
     }
 
-    std::vector<BackupUpdateNote> notes() const
+    std::vector<BackupUpdateNote> notes(BackupUpdateNoteCount &count) const
     {
-        // By the order of the reasons, each text once with all it is about.
-        std::map<std::pair<int, std::string>, std::set<std::string>> texts;
+        // By the order of the reasons, each text once with all it is about:
+        // the names by what they are of, as two tracks can share one.
+        struct Told
+        {
+            std::map<std::string, std::string> names;
+            bool ofPlaylists = false;
+        };
+        std::map<std::pair<int, std::string>, Told> texts;
+        // A track is one, whichever stick's place a note has of it.
+        std::map<std::string, std::string> onMain;
+        for (const auto &pair : m_compared.paired.pairing.same) {
+            onMain.emplace(pair.placeOnB, pair.placeOnA);
+        }
+        const auto idOf = [&onMain](const std::string &placeOnA, const std::string &placeOnB) {
+            const auto paired = placeOnA.empty() ? onMain.find(placeOnB) : onMain.end();
+            return !placeOnA.empty() ? "A" + placeOnA : paired != onMain.end() ? "A" + paired->second : "B" + placeOnB;
+        };
         for (const auto &[place, why] : m_compared.paired.whyLeftOut) {
             // A stick can have hundreds of these, and they are no question.
             if (const domain::Track *file = m_main.fileAt(place); file != nullptr && !file->streamingSource.empty()) {
-                texts[{-2, "Streaming tracks are no files, so an update leaves them out."}].insert(nameOf(place, std::string()));
+                texts[{-2, "Streaming tracks have no file on the stick, so an update leaves them out."}].names.emplace(
+                    idOf(place, {}), nameOf(place, std::string()));
                 continue;
             }
-            texts[{-1, "Seabass cannot tell which track of the backup stick this is."}].insert(nameOf(place, std::string()) + " ("
-                                                                                              + why + ")");
+            texts[{-1, "Seabass cannot tell which track of the backup stick this is."}].names.emplace(
+                idOf(place, {}), nameOf(place, std::string()) + " (" + why + ")");
         }
+        std::set<std::string> libraries;
         for (const NotCompared &one : m_compared.comparison.notCompared) {
-            const std::string text = textOf(one);
-            auto &names = texts[{static_cast<int>(one.reason), text}];
+            Told &about = texts[{static_cast<int>(one.reason), textOf(one)}];
             if (!one.placeOnA.empty() || !one.placeOnB.empty()) {
-                names.insert(nameOf(one.placeOnA, one.placeOnB));
+                about.names.emplace(idOf(one.placeOnA, one.placeOnB), nameOf(one.placeOnA, one.placeOnB));
             } else if (!one.titles.empty()) {
-                names.insert(pathText(one.titles));
+                std::string id;
+                for (const std::string &title : one.titles) {
+                    id += title + '\n';
+                }
+                about.names.emplace(id, pathText(one.titles));
+                about.ofPlaylists = true;
+            } else if (one.reason == NotCompared::Reason::RowsUnplaced || one.reason == NotCompared::Reason::PlaylistsUnread) {
+                count.more = true;  // the rest of the library is compared
+            } else {
+                libraries.insert(one.format);
             }
         }
+        std::set<std::string> tracks;
+        std::set<std::string> playlists;
         std::vector<BackupUpdateNote> result;
-        for (auto &[key, names] : texts) {
-            result.push_back({key.second, {names.begin(), names.end()}});
+        for (auto &[key, about] : texts) {
+            BackupUpdateNote note{key.second, {}, about.ofPlaylists};
+            for (auto &[id, name] : about.names) {
+                (about.ofPlaylists ? playlists : tracks).insert(id);
+                note.names.push_back(std::move(name));
+            }
+            std::sort(note.names.begin(), note.names.end());
+            result.push_back(std::move(note));
         }
+        count.tracks = tracks.size();
+        count.playlists = playlists.size();
+        count.libraries = libraries.size();
         return result;
     }
 

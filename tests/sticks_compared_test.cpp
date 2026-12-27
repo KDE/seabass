@@ -216,7 +216,7 @@ void run(const fs::path &fixture)
         } catch (const std::runtime_error &e) {
             said = e.what();
         }
-        check(said.starts_with("The last save to the stick at " + root + " did not finish"), "half a save is not compared: " + said);
+        check(said.starts_with("The last save to STICK did not finish"), "half a save is not compared: " + said);
         // Its record is gone, so nothing can put it back.
         require(infrastructure::backup::noteSaveInProgress(backups, {"20260924T195039-sync"}), "a note of a record that is gone");
         check(sticks.compare().comparison.differences.empty(), "one nobody can undo is no reason to refuse for good");
@@ -237,7 +237,7 @@ void run(const fs::path &fixture)
         }
         require(fs::exists(pulled), "the stick was pulled");
         fs::rename(pulled, sticks.b.root);
-        check(said.ends_with("was removed while it was being read."), "a stick pulled near the end is an error: " + said);
+        check(said.ends_with(" was removed while it was being read. Compare again."), "a stick pulled near the end is an error: " + said);
     }
 
     const StickDifference *one = nullptr;

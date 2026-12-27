@@ -91,6 +91,20 @@ Page {
         default: return "Not compared";
         }
     }
+    // Of what is not compared the number is of tracks and playlists, not of
+    // the reasons they are listed under.
+    function countsText(counts) {
+        const parts = [[counts.tracks, "track"], [counts.playlists, "playlist"], [counts.libraries, "library"]]
+            .filter(([number]) => number > 0)
+            .map(([number, what]) => number + " " + (number === 1 ? what : what === "library" ? "libraries" : what + "s"));
+        return parts.join(", ") + (counts.more && parts.length > 0 ? " and more" : "");
+    }
+    function headerText(group, count, counts) {
+        const number = counts ? root.countsText(counts) : String(count ?? 0);
+        return root.groupTitle(group) + (number.length > 0 ? " (" + number + ")" : "");
+    }
+    readonly property string neverCompared: "Not compared: the order of the playlists, track colours, covers, years and "
+        + "play counts."
     function groupText(group) {
         switch (group) {
         case "ask": return "The two differ, and Seabass cannot tell which of them is newer. An update would ask you.";
@@ -220,7 +234,7 @@ Page {
             visible: root.controller.compared && root.controller.nothingToDo && list.count > 0
             wrapMode: Text.WordWrap
             textFormat: Text.PlainText
-            text: "No difference in what could be compared."
+            text: "No difference in what could be compared. " + root.neverCompared
         }
 
         ListView {
@@ -249,7 +263,7 @@ Page {
                 text: "No difference found"
                 detail: "The tracks and playlists on " + root.mainName + " and " + root.comparedName + " are the same, with "
                     + "their cue points, beat grids, waveforms, ratings, comments, genres, titles, artists, albums and "
-                    + "keys. Track colours are not compared."
+                    + "keys. " + root.neverCompared
             }
 
             delegate: Item {
@@ -268,8 +282,10 @@ Page {
                 required property var about
                 required property var artwork
                 required property var play
+                required property var counts
                 readonly property bool isHeader: line.kind === "header"
                 readonly property bool isPlaylist: line.kind === "row" && line.about === "playlist"
+                readonly property bool noteFolds: line.kind === "note" && line.folded !== undefined
                 readonly property bool isTrack: line.kind === "row" && !line.isPlaylist
 
                 width: list.width - (list.ScrollBar.vertical.visible ? list.ScrollBar.vertical.width : 0)
@@ -304,7 +320,8 @@ Page {
                                 }
                                 Subtitle {
                                     Layout.fillWidth: true
-                                    text: root.groupTitle(line.group) + " (" + (line.count ?? 0) + ")"
+                                    objectName: "groupTitle"
+                                    text: root.headerText(line.group, line.count, line.counts)
                                     elide: Text.ElideRight
                                 }
                             }
@@ -319,6 +336,22 @@ Page {
                             }
                         }
                     }
+                }
+
+                // A reason with many names: they show once it is opened.
+                AbstractButton {
+                    id: noteButton
+                    objectName: "noteFold"
+                    anchors.fill: parent
+                    visible: line.noteFolds
+                    padding: 0
+                    text: (line.title ?? "") + " " + (line.counts ? root.countsText(line.counts) : "")
+                    onClicked: root.controller.toggleFold(line.index)
+                    background: Rectangle {
+                        color: noteButton.hovered || noteButton.visualFocus ? Theme.surface : "transparent"
+                        radius: Theme.cornerRadius
+                    }
+                    contentItem: Item {}
                 }
 
                 HoverHandler {
@@ -380,6 +413,21 @@ Page {
                             objectName: "rowLibraries"
                             visible: text.length > 0
                             text: (line.libraries ?? []).map((format) => FormatLabels.label(format)).join(", ")
+                            color: Theme.textMuted
+                            font.pointSize: Theme.fontSmall
+                        }
+                    }
+                    RowLayout {
+                        visible: line.noteFolds
+                        spacing: Theme.tightSpacing
+                        SeabassIcon {
+                            iconName: line.folded === true ? "arrow-right" : "arrow-down"
+                            size: list.foldIconSize
+                        }
+                        Label {
+                            objectName: "noteCount"
+                            text: line.noteFolds && line.counts ? root.countsText(line.counts) : ""
+                            textFormat: Text.PlainText
                             color: Theme.textMuted
                             font.pointSize: Theme.fontSmall
                         }

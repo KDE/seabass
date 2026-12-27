@@ -70,6 +70,11 @@ QString nameOf(BackupUpdateRow::About about)
     return {};
 }
 
+QString nameOf(const application::StickIdentity &stick, const QString &root)
+{
+    return stick.label.empty() ? QStringLiteral("The stick at ") + root : QString::fromStdString(stick.label);
+}
+
 QStringList textsOf(const std::vector<std::string> &texts, std::size_t most)
 {
     QStringList list;
@@ -92,8 +97,18 @@ QString thumbnailOf(const std::vector<std::string> &covers)
     return id.isEmpty() ? QString() : QStringLiteral("image://playlist-thumb/") + id;
 }
 
-// A doubt can be about every track of a stick.
-constexpr std::size_t kNamesShown = 20;
+// A doubt can be about every track of a stick. More than a few are counted,
+// and named once the DJ opens it.
+constexpr std::size_t kNamesUnfolded = 3;
+constexpr std::size_t kNamesShown = 200;
+
+QVariantMap countsOf(const BackupUpdateNoteCount &count)
+{
+    return {{QStringLiteral("tracks"), static_cast<int>(count.tracks)},
+            {QStringLiteral("playlists"), static_cast<int>(count.playlists)},
+            {QStringLiteral("libraries"), static_cast<int>(count.libraries)},
+            {QStringLiteral("more"), count.more}};
+}
 
 }  // namespace
 
@@ -114,6 +129,12 @@ std::size_t BackupUpdateListModel::rowsIn(std::size_t group) const
     return group < m_overview.groups.size() ? m_overview.groups[group].rows.size() : m_overview.notCompared.size();
 }
 
+bool BackupUpdateListModel::noteFolds(const Line &line) const
+{
+    return line.row >= 0 && line.group >= m_overview.groups.size()
+        && m_overview.notCompared[static_cast<std::size_t>(line.row)].names.size() > kNamesUnfolded;
+}
+
 QVariant BackupUpdateListModel::data(const QModelIndex &index, int role) const
 {
     if (!index.isValid() || index.row() < 0 || index.row() >= static_cast<int>(m_lines.size())) {
@@ -131,19 +152,31 @@ QVariant BackupUpdateListModel::data(const QModelIndex &index, int role) const
             return static_cast<int>(rowsIn(line.group));
         case FoldedRole:
             return m_folded.contains(line.group);
+        case CountsRole:
+            return line.group < m_overview.groups.size() ? QVariant() : countsOf(m_overview.notComparedCount);
         }
         return {};
     }
     const auto at = static_cast<std::size_t>(line.row);
     if (line.group >= m_overview.groups.size()) {
         const BackupUpdateNote &note = m_overview.notCompared[at];
+        const bool folds = noteFolds(line);
+        const bool folded = folds && !m_openNotes.contains(line.row);
         switch (role) {
         case KindRole:
             return QStringLiteral("note");
         case TitleRole:
             return QString::fromStdString(note.text);
+        case CountRole:
+            return folds ? QVariant(static_cast<int>(note.names.size())) : QVariant();
+        case FoldedRole:
+            return folds ? QVariant(folded) : QVariant();
+        case CountsRole:
+            return !folds ? QVariant()
+                : countsOf(note.ofPlaylists ? BackupUpdateNoteCount{.playlists = note.names.size()}
+                                            : BackupUpdateNoteCount{.tracks = note.names.size()});
         case LinesRole:
-            return textsOf(note.names, kNamesShown);
+            return folded ? QStringList() : textsOf(note.names, kNamesShown);
         }
         return {};
     }
@@ -190,6 +223,7 @@ QHash<int, QByteArray> BackupUpdateListModel::roleNames() const
         {DeclinedBeforeRole, "declinedBefore"},
         {ArtworkRole, "artwork"},
         {PlayRole, "play"},
+        {CountsRole, "counts"},
     };
 }
 
@@ -215,14 +249,24 @@ void BackupUpdateListModel::setOverview(BackupUpdateOverview overview)
 {
     beginResetModel();
     m_overview = std::move(overview);
-    m_folded.clear();
+    m_folded = {m_overview.groups.size()};
+    m_openNotes.clear();
     m_lines = linesNow();
     endResetModel();
 }
 
 void BackupUpdateListModel::toggleFold(int row)
 {
-    if (row < 0 || row >= static_cast<int>(m_lines.size()) || m_lines[static_cast<std::size_t>(row)].row >= 0) {
+    if (row < 0 || row >= static_cast<int>(m_lines.size())) {
+        return;
+    }
+    if (const Line &line = m_lines[static_cast<std::size_t>(row)]; line.row >= 0) {
+        if (noteFolds(line)) {
+            if (m_openNotes.erase(line.row) == 0) {
+                m_openNotes.insert(line.row);
+            }
+            emit dataChanged(index(row), index(row), {FoldedRole, LinesRole});
+        }
         return;
     }
     const std::size_t group = m_lines[static_cast<std::size_t>(row)].group;
@@ -258,6 +302,7 @@ void BackupUpdateController::compare(const QString &mainRekordbox, const QString
     m_readMark.reset();
     setErrorMessage({});
     setOverview({}, false);
+    setScanProgress(0, 0, {});
     if (mainLibrary.isEmpty() || backupLibrary.isEmpty()) {
         setErrorMessage(QStringLiteral("A stick without a library cannot be compared."));
         return;
@@ -285,19 +330,23 @@ void BackupUpdateController::compare(const QString &mainRekordbox, const QString
         auto *sticks = EditSessionRegistry::instance();
         return std::pair(sticks->strongStickIdentityAt(mainRoot), sticks->strongStickIdentityAt(backupRoot));
     };
+    const application::StickIdentity mainStick = registry->stickIdentityAt(mainRoot);
+    const application::StickIdentity backupStick = registry->stickIdentityAt(backupRoot);
     auto reporter = makeReporter();
     m_scan.restartOnSticks(
         mainLibrary + QLatin1Char('\n') + backupLibrary, QStringList{mainRoot, backupRoot},
         [mainPath = pathToUtf8(pathFromQString(mainLibrary)), backupPath = pathToUtf8(pathFromQString(backupLibrary)),
-         mainStick = registry->stickIdentityAt(mainRoot), backupStick = registry->stickIdentityAt(backupRoot),
+         mainStick, backupStick,
          readMark = m_readMark, reporter](application::CancellationToken cancel) {
             return backupUpdateOverview(compareTwoSticks(mainPath, mainStick, backupPath, backupStick, *reporter, cancel));
         },
         {
-            [this, idsNow, before = idsNow()](BackupUpdateOverview &&overview) {
+            [this, idsNow, before = idsNow(), mainName = nameOf(mainStick, mainRoot),
+             backupName = nameOf(backupStick, backupRoot)](BackupUpdateOverview &&overview) {
                 m_readMark.reset();
-                if (idsNow() != before) {
-                    setErrorMessage(QStringLiteral("One of the sticks was removed while it was being read. Compare again."));
+                if (const auto now = idsNow(); now != before) {
+                    setErrorMessage(QStringLiteral("%1 was removed while it was being read. Compare again.")
+                                        .arg(now.first != before.first ? mainName : backupName));
                     return;
                 }
                 setOverview(std::move(overview), true);

@@ -58,14 +58,27 @@ struct BackupUpdateGroup
 struct BackupUpdateNote
 {
     std::string text;
-    // The tracks or playlists it is about; empty for a whole library.
+    // The tracks or playlists it is about, each once, by name; empty for a
+    // whole library.
     std::vector<std::string> names;
+    bool ofPlaylists = false;
+};
+
+// All the notes are about, each once however many of them name it.
+struct BackupUpdateNoteCount
+{
+    std::size_t tracks = 0;
+    std::size_t playlists = 0;
+    std::size_t libraries = 0;
+    // And some of which it is not known how many they are.
+    bool more = false;
 };
 
 struct BackupUpdateOverview
 {
     std::vector<BackupUpdateGroup> groups;  // none without a row
     std::vector<BackupUpdateNote> notCompared;
+    BackupUpdateNoteCount notComparedCount;
     // Whether the backup stick knows what both had after the last update.
     bool hasNote = false;
     // It has a note that is not used, and why; empty otherwise.
