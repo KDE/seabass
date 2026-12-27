@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -1804,6 +1805,56 @@ int main()
         assert(isStoredCoverFile(f.target, coverOf(f.target, tracks[0])));
         assert(isStoredCoverFile(f.target, coverOf(f.target, tracks[1])));
         assert(coverOf(f.target, tracks[2]).hash == "image://fileart//media/C/PIONEER/Artwork/00001/cover2.jpg");
+
+        // The database could not be placed, so the restore left the stick's
+        // own as it is (another program may have written it, #511): the
+        // covers are not made label-proof in it either, and its time is
+        // not set to the backup's, which would make another program's newer
+        // library look as old as the backup.
+        {
+            Fixture v("labelproof-not-placed");
+            const std::vector<std::int64_t> links = plantPlayerCoverLinks(v.stick, "STICK", 3, 2);
+            assert(BackupStick::execute(v.backup).status == BackupOutcomeStatus::Complete);
+            assert(RestoreStickBackup::execute(v.restore).status == RestoreSummary::Status::Restored);
+            const fs::path main = v.target / "Engine Library" / "Database2" / "m.db";
+            {
+                sqlite3 *db = nullptr;
+                assert(sqlite3_open(seabass::pathToUtf8(main).c_str(), &db) == SQLITE_OK);
+                assert(sqlite3_exec(db, "CREATE TABLE theirs(x); INSERT INTO theirs VALUES (1);", nullptr, nullptr,
+                                    nullptr)
+                       == SQLITE_OK);
+                sqlite3_close(db);
+            }
+            for (const char *suffix : {"-wal", "-shm", "-journal"}) {
+                assert(!fs::exists(seabass::pathToUtf8(main) + suffix));
+            }
+            fs::last_write_time(main, fs::last_write_time(main) + std::chrono::hours(24));
+            const std::string theirs = readFile(main);
+            const fs::file_time_type theirTime = fs::last_write_time(main);
+            seabass::application::restoreBeforePlacingMainHookForTesting = [&](const fs::path &destination) {
+                // A folder where the database is written from: it cannot be placed.
+                const fs::path temp(seabass::pathToUtf8(destination) + ".seabass-restore-tmp");
+                fs::remove(temp);
+                fs::create_directory(temp);
+            };
+            RestoreOptions notPlaced = v.restore;
+            notPlaced.targetLabel = "C";
+            const RestoreSummary result = RestoreStickBackup::execute(notPlaced);
+            seabass::application::restoreBeforePlacingMainHookForTesting = nullptr;
+            assert(!result.writeErrors.empty());
+            const bool untouched = readFile(main) == theirs;
+            const bool sameTime = fs::last_write_time(main) == theirTime;
+            const bool linksAsTheyWere =
+                coverOf(v.target, links[2]).hash == "image://fileart//media/STICK/PIONEER/Artwork/00001/cover2.jpg";
+            if (!untouched || !sameTime || !linksAsTheyWere) {
+                std::cerr << "labelproof-not-placed: content untouched " << untouched << ", time untouched " << sameTime
+                          << ", links as they were " << linksAsTheyWere << ", covers copied " << result.coversCopied
+                          << ", renamed " << result.coverLinksRenamed << "\n";
+            }
+            assert(untouched && sameTime && linksAsTheyWere);
+            std::cout << "case labelproof-not-placed (#511: a database the restore could not place gets no cover "
+                         "rows and keeps its time) OK\n";
+        }
 
         // A restore onto a target whose library is already the backup's,
         // byte for byte (one restored before this was done, as WS_NEW

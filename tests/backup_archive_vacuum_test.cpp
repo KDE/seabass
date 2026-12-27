@@ -12,6 +12,7 @@
 #include <sqlite3.h>
 
 #include <cassert>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -3329,8 +3330,12 @@ int main()
             assert(reader);
             const BackupStatus written =
                 BackupManifest::parse(reader->readEntryToString(*reader->findEntry(ManifestEntryName)))->status;
+            // The other way out, for someone who keeps the library on the
+            // stick rather than restore again.
+            const bool wayOut = next.unfinishedRestore.find("copy that file off the stick, then remove it from the stick")
+                                != std::string::npos;
             const bool ok = next.notAllRead && written != BackupStatus::Complete && keptOld
-                            && next.unfinishedRestore.find(db) != std::string::npos;
+                            && next.unfinishedRestore.find(db) != std::string::npos && wayOut;
             if (!ok) {
                 ++failures;
                 std::cerr << "case 51 (" << suffix << "): not all read " << next.notAllRead << ", backup status "
@@ -3364,7 +3369,11 @@ int main()
                                    "use it, then restore again.";
         const std::string theirWal(4096, 'N');
         int failures = 0;
-        for (const char label : std::string("UWN")) {
+        // T: only m.db's time changed, its content is the backup's: the log
+        // goes in. R: m.db cannot be read any more (held, perhaps), though
+        // it could be when placed: the log is kept. J: another program made
+        // m.db-journal: the backup's -wal does not go in beside it.
+        for (const char label : std::string("UWNTRJ")) {
             const fs::path target = dir / std::string(1, label);
             makeCheckpointedWalStick(target);  // m.db of other content, no -wal
             const fs::path main = target / "Engine Library" / "Database2" / "m.db";
@@ -3385,21 +3394,42 @@ int main()
                         out << bytes;
                     }
                     fs::last_write_time(main, time);
+                } else if (label == 'T') {
+                    fs::last_write_time(main, fs::last_write_time(main) + std::chrono::seconds(10));
+                } else if (label == 'R') {
+                    seabass::infrastructure::stick_backup::setMainFileRecordReadFailsForTests(
+                        [main](const fs::path &path) { return path == main; });
+                } else if (label == 'J') {
+                    writeFile(fs::path(seabass::pathToUtf8(main) + "-journal"), theirWal, 1'700'000'000);
                 } else {
                     writeFile(wal, theirWal, 1'700'000'000);
                 }
             };
             const auto summary = overlayRestore(zip, target);
             seabass::application::restoreDatabaseStepHookForTesting = nullptr;
+            seabass::infrastructure::stick_backup::setMainFileRecordReadFailsForTests({});
             std::string errors;
             for (const std::string &e : summary.writeErrors) {
                 errors += e + " | ";
             }
             const auto has = [&](const std::string &text) { return errors.find(text) != std::string::npos; };
             const bool markKept = fs::exists(mark) && readFile(mark) == backupWal;
-            bool ok = false;
-            if (label == 'U') {
-                ok = summary.writeErrors.empty() && fs::exists(wal) && readFile(wal) == backupWal && !fs::exists(mark);
+            // Said once, in the error: not again as a mark the sweep left.
+            const bool saidTwice = std::any_of(summary.warnings.begin(), summary.warnings.end(), [](const std::string &w) {
+                return w.find("m.db-wal.seabass-restore-tmp was kept") != std::string::npos;
+            });
+            bool ok = !saidTwice;
+            if (!ok) {
+            } else if (label == 'U' || label == 'T') {
+                ok = (label == 'U' || acted) && summary.writeErrors.empty() && fs::exists(wal)
+                     && readFile(wal) == backupWal && !fs::exists(mark);
+            } else if (label == 'R') {
+                ok = acted && summary.writeErrors.size() == 1 && !fs::exists(wal) && markKept
+                     && has("m.db could not be read after it was restored") && has(advice);
+            } else if (label == 'J') {
+                ok = acted && summary.writeErrors.size() == 1 && !fs::exists(wal) && markKept
+                     && readFile(fs::path(seabass::pathToUtf8(main) + "-journal")) == theirWal
+                     && has("m.db-journal is there") && has(advice);
             } else if (label == 'W') {
                 ok = acted && summary.writeErrors.size() == 1 && !fs::exists(wal) && markKept
                      && has("m.db was written after it was restored") && has(advice);
@@ -3410,7 +3440,8 @@ int main()
             if (!ok) {
                 ++failures;
                 std::cerr << "case 52 " << label << ": hook ran " << acted << ", m.db-wal there " << fs::exists(wal)
-                          << ", the backup's log kept under its temporary name " << markKept << "; errors: " << errors
+                          << ", the backup's log kept under its temporary name " << markKept << ", named twice " << saidTwice
+                          << "; errors: " << errors
                           << "\n";
             }
         }
