@@ -868,6 +868,29 @@ int main()
         std::cout << "new track with an unread cover offered unticked OK\n";
     }
 
+    // #508, the review's N4: a new track whose comment export.pdb could
+    // not read goes in without one. A later Sync that reads it offers it,
+    // so the add stays ticked, and says so.
+    {
+        World w;
+        w.rekordbox = {rb("1", "Music/A.mp3")};
+        w.engine = {en("e1", "Music/A.mp3")};
+        const auto base = baselineOf(w);
+        w.rekordbox.push_back(rb("2", "Music/B.mp3"));
+        w.rekordbox.back().commentUnread = true;
+        const auto p = plan(w, base);
+        assert(p.tracksToAdd.size() == 1 && p.tracksToAdd[0].header.checkedByDefault);
+        const std::string &said = p.tracksToAdd[0].header.reasonText;
+        if (said
+            != "rekordbox added this track" + Since
+                   + ". Its comment could not be read from export.pdb, so Engine DJ gets it without one until a later "
+                     "Sync reads it. Export your library from rekordbox again to have it now.") {
+            std::cerr << "said: " << said << "\n";
+            assert(false && "a new track with an unread comment says so");
+        }
+        std::cout << "new track with an unread comment said OK\n";
+    }
+
     // B equals E, rekordbox removed a track: removal, checked.
     {
         World w;
