@@ -3632,7 +3632,7 @@ int movedInSomeLibraries(const fs::path &pdbFixtures, const fs::path &olFixture)
                           && one.text.contains(QStringLiteral("In Engine DJ the playlist that belonged to it is \"%1\".").arg(QString::fromStdString(c.engineNow)))
                           && one.text.contains(c.toDo) && one.text.contains(QStringLiteral("cannot tell")) == !c.why.isEmpty()
                           && one.text.contains(c.why)
-                          && one.text.contains(QStringLiteral("make a playlist \"Crate\" in Engine DJ")) == !c.why.isEmpty(),
+                          && one.text.contains(QStringLiteral("make an empty playlist \"Crate\" in Engine DJ")) == !c.why.isEmpty(),
                       tag + "said: " + one.text.toStdString());
             }
             syncAsks(stick, tag, true);

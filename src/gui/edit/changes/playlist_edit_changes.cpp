@@ -6699,7 +6699,7 @@ QString playlistApartText(const std::string &folder, const std::string &engineLi
                                       : QStringLiteral("it has no tracks in %1 that would show it").arg(libraries.join(QStringLiteral(" and ")));
     return what
            + QStringLiteral(" Seabass cannot tell whether it is still the same playlist: %1. If it is, %2. If it is another "
-                            "one, make a playlist \"%3\" in %4.")
+                            "one, make an empty playlist \"%3\" in %4.")
                  .arg(why, oneOf, mine, engine)
            + then;
 }

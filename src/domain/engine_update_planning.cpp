@@ -410,14 +410,14 @@ private:
     // Engine has another playlist spelling their path (twinRefused), and
     // everything inside them: nothing of them is planned to be written.
     std::set<std::uint32_t> refusedIds;
+    // Of those, the ones an answer can make (replacedWithItsFolder), and
+    // everything inside them.
+    std::map<std::uint32_t, std::string> madeByAnAnswer;  // id: the path of the folder that answer makes
     // rekordbox ids whose paired Engine playlist is elsewhere, where nobody
     // can tell whether it is still the same one (pairedElsewhere): with none
     // at their path that is asked. Not where it surely is, or surely is
     // another one's: then the one at their path is the DJ's own (#510).
     std::set<std::uint32_t> mayBeAnother;
-    // Of those, the ones an answer can make (replacedWithItsFolder), and
-    // everything inside them.
-    std::map<std::uint32_t, std::string> madeByAnAnswer;  // id: the path of the folder that answer makes
     // The member and order items of a recorded playlist refused with its
     // folder: left out because the refusal they depend on is, so the
     // record keeps them as they were (declinedSuppressed's second kind).
