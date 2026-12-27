@@ -551,6 +551,158 @@ int main(int argc, char **argv)
         std::cout << "case 8d (the genre editor's suggestions, spelling and exact staging) OK\n";
     }
 
+    // 8e. One genre for many tracks (#370, Set genre...), on 8c's stick,
+    //     where the first track's genre cannot be read: the plan says
+    //     before anything is staged how many get it and how many are left
+    //     out and why; staging stages only those, exactly as typed; one
+    //     Undo takes the batch back and gives a genre staged by hand
+    //     before it back; saved, every library has it and the unreadable
+    //     one is left as it was.
+    {
+        registry->discardAll();
+        const fs::path unread = scratch / "stick-genre-unread";
+        const QString unreadPioneer = pathToQString(unread / "PIONEER");
+        const QString unreadEngine = pathToQString(unread / "Engine Library");
+        const auto onUnread = [&](const std::string &path) {
+            return QString::fromStdString(std::string(path).replace(0, pathToUtf8(stick).size(), pathToUtf8(unread)));
+        };
+        assert(tracks.size() >= 4);
+        const QString bad = onUnread(tracks[0].filePath);
+        QStringList files{bad};
+        QVariantList rows{QVariantMap{{QStringLiteral("filePath"), bad}, {QStringLiteral("title"), QStringLiteral("T0")}}};
+        for (std::size_t i = 1; i < 4; ++i) {
+            files << onUnread(tracks[i].filePath);
+            rows << QVariantMap{{QStringLiteral("filePath"), files.last()},
+                                {QStringLiteral("title"), QStringLiteral("T%1").arg(i)}};
+        }
+        const QString nowhere = pathToQString(unread / "Contents" / "not-on-the-stick.mp3");
+        files << nowhere;
+        rows << QVariantMap{{QStringLiteral("filePath"), nowhere}, {QStringLiteral("title"), QStringLiteral("T4")}};
+
+        TrackEditController batch;
+        assert(!batch.genreBatchPlan(files, QStringLiteral("Zz Batch")).value(QStringLiteral("known")).toBool()
+               && "nothing is counted before the stick is read");
+        batch.lookUpTrack(unreadPioneer, unreadEngine, files[1]);
+        assert(waitFor(&batch, &TrackEditController::commentLimitChanged,
+                       [&] { return batch.commentLimit().value(QStringLiteral("known")).toBool(); }));
+        LibraryEditSession *batchSession = registry->sessionFor(registry->libraryIdForPath(unreadPioneer));
+        assert(batchSession);
+
+        QVariantMap plan = batch.genreBatchPlan(files, QStringLiteral("Zz Batch"));
+        assert(plan.value(QStringLiteral("known")).toBool());
+        assert(plan.value(QStringLiteral("tracks")).toInt() == 5);
+        assert(plan.value(QStringLiteral("change")).toInt() == 3);
+        assert(plan.value(QStringLiteral("unreadable")).toInt() == 1);
+        assert(plan.value(QStringLiteral("refused")).toInt() == 1);
+        assert(plan.value(QStringLiteral("summary")).toString()
+               == QStringLiteral("3 tracks get the genre \u201CZz Batch\u201D. 1 is left out: Seabass can't read its "
+                                 "genre. Set it in rekordbox and export the stick again. 1 is left out, as Seabass "
+                                 "does not edit it here: no catalog on the stick lists this file."));
+        assert(batchSession->pendingCount() == 0 && "the plan stages nothing");
+        // Over every track of the stick (wholeLibrary): the genres only the
+        // tracks that change hold are then on no track, and are named.
+        {
+            QStringList everyFile;
+            for (const auto &t : tracks) {
+                if (!t.filePath.empty()) {
+                    everyFile << onUnread(t.filePath);
+                }
+            }
+            const StickPathIndex before = buildStickPathIndex(unreadPioneer, unreadEngine);
+            const auto heldBy = [&](const QString &f) {
+                std::set<std::string> held;
+                const TrackRows r = before.rowsFor(f.toStdString());
+                for (const CatalogRows *c : {&r.rekordbox, &r.oneLibrary, &r.engine}) {
+                    if (c->state == CatalogRows::State::Listed) {
+                        held.insert(c->genres.begin(), c->genres.end());
+                    }
+                }
+                return held;
+            };
+            std::set<std::string> gone;
+            for (const QString &f : everyFile) {
+                if (f == bad) {
+                    continue;
+                }
+                for (const std::string &g : heldBy(f)) {
+                    if (!g.empty()) {
+                        gone.insert(g);
+                    }
+                }
+            }
+            for (const std::string &g : heldBy(bad)) {
+                gone.erase(g);
+            }
+            assert(!gone.empty() && "the fixture's tracks have genres");
+            const QVariantMap whole = batch.genreBatchPlan(everyFile, QStringLiteral("Zz Batch"), true);
+            assert(whole.value(QStringLiteral("genresGone")).toInt() == static_cast<int>(gone.size()));
+            const QString said = whole.value(QStringLiteral("summary")).toString();
+            assert(said.contains(gone.size() == 1 ? QStringLiteral("1 genre is then on no track: ")
+                                                  : QStringLiteral("%1 genres are then on no track: ").arg(gone.size())));
+            assert(said.contains(QStringLiteral("\u201C%1\u201D").arg(QString::fromStdString(*gone.begin()))));
+            assert(plan.value(QStringLiteral("genresGone")).toInt() == 0 && "only said for the whole library");
+        }
+        // Too long: said, and nothing staged.
+        plan = batch.genreBatchPlan(files, QString(MaxGenreLength + 1, QChar(0xe9)));
+        assert(plan.value(QStringLiteral("tooLong")).toBool());
+        assert(plan.value(QStringLiteral("summary")).toString().startsWith(
+            QStringLiteral("A genre can be at most 255 characters long. Shorten it to set it.")));
+        assert(batch.setGenreForTracks(unreadPioneer, unreadEngine, rows, QString(MaxGenreLength + 1, QChar(0xe9)),
+                                       QStringLiteral("P")) == 0);
+        assert(batch.errorMessage().contains(QStringLiteral("at most 255 characters")));
+        assert(batchSession->pendingCount() == 0);
+
+        // A genre staged by hand for one of them before the batch.
+        const QString shown2 = QString::fromStdString(tracks[2].genre);
+        assert(batch.setGenre(unreadPioneer, unreadEngine, files[2], QStringLiteral("T2"), shown2,
+                              QStringLiteral("Mine")));
+        assert(batch.setGenreForTracks(unreadPioneer, unreadEngine, rows, QStringLiteral("zz BATCH"),
+                                       QStringLiteral("P")) == 3);
+        assert(batchSession->pendingCount() == 3);
+        for (int i = 1; i < 4; ++i) {
+            assert(batch.stagedGenre(files[i]) == QStringLiteral("zz BATCH") && "written as typed");
+        }
+        assert(!batch.hasStagedGenre(bad) && !batch.hasStagedGenre(nowhere));
+        assert(batch.genreBatchCount(QStringLiteral("P")) == 3);
+        plan = batch.genreBatchPlan(files, QStringLiteral("zz BATCH"));
+        assert(plan.value(QStringLiteral("change")).toInt() == 0 && plan.value(QStringLiteral("already")).toInt() == 3);
+        assert(plan.value(QStringLiteral("summary")).toString().startsWith(
+            QStringLiteral("No track changes. 3 already have it.")));
+
+        // One Undo: the batch goes, the genre staged by hand comes back.
+        batch.unstageGenreBatch(QStringLiteral("P"));
+        assert(batch.genreBatchCount(QStringLiteral("P")) == 0);
+        assert(!batch.hasStagedGenre(files[1]) && !batch.hasStagedGenre(files[3]));
+        assert(batch.stagedGenre(files[2]) == QStringLiteral("Mine") && "the hand-staged genre is back");
+        assert(batchSession->pendingCount() == 1);
+        batch.unstageGenre(files[2]);
+
+        // Staged again and saved: every library holds it, exactly.
+        assert(batch.setGenreForTracks(unreadPioneer, unreadEngine, rows, QStringLiteral("zz BATCH"),
+                                       QStringLiteral("P")) == 3);
+        QSignalSpy wroteBatch(batchSession, &LibraryEditSession::saveFinished);
+        batchSession->save();
+        assert(waitFor(batchSession, &LibraryEditSession::saveFinished, [&] { return !wroteBatch.isEmpty(); }));
+        assert(wroteBatch.takeFirst().at(0).toMap().value(QStringLiteral("error")).toString().isEmpty());
+        const StickPathIndex readBack = buildStickPathIndex(unreadPioneer, unreadEngine);
+        for (int i = 1; i < 4; ++i) {
+            const TrackRows saved = readBack.rowsFor(files[i].toStdString());
+            assert(saved.listedAnywhere());
+            for (const CatalogRows *catalog : {&saved.rekordbox, &saved.oneLibrary, &saved.engine}) {
+                if (catalog->state == CatalogRows::State::Listed) {
+                    assert(!catalog->genres.empty());
+                    for (const auto &genre : catalog->genres) {
+                        assert(genre == "zz BATCH");
+                    }
+                }
+            }
+        }
+        assert(!readBack.rowsFor(bad.toStdString()).rekordbox.genresReadable && "the unreadable one is left alone");
+        registry->discardAll();
+        QThreadPool::globalInstance()->waitForDone();
+        std::cout << "case 8e (one genre for many tracks: plan, exact staging, one Undo, saved) OK\n";
+    }
+
     // 9. A save or an unplugged stick (invalidate()) while the read of the
     //    stick is still RUNNING, with a click waiting: asking for the read
     //    again changes nothing and says nothing, so the page's handler for

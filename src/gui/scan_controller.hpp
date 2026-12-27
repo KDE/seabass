@@ -679,6 +679,10 @@ public:
     // removals are listed, the page marks them. "" or an unknown name gives
     // none.
     Q_INVOKABLE QVariantList playlistTracks(const QString &playlist) const;
+    // Every track of the library with a file, whatever Browse shows, as
+    // [{filePath, title}]: what All tracks' Set genre... is for (#370).
+    // The rows of a pending track import are not listed.
+    Q_INVOKABLE QVariantList libraryTracks() const;
 
     // The whole library row for one track, by sourceId, whether or not
     // Browse's filter shows it: what a list row carries for playing it

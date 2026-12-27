@@ -1,0 +1,231 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+import QtQuick
+import QtQuick.Controls
+import QtTest
+import SeabassGui
+
+// One genre for many tracks at once (#370): "Set genre..." in a playlist's
+// menu and in All tracks', with the real controllers on a copy of
+// tests/fixtures/one_stick_two_catalogs where one track's genre cannot be
+// read. Before OK the dialog says how many tracks get the genre, how many
+// are left out and why; OK stages them exactly as typed; the menu's one
+// item takes the whole batch back; All tracks' also says which genres are
+// then on no track; past 255 characters OK stays off.
+//
+// With SEABASS_SCREENSHOT_DIR set it also saves the dialog's count and
+// the menu's Undo.
+TestCase {
+    id: testCase
+    name: "BrowseSetGenre"
+    width: 1100
+    height: 900
+    visible: true
+    when: windowShown
+
+    readonly property string fixtureRoot: {
+        const url = Qt.resolvedUrl("../fixtures/one_stick_two_catalogs").toString();
+        return decodeURIComponent(url.replace(/^file:\/\//, "").replace(/^\/([A-Za-z]:)/, "$1"));
+    }
+
+    Component {
+        id: scanComponent
+        ScanController {}
+    }
+    PlaybackController {
+        id: realPlayback
+        writePlaces: EditSessionRegistry.writePlaces
+    }
+    AppSettingsController { id: realAppSettings }
+    Component {
+        id: pageComponent
+        ScanPage {}
+    }
+    // Puts text on the clipboard, for a paste.
+    TextField {
+        id: clipboardSource
+        visible: false
+    }
+
+    function init() {
+        failOnWarning(/TypeError/);
+        failOnWarning(/ReferenceError/);
+    }
+    function cleanup() {
+        EditSessionRegistry.discardAll();
+        realPlayback.stop();
+    }
+
+    function shot(name) {
+        if (typeof screenshotDir !== "undefined" && screenshotDir && screenshotDir.length > 0) {
+            const content = testCase.Window.window.contentItem;
+            waitForRendering(content);
+            grabImage(content).save(screenshotDir + "/" + name + ".png");
+        }
+    }
+    function paste(field, text) {
+        clipboardSource.text = text;
+        clipboardSource.selectAll();
+        clipboardSource.copy();
+        field.forceActiveFocus();
+        field.selectAll();
+        field.paste();
+    }
+
+    // A fresh stick whose first track's genre cannot be read, a playlist
+    // holding that track and others, and the page over it.
+    function setUp() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture must copy");
+        const libraryId = EditSessionRegistry.libraryIdForPath(stick + "/PIONEER");
+        if (EditSessionRegistry.hasSession(libraryId)) {
+            EditSessionRegistry.closeSession(libraryId);
+        }
+        const scan = createTemporaryObject(scanComponent, testCase);
+        scan.scan("rekordbox", stick + "/PIONEER");
+        tryVerify(() => !scan.busy && scan.tracks.trackCount() > 0, 120000, "the scan finishes");
+        // A playlist with more than one track, one of them the broken one.
+        let playlist = "";
+        let rows = [];
+        for (const name of scan.playlistNames) {
+            const listed = scan.playlistTracks(name).filter(t => t.filePath);
+            if (listed.length > rows.length) {
+                playlist = name;
+                rows = listed;
+            }
+        }
+        verify(rows.length >= 3, "the fixture has a playlist of three tracks or more");
+        const broken = rows[0];
+        verify(stickFixture.danglingRekordboxGenre(stick, Number(broken.sourceId)), "one genre made unreadable");
+        const page = createTemporaryObject(pageComponent, testCase, {
+            width: 1100, height: 900, stickLabel: "TESTSTICK", rekordboxPath: stick + "/PIONEER",
+            enginePath: stick + "/Engine Library", playbackController: realPlayback,
+            appSettingsController: realAppSettings});
+        verify(page !== null);
+        const list = findChild(page, "trackListView");
+        tryVerify(() => list.count > 1, 120000, "the page lists the stick");
+        return {stick: stick, page: page, playlist: playlist, rows: rows, broken: broken,
+                controller: page.trackEditController,
+                session: EditSessionRegistry.sessionFor(libraryId)};
+    }
+
+    function openPlaylistDialog(env) {
+        env.page.openPlaylistMenu(env.playlist, null);
+        const menu = findChild(env.page, "playlistMenu");
+        tryCompare(menu, "opened", true);
+        const item = findChild(env.page, "setPlaylistGenreItem");
+        verify(item.visible && item.enabled, "Set genre... is offered");
+        compare(item.text, "Set genre...");
+        item.triggered();
+        menu.close();
+        const dialog = findChild(env.page, "setGenreDialog");
+        tryCompare(dialog, "opened", true);
+        return dialog;
+    }
+
+    // The playlist's: counted before OK, staged exactly as typed, the
+    // unreadable one left out and said so, one Undo for the batch.
+    function test_1_aPlaylistsTracksGetOneGenre() {
+        const env = setUp();
+        const dialog = openPlaylistDialog(env);
+        const field = findChild(dialog, "setGenreField");
+        const summary = findChild(dialog, "setGenreSummary");
+        const ok = dialog.standardButton(Dialog.Ok);
+        tryVerify(() => dialog.plan.known === true, 30000, "the stick is read");
+        paste(field, "zz Batch GENRE");
+        const changing = env.rows.length - 1;
+        tryCompare(dialog.plan, "change", changing);
+        compare(dialog.plan.unreadable, 1);
+        compare(summary.text, changing + " tracks get the genre \u201Czz Batch GENRE\u201D. 1 is left out: Seabass "
+                + "can't read its genre. Set it in rekordbox and export the stick again.");
+        verify(ok.enabled, "OK is on");
+        verify(summary.text.indexOf("\u2014") < 0 && summary.text.indexOf("--") < 0, "no dashes");
+        compare(env.session.pendingCount, 0, "nothing is staged before OK");
+        shot("370-batch-1-count-left-out");
+        ok.clicked();
+        tryCompare(dialog, "visible", false);
+        for (const row of env.rows.slice(1)) {
+            compare(env.controller.stagedGenre(row.filePath), "zz Batch GENRE", "staged exactly as typed");
+        }
+        verify(!env.controller.hasStagedGenre(env.broken.filePath), "the unreadable one is left out");
+
+        // The menu's one item takes the whole batch back.
+        env.page.openPlaylistMenu(env.playlist, null);
+        const menu = findChild(env.page, "playlistMenu");
+        tryCompare(menu, "opened", true);
+        const back = findChild(env.page, "takeBackPlaylistGenreItem");
+        verify(back.visible && back.enabled);
+        compare(back.text, "Don't set the genre of the " + changing + " tracks");
+        shot("370-batch-2-undo");
+        back.triggered();
+        menu.close();
+        tryVerify(() => env.rows.every(row => !env.controller.hasStagedGenre(row.filePath)), 5000, "all taken back");
+        compare(back.visible, false);
+    }
+
+    // Too long: said, OK off. Nothing to change: said, OK off.
+    function test_2_tooLongOrNothingToChangeKeepsOkOff() {
+        const env = setUp();
+        const dialog = openPlaylistDialog(env);
+        const field = findChild(dialog, "setGenreField");
+        const summary = findChild(dialog, "setGenreSummary");
+        const ok = dialog.standardButton(Dialog.Ok);
+        tryVerify(() => dialog.plan.known === true, 30000, "the stick is read");
+        paste(field, "g".repeat(256));
+        tryCompare(dialog.plan, "tooLong", true);
+        compare(summary.text, "A genre can be at most 255 characters long. Shorten it to set it.");
+        verify(!ok.enabled, "OK is off");
+        paste(field, "g".repeat(255));
+        tryCompare(dialog.plan, "tooLong", false);
+        verify(ok.enabled, "one at the cap can be set");
+        ok.clicked();
+        tryCompare(dialog, "opened", false);
+        const again = openPlaylistDialog(env);
+        tryVerify(() => again.plan.known === true, 30000);
+        paste(findChild(again, "setGenreField"), "g".repeat(255));
+        tryCompare(again.plan, "change", 0);
+        verify(findChild(again, "setGenreSummary").text.startsWith("No track changes. "
+               + (env.rows.length - 1) + " already have it."), findChild(again, "setGenreSummary").text);
+        verify(!again.standardButton(Dialog.Ok).enabled, "nothing to change: OK is off");
+        again.reject();
+    }
+
+    // All tracks': every track, and the genres then on no track named
+    // before OK.
+    function test_3_allTracksSaysWhichGenresGo() {
+        const env = setUp();
+        const list = findChild(env.page, "playlistList");
+        list.fixedRowContextRequested("all", env.page);
+        const menu = findChild(env.page, "allTracksMenu");
+        tryCompare(menu, "opened", true);
+        const item = findChild(env.page, "setAllTracksGenreItem");
+        verify(item.visible && item.enabled);
+        item.triggered();
+        menu.close();
+        const dialog = findChild(env.page, "setGenreDialog");
+        tryCompare(dialog, "opened", true);
+        verify(dialog.wholeLibrary);
+        tryVerify(() => dialog.plan.known === true, 30000, "the stick is read");
+        paste(findChild(dialog, "setGenreField"), "Zz Everything");
+        tryVerify(() => dialog.plan.change > 0, 5000);
+        verify(dialog.plan.genresGone > 0, "the fixture's genres go");
+        const said = findChild(dialog, "setGenreSummary").text;
+        verify(said.indexOf(dialog.plan.genresGone === 1 ? "1 genre is then on no track: "
+               : dialog.plan.genresGone + " genres are then on no track: ") >= 0, said);
+        verify(said.indexOf("1 is left out: Seabass can't read its genre.") >= 0, said);
+        shot("370-batch-3-all-tracks");
+        const changing = dialog.plan.change;
+        dialog.standardButton(Dialog.Ok).clicked();
+        tryCompare(dialog, "visible", false);
+        list.fixedRowContextRequested("all", env.page);
+        tryCompare(menu, "opened", true);
+        const back = findChild(env.page, "takeBackAllTracksGenreItem");
+        verify(back.visible);
+        compare(back.text, "Don't set the genre of the " + changing + " tracks");
+        back.triggered();
+        menu.close();
+        tryCompare(back, "visible", false);
+    }
+}

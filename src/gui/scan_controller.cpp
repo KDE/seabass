@@ -2386,6 +2386,19 @@ QVariantList ScanController::queueRowsBySourceIds(const QStringList &sourceIds) 
     return rows;
 }
 
+QVariantList ScanController::libraryTracks() const
+{
+    QVariantList result;
+    for (const auto &track : m_allTracks) {
+        if (track.filePath.empty()) {
+            continue;
+        }
+        result.append(QVariantMap{{QStringLiteral("filePath"), QString::fromStdString(track.filePath)},
+                                  {QStringLiteral("title"), QString::fromStdString(track.title)}});
+    }
+    return result;
+}
+
 QVariantList ScanController::playlistTracks(const QString &playlist) const
 {
     QVariantList result;

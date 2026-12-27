@@ -1207,6 +1207,51 @@ public:
         return static_cast<bool>(out);
     }
 
+    // Points export.pdb's track `trackId` on the stick at `stickRoot` at a
+    // genre no genres row has (genre_id 9999), as
+    // tests/track_edit_controller_test.cpp's case 8c does: that one
+    // track's genre cannot be read, every other track's can (#370).
+    Q_INVOKABLE bool danglingRekordboxGenre(const QString &stickRoot, int trackId)
+    {
+        if (!setRekordboxGenre(stickRoot, trackId, QStringLiteral("Zzdangling"), false)) {
+            return false;
+        }
+        const auto path = seabass::pathFromUtf8(stickRoot.toStdString() + "/PIONEER/rekordbox/export.pdb");
+        std::string bytes;
+        {
+            std::ifstream in(path, std::ios::binary);
+            bytes.assign(std::istreambuf_iterator<char>(in), {});
+        }
+        const auto u4 = [&](std::size_t at) {
+            std::uint32_t v = 0;
+            for (int i = 3; i >= 0; --i) {
+                v = (v << 8) | static_cast<unsigned char>(bytes[at + static_cast<std::size_t>(i)]);
+            }
+            return v;
+        };
+        // The track row: subtype 0x24 0x00, id at 72, genre_id at 60.
+        std::size_t row = std::string::npos;
+        for (std::size_t at = 0; at + 76 <= bytes.size(); ++at) {
+            if (bytes[at] == '\x24' && bytes[at + 1] == '\0' && u4(at + 72) == static_cast<std::uint32_t>(trackId)
+                && u4(at + 60) != 0) {
+                if (row != std::string::npos) {
+                    return false;
+                }
+                row = at;
+            }
+        }
+        if (row == std::string::npos) {
+            return false;
+        }
+        bytes[row + 60] = '\x0f';
+        bytes[row + 61] = '\x27';
+        bytes[row + 62] = '\0';
+        bytes[row + 63] = '\0';
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        out << bytes;
+        return static_cast<bool>(out);
+    }
+
     // A fixture that is a whole stick already (PIONEER, Engine Library,
     // Contents and whatever else it holds), copied as it is. The stick's
     // root, or empty on failure.

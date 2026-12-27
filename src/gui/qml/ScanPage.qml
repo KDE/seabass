@@ -2608,6 +2608,30 @@ Page {
                 || analyseAgainItem.visible || takeBackReanalysisItem.visible || restoreAnalysisItem.visible
             height: visible ? implicitHeight : 0
         }
+        // One genre for the playlist's tracks (#370), and the way back
+        // from it while it waits for Save: one item for the whole batch.
+        MenuItem {
+            objectName: "setPlaylistGenreItem"
+            visible: root.hasTrackEditing && ("genreBatchPlan" in root.trackEditController)
+                && playlistMenu.playlist.length > 0 && !playlistMenu.isNew && !playlistMenu.staged
+            enabled: visible && !root.copyingToStick
+            height: visible ? implicitHeight : 0
+            text: qsTr("Set genre...")
+            onTriggered: root.openSetGenre(scanController.playlistTracks(playlistMenu.playlist), playlistMenu.playlist,
+                qsTr("in the playlist \u201C%1\u201D").arg(scanController.playlistOwnName(playlistMenu.playlist)), false)
+        }
+        MenuItem {
+            objectName: "takeBackPlaylistGenreItem"
+            readonly property int count: root.hasTrackEditing && ("genreBatchCount" in root.trackEditController)
+                && root.trackEditController.pendingRevision >= 0 && playlistMenu.playlist.length > 0
+                ? root.trackEditController.genreBatchCount(playlistMenu.playlist) : 0
+            visible: count > 0
+            enabled: visible && !root.copyingToStick
+            height: visible ? implicitHeight : 0
+            text: count === 1 ? qsTr("Don't set the genre of the 1 track")
+                : qsTr("Don't set the genre of the %n tracks", "", count)
+            onTriggered: root.trackEditController.unstageGenreBatch(playlistMenu.playlist)
+        }
         MenuItem {
             objectName: "renamePlaylistItem"
             enabled: !root.copyingToStick
@@ -4109,6 +4133,46 @@ Page {
                 : qsTr("Don't analyse the %n tracks again", "", allTracksMenu.reanalysing)
             onTriggered: root.trackImportController.dropReanalysis("")
         }
+        // One genre for every track of the library (#370); the dialog says
+        // how many change and how many genres go before OK.
+        MenuItem {
+            objectName: "setAllTracksGenreItem"
+            visible: root.hasTrackEditing && ("genreBatchPlan" in root.trackEditController)
+            enabled: visible && !root.copyingToStick
+            height: visible ? implicitHeight : 0
+            text: qsTr("Set genre...")
+            onTriggered: root.openSetGenre(scanController.libraryTracks(), root.allTracksGenreBatch,
+                                           qsTr("on this stick"), true)
+        }
+        MenuItem {
+            objectName: "takeBackAllTracksGenreItem"
+            readonly property int count: root.hasTrackEditing && ("genreBatchCount" in root.trackEditController)
+                && root.trackEditController.pendingRevision >= 0
+                ? root.trackEditController.genreBatchCount(root.allTracksGenreBatch) : 0
+            visible: count > 0
+            enabled: visible && !root.copyingToStick
+            height: visible ? implicitHeight : 0
+            text: count === 1 ? qsTr("Don't set the genre of the 1 track")
+                : qsTr("Don't set the genre of the %n tracks", "", count)
+            onTriggered: root.trackEditController.unstageGenreBatch(root.allTracksGenreBatch)
+        }
+    }
+
+    // All tracks' genre batch, by a name no playlist path can have.
+    readonly property string allTracksGenreBatch: "\u0000all"
+    function openSetGenre(rows, batch, scopeText, wholeLibrary) {
+        setGenreDialog.tracks = rows.filter(row => (row.filePath ?? "").length > 0)
+            .map(row => ({filePath: row.filePath, title: row.title ?? ""}));
+        setGenreDialog.batch = batch;
+        setGenreDialog.scopeText = scopeText;
+        setGenreDialog.wholeLibrary = wholeLibrary;
+        setGenreDialog.open();
+    }
+    SetGenreDialog {
+        id: setGenreDialog
+        controller: root.trackEditController
+        rekordboxPath: root.rekordboxPath
+        enginePath: root.enginePath
     }
 
     // What "All tracks" > Analyse again asks first, because a stick can
