@@ -793,6 +793,38 @@ int main()
         std::cout << "track added in rekordbox OK\n";
     }
 
+    // #506: a new track whose artist, album or key export.pdb could not
+    // read would go into Engine without it, and no later Sync compares
+    // those names: offered unticked, saying so, and its place in a
+    // playlist with it. The other new track stays ticked.
+    {
+        World w;
+        w.rekordbox = {rb("1", "Music/A.mp3", {{"P", 0}})};
+        w.engine = {en("e1", "Music/A.mp3", {{"P", 0}})};
+        w.rekordboxPlaylists = {{"P", false, 1}};
+        w.enginePlaylists = {{"P", false, 1}};
+        const auto base = baselineOf(w);
+        w.rekordbox.push_back(rb("2", "Music/B.mp3", {{"P", 1}}));
+        w.rekordbox.back().namesUnread = true;
+        w.rekordbox.push_back(rb("3", "Music/C.mp3"));
+        const auto p = plan(w, base);
+        assert(p.tracksToAdd.size() == 2);
+        for (const auto &add : p.tracksToAdd) {
+            const bool unread = add.rekordbox.sourceId == "2";
+            assert(add.header.checkedByDefault == !unread);
+            assert((add.header.reasonText.find("could not be read") != std::string::npos) == unread);
+        }
+        const auto unreadAdd = std::find_if(p.tracksToAdd.begin(), p.tracksToAdd.end(),
+                                            [](const TrackToAdd &a) { return a.rekordbox.sourceId == "2"; });
+        assert(unreadAdd->header.reasonText
+               == "rekordbox added this track" + Since
+                      + ". Its artist, album or key could not be read from export.pdb, so Engine DJ would get it "
+                        "without them, and no later Sync puts them in. Export it from rekordbox again, or tick it "
+                        "to add it as it is.");
+        assert(p.membership.size() == 1 && !p.membership[0].header.checkedByDefault);
+        std::cout << "new track with unread names offered unticked OK\n";
+    }
+
     // B equals E, rekordbox removed a track: removal, checked.
     {
         World w;
