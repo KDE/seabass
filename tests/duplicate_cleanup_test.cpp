@@ -232,6 +232,20 @@ int main()
         std::cout << "case 8d (a cover that could not be read is not a gap to fill) OK\n";
     }
 
+    // #508, the review's S5: a copy to remove whose comment could not be
+    // read from export.pdb reads as having none, so nothing seemed at risk.
+    // Its comment is not known: removing it may lose one.
+    {
+        Track a = makeTrack("a", 200.0, 320, 8'000'000);
+        Track b = makeTrack("b", 200.0, 128, 3'000'000);
+        b.commentUnread = true;
+        DuplicateGroup group{{a, b}};
+        auto plan = DuplicateCleanupPlanner::plan(linedUp(group));
+        assert(plan.survivor.sourceId == "a");
+        assert(plan.hasUnpreservableDataAtRisk && "a comment that did not read is not \"no comment\"");
+        std::cout << "case 8e (an unread comment on a copy to remove is at risk) OK\n";
+    }
+
     // Neither copy has bpm/key/artwork -- nothing to propagate, no crash.
     {
         DuplicateGroup group{{makeTrack("a", 200.0, 320, 8'000'000), makeTrack("b", 200.0, 128, 3'000'000)}};
