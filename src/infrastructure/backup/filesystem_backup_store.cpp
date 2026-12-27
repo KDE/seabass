@@ -1451,7 +1451,9 @@ bool FilesystemBackupStore::libraryAsLastSeen(const fs::path &target, std::strin
     if (!m_libraryWatch || !infrastructure::isLibraryFile(file)) {
         return true;
     }
-    MayReplace may = MayReplace::Yes;
+    // No until the look says yes: a wait that ends because another program
+    // wrote the file may never come to it.
+    MayReplace may = MayReplace::NotNow;
     (void)retryWhileOpen(file, [&] {
         may = m_libraryWatch->mayReplace(file, why);
         return may != MayReplace::NotNow;
