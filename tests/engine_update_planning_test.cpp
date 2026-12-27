@@ -5038,6 +5038,36 @@ int main()
         std::cout << "renamed playlist with a left-out member stays one playlist OK\n";
     }
 
+    // #508, M2: whether a renamed playlist kept enough of its tracks to be
+    // the same one counted a member that did not read as lost, and asked
+    // on that count. Neither kept nor lost, it is not counted.
+    {
+        World w;
+        w.rekordbox = {rb("1", "Music/A.mp3", {{"P", 0}}), rb("2", "Music/B.mp3", {{"P", 1}}),
+                       rb("3", "Music/C.mp3", {{"P", 2}}), rb("4", "Music/D.mp3")};
+        w.engine = {en("e1", "Music/A.mp3", {{"P", 0}}), en("e2", "Music/B.mp3", {{"P", 1}}),
+                    en("e3", "Music/C.mp3", {{"P", 2}}), en("e4", "Music/D.mp3")};
+        w.rekordboxPlaylists = {{"P", false, 1}};
+        w.enginePlaylists = {{"P", false, 1}};
+        const auto base = baselineOf(w);
+        w.rekordbox = {rb("2", "Music/B.mp3", {{"P2", 0}}), rb("3", "Music/C.mp3"), rb("4", "Music/D.mp3", {{"P2", 1}})};
+        w.rekordboxPlaylists = {{"P2", false, 1}};
+        const auto asked = [](const EngineUpdateProposal &p) {
+            return std::any_of(p.conflicts.begin(), p.conflicts.end(),
+                               [](const auto &c) { return c.header.key == "playlist:1"; });
+        };
+        assert(asked(plan(w, base)) && "read whole, 1 of 3 kept is asked");
+        const auto p = plan(w, base, 1);
+        for (const auto &c : p.conflicts) {
+            if (c.header.key == "playlist:1") {
+                std::cerr << "asked: " << c.header.reasonText << "\n";
+            }
+        }
+        assert(!asked(p) && "1 of the 2 rekordbox lists kept: the same playlist renamed");
+        assert(p.playlistsToRename.size() == 1 && p.playlistsToRename[0].toPath == "P2");
+        std::cout << "a left-out member counts neither kept nor lost OK\n";
+    }
+
     // Idempotence over every section at once: plan, apply, plan again.
     {
         World w;
