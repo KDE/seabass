@@ -679,6 +679,9 @@ void removeInAnotherSpelling(bool cleanUp, bool unlookable)
         issue.brokenGroup = {*doomed};
         // Only a copy whose file is gone is repaired.
         fs::remove(pathFromUtf8(doomed->filePath));
+        // Where capitals make no other file, that was the unlookable one too:
+        // it is the copy's own row again, and its file is gone.
+        stays = stays && fs::symlink_status(named).type() != fs::file_type::not_found;
         change = std::make_shared<RepairIssueChange>(t->stick.pioneerQ(), issue, 1);
     }
     const auto result = save(t->stick, {change});
@@ -686,9 +689,9 @@ void removeInAnotherSpelling(bool cleanUp, bool unlookable)
     check(!testing::deviceLibraryRowWithCues(t->stick.str(), doomed->sourceId),
           by + " removes the copy's DeviceLibrary row");
     check(t->stick.oneLibraryRow(row).has_value() == stays,
-          by + (unlookable ? " keeps a row whose file cannot be looked at"
-                           : stays ? " keeps a row that names another file"
-                                   : " takes the copy's own row in another spelling"));
+          by + (!stays           ? " takes the copy's own row in another spelling"
+                    : unlookable ? " keeps a row whose file cannot be looked at"
+                                 : " keeps a row that names another file"));
 }
 
 void removalsInAnotherSpelling()
