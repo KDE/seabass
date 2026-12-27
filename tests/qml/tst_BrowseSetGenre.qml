@@ -212,8 +212,8 @@ TestCase {
         tryVerify(() => dialog.plan.change > 0, 5000);
         verify(dialog.plan.genresGone > 0, "the fixture's genres go");
         const said = findChild(dialog, "setGenreSummary").text;
-        verify(said.indexOf(dialog.plan.genresGone === 1 ? "1 genre is then on no track: "
-               : dialog.plan.genresGone + " genres are then on no track: ") >= 0, said);
+        verify(said.indexOf(dialog.plan.genresGone === 1 ? "1 genre is then on no other track Seabass lists: "
+               : dialog.plan.genresGone + " genres are then on no other track Seabass lists: ") >= 0, said);
         verify(said.indexOf("1 is left out: Seabass can't read its genre.") >= 0, said);
         shot("370-batch-3-all-tracks");
         const changing = dialog.plan.change;
@@ -227,5 +227,54 @@ TestCase {
         back.triggered();
         menu.close();
         tryCompare(back, "visible", false);
+    }
+
+    // An empty field sets nothing (R4-S4): OK off and not the default,
+    // Enter does nothing, and the dialog says what to do.
+    function test_4_anEmptyFieldSetsNothing() {
+        const env = setUp();
+        const dialog = openPlaylistDialog(env);
+        const field = findChild(dialog, "setGenreField");
+        tryVerify(() => dialog.plan.known === true, 30000, "the stick is read");
+        compare(field.text, "");
+        verify(!dialog.standardButton(Dialog.Ok).enabled, "OK is off over an empty field");
+        compare(findChild(dialog, "setGenreSummary").text,
+                "Type the genre to set. Seabass does not take the genre off many tracks at once.");
+        field.forceActiveFocus();
+        keyClick(Qt.Key_Return);
+        wait(50);
+        verify(dialog.opened, "Enter does not accept");
+        compare(env.session.pendingCount, 0, "nothing is staged");
+        dialog.reject();
+    }
+
+    // The batch is the playlist's, not its shown path's (R4-S3): renamed
+    // while it waits, its menu still takes the whole batch back.
+    function test_5_aRenamedPlaylistStillTakesItsBatchBack() {
+        const env = setUp();
+        const dialog = openPlaylistDialog(env);
+        tryVerify(() => dialog.plan.known === true, 30000, "the stick is read");
+        paste(findChild(dialog, "setGenreField"), "Zz Renamed");
+        tryVerify(() => dialog.plan.change > 0, 5000);
+        const changing = dialog.plan.change;
+        dialog.standardButton(Dialog.Ok).clicked();
+        tryCompare(dialog, "visible", false);
+        const titles = findChild(env.page, "playlistMenu").titles;
+        verify(env.page.playlistEditController.renamePlaylist(env.page.rekordboxPath, env.page.enginePath,
+                                                               env.playlist, "Zz Other Name", titles));
+        const renamed = env.playlist.indexOf("/") >= 0
+            ? env.playlist.slice(0, env.playlist.lastIndexOf("/") + 1) + "Zz Other Name" : "Zz Other Name";
+        tryVerify(() => env.page.pendingRenames[renamed] !== undefined
+                  || Object.values(env.page.pendingRenames).indexOf(renamed) >= 0
+                  || Object.keys(env.page.pendingRenames).length > 0, 5000, "the rename is staged");
+        env.page.openPlaylistMenu(renamed, null);
+        const menu = findChild(env.page, "playlistMenu");
+        tryCompare(menu, "opened", true);
+        const back = findChild(env.page, "takeBackPlaylistGenreItem");
+        verify(back.visible, "the renamed playlist's menu still has its batch");
+        compare(back.text, "Don't set the genre of the " + changing + " tracks");
+        back.triggered();
+        menu.close();
+        tryVerify(() => env.rows.every(row => !env.controller.hasStagedGenre(row.filePath)), 5000, "all taken back");
     }
 }

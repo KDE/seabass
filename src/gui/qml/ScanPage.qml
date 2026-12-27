@@ -2215,6 +2215,12 @@ Page {
         property int treeIndex: -1
         // Its titles: which of the two it is (#324).
         readonly property var titles: root.playlistTitles(playlist, treeIndex)
+        // Its genre batch (#370 R4-S3): named by its name in the scan,
+        // which a staged rename leaves as it is. Empty where another
+        // playlist shows the same path: Browse lists their tracks as one.
+        readonly property string genreBatch: playlist.length === 0
+            || playlistSidebarList.treeRows.filter(r => r.path === playlist && !r.folder).length > 1
+            ? "" : "playlist:" + scanController.playlistNameInScan(playlist)
         readonly property bool staged: root.playlistEditController.pendingRevision >= 0
             && playlist.length > 0 && root.playlistEditController.isPlaylistStaged(playlist)
         // Staged to go with its tracks ("Delete playlist and its tracks").
@@ -2617,20 +2623,26 @@ Page {
             enabled: visible && !root.copyingToStick
             height: visible ? implicitHeight : 0
             text: qsTr("Set genre...")
-            onTriggered: root.openSetGenre(scanController.playlistTracks(playlistMenu.playlist), playlistMenu.playlist,
-                qsTr("in the playlist \u201C%1\u201D").arg(scanController.playlistOwnName(playlistMenu.playlist)), false)
+            onTriggered: root.openSetGenre(
+                playlistMenu.genreBatch.length > 0 ? scanController.playlistTracks(playlistMenu.playlist) : [],
+                playlistMenu.genreBatch,
+                qsTr("in the playlist \u201C%1\u201D").arg(scanController.playlistOwnName(playlistMenu.playlist)), false,
+                playlistMenu.genreBatch.length > 0 ? ""
+                    : qsTr("Seabass can't tell this playlist from another one of the same name, so it does not set "
+                           + "their genre. Give one of them another name in rekordbox and export the stick again."))
         }
         MenuItem {
             objectName: "takeBackPlaylistGenreItem"
             readonly property int count: root.hasTrackEditing && ("genreBatchCount" in root.trackEditController)
                 && root.trackEditController.pendingRevision >= 0 && playlistMenu.playlist.length > 0
-                ? root.trackEditController.genreBatchCount(playlistMenu.playlist) : 0
+                && playlistMenu.genreBatch.length > 0
+                ? root.trackEditController.genreBatchCount(playlistMenu.genreBatch) : 0
             visible: count > 0
             enabled: visible && !root.copyingToStick
             height: visible ? implicitHeight : 0
             text: count === 1 ? qsTr("Don't set the genre of the 1 track")
                 : qsTr("Don't set the genre of the %n tracks", "", count)
-            onTriggered: root.trackEditController.unstageGenreBatch(playlistMenu.playlist)
+            onTriggered: root.trackEditController.unstageGenreBatch(playlistMenu.genreBatch)
         }
         MenuItem {
             objectName: "renamePlaylistItem"
@@ -4158,14 +4170,17 @@ Page {
         }
     }
 
-    // All tracks' genre batch, by a name no playlist path can have.
+    // All tracks' genre batch, by a name no playlist's can have.
     readonly property string allTracksGenreBatch: "\u0000all"
-    function openSetGenre(rows, batch, scopeText, wholeLibrary) {
+    // `refusal`: why the genre of these tracks is not set here, shown in
+    // the dialog in place of the count, OK off.
+    function openSetGenre(rows, batch, scopeText, wholeLibrary, refusal) {
         setGenreDialog.tracks = rows.filter(row => (row.filePath ?? "").length > 0)
             .map(row => ({filePath: row.filePath, title: row.title ?? ""}));
         setGenreDialog.batch = batch;
         setGenreDialog.scopeText = scopeText;
         setGenreDialog.wholeLibrary = wholeLibrary;
+        setGenreDialog.refusal = refusal ?? "";
         setGenreDialog.open();
     }
     SetGenreDialog {

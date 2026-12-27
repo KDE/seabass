@@ -27,8 +27,15 @@ SeabassDialog {
     property string enginePath: ""
     // [{filePath, title}]: the tracks the genre is for.
     property var tracks: []
-    // The batch's name for the controller: the playlist, "" for All tracks.
+    // The batch's name for the controller (ScanPage: "playlist:" and the
+    // playlist's name in the scan, "\u0000all" for All tracks).
     property string batch: ""
+    // Why the genre of these tracks is not set here: said in place of the
+    // count, OK off.
+    property string refusal: ""
+    // Fewer staged than the count said: why, said when the dialog opens
+    // again over what was typed.
+    property string failure: ""
     // Where the tracks are, for the headline: "in the playlist “X”" or
     // "on this stick".
     property string scopeText: ""
@@ -49,14 +56,19 @@ SeabassDialog {
         void dialog.controller.pendingRevision;
         return dialog.controller.genreBatchPlan(dialog.filePaths, genreField.text, dialog.wholeLibrary);
     }
-    readonly property bool canSet: dialog.plan.known === true && dialog.plan.change > 0 && dialog.plan.tooLong !== true
+    // Never for an empty field (R4-S4): Seabass does not take the genre off
+    // many tracks at once.
+    readonly property bool canSet: dialog.refusal.length === 0 && dialog.plan.known === true && dialog.plan.change > 0
+        && dialog.plan.tooLong !== true && dialog.plan.empty !== true
     property var suggestions: []
     property string spelling: ""
 
     severity: SeabassDialog.Question
     title: qsTr("Set genre")
-    headline: dialog.tracks.length === 1 ? qsTr("Set the genre of the 1 track %1.").arg(dialog.scopeText)
-        : qsTr("Set the genre of the %n tracks %1.", "", dialog.tracks.length).arg(dialog.scopeText)
+    // Each track once (R4-N1): the plan's count once the stick is read.
+    readonly property int trackCount: dialog.plan.known === true ? dialog.plan.tracks : dialog.tracks.length
+    headline: dialog.trackCount === 1 ? qsTr("Set the genre of the 1 track %1.").arg(dialog.scopeText)
+        : qsTr("Set the genre of the %n tracks %1.", "", dialog.trackCount).arg(dialog.scopeText)
     detailText: qsTr("It is written exactly as typed, into every library on the stick, when you Save.")
     standardButtons: Dialog.Ok | Dialog.Cancel
 
@@ -74,7 +86,10 @@ SeabassDialog {
     }
 
     onAboutToShow: {
-        genreField.text = "";
+        // Opened again over a partial stage: what was typed stays.
+        if (dialog.failure.length === 0) {
+            genreField.text = "";
+        }
         dialog.suggestions = [];
         dialog.spelling = "";
         if (dialog.hasController) {
@@ -82,22 +97,41 @@ SeabassDialog {
         }
     }
     onOpened: Qt.callLater(() => {
-        dialog.markFooterDefault(dialog.standardButton(Dialog.Ok));
+        // OK is the default only while it can set something: never over an
+        // empty field (R4-S4).
+        if (dialog.canSet) {
+            dialog.markFooterDefault(dialog.standardButton(Dialog.Ok));
+        }
         if (!dialog.bodyFocusPicked()) {
             genreField.forceActiveFocus();
         }
     })
     Component.onCompleted: standardButton(Dialog.Ok).enabled = Qt.binding(() => dialog.canSet)
-    onAccepted: dialog.controller.setGenreForTracks(dialog.rekordboxPath, dialog.enginePath, dialog.tracks,
-                                                    genreField.text, dialog.batch)
+    onRejected: dialog.failure = ""
+    onAccepted: {
+        const planned = dialog.plan.change;
+        const staged = dialog.controller.setGenreForTracks(dialog.rekordboxPath, dialog.enginePath, dialog.tracks,
+                                                           genreField.text, dialog.batch);
+        // Fewer than it said (R4-N4): open again and say so.
+        if (staged < planned) {
+            dialog.failure = dialog.controller.errorMessage;
+            Qt.callLater(() => dialog.open());
+        } else {
+            dialog.failure = "";
+        }
+    }
 
     TextField {
         id: genreField
         objectName: "setGenreField"
         Layout.fillWidth: true
-        placeholderText: qsTr("No genre")
+        placeholderText: qsTr("Genre")
+        enabled: dialog.refusal.length === 0
         Accessible.name: qsTr("Genre")
-        onTextEdited: dialog.offer()
+        onTextEdited: {
+            dialog.failure = "";
+            dialog.offer();
+        }
         onAccepted: {
             if (dialog.canSet) {
                 dialog.accept();
@@ -142,7 +176,10 @@ SeabassDialog {
         Layout.topMargin: Theme.tightSpacing
         wrapMode: Text.WordWrap
         textFormat: Text.PlainText
-        text: dialog.plan.summary !== undefined ? dialog.plan.summary : ""
-        color: dialog.plan.tooLong === true ? Theme.danger : Theme.text
+        text: dialog.refusal.length > 0 ? dialog.refusal
+            : dialog.failure.length > 0 ? dialog.failure + " " + (dialog.plan.summary ?? "")
+            : (dialog.plan.summary ?? "")
+        color: dialog.refusal.length > 0 || dialog.failure.length > 0 || dialog.plan.tooLong === true
+            ? Theme.danger : Theme.text
     }
 }

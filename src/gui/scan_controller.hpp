@@ -532,6 +532,10 @@ public:
     // a scanned name under its alias. What the page re-picks its playlist
     // by when the names change.
     Q_INVOKABLE QString currentPlaylistName(const QString &name) const;
+    // The playlist `shown` in playlistNames as the scan names it: its name
+    // before a staged rename of it or of a folder above it. What stays
+    // while renames are staged and taken back (#370 R4-S3).
+    Q_INVOKABLE QString playlistNameInScan(const QString &shown) const { return scannedPlaylistName(shown); }
 
     // Matches against title, artist, album or genre, case-insensitive substring. Empty
     // clears the search.

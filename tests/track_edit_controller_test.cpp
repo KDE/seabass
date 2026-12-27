@@ -637,8 +637,8 @@ int main(int argc, char **argv)
             const QVariantMap whole = batch.genreBatchPlan(everyFile, QStringLiteral("Zz Batch"), true);
             assert(whole.value(QStringLiteral("genresGone")).toInt() == static_cast<int>(gone.size()));
             const QString said = whole.value(QStringLiteral("summary")).toString();
-            assert(said.contains(gone.size() == 1 ? QStringLiteral("1 genre is then on no track: ")
-                                                  : QStringLiteral("%1 genres are then on no track: ").arg(gone.size())));
+            assert(said.contains(gone.size() == 1 ? QStringLiteral("1 genre is then on no other track Seabass lists: ")
+                                                  : QStringLiteral("%1 genres are then on no other track Seabass lists: ").arg(gone.size())));
             assert(said.contains(QStringLiteral("\u201C%1\u201D").arg(QString::fromStdString(*gone.begin()))));
             assert(plan.value(QStringLiteral("genresGone")).toInt() == 0 && "only said for the whole library");
         }
@@ -701,6 +701,119 @@ int main(int argc, char **argv)
         registry->discardAll();
         QThreadPool::globalInstance()->waitForDone();
         std::cout << "case 8e (one genre for many tracks: plan, exact staging, one Undo, saved) OK\n";
+    }
+
+    // 8f. Review round 4 of the genre batches (#370), on 8c's stick:
+    //     a batch takes back only the changes it staged and that are still
+    //     staged so (M1: not one discarded and typed again, not one staged
+    //     again by hand, nothing after a Save); a track two batches give
+    //     the same genre keeps it while either stands (S2); while the
+    //     stick is not read nothing is taken back and it says why (S1); an
+    //     empty genre is never set (S4); a file named twice or under two
+    //     spellings counts once (N1/N2).
+    {
+        registry->discardAll();
+        const fs::path unread = scratch / "stick-genre-unread";
+        const QString rb = pathToQString(unread / "PIONEER");
+        const QString en = pathToQString(unread / "Engine Library");
+        const auto onUnread = [&](const std::string &path) {
+            return QString::fromStdString(std::string(path).replace(0, pathToUtf8(stick).size(), pathToUtf8(unread)));
+        };
+        assert(tracks.size() >= 5);
+        const QString x = onUnread(tracks[1].filePath);
+        const QString y = onUnread(tracks[2].filePath);
+        const QString z = onUnread(tracks[3].filePath);
+        const auto row = [](const QString &f) {
+            return QVariant(QVariantMap{{QStringLiteral("filePath"), f}, {QStringLiteral("title"), QStringLiteral("T")}});
+        };
+        const QVariantList p1{row(x), row(y)};
+        const QVariantList p2{row(x), row(z)};
+        const QString xShown = QString::fromStdString(tracks[1].genre);
+        TrackEditController b;
+        b.lookUpTrack(rb, en, x);
+        assert(waitFor(&b, &TrackEditController::commentLimitChanged,
+                       [&] { return b.commentLimit().value(QStringLiteral("known")).toBool(); }));
+        LibraryEditSession *s8f = registry->sessionFor(registry->libraryIdForPath(rb));
+        assert(s8f);
+        const auto settle = [&] {
+            QThreadPool::globalInstance()->waitForDone();
+            QCoreApplication::processEvents();
+        };
+
+        // M1, Discard all: the discarded "Mine" never comes back.
+        assert(b.setGenre(rb, en, x, QStringLiteral("T"), xShown, QStringLiteral("Mine")));
+        assert(b.setGenreForTracks(rb, en, p1, QStringLiteral("House"), QStringLiteral("P")) == 2);
+        s8f->discard();
+        settle();
+        assert(!b.hasStagedGenre(x) && "discarded");
+        assert(b.setGenre(rb, en, x, QStringLiteral("T"), xShown, QStringLiteral("House")));
+        assert(b.genreBatchCount(QStringLiteral("P")) == 0 && "a discarded batch names nothing");
+        b.unstageGenreBatch(QStringLiteral("P"));
+        assert(b.stagedGenre(x) == QStringLiteral("House") && "the hand-typed genre stays, no discarded Mine");
+        b.unstageGenre(x);
+
+        // M1, the batch's change staged over by hand and then typed again:
+        // no longer the batch's.
+        assert(b.setGenreForTracks(rb, en, p1, QStringLiteral("House"), QStringLiteral("P")) == 2);
+        assert(b.setGenre(rb, en, x, QStringLiteral("T"), xShown, QStringLiteral("Other")));
+        assert(b.setGenre(rb, en, x, QStringLiteral("T"), xShown, QStringLiteral("House")));
+        assert(b.genreBatchCount(QStringLiteral("P")) == 1 && "only y is still the batch's");
+        b.unstageGenreBatch(QStringLiteral("P"));
+        assert(b.stagedGenre(x) == QStringLiteral("House") && !b.hasStagedGenre(y));
+        b.unstageGenre(x);
+
+        // S2: x in two batches of one genre keeps it while either stands.
+        assert(b.setGenreForTracks(rb, en, p1, QStringLiteral("House"), QStringLiteral("P1")) == 2);
+        assert(b.setGenreForTracks(rb, en, p2, QStringLiteral("House"), QStringLiteral("P2")) == 1);
+        assert(b.genreBatchCount(QStringLiteral("P1")) == 2 && b.genreBatchCount(QStringLiteral("P2")) == 2);
+        b.unstageGenreBatch(QStringLiteral("P1"));
+        assert(b.stagedGenre(x) == QStringLiteral("House") && "P2 still gives x the genre");
+        assert(!b.hasStagedGenre(y) && b.stagedGenre(z) == QStringLiteral("House"));
+        assert(b.genreBatchCount(QStringLiteral("P2")) == 2);
+        b.unstageGenreBatch(QStringLiteral("P2"));
+        assert(!b.hasStagedGenre(x) && !b.hasStagedGenre(z));
+
+        // S1: the stick not read: nothing taken back, said why; then done.
+        assert(b.setGenre(rb, en, x, QStringLiteral("T"), xShown, QStringLiteral("Mine")));
+        assert(b.setGenreForTracks(rb, en, p1, QStringLiteral("House"), QStringLiteral("P")) == 2);
+        b.invalidate();
+        b.unstageGenreBatch(QStringLiteral("P"));
+        assert(b.stagedGenre(x) == QStringLiteral("House") && b.stagedGenre(y) == QStringLiteral("House")
+               && "nothing is taken back unread");
+        assert(b.errorMessage().startsWith(QStringLiteral("The genres were not taken back: ")));
+        assert(waitFor(&b, &TrackEditController::commentLimitChanged, [&] { return !b.indexReading(); }));
+        b.unstageGenreBatch(QStringLiteral("P"));
+        assert(b.stagedGenre(x) == QStringLiteral("Mine") && !b.hasStagedGenre(y) && "read: taken back, Mine again");
+        b.unstageGenre(x);
+
+        // After a Save no batch is left: the saved genre is the stick's.
+        assert(b.setGenreForTracks(rb, en, QVariantList{row(y)}, QStringLiteral("Zz Saved"), QStringLiteral("P")) == 1);
+        QSignalSpy wrote8f(s8f, &LibraryEditSession::saveFinished);
+        s8f->save();
+        assert(waitFor(s8f, &LibraryEditSession::saveFinished, [&] { return !wrote8f.isEmpty(); }));
+        assert(wrote8f.takeFirst().at(0).toMap().value(QStringLiteral("error")).toString().isEmpty());
+        assert(b.genreBatchCount(QStringLiteral("P")) == 0);
+        b.readIndex(rb, en);
+        assert(waitFor(&b, &TrackEditController::commentLimitChanged, [&] { return !b.indexReading(); }));
+
+        // S4: an empty genre is never set.
+        const QVariantMap emptyPlan = b.genreBatchPlan(QStringList{x, z}, QStringLiteral("  "));
+        assert(emptyPlan.value(QStringLiteral("empty")).toBool());
+        assert(emptyPlan.value(QStringLiteral("summary")).toString()
+               == QStringLiteral("Type the genre to set. Seabass does not take the genre off many tracks at once."));
+        assert(b.setGenreForTracks(rb, en, p2, QString(), QStringLiteral("E")) == 0);
+        assert(b.errorMessage().startsWith(QStringLiteral("Type the genre to set.")));
+        assert(!b.hasStagedGenre(x) && !b.hasStagedGenre(z));
+
+        // N1/N2: x named twice and under a second spelling counts once.
+        const QString xAgain = x.left(x.lastIndexOf(QLatin1Char('/'))) + QStringLiteral("/.")
+                               + x.mid(x.lastIndexOf(QLatin1Char('/')));
+        const QVariantMap once = b.genreBatchPlan(QStringList{x, x, xAgain, z}, QStringLiteral("Zz Once"));
+        assert(once.value(QStringLiteral("tracks")).toInt() == 2);
+        assert(once.value(QStringLiteral("change")).toInt() == 2);
+        registry->discardAll();
+        QThreadPool::globalInstance()->waitForDone();
+        std::cout << "case 8f (batches: only their own changes, shared, unread, empty, once each) OK\n";
     }
 
     // 9. A save or an unplugged stick (invalidate()) while the read of the

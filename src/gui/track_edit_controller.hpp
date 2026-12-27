@@ -172,32 +172,41 @@ public:
     Q_INVOKABLE QString genreSpelling(const QString &typed) const;
 
     // One genre for many tracks at once (#370): the Set Genre dialog of a
-    // playlist's menu and of All tracks'. A batch is named by the caller
-    // (the playlist, "" for All tracks); staging one again replaces it.
+    // playlist's menu and of All tracks'. A batch is named by the caller,
+    // by something a staged rename leaves alone (ScanPage: "playlist:"
+    // and the playlist's name in the scan, "\u0000all" for All tracks); staging
+    // one again replaces it. Discard all, a Save and another stick's
+    // session forget every batch.
     //
     // What staging `genre` for `filePaths` would do, before anything is
     // staged: {known, tracks, change, already, unreadable, refused,
-    // tooLong, summary}. `change` tracks get it; `already` hold it as it
-    // is spelled (or have it staged); `unreadable` have a genre Seabass
-    // cannot read and `refused` cannot be edited here, both left out.
+    // tooLong, empty, genresGone, summary}. `tracks` counts each file
+    // once, whatever spelling of it is named; `change` tracks get it;
+    // `already` hold it as it is spelled (or have it staged); `unreadable`
+    // have a genre Seabass cannot read and `refused` cannot be edited
+    // here, both left out. An empty genre is never set (`empty`).
     // `summary` says all of it in sentences, with why and what to do.
-    // With `wholeLibrary` (the files are every track of the stick) also
-    // `genresGone`: the genres no track holds afterwards, which the
-    // summary names.
+    // With `wholeLibrary` (the files are every track Browse lists) also
+    // `genresGone`: the genres no other listed track holds afterwards,
+    // which the summary names.
     Q_INVOKABLE QVariantMap genreBatchPlan(const QStringList &filePaths, const QString &genre,
                                            bool wholeLibrary = false) const;
     // Stages `genre`, written exactly as given, for each of `tracks`
     // ({filePath, title}) the plan says changes, as batch `batch`. The
     // number staged; nothing, with errorMessage saying why, when the
-    // genre is too long or the stick is not read yet.
+    // genre is empty or too long or the stick is not read yet. Fewer than
+    // the plan said: errorMessage says how many and why.
     Q_INVOKABLE int setGenreForTracks(const QString &rekordboxPath, const QString &enginePath,
                                       const QVariantList &tracks, const QString &genre, const QString &batch);
-    // How many of batch `batch`'s genres are still staged as it staged
-    // them. Changes with pendingRevision.
+    // How many genre changes batch `batch` names that are still staged as
+    // it staged them (one another batch named too counts in both).
+    // Changes with pendingRevision.
     Q_INVOKABLE int genreBatchCount(const QString &batch) const;
-    // Takes back every genre of batch `batch` still staged as it staged
-    // it: one Undo for the whole batch. A genre staged by hand before the
-    // batch is staged again.
+    // Takes back what batch `batch` staged and is still staged so: one
+    // Undo for the whole batch. A genre typed by hand under it is staged
+    // again. A change another batch also names stays, as that one's.
+    // While the stick is not read, nothing is taken back and errorMessage
+    // says why.
     Q_INVOKABLE void unstageGenreBatch(const QString &batch);
 
 signals:
@@ -242,18 +251,31 @@ private:
     QPointer<LibraryEditSession> m_session;
     // By change id: what is staged, for the queries, and for which file.
     std::map<QString, TrackFieldValue> m_staged;
-    // The genre batches staged (setGenreForTracks): the genre, the files
-    // it was staged for, and for each the genre staged by hand before it,
-    // which taking the batch back stages again.
+    // The genre batches staged (setGenreForTracks): the genre and, for
+    // each file the batch names, the staging of its genre it names (the
+    // serial of its own change, or of another batch's of the same genre),
+    // and the genre typed by hand under it, which taking the batch back
+    // stages again.
     struct GenreBatch
     {
+        struct Entry
+        {
+            quint64 serial = 0;
+            QString title;
+            std::optional<QString> before;
+        };
         std::string genre;
         QString rekordboxPath;
         QString enginePath;
-        QStringList files;
-        std::map<QString, QString> titles;
-        std::map<QString, QString> before;
+        std::map<QString, Entry> entries;
     };
+    // Each staged change's serial, by change id: which staging it is.
+    std::map<QString, quint64> m_stageSerial;
+    quint64 m_lastStageSerial = 0;
+    quint64 genreSerialOf(const QString &filePath) const;
+    // The batch's staging is still the file's staged genre change.
+    bool genreBatchOwns(const GenreBatch &batch, const QString &file) const;
+    const GenreBatch *otherGenreBatchOwning(const QString &batch, const QString &file) const;
     std::map<QString, GenreBatch> m_genreBatches;
     std::map<QString, QString> m_files;
     // The track's name in each change's notes, by change id.
