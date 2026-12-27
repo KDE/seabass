@@ -1162,25 +1162,45 @@ void stoppedRestoreThenANewLog(const Kind &kind)
 }
 
 // Asked once SQLite has the database open: with a no, and with a database
-// that cannot be read, nothing is read into it, and its log stays (#500).
+// that cannot be read, nothing is read into it, and its log stays (#500). Nor
+// has the open itself written anything by the time it asks, which is when the
+// undo notes that it may have (#523).
 void settledOnlyWithAYes(const Kind &kind)
 {
     using namespace seabass::infrastructure;
-    for (const bool unread : {false, true}) {
-        const std::string what = kind.name + (unread ? ", one that cannot be read" : ", a no once it is open") + ": ";
+    for (const auto &[unread, suffix] : {std::pair{false, "-wal"}, std::pair{true, "-wal"}, std::pair{false, "-journal"}}) {
+        const bool hot = std::string(suffix) == "-journal";
+        const std::string what = kind.name + ", " + suffix + (unread ? ", one that cannot be read" : ", a no once it is open") + ": ";
         Case c(kind);
         const fs::path db = c.root / "work" / "settle.db";
-        const fs::path log = fs::path(db).concat("-wal");
+        const fs::path log = fs::path(db).concat(suffix);
         {
             const fs::path work = c.root / "work" / "open.db";
             const auto open = kind.open(work);
-            open->query("PRAGMA journal_mode = WAL;");
-            open->query("PRAGMA wal_autocheckpoint = 0;");
-            fill(*open, "in the log", 50);
-            for (const char *suffix : {"", "-wal"}) {
-                fs::copy_file(fs::path(work).concat(suffix), fs::path(db).concat(suffix));
+            if (hot) {
+                // Copied in the middle of a transaction that has written.
+                fill(*open, "a track", 500);
+                open->exec("PRAGMA synchronous = OFF; PRAGMA cache_size = 5;");
+                open->exec("BEGIN; UPDATE t SET name = 'unfinished ' || id, filler = hex(zeroblob(160));");
+            } else {
+                open->query("PRAGMA journal_mode = WAL;");
+                open->query("PRAGMA wal_autocheckpoint = 0;");
+                fill(*open, "in the log", 50);
+            }
+            for (const char *part : {"", suffix}) {
+                fs::copy_file(fs::path(work).concat(part), fs::path(db).concat(part));
             }
         }
+        const auto listed = [&] {
+            std::set<fs::path> names;
+            for (const auto &entry : fs::directory_iterator(db.parent_path())) {
+                names.insert(entry.path().filename());
+            }
+            return names;
+        };
+        const auto namesBefore = listed();
+        const auto timeBefore = std::pair{fs::last_write_time(db), fs::last_write_time(log)};
+        bool untouched = true;
         const std::string dbBefore = readFile(db);
         const std::string logBefore = readFile(log);
         int asked = 0;
@@ -1191,9 +1211,14 @@ void settledOnlyWithAYes(const Kind &kind)
         }
         const bool settled = settleSidecarsInPlace(db, why, &how, [&] {
             ++asked;
+            untouched = readFile(db) == dbBefore && readFile(log) == logBefore && listed() == namesBefore;
             return false;
         });
         fileIsUnreadableForTesting() = nullptr;
+        untouched = untouched && listed() == namesBefore
+                    && timeBefore == std::pair{fs::last_write_time(db), fs::last_write_time(log)};
+        expect(sidecarHasContent(log), what + "the log is one SQLite would act on");
+        expect(untouched, what + "the open wrote nothing, neither to them nor beside them");
         expect(!settled && asked == (unread ? 0 : 1), what + "not settled, asked " + std::to_string(asked) + " times: " + why);
         expect(how.busy && !how.mayHaveWritten, what + "to try again, and nothing was written");
         expect(!logBefore.empty() && readFile(db) == dbBefore && readFile(log) == logBefore, what + "both are as they were");

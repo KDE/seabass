@@ -472,7 +472,19 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
         // have it with no sharing. Left open: a write between that look and
         // SQLite's own lock, one while SQLite finds that it cannot read it,
         // and one between SQLite's close and the look in settled().
-        const auto stillSameOnceOpen = [&] { return since.mayGoOn() && !since.databaseHeldNow(); };
+        const auto stillSameOnceOpen = [&] {
+            if (!since.mayGoOn() || since.databaseHeldNow()) {
+                return false;
+            }
+            // SQLite empties or removes the logs it settles. Noted here, not
+            // before the open: that writes nothing, and a database SQLite
+            // never got into would count as one that may have been written,
+            // be waited for again and be said to hold what this wrote (#523).
+            for (const char *suffix : {"", "-wal", "-journal"}) {
+                noteMayBeWritten(pathToUtf8(beside(target, suffix)));
+            }
+            return true;
+        };
         const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
         while (true) {
             since.ask();
@@ -491,10 +503,6 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
                 }
                 SettleTry last;
                 std::optional<SinceLooked> beforeWait;
-                // SQLite empties or removes the logs it settles.
-                for (const char *suffix : {"", "-wal", "-journal"}) {
-                    noteMayBeWritten(pathToUtf8(beside(target, suffix)));
-                }
                 if (settleSidecarsInPlace(target, why, &last, stillSameOnceOpen, [&] {
                         if (!beforeWait) {
                             beforeWait.emplace(putBack);

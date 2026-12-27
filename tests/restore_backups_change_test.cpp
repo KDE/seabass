@@ -1025,6 +1025,52 @@ int main()
     }
     std::cout << "case 16g (a database saved around the settling of its log is left alone) OK\n";
 
+    // 16h. Another program takes a database with a log beside it to itself right
+    //      before SQLite opens it, and keeps it. SQLite never got in, so
+    //      nothing was written: the undo doesn't say it may have been, and the
+    //      rollback doesn't wait for that program again (#523).
+    {
+        const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_never_in");
+        const SavedStick saved(scratch.path);
+        const fs::path backupDir = scratch.path / "Seabass" / "backups";
+        const fs::path library = scratch.path / "Engine Library" / "Database2" / "m.db";
+        const std::string db = seabass::pathToUtf8(library);
+        const fs::path wal = pathFromUtf8(db + "-wal");
+        fs::create_directories(library.parent_path());
+        const auto run = [&db](const char *sql) {
+            sqlite3 *handle = nullptr;
+            sqlite3_open(db.c_str(), &handle);
+            sqlite3_db_config(handle, SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, 1, nullptr);
+            const bool ok = sqlite3_exec(handle, sql, nullptr, nullptr, nullptr) == SQLITE_OK;
+            sqlite3_close(handle);
+            return ok;
+        };
+        bool ok = run("CREATE TABLE t(x); INSERT INTO t VALUES ('before')");
+        const std::string id = FilesystemBackupStore(seabass::pathToUtf8(backupDir)).backup({db}, "engine-save").id;
+        ok = ok && run("PRAGMA journal_mode=WAL; INSERT INTO t VALUES ('after')") && seabass::infrastructure::sidecarHasContent(wal);
+        const std::string dbAfter = read(library);
+        const std::string walAfter = read(wal);
+        bool taken = false;
+        int rounds = 0;
+        FilesystemBackupStore::setSettleHooksForTesting([&](const std::string &file) { rounds += file == db ? 1 : 0; }, {}, false,
+                                                        [&](const std::string &file) { taken = taken || file == db; });
+        const auto held = [&](const std::string &file) { return taken && file == db; };
+        seabass::infrastructure::fileIsOpenForTesting() = held;
+        seabass::infrastructure::fileIsUnreadableForTesting() = held;
+        const SaveLoopResult result = runUndo(saved.pioneer, {{seabass::gui::pathToQString(backupDir), QString::fromStdString(id)}});
+        seabass::infrastructure::fileIsOpenForTesting() = nullptr;
+        seabass::infrastructure::fileIsUnreadableForTesting() = nullptr;
+        FilesystemBackupStore::setSettleHooksForTesting({}, {}, false);
+        if (!ok || !taken || read(library) != dbAfter || read(wal) != walAfter || rounds != 1
+            || !result.error.contains(QStringLiteral("another program has it open")) || result.error.contains(QStringLiteral("may still hold"))) {
+            std::cerr << "FAILED: case 16h: set up " << ok << ", taken " << taken << ", m.db " << (read(library) == dbAfter ? "as it was" : "CHANGED")
+                      << ", its log " << (read(wal) == walAfter ? "as it was" : "CHANGED") << ", put back in " << rounds
+                      << " rounds: " << result.error.toStdString() << std::endl;
+            return 1;
+        }
+        std::cout << "case 16h (a database SQLite never got into is not said to be written) OK\n";
+    }
+
     // 16d. What the undo wrote itself is nobody else's: one library in two
     //      backups goes back to the older. Nor is one another program only
     //      holds for a moment.
