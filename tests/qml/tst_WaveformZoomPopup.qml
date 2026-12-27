@@ -2644,7 +2644,8 @@ TestCase {
         const a = area(popup);
         tryVerify(() => a.mapToItem(popup.contentItem, 0, a.height).y <= popup.availableHeight, 2000,
                   "the popup grows to hold both: " + a.height + " in " + popup.availableHeight);
-        compare(lanes[0].height, lanes[1].height);
+        // An odd height leaves one of them a pixel more.
+        fuzzyCompare(lanes[0].height, lanes[1].height, 1, "as high as each other");
         tryVerify(() => tilesOf(lanes[0]).length > 0 && tilesOf(lanes[1]).length > 0, 2000, "tiles in both");
         for (const tile of tilesOf(lanes[0])) {
             compare(tile.look, "rekordbox-3band", "rekordbox's half in rekordbox's look");
