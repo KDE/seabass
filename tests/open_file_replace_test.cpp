@@ -1469,31 +1469,34 @@ int main()
         leftToThem(stick, result, "the Engine library", what);
     }
     // m.db held when the undo comes to it, and written: known before anything
-    // of it is put back (#500). The log the save left goes aside there too.
+    // of it is put back (#500). The log the save left goes aside there too,
+    // and without one it is no different.
     for (const bool carryOn : {false, true}) {
         for (const bool oneStep : {true, false}) {
-            for (const char *suffix : {"-wal", "-journal"}) {
+            for (const std::string left : {"-wal", "-journal", ""}) {
                 for (const bool theirOwn : {false, true}) {
                     const std::string what = std::string(carryOn ? "Carry On's put-back" : "Undo") + " finds m.db held" + (oneStep ? ", in one step, " : ", ")
-                                             + suffix + (theirOwn ? ", with a log of their own" : "");
+                                             + (left.empty() ? "no log" : left) + (theirOwn ? ", with a log of their own" : "");
                     std::optional<testing::OneTimeStep> step;
                     if (oneStep) {
                         step.emplace(1s);
                     }
                     const Stick stick("undo_finds_it_held");
-                    const fs::path log = pathFromUtf8(pathToUtf8(stick.db) + suffix);
+                    const fs::path log = pathFromUtf8(pathToUtf8(stick.db) + (left.empty() ? "-wal" : left));
                     // Two records: the undo puts export.pdb back first, and
                     // comes to m.db after that.
                     const SaveLoopResult saved = stick.save({change(stick.db, [&](SaveContext &) {
                         write(stick.db, "after");
-                        write(log, logBytes(log, "log after"));
+                        if (!left.empty()) {
+                            write(log, logBytes(log, "log after"));
+                        }
                         return ChangeOutcome::success();
                     })});
                     const SaveLoopResult later = stick.save({change(stick.pdb, [&](SaveContext &) {
                         write(stick.pdb, "after");
                         return ChangeOutcome::success();
                     })});
-                    check(saved.error.isEmpty() && later.error.isEmpty() && fs::exists(log) && read(stick.db) == "after",
+                    check(saved.error.isEmpty() && later.error.isEmpty() && fs::exists(log) == !left.empty() && read(stick.db) == "after",
                           what + ": saved first: " + saved.error.toStdString() + later.error.toStdString());
                     auto backups = saved.backups;
                     backups.insert(backups.end(), later.backups.begin(), later.backups.end());
