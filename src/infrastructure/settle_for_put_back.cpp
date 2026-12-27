@@ -72,6 +72,13 @@ public:
     SinceLooked(fs::path database, std::function<bool()> stickGone)
         : m_database(std::move(database)), m_stickGone(std::move(stickGone)), m_before(look())
     {
+        for (std::size_t i = 0; i < m_before.size(); ++i) {
+            const auto &stamp = m_before[i].stamp;
+            m_heldFirst.push_back(m_before[i].wasHeld()
+                                  || (stamp.present && !stamp.headRead && fileIsHeldOpen(pathToUtf8(whereIs(i)))));
+        }
+        // It may be let go of before the first question.
+        m_databaseWasHeld = m_heldFirst.front();
     }
 
     Since ask()
@@ -102,6 +109,26 @@ public:
     // Whether it is seen to have been written since. Not where it cannot be
     // told.
     bool databaseWritten() { return sinceOf(0, StickDatabaseStamp::fileStamp(m_database, 100)) == Since::Changed; }
+    // The logs still under their own names that are not of the database
+    // there now: another program held it with no sharing and wrote it, and
+    // the log is as it was before. One that program wrote is its own; one it
+    // held at the first look may be. A program that shares the database may
+    // still write to the log, so that one stays, too.
+    std::vector<fs::path> logsOfTheOlderOne()
+    {
+        std::vector<fs::path> logs;
+        if (!m_databaseWasHeld || !databaseWritten()) {
+            return logs;
+        }
+        for (std::size_t i = 1; i < m_before.size(); ++i) {
+            const fs::path log = beside(m_database, suffixOf(i));
+            if (whereIs(i) == log && sidecarHasContent(log) && !m_heldFirst[i] && m_before[i].stamp.looked
+                && sinceOf(i, lookAt(i)) == Since::Same) {
+                logs.push_back(log);
+            }
+        }
+        return logs;
+    }
     // `side` goes by the name `aside` from here on.
     void movedAside(const fs::path &side, const fs::path &aside)
     {
@@ -157,6 +184,7 @@ private:
         Since found = Since::Same;
         for (std::size_t i = 0; i < m_before.size(); ++i) {
             const Since one = sinceOf(i, lookAt(i));
+            m_databaseWasHeld = m_databaseWasHeld || (i == 0 && one == Since::Held);
             if (one == Since::Changed) {
                 return one;
             }
@@ -175,6 +203,8 @@ private:
     std::function<bool()> m_stickGone;
     bool m_wentMeanwhile = false;
     fs::path m_notLookedAt;
+    bool m_databaseWasHeld = false;  // at the first look, or when asked
+    std::vector<bool> m_heldFirst;   // at the first look
     std::vector<ContentStamp> m_before;  // last: look() reads the rest
 };
 
@@ -335,6 +365,16 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
             failure += ": " + since.notLookedAt();
             noteCouldNotLook();
         }
+        // While it was held nothing could be set aside (#492).
+        if (since.since == Since::Changed && !putBack.stickGone()) {
+            for (const fs::path &log : since.logsOfTheOlderOne()) {
+                std::error_code ec;
+                fs::rename(longPathSafe(log), longPathSafe(beside(log, SetAsideSuffix)), ec);
+                if (ec) {
+                    std::cerr << "put back: could not set " << pathToUtf8(log) << " aside: " << ec.message() << '\n';
+                }
+            }
+        }
         undoSetAside();
         return PutBackPrepared::Failed;
     };
@@ -417,6 +457,14 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
     if (since.refuses()) {
         return leftAsItIs();
     }
+    // The save watches the libraries while it waits, and may see the write
+    // first: the wait ends then with the last answer here still Held.
+    const auto refused = [&](bool ended) {
+        if (!ended && since.since == Since::Held) {
+            since.ask();
+        }
+        return since.refuses();
+    };
     // Looked at again: SQLite's attempt may have removed one already.
     for (const fs::path &side : sidecarsWithContent(target)) {
         const fs::path aside = beside(side, SetAsideSuffix);
@@ -429,7 +477,7 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
             fs::rename(longPathSafe(side), longPathSafe(aside), ec);
             return !ec;
         }, asked);
-        if (since.refuses()) {
+        if (refused(ended)) {
             return leftAsItIs();
         }
         if (!ended) {
@@ -452,7 +500,7 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
         fs::rename(longPathSafe(restored), longPathSafe(target), ec);
         return !ec;
     }, asked);
-    if (since.refuses()) {
+    if (refused(ended)) {
         return leftAsItIs();
     }
     if (!ended) {
