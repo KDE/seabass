@@ -414,6 +414,54 @@ void syncLeavesUnreadCommentCase()
     std::cout << "sync with an unread comment: nothing planned on it OK\n";
 }
 
+
+// The issue's comment: a damaged artwork row left the track without a
+// cover, unmarked, so Create Engine Library and new tracks in Sync went
+// without one, ticked and not counted. A track that names an artwork row
+// that does not read is marked; a whole read does not stop for it, and a
+// track whose cover reads is not marked.
+void artworkEntryCase(const fs::path &fixture, const fs::path &scratch)
+{
+    const fs::path stick = scratch / "artwork";
+    const fs::path pdb = copyFixture(fixture, stick);
+    {
+        PdbRowWriter writer(pathToUtf8(pdb));
+        auto broken = newTrack("d-art");
+        broken.artworkPath = "/PIONEER/Artwork/00001/zzartbroken.jpg";
+        (void)writer.addTrack(broken);
+        auto whole = newTrack("d-artwhole");
+        whole.artworkPath = "/PIONEER/Artwork/00001/zzartwhole.jpg";
+        (void)writer.addTrack(whole);
+        assert(writer.commit());
+    }
+    damageString(pdb, "/PIONEER/Artwork/00001/zzartbroken.jpg");
+
+    std::vector<domain::Track> tracks;
+    {
+        KaitaiRekordboxReader reader(pathToUtf8(stick / "PIONEER"));
+        try {
+            tracks = reader.readAll();
+        } catch (const std::exception &e) {
+            std::cerr << "stopped with: " << e.what() << "\n";
+            assert(false && "a damaged artwork row stops no read: the track says it");
+        }
+        assert(!reader.damage().any() && "no track entry was left out");
+    }
+    assert(tracks.size() == kFixtureTracks + 2);
+    const domain::Track *broken = byTitle(tracks, "d-art");
+    assert(broken && broken->artworkPath.empty());
+    assert(broken->artworkUnread && "a cover that does not read is marked, not taken for none");
+    assert(!broken->namesUnread && broken->artist == "Fine Artist");
+    const domain::Track *whole = byTitle(tracks, "d-artwhole");
+    assert(whole && !whole->artworkPath.empty() && !whole->artworkUnread);
+    for (const auto &t : tracks) {
+        if (t.title != "d-art") {
+            assert(!t.artworkUnread && "the other rows' covers read");
+        }
+    }
+    std::cout << "damaged artwork entry: the track is marked OK\n";
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -430,6 +478,7 @@ int main(int argc, char **argv)
     keyLookupCase(fixture, scratch);
     syncOffersNoRemovalCase(fixture, scratch);
     syncLeavesUnreadCommentCase();
+    artworkEntryCase(fixture, scratch);
     fs::remove_all(scratch);
     return 0;
 }
