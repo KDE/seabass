@@ -2213,13 +2213,19 @@ int main(int argc, char **argv)
         }
         {
             const fs::path other = otherStick("OTHERSTICK509twin", windows, windows);
-            const Exported done = exportFrom(other, "import_track_509twin");
-            if (!done.saved.error.contains(QStringLiteral("is not the one of"))) {
-                std::cerr << "twin: the import said: " << done.saved.error.toStdString() << "\n";
+            // APFS, NTFS and FAT take both spellings for one file, so no other
+            // track can be there.
+            if (fs::equivalent(other / pathFromUtf8(place.substr(1)), other / pathFromUtf8(windows.substr(1)))) {
+                std::cout << "case 22 twin NOT CHECKED here: this disk takes both spellings for one file\n";
+            } else {
+                const Exported done = exportFrom(other, "import_track_509twin");
+                if (!done.saved.error.contains(QStringLiteral("is not the one of"))) {
+                    std::cerr << "twin: the import said: " << done.saved.error.toStdString() << "\n";
+                }
+                assert(done.saved.error.contains(QStringLiteral("is not the one of")) && done.copied.empty()
+                       && "both spellings two files there: the analysis may be the other's, refused");
+                std::cout << "case 22 twin (both spellings two files on the other stick: refused) OK\n";
             }
-            assert(done.saved.error.contains(QStringLiteral("is not the one of")) && done.copied.empty()
-                   && "both spellings two files there: the analysis may be the other's, refused");
-            std::cout << "case 22 twin (both spellings two files on the other stick: refused) OK\n";
         }
     }
 
