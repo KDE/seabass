@@ -96,11 +96,13 @@
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/engine/engine_track_rows.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
+#include "infrastructure/fs_remove.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/paths/twin_names.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
@@ -790,6 +792,32 @@ int main(int argc, char **argv)
         }
     }
     std::cout << "case 7 (part of B not read, a file at a copy's place: warned, that row left out) OK\n";
+
+    // 7b. A file at the copy's place on B that this Mac lists and cannot
+    //     open, or A's own file one it cannot tell from another (#477): that
+    //     row is left out with the reason.
+    for (const bool onB : {true, false}) {
+        const std::string going = plan.going.front().filePath;
+        const fs::path doubted = onB ? b.root / pathFromUtf8(placeOf(going, a.root)) : pathFromUtf8(going);
+        infrastructure::doubtAboutNameForTesting = [&](const fs::path &path) {
+            return key(pathToUtf8(path)) == key(pathToUtf8(doubted))
+                ? infrastructure::nameTroubleCode(onB ? infrastructure::NameTrouble::Unopenable : infrastructure::NameTrouble::Twins)
+                : std::error_code();
+        };
+        PlaylistExportRequest request = requestFor(a, b, playlist, probe, tags);
+        PreparedPlaylistExport asked = prepare(request, b);
+        copyTheUnsure(request, asked, goingPlaces, static_cast<int>(plan.staying.size()), 0);
+        infrastructure::doubtAboutNameForTesting = nullptr;
+        const auto row = std::find_if(asked.rows.begin(), asked.rows.end(),
+                                      [&](const PlaylistExportRow &one) { return key(one.sourceFile) == key(going); });
+        require(row != asked.rows.end() && row->status == PlaylistExportRow::Status::LeftOut
+                    && row->reason.find(onB ? "the other stick has a file at /" : "cannot tell them apart") != std::string::npos
+                    && (!onB || row->reason.find("this Mac cannot open it") != std::string::npos),
+                "a name a Mac cannot open or tell: left out, and says so: "
+                    + (row == asked.rows.end() ? std::string("no row") : row->reason));
+        require(asked.leftOut == 1 && asked.staged, "the other copies are staged");
+    }
+    std::cout << "case 7b (a name a Mac cannot open on B, or cannot tell on A: that row left out) OK\n";
 
     // 8. A's libraries holding other tracks in the playlist: OneLibrary
     //    gets one more, the export follows export.pdb and says so.

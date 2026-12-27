@@ -263,6 +263,8 @@ Page {
     // not read: neither there nor missing.
     readonly property var uncheckedFiles: healthController.uncheckedFiles
     readonly property var unreadEntries: healthController.unreadEntries
+    // Files a Mac cannot tell from another, or cannot open (#477).
+    readonly property var namesInDoubt: healthController.namesInDoubt ?? []
     // Files that may be there, under a name with an accented letter written
     // another way than in the library (#501).
     readonly property var otherAccentForm: healthController.otherAccentForm
@@ -277,6 +279,9 @@ Page {
                       + root.uncheckedFiles[0] + ". Their tracks are left as they are.")
                 + " Check the stick, then scan again.");
         }
+        if (root.namesInDoubt.length > 0) {
+            parts.push(root.namesInDoubtSentence(root.namesInDoubt));
+        }
         const unread = root.unreadEntries.length;
         if (unread > 0) {
             parts.push(unread === 1
@@ -285,6 +290,12 @@ Page {
                   + root.unreadEntries[0] + ", then scan again.");
         }
         return parts.join(" ");
+    }
+
+    function namesInDoubtSentence(names) {
+        return (names.length === 1 ? "One file is left as it is, with its tracks. "
+                                   : names.length + " files are left as they are, with their tracks. The first: ")
+            + names[0] + ".";
     }
 
     // A function of the counts, so a test can read the wording (#501).

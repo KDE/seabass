@@ -51,6 +51,14 @@ bool removeEntry(const std::filesystem::path &target, std::string &failure);
 // for a name a library is to get. `listings` as in troubleWithNames().
 std::error_code doubtAboutName(const std::filesystem::path &target, NameListings *listings = nullptr);
 
+// The NameTrouble of a file a library names, or nothing: the Mac cannot tell it
+// from another file, or cannot open it although it is there (#477). Never
+// "missing", and nothing of it is to be removed, repaired or copied. A folder
+// that could not be read is no answer here: looking at the file says that.
+std::error_code nameTroubleAt(const std::string &utf8Path, NameListings *listings = nullptr);
+// The same, whether it is the second of the two.
+bool cannotOpenByName(const std::error_code &trouble);
+
 // Test seam, unset in the app: answers doubtAboutName() off a Mac, as a Mac
 // would for a name its FAT32 or exFAT keeps as one with another.
 inline std::function<std::error_code(const std::filesystem::path &)> doubtAboutNameForTesting;

@@ -33,6 +33,7 @@ struct TrackDeletePlan
     // row is in `entry`, and nothing goes (trackDeleteRefusal()).
     bool fileUnsure = false;
     bool twoFiles = false;  // and every spelling opens a file: no missing one to settle
+    bool cannotOpen = false;  // instead: this Mac cannot open the file (#477)
     QStringList unreadable;
 };
 

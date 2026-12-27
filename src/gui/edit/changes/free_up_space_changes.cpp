@@ -158,6 +158,11 @@ infrastructure::Presence keptAnalysisTrack(const QString &kind, const infrastruc
         return Presence::CannotTell;
     }
     if (looked.notThere()) {
+        // There, and this Mac cannot open it (#477).
+        if (const std::error_code trouble = infrastructure::nameTroubleAt(pathToUtf8(track))) {
+            *why = pathToUtf8(track) + ": " + trouble.message();
+            return Presence::CannotTell;
+        }
         // A Mac may have written the name as it lists it (#501).
         const auto other = infrastructure::paths::otherAccentForms(pathToUtf8(track), pathToUtf8(stickRoot), folders);
         if (!other.files.empty()) {

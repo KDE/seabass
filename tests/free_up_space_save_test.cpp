@@ -79,6 +79,7 @@
 
 #include <sqlite3.h>
 
+#include "infrastructure/fs_remove.hpp"
 #include "infrastructure/local/kept_engine_analysis_file.hpp"
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/progress_reporter.hpp"
@@ -99,6 +100,7 @@
 #include "infrastructure/cleanup/stray_file_scan.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/paths/twin_names.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "nothing_else_running.hpp"
 #include "progress_wait.hpp"
@@ -1032,6 +1034,45 @@ int main(int argc, char **argv)
         check(notes.contains(QStringLiteral("1 kept original analysis was left alone"))
                   && notes.contains(readable ? QStringLiteral("looped.mp3") : QStringLiteral("k1.tsv.gz")),
               what + "the summary names the file: " + notes.toStdString());
+    }
+
+    // Case 17b (#477): the kept original analysis of a track whose file this
+    // Mac lists and cannot open: the track is not gone, so the only copy stays.
+    {
+        const Stick stick = freshStick(scratch, "STICK17B");
+        const fs::path keptDir = seabass::infrastructure::paths::stickKeptRekordboxAnalysisDir(stick.root);
+        std::vector<seabass::gui::KeptAnalysisToRemove> entries;
+        for (const std::string name : {"closed", "gone"}) {
+            writeText(keptDir / (name + ".tsv.gz"), "entry");
+            writeText(keptDir / (name + ".seabass.tsv"), "record");
+            seabass::gui::KeptAnalysisToRemove remove;
+            remove.kind = QStringLiteral("rekordbox");
+            remove.gone = true;
+            remove.info.file = seabass::pathToUtf8(keptDir / (name + ".tsv.gz"));
+            remove.info.record = seabass::pathToUtf8(keptDir / (name + ".seabass.tsv"));
+            remove.info.bytes = 100;
+            remove.info.readable = true;
+            remove.info.trackFile = "/Contents/" + name + ".mp3";
+            entries.push_back(remove);
+        }
+        const QString pioneer = pathToQString(stick.pioneer);
+        auto change = std::make_shared<seabass::gui::RemoveKeptAnalysisChange>(pioneer, QString(), entries);
+        seabass::application::CancellationToken token;
+        seabass::application::NullProgressReporter quiet;
+        seabass::gui::SaveContext ctx(token, quiet, [](const QString &) {}, pioneer, QString());
+        seabass::infrastructure::doubtAboutNameForTesting = [](const fs::path &path) {
+            return path.filename() == "closed.mp3"
+                ? seabass::infrastructure::nameTroubleCode(seabass::infrastructure::NameTrouble::Unopenable)
+                : std::error_code();
+        };
+        const auto result = seabass::gui::runSaveLoop({change}, ctx);
+        seabass::infrastructure::doubtAboutNameForTesting = nullptr;
+        check(result.error.isEmpty(), "17b: no error: " + result.error.toStdString());
+        check(fs::exists(keptDir / "closed.tsv.gz") && fs::exists(keptDir / "closed.seabass.tsv"),
+              "17b: the kept analysis of a track this Mac cannot open stays");
+        check(!fs::exists(keptDir / "gone.tsv.gz"), "17b: that of a track that is gone goes");
+        const QString notes = result.notes.join(QLatin1Char('\n'));
+        check(notes.contains(QStringLiteral("closed.mp3: this Mac cannot open it")), "17b: the summary says why: " + notes.toStdString());
     }
 
 #if !defined(__APPLE__)

@@ -1551,6 +1551,11 @@ TestCase {
                      + "1. Rename or remove one of the two " + (Qt.platform.os === "osx" ? "on a Windows or Linux computer" : "on your computer") + ".\n"
                      + "2. Check the stick again, settle what Library Health lists as missing, and Save.\n"
                      + "3. Then delete the tracks."},
+            {tag: "one whose file this Mac cannot open",
+             plan: {libraries: ["Engine DJ"], going: 0, staying: 0, unsure: 1, cannotOpen: 1, withoutFile: 0, megabytes: 0},
+             headline: "Delete \"Peak\"? None of its tracks would go with it.",
+             detail: "The playlist is deleted from Engine DJ. 1 track stays on the stick: this Mac cannot open its file, "
+                     + "although its folder lists it. Library Health names it. Nothing changes until you Save."},
             {tag: "a library left alone",
              plan: {libraries: ["Engine DJ"], going: 2, staying: 0, withoutFile: 0, megabytes: 0,
                     leftAlone: "In rekordbox it is a folder, not a playlist, and it stays with everything in it."},

@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
+#include "infrastructure/fs_remove.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 
 #include "gui/unread_cues_text.hpp"
@@ -71,6 +72,7 @@
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/logging/file_operation_log.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
+#include "infrastructure/paths/twin_names.hpp"
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "infrastructure/rekordbox/rekordbox_cleanup_writer.hpp"
@@ -1071,6 +1073,7 @@ CleanupTaskResult runRescanTask(QString format, QString path, QString playlistNa
             return *plus;
         };
         std::vector<domain::DuplicateCleanupPlan> plans;
+        infrastructure::NameListings namesListed;
         for (const auto &group : groups) {
             // Removing a copy whose cues could not be read would lose them.
             const auto unread = std::find_if(group.tracks.begin(), group.tracks.end(),
@@ -1109,7 +1112,18 @@ CleanupTaskResult runRescanTask(QString format, QString path, QString playlistNa
             // Nor one that would keep a copy whose file is not there: a
             // copy removed may be the only one that plays (#434). Which
             // copy is kept is chosen by what the libraries say of each.
-            if (const KeptCopyFile kept = keptCopyFile(plan); kept != KeptCopyFile::Fine) {
+            std::string inDoubt;
+            const KeptCopyFile kept = keptCopyFile(plan, &inDoubt, &namesListed);
+            if (kept == KeptCopyFile::NameInDoubt) {
+                if (result.nameHeld.empty()) {
+                    result.firstNameInDoubt = inDoubt;
+                }
+                result.nameHeld.push_back(plan.survivor);
+                qInfo().noquote() << "Clean Up: not offering" << QString::fromStdString(plan.survivor.title) << ":"
+                                  << QString::fromStdString(inDoubt);
+                continue;
+            }
+            if (kept != KeptCopyFile::Fine) {
                 (kept == KeptCopyFile::Missing ? result.missingHeld : result.unreadableKeptHeld)
                     .push_back(plan.survivor);
                 qInfo().noquote() << "Clean Up: not offering" << QString::fromStdString(plan.survivor.title) << "("
@@ -1290,7 +1304,12 @@ CleanupTaskResult runManualMergeTask(QString format, QString path, QString sourc
         result.alignmentDecoding = infrastructure::audio::audioDecoding();
         alignment->save();
         auto plan = domain::DuplicateCleanupPlanner::plan(groups[0]);
-        if (const KeptCopyFile kept = keptCopyFile(plan); kept != KeptCopyFile::Fine) {
+        std::string inDoubt;
+        if (const KeptCopyFile kept = keptCopyFile(plan, &inDoubt); kept != KeptCopyFile::Fine) {
+            if (kept == KeptCopyFile::NameInDoubt) {
+                result.errorMessage = QStringLiteral("Both were left as they are. %1.").arg(QString::fromStdString(inDoubt));
+                return result;
+            }
             result.errorMessage = kept == KeptCopyFile::Missing
                 ? "The file of the track that would be kept is not on the stick, so both were left as they are. Deal "
                   "with the missing file in Library Health."
@@ -1763,6 +1782,13 @@ void CleanupController::onRescanFinished(CleanupTaskResult &&result)
         }
         m_audioComparisonNote += unreadableKeptText(result.unreadableKeptHeld);
     }
+    if (!result.nameHeld.empty()) {
+        if (!m_audioComparisonNote.isEmpty()) {
+            m_audioComparisonNote += QLatin1Char(' ');
+        }
+        m_audioComparisonNote += groupsNotOfferedText(result.nameHeld) + QStringLiteral(". ")
+            + QString::fromStdString(result.firstNameInDoubt) + QLatin1Char('.');
+    }
     if (!result.keptRowHeld.empty()) {
         if (!m_audioComparisonNote.isEmpty()) {
             m_audioComparisonNote += QLatin1Char(' ');
@@ -1784,7 +1810,7 @@ void CleanupController::onRescanFinished(CleanupTaskResult &&result)
     }
     m_groupsLeftOut = static_cast<int>(result.unreadCues.size() + result.unreadPaths.size()
                                        + result.spellingHeld.size() + result.missingHeld.size()
-                                       + result.unreadableKeptHeld.size() + result.keptRowHeld.size()
+                                       + result.unreadableKeptHeld.size() + result.nameHeld.size() + result.keptRowHeld.size()
                                        + result.strandingHeld.size());
     m_model.setPlans(std::move(result.plans));
     // Groups a library could not be compared for: offered, but not ticked,

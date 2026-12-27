@@ -16,8 +16,10 @@
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/library_consistency_controller.hpp"
+#include "infrastructure/fs_remove.hpp"
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/paths/twin_names.hpp"
 #include "hang_limit.hpp"
 #include "nothing_else_running.hpp"
 
@@ -155,6 +157,33 @@ int main(int argc, char **argv)
     fs::remove(stick.root / "Contents" / seabass::pathFromUtf8(Stored));
     scan();
     check(rowOf(listed) >= 0 && health.otherAccentForm().isEmpty(), "a new scan starts over");
+
+    // A file this Mac lists and cannot open, or cannot tell from another
+    // (#477): named with why, its entry neither missing nor to be repaired.
+    // With the file missing to every look, and with one there.
+    using seabass::infrastructure::NameTrouble;
+    for (const NameTrouble trouble : {NameTrouble::Unopenable, NameTrouble::Twins}) {
+        const bool twins = trouble == NameTrouble::Twins;
+        const std::string what = twins ? "one of two names a Mac takes for one: " : "a file a Mac cannot open: ";
+        if (twins) {
+            write(stick.root / "Contents" / seabass::pathFromUtf8(Listed));
+        }
+        seabass::infrastructure::doubtAboutNameForTesting = [&](const fs::path &path) {
+            return seabass::pathToUtf8(path) == listed ? seabass::infrastructure::nameTroubleCode(trouble) : std::error_code();
+        };
+        scan();
+        seabass::infrastructure::doubtAboutNameForTesting = nullptr;
+        const QStringList named = health.property("namesInDoubt").toStringList();
+        check(rowOf(listed) < 0 && health.property("issues").value<QAbstractItemModel *>()->rowCount() == before - 1,
+              what + "its entry is not listed as missing");
+        check(named.size() == 1 && named.value(0).startsWith(QString::fromStdString(listed) + QStringLiteral(": "))
+                  && named.value(0).contains(twins ? QStringLiteral("cannot tell them apart") : QStringLiteral("cannot open it")),
+              what + "named, with why: " + named.join(QStringLiteral("; ")).toStdString());
+        check(health.otherAccentForm().isEmpty() && health.uncheckedFiles().isEmpty(), what + "and as nothing else");
+    }
+    fs::remove(stick.root / "Contents" / seabass::pathFromUtf8(Listed));
+    scan();
+    check(rowOf(listed) >= 0 && health.property("namesInDoubt").toStringList().isEmpty(), "a new scan starts over again");
 
 #if !defined(__APPLE__)
     {

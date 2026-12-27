@@ -34,6 +34,7 @@
 #include "gui/backup_changelog_text.hpp"
 #include "gui/unsupported_schema.hpp"
 #include "infrastructure/cleanup/audio_file_walk.hpp"
+#include "infrastructure/fs_remove.hpp"
 #include "infrastructure/local/metadata_cache.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "domain/junk_cue.hpp"
@@ -53,6 +54,7 @@
 #include "infrastructure/engine/libdjinterop_engine_cleanup_writer.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
+#include "infrastructure/paths/twin_names.hpp"
 #include "infrastructure/rekordbox/rekordbox_cleanup_writer.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
@@ -1249,6 +1251,7 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
         std::vector<domain::Track> broken;
         infrastructure::paths::FolderNames folders;
         const std::string root = infrastructure::paths::stickRootForCatalogPath(pathToUtf8(pathFromQString(path)));
+        infrastructure::NameListings namesListed;
         std::set<std::string> named;
         for (const auto &t : tracks) {
             named.insert(infrastructure::paths::spellingBelowStickRoot(root, t.filePath).value_or(t.filePath));
@@ -1259,6 +1262,12 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
             // file consistency concern at all. See
             // domain::Track::streamingSource's own doc comment.
             if (!t.streamingSource.empty()) {
+                continue;
+            }
+            // A name this Mac cannot tell from another, or cannot open: no
+            // copy to repair from, and no row to repair or remove (#477).
+            if (const std::error_code trouble = infrastructure::nameTroubleAt(t.filePath, &namesListed)) {
+                result.namesInDoubt.push_back({t.filePath, trouble.message()});
                 continue;
             }
             // is_regular_file, via the shared rule: a directory at a
@@ -1739,6 +1748,7 @@ void LibraryConsistencyController::startScanChain(const QString &rekordboxPath, 
     m_damagedAnalysis.clear();
     emit damagedAnalysisChanged();
     m_uncheckedFiles.clear();
+    m_namesInDoubt.clear();
     m_otherAccentForm.clear();
     m_accentNames.clear();
     m_accentNamesError.clear();
@@ -2018,6 +2028,12 @@ void LibraryConsistencyController::onScanFinished(LibraryConsistencyScanResult &
             for (const auto &[file, why] : result.uncheckedFiles) {
                 m_uncheckedFiles.emplace(application::normalizedPathKey(file),
                                          QString::fromStdString(file + " (" + why + ")"));
+            }
+            emit uncheckedFilesChanged();
+        }
+        if (!result.namesInDoubt.empty()) {
+            for (const auto &[file, why] : result.namesInDoubt) {
+                m_namesInDoubt.emplace(file, QString::fromStdString(file + ": " + why));
             }
             emit uncheckedFilesChanged();
         }
@@ -3854,10 +3870,11 @@ void LibraryConsistencyController::deleteTracksInNoPlaylist(const QStringList &f
     QStringList leftOut;
     QStringList unsure;    // whose file cannot be told from another one (#473)
     QStringList twoFiles;  // the same, with both files there
+    QStringList cannotOpen;  // whose file this Mac cannot open (#477)
     for (const auto &t : m_noPlaylist.tracks) {
         if (wanted.count(t.filePath)) {
             if (t.fileUnsure) {
-                (t.twoFiles ? twoFiles : unsure) << QString::fromStdString(t.title.empty() ? t.filePath : t.title);
+                (t.cannotOpen ? cannotOpen : t.twoFiles ? twoFiles : unsure) << QString::fromStdString(t.title.empty() ? t.filePath : t.title);
                 continue;
             }
             if (changing.count(application::normalizedPathKey(t.filePath)) != 0) {
@@ -3900,6 +3917,15 @@ void LibraryConsistencyController::deleteTracksInNoPlaylist(const QStringList &f
                                     "2. Check the stick again, then delete the tracks.\n"
                                     "You can also delete them in rekordbox or Engine DJ, where the library was made.")
                          .arg(unsure.size()));
+    }
+    if (!cannotOpen.isEmpty()) {
+        leftOutWords += (leftOutWords.isEmpty() ? QString() : QStringLiteral("\n"))
+            + (cannotOpen.size() == 1 ? QStringLiteral("\"%1\" stays: ").arg(cannotOpen.front())
+                                      : QStringLiteral("%1 tracks stay, the first of them \"%2\": ")
+                                            .arg(cannotOpen.size())
+                                            .arg(cannotOpen.front()))
+            + QString::fromStdString(infrastructure::nameTroubleCode(infrastructure::NameTrouble::Unopenable).message())
+            + QLatin1Char('.');
     }
     // Renamed or removed, a file leaves an entry pointing at nothing, which
     // would count as the other file's: that is settled before the delete.
@@ -3976,6 +4002,15 @@ QStringList LibraryConsistencyController::uncheckedFiles() const
     QStringList out;
     for (const auto &[key, file] : m_uncheckedFiles) {
         out << file;
+    }
+    return out;
+}
+
+QStringList LibraryConsistencyController::namesInDoubt() const
+{
+    QStringList out;
+    for (const auto &[path, said] : m_namesInDoubt) {
+        out << said;
     }
     return out;
 }

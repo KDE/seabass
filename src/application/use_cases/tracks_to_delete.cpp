@@ -14,8 +14,10 @@
 
 #include "application/path_key.hpp"
 #include "domain/track_matching.hpp"
+#include "infrastructure/fs_remove.hpp"
 #include "infrastructure/paths/presence.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/paths/twin_names.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
 namespace seabass::application
@@ -81,6 +83,7 @@ public:
     FileKeys(const std::vector<domain::PlaylistCatalog> &catalogs, const SameFile &same, const std::function<void()> &stop)
     {
         std::unordered_map<std::string, std::vector<std::string>> spelled;
+        infrastructure::NameListings namesListed;
         for (const domain::PlaylistCatalog &catalog : catalogs) {
             for (const domain::Track &row : catalog.tracks) {
                 if (stop) {
@@ -92,6 +95,12 @@ public:
                 const std::string key = normalizedPathKey(row.filePath);
                 m_keys.emplace(row.filePath, key);
                 spelled[key].push_back(row.filePath);
+                // One spelling is enough for this: a Mac may open another
+                // file by it, or none (#477).
+                if (const std::error_code trouble = infrastructure::nameTroubleAt(row.filePath, &namesListed)) {
+                    const bool closed = infrastructure::cannotOpenByName(trouble);
+                    m_unsure.emplace(key, Unsure{!closed, closed});
+                }
             }
         }
         // Each library's own paths of a key spelled in more than one way.
@@ -111,7 +120,7 @@ public:
         }
         infrastructure::paths::FolderNames folders;
         for (auto &[key, spellings] : spelled) {
-            if (spellings.size() < 2) {
+            if (spellings.size() < 2 || m_unsure.count(key) > 0) {
                 continue;
             }
             if (stop) {
@@ -119,7 +128,7 @@ public:
             }
             const std::vector<SpelledFile> told = tellApartToDelete(spellings, same, folders);
             if (anyUnsure(told) || anyMayBeTwoFiles(byLibrary[key], spellings, told, same, folders)) {
-                m_unsure.emplace(key, allThere(spellings, folders));
+                m_unsure.emplace(key, Unsure{allThere(spellings, folders), false});
                 continue;
             }
             bool several = false;
@@ -144,7 +153,8 @@ public:
             const std::string &own = m_keys.at(track.filePath);
             if (const auto unsure = m_unsure.find(own); unsure != m_unsure.end()) {
                 track.fileUnsure = true;
-                track.twoFiles = unsure->second;
+                track.twoFiles = unsure->second.twoFiles;
+                track.cannotOpen = unsure->second.cannotOpen;
             }
             const auto several = m_several.find(own.substr(0, own.find('\n')));
             if (several == m_several.end()) {
@@ -160,7 +170,12 @@ public:
 
 private:
     std::unordered_map<std::string, std::string> m_keys;  // by path
-    std::map<std::string, bool> m_unsure;  // the keys in doubt, and allThere()
+    struct Unsure
+    {
+        bool twoFiles = false;  // allThere()
+        bool cannotOpen = false;
+    };
+    std::map<std::string, Unsure> m_unsure;  // the keys in doubt
     std::map<std::string, std::vector<std::string>> m_several;  // the spellings of a key naming several files
 };
 
@@ -206,7 +221,8 @@ bool mayBeTwoFiles(const std::vector<std::string> &paths, const SameFile &same, 
 
 std::optional<std::vector<std::string>> spellingsOfOtherFiles(const std::string &path,
                                                               const std::vector<std::vector<std::string>> &spellings,
-                                                              const SameFile &same, bool *twoFiles)
+                                                              const SameFile &same, bool *twoFiles,
+                                                              bool *cannotOpen)
 {
     std::vector<std::string> distinct{path};
     for (const std::vector<std::string> &library : spellings) {
@@ -214,6 +230,19 @@ std::optional<std::vector<std::string>> spellingsOfOtherFiles(const std::string 
             if (std::find(distinct.begin(), distinct.end(), spelling) == distinct.end()) {
                 distinct.push_back(spelling);
             }
+        }
+    }
+    infrastructure::NameListings namesListed;
+    for (const std::string &spelling : distinct) {
+        if (const std::error_code trouble = infrastructure::nameTroubleAt(spelling, &namesListed)) {
+            const bool closed = infrastructure::cannotOpenByName(trouble);
+            if (twoFiles) {
+                *twoFiles = !closed;
+            }
+            if (cannotOpen) {
+                *cannotOpen = closed;
+            }
+            return std::nullopt;
         }
     }
     std::vector<std::string> others;

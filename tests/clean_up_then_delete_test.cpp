@@ -36,6 +36,7 @@
 #include <string>
 #include <vector>
 
+#include "infrastructure/fs_remove.hpp"
 #include "infrastructure/paths/track_path_hook.hpp"
 #include "application/use_cases/scan_library.hpp"
 #include "fixture_copy.hpp"
@@ -48,6 +49,7 @@
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
+#include "infrastructure/paths/twin_names.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
@@ -684,6 +686,70 @@ void keptFileNotOffered(const fs::path &scratch, bool unreadable)
              + controller.errorMessage().toStdString());
     }
     std::cout << what << " is not planned by hand either OK\n";
+}
+
+// #477: a file of the group, the kept one or the copy, that a Mac cannot open
+// or cannot tell from another: not offered, not planned by hand, and left at
+// Save when the doubt comes later.
+void nameInDoubtNotOffered(const fs::path &scratch, bool twins, bool keptOne)
+{
+    namespace infra = seabass::infrastructure;
+    const std::string what = std::string(twins ? "two names a Mac takes for one, " : "a name a Mac cannot open, ")
+        + (keptOne ? "the kept copy's" : "the other copy's");
+    const std::string said = twins ? "cannot tell them apart" : "this Mac cannot open it";
+    const fs::path stick = fs::canonical(scratch) / (std::string("STICK-doubt") + (twins ? "-twins" : "") + (keptOne ? "-kept" : ""));
+    const seabass::domain::Track original = stickWithOneTrack(stick);
+    // One that cannot be opened reads as no file at all.
+    plantKeptAndCopy(stick, original, {"kept.mp3", "", !twins && keptOne ? "" : "kept.mp3"});
+    const std::string doubted = keptOne ? "kept.mp3" : "other copy.mp3";
+    const auto doubt = [&] {
+        infra::doubtAboutNameForTesting = [=](const fs::path &path) {
+            return path.filename() == doubted
+                ? infra::nameTroubleCode(twins ? infra::NameTrouble::Twins : infra::NameTrouble::Unopenable)
+                : std::error_code();
+        };
+    };
+    doubt();
+    expectHeld(stick, what, doubted + ": ");
+    {
+        CleanupController controller;
+        planByHand(controller, stick, what);
+        if (!controller.plansModel()->plans().empty()
+            || !controller.errorMessage().contains(QString::fromStdString(said))) {
+            fail(what + ": picked by hand: " + controller.errorMessage().toStdString());
+        }
+    }
+    infra::doubtAboutNameForTesting = nullptr;
+    if (!twins && keptOne) {
+        plant(stick / "Contents" / "spellings" / "kept.mp3", 4000000);
+    }
+    const fs::path pioneer = stick / "PIONEER";
+    const fs::path copy = stick / "Contents" / "spellings" / "other copy.mp3";
+    auto *registry = EditSessionRegistry::instance();
+    auto *session = registry->openSession(registry->libraryIdForPath(pathToQString(pioneer)), QStringLiteral("STICK"),
+                                          pathToQString(pioneer), pathToQString(stick / "Engine Library"));
+    QSignalSpy saved(session, &LibraryEditSession::saveFinished);
+    CleanupController controller;
+    controller.scan(QStringLiteral("rekordbox"), pathToQString(pioneer));
+    waitIdle(controller);
+    if (controller.plansModel()->plans().size() != 1) {
+        fail(what + ": without the doubt the group is not offered: " + controller.audioComparisonNote().toStdString());
+    }
+    controller.setAllIncluded(true);
+    controller.apply();
+    const std::string before = catalogsNaming(stick, copy);
+    doubt();
+    session->save();
+    const QVariantMap summary = waitForSave(saved);
+    waitIdle(controller);
+    infra::doubtAboutNameForTesting = nullptr;
+    const std::string notes = summary.value(QStringLiteral("notes")).toString().toStdString();
+    if (catalogsNaming(stick, copy) != before || spelledRows(stick).size() != 2
+        || listed(controller, stick).count("Contents/spellings/other copy.mp3") != 0
+        || notes.find("\"Spelled track\" was left as it was") == std::string::npos || notes.find(said) == std::string::npos) {
+        fail(what + ": the save: " + notes);
+    }
+    std::cout << what << " is left alone OK\n";
 }
 
 // #444: the scan asks OneLibrary about the copy each group would keep on a
@@ -1584,6 +1650,11 @@ int main(int argc, char **argv)
     thirdSpellingOffered(scratch);
     keptFileNotOffered(scratch, false);
     keptFileNotOffered(scratch, true);
+    for (const bool twins : {false, true}) {
+        for (const bool keptOne : {false, true}) {
+            nameInDoubtNotOffered(scratch, twins, keptOne);
+        }
+    }
     scanLeavesTheStickAlone(scratch);
     stillOffered(scratch, true);
     stillOffered(scratch, false);

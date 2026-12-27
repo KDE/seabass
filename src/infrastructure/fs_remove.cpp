@@ -96,6 +96,21 @@ std::error_code doubtAboutName([[maybe_unused]] const fs::path &target, [[maybe_
 #endif
 }
 
+std::error_code nameTroubleAt(const std::string &utf8Path, NameListings *listings)
+{
+    try {
+        const std::error_code doubt = doubtAboutName(fromUtf8(utf8Path), listings);
+        return doubt.category() == nameTroubleCategory() ? doubt : std::error_code();
+    } catch (const std::exception &) {
+        return {};  // a path that is not UTF-8
+    }
+}
+
+bool cannotOpenByName(const std::error_code &trouble)
+{
+    return trouble == nameTroubleCode(NameTrouble::Unopenable);
+}
+
 bool removeEntry(const fs::path &target, std::string &failure)
 {
     const fs::path prefixed = longPathSafe(target);

@@ -332,6 +332,10 @@ struct CleanupTaskResult
     // is not there, or could not be read (keptCopyFile(), #434).
     std::vector<domain::Track> missingHeld;
     std::vector<domain::Track> unreadableKeptHeld;
+    // Of each group with a file a Mac cannot tell by name or cannot open, the
+    // copy it would keep, and the first such file with why (#477).
+    std::vector<domain::Track> nameHeld;
+    std::string firstNameInDoubt;
     // Of each group held back for OneLibrary's entry of the copy it would
     // keep, that copy and what OneLibrary said (keptRowInPlusFor(), #444).
     std::vector<std::pair<domain::Track, infrastructure::onelibrary::KeptRowInPlus>>

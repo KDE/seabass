@@ -26,7 +26,8 @@ namespace seabass::application
 // also where the stick has a second file of the key that no library names,
 // and where one library lists two tracks of the key and a file is missing
 // (mayBeTwoFiles()).
-// The stick is asked only about keys spelled in more than one way. `stop`
+// The stick is asked only about keys spelled in more than one way, and on a
+// Mac about each accented name (infrastructure::nameTroubleAt()). `stop`
 // may throw to end it.
 domain::NoPlaylistScan tracksInNoPlaylist(const std::vector<domain::PlaylistCatalog> &catalogs, const SameFile &same = {},
                                           const std::function<void()> &stop = {});
@@ -44,10 +45,13 @@ domain::PlaylistTracksDeletion playlistTracksDeletion(const std::vector<domain::
 // key that no library names; `twoFiles` is then set where every spelling
 // opens a file (TrackInNoPlaylist::twoFiles). `spellings` holds each
 // library's own, for mayBeTwoFiles(). The stick is asked only when one is
-// spelled another way than `path`.
+// spelled another way than `path`. nullopt also where a Mac cannot tell a
+// file from another by its name (`twoFiles`) or cannot open it (`cannotOpen`,
+// #477).
 std::optional<std::vector<std::string>> spellingsOfOtherFiles(const std::string &path,
                                                               const std::vector<std::vector<std::string>> &spellings,
-                                                              const SameFile &same = {}, bool *twoFiles = nullptr);
+                                                              const SameFile &same = {}, bool *twoFiles = nullptr,
+                                                              bool *cannotOpen = nullptr);
 
 // Whether `paths`, rows of ONE library under one normalizedPathKey, may name
 // two files although at most one is there: two of them write an accent in

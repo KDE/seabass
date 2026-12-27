@@ -192,7 +192,8 @@ void alikeWithoutAFile()
     require(askAboutAlike(row, "", choices), "B's song alike without a file: the question is open");
     require(row.status == PlaylistExportRow::Status::Unsure && !row.answered && row.candidates.empty(),
             "the row is Unsure, unanswered, with no candidate");
-    require(row.reason.find("file is not there") != std::string::npos, "the reason says B's file is gone");
+    require(row.reason.find("its file is missing there or cannot be opened") != std::string::npos,
+            "the reason says B's file is gone, or that a Mac cannot open it (#477)");
 
     choices.unsure["/a/Contents/x.mp3"] = "";
     row = PlaylistExportRow{};

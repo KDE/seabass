@@ -15,6 +15,11 @@
 #include "gui/edit/pending_change.hpp"
 #include "infrastructure/onelibrary/kept_row_in_plus.hpp"
 
+namespace seabass::infrastructure
+{
+struct NameListings;
+}
+
 namespace seabass::infrastructure::onelibrary
 {
 class OneLibraryCueWriter;
@@ -26,8 +31,11 @@ namespace seabass::gui
 // What the files say of carrying a plan out (#434): not while the copy it keeps
 // has no file and a copy it removes may still be the one that plays. With
 // every file gone there is nothing to lose, and the plan is Fine.
-enum class KeptCopyFile { Fine, Missing, CannotTell };
-KeptCopyFile keptCopyFile(const domain::DuplicateCleanupPlan &plan);
+// NameInDoubt: a Mac cannot tell a copy's file from another by its name, or
+// cannot open it (#477); `inDoubt` then says which and why.
+enum class KeptCopyFile { Fine, Missing, CannotTell, NameInDoubt };
+KeptCopyFile keptCopyFile(const domain::DuplicateCleanupPlan &plan, std::string *inDoubt = nullptr,
+                          infrastructure::NameListings *listings = nullptr);
 
 // A plan the scan could not fold into files (a library unreadable then) on a
 // rekordbox or OneLibrary page of a stick with OneLibrary: nothing tells what

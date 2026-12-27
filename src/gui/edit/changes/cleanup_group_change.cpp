@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
+#include "infrastructure/fs_remove.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "gui/edit/changes/cleanup_group_change.hpp"
 
@@ -361,8 +362,19 @@ bool writesToCatalog(const domain::DuplicateCleanupPlan &plan)
 // A plan that writes to no catalog backs nothing up. It is a line in the
 // pending-deletion manifest and nothing else, so declaring files for it
 // would have Undo restore files this save never touched.
-KeptCopyFile keptCopyFile(const domain::DuplicateCleanupPlan &plan)
+KeptCopyFile keptCopyFile(const domain::DuplicateCleanupPlan &plan, std::string *inDoubt,
+                          infrastructure::NameListings *listings)
 {
+    const auto doubted = [&](const domain::Track &copy) {
+        const std::error_code trouble = infrastructure::nameTroubleAt(copy.filePath, listings);
+        if (trouble && inDoubt) {
+            *inDoubt = copy.filePath + ": " + trouble.message();
+        }
+        return static_cast<bool>(trouble);
+    };
+    if (doubted(plan.survivor) || std::any_of(plan.toRemove.begin(), plan.toRemove.end(), doubted)) {
+        return KeptCopyFile::NameInDoubt;
+    }
     const auto look = [](const std::string &utf8Path) {
         try {
             return infrastructure::lookAt(pathFromUtf8(utf8Path));
@@ -573,13 +585,20 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
 
     // Looked at again, before anything of the group is recorded or written:
     // the file may have gone since the scan (#434).
-    const KeptCopyFile kept = keptCopyFile(plan);
+    std::string inDoubt;
+    const KeptCopyFile kept = keptCopyFile(plan, &inDoubt);
     m_keptFileHeld = kept != KeptCopyFile::Fine;
     m_keptRowHeld = false;
     m_keptFilesDamaged = false;
     if (m_keptFileHeld) {
         const QString title = QString::fromStdString(
             plan.survivor.title.empty() ? plan.survivor.filename : plan.survivor.title);
+        if (kept == KeptCopyFile::NameInDoubt) {
+            ctx.addSummaryNote(QStringLiteral("\"%1\" was left as it was, so none of its copies was removed. %2.")
+                                   .arg(title, QString::fromStdString(inDoubt)));
+            ctx.log().record("cleanup: left the group alone, " + inDoubt);
+            return ChangeOutcome::leaveAlone();
+        }
         ctx.addSummaryNote(
             (kept == KeptCopyFile::Missing
                  ? QStringLiteral("\"%1\" was left as it was: the file of the copy that would be kept is not on the "

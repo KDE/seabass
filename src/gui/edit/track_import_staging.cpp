@@ -276,6 +276,12 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
             } else if (std::filesystem::symlink_status(infrastructure::longPathSafe(place), ec).type() != std::filesystem::file_type::not_found) {
                 leave("/" + entry.destination + " is on the stick already");
                 continue;
+            } else if (const std::error_code trouble =
+                           infrastructure::nameTroubleAt(pathToUtf8(place), &namesListed)) {
+                // There, and this Mac cannot open it: the copy would be a
+                // second file of its name (#477).
+                leave("/" + entry.destination + " is on the stick already: " + trouble.message());
+                continue;
             }
             // And every folder on the way has to be one, or be free: a
             // file where a folder goes reads as "nothing there" for what

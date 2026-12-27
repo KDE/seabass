@@ -23,7 +23,9 @@
 #include "gui/edit/track_delete_plan.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/stick_catalogs.hpp"
+#include "infrastructure/fs_remove.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/paths/twin_names.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "engine_change_fixture.hpp"
 #include "scratch_path.hpp"
@@ -226,6 +228,17 @@ int main(int argc, char **argv)
                                     .arg(QLatin1String(infrastructure::paths::RenameTwinWhere)), true);
         std::cout << "case 5 (a third spelling beside a file no library names) OK\n";
     }
+
+    // A file this Mac cannot open, or cannot tell from another (#477).
+    for (const auto trouble : {infrastructure::NameTrouble::Unopenable, infrastructure::NameTrouble::Twins}) {
+        const bool closed = trouble == infrastructure::NameTrouble::Unopenable;
+        infrastructure::doubtAboutNameForTesting = [&](const fs::path &) { return infrastructure::nameTroubleCode(trouble); };
+        const TrackDeletePlan plan = reader.plan(file);
+        infrastructure::doubtAboutNameForTesting = nullptr;
+        require(plan.fileUnsure && plan.cannotOpen == closed && plan.twoFiles == !closed, "the plan says which");
+        requireRefusal(plan, closed ? QStringLiteral("this Mac cannot open it") : QStringLiteral("Rename or remove one of them"), true);
+    }
+    std::cout << "case 5b (a name a Mac cannot open, or takes for another's) OK\n";
 
     // A library that cannot be read: named, and nothing goes.
     {

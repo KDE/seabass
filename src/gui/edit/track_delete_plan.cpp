@@ -13,6 +13,7 @@
 #include "application/use_cases/tracks_to_delete.hpp"
 #include "gui/stick_catalogs.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/paths/twin_names.hpp"
 
 namespace seabass::gui
 {
@@ -50,7 +51,8 @@ TrackDeletePlan planTrackDelete(const QString &rekordboxPath, const QString &eng
             }
         }
     }
-    const auto others = application::spellingsOfOtherFiles(plan.entry.filePath, spellings, {}, &plan.twoFiles);
+    const auto others = application::spellingsOfOtherFiles(plan.entry.filePath, spellings, {}, &plan.twoFiles,
+                                                           &plan.cannotOpen);
     plan.fileUnsure = !others;
     plan.entry.otherFiles = others.value_or(std::vector<std::string>());
     for (const Library &library : libraries) {
@@ -115,6 +117,11 @@ QString trackDeleteRefusal(const TrackDeletePlan &plan, const QString &title)
         return QStringLiteral("\"%1\" is not deleted: it is a streaming track, with no file on this stick. Take it out of "
                               "its playlists instead.")
             .arg(title);
+    }
+    if (plan.fileUnsure && plan.cannotOpen) {
+        return QStringLiteral("\"%1\" is not deleted: %2.")
+            .arg(title, QString::fromStdString(
+                            infrastructure::nameTroubleCode(infrastructure::NameTrouble::Unopenable).message()));
     }
     if (plan.fileUnsure && plan.twoFiles) {
         return QStringLiteral("\"%1\" is not deleted: two files on the stick have almost the same name, and Seabass "

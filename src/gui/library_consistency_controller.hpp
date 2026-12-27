@@ -371,6 +371,9 @@ struct LibraryConsistencyScanResult
     std::vector<DamagedAnalysisTrack> damagedAnalysis;
     // Track files that could not be looked at, each with why.
     std::vector<std::pair<std::string, std::string>> uncheckedFiles;
+    // Track files whose name a Mac cannot tell from another or cannot open
+    // (#477), each with why.
+    std::vector<std::pair<std::string, std::string>> namesInDoubt;
     // Rows no file answers to while the stick has one that differs only in
     // how an accented letter is written (#501): not called missing.
     std::vector<domain::Track> otherAccentForm;
@@ -607,6 +610,10 @@ private:
     // Track files the scan could not look at, one "<path> (<why>)" each.
     // Their rows are in no finding: whether the file is there is unknown.
     Q_PROPERTY(QStringList uncheckedFiles READ uncheckedFiles NOTIFY uncheckedFilesChanged)
+    // Track files a Mac cannot tell from another by name, or cannot open
+    // although they are there (#477), one "<path>: <why>" each. Their rows are
+    // in no finding.
+    Q_PROPERTY(QStringList namesInDoubt READ namesInDoubt NOTIFY uncheckedFilesChanged)
     // Paths a library spells with an accented letter written another way
     // than the stick does (#501), one per file. Their rows are in no finding:
     // the file may well be there, so nothing may offer to remove them.
@@ -806,6 +813,7 @@ public:
     QVariantList cueTableRows() const;
     QVariantList damagedAnalysisTracks() const;
     QStringList uncheckedFiles() const;
+    QStringList namesInDoubt() const;
     QStringList otherAccentForm() const;
     QVariantList accentNames() const;
     QString accentNamesError() const { return m_accentNamesError; }
@@ -1167,6 +1175,7 @@ private:
     QString m_cueTablesError;
     std::map<std::string, DamagedAnalysisTrack> m_damagedAnalysis;  // by path key
     std::map<std::string, QString> m_uncheckedFiles;                // by path key, "<path> (<why>)"
+    std::map<std::string, QString> m_namesInDoubt;                  // by path, "<path>: <why>"
     std::vector<domain::Track> m_otherAccentForm;                   // the legs' rows so far (#501)
     std::vector<application::AccentRespelling> m_accentNames;
     QString m_accentNamesError;

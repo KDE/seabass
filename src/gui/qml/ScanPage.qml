@@ -2719,6 +2719,8 @@ Page {
         property int unsure: 0
         // Of those, the ones with two files there: none is missing.
         property int twoFiles: 0
+        // And those whose file this Mac cannot open (#477).
+        property int cannotOpen: 0
         property int withoutFile: 0
         property int megabytes: 0
         // Where it stays (a folder of its name, or an Engine playlist
@@ -2752,7 +2754,13 @@ Page {
                 lines.push(staying === 1 ? qsTr("1 track stays on the stick: another playlist holds it.")
                                          : qsTr("%1 tracks stay on the stick: other playlists hold them.").arg(staying));
             }
-            const missing = unsure - twoFiles;
+            if (cannotOpen > 0) {
+                lines.push(cannotOpen === 1
+                    ? qsTr("1 track stays on the stick: this Mac cannot open its file, although its folder lists it. Library Health names it.")
+                    : qsTr("%1 tracks stay on the stick: this Mac cannot open their files, although their folders list them. Library Health names them.")
+                        .arg(cannotOpen));
+            }
+            const missing = unsure - twoFiles - cannotOpen;
             if (missing > 0) {
                 lines.push(missing === 1
                     ? qsTr("1 track stays on the stick: there may be more than one file of its name, with other accents or capitals, and Seabass cannot tell which one each library means. To delete it too, copy a missing file back to its folder or settle it in Library Health, then check the stick again.")
@@ -3101,6 +3109,7 @@ Page {
             deleteWithTracksDialog.staying = plan.staying ?? 0;
             deleteWithTracksDialog.unsure = plan.unsure ?? 0;
             deleteWithTracksDialog.twoFiles = plan.twoFiles ?? 0;
+            deleteWithTracksDialog.cannotOpen = plan.cannotOpen ?? 0;
             deleteWithTracksDialog.withoutFile = plan.withoutFile ?? 0;
             deleteWithTracksDialog.megabytes = plan.megabytes ?? 0;
             deleteWithTracksDialog.leftAlone = plan.leftAlone ?? "";

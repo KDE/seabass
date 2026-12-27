@@ -103,6 +103,18 @@ TestCase {
         tryCompare(page.consistencyController, "busy", false);
     }
 
+    // A file a Mac cannot open, or cannot tell from another, is named with
+    // why and never called missing (#477).
+    function test_aNameInDoubtIsNotMissing() {
+        const page = createTemporaryObject(pageComponent, testCase);
+        const one = page.namesInDoubtSentence(["/stick/Contents/a.mp3: this Mac cannot open it"]);
+        compare(one, "One file is left as it is, with its tracks. /stick/Contents/a.mp3: this Mac cannot open it.");
+        const two = page.namesInDoubtSentence(["/stick/Contents/a.mp3: this Mac cannot open it", "/stick/Contents/b.mp3: x"]);
+        compare(two, "2 files are left as they are, with their tracks. The first: "
+                + "/stick/Contents/a.mp3: this Mac cannot open it.");
+        tryCompare(page.consistencyController, "busy", false);
+    }
+
     // The repair takes the stick away and brings it back on purpose, and
     // the window asks the page in front whether that is expected before it
     // says "USB stick removed" -- a scary message to get for the middle of

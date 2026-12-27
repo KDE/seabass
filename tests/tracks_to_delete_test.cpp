@@ -8,7 +8,9 @@
 // every disk runs all of it.
 
 #include "application/use_cases/tracks_to_delete.hpp"
+#include "infrastructure/fs_remove.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/paths/twin_names.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "scratch_path.hpp"
 
@@ -237,6 +239,32 @@ int main()
         const std::string gone = pathToUtf8(folder / "gone.mp3");
         require(application::spellingsOfOtherFiles(gone, {{gone}, {composed}}, saying(true)) == Others{}, "one that opens nothing goes with the only file");
         require(!application::spellingsOfOtherFiles(gone, {{composed, decomposed}}, saying(false)), "beside two files it is not known");
+    }
+    // A name a Mac cannot open or cannot tell from another is in doubt, all
+    // libraries spelling it alike (#477).
+    for (const auto trouble : {infrastructure::NameTrouble::Unopenable, infrastructure::NameTrouble::Twins}) {
+        const bool closed = trouble == infrastructure::NameTrouble::Unopenable;
+        const std::string what = closed ? "cannot be opened: " : "one of two: ";
+        const std::string plain = pathToUtf8(folder / "plain.mp3");
+        infrastructure::doubtAboutNameForTesting = [&](const fs::path &path) {
+            return pathToUtf8(path) == composed ? infrastructure::nameTroubleCode(trouble) : std::error_code();
+        };
+        const std::vector<domain::PlaylistCatalog> alike{
+            {"rekordbox", {row("rekordbox", composed, "Accent"), row("rekordbox", plain, "Plain")}},
+            {"engine", {row("engine", composed, "Accent")}}};
+        const auto scan = application::tracksInNoPlaylist(alike, saying(true));
+        require(scan.tracks.size() == 2, what + "both tracks are listed");
+        for (const auto &track : scan.tracks) {
+            const bool accent = track.filePath == composed;
+            require(track.fileUnsure == accent && track.cannotOpen == (accent && closed) && track.twoFiles == (accent && !closed),
+                    what + "only the one is in doubt, and how");
+        }
+        bool twoFiles = false;
+        bool cannotOpen = false;
+        require(!application::spellingsOfOtherFiles(composed, {{composed}, {composed}}, saying(true), &twoFiles, &cannotOpen)
+                    && cannotOpen == closed && twoFiles == !closed,
+                what + "and for one file");
+        infrastructure::doubtAboutNameForTesting = nullptr;
     }
     // A stop is heard while the paths are read.
     {

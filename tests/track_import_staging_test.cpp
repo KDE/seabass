@@ -27,9 +27,11 @@
 #include "gui/edit/track_import_staging.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
+#include "infrastructure/fs_remove.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/paths/twin_names.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "audio_file_fixture.hpp"
@@ -655,6 +657,24 @@ int main(int argc, char **argv)
         fs::remove(stick.root / "Contents" / "Blocked");
     }
     std::cout << "case 4h (a file where the destination's folder has to be: left out) OK\n";
+
+    // 4k. A file at the destination that this Mac lists and cannot open
+    //     (#477): a copy would be a second file of its name. Left out.
+    {
+        domain::ImportPlan closed;
+        closed.entries.push_back(offer(computer, "b.mp3", "B", "Contents/Closed/b.mp3"));
+        infrastructure::doubtAboutNameForTesting = [&](const fs::path &path) {
+            return path == stick.root / "Contents" / "Closed" / "b.mp3"
+                ? infrastructure::nameTroubleCode(infrastructure::NameTrouble::Unopenable)
+                : std::error_code();
+        };
+        const StagedImport left = stageTrackImport(closed, target, tags, probe, "2026-11-25", std::nullopt);
+        infrastructure::doubtAboutNameForTesting = nullptr;
+        assert(left.changes.empty() && left.leftOut.size() == 1
+               && left.leftOut[0].why.find("this Mac cannot open it") != std::string::npos);
+        assert(!stageTrackImport(closed, target, tags, probe, "2026-11-25", std::nullopt).changes.empty());
+    }
+    std::cout << "case 4k (a file at the destination a Mac cannot open: left out) OK\n";
 
     // 5. Nothing to stage is no change at all, not a lone playlist.
     domain::ImportPlan none;

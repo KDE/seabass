@@ -53,6 +53,7 @@
 #include "infrastructure/cleanup/unused_files_scan.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
+#include "infrastructure/fs_remove.hpp"
 #include "infrastructure/local/deleted_tracks_record.hpp"
 #include "infrastructure/local/engine_update_stick_facts.hpp"
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
@@ -62,6 +63,7 @@
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/track_path_hook.hpp"
+#include "infrastructure/paths/twin_names.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
@@ -793,6 +795,26 @@ int main(int argc, char **argv)
         require(databases(stick).pdb == before.pdb, "export.pdb is as it was");
     }
     std::cout << "case 7 (Library Health and a playlist's delete leave a listed track alone) OK\n";
+
+    // 7b. Chosen elsewhere, saved on a Mac that cannot open the file or
+    //     cannot tell it from another (#477): left alone, and said.
+    for (const auto trouble : {infrastructure::NameTrouble::Unopenable, infrastructure::NameTrouble::Twins}) {
+        Stick stick = freshStick(fixture, "name_in_doubt");
+        const TrackDeletePlan chosen = choose(stick, stick.files[1]);
+        const Bytes before = databases(stick);
+        infrastructure::doubtAboutNameForTesting = [&](const fs::path &path) {
+            return pathToUtf8(path) == stick.files[1] ? infrastructure::nameTroubleCode(trouble) : std::error_code();
+        };
+        const auto change = deleteOne(stick, chosen);
+        const SaveLoopResult result = save(stick, {change});
+        infrastructure::doubtAboutNameForTesting = nullptr;
+        require(result.error.isEmpty() && result.skippedIds.contains(change->id()), "a name in doubt is a skip");
+        require(result.notes.join(QLatin1Char('\n')).contains(
+                    QString::fromStdString(infrastructure::nameTroubleCode(trouble).message())),
+                "the summary says why");
+        require(databases(stick).pdb == before.pdb && !onPendingDeletions(stick, stick.files[1]), "a name in doubt: nothing went");
+    }
+    std::cout << "case 7b (a name a Mac cannot open, or takes for another's: left alone at Save) OK\n";
 
     // 8. A second Engine row for the same file, spelt another way and in a
     //    playlist of its own: both go.

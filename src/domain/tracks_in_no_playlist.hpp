@@ -32,6 +32,9 @@ struct TrackInNoPlaylist
     // Library Health has nothing to settle. One of the two files has to get
     // another name, or go.
     bool twoFiles = false;
+    // With fileUnsure, instead: the file is there under a name this Mac cannot
+    // open (#477).
+    bool cannotOpen = false;
     // The paths of the other files under this one's path key, each a track
     // of its own, for the delete to ask about again at Save.
     std::vector<std::string> otherFiles;

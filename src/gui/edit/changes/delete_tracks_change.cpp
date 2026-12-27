@@ -29,6 +29,7 @@
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/engine/engine_track_rows.hpp"
+#include "infrastructure/fs_remove.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -451,6 +452,15 @@ ChangeOutcome DeleteTracksChange::apply(SaveContext &ctx)
             }
             Resolved r;
             r.entry = &e;
+            // Chosen on another computer, maybe: this Mac cannot tell the file
+            // from another by its name, or cannot open it (#477).
+            if (const std::error_code trouble = infrastructure::nameTroubleAt(e.filePath)) {
+                ctx.log().record(std::string(Label) + ": \"" + e.filePath + "\" left alone: " + trouble.message());
+                ctx.addSummaryNote(QStringLiteral("\"%1\" was not deleted: %2.")
+                                       .arg(QString::fromStdString(e.title.empty() ? e.filePath : e.title),
+                                            QString::fromStdString(trouble.message())));
+                continue;
+            }
             // The files the plan told apart are still apart, and the
             // spellings it took for one file still are one.
             ask.unsure = std::any_of(e.otherFiles.begin(), e.otherFiles.end(),

@@ -2981,6 +2981,8 @@ bool PlaylistEditController::planDeleteWithTracks(const QString &rekordboxPath, 
         said["unsure"] = static_cast<int>(plan.unsure.size());
         said["twoFiles"] = static_cast<int>(std::count_if(plan.unsure.begin(), plan.unsure.end(),
                                                           [](const domain::TrackInNoPlaylist &track) { return track.twoFiles; }));
+        said["cannotOpen"] = static_cast<int>(std::count_if(plan.unsure.begin(), plan.unsure.end(),
+                                                            [](const domain::TrackInNoPlaylist &track) { return track.cannotOpen; }));
         said["withoutFile"] = plan.withoutFile;
         said["megabytes"] = static_cast<int>((bytes + 1024 * 1024 - 1) / (1024 * 1024));
         emit deleteWithTracksPlanned(said);

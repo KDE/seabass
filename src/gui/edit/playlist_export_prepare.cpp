@@ -41,11 +41,13 @@
 #include "infrastructure/engine/engine_library_layout.hpp"
 #include "infrastructure/engine/engine_track_rows.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
+#include "infrastructure/fs_remove.hpp"
 #include "infrastructure/local/analysis_backup.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/presence.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/paths/twin_names.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_catalog_stamps.hpp"
 #include "infrastructure/undo_fingerprint.hpp"
@@ -226,9 +228,10 @@ bool askAboutAlike(PlaylistExportRow &row, const std::string &alikeOnB, const Pl
 {
     row.status = PlaylistExportRow::Status::Unsure;
     if (alikeOnB.empty()) {
-        // B lists the song, but its file is gone: nothing of B's to put
-        // into the playlist. Copy it, or leave it out.
-        row.reason = "the other stick lists a track of the same title, artist and length, but its file is not there";
+        // B lists the song, but its file is gone, or a Mac cannot open it
+        // (#477): nothing of B's to put into the playlist. Copy it, or
+        // leave it out.
+        row.reason = "the other stick lists a track of the same title, artist and length, but its file is missing there or cannot be opened";
         row.candidates.clear();
     } else {
         row.reason = "the other stick has a track of the same title and artist and a length alike";
@@ -1079,9 +1082,10 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
     // reads as each of them, so two such answers are no answer.
     infrastructure::paths::FolderNames targetFolders;
     // A row whose file is gone names no file, and is not asked about.
+    // One this Mac lists and cannot open is there (#477).
     const auto gone = [](const std::string &file) {
         try {
-            return infrastructure::lookAt(pathFromUtf8(file)).notThere();
+            return infrastructure::lookAt(pathFromUtf8(file)).notThere() && !infrastructure::nameTroubleAt(file);
         } catch (const std::exception &) {
             return false;
         }
@@ -1516,8 +1520,14 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
     std::map<std::string, std::string> notCopied;
     // B's song alike, by the file's length where A's libraries knew none.
     std::map<std::string, std::string> alikeOnB;
+    infrastructure::NameListings namesListed;
     for (domain::ImportPlanEntry &entry : plan.entries) {
         const std::string &file = entry.offered.file.filePath;
+        // What would be read may be another file, or nothing (#477).
+        if (const std::error_code trouble = infrastructure::nameTroubleAt(file, &namesListed)) {
+            notCopied[file] = trouble.message();
+            continue;
+        }
         if (entry.verdict == domain::ImportVerdict::DoesNotFit) {
             prepared.fits = false;
         }
@@ -1559,6 +1569,12 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
         }
         if (there != fs::file_type::not_found) {
             notCopied[file] = "the other stick has another file at /" + place;
+            continue;
+        }
+        // Nor one that is there and that this Mac cannot open: the copy
+        // would be a second file of its name (#477).
+        if (const std::error_code trouble = infrastructure::nameTroubleAt(onB, &namesListed)) {
+            notCopied[file] = "the other stick has a file at /" + place + ": " + trouble.message();
             continue;
         }
         cancel.throwIfCancelled();
