@@ -8721,7 +8721,50 @@ int main(int argc, char **argv)
                           << ", entries " << entries << "\n";
                 assert(false);
             }
+            // The result says what of the folder's playlists does not go in:
+            // here nothing.
+            assert(controller.lastResult().contains(QStringLiteral("entriesLeftOut"))
+                   && controller.lastResult().value(QStringLiteral("entriesLeftOut")).toList().isEmpty()
+                   && controller.lastResult().value(QStringLiteral("playlistsNotMade")).toList().isEmpty());
         }
+        // 43h. Its tracks taken back one by one: the playlist is tied to the
+        //      next import among its own entries, and goes with the last of
+        //      them, said on the page.
+        {
+            std::vector<std::shared_ptr<ImportTrackChange>> imports;
+            std::shared_ptr<CreatePlaylistChange> both;
+            for (const auto &change : session->pendingChanges()) {
+                if (const auto import = std::dynamic_pointer_cast<ImportTrackChange>(change)) {
+                    imports.push_back(import);
+                }
+                if (const auto made = std::dynamic_pointer_cast<CreatePlaylistChange>(change);
+                    made && made->playlistEdited() == QLatin1String("Both")) {
+                    both = made;
+                }
+            }
+            assert(both && imports.size() == 2);
+            if (!both->unitKeys().contains(imports[0]->unitKeys().last())) {
+                std::swap(imports[0], imports[1]);
+            }
+            assert(both->unitKeys().contains(imports[0]->unitKeys().last()));
+            assert(controller.dropStagedTrack(imports[0]->id()));
+            const auto pending = session->pendingChanges();
+            assert(std::find(pending.begin(), pending.end(), both) != pending.end());
+            if (!both->unitKeys().contains(imports[1]->unitKeys().last())) {
+                std::cerr << "case 43h: the playlist is not tied to its next import\n";
+                assert(false);
+            }
+            assert(controller.lastResult().value(QStringLiteral("playlistsTakenBack")).toStringList().isEmpty());
+            assert(controller.dropStagedTrack(imports[1]->id()));
+            assert(session->pendingCount() == 0);
+            assert(controller.lastResult().value(QStringLiteral("playlistsTakenBack")).toStringList()
+                   == QStringList{QStringLiteral("Both")});
+            assert(controller.lastResult()
+                       .value(QStringLiteral("playlistsTakenBackNote"))
+                       .toString()
+                       .contains(QStringLiteral("\"Both\" is taken back too")));
+        }
+        std::cout << "case 43h (tracks taken back: the playlist tied to its next one, gone with the last, said) OK\n";
         controller.resultClosed();
         controller.dropStaged();
         session->discard();

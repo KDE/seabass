@@ -1580,6 +1580,19 @@ bool TrackImportController::stagePrepared(bool quiet)
                                    {QStringLiteral("noRoom"), left.noRoom},
                                    {QStringLiteral("needBytes"), static_cast<qulonglong>(left.needBytes)}};
     }
+    // The entries of the folder's playlists that do not go in, and the
+    // playlists not made at all (#461), each with why.
+    QVariantList entriesLeftOut;
+    for (const EntryLeftOut &left : prepared.staged.entriesLeftOut) {
+        entriesLeftOut << QVariantMap{{QStringLiteral("playlist"), QString::fromStdString(left.playlist)},
+                                      {QStringLiteral("name"), QFileInfo(QString::fromStdString(left.sourceFile)).fileName()},
+                                      {QStringLiteral("why"), QString::fromStdString(left.why)}};
+    }
+    QVariantList playlistsNotMade;
+    for (const StagedImport::PlaylistNotMade &notMade : prepared.staged.playlistsNotMade) {
+        playlistsNotMade << QVariantMap{{QStringLiteral("playlist"), QString::fromStdString(notMade.playlist)},
+                                        {QStringLiteral("why"), QString::fromStdString(notMade.why)}};
+    }
     // Imported what fits: what was left out for want of room, said up front.
     QVariantMap noRoomResult;
     if (prepared.noRoom) {
@@ -1733,6 +1746,8 @@ bool TrackImportController::stagePrepared(bool quiet)
         {QStringLiteral("damagedNote"), QString::fromStdString(damagedAudioNote(static_cast<int>(damaged.size())))},
         {QStringLiteral("unanalysedTracks"), unanalysed},
         {QStringLiteral("possibleDuplicates"), static_cast<int>(prepared.possibleDuplicates.size())},
+        {QStringLiteral("entriesLeftOut"), entriesLeftOut},
+        {QStringLiteral("playlistsNotMade"), playlistsNotMade},
     };
     emit resultReady();
     return true;
@@ -3075,9 +3090,65 @@ bool TrackImportController::dropStagedTrack(const QString &changeId)
         }
         anyLeft = anyLeft || import || std::dynamic_pointer_cast<AddToPlaylistChange>(change);
     }
+    // The playlists made for the folder's playlist files (#461), each one
+    // unit with its entries: one left with no entry goes too, and the page
+    // says so; one whose import goes is tied to the next import among its
+    // own entries, or stands for the stick's tracks alone.
+    QStringList playlistsGone;
+    std::set<QString> foundMade;
+    for (const auto &change : batch) {
+        const auto made = std::dynamic_pointer_cast<CreatePlaylistChange>(change);
+        if (!made) {
+            continue;
+        }
+        std::vector<std::shared_ptr<PendingChange>> entries;
+        bool itsOwn = false;
+        for (const auto &other : batch) {
+            if (std::dynamic_pointer_cast<AddToPlaylistChange>(other) && other->unitKeys().contains(made->id())) {
+                itsOwn = true;
+                if (!ids.contains(other->id())) {
+                    entries.push_back(other);
+                }
+            }
+        }
+        if (!itsOwn) {
+            continue;  // the batch's own playlist, below
+        }
+        foundMade.insert(made->id());
+        if (entries.empty()) {
+            ids << made->id();
+            playlistsGone << made->subject();
+            continue;
+        }
+        if (unitKey.isEmpty() || !made->unitKeys().contains(unitKey)) {
+            continue;
+        }
+        QString next;
+        for (const auto &entry : entries) {
+            for (const auto &change2 : batch) {
+                const auto import = std::dynamic_pointer_cast<ImportTrackChange>(change2);
+                if (next.isEmpty() && import && !ids.contains(import->id())
+                    && entry->unitKeys().contains(import->unitKeys().last())) {
+                    next = import->unitKeys().last();
+                }
+            }
+        }
+        made->tieTo(next);
+    }
     const auto source = m_sourceOf.find(changeId);
     if (source != m_sourceOf.end()) {
         m_request.leftOutByPerson.insert(source->second);
+    }
+    if (!playlistsGone.isEmpty()) {
+        m_lastResult.insert(QStringLiteral("playlistsTakenBack"), playlistsGone);
+        m_lastResult.insert(QStringLiteral("playlistsTakenBackNote"),
+                            playlistsGone.size() == 1
+                                ? tr("The playlist \"%1\" is taken back too: none of its tracks is left in the import.")
+                                      .arg(playlistsGone.front())
+                                : tr("These playlists are taken back too, none of their tracks being left in the "
+                                     "import: %1.")
+                                      .arg(playlistsGone.join(QStringLiteral(", "))));
+        emit resultReady();
     }
     if (!anyLeft) {
         // The last of it: the batch whole, the playlist it would make too.
@@ -3091,7 +3162,7 @@ bool TrackImportController::dropStagedTrack(const QString &changeId)
                 ids << place->id();
             }
         } else if (const auto made = std::dynamic_pointer_cast<CreatePlaylistChange>(change);
-                   made && !unitKey.isEmpty() && made->unitKeys().contains(unitKey)) {
+                   made && foundMade.count(made->id()) == 0 && !unitKey.isEmpty() && made->unitKeys().contains(unitKey)) {
             // The playlist made for the batch goes with its first track
             // still to come, or stands alone for the stick's tracks.
             made->tieTo(nextImport ? nextImport->unitKeys().last() : QString());
