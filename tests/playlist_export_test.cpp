@@ -1583,8 +1583,11 @@ int main(int argc, char **argv)
         require(twice.error.isEmpty(), "B gets the folder in A's spelling too: " + twice.error.toStdString());
         prepared = prepare(request, b);
         require(prepared.refusal.empty() && prepared.nameNeeded
-                    && prepared.nameNeededWhy.find("more than one way") != std::string::npos,
-                "spelled two ways on B, a new name is asked for: " + prepared.nameNeededWhy);
+                    && prepared.nameNeededWhy.find("more than one way") != std::string::npos
+                    && prepared.nameNeededWhy.find("at the top level") != std::string::npos
+                    && prepared.nameNeededWhy.find("rename the folder in Browse") != std::string::npos,
+                "spelled two ways on B, a new name is asked for, where it lands and the other way said: "
+                    + prepared.nameNeededWhy);
         require(testing::undoSave(twice, b.pioneerPath(), b.enginePath()).error.isEmpty(), "Undo runs");
 
         const std::vector<std::string> lower{"house folder", "New"};

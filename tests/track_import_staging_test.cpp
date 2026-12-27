@@ -1096,6 +1096,12 @@ int main(int argc, char **argv)
             const StagedImport added = stageTrackImport(plan7, there, tags, probe, "2026-12-27", std::nullopt, known, {into});
             std::cerr << "  7m one playlist: " << added.refusal << "\n";
             assert(added.refusal.empty() && !added.changes.empty());
+            // One entry for the track, every library in it (#512 S3).
+            const auto entries = std::count_if(added.changes.begin(), added.changes.end(), [](const auto &change) {
+                return std::dynamic_pointer_cast<AddToPlaylistChange>(change) != nullptr;
+            });
+            std::cerr << "  7m entries for the one track: " << entries << "\n";
+            const bool oneEntry = entries == 1;  // said with the single drop's below, then asserted
             const SaveLoopResult savedM = testing::saveChanges(added.changes, found.pioneerPath(), found.enginePath());
             assert(savedM.error.isEmpty());
             const PlaylistWhereabouts composedOn = playlistWhereaboutsByTitles(found.pioneerPath(), found.enginePath(), {nfc});
@@ -1110,6 +1116,20 @@ int main(int argc, char **argv)
             assert(playlistOf(infrastructure::onelibrary::OneLibraryReader(pathToUtf8(found.pioneer)), nfc) == keptOnly);
             assert(playlistOf(infrastructure::engine::LibdjinteropEngineReader(found.engineUtf8()), nfd) == keptOnly);
             assert(testing::undoSave(savedM, found.pioneerPath(), found.enginePath()).error.isEmpty());
+
+            // A single drop has no way to say which library's spelling is
+            // meant: refused, said as it is (N6).
+            ImportPlaylist dropped = into;
+            dropped.titles = {};
+            const StagedImport single = stageTrackImport(plan7, there, tags, probe, "2026-12-27", dropped, known, {});
+            std::cerr << "  7m single drop: " << single.refusal << "\n";
+            const bool saidAsItIs = single.changes.empty()
+                                    && single.refusal.find("stored another way in Engine DJ than here") != std::string::npos;
+            if (!oneEntry || !saidAsItIs) {
+                std::cerr << "case 7m FAILED:" << (oneEntry ? "" : " one entry a track, whatever each library spells;")
+                          << (saidAsItIs ? "" : " the single drop's refusal said as it is") << "\n";
+            }
+            assert(oneEntry && saidAsItIs);
 
             const SaveLoopResult secondSpelling = testing::saveChanges(
                 {std::make_shared<CreatePlaylistChange>(found.pioneerPath(), found.enginePath(), nfd,

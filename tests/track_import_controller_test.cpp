@@ -8953,6 +8953,123 @@ int main(int argc, char **argv)
         }
         std::cout << "case 43j (a track taken out goes with its copies, said for each playlist; offered again, back) OK\n";
 
+        // 43l. One playlist of the stick's spelled its own way in each
+        //      library (#512 S3): "Café" composed in rekordbox and
+        //      OneLibrary, decomposed in Engine, and a folder's "Café.m3u"
+        //      naming two tracks the stick has. Each track is one entry
+        //      for every library: taking the first out leaves the second
+        //      in when more is offered, the entries count one a track, and
+        //      a cancel never puts a track into some libraries and not the
+        //      others.
+        {
+            // Each finding said, all of them, before the case fails.
+            bool held = true;
+            const auto check = [&held](bool kept, const char *what) {
+                if (!kept) {
+                    std::cerr << "case 43l FAILED: " << what << "\n";
+                    held = false;
+                }
+            };
+            const std::string nfc = "Caf\u00e9 S3";
+            const std::string nfd = "Cafe\u0301 S3";
+            const QStringList pioneerOnes{QStringLiteral("rekordbox"), QStringLiteral("onelibrary")};
+            const QStringList engineOnly{QStringLiteral("engine")};
+            const fs::path spelled = computer / "Spelled";
+            writeWav(spelled / "s one.wav", 44100, 193);
+            writeWav(spelled / "s two.wav", 44100, 194);
+            writeWav(computer / "Spelled More" / "s extra.wav", 44100, 195);
+            joinOffer(spelled / "s one.wav");
+            joinOffer(spelled / "s two.wav");
+            assert(session->stage(std::make_unique<CreatePlaylistChange>(pioneer, engine, nfc, pioneerOnes)));
+            assert(session->stage(std::make_unique<CreatePlaylistChange>(pioneer, engine, nfd, engineOnly)));
+            controller.resultClosed();
+            finished.clear();
+            session->save();
+            assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
+            assert(session->lastSummary().value("error").toString().isEmpty() && session->pendingCount() == 0);
+            std::ofstream(spelled / (nfc + ".m3u")) << "s one.wav\ns two.wav\n";
+            controller.resultClosed();
+            assert(controller.lookForPlaylists(pioneer, engine, {pathToQString(spelled)}));
+            assert(lookEnded() && found->count() == 1 && found->refusal().isEmpty());
+            assert(found->data(found->index(0), PlaylistImportModel::ClashRole).toBool());
+            assert(found->setAnswer(0, 1) && found->ready());
+            if (!controller.importWithPlaylists()) {
+                std::cerr << "case 43l: " << controller.errorMessage().toStdString() << "\n";
+                assert(false);
+            }
+            assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return !controller.busy(); }));
+            const auto addsFor = [&](const std::string &file) {
+                std::vector<std::shared_ptr<AddToPlaylistChange>> adds;
+                for (const auto &change : session->pendingChanges()) {
+                    if (const auto add = std::dynamic_pointer_cast<AddToPlaylistChange>(change);
+                        add && add->filePath().find(file) != std::string::npos) {
+                        adds.push_back(add);
+                    }
+                }
+                return adds;
+            };
+            int units = 0;
+            for (const auto &change : session->pendingChanges()) {
+                units += std::dynamic_pointer_cast<AddToPlaylistChange>(change) ? change->unitsWritten() : 0;
+            }
+            std::cerr << "  43l entries: s one " << addsFor("s one").size() << ", s two " << addsFor("s two").size()
+                      << ", counted " << units << "\n";
+            check(addsFor("s one").size() == 1 && addsFor("s two").size() == 1, "one entry a track, every library in it");
+            check(units == 2, "the entries count one a track");
+            const QString description = addsFor("s one").front()->description();
+            check(description.count(QString::fromStdString(nfc)) + description.count(QString::fromStdString(nfd)) == 1,
+                  "the entry names the playlist once");
+
+            // "Don't add" as the page asks it: every change of the track's row.
+            QStringList sOneIds;
+            for (const QVariant &value : controller.stagedImport().value("rows").toList()) {
+                const QVariantMap row = value.toMap();
+                if (QFileInfo(row.value("filePath").toString()).fileName() == QLatin1String("s one.wav")) {
+                    sOneIds = row.value("changeIds").toStringList();
+                }
+            }
+            assert(!sOneIds.isEmpty());
+            for (const QString &id : sOneIds) {
+                assert(controller.dropStagedTrack(id));
+            }
+            joinOffer(computer / "Spelled More" / "s extra.wav");
+            std::cerr << "  43l after taking s one out and offering more: s one " << addsFor("s one").size()
+                      << ", s two " << addsFor("s two").size() << "\n";
+            check(addsFor("s one").empty(), "the track taken out stays out");
+            check(!addsFor("s two").empty(), "the next track is still in the import");
+
+            // Cancelled right after s two's first entry is written.
+            const QString first = addsFor("s two").empty() ? QString() : addsFor("s two").front()->id();
+            setChangeAppliedHookForTesting([&](const QString &id, SaveContext &ctx) {
+                if (id == first) {
+                    application::CancellationToken press = ctx.cancel();
+                    press.cancel();
+                }
+            });
+            controller.resultClosed();
+            finished.clear();
+            session->save();
+            assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
+            setChangeAppliedHookForTesting({});
+            const auto holds = [&](const std::vector<std::string> &files) {
+                return std::find(files.begin(), files.end(), "s two.wav") != files.end();
+            };
+            const bool inRekordbox =
+                holds(playlistOf(infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)), nfc));
+            const bool inOneLibrary =
+                holds(playlistOf(infrastructure::onelibrary::OneLibraryReader(pathToUtf8(stick.pioneer)), nfc));
+            const bool inEngine = holds(playlistOf(infrastructure::engine::LibdjinteropEngineReader(stick.engineUtf8()), nfd));
+            std::cerr << "  43l cancelled: s two in rekordbox " << inRekordbox << ", OneLibrary " << inOneLibrary
+                      << ", Engine " << inEngine << "\n";
+            check(inRekordbox == inEngine && inOneLibrary == inEngine, "a cancel takes every library together");
+            controller.resultClosed();
+            controller.dropStaged();
+            session->discard();
+            assert(!controller.importWaiting());
+            assert(held);
+        }
+        std::cout << "case 43l (one playlist spelled per library: one entry a track, taken out alone, cancelled whole) OK\n";
+
         // 43k. Other edits waiting (review S9): the look is refused before
         //      anything is asked, with what waits and what to do.
         {
