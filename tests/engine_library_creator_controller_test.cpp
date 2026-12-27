@@ -447,10 +447,10 @@ void unreadCuesAndCommentSaid(const QString &rekordbox)
         controller.create(rekordbox, 2, QStringLiteral("T"));
         check(waitUntil([&] { return !controller.busy() && !controller.statusMessage().isEmpty(); }), "the run ends");
         const QString cues = tracks == 1
-            ? QStringLiteral("The cue points of 1 track could not be read from export.pdb, so the new library has "
+            ? QStringLiteral("The cue points of 1 track could not be read from the stick, so the new library has "
                              "that track without them. To give it those: ")
                 + remedy
-            : QStringLiteral("The cue points of 3 tracks could not be read from export.pdb, so the new library has "
+            : QStringLiteral("The cue points of 3 tracks could not be read from the stick, so the new library has "
                              "those tracks without them. To give them those: ")
                 + remedy;
         const QString comment = tracks == 1
