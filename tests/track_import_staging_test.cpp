@@ -968,6 +968,52 @@ int main(int argc, char **argv)
         fs::remove_all(found.root);
     }
 
+    // 8. A very long title, artist or album among ordinary tracks (#507):
+    //    the save of the others goes through; a long one is left out
+    //    with its reason, or goes in with its text in every library.
+    {
+        const testing::EngineChangeStick longStick = testing::makeEngineChangeStick(fixture, "track_import_staging_long");
+        testing::levelImportCounter(longStick);
+        ImportTarget there{pathToQString(longStick.root), longStick.pioneerPath(), longStick.enginePath(), AllThree};
+        domain::ImportPlan longPlan;
+        longPlan.entries.push_back(offer(computer, "plain1.mp3", "Plain One", "Contents/Long/plain1.mp3"));
+        longPlan.entries.push_back(offer(computer, "longtitle.mp3", "", "Contents/Long/longtitle.mp3"));
+        files[longPlan.entries.back().offered.file.filePath].tags.title = std::string(6000, 't');
+        longPlan.entries.push_back(offer(computer, "longartist.mp3", "Long Artist", "Contents/Long/longartist.mp3"));
+        files[longPlan.entries.back().offered.file.filePath].tags.artist = std::string(6000, 'a');
+        longPlan.entries.push_back(offer(computer, "longalbum.mp3", "Long Album", "Contents/Long/longalbum.mp3"));
+        files[longPlan.entries.back().offered.file.filePath].tags.album = std::string(6000, 'b');
+        longPlan.entries.push_back(offer(computer, "plain2.mp3", "Plain Two", "Contents/Long/plain2.mp3"));
+        const StagedImport longStaged = stageTrackImport(longPlan, there, tags, probe, "2026-12-27", std::nullopt);
+        assert(longStaged.refusal.empty());
+        for (const LeftOut &left : longStaged.leftOut) {
+            assert(!left.why.empty());
+            std::cout << "case 8: left out " << left.sourceFile << ": " << left.why << "\n";
+        }
+        const SaveLoopResult savedLong =
+            testing::saveChanges(longStaged.changes, longStick.pioneerPath(), longStick.enginePath());
+        if (!savedLong.error.isEmpty()) {
+            std::cerr << "case 8: the save of the batch failed: " << savedLong.error.toStdString() << "\n";
+            assert(false);
+        }
+        for (const char *plain : {"plain1.mp3", "plain2.mp3"}) {
+            assert(fs::exists(longStick.root / "Contents" / "Long" / plain));
+        }
+        const auto rows = infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(longStick.pioneer)).readAll();
+        for (const std::string &source : longStaged.staged) {
+            const std::string name = pathToUtf8(pathFromUtf8(source).filename());
+            const std::string onLong = pathToUtf8((longStick.root / "Contents" / "Long" / name).make_preferred());
+            const bool listed = std::any_of(rows.begin(), rows.end(), [&](const auto &row) { return row.filePath == onLong; });
+            if (!listed) {
+                std::cerr << "case 8: " << name << " was staged but has no rekordbox row\n";
+                assert(false);
+            }
+        }
+        fs::remove_all(longStick.root);
+        std::cout << "case 8 (a very long title, artist or album: the batch is saved, " << longStaged.staged.size()
+                  << " staged, " << longStaged.leftOut.size() << " left out with a reason) OK\n";
+    }
+
     std::cout << "track_import_staging_test: all cases passed\n";
     return 0;
 }
