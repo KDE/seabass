@@ -50,6 +50,7 @@ public:
         Library now{main, {}};
         for (std::size_t i = 0; i < Suffixes.size(); ++i) {
             now.files[i] = ContentStamp::of(pathFromUtf8(main + Suffixes[i]), stampOf(main, i));
+            now.held[i] = now.files[i].wasHeld() || heldWithNoSharing(main, i, now.files[i].stamp);
         }
         m_libraries[application::normalizedPathKey(main)] = std::move(now);
     }
@@ -68,6 +69,7 @@ public:
         switch (ask(library->second, why)) {
         case Since::Changed:
             noteChangedByAnother({library->second.main});
+            noteOlderLogs(library->second);
             return MayReplace::Changed;
         case Since::CannotTell:
             return MayReplace::CannotTell;
@@ -87,6 +89,7 @@ public:
             std::string why;
             if (ask(library, why) == Since::Changed) {
                 noteChangedByAnother({library.main});
+                noteOlderLogs(library);
             }
         }
     }
@@ -96,6 +99,9 @@ private:
     struct Library {
         std::string main;
         std::array<ContentStamp, 3> files;
+        // Another program had it with no sharing: at the look, or since for
+        // the library's own file.
+        std::array<bool, 3> held{};
     };
 
     static std::string mainFileOf(const std::string &file)
@@ -113,6 +119,29 @@ private:
         // A program that only reads may leave an empty log.
         return i > 0 && now.looked && now.size == 0 ? StickDatabaseStamp::File{} : now;
     }
+    static bool heldWithNoSharing(const std::string &main, std::size_t i, const StickDatabaseStamp::File &is)
+    {
+        return is.looked && is.present && !is.headRead && fileIsHeldOpen(main + Suffixes[i]);
+    }
+    // A log that stayed as it was while another program had the database to
+    // itself and wrote it is of the older one. The rollback moves it (#492).
+    static void noteOlderLogs(Library &library)
+    {
+        if (!library.held[0]) {
+            return;
+        }
+        for (std::size_t i = 1; i < Suffixes.size(); ++i) {
+            const auto now = stampOf(library.main, i);
+            ContentStamp &before = library.files[i];
+            if (library.held[i] || !now.looked || !now.present || !before.stamp.looked || !now.sameAsFarAsRead(before.stamp)) {
+                continue;
+            }
+            const Since one = before.contentSince(pathFromUtf8(library.main + Suffixes[i]), now);
+            if (one == Since::Same || one == Since::Held) {
+                noteOlderLogStayed(library.main + Suffixes[i]);
+            }
+        }
+    }
     Since ask(Library &library, std::string &why)
     {
         const Since since = compare(library, why);
@@ -129,6 +158,7 @@ private:
         for (std::size_t i = 0; i < Suffixes.size(); ++i) {
             const auto now = stampOf(library.main, i);
             ContentStamp &before = library.files[i];
+            library.held[0] = library.held[0] || (i == 0 && heldWithNoSharing(library.main, i, now));
             Since one = Since::Same;
             if (now.looked != before.stamp.looked) {
                 one = Since::CannotTell;
