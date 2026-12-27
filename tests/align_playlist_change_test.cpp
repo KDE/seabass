@@ -3581,6 +3581,22 @@ int movedInSomeLibraries(const fs::path &pdbFixtures, const fs::path &olFixture)
              },
              "F/Crate", QString(), move},
         };
+        // Sync asks about the same, with nothing to choose, and makes none
+        // of it a second time (#510).
+        const auto syncAsks = [&](const CrateStick &s, const std::string &tag, bool asked) {
+            const auto plan = s.syncPlan();
+            int questions = 0;
+            for (const auto &conflict : plan.conflicts) {
+                const std::string &text = conflict.header.reasonText;
+                const bool about = text.find("rekordbox has this playlist at \"Crate\"") != std::string::npos;
+                questions += about ? 1 : 0;
+                check(!about || (conflict.rekordboxChoice.empty() && conflict.engineChoice.empty()), tag + "Sync's question has no buttons: " + text);
+            }
+            check(questions == (asked ? 1 : 0), tag + "Sync asks " + std::to_string(questions));
+            for (const auto &create : plan.playlistsToCreate) {
+                check(!asked || (create.path != "Crate" && !create.path.starts_with("Crate/")), tag + "Sync would make " + create.path);
+            }
+        };
         for (const Case &c : cases) {
             const std::string tag = "apart, " + c.what + ": ";
             CrateStick stick(asks, "apart");
@@ -3619,6 +3635,7 @@ int movedInSomeLibraries(const fs::path &pdbFixtures, const fs::path &olFixture)
                           && one.text.contains(QStringLiteral("make a playlist \"Crate\" in Engine DJ")) == !c.why.isEmpty(),
                       tag + "said: " + one.text.toStdString());
             }
+            syncAsks(stick, tag, true);
             const auto before = stick.everyPlaylist();
             if (newFollow) {
                 const auto result = stick.save(newFollow);
@@ -3633,6 +3650,7 @@ int movedInSomeLibraries(const fs::path &pdbFixtures, const fs::path &olFixture)
                 const CrateStick other(stick, "apart_other");
                 (void)engineDb(other).create_root_playlist("Crate");
                 check(other.apart().empty() && other.moved().empty(), tag + "another one made: nothing asked");
+                syncAsks(other, tag + "another one made: ", false);
                 const auto follow = other.followFrom({"Crate", "New"}, "rekordbox");
                 const auto result = follow ? other.save(follow) : seabass::gui::SaveLoopResult{};
                 check(follow && result.error.isEmpty() && other.enginePaths().contains("Crate/New") && other.engineHas("Crate"),
@@ -3654,6 +3672,7 @@ int movedInSomeLibraries(const fs::path &pdbFixtures, const fs::path &olFixture)
                 const auto result = stick.save(change);
                 check(result.error.isEmpty() && result.appliedIds.size() == 1, tag + "settled in Browse: " + result.error.toStdString());
                 check(stick.apart().empty() && stick.moved().empty(), tag + "settled: nothing asked");
+                syncAsks(stick, tag + "settled: ", false);
                 const auto follow = stick.followFrom({"Crate", "New"}, "rekordbox");
                 const auto followed = follow ? stick.save(follow) : seabass::gui::SaveLoopResult{};
                 const auto paths = stick.enginePaths();

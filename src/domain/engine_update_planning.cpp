@@ -2330,17 +2330,25 @@ private:
         }
         std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return turn[a] < turn[b]; });
 
-        // The Engine playlist `r` is paired with (#361), when it has the same
-        // name in another folder: at the path the pairing was made for, or
-        // with half of r's tracks, as an id alone may be another one's.
-        const auto pairedElsewhere = [&](const BaselinePlaylist &r) -> const EnginePlaylistInfo * {
+        // The Engine playlist `r` is paired with (#361), when Engine has it
+        // in another folder or under another name. It is that one with the
+        // same name at the path the pairing was made for, or with half of
+        // r's tracks. Otherwise the id alone says it, which may be another
+        // one's by now, and nobody can tell but the person (#510).
+        struct Elsewhere
+        {
+            const EnginePlaylistInfo *list = nullptr;
+            bool sameName = true;
+            bool sure = true;
+            std::string why;  // it is not
+        };
+        const auto pairedElsewhere = [&](const BaselinePlaylist &r) -> std::optional<Elsewhere> {
             for (const auto &pair : in.tracksChildren) {
                 if (pair.folderId != static_cast<std::int64_t>(r.id)) {
                     continue;
                 }
                 for (const auto &list : in.enginePlaylists) {
-                    if (list.id != pair.engineId || list.path == r.path
-                        || (list.titles.empty() ? leafOf(list.path) : list.titles.back()) != ownLeaf(r)) {
+                    if (list.id != pair.engineId || list.path == r.path) {
                         continue;
                     }
                     const auto held = eMembers.find(list.path);
@@ -2350,12 +2358,33 @@ private:
                         : std::count_if(ours.begin(), ours.end(), [&](const auto &member) {
                               return std::find(held->second.begin(), held->second.end(), member) != held->second.end();
                           });
-                    if (list.path == pair.enginePath || (!ours.empty() && static_cast<std::size_t>(shared) * 2 >= ours.size())) {
-                        return &list;
+                    Elsewhere is{&list};
+                    is.sameName = (list.titles.empty() ? leafOf(list.path) : list.titles.back()) == ownLeaf(r);
+                    const bool half = !ours.empty() && static_cast<std::size_t>(shared) * 2 >= ours.size();
+                    is.sure = is.sameName && (list.path == pair.enginePath || half);
+                    if (is.sure) {
+                        return is;
                     }
+                    // Another one's by now: rekordbox has that playlist too,
+                    // or the record does, or the folder's id is of another
+                    // folder, with nothing in common.
+                    const BaselinePlaylist *recorded = recordedAs(list);
+                    if ((!half && (rekordboxPaths.count(list.path) || (recorded && recorded->id != r.id)))
+                        || (shared == 0 && r.path != pair.enginePath)) {
+                        continue;
+                    }
+                    // Nearly the same tracks in the same folder: without a
+                    // record that is asked with an answer to choose.
+                    if (!base && renameGuess(r, rekordboxPaths) == list.path) {
+                        continue;
+                    }
+                    is.why = !is.sameName ? "it has another name"
+                        : ours.empty()    ? "it has no tracks in rekordbox that would show it"
+                                          : "fewer than half of the tracks are the same";
+                    return is;
                 }
             }
-            return nullptr;
+            return std::nullopt;
         };
 
         // #445, by the folder's id and by an unfolded child's.
@@ -2802,19 +2831,29 @@ private:
                 continue;
             }
 
-            // #421: paired with a playlist Engine has in another folder, and
-            // no record says which of the two moved. Created here, Engine
-            // would have it twice.
-            if (const EnginePlaylistInfo *elsewhere = pairedElsewhere(r)) {
-                claimedEnginePaths.insert(elsewhere->path);
+            // #421: paired with a playlist Engine has in another folder or
+            // under another name, and no record says which of the two
+            // changed. Created here, or in answer to a row about what is
+            // inside it, Engine would have it twice (#510).
+            if (const auto elsewhere = pairedElsewhere(r)) {
+                const std::string there = quoted(elsewhere->list->path);
+                claimedEnginePaths.insert(elsewhere->list->path);
                 EngineUpdateConflict conflict;
-                conflict.header = makeHeader(key, false, true, EngineUpdateReason::BothChanged,
-                                             "rekordbox has this playlist at " + quoted(r.path) + ", " + engineName
-                                                 + " has it at " + quoted(elsewhere->path)
-                                                 + "; move one of the two in Browse, so both are in the same folder, "
-                                                   "then sync again",
-                                             state, parentDeps);
-                // A refusal: no buttons, the reason says what to do.
+                const std::string together = elsewhere->sameName ? "move one of the two in Browse, so both are in the same folder"
+                    : parentOf(elsewhere->list->path) == parentOf(r)
+                    ? "rename one of the two, so both have the same name"
+                    : "move and rename one of the two, so both have the same name in the same folder";
+                conflict.header = makeHeader(
+                    key, false, true, EngineUpdateReason::BothChanged,
+                    elsewhere->sure ? "rekordbox has this playlist at " + quoted(r.path) + ", " + engineName + " has it at " + there
+                            + "; " + together + ", then sync again"
+                                    : "rekordbox has this playlist at " + quoted(r.path) + ", and in " + engineName
+                            + " the playlist that belonged to it is " + there
+                            + ". Seabass cannot tell whether it is still the same playlist: " + elsewhere->why + ". If it is, " + together
+                            + ". If it is another one, make a playlist " + quoted(r.path) + " in " + engineName + ". Then sync again",
+                    state, parentDeps);
+                // A refusal: no buttons, the reason says what to do, and the
+                // record keeps the playlist as it was (holdWhatIsRefused()).
                 out.conflicts.push_back(std::move(conflict));
                 refusedIds.insert(r.id);
                 st.deps.push_back(key);

@@ -6583,6 +6583,91 @@ int main()
                 assert(c.header.reasonText.find("rekordbox has this playlist at") == std::string::npos);
             }
         }
+        // #510: moved or renamed in Engine DJ and not to be told from
+        // another playlist, or both at once. Asked, nothing ticked, with a
+        // record of it or without; and a playlist made inside it since waits
+        // for that, with no answer that makes the folder a second time.
+        for (const bool recorded : {false, true}) {
+            struct Case {
+                std::string what, engineNow, why, toDo;
+                bool otherTracks;
+            };
+            for (const Case &c : {Case{"moved, other tracks", "G/X", "fewer than half of the tracks are the same", "move one of the two", true},
+                                  Case{"renamed, other tracks", "Y", "it has another name", "rename one of the two", true},
+                                  Case{"moved and renamed", "G/Y", "it has another name", "move and rename one of the two", false}}) {
+                const std::string tag = "#510 " + c.what + (recorded ? ", recorded" : "") + ": ";
+                World w = pioneer;
+                w.rekordboxPlaylists.push_back({"X/New", false, 14, 10, "New"});
+                w.rekordbox[2].playlists.push_back({"X/New", 0, 14});
+                w.rekordboxPlaylists = seabass::testing::titled(w.rekordboxPlaylists);
+                w.enginePlaylists.clear();
+                if (c.engineNow.starts_with("G/")) {
+                    w.enginePlaylists.push_back({"G", true, 1});
+                }
+                w.enginePlaylists.push_back({c.engineNow, false, 1});
+                w.enginePlaylists.back().id = 77;
+                for (auto &t : w.engine) {
+                    t.playlists.clear();
+                }
+                if (c.otherTracks) {
+                    w.engine.push_back(en("e4", "Music/D.mp3", {{c.engineNow, 0, 77}}));
+                } else {
+                    w.engine[0].playlists = {{c.engineNow, 0, 77}};
+                    w.engine[1].playlists = {{c.engineNow, 1, 77}};
+                }
+                if (recorded) {
+                    // rekordbox took this one out since.
+                    std::erase_if(w.rekordbox[1].playlists, [](const auto &m) { return m.playlistId == 11; });
+                }
+                const auto p = folded(w, recorded ? std::optional(foldedRecord(pioneer)) : std::nullopt, pairs);
+                if (recorded) {
+                    // Nor taken for done: the record has it as it was.
+                    World shown = w;
+                    foldTracksChildren(shown.rekordbox, shown.rekordboxPlaylists, nullptr, pairs);
+                    const auto before = foldedRecord(pioneer);
+                    const auto after = recordAfterSave(before, shown, p);
+                    const auto membersOf = [](const RekordboxBaseline &record) {
+                        const auto x = std::find_if(record.playlists.begin(), record.playlists.end(), [](const auto &l) { return l.path == "X"; });
+                        assert(x != record.playlists.end());
+                        return x->members;
+                    };
+                    assert(membersOf(before).size() == 2 && membersOf(after) == membersOf(before));
+                }
+                int questions = 0;
+                for (const auto &conflict : p.conflicts) {
+                    const std::string &text = conflict.header.reasonText;
+                    std::cout << "  " << tag << text << "\n";
+                    questions += text.find("rekordbox has this playlist at \"X\"") != std::string::npos && text.find(c.why) != std::string::npos
+                            && text.find(c.toDo) != std::string::npos && text.find("\"" + c.engineNow + "\"") != std::string::npos
+                        ? 1
+                        : 0;
+                    // A track in no playlist any more has a row of its own.
+                    assert(text.find("this track") != std::string::npos
+                           || (conflict.rekordboxChoice.empty() && conflict.engineChoice.empty() && text.find("deleted") == std::string::npos));
+                }
+                assert(questions == 1 && p.playlistsToCreate.empty() && p.playlistsToDelete.empty() && p.playlistsToRename.empty());
+                assert(p.membership.empty());
+                for (const auto &own : p.engineOwnKept) {
+                    assert(own.header.reasonText.find("deleted this playlist") == std::string::npos);
+                }
+            }
+        }
+        // Renamed where it was with its tracks, and no record: asked with an
+        // answer that renames it back, as without a pairing.
+        {
+            World w = pioneer;
+            w.rekordboxPlaylists = seabass::testing::titled(w.rekordboxPlaylists);
+            w.enginePlaylists = {{"Y", false, 1}};
+            w.enginePlaylists[0].id = 77;
+            for (auto &t : w.engine) {
+                t.playlists.clear();
+            }
+            w.engine[0].playlists = {{"Y", 0, 77}};
+            w.engine[1].playlists = {{"Y", 1, 77}};
+            const auto p = folded(w, std::nullopt, pairs);
+            const auto asked = std::find_if(p.conflicts.begin(), p.conflicts.end(), [](const auto &c) { return !c.rekordboxChoice.empty(); });
+            assert(asked != p.conflicts.end() && asked->rekordboxSide.find("Rename \"Y\" to \"X\"") != std::string::npos);
+        }
         // A folded membership names the folder by its titles too, never
         // still the child's (#324): the titles are what is compared and
         // written from, the joined name only shown.
