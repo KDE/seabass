@@ -3212,6 +3212,11 @@ void LibraryEditSession::noteDroppedForUndo(QVariantMap &summary, bool undone)
                         : QStringLiteral("%1 edits that were staged again after the last save are not staged any more. "
                                          "Set them again if you still want them.")
                               .arg(dropped));
+    // The question is shown without the notes, and a yes drops none again.
+    if (const QString question = summary.value(QStringLiteral("undoQuestion")).toString(); !question.isEmpty()) {
+        summary[QStringLiteral("undoQuestion")] = question + QStringLiteral("\n\n") + said;
+        return;
+    }
     const QString notes = summary.value(QStringLiteral("notes")).toString();
     summary[QStringLiteral("notes")] = notes.isEmpty() ? said : notes + QLatin1Char('\n') + said;
 }
@@ -3245,8 +3250,9 @@ void LibraryEditSession::undoLastSave()
         m_stickLabel.isEmpty() ? QString() : QStringLiteral("USB Stick ") + m_stickLabel);
     if (m_interruptedSave) {
         restore->compareAfterCutOff(m_cutOffWrites, m_undoWasCutOff);
-        restore->allowOver(std::move(allowedOver));
     }
+    // After a finished save it asks about damaged files alone (#519).
+    restore->allowOver(std::move(allowedOver));
     m_undoAsked.clear();
     // The undo is staged alone; the dropped ones come back when it cannot be.
     std::vector<std::shared_ptr<PendingChange>> dropped = std::exchange(m_changes, {});

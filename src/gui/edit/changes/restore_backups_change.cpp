@@ -334,7 +334,7 @@ RestoreBackupsChange::TimeWaited RestoreBackupsChange::waitUntilTimeTells(SaveCo
     return out;
 }
 
-std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContext &ctx, bool librariesOnly,
+std::optional<ChangeOutcome> RestoreBackupsChange::refusalOrQuestion(SaveContext &ctx, bool librariesOnly,
                                                                        std::chrono::milliseconds mayWait) const
 {
     namespace fs = std::filesystem;
@@ -410,10 +410,11 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
     };
     // A full fingerprint: of every byte, or of a song's ends with its time
     // (and its whole hash once the time moved). A database's first page
-    // with its time proves nothing here.
+    // with its time proves nothing after a cut-off run; after a finished save
+    // it is what every undo goes by.
     std::optional<std::string> wholeNow;  // of the file being looked at, once it is read
-    const auto fullySame = [&wholeNow](const infrastructure::UndoFingerprint &known, const fs::path &file) {
-        return known.kind != UndoFingerprintKind::FirstPage && !known.changedSince
+    const auto fullySame = [this, &wholeNow](const infrastructure::UndoFingerprint &known, const fs::path &file) {
+        return (!m_cutOffMode || known.kind != UndoFingerprintKind::FirstPage) && !known.changedSince
                && infrastructure::compareUndoFingerprintWithFile(known, file, &wholeNow) == UndoFingerprintVerdict::Same;
     };
 
@@ -572,6 +573,7 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
     if (unreadable.isEmpty() && ask.empty()) {
         return std::nullopt;
     }
+    const std::string afterWhat = m_cutOffMode ? "after a cut-off run" : "after a finished save";
     if (analysisFiles > 0) {
         damaged << (analysisFiles == 1 ? QStringLiteral("an analysis file")
                                        : QStringLiteral("%1 analysis files").arg(analysisFiles));
@@ -585,11 +587,18 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
         for (const std::string &line : log) {
             joined += (joined.empty() ? "" : "; ") + line;
         }
-        ctx.log().record("undo: refused after a cut-off run, a file could not be read: " + joined);
+        ctx.log().record("undo: refused " + afterWhat + ", a file could not be read: " + joined);
         // The offer stays: nothing tells the stick changed.
         ctx.setUndoRefusal(SaveContext::UndoRefusal::CannotCheck);
         bool plural = false;
         const QString what = named(unreadable, &plural);
+        if (!m_cutOffMode) {
+            return ChangeOutcome::failure(
+                QStringLiteral("Undo Last Save did not restore anything: Seabass could not read %1 on %2 to check that "
+                               "nothing was written to %3 since that save. Close any program that may have %3 open, then "
+                               "press Undo Last Save again.")
+                    .arg(what, on, plural ? QStringLiteral("them") : QStringLiteral("it")));
+        }
         return ChangeOutcome::failure(
             QStringLiteral("Undo Last Save did not restore anything: Seabass could not read %1 on %2. Close any "
                            "program that may have %3 open, then press Undo Last Save again. A file the stick's "
@@ -606,7 +615,7 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
         if (auto pull = refusalForAPull(ctx, stickRoot)) {
             return pull;
         }
-        ctx.log().record("undo: refused after a cut-off run, a file and the rest of the stick do not read");
+        ctx.log().record("undo: refused " + afterWhat + ", a file and the rest of the stick do not read");
         ctx.setUndoRefusal(SaveContext::UndoRefusal::CannotCheck);
         bool several = false;
         const QString what = named(damaged, &several);
@@ -646,7 +655,7 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
         }
         if (waited.changed) {
             // What is asked about is what is there now.
-            return refusalAfterCutOff(ctx, librariesOnly, left);
+            return refusalOrQuestion(ctx, librariesOnly, left);
         }
         for (const std::string &file : damagedLibraries) {
             UndoAskedFile &is = ask.at(application::normalizedPathKey(file));
@@ -662,7 +671,7 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
     }
     if (allAllowed) {
         ctx.noteWentOverAYes();
-        ctx.log().record("undo: after a cut-off run, goes on over " + std::to_string(ask.size())
+        ctx.log().record("undo: " + afterWhat + ", goes on over " + std::to_string(ask.size())
                          + " file(s) the person said yes to");
         return std::nullopt;
     }
@@ -670,7 +679,7 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
     for (const std::string &line : log) {
         joined += (joined.empty() ? "" : "; ") + line;
     }
-    ctx.log().record("undo: asks after a cut-off run: " + joined);
+    ctx.log().record("undo: asks " + afterWhat + ": " + joined);
     // What is shown: a library once, however many of its files; songs and
     // other files by their name alone, with their folder only where two
     // shown would read the same. What the person knows comes first,
@@ -743,19 +752,24 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
     const auto areMany = [](const QStringList &things) {
         return things.size() > 1 || things.contains(OwnNotesOnThisStick);
     };
-    const QString after = m_undoCutOff ? QStringLiteral("after Undo Last Save stopped halfway")
-                                       : QStringLiteral("after the interrupted save");
+    const QString after = !m_cutOffMode ? QStringLiteral("after that save")
+        : m_undoCutOff                  ? QStringLiteral("after Undo Last Save stopped halfway")
+                                        : QStringLiteral("after the interrupted save");
     QStringList paragraphs;
     if (!damaged.isEmpty()) {
         bool plural = false;
         const QString what = named(damaged, &plural);
         const QString them = plural || analysisFiles > 1 ? QStringLiteral("them") : QStringLiteral("it");
-        paragraphs << QStringLiteral("Seabass can't read %1 any more. %2 may have damaged %3. Seabass can replace %3 from "
+        // Nobody can tell what damaged it after a save that finished.
+        const QString why = !m_cutOffMode
+            ? (them == QLatin1String("it") ? QStringLiteral("It is damaged.") : QStringLiteral("They are damaged."))
+            : QStringLiteral("%1 may have damaged %2.")
+                  .arg(m_undoCutOff ? QStringLiteral("The Undo Last Save that stopped halfway")
+                                    : QStringLiteral("The interrupted save"),
+                       them);
+        paragraphs << QStringLiteral("Seabass can't read %1 any more. %2 Seabass can replace %3 from "
                                      "the backup%4, but can't keep a copy of what is there now.")
-                          .arg(what,
-                               m_undoCutOff ? QStringLiteral("The Undo Last Save that stopped halfway")
-                                            : QStringLiteral("The interrupted save"),
-                               them,
+                          .arg(what, why, them,
                                addedDamaged ? QStringLiteral(", or remove %1 if that save added %1").arg(them) : QString());
     }
     if (!changedThings.isEmpty()) {
@@ -781,7 +795,7 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
 std::optional<ChangeOutcome> RestoreBackupsChange::refusalOverNewerWork(SaveContext &ctx, bool librariesOnly) const
 {
     if (m_cutOffMode) {
-        return refusalAfterCutOff(ctx, librariesOnly);
+        return refusalOrQuestion(ctx, librariesOnly);
     }
     if (!m_after) {
         return std::nullopt;
@@ -789,7 +803,7 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalOverNewerWork(SaveCont
     const std::string stickRoot = stickRootOfBackups();
     QStringList changed;
     QStringList cannotTell;
-    QStringList unreadable;
+    bool unreadable = false;
     std::vector<std::string> log;
     // Every file the undo would restore, remove or move back, as the
     // records name it. One the save left no fingerprint for refuses as
@@ -829,12 +843,12 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalOverNewerWork(SaveCont
             log.push_back("cannot tell " + file);
             break;
         case infrastructure::UndoFingerprintVerdict::Unreadable:
-            unreadable << whatTheFileIs(file, stickRoot);
+            unreadable = true;
             log.push_back("unreadable " + file);
             break;
         }
     }
-    if (changed.isEmpty() && cannotTell.isEmpty() && unreadable.isEmpty()) {
+    if (changed.isEmpty() && cannotTell.isEmpty() && !unreadable) {
         return std::nullopt;
     }
     // A stick that went is a pull, whatever its files read as. Asked of
@@ -858,6 +872,12 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalOverNewerWork(SaveCont
             "The stick, or its backups folder, is not there, so Undo Last Save could not check it. Nothing was "
             "restored: check that the stick is plugged in and press Undo Last Save again."));
     }
+    // Nothing but files that do not read: a damaged one is asked about, as
+    // after a cut-off save, since no program that is closed makes it read
+    // again (#519).
+    if (changed.isEmpty() && cannotTell.isEmpty()) {
+        return refusalOrQuestion(ctx, librariesOnly);
+    }
     std::string joined;
     for (const std::string &line : log) {
         joined += (joined.empty() ? "" : "; ") + line;
@@ -877,15 +897,8 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalOverNewerWork(SaveCont
     }
     ctx.setUndoRefusal(SaveContext::UndoRefusal::CannotCheck);
     bool plural = false;
-    const QString what = named(unreadable.isEmpty() ? cannotTell : unreadable, &plural);
+    const QString what = named(cannotTell, &plural);
     const QString it = plural ? QStringLiteral("them") : QStringLiteral("it");
-    if (!unreadable.isEmpty()) {
-        return ChangeOutcome::failure(
-            QStringLiteral("Undo Last Save did not restore anything: Seabass could not read %1 on %2 to check that "
-                           "nothing was written to %3 since that save. Close any program that may have %3 open, then "
-                           "press Undo Last Save again.")
-                .arg(what, on, it));
-    }
     return ChangeOutcome::failure(
         QStringLiteral("Undo Last Save did not restore anything: Seabass cannot tell whether %1 on %2 changed since "
                        "that save, so it puts nothing back over %3. %4")
@@ -1202,7 +1215,7 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
         for (const std::string &file : uncopied) {
             m_uncopied.insert(application::normalizedPathKey(file));
         }
-        if (auto refusal = refusalAfterCutOff(ctx, false)) {
+        if (auto refusal = refusalOrQuestion(ctx, false)) {
             return refuse(std::move(*refusal));
         }
     }
@@ -1277,8 +1290,8 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
     // minutes, and the copying took its time too, and rekordbox on this
     // computer may have saved to one meanwhile (#491).
     if (auto refusal = refusalOverNewerWork(ctx, true)) {
-        // After a cut-off run it is a question, asked about everything at once.
-        if (m_cutOffMode) {
+        // A question is asked about everything at once.
+        if (m_cutOffMode || ctx.undoRefusal() == SaveContext::UndoRefusal::AskFirst) {
             refusal = refusalOverNewerWork(ctx);
         }
         if (refusal) {

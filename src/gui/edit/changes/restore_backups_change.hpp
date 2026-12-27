@@ -125,13 +125,14 @@ private:
     // when the undo may go on. `librariesOnly`: asks the databases and the
     // logs beside them alone, for the second look after the copying.
     std::optional<ChangeOutcome> refusalOverNewerWork(SaveContext &ctx, bool librariesOnly = false) const;
-    // The same after a cut-off run (compareAfterCutOff()). A file that is
+    // The same after a cut-off run (compareAfterCutOff()), and after a finished
+    // save when files do not read (#519). A file that is
     // damaged, not held open, and that the undo replaces or removes is asked
     // about too, as long as the rest of the stick reads (#428). Of a library that does not
     // read only its time can tell a write after the yes, so while it can't
     // yet, this waits before it asks (#517): `mayWait` for each call, however
     // many files.
-    std::optional<ChangeOutcome> refusalAfterCutOff(SaveContext &ctx, bool librariesOnly,
+    std::optional<ChangeOutcome> refusalOrQuestion(SaveContext &ctx, bool librariesOnly,
                                                     std::chrono::milliseconds mayWait = std::chrono::seconds(15)) const;
     // Waits until the time of each of `files`, which don't read, tells every
     // write from then on.

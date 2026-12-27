@@ -292,6 +292,12 @@ UndoFingerprint undoFingerprintOf(const fs::path &file)
             const bool firstPage = !journalMode.empty() && journalMode != "wal" && mode.pageSize > 0;
             print.kind = firstPage ? UndoFingerprintKind::FirstPage : UndoFingerprintKind::Whole;
             hash = hashOf(safe, firstPage ? mode.pageSize : 0, print.size);
+            // For tests: only of a first page, which nothing reads but this.
+            if (const auto &hook = readStopsAtForTesting(); hook && firstPage) {
+                if (const auto stop = hook(pathToUtf8(file)); stop && *stop < mode.pageSize) {
+                    hash.reset();
+                }
+            }
         }
         print.readable = hash.has_value() && !unreadableForTesting(pathToUtf8(file));
         print.content = hash.value_or(std::string());
