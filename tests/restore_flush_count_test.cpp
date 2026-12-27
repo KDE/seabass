@@ -11,6 +11,7 @@
 // only the backup's bytes.
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <cassert>
 #include <chrono>
@@ -19,6 +20,8 @@
 #include <functional>
 #include <iostream>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -361,6 +364,100 @@ int main()
         assert(extraThere.size() == 1 && gone.message.find("not confirmed") != std::string::npos);
         assert(gone.warnings.empty() && "it ends there");
         std::cout << "case last-flush-fails (the last files are on the drive before extras are removed) OK\n";
+    }
+
+    // ---- Files are closed later, by other threads (#524): each flush waits for all of them, a database set's
+    // never go that way, and what lands has the backup's bytes, name and time, over an older file too ----
+    {
+        Fixture f("late-closes", 60, 40);
+        assert(BackupStick::execute(f.backup).status == BackupOutcomeStatus::Complete);
+        writeFile(f.target / "Contents" / "one.mp3", pseudoRandom(3'000'000, 77), 1'600'000'000);  // longer than the backup's
+        writeFile(f.target / "PIONEER" / "Artwork" / "00001" / "a1.jpg", "older", 1'600'000'000);
+        RestoreOptions options = f.restore;
+        options.flushGroupFiles = 30;
+        std::mutex lock;
+        std::vector<std::string> closedLater;
+        seabass::infrastructure::setDeferredCloseFailureForTesting([&](const std::string &name) {
+            const std::lock_guard<std::mutex> guard(lock);
+            closedLater.push_back(name);
+            return 0;
+        });
+        std::size_t flushes = 0;
+        std::size_t openAtFlush = 0;
+        seabass::infrastructure::setFilesystemFlushForTests([&](const std::string &, std::error_code &) {
+            ++flushes;
+            openAtFlush += seabass::infrastructure::deferredClosesPending();
+            return seabass::infrastructure::FilesystemFlush::Done;
+        });
+        seabass::infrastructure::setDeferredCloseDelayForTesting(5);
+        const RestoreSummary summary = RestoreStickBackup::execute(options);
+        seabass::infrastructure::drainDeferredCloses();
+        seabass::infrastructure::setDeferredCloseDelayForTesting(0);
+        seabass::infrastructure::setFilesystemFlushForTests({});
+        seabass::infrastructure::setDeferredCloseFailureForTesting({});
+        assert(summary.status == RestoreSummary::Status::Restored);
+        assert(flushes >= 5 && openAtFlush == 0 && "every file is closed before its group is flushed");
+        assert(closedLater.size() > 200 && "the files were closed by the other threads");
+        for (const std::string &name : closedLater) {
+            assert(name.find("m.db") == std::string::npos && "a database set is written and closed as before");
+            assert(name.find(".seabass-restore-tmp") == std::string::npos && "a replaced file is told by its own name");
+        }
+        assertSameTree(f.stick, f.target);  // no temporary file left either
+        std::cout << "case late-closes (" << flushes << " flushes, none with a file still open) OK\n";
+    }
+
+    // ---- A write error only the late close reports stops the restore and is said; another stick's does not ----
+    {
+        Fixture f("late-close-fails", 60, 40);
+        assert(BackupStick::execute(f.backup).status == BackupOutcomeStatus::Complete);
+        writeFile(f.target / "extra-not-in-the-backup.txt", "only on the drive", 1'600'000'000);
+        RestoreOptions options = f.restore;
+        options.exact = true;
+        const std::string inside = seabass::pathToUtf8(f.target) + "/";
+        const auto failTheTenth = [&] {
+            auto closed = std::make_shared<std::atomic<int>>(0);
+            seabass::infrastructure::setDeferredCloseFailureForTesting([closed, inside](const std::string &name) {
+                return name.rfind(inside, 0) == 0 && ++*closed == 10 ? EIO : 0;
+            });
+        };
+        const auto failed = [&](const RestoreSummary &summary) {
+            assert(summary.status != RestoreSummary::Status::Restored);
+            assert(!summary.driveRemoved);
+            assert(summary.writeErrors.size() == 1
+                   && summary.writeErrors.front().find(std::generic_category().message(EIO)) != std::string::npos);
+            assert(fs::exists(f.target / "extra-not-in-the-backup.txt") && "nothing is removed after a write that was lost");
+        };
+        failTheTenth();
+        options.flushGroupFiles = 50;
+        const RestoreSummary midway = RestoreStickBackup::execute(options);
+        failed(midway);
+        assert(midway.status == RestoreSummary::Status::Failed);
+        assert(midway.filesWritten == 50 && "stopped with the group the file was in");
+        // In the last group, the only one here, the flush at the end says it.
+        fs::remove_all(f.target / "PIONEER");
+        failTheTenth();
+        options.flushGroupFiles = 100'000;
+        failed(RestoreStickBackup::execute(options));
+
+        fs::remove_all(f.target / "PIONEER");
+        const fs::path other = f.root / "another stick";
+        fs::create_directories(other);
+        seabass::infrastructure::setDeferredCloseFailureForTesting(
+            [inside](const std::string &name) { return name.rfind(inside, 0) == 0 ? 0 : EIO; });
+        options.flushGroupFiles = 50;
+        bool wrote = false;
+        options.onProgress = [&](const RestoreProgress &p) {
+            if (!wrote && p.phase == RestoreProgress::Phase::Writing) {
+                wrote = true;
+                assert(seabass::infrastructure::writeFileDurablyAtomic(seabass::pathToUtf8(other / "a.jpg"), "jpeg"));
+            }
+        };
+        const RestoreSummary whole = RestoreStickBackup::execute(options);
+        seabass::infrastructure::drainDeferredCloses();
+        seabass::infrastructure::setDeferredCloseFailureForTesting({});
+        assert(wrote && whole.status == RestoreSummary::Status::Restored && whole.writeErrors.empty());
+        assertSameTree(f.stick, f.target);
+        std::cout << "case late-close-fails (the restore stops and says it, another stick's changes nothing) OK\n";
     }
 #endif
 

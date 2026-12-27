@@ -43,6 +43,7 @@
 #include "infrastructure/no_replace_rename.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/stick_catalog_stamps.hpp"
+#include "infrastructure/stick_file_writer.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/archive_journal.hpp"
 #include "infrastructure/stick_backup/archive_recovery.hpp"
@@ -1947,10 +1948,11 @@ std::string writeInPlace(const Zip64Reader &reader, const PlannedEntry &planned,
     bool damaged = false;
     try {
         {
-            PosixArchiveFile out(longPathSafe(target), PosixArchiveFile::OpenMode::ReadWrite);
-            // ReadWrite opens without truncating (O_CREAT / OPEN_ALWAYS):
-            // a file that was there and longer would keep its tail.
-            out.truncate(0);
+            // Sends a track on to the stick as it is written, so the bar
+            // says what is on its way, and closes it later: with a tenth of
+            // a second for each close on a FAT32 stick, twenty thousand
+            // small files waited half an hour (#524).
+            infrastructure::StickFileWriter out(longPathSafe(target), pathToUtf8(destination));
             // As in writeEntry(): a small entry is hashed inline, a big one
             // on a second thread while this one writes.
             constexpr std::uint64_t HashOnThreadFrom = 1u << 20;
@@ -1964,14 +1966,6 @@ std::string writeInPlace(const Zip64Reader &reader, const PlannedEntry &planned,
                     checksum.feed(piece);
                     out.append(piece);
                     written += piece.size();
-                    // A track is sent on to the stick as it is written, at
-                    // the stick's pace (no flush: data only, no FAT or
-                    // directory entry): the bar then says what is on its
-                    // way, and the flush at the end does not wait for
-                    // gigabytes the cache held back.
-                    if (big) {
-                        out.settle();
-                    }
                     if (progress) {
                         progress(written);
                     }
@@ -1979,6 +1973,9 @@ std::string writeInPlace(const Zip64Reader &reader, const PlannedEntry &planned,
                 chunkSize);
             const infrastructure::hashing::Checksums sums = checksum.finish();
             damaged = sums.crc32 != entry.crc32 || written != entry.size || sums.sha256 != row->sha256;
+            if (!damaged) {
+                out.finish();
+            }
         }
         if (damaged) {
             // Removed once `out` is closed: Windows cannot remove an open file.
@@ -2962,10 +2959,13 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     // the end has only the last group to wait for, not the whole restore.
     std::size_t flushedFiles = 0;
     std::uint64_t unflushedBytes = 0;
+    // The files are closed later, by other threads: each flush waits for
+    // them, and fails for one that could not be closed.
+    const infrastructure::LateCloses closes(pathToUtf8(options.targetRoot));
     const auto flushWritten = [&]() -> std::string {
         std::string error;
         const std::vector<std::string> rest(written.begin() + static_cast<std::ptrdiff_t>(flushedFiles), written.end());
-        if (!infrastructure::flushWrittenFiles(pathToUtf8(options.targetRoot), rest, error)) {
+        if (!infrastructure::flushWrittenFiles(pathToUtf8(options.targetRoot), rest, error, &closes)) {
             return "the restored files could not all be written out to the drive: " + error;
         }
         written.clear();
@@ -3278,7 +3278,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
             // A group landed: the bar moves by it.
             std::string groupError;
             const std::vector<std::string> group(written.begin() + static_cast<std::ptrdiff_t>(flushedFiles), written.end());
-            if (infrastructure::flushWrittenFiles(pathToUtf8(options.targetRoot), group, groupError)) {
+            if (infrastructure::flushWrittenFiles(pathToUtf8(options.targetRoot), group, groupError, &closes)) {
                 flushedFiles = written.size();
                 unflushedBytes = 0;
                 wrote(bytesPassed);

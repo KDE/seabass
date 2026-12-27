@@ -23,9 +23,11 @@
 #include <iterator>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "application/use_cases/backup_stick.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "application/use_cases/restore_stick_backup.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -135,8 +137,13 @@ int main()
     std::cout << "the restore reports progress " << steps << " times\n";
     assert(steps >= 5);
 
-    for (const bool mountPointStays : {false, true}) {
-        const char *style = mountPointStays ? "an empty folder is left in its place" : "the folder is gone";
+    // Once with every close still waiting when the stick goes (#524): the files are closed later, by other
+    // threads, and on a FAT stick each of those closes takes a tenth of a second.
+    for (const auto &[mountPointStays, slowCloses] : {std::pair(false, false), std::pair(true, false), std::pair(false, true)}) {
+        const char *style = mountPointStays ? "an empty folder is left in its place"
+            : slowCloses                    ? "the folder is gone, the files still being closed"
+                                            : "the folder is gone";
+        seabass::infrastructure::setDeferredCloseDelayForTesting(slowCloses ? 20 : 0);
         std::size_t pulledMidRestore = 0;
         std::size_t halfRestored = 0;
         std::size_t problems = 0;
@@ -226,6 +233,7 @@ int main()
         assert(halfRestored > 0 && "the sweep meets a restore that is part done, or it proves nothing about resuming it");
         assert(problems == 0 && "every pull leaves whole files and the restore can be asked again until it is done");
     }
+    seabass::infrastructure::setDeferredCloseDelayForTesting(0);
     std::cout << "pulled_restore_sweep: a restore pulled at every step leaves whole files and resumes\n";
     return 0;
 }
