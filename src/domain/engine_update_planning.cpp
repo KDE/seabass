@@ -1133,6 +1133,24 @@ private:
             }
 
             // Engine lists it, rekordbox does not.
+            if (in.rekordboxTracksLeftOut > 0) {
+                // Unless export.pdb holds track entries the read left out
+                // (#508): this may be one of them, and a removal would be
+                // ticked on the strength of a damaged file.
+                const std::size_t leftOut = in.rekordboxTracksLeftOut;
+                EngineOwnItem kept;
+                kept.engine = *e;
+                kept.header = makeHeader(
+                    itemKeyText, false, false, EngineUpdateReason::EngineOwn,
+                    "rekordbox does not list this track now, but "
+                        + (leftOut == 1 ? std::string("1 track in export.pdb could not be read, and this may be it")
+                                        : std::to_string(leftOut)
+                                              + " tracks in export.pdb could not be read, and this may be one of them")
+                        + ". Seabass removes no track while one is missing. Export your library from rekordbox again.",
+                    state);
+                out.engineOwnKept.push_back(std::move(kept));
+                continue;
+            }
             TrackToRemove remove;
             remove.engine = *e;
             remove.pathKey = key;
