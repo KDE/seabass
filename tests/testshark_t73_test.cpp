@@ -990,6 +990,51 @@ void testInSync()
         std::cout << "insync: a save with a record behind keeps the answer that holds, drops the outdated one OK\n";
     }
 
+    // No record yet and a track entry of export.pdb damaged (#508): the
+    // first record would be made from a short list, with no earlier one to
+    // keep the left-out track from. Remember this export is not offered.
+    {
+        const auto shortStick = makeStick("t73_insync_first_short", "m-after-R3d.db", "");
+        const fs::path pdb = shortStick.pioneer / "rekordbox" / "export.pdb";
+        std::string bytes;
+        {
+            std::ifstream in(pdb, std::ios::binary);
+            bytes.assign(std::istreambuf_iterator<char>(in), {});
+        }
+        bool damaged = false;
+        for (const auto &track :
+             seabass::infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(shortStick.pioneer)).readTracks()) {
+            const std::size_t from = track.filePath.rfind("/Contents/");
+            if (from == std::string::npos) {
+                continue;
+            }
+            const std::string text = track.filePath.substr(from);
+            const auto at = bytes.find(text);
+            if (text.size() > 126 || at == std::string::npos || at == 0 || bytes.find(text, at + 1) != std::string::npos
+                || (static_cast<unsigned char>(bytes[at - 1]) & 1) == 0) {
+                continue;
+            }
+            bytes[at - 1] = '\x40';
+            bytes[at] = '\x01';
+            bytes[at + 1] = '\0';
+            std::ofstream(pdb, std::ios::binary | std::ios::trunc) << bytes;
+            damaged = true;
+            break;
+        }
+        assert(damaged && "precondition: one track entry damaged");
+        RekordboxExportSyncController controller;
+        analyze(controller, shortStick);
+        std::cout << "  short list, no record: proposal empty " << controller.proposalEmpty() << ", note \""
+                  << controller.tracksLeftOutNote().toStdString() << "\"\n";
+        assert(!controller.hasBaseline() && !controller.tracksLeftOutNote().isEmpty()
+               && "precondition: no record, a track left out");
+        if (controller.canRememberExport()) {
+            std::cerr << "  Remember this export is offered on a short list\n";
+        }
+        assert(!controller.canRememberExport() && "no first record from a list with a track left out");
+        std::cout << "insync: without a record and with a track entry left out, Remember this export is not offered OK\n";
+    }
+
     // No record yet: the first visit after Create Engine Library.
     const auto stick = makeStick("t73_insync_first", "m-after-R3d.db", "");
     assert(!fs::exists(recordOf(stick)));
