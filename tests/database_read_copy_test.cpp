@@ -450,6 +450,19 @@ int main()
             assert(rowIn(cache.snapshotOf(m, relative)) == "ten.mp3");
             sqlite3_close(held);
         }
+
+        // Written while a slow stick is copied, which outlasts the step: the
+        // time hid the write, although it no longer hides one.
+        cache.forget();
+        tries = 0;
+        StickReadSnapshots::copyHookForTesting() = [&] {
+            if (++tries == 1) {
+                write("UPDATE Track SET path = 'old.mp3'");
+                step.clockMovesOn(std::chrono::seconds(5));
+            }
+        };
+        assert(rowIn(cache.snapshotOf(m, relative)) == "old.mp3" && tries == 2 && "a copy that took longer than the step");
+        StickReadSnapshots::copyHookForTesting() = nullptr;
         cache.forget();
         StickReadSnapshots::clockForTesting() = nullptr;
         fs::remove_all(library);

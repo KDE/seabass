@@ -498,7 +498,8 @@ inline std::function<bool(const std::string &database, std::chrono::milliseconds
 // what was copied, by hash. They are read as plain files, so nothing is
 // made beside them. This ends HidesAWriteFor after the stamp was first
 // seen, by a clock that only runs forward: whatever is written later has
-// another time, also where the file's time is ahead of the computer's. The
+// another time, also where the file's time is ahead of the computer's (all
+// but Undo, which sets a time back, and drops the copies as it ends). The
 // first look after that compares once more, and from then on the stamp
 // tells. So it costs a read of the database for each read of it in those
 // seconds and one after, mostly from the system's memory, as the copy was
@@ -569,6 +570,14 @@ private:
         // Not later than `before` was taken: its time is at least that old.
         Clock::time_point seen = asked;
         StickDatabaseStamp before = StickDatabaseStamp::of(db);
+        // Whether a write from here on may leave `before` as it is: asked
+        // when it is taken, as a slow stick's copy outlasts the answer.
+        bool mayHide = timeMayHide(before);
+        const auto lookAgain = [&] {
+            seen = now();
+            before = StickDatabaseStamp::of(db);
+            mayHide = timeMayHide(before);
+        };
         std::optional<Snapshot> unsure;
         {
             std::unique_lock<std::mutex> lock(m_mutex);
@@ -591,8 +600,7 @@ private:
                 // Another read is taking this copy: it is likely the one
                 // wanted, so wait for it rather than take a second.
                 m_copied.wait(lock);
-                seen = now();
-                before = StickDatabaseStamp::of(db);
+                lookAgain();
             }
             m_copying.emplace(key, false);
         }
@@ -618,8 +626,7 @@ private:
                     done();
                     return unsure->copy;
                 }
-                seen = now();
-                before = StickDatabaseStamp::of(db);
+                lookAgain();
             }
             bool looked = true;
             std::exception_ptr unlooked;
@@ -644,10 +651,11 @@ private:
                 }
                 const Clock::time_point lookedAgain = now();
                 const StickDatabaseStamp after = StickDatabaseStamp::of(db);
+                const bool afterMayHide = timeMayHide(after);
                 looked = after.db.looked && after.wal.looked && after.journal.looked;
                 bool good = copy && after == before;
                 Snapshot made{copy, after, std::nullopt, seen, {}};
-                if (good && timeMayHide(after)) {
+                if (good && mayHide) {
                     // A commit while it was copied may show in neither
                     // stamp. Before the copy is settled, which changes it.
                     made.whole = wholeOf(copy->path());
@@ -667,6 +675,7 @@ private:
                     return copy;
                 }
                 before = after;
+                mayHide = afterMayHide;
                 seen = lookedAgain;
             }
             // Beside a save of Seabass's own (one attempt at a time) a file

@@ -28,6 +28,12 @@ public:
                                                      [step, ahead] { return step - ahead; }};
     }
     ~OneTimeStep() { infrastructure::fileTimeHooksForTesting() = {}; }
+    // The clock moved on, past the step when far enough. The files' time stays.
+    void clockMovesOn(std::chrono::seconds by) const
+    {
+        auto &clock = infrastructure::fileTimeHooksForTesting().clock;
+        clock = [was = clock, by] { return was() + by; };
+    }
     OneTimeStep(const OneTimeStep &) = delete;
     OneTimeStep &operator=(const OneTimeStep &) = delete;
 };
