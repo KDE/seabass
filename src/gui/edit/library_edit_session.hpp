@@ -394,8 +394,10 @@ public:
     QString owedSaveDropped() const { return m_owedSaveDropped; }
     void setSaveOwed(bool owed, const QString &droppedBecause = QString());
     Q_INVOKABLE void discard();
-    // One page's part of what is staged, the rest staying (#471): all of
-    // it when only that page has changes staged. While a save runs: the
+    // One of the two parts of what is staged, the rest staying (#471):
+    // `owner` names a part, not a page. Free Up Space's part, or the
+    // other part, every change not Free Up Space's, whichever page staged
+    // it. All of it when only that part is staged. While a save runs: the
     // part that save is not writing goes now; the part it is writing only
     // while it waits for its pulled stick (#229), which it then stops,
     // and goes once it has. False when nothing could go: the save is
@@ -448,12 +450,9 @@ signals:
     void saveFinished(const QVariantMap &summary);
     // The staged changes of the pages other than Free Up Space are gone,
     // discarded: a page that keeps its own list of what it staged forgets
-    // it. Not for Free Up Space's part discarded beside them (#471), which
-    // says partDiscarded alone; its lists follow pendingChanged.
+    // it. Not for Free Up Space's part discarded beside them (#471): its
+    // lists follow pendingChanged.
     void changesDiscarded();
-    // One page's part went (discardPart): Free Up Space's, or the other
-    // page's, named by `owner`.
-    void partDiscarded(const QString &owner);
     // holder: {instanceId, hostname, pid, stickLabel, startedAtUtc}
     void lockRefused(const QVariantMap &holder);
     // A second page tried to stage into a library another page is already

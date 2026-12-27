@@ -1341,7 +1341,6 @@ bool LibraryEditSession::discardPart(const QString &owner)
     } else {
         unstageAll(ids);
     }
-    emit partDiscarded(owner);
     // The pages that keep their own list of what they staged forget it on
     // changesDiscarded: told only when their changes went, never when Free
     // Up Space's did beside them (#471). Free Up Space's lists follow
