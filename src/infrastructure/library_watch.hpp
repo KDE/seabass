@@ -52,26 +52,32 @@ public:
     {
         const std::string main = mainFileOf(file);
         Library now{main, {}};
-        for (std::size_t i = 0; i < Suffixes.size(); ++i) {
+        // The logs first: one written before the look at the database differs
+        // from its stamp then, and is not taken for the older one (#517).
+        for (const std::size_t i : {1, 2, 0}) {
             now.files[i] = ContentStamp::of(pathFromUtf8(main + Suffixes[i]), stampOf(main, i));
             now.files[i].goByTimesAhead(m_timeTells, pathFromUtf8(main + Suffixes[i]));
-            now.held[i] = now.files[i].wasHeld() || heldWithNoSharing(main, i, now.files[i].stamp);
-            if (i > 0) {
-                // Let go of right after the look, it is still not known whose.
-                now.held[i] = now.held[i] || (now.files[i].stamp.present && !now.files[i].stamp.headRead)
-                              || knownChangedByAnother(main + Suffixes[i]);
-            }
-        }
-        // Written between the look at the database and those at its logs: the
-        // logs may be of what that program wrote.
-        if (!stampOf(main, 0).sameAsFarAsRead(now.files[0].stamp)) {
-            now.held[1] = now.held[2] = true;
+            const auto &stamp = now.files[i].stamp;
+            // A log let go of right after the look is still not known whose.
+            now.held[i] = now.files[i].wasHeld()
+                          || (i == 0 ? heldWithNoSharing(main, i, stamp)
+                                     : (stamp.present && !stamp.headRead) || knownChangedByAnother(main + Suffixes[i]));
         }
         m_libraries[application::normalizedPathKey(main)] = std::move(now);
     }
     // Seabass is about to write it in steps: what differs is its own work
     // until the next look().
     void forget(const std::string &file) { m_libraries.erase(application::normalizedPathKey(mainFileOf(file))); }
+
+    // Before a wait for `file`, which may end only as another program lets go
+    // of it: that it had the library to itself is not seen after that (#517).
+    void noteHold(const std::string &file)
+    {
+        const auto library = m_libraries.find(application::normalizedPathKey(mainFileOf(file)));
+        if (library != m_libraries.end() && !library->second.held[0]) {
+            library->second.held[0] = heldWithNoSharing(library->second.main, 0, stampOf(library->second.main, 0));
+        }
+    }
 
     // Whether `file` may be replaced or removed. One never looked at cannot
     // be told, so it may not.
@@ -122,7 +128,7 @@ private:
         std::string main;
         std::array<ContentStamp, 3> files;
         // Another program had it with no sharing: at the look, or since for
-        // the library's own file. A log also when it may be theirs otherwise.
+        // the library's own file. A log also when it is known to be theirs.
         std::array<bool, 3> held{};
     };
 
@@ -168,12 +174,12 @@ private:
         for (std::size_t i = 1; i < Suffixes.size(); ++i) {
             const auto now = stampOf(library.main, i);
             ContentStamp &before = library.files[i];
-            if (library.held[i] || !now.looked || !now.present || !before.stamp.looked || !now.sameAsFarAsRead(before.stamp)) {
+            if (!now.looked || !now.present || !before.stamp.looked || !now.sameAsFarAsRead(before.stamp)) {
                 continue;
             }
             const Since one = before.contentSince(pathFromUtf8(library.main + Suffixes[i]), now);
             if (one == Since::Same || one == Since::Held) {
-                noteOlderLogStayed(library.main + Suffixes[i]);
+                noteOlderLogStayed(library.main + Suffixes[i], !library.held[i]);
             }
         }
     }

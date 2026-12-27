@@ -1404,14 +1404,15 @@ int main()
     }
     // The same, at each moment Seabass looks at m.db or its log, not when a
     // clock says so: they write their log at the k-th look, and m.db at once or
-    // some looks later. Their log is never taken for the older one (#517).
+    // some looks later. Their log is never taken for the older one (#517). Or
+    // they write m.db alone: the log beside it is Seabass's, and goes aside.
     // Left out: a log they wrote before Seabass first looked, and m.db after.
     int theirsLeft = 0;
 #if !defined(_WIN32)
     for (const bool inUndo : {false, true}) {
         for (const char *suffix : {"-wal", "-journal"}) {
-            for (const int later : {0, 9}) {
-                for (int k = later == 0 ? 1 : 4; k <= 12; ++k) {
+            for (const auto &[later, alone] : {std::pair{0, false}, std::pair{9, false}, std::pair{0, true}}) {
+                for (int k = later == 0 ? 1 : 3; k <= 12; ++k) {
                     const Stick stick("theirs_at_each_look");
                     const fs::path log = pathFromUtf8(pathToUtf8(stick.db) + suffix);
                     const fs::path dir = stick.root / "Seabass" / "backups";
@@ -1421,14 +1422,14 @@ int main()
                     bool open = false;
                     int looks = 0;
                     std::optional<Clock::time_point> closes;
-                    const auto holds = [&](const std::string &path) {
+                    const auto holds = [&, later = later, alone = alone](const std::string &path) {
                         const std::lock_guard<std::recursive_mutex> guard(lock);
                         const fs::path file = pathFromUtf8(path);
                         if (!open || (file != stick.db && file != log)) {
                             return false;
                         }
                         ++looks;
-                        if (looks == k) {
+                        if (looks == k && !alone) {
                             write(log, logBytes(log, "their log"));
                         }
                         if (looks == k + later) {
@@ -1464,18 +1465,21 @@ int main()
                     infrastructure::fileIsOpenForTesting() = nullptr;
                     infrastructure::fileIsUnreadableForTesting() = nullptr;
                     const std::string what = std::string(inUndo ? "an undo" : "a rollback") + ", their " + suffix + " at look " + std::to_string(k)
-                                             + ", m.db " + std::to_string(later) + " looks later";
-                    if (read(stick.db) == "theirs") {
+                                             + (alone ? ", m.db alone" : ", m.db " + std::to_string(later) + " looks later");
+                    if (read(stick.db) == "theirs" && alone) {
+                        ++theirsLeft;
+                        check(!fs::exists(log), what + ": ours is not left beside it: " + result.error.toStdString());
+                    } else if (read(stick.db) == "theirs") {
                         ++theirsLeft;
                         check(read(log) == logBytes(log, "their log"), what + ": their log stays: " + result.error.toStdString());
                     } else {
-                        check(k <= 3 && later == 0, what + ": only before the first look can it not be told");
+                        check(k <= 4 && later == 0, what + ": only before the first look can it not be told");
                     }
                 }
             }
         }
     }
-    check(theirsLeft >= 70, "they wrote m.db in most of them: " + std::to_string(theirsLeft));
+    check(theirsLeft >= 115, "they wrote m.db in most of them: " + std::to_string(theirsLeft));
 #endif
     // Both held, and the wait is for export.pdb: that m.db is theirs is known
     // before anything of it is put back, or in the save itself already. Our
@@ -1541,6 +1545,7 @@ int main()
         other.reset();
         check(read(stick.db) == "theirs", what + ": m.db stays theirs");
         check(fs::exists(log) && read(log) == logBytes(log, "their log"), what + ": and their log beside it");
+        check(result.error.contains(QStringLiteral("may be an older one")), what + ": which may be ours, and that is said: " + result.error.toStdString());
         leftToThem(stick, result, "the Engine library", what);
     }
     // m.db held when the undo comes to it, and written: known before anything

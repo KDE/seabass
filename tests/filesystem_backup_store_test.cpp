@@ -1095,18 +1095,19 @@ int main()
         {
             bool theyWrote = false;
             std::vector<std::string> older;
+            std::vector<std::string> maybeOlder;
             void begins(const std::vector<std::string> &) override {}
             bool stickIsThere() const override { return true; }
             bool changed(bool) override { return theyWrote; }
             bool mayTry() const override { return true; }
             void ends(bool) override {}
-            void olderLogStayed(const std::string &log) override { older.push_back(log); }
+            void olderLogStayed(const std::string &log, bool sure) override { (sure ? older : maybeOlder).push_back(log); }
         };
         const fs::path db = root / "watched" / "m.db";
         const fs::path log = root / "watched" / "m.db-journal";
         bool holds = false;
         // Held as the undo looks, let go of and written before it asks: the
-        // log beside it is of the older one. Not one they held as well.
+        // log beside it is of the older one. One they held as well may be.
         for (const bool theirLogToo : {false, true}) {
             writeFile(db, "generation 1");
             writeFile(log, "a log of generation 1");
@@ -1124,6 +1125,7 @@ int main()
             std::string why;
             assert(watch.mayReplace(pathToUtf8(db), why) == MayReplace::Changed);
             assert(watcher.older == (theirLogToo ? std::vector<std::string>{} : std::vector<std::string>{pathToUtf8(log)}));
+            assert(watcher.maybeOlder == (theirLogToo ? std::vector<std::string>{pathToUtf8(log)} : std::vector<std::string>{}));
         }
         fs::remove(log);
         std::cout << "case: a watched database held at the look says which log is older OK\n";

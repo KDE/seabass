@@ -86,15 +86,6 @@ public:
                                       && (i > 0 || fileIsHeldOpen(pathToUtf8(whereIs(i)))))
                                   || (i > 0 && knownChangedByAnother(pathToUtf8(beside(m_database, suffixOf(i))))));
         }
-        // Written between the look at the database and those at its logs: the
-        // logs may be of what that program wrote.
-        // Left open, here and in the save's own watches: a log written just
-        // before this look, by a program that has the database with no sharing
-        // and writes that only later. Then the log looks like the older one.
-        // SQLite shares its files, so no program that goes through it does so.
-        if (!lookAt(0).sameAsFarAsRead(m_before.front().stamp)) {
-            m_heldFirst[1] = m_heldFirst[2] = true;
-        }
         // It may be let go of before the first question.
         m_databaseWasHeld = m_heldFirst.front();
     }
@@ -134,7 +125,8 @@ public:
     // the log is as it was before. One that program wrote is its own; one it
     // held at the first look may be. A program that shares the database may
     // still write to the log, so that one stays, too.
-    std::vector<fs::path> logsOfTheOlderOne()
+    // `sure` false: the logs that may be the older one or theirs.
+    std::vector<fs::path> logsOfTheOlderOne(bool sure = true)
     {
         std::vector<fs::path> logs;
         if (!m_databaseWasHeld || !databaseWritten()) {
@@ -142,7 +134,7 @@ public:
         }
         for (std::size_t i = 1; i < m_before.size(); ++i) {
             const fs::path log = beside(m_database, suffixOf(i));
-            if (whereIs(i) == log && sidecarHasContent(log) && !m_heldFirst[i] && m_before[i].stamp.looked) {
+            if (whereIs(i) == log && sidecarHasContent(log) && m_heldFirst[i] != sure && m_before[i].stamp.looked) {
                 // Held for a moment, it is asked about again before the move.
                 const Since one = sinceOfLog(log);
                 if (one == Since::Same || one == Since::Held) {
@@ -203,9 +195,18 @@ private:
     }
     std::vector<ContentStamp> look() const
     {
-        std::vector<ContentStamp> now;
-        for (std::size_t i = 0; i < 3; ++i) {
-            now.push_back(ContentStamp::of(whereIs(i), lookAt(i)));
+        // The logs first: one written before the look at the database differs
+        // from its stamp then, and is not taken for the older one. A database
+        // written alone leaves them as they were (#517).
+        // Left open, here and in the save's own watches: a log written before
+        // the first look at it, by a program that has the database with no
+        // sharing and writes that only later. It looks like the older one.
+        // SQLite shares its files, so no program that goes through it does so.
+        // The same for one written over with as many bytes where its time does
+        // not tell: on FAT under Windows it moves as that program closes it.
+        std::vector<ContentStamp> now(3);
+        for (const std::size_t i : {1, 2, 0}) {
+            now[i] = ContentStamp::of(whereIs(i), lookAt(i));
         }
         return now;
     }
@@ -251,7 +252,7 @@ private:
     fs::path m_notLookedAt;
     bool m_databaseHeldNow = false;
     bool m_databaseWasHeld = false;  // at the first look, or when asked
-    std::vector<bool> m_heldFirst;   // at the first look; a log also when it may be theirs otherwise
+    std::vector<bool> m_heldFirst;   // at the first look; a log also when it is known to be theirs
     std::vector<ContentStamp> m_before;  // last: look() reads the rest
 };
 
@@ -450,6 +451,9 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
                     std::cerr << "put back: could not set " << pathToUtf8(log) << " aside: " << ec.message() << '\n';
                     noteOlderLogStayed(pathToUtf8(log));
                 }
+            }
+            for (const fs::path &log : since.logsOfTheOlderOne(false)) {
+                noteOlderLogStayed(pathToUtf8(log), false);
             }
             // The wait for the log has forgotten why.
             noteChangedByAnother({pathToUtf8(target)});

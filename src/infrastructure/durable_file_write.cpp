@@ -893,10 +893,10 @@ void noteChangedByAnother(const std::vector<std::string> &files)
     }
 }
 
-void noteOlderLogStayed(const std::string &log)
+void noteOlderLogStayed(const std::string &log, bool sure)
 {
     if (waitWatcher) {
-        waitWatcher->olderLogStayed(log);
+        waitWatcher->olderLogStayed(log, sure);
     }
 }
 

@@ -724,6 +724,8 @@ public:
     // The libraries another program wrote that still have Seabass's log of
     // the older one beside them: it could not be moved. Empty for none.
     QString olderLogsBeside() const;
+    // The same where the log may be that program's own, so it was left there.
+    QString maybeOlderLogsBeside() const;
 
     // Sees what other programs change during the waits of this save; the
     // save loop has one from start to end.
@@ -742,7 +744,7 @@ public:
         bool settle();
         bool stickIsThere() const override { return m_ctx.stickIsThere(); }
         bool mayTry() const override { return !m_unsettled && !m_cannotTell && !m_ctx.stickWent(); }
-        void olderLogStayed(const std::string &log) override;
+        void olderLogStayed(const std::string &log, bool sure) override;
         bool changedByAnother(const std::string &file) const override;
 
     private:
@@ -753,7 +755,7 @@ public:
             bool own = false;     // a file the wait is for
             bool ownSet = false;  // or of the same database
             // Another program had it with no sharing: at the stamp, or since
-            // for a database. A log also when it may be theirs otherwise.
+            // for a database. A log also when it was let go of right after.
             bool heldAlone = false;
             infrastructure::ContentStamp before;
         };
@@ -1327,6 +1329,8 @@ private:
     // and setAsideMixedSidecars() moves them out of SQLite's reach (#492).
     std::map<std::string, infrastructure::ContentStamp> m_olderLogs;  // normalizedPathKey
     std::map<std::string, std::string> m_olderLogsStayed;             // key -> its database
+    std::set<std::string> m_maybeOlderLogs;                           // normalizedPathKey: may be theirs
+    std::map<std::string, std::string> m_maybeOlderLogsStayed;        // key -> its database
     bool m_putBackHeldOpen = false;
     // Whether a library folder is there. Not the stick's root: a mount
     // point can stay behind, empty.

@@ -2850,8 +2850,18 @@ bool SaveContext::stickIsThere() const
 void SaveContext::WaitWatch::stamp(bool analysisFiles)
 {
     const std::size_t before = m_stamps.size();
-    for (const Checkpoint &checkpoint : m_ctx.m_saveCheckpoints) {
-        const std::string &path = checkpoint.original;
+    // The logs first: one written before the look at its database differs from
+    // its stamp then, and is not taken for the older one (#517).
+    std::vector<const Checkpoint *> checkpoints;
+    for (const bool logs : {true, false}) {
+        for (const Checkpoint &checkpoint : m_ctx.m_saveCheckpoints) {
+            if ((databaseOf(checkpoint.original) != checkpoint.original) == logs) {
+                checkpoints.push_back(&checkpoint);
+            }
+        }
+    }
+    for (const Checkpoint *checkpoint : checkpoints) {
+        const std::string &path = checkpoint->original;
         // A database whose scratch copy is made and waits to be committed is
         // mayReplace()'s to judge: it knows a time that moved on the same
         // bytes is no change. While the copy is still being waited for
@@ -2885,16 +2895,6 @@ void SaveContext::WaitWatch::stamp(bool analysisFiles)
             }
         }
     }
-    // Written between the look at a database and those at its logs: the logs
-    // may be of what that program wrote.
-    for (const Stamp &database : m_stamps) {
-        if (analysisFiles || !database.path.ends_with(".db") || stampOf(database.path, true).sameAsFarAsRead(database.before.stamp)) {
-            continue;
-        }
-        for (Stamp &log : m_stamps) {
-            log.heldAlone = log.heldAlone || (log.path != database.path && databaseOf(log.path) == database.path);
-        }
-    }
 }
 
 void SaveContext::WaitWatch::noteHolds()
@@ -2916,25 +2916,33 @@ void SaveContext::WaitWatch::noteOlderLogs(const std::vector<std::string> &chang
             continue;
         }
         for (Stamp &log : m_stamps) {
-            // One held at the first look may be theirs, and one they wrote is,
-            // also where an earlier wait saw that.
-            if (log.path == database.path || databaseOf(log.path) != database.path || log.heldAlone || isChanged(log.path)
+            // One they wrote is theirs, also where an earlier wait saw that,
+            // and one held at the first look may be.
+            if (log.path == database.path || databaseOf(log.path) != database.path || isChanged(log.path)
                 || changedByAnother(log.path)
                 || !log.before.stamp.looked || !log.before.stamp.present || log.before.stamp.size == 0) {
                 continue;
             }
             const auto since = m_ctx.sinceNoted(log.path, log.before, stampOf(log.path, log.head));
             if (since == infrastructure::ContentStamp::Since::Same || since == infrastructure::ContentStamp::Since::Held) {
-                m_ctx.m_olderLogs.insert_or_assign(application::normalizedPathKey(log.path), log.before);
+                if (log.heldAlone) {
+                    m_ctx.m_maybeOlderLogs.insert(application::normalizedPathKey(log.path));
+                } else {
+                    m_ctx.m_olderLogs.insert_or_assign(application::normalizedPathKey(log.path), log.before);
+                }
             }
         }
     }
 }
 
-void SaveContext::WaitWatch::olderLogStayed(const std::string &log)
+void SaveContext::WaitWatch::olderLogStayed(const std::string &log, bool sure)
 {
     if (changedByAnother(log)) {
         return;  // seen to be theirs in an earlier wait
+    }
+    if (!sure) {
+        m_ctx.m_maybeOlderLogs.insert(application::normalizedPathKey(log));
+        return;
     }
     m_ctx.m_olderLogs.insert_or_assign(application::normalizedPathKey(log),
                                        infrastructure::ContentStamp::of(pathFromUtf8(log)));
@@ -3061,6 +3069,15 @@ QString SaveContext::olderLogsBeside() const
 {
     std::vector<std::string> databases;
     for (const auto &[key, database] : m_olderLogsStayed) {
+        databases.push_back(database);
+    }
+    return databases.empty() ? QString() : namedOnStick(databases, stickRoot());
+}
+
+QString SaveContext::maybeOlderLogsBeside() const
+{
+    std::vector<std::string> databases;
+    for (const auto &[key, database] : m_maybeOlderLogsStayed) {
         databases.push_back(database);
     }
     return databases.empty() ? QString() : namedOnStick(databases, stickRoot());
@@ -3381,6 +3398,9 @@ bool SaveContext::setAsideMixedSidecars(const std::string &dbPath, const std::se
         // for the older one: an undo and this save's waits look apart (#517).
         const bool isOlder = older != m_olderLogs.end() && !m_changedByOthers.contains(key);
         if (othersChangedIt && !isOlder && (!m_restored.contains(key) || m_changedByOthers.contains(key))) {
+            if (m_maybeOlderLogs.contains(key) && !m_changedByOthers.contains(key) && infrastructure::sidecarHasContent(side)) {
+                m_maybeOlderLogsStayed[key] = dbPath;
+            }
             continue;
         }
         m_olderLogsStayed.erase(key);

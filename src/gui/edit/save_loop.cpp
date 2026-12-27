@@ -1189,8 +1189,11 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             const auto *undo = changes.empty() ? nullptr : dynamic_cast<const RestoreBackupsChange *>(changes.front().get());
             // Rare: the log stayed held, or the stick refused the move.
             const QString beside = ctx.olderLogsBeside();
+            const QString maybeBeside = ctx.maybeOlderLogsBeside();
             const QString olderLog = beside.isEmpty()
-                ? QString()
+                ? (maybeBeside.isEmpty() ? QString()
+                                         : QStringLiteral("The log beside %1 may be an older one, so the next program that opens it "
+                                                          "may call it damaged").arg(maybeBeside))
                 : QStringLiteral("Seabass could not move its own log away from %1, so the next program that opens it may "
                                  "call it damaged").arg(beside);
             if (const QString left = ctx.onlyLeftToOthers(); !left.isEmpty()) {

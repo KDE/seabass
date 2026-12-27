@@ -197,8 +197,9 @@ public:
     // `done`: the last try worked, so `files` are Seabass's work now.
     virtual void ends(bool done) = 0;
     // `log` lies beside a database another program wrote, and is of the one
-    // before that: it could not be moved out of SQLite's reach yet.
-    virtual void olderLogStayed(const std::string &log) { (void)log; }
+    // before that: it could not be moved out of SQLite's reach yet. Not
+    // `sure`: it may be, or that program's own. It stays, and that is said.
+    virtual void olderLogStayed(const std::string &log, bool sure) { (void)log; (void)sure; }
     // Whether another program was seen to write `file` since the save began.
     virtual bool changedByAnother(const std::string &file) const { (void)file; return false; }
 
@@ -211,7 +212,7 @@ private:
 // lastReplaceNote() says it.
 void noteChangedByAnother(const std::vector<std::string> &files);
 // Told to the same watcher: OpenFileWaitWatcher::olderLogStayed().
-void noteOlderLogStayed(const std::string &log);
+void noteOlderLogStayed(const std::string &log, bool sure = true);
 // Asked of the same watcher: OpenFileWaitWatcher::changedByAnother(). For a
 // first look at a log, which cannot tell by itself what an earlier one saw.
 bool knownChangedByAnother(const std::string &file);
