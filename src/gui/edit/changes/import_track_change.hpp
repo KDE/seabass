@@ -353,11 +353,11 @@ struct StickTrackSource
     std::string pioneerRoot;
     // The analysis file its rekordbox rows name
     // ("/PIONEER/USBANLZ/.../ANLZ0000.DAT"); empty where they name none.
-    // Its .DAT, .EXT and .2EX are copied byte for byte: the grid, the
-    // waveforms and rekordbox's cues are in them, and their PPTH names
-    // the file's place on the stick, which the copy keeps; where it names
-    // the place the file had before (AnlzOwner::FormerPlace, #509), the
-    // copy names the place it has now.
+    // Every section of its .DAT, .EXT and .2EX is copied but the place:
+    // the grid, the waveforms and rekordbox's cues are in them, and their
+    // PPTH names the file's place on the stick, which the copy keeps;
+    // where it names the place the file had before
+    // (AnlzOwner::FormerPlace, #509), the copy names the place it has now.
     std::string analysisFile;
     // The other stick's Engine Library folder and the track's row there;
     // empty and -1 where it has none. The row's analysis (grid, overview,
@@ -488,6 +488,41 @@ enum class AnlzOwner {
     CannotTell,
 };
 
+// Whether a track's analysis files were made for a file of the length its
+// file has now (#509): Library Health may have found another version of
+// the track where the file went missing (a radio edit, an extended mix).
+enum class AnlzLength {
+    Fits,
+    DoesNotFit,
+    // `audioSeconds` is not known, or the files say no length.
+    Unknown,
+};
+
+// How far apart the length the analysis files say and the file's own may
+// be for the one file. Measured 27 December 2026 on the fixtures:
+// TagLib's length against the decoded samples of 50 MP3s (LAME and lavc
+// padding, Xing and VBRI headers, MPEG-2, frame counts missing) differs
+// by -0.026 s to +0.071 s; rekordbox's scroll waveform against TagLib's
+// length by 0 to +0.031 s (13 MP3, FLAC and AIFF files); rekordbox's last
+// beat lies at most 0.068 s past the end (1,161 tracks of the anonymized
+// library, against their whole-second length). Two seconds is what track
+// matching takes for the same length (MatchingPolicy::exactMatchSeconds()'s
+// default, which Library Health's moved-file search uses too), some thirty
+// times the worst of those, and far below what an edit or an extended mix
+// changes. A fixed number, not the preference: what is measured here does
+// not move with it.
+inline constexpr double AnlzLengthToleranceSeconds = 2.0;
+
+// `analysisFiles` by extension ("DAT", "EXT", "2EX"), against a file of
+// `audioSeconds`, 0 or less where not known (or only guessed: a VBR MP3
+// without a frame count). The .EXT's scroll waveform (PWV3, 150 entries a
+// second) says the length: DoesNotFit where it is more than the tolerance
+// longer or shorter. Without one, the .DAT's beat grid (PQTZ) says only
+// that the file is at least as long as its last beat: DoesNotFit where
+// that beat lies more than the tolerance past the end. Unknown where
+// neither is there or readable.
+AnlzLength anlzLength(const std::map<std::string, std::string> &analysisFiles, double audioSeconds);
+
 // Whose the analysis file `bytes` is, of the analysis files `analysisFile`
 // that the rows of the track at `stickPath` name on the stick at
 // `stickRoot`. That a row of the track names it is what makes it the
@@ -498,15 +533,24 @@ enum class AnlzOwner {
 //   FormerPlace where that spelling opens no other file there
 //   (paths::isRowOfFile()), AnotherFile where it does, CannotTell where
 //   that cannot be told;
-// - another name: FormerPlace where nothing is at that place and no row of
-//   `listed` names a file there, AnotherFile where something is or a row
-//   does, CannotTell where the place cannot be looked at or `listed` is
-//   null.
+// - another name: FormerPlace where nothing is at that place, no row of
+//   `listed` names a file there and `length` is not DoesNotFit (the file
+//   found there may be another version of the track, of another length);
+//   AnotherFile where something is, a row does or the length does not fit;
+//   CannotTell where the place cannot be looked at, this computer cannot
+//   open the name it lists there (nameTroubleAt(), a Mac), or `listed` is
+//   null. A length that is Unknown objects to nothing, and proves nothing.
 // AnotherFile also where `listed` has another track's rows naming
 // `analysisFile` too, and for a place that is not a plain path below the
 // stick's root ("..", a backslash, a colon).
+//
+// `whyNotTold`, where given, gets for CannotTell why, and what to do, as
+// the end of a sentence for a person: "the stick could not be read at
+// /Contents/... Check that the stick is in, then export the playlist
+// again".
 AnlzOwner anlzOwner(const std::string &bytes, const std::string &stickPath, const std::string &stickRoot,
-                    const std::string &analysisFile, const ListedPlaces *listed);
+                    const std::string &analysisFile, const ListedPlaces *listed, AnlzLength length,
+                    std::string *whyNotTold = nullptr);
 
 // `bytes`, an analysis file, with its PPTH naming `stickPath`, every other
 // section as it was; nullopt where `bytes` is no analysis file with a

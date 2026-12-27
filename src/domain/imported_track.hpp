@@ -18,6 +18,9 @@ namespace seabass::domain
 struct AudioFormat
 {
     double durationSeconds = 0.0;
+    // Only guessed from the stream's size (a VBR MP3 without a frame
+    // count), and then maybe seconds out.
+    bool durationIsEstimated = false;
     // kbit/s.
     int bitrate = 0;
     int sampleRateHz = 0;
@@ -62,6 +65,9 @@ struct ImportedTrack
     int lengthSeconds = 0;
     // The file's exact length, for a format that keeps it (Engine).
     double durationSeconds = 0.0;
+    // That length only guessed (AudioFormat::durationIsEstimated): good
+    // enough for a row, not for telling two files apart.
+    bool durationIsEstimated = false;
     // kbit/s as rekordbox writes it: 0 for FLAC, the file's own otherwise
     // (320 for an MP3, 1536 for 48 kHz 16 bit AIFF).
     int bitrate = 0;

@@ -47,6 +47,7 @@
 #include "infrastructure/paths/absence_check.hpp"
 #include "infrastructure/paths/presence.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/paths/twin_names.hpp"
 #include "infrastructure/rekordbox/anlz_analysis_merge.hpp"
 #include "infrastructure/rekordbox/anlz_builder.hpp"
 #include "infrastructure/rekordbox/anlz_file.hpp"
@@ -907,9 +908,80 @@ bool plainPlaceOnStick(const std::string &place)
 }
 }  // namespace
 
-AnlzOwner anlzOwner(const std::string &bytes, const std::string &stickPath, const std::string &stickRoot,
-                    const std::string &analysisFile, const ListedPlaces *listed)
+namespace
 {
+std::uint32_t bigEndian32(const std::string &bytes, size_t at)
+{
+    std::uint32_t value = 0;
+    for (size_t i = 0; i < 4; ++i) {
+        value = (value << 8) | static_cast<unsigned char>(bytes[at + i]);
+    }
+    return value;
+}
+
+// The first section `fourcc` of the analysis file `bytes`, with its
+// header; empty where it has none or is no analysis file.
+std::string anlzSection(const std::string &bytes, std::uint32_t fourcc)
+{
+    try {
+        const infrastructure::rekordbox::AnlzFile file =
+            infrastructure::rekordbox::AnlzFile::fromBytes(bytes, "an analysis file to copy");
+        for (const infrastructure::rekordbox::AnlzRawSection &one : file.sections) {
+            if (one.fourcc == fourcc) {
+                return one.rawBytes;
+            }
+        }
+    } catch (const std::exception &) {
+    }
+    return {};
+}
+}  // namespace
+
+AnlzLength anlzLength(const std::map<std::string, std::string> &analysisFiles, double audioSeconds)
+{
+    constexpr std::uint32_t Pwv3 = 0x50575633;  // "PWV3"
+    constexpr std::uint32_t Pqtz = 0x5051545a;  // "PQTZ"
+    if (!(audioSeconds > 0.0)) {
+        return AnlzLength::Unknown;
+    }
+    if (const auto ext = analysisFiles.find("EXT"); ext != analysisFiles.end()) {
+        // fourcc, header length, section length, bytes per entry, entries.
+        const std::string waveform = anlzSection(ext->second, Pwv3);
+        if (waveform.size() >= 20 && bigEndian32(waveform, 12) == 1) {
+            const double seconds = bigEndian32(waveform, 16) / 150.0;
+            return std::abs(seconds - audioSeconds) > AnlzLengthToleranceSeconds ? AnlzLength::DoesNotFit
+                                                                                  : AnlzLength::Fits;
+        }
+    }
+    if (const auto dat = analysisFiles.find("DAT"); dat != analysisFiles.end()) {
+        // fourcc, header length, section length, two words, beats; then
+        // eight bytes a beat, its time in milliseconds the last four.
+        const std::string grid = anlzSection(dat->second, Pqtz);
+        if (grid.size() >= 24) {
+            const std::uint32_t header = bigEndian32(grid, 4);
+            const std::uint32_t beats = bigEndian32(grid, 20);
+            if (beats > 0 && header >= 24 && header + std::uint64_t(beats) * 8 <= grid.size()) {
+                const double last = bigEndian32(grid, header + (beats - 1) * 8 + 4) / 1000.0;
+                return last > audioSeconds + AnlzLengthToleranceSeconds ? AnlzLength::DoesNotFit : AnlzLength::Fits;
+            }
+        }
+    }
+    return AnlzLength::Unknown;
+}
+
+AnlzOwner anlzOwner(const std::string &bytes, const std::string &stickPath, const std::string &stickRoot,
+                    const std::string &analysisFile, const ListedPlaces *listed, AnlzLength length,
+                    std::string *whyNotTold)
+{
+    const auto cannotTell = [whyNotTold](std::string why) {
+        if (whyNotTold) {
+            *whyNotTold = std::move(why);
+        }
+        return AnlzOwner::CannotTell;
+    };
+    const auto unreadAt = [](const std::string &place) {
+        return "the stick could not be read at " + place + ". Check that the stick is in, then export the playlist again";
+    };
     if (anlzNamesPlace(bytes, stickPath)) {
         return AnlzOwner::ThisPlace;
     }
@@ -934,21 +1006,35 @@ AnlzOwner anlzOwner(const std::string &bytes, const std::string &stickPath, cons
         infrastructure::paths::FolderNames folders;
         const std::optional<bool> same = infrastructure::paths::isRowOfFile(there, file, folders);
         if (!same) {
-            return AnlzOwner::CannotTell;
+            return cannotTell(unreadAt(*named));
         }
         return *same ? AnlzOwner::FormerPlace : AnlzOwner::AnotherFile;
     }
     // Another name: the place the file had, where nothing is now and no
     // row names a file. Not known without the rows.
     if (listed == nullptr) {
-        return AnlzOwner::CannotTell;
+        return cannotTell("the tracks the stick lists were not read. Export the playlist again");
     }
     if (listed->places.count(application::normalizedPathKey(*named)) > 0) {
         return AnlzOwner::AnotherFile;
     }
+    // Where the file went missing, Library Health may have found another
+    // version of the track: of another length, not the file analysed.
+    if (length == AnlzLength::DoesNotFit) {
+        return AnlzOwner::AnotherFile;
+    }
+    // A Mac lists a name it cannot open as not there (#477).
+    if (const std::error_code trouble = infrastructure::nameTroubleAt(there)) {
+        if (trouble == infrastructure::nameTroubleCode(infrastructure::NameTrouble::Unread)) {
+            return cannotTell(unreadAt(*named));
+        }
+        return cannotTell("this computer cannot tell what is at " + *named
+                          + ": a name there is spelled in a way it cannot open. Rename that file on a Windows or Linux "
+                            "computer, then export the playlist again");
+    }
     const infrastructure::Looked looked = infrastructure::lookAt(pathFromUtf8(there));
     if (looked.cannotTell()) {
-        return AnlzOwner::CannotTell;
+        return cannotTell(unreadAt(*named));
     }
     return looked.notThere() ? AnlzOwner::FormerPlace : AnlzOwner::AnotherFile;
 }
@@ -1635,7 +1721,9 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
     // A track from another stick: its analysis files there, read now
     // (read only; nothing is written to that stick). The files name the
     // track's place, which is the place it gets here, so they are copied
-    // as they are; files naming another place are not this track's.
+    // as they are; files naming the place its file had before are copied
+    // naming the place it has now, and files of another file are refused
+    // (anlzOwner()).
     std::optional<infrastructure::local::BackedUpAnalysis> stickAnlz;
     std::string error;
     std::vector<std::string> leftOut;
@@ -1704,9 +1792,12 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
             // its own: the copy names the place it has now (#509). The
             // other stick's files are not written.
             const std::string sourceRoot = stickSource->stickRoot();
+            const AnlzLength length =
+                anlzLength(stickAnlz->anlzFiles, track.durationIsEstimated ? 0.0 : track.durationSeconds);
             for (auto &[extension, bytes] : stickAnlz->anlzFiles) {
-                const AnlzOwner owner =
-                    anlzOwner(bytes, track.stickPath, sourceRoot, stickSource->analysisFile, stickSource->listed.get());
+                std::string whyNotTold;
+                const AnlzOwner owner = anlzOwner(bytes, track.stickPath, sourceRoot, stickSource->analysisFile,
+                                                  stickSource->listed.get(), length, &whyNotTold);
                 if (owner == AnlzOwner::ThisPlace) {
                     continue;
                 }
@@ -1725,30 +1816,34 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
                     if (moment) {
                         return leaveOut(QStringLiteral("its analysis file on the stick it comes from names the place "
                                                        "its file had before, and Seabass could not write the new one "
-                                                       "into the copy"));
+                                                       "into the copy. Analyse the track again, then export the "
+                                                       "playlist again"));
                     }
                     return ChangeOutcome::failure(
                         QStringLiteral("The analysis file %1 on the other stick names the place %2 had before, and "
-                                       "Seabass could not write the new one into the copy. Nothing was imported.")
+                                       "Seabass could not write the new one into the copy. Nothing was imported. "
+                                       "Analyse the track again, then export the playlist again.")
                             .arg(QString::fromStdString(extension), QString::fromStdString(track.stickPath)));
                 }
                 if (owner == AnlzOwner::CannotTell) {
                     if (moment) {
                         return leaveOut(QStringLiteral("whether its analysis file on the stick it comes from is its own "
-                                                       "could not be checked"));
+                                                       "could not be checked, because %1")
+                                            .arg(QString::fromStdString(whyNotTold)));
                     }
                     return ChangeOutcome::failure(
                         QStringLiteral("Seabass could not check whether the analysis file %1 on the other stick is the "
-                                       "one of %2. Nothing was imported. Check that the other stick is in, then save "
-                                       "again.")
-                            .arg(QString::fromStdString(extension), QString::fromStdString(track.stickPath)));
+                                       "one of %2, because %3. Nothing was imported.")
+                            .arg(QString::fromStdString(extension), QString::fromStdString(track.stickPath),
+                                 QString::fromStdString(whyNotTold)));
                 }
                 if (moment) {
-                    return leaveOut(QStringLiteral("its analysis file on the stick it comes from is of another file"));
+                    return leaveOut(QStringLiteral("its analysis file on the stick it comes from is of another file. "
+                                                   "Analyse the track again, then export the playlist again"));
                 }
                 return ChangeOutcome::failure(
                     QStringLiteral("The analysis file %1 on the other stick is not the one of %2. Nothing was "
-                                   "imported.")
+                                   "imported. Analyse the track again, then export the playlist again.")
                         .arg(QString::fromStdString(extension), QString::fromStdString(track.stickPath)));
             }
         }

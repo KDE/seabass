@@ -95,6 +95,7 @@ ImportedTrack describeImportedTrack(const TrackTags &tags, const AudioFormat &au
                        || extension == "opus";
     if (audio.durationSeconds > 0.0 && std::isfinite(audio.durationSeconds)) {
         track.durationSeconds = audio.durationSeconds;
+        track.durationIsEstimated = audio.durationIsEstimated;
         // The largest whole number below the length; a row's length field
         // ends at 65535 s, which the writers refuse past.
         track.lengthSeconds = static_cast<int>(std::min(std::ceil(audio.durationSeconds) - 1.0, 1.0e9));

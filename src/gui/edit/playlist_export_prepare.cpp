@@ -529,7 +529,8 @@ StickTrackSource stickSourceOf(const domain::Track &track, const QString &pionee
 // (ImportTrackChange, anlzOwner()): empty when they can, or when there
 // are none to take. The save would refuse the track, and with it the
 // whole batch, so the row says so now.
-std::string analysisRefusal(const StickTrackSource &source, const std::string &stickPath, std::uint64_t audioBytes)
+std::string analysisRefusal(const StickTrackSource &source, const std::string &stickPath, std::uint64_t audioBytes,
+                            double audioSeconds)
 {
     if (source.analysisFile.empty()) {
         return {};
@@ -545,8 +546,10 @@ std::string analysisRefusal(const StickTrackSource &source, const std::string &s
         return {};
     }
     const std::string root = source.stickRoot();
+    const AnlzLength length = anlzLength(read->anlzFiles, audioSeconds);
     for (const auto &[extension, bytes] : read->anlzFiles) {
-        switch (anlzOwner(bytes, stickPath, root, source.analysisFile, source.listed.get())) {
+        std::string whyNotTold;
+        switch (anlzOwner(bytes, stickPath, root, source.analysisFile, source.listed.get(), length, &whyNotTold)) {
         case AnlzOwner::ThisPlace:
             break;
         case AnlzOwner::FormerPlace:
@@ -554,13 +557,16 @@ std::string analysisRefusal(const StickTrackSource &source, const std::string &s
             // copy names the place it has now, if it can be written.
             if (!withAnlzPlace(bytes, stickPath)) {
                 return "its analysis file (" + extension + ") on this stick names the place its file had before, and "
-                       "Seabass cannot write the new one into the copy";
+                       "Seabass cannot write the new one into the copy. Analyse the track again, then export the "
+                       "playlist again";
             }
             break;
         case AnlzOwner::CannotTell:
-            return "whether its analysis file (" + extension + ") on this stick is its own could not be checked";
+            return "whether its analysis file (" + extension + ") on this stick is its own could not be checked, "
+                   "because " + whyNotTold;
         case AnlzOwner::AnotherFile:
-            return "its analysis file (" + extension + ") on this stick is of another file than " + stickPath;
+            return "its analysis file (" + extension + ") on this stick is of another file than " + stickPath
+                   + ". Analyse the track again, then export the playlist again";
         }
     }
     return {};
@@ -1524,6 +1530,8 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
         return tracksNow(sourceLibrary, libraries, sourcePioneer, sourceEngine, now);
     };
     std::vector<domain::ImportFile> files;
+    // Files whose length was only guessed: it tells no two files apart.
+    std::set<std::string> lengthGuessed;
     for (const std::string &file : toCopy) {
         cancel.throwIfCancelled();
         const domain::Track &track = *sourceTrackOf.at(file);
@@ -1536,6 +1544,9 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
         if (const auto metadata = probe.read(file)) {
             offered.readable = true;
             offered.file.durationSeconds = metadata->durationSeconds;
+            if (metadata->durationIsEstimated) {
+                lengthGuessed.insert(file);
+            }
             offered.file.title = track.title.empty() ? metadata->title : track.title;
             offered.file.artist = track.artist.empty() ? metadata->artist : track.artist;
             offered.file.album = track.album.empty() ? metadata->album : track.album;
@@ -1633,7 +1644,9 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
                 std::string(CuesWithoutAPlace) + ". Check that the file plays, then export the playlist again";
             continue;
         }
-        if (const std::string refusal = analysisRefusal(from, "/" + place, entry.offered.file.fileSizeBytes);
+        if (const std::string refusal =
+                analysisRefusal(from, "/" + place, entry.offered.file.fileSizeBytes,
+                                lengthGuessed.count(file) > 0 ? 0.0 : entry.offered.file.durationSeconds);
             !refusal.empty()) {
             notCopied[file] = refusal;
             continue;

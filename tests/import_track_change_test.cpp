@@ -25,8 +25,9 @@
 // 10. an analysis file names a track's place when its PPTH spells it,
 //    padded with zeros or decomposed, and not when it spells another;
 //    10b (#509): one naming the place the file had before it was found
-//    moved or respelled is told from another file's, and its path is
-//    written anew for a copy;
+//    moved or respelled is told from another file's (by its place, by
+//    the length it was made for, by a name a Mac cannot open there), and
+//    its path is written anew for a copy;
 // 11. the files an import makes beside its audio file (analysis files,
 //    cover pictures, Engine's artwork) are noted for Undo in one manifest
 //    write per track, and a failed save or an Undo still takes every one
@@ -64,6 +65,7 @@
 #endif
 
 #include "application/path_key.hpp"
+#include "domain/beat_grid.hpp"
 #include "domain/imported_track.hpp"
 #include "gui/edit/changes/analysis_ledger_record.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
@@ -73,6 +75,7 @@
 #include "infrastructure/cleanup/audio_file_walk.hpp"
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/fs_remove.hpp"
 #include "infrastructure/audio/mp3_lead_in_reader.hpp"
 #include "infrastructure/engine/engine_cue_timeline.hpp"
 #include "infrastructure/engine/libdjinterop_beat_grid_reader.hpp"
@@ -82,6 +85,7 @@
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/paths/twin_names.hpp"
 #include "infrastructure/rekordbox/anlz_builder.hpp"
 #include "infrastructure/rekordbox/anlz_file.hpp"
 #include "infrastructure/stick_job_gate_hold.hpp"
@@ -719,16 +723,56 @@ int main(int argc, char **argv)
         input.durationMs = 20000.0;
         input.sampleRateHz = 44100;
         const auto files = infrastructure::rekordbox::buildAnlzFiles(input);
-        const auto ownerOf = [&](const std::string &named, const ListedPlaces *listed) {
-            return anlzOwner(datNaming(named), place, pathToUtf8(root), dat, listed);
+        const auto ownerOf = [&](const std::string &named, const ListedPlaces *listed,
+                                 AnlzLength length = AnlzLength::Unknown, std::string *why = nullptr) {
+            return anlzOwner(datNaming(named), place, pathToUtf8(root), dat, listed, length, why);
         };
         ListedPlaces listed;
         listed.places.insert(application::normalizedPathKey(place));
         listed.analysisFiles[application::normalizedPathKey(dat)] = 1;
         assert(ownerOf(place, &listed) == AnlzOwner::ThisPlace);
-        assert(anlzOwner(files.ext, place, pathToUtf8(root), dat, &listed) == AnlzOwner::FormerPlace
+        assert(anlzOwner(files.ext, place, pathToUtf8(root), dat, &listed, AnlzLength::Fits) == AnlzOwner::FormerPlace
                && "a place where nothing is and no row points: the file had it before");
-        assert(ownerOf("/Contents/Old/t.flac", nullptr) == AnlzOwner::CannotTell && "not without the rows");
+        assert(ownerOf("/Contents/Old/t.flac", &listed, AnlzLength::Unknown) == AnlzOwner::FormerPlace
+               && "a length not known objects to nothing");
+        assert(ownerOf("/Contents/Old/t.flac", &listed, AnlzLength::DoesNotFit) == AnlzOwner::AnotherFile
+               && "made for a file of another length: another version's");
+        assert(ownerOf("/Contents/new/T.flac", &listed, AnlzLength::DoesNotFit) == AnlzOwner::FormerPlace
+               && "only another name is judged by the length");
+        std::string why;
+        assert(ownerOf("/Contents/Old/t.flac", nullptr, AnlzLength::Unknown, &why) == AnlzOwner::CannotTell
+               && "not without the rows");
+        assert(why.find("Export the playlist again") != std::string::npos && "what to do");
+        // A Mac lists a name at that place and cannot open it: it may be a
+        // file there (#477).
+        infrastructure::doubtAboutNameForTesting = [](const fs::path &path) {
+            return path.filename() == fs::path("t.flac") && path.parent_path().filename() == fs::path("Old")
+                ? infrastructure::nameTroubleCode(infrastructure::NameTrouble::Unopenable)
+                : std::error_code();
+        };
+        why.clear();
+        const AnlzOwner doubted = ownerOf("/Contents/Old/t.flac", &listed, AnlzLength::Fits, &why);
+        infrastructure::doubtAboutNameForTesting = {};
+        assert(doubted == AnlzOwner::CannotTell && "a name there this computer cannot open: not known to be free");
+        assert(why.find("/Contents/Old/t.flac") != std::string::npos && why.find("Rename") != std::string::npos
+               && "says where, and what to do");
+
+        // The length the files say, against the file's.
+        const std::map<std::string, std::string> flat{{"DAT", files.dat}, {"EXT", files.ext}};
+        assert(anlzLength(flat, 20.0) == AnlzLength::Fits && "the scroll waveform's 20 s");
+        assert(anlzLength(flat, 20.0 + AnlzLengthToleranceSeconds - 0.1) == AnlzLength::Fits);
+        assert(anlzLength(flat, 20.0 + AnlzLengthToleranceSeconds + 0.1) == AnlzLength::DoesNotFit && "longer");
+        assert(anlzLength(flat, 20.0 - AnlzLengthToleranceSeconds - 0.1) == AnlzLength::DoesNotFit && "shorter");
+        assert(anlzLength(flat, 0.0) == AnlzLength::Unknown && "the file's length not known");
+        assert(anlzLength({{"DAT", files.dat}}, 20.0) == AnlzLength::Unknown && "no waveform and no beat");
+        assert(anlzLength({{"EXT", "not an analysis file"}}, 20.0) == AnlzLength::Unknown);
+        infrastructure::rekordbox::NewAnlzInput gridded = input;
+        gridded.beats = domain::beatsFromMarkers({{0, 1000.0}, {37, 19500.0}}, 20000.0);  // the last at 19.5 s
+        const auto withGrid = infrastructure::rekordbox::buildAnlzFiles(gridded);
+        assert(anlzLength({{"DAT", withGrid.dat}}, 20.0) == AnlzLength::Fits);
+        assert(anlzLength({{"DAT", withGrid.dat}}, 19.5 - AnlzLengthToleranceSeconds - 0.1) == AnlzLength::DoesNotFit
+               && "a last beat past the file's end");
+        assert(anlzLength({{"DAT", withGrid.dat}}, 600.0) == AnlzLength::Fits && "the grid says only a least length");
         ListedPlaces another = listed;
         another.places.insert(application::normalizedPathKey("/Contents/Old/t.flac"));
         assert(ownerOf("/Contents/Old/t.flac", &another) == AnlzOwner::AnotherFile && "a row of another track there");

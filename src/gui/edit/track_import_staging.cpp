@@ -276,6 +276,7 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
         }
         domain::AudioFormat audio;
         audio.durationSeconds = metadata->durationSeconds;
+        audio.durationIsEstimated = metadata->durationIsEstimated;
         audio.bitrate = metadata->bitrate;
         audio.sampleRateHz = metadata->sampleRate;
         audio.fileSizeBytes = entry.offered.file.fileSizeBytes;
