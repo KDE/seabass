@@ -88,6 +88,7 @@
 
 #include <QCoreApplication>
 
+#include <algorithm>
 #include <cassert>
 #include <chrono>
 #include <stdexcept>

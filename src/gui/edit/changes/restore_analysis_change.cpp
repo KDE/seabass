@@ -4,6 +4,7 @@
 
 #include "gui/edit/changes/restore_analysis_change.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <limits>

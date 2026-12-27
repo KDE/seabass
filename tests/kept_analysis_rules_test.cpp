@@ -106,6 +106,7 @@
 #include <QSettings>
 #include <QSignalSpy>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>

@@ -9,6 +9,7 @@
 
 #include "domain/stick_comparison.hpp"
 
+#include <algorithm>
 #include <functional>
 #include <iostream>
 #include <limits>

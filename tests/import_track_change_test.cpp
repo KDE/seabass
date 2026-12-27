@@ -37,6 +37,7 @@
 // 21. (#494) a file that is on the stick already is taken where it is: no
 //    save, failed save or Undo writes, moves or removes it.
 
+#include <algorithm>
 #include <cassert>
 #include <chrono>
 #include <cmath>

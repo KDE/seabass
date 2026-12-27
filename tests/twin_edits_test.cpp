@@ -17,6 +17,7 @@
 #include <QSignalSpy>
 #include <QStringList>
 
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
