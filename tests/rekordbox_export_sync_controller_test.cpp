@@ -5372,6 +5372,11 @@ void testDamagedPdbEntry(const fs::path &fixture)
     }
     assert(keptSaid && "the track Engine keeps says why");
 
+    // Cue points of other tracks differ (the fixture's): Sync offers them,
+    // and the save copies them, past the track left out (the review's R3).
+    const int restoresOffered = count(controller, "restoresToRekordbox");
+    assert(restoresOffered > 0 && "precondition: cue points of other tracks are offered");
+
     // What is ticked saves, and Engine keeps the track.
     const std::size_t engineBefore = engineTracks.size();
     controller.stageSelected();
@@ -5385,6 +5390,11 @@ void testDamagedPdbEntry(const fs::path &fixture)
     assert(engineAfter.size() >= engineBefore && "no track left Engine");
     assert(controller.errorMessage().isEmpty() && count(controller, "tracksToRemove") == 0
            && "and the analysis after the save offers none either");
+    std::cerr << "  cue rows: " << restoresOffered << " offered, " << saved.value("written").toInt() << " of "
+              << saved.value("total").toInt() << " written, left alone " << saved.value("leftAlone").toInt()
+              << ", offered again after the save " << count(controller, "restoresToRekordbox") << "\n";
+    assert(saved.value("leftAlone").toInt() == 0 && count(controller, "restoresToRekordbox") == 0
+           && "the cue points offered are copied, past the track left out");
     const auto genresAfter = seabass::infrastructure::local::recordedGenres(
         seabass::infrastructure::local::readRekordboxBaselineMore(stick.root));
     std::size_t genresKept = 0;
