@@ -825,6 +825,48 @@ int main()
         std::cout << "new track with unread names offered unticked OK\n";
     }
 
+    // #508: the same for a new track whose cover export.pdb could not
+    // read: Engine would get it without one, and no later Sync compares
+    // covers. Both unread: one sentence for both.
+    {
+        World w;
+        w.rekordbox = {rb("1", "Music/A.mp3", {{"P", 0}})};
+        w.engine = {en("e1", "Music/A.mp3", {{"P", 0}})};
+        w.rekordboxPlaylists = {{"P", false, 1}};
+        w.enginePlaylists = {{"P", false, 1}};
+        const auto base = baselineOf(w);
+        w.rekordbox.push_back(rb("2", "Music/B.mp3", {{"P", 1}}));
+        w.rekordbox.back().artworkUnread = true;
+        w.rekordbox.push_back(rb("3", "Music/C.mp3"));
+        w.rekordbox.back().artworkUnread = true;
+        w.rekordbox.back().namesUnread = true;
+        w.rekordbox.push_back(rb("4", "Music/D.mp3"));
+        const auto p = plan(w, base);
+        assert(p.tracksToAdd.size() == 3);
+        for (const auto &add : p.tracksToAdd) {
+            const std::string &id = add.rekordbox.sourceId;
+            assert(add.header.checkedByDefault == (id == "4"));
+            const std::string &said = add.header.reasonText;
+            if (id == "2") {
+                assert(said
+                       == "rekordbox added this track" + Since
+                              + ". Its cover could not be read from export.pdb, so Engine DJ would get it without "
+                                "one, and no later Sync puts it in. Export your library from rekordbox again, or "
+                                "tick it to add it as it is.");
+            } else if (id == "3") {
+                assert(said
+                       == "rekordbox added this track" + Since
+                              + ". Its title, artist, album or key and its cover could not be read from export.pdb, "
+                                "so Engine DJ would get it without them, and no later Sync puts them in. Export your "
+                                "library from rekordbox again, or tick it to add it as it is.");
+            } else {
+                assert(said.find("could not be read") == std::string::npos);
+            }
+        }
+        assert(p.membership.size() == 1 && !p.membership[0].header.checkedByDefault);
+        std::cout << "new track with an unread cover offered unticked OK\n";
+    }
+
     // B equals E, rekordbox removed a track: removal, checked.
     {
         World w;
