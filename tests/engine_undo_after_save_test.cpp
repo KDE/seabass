@@ -13,6 +13,8 @@
 // 3. Only with SEABASS_TEST_REATTACH naming a folder, by hand: the save,
 //    then a file "ready" there. The disk of the stick is taken away and
 //    attached again, a file "go" made there, and it is undone.
+// 4. The time of m.db moves by three seconds as the save closes what it
+//    wrote it with, as Windows does it on FAT: undone all the same (#521).
 // Each in both of SQLite's ways to keep a journal, rollback and WAL.
 //
 // usage: engine_undo_after_save_test [folder for the sticks]
@@ -27,6 +29,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -94,6 +97,37 @@ QVariantMap finishOne(QSignalSpy &finished)
     return finished.takeFirst().at(0).toMap();
 }
 
+// Moves the time of m.db as it goes, like the last connection to it.
+struct TimeMovesAtClose
+{
+    fs::path mdb;
+    ~TimeMovesAtClose()
+    {
+        std::error_code ec;
+        fs::last_write_time(mdb, fs::last_write_time(mdb, ec) + std::chrono::seconds(3), ec);
+        ++closed;
+    }
+    static inline int closed = 0;
+};
+
+class AddCueThenTimeMoves : public AddCueChange
+{
+public:
+    using AddCueChange::AddCueChange;
+    ChangeOutcome apply(SaveContext &ctx) override
+    {
+        const fs::path mdb = pathFromQString(targetPaths().constFirst()) / "Database2" / "m.db";
+        const auto make = [&] { return std::unique_ptr<TimeMovesAtClose>(new TimeMovesAtClose{mdb}); };
+        if (wholeSave) {
+            (void)ctx.sharedForWholeSave<TimeMovesAtClose>("test:time moves", make);
+        } else {
+            (void)ctx.shared<TimeMovesAtClose>("test:time moves", make);
+        }
+        return AddCueChange::apply(ctx);
+    }
+    bool wholeSave = false;
+};
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -114,7 +148,8 @@ int main(int argc, char **argv)
     EditSessionRegistry registry(std::make_unique<infrastructure::local::FileLibraryEditLockStore>(scratch / "locks"));
 
     // Saves a hot cue to a new Engine library, runs `between`, and undoes it.
-    const auto saveAndUndo = [&](const std::string &name, const std::string &mode, const auto &between) {
+    const auto saveAndUndo = [&]<class Change = AddCueChange>(const std::string &name, const std::string &mode, const auto &between,
+                                                              const std::function<void(Change &)> &prepare = nullptr) {
         const fs::path root = sticks / (name + "-" + mode);
         const fs::path library = root / "Engine Library";
         fs::create_directories(root);
@@ -139,10 +174,13 @@ int main(int argc, char **argv)
         const QString libraryId = QString::fromStdString("lib-engine-undo-" + name + "-" + mode);
         LibraryEditSession *session = registry.openSession(libraryId, QStringLiteral("EU"), QString(), pathToQString(library));
         QSignalSpy finished(session, &LibraryEditSession::saveFinished);
-        check(session->stage(std::make_unique<AddCueChange>(QStringLiteral("engine"), pathToQString(library), QString::number(id),
-                                                            3000.0, QStringLiteral("hot"), 2, QStringLiteral("#00FF00"),
-                                                            QStringLiteral("Two"), false, 0.0, QStringLiteral("Track"))),
-              what + ": staged");
+        auto change = std::make_unique<Change>(QStringLiteral("engine"), pathToQString(library), QString::number(id), 3000.0,
+                                               QStringLiteral("hot"), 2, QStringLiteral("#00FF00"), QStringLiteral("Two"), false, 0.0,
+                                               QStringLiteral("Track"));
+        if (prepare) {
+            prepare(*change);
+        }
+        check(session->stage(std::move(change)), what + ": staged");
         session->save();
         const QString saved = finishOne(finished).value("error").toString();
         const fs::file_time_type atSave = fs::last_write_time(mdb);
@@ -168,6 +206,12 @@ int main(int argc, char **argv)
         }
         saveAndUndo("case 2 ten seconds later", mode,
                     [](LibraryEditSession *) { std::this_thread::sleep_for(std::chrono::seconds(10)); });
+        for (const bool wholeSave : {false, true}) {
+            const int before = TimeMovesAtClose::closed;
+            saveAndUndo(wholeSave ? "case 4 closed with the save" : "case 4 closed with the change", mode, [](LibraryEditSession *) {},
+                        std::function<void(AddCueThenTimeMoves &)>([&](AddCueThenTimeMoves &change) { change.wholeSave = wholeSave; }));
+            check(TimeMovesAtClose::closed == before + 1, "case 4: the time was moved once");
+        }
     }
     if (const QString by = qEnvironmentVariable("SEABASS_TEST_REATTACH"); !by.isEmpty()) {
         const fs::path hand = pathFromQString(by);

@@ -3584,6 +3584,17 @@ std::optional<QString> SaveContext::rollBackChange(bool skipped)
     return firstError;
 }
 
+void SaveContext::closeWriters()
+{
+    m_shared.clear();
+    // Their hooks point into the sessions.
+    m_changeEndHooks.clear();
+    m_thisChangeEndHooks.clear();
+    m_finishHooks.clear();
+    m_landHeldWrites.clear();
+    m_wholeSaveShared.clear();
+}
+
 std::optional<QString> SaveContext::rollBackSave()
 {
     joinUndoCopyQuietly();
@@ -3593,17 +3604,9 @@ std::optional<QString> SaveContext::rollBackSave()
     // Every writer closed before anything goes back, for the reason
     // rollBackChange() gives; the write sessions too, whose finish hooks
     // have run by now and whose scratch copies are not coming back.
-    m_shared.clear();
-    // Their hooks point into the sessions, and nothing after a failed save
-    // is a change or a finish to call them for.
-    m_changeEndHooks.clear();
-    m_thisChangeEndHooks.clear();
-    m_finishHooks.clear();
     // The held writes go too: landed after the stick went back, they would
-    // write the failed save's rows onto it. A landing after this has
-    // nothing to land.
-    m_landHeldWrites.clear();
-    m_wholeSaveShared.clear();
+    // write the failed save's rows onto it.
+    closeWriters();
 
     std::set<std::string> notPutBack;
     int putBackCount = 0;

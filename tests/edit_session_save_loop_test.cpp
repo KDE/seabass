@@ -1178,13 +1178,14 @@ int main()
         CancellationToken token;
         SaveContext ctx(token, noProgress, {}, rb, {});
         int created = 0;
+        int uses = 0;  // read in the save: it closes what it shares as it ends
         Counter *seen = nullptr;
         auto use = [&](SaveContext &c) {
             Counter &counter = c.shared<Counter>("counter", [&]() {
                 created++;
                 return std::make_unique<Counter>();
             });
-            counter.uses++;
+            uses = ++counter.uses;
             assert(seen == nullptr || seen == &counter);
             seen = &counter;
         };
@@ -1194,7 +1195,7 @@ int main()
             std::make_shared<FakeChange>("c", Behavior::Ok, log, use),
         };
         runSaveLoop(changes, ctx);
-        assert(created == 1 && seen && seen->uses == 3);
+        assert(created == 1 && seen && uses == 3);
         std::cout << "case 6 (shared resources) OK\n";
     }
 

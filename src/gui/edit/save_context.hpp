@@ -699,6 +699,12 @@ public:
     bool wentOverAYes() const { return m_wentOverAYes; }
     const UndoAsked &undoAsk() const { return m_undoAsk; }
     UndoRefusal undoRefusal() const { return m_undoRefusal; }
+    // Closes every writer at the end of a save, before anything notes how it
+    // left its files. On Windows the time of a database on FAT moves again as
+    // the connection that wrote it closes, and Undo Last Save would take that
+    // for another program's write (#521). Nothing of the save may use shared()
+    // or sharedForWholeSave() after it.
+    void closeWriters();
     // Closes every writer, then puts every file this save wrote back as it
     // was before the save: the copy the first change to protect it took. A
     // scratch copy is not among them; it never reached the stick, or, when
