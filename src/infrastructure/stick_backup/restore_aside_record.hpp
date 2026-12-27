@@ -35,6 +35,18 @@ bool mainMatchesAsideRecord(const std::filesystem::path &main, const std::filesy
 // unreadable, or a main file that cannot be read, names no other file.
 bool asideRecordNamesAnotherFile(const std::filesystem::path &main, const std::filesystem::path &aside);
 
+// How `main` compares with the record beside `aside`, cheapest first: size
+// and time, and only when both are the same the SHA-256 of all of it.
+enum class AsideRecordAnswer
+{
+    Same,              // `main` is the file the record names
+    Changed,           // another size, time or content
+    MainUnreadable,    // `main` could not be looked at or read
+    RecordUnreadable,  // no record, or one that is not whole
+    RecordEmpty,       // the restore could not read `main` when it moved the log
+};
+AsideRecordAnswer compareWithAsideRecord(const std::filesystem::path &main, const std::filesystem::path &aside);
+
 // For tests only: mainFileRecord() reads no content of a file this answers
 // true for, as of one another program holds open with no sharing; its size
 // and time can still be looked at. {} takes it away again.

@@ -40,6 +40,7 @@ std::function<bool(const fs::path &)> &readFailsForTests()
 struct SizeAndHash
 {
     std::string size;
+    std::string mtime;  // Unix seconds
     std::string hash;
 };
 
@@ -72,7 +73,7 @@ std::optional<SizeAndHash> sizeAndHashOf(std::string_view record)
     if (lines.size() != 3 || !digits(lines[0], false) || !digits(lines[1], true) || !hex(lines[2])) {
         return std::nullopt;
     }
-    return SizeAndHash{std::string(lines[0]), std::string(lines[2])};
+    return SizeAndHash{std::string(lines[0]), std::string(lines[1]), std::string(lines[2])};
 }
 
 }  // namespace
@@ -172,6 +173,42 @@ bool asideRecordNamesAnotherFile(const fs::path &main, const fs::path &aside)
 void setMainFileRecordReadFailsForTests(std::function<bool(const fs::path &)> fails)
 {
     readFailsForTests() = std::move(fails);
+}
+
+AsideRecordAnswer compareWithAsideRecord(const fs::path &main, const fs::path &aside)
+{
+    std::ifstream in(longPathSafe(asideRecordPath(aside)), std::ios::binary);
+    if (!in) {
+        return AsideRecordAnswer::RecordUnreadable;
+    }
+    const std::string recorded((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (in.bad()) {
+        return AsideRecordAnswer::RecordUnreadable;
+    }
+    if (recorded.empty()) {
+        return AsideRecordAnswer::RecordEmpty;
+    }
+    const std::optional<SizeAndHash> fields = sizeAndHashOf(recorded);
+    if (!fields) {
+        return AsideRecordAnswer::RecordUnreadable;
+    }
+    std::error_code ec;
+    const std::uintmax_t size = fs::file_size(longPathSafe(main), ec);
+    if (ec) {
+        return AsideRecordAnswer::MainUnreadable;
+    }
+    const fs::file_time_type mtime = fs::last_write_time(longPathSafe(main), ec);
+    if (ec) {
+        return AsideRecordAnswer::MainUnreadable;
+    }
+    if (std::to_string(size) != fields->size || std::to_string(toUnixSeconds(mtime)) != fields->mtime) {
+        return AsideRecordAnswer::Changed;
+    }
+    const std::string now = mainFileRecord(main);
+    if (now.empty()) {
+        return AsideRecordAnswer::MainUnreadable;
+    }
+    return now == recorded ? AsideRecordAnswer::Same : AsideRecordAnswer::Changed;
 }
 
 }  // namespace seabass::infrastructure::stick_backup
