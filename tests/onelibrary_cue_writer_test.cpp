@@ -962,6 +962,60 @@ int main()
         std::cout << "case: a content row is found whatever its letter case OK\n";
     }
 
+    // Two files whose names differ only in how an accent is stored (#479),
+    // and only the second is listed: asked about the first there is no row,
+    // so its cues do not go to the other track.
+    {
+        fs::path scratch = freshScratch();
+        fs::path pioneerRoot = scratch / "PIONEER";
+        createFixture(pioneerRoot);
+        const std::string dbPath = OneLibraryCueWriter::dbPathFor(pathToUtf8(pioneerRoot));
+        const std::string composed = "Caf\xC3\xA9.mp3";
+        const std::string decomposed = "Cafe\xCC\x81.mp3";
+        {
+            SqlCipherLibrary lib;
+            SqlCipherDb db(lib, dbPath, /*readOnly=*/false);
+            db.exec("PRAGMA key = '" + deriveOneLibraryKey() + "';");
+            db.exec("INSERT INTO content (content_id, title, path) VALUES (50, 'Other', '/Contents/" + decomposed + "');");
+        }
+        const auto cuesOfRow = [&] {
+            SqlCipherLibrary lib;
+            SqlCipherDb db(lib, dbPath, /*readOnly=*/true);
+            db.exec("PRAGMA key = '" + deriveOneLibraryKey() + "';");
+            SqlCipherStatement statement(db, "SELECT count(*) FROM cue WHERE content_id = 50");
+            statement.step();
+            return statement.columnInt64(0);
+        };
+        const fs::path asked = scratch / "Contents" / pathFromUtf8(composed);
+        const fs::path listed = scratch / "Contents" / pathFromUtf8(decomposed);
+        fs::create_directories(asked.parent_path());
+        std::ofstream(asked, std::ios::binary) << "one";
+        const bool oneFile = fs::exists(listed);  // a Mac's own disk: both names are this file
+        OneLibraryCueWriter writer(pathToUtf8(pioneerRoot));
+        assert(writer.contentIdsForFile(pathToUtf8(asked)) == std::vector<int64_t>{50} && "one file there: its row");
+        if (!oneFile) {
+            std::ofstream(listed, std::ios::binary) << "another";
+            assert(!writer.hasTrackAtPath(pathToUtf8(asked)));
+            bool refused = false;
+            try {
+                writer.writeCuesForPath(pathToUtf8(asked), sampleCues());
+            } catch (const OneLibraryRowMissing &) {
+                refused = true;
+            }
+            assert(refused && cuesOfRow() == 0);
+            assert(writer.hasTrackAtPath(pathToUtf8(listed)) && "asked about itself it is found");
+#ifndef _WIN32
+            // One that cannot be looked at (a link to itself) may be another.
+            fs::remove(asked);
+            fs::create_symlink(asked.filename(), asked);
+            assert(!writer.hasTrackAtPath(pathToUtf8(asked)));
+#endif
+        }
+        writer.writeCuesForPath(pathToUtf8(listed), sampleCues());
+        assert(cuesOfRow() == static_cast<int64_t>(sampleCues().size()));
+        std::cout << "case: a row of another file with almost the same name is not taken OK\n";
+    }
+
     // Issue #100: a cue comment that still carries rekordbox's trailing NUL
     // ("1.1Bars\0", from a metadata backup an older Seabass made) is stored
     // without it. Checked on the column's bytes: a C-string read of the
