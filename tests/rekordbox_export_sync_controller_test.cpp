@@ -5242,6 +5242,19 @@ void testTwinRowAnswer(const fs::path &fixture)
 //     page, as it did.
 namespace
 {
+bool pdbSpellsOnce(const std::string &bytes, const std::string &text)
+{
+    if (text.empty() || text.size() > 126
+        || std::any_of(text.begin(), text.end(), [](char c) { return static_cast<unsigned char>(c) >= 0x80; })) {
+        return false;
+    }
+    // Spelled once, behind a short ASCII header (low bit set): its length
+    // byte may count padding the fixture's anonymizer left after it.
+    const auto at = bytes.find(text);
+    return at != std::string::npos && at > 0 && bytes.find(text, at + 1) == std::string::npos
+        && (static_cast<unsigned char>(bytes[at - 1]) & 1) == 1;
+}
+
 // Makes the one short ASCII string `text` in export.pdb unreadable: its
 // header says long ASCII, with a length shorter than that header.
 void damagePdbString(const fs::path &pdb, const std::string &text)
@@ -5251,10 +5264,8 @@ void damagePdbString(const fs::path &pdb, const std::string &text)
         std::ifstream in(pdb, std::ios::binary);
         bytes.assign(std::istreambuf_iterator<char>(in), {});
     }
-    assert(text.size() <= 126);
-    const std::string named = std::string(1, static_cast<char>((text.size() + 1) * 2 + 1)) + text;
-    const auto at = bytes.find(named);
-    assert(at != std::string::npos && bytes.find(named, at + 1) == std::string::npos && "one row spells it");
+    assert(pdbSpellsOnce(bytes, text) && "one row spells it");
+    const auto at = bytes.find(text) - 1;
     bytes[at] = '\x40';
     bytes[at + 1] = '\x01';
     bytes[at + 2] = '\0';
@@ -5262,16 +5273,6 @@ void damagePdbString(const fs::path &pdb, const std::string &text)
     out << bytes;
 }
 
-bool pdbSpellsOnce(const std::string &bytes, const std::string &text)
-{
-    if (text.empty() || text.size() > 126
-        || std::any_of(text.begin(), text.end(), [](char c) { return static_cast<unsigned char>(c) >= 0x80; })) {
-        return false;
-    }
-    const std::string named = std::string(1, static_cast<char>((text.size() + 1) * 2 + 1)) + text;
-    const auto at = bytes.find(named);
-    return at != std::string::npos && bytes.find(named, at + 1) == std::string::npos;
-}
 }  // namespace
 
 void testDamagedPdbEntry(const fs::path &fixture)
@@ -5282,10 +5283,6 @@ void testDamagedPdbEntry(const fs::path &fixture)
     const fs::path pdb = stick.pioneer / "rekordbox" / "export.pdb";
     const auto tracks = seabass::infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)).readAll();
     const auto tree = seabass::infrastructure::rekordbox::rekordboxPlaylistTree(pathToUtf8(stick.pioneer));
-    testing::plantBaseline(stick, d::baselineFrom(
-                                      tracks, tree, testing::FixtureSequence,
-                                      [&](const std::string &p) { return seabass::application::stickRelativePathOf(p, rootText); },
-                                      [](const std::string &p) { return seabass::application::normalizedPathKey(p); }));
     const auto engineTracks =
         seabass::infrastructure::engine::LibdjinteropEngineReader(stick.engineUtf8()).readTracks();
     std::string bytes;
@@ -5294,21 +5291,39 @@ void testDamagedPdbEntry(const fs::path &fixture)
         bytes.assign(std::istreambuf_iterator<char>(in), {});
     }
     // A track Engine has too, whose path export.pdb spells once in ASCII.
+    // This fixture keeps Engine's copies under "Engine Library/Contents",
+    // which pair with rekordbox's file of one name only while rekordbox
+    // lists it: the record holds Engine's file as recorded too, as a record
+    // of a stick whose two libraries name one file does.
+    const auto nameOf = [](const std::string &path) { return pathToUtf8(pathFromUtf8(path).filename()); };
     std::string lostPath;
+    std::string engineFile;
+    d::Track lost;
     for (const auto &t : tracks) {
         std::string relative = seabass::application::stickRelativePathOf(t.filePath, rootText);
         if (relative.empty() || relative.front() != '/') {
             relative.insert(relative.begin(), '/');
         }
-        const bool inEngine = std::any_of(engineTracks.begin(), engineTracks.end(), [&](const d::Track &e) {
-            return seabass::application::normalizedPathKey(e.filePath) == seabass::application::normalizedPathKey(t.filePath);
-        });
-        if (inEngine && pdbSpellsOnce(bytes, relative)) {
+        const auto e = std::find_if(engineTracks.begin(), engineTracks.end(),
+                                    [&](const d::Track &x) { return nameOf(x.filePath) == nameOf(t.filePath); });
+        if (e != engineTracks.end() && pdbSpellsOnce(bytes, relative)) {
             lostPath = relative;
+            engineFile = e->filePath;
+            lost = t;
             break;
         }
     }
     assert(!lostPath.empty() && "precondition: a track of both libraries with a plain path");
+    auto recorded = tracks;
+    lost.sourceId = "999999";
+    lost.filePath = engineFile;
+    lost.playlists.clear();
+    recorded.push_back(lost);
+    testing::plantBaseline(stick, d::baselineFrom(
+                                      recorded, tree, testing::FixtureSequence,
+                                      [&](const std::string &p) { return seabass::application::stickRelativePathOf(p, rootText); },
+                                      [](const std::string &p) { return seabass::application::normalizedPathKey(p); }));
+
     std::cout << "  damaging the entry of " << lostPath << "\n";
     damagePdbString(pdb, lostPath);
     seabass::gui::LibraryCatalogCache::instance().invalidateEveryCatalogOn(testing::stickRootOf(stick));
