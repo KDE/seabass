@@ -892,7 +892,9 @@ RekordboxBaseline nextBaseline(const RekordboxBaseline *previous, const std::vec
             const std::string pathKey = parsed ? parsed->pathKey
                 : key.rfind(genreHead, 0) == 0 ? key.substr(genreHead.size())
                                                 : std::string();
-            if (!pathKey.empty() && missing.contains(pathKey)) {
+            // Not only the record's tracks: a new one the DJ said no to
+            // has its "no" here and no row.
+            if (!pathKey.empty() && !listed.contains(pathKey)) {
                 kept.insert(key);
             }
         }
