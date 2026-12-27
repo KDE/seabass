@@ -694,7 +694,13 @@ void testAnalysisFilesOnly(const fs::path &fixture)
         }
     }
     assert(!changed.empty());
+    // A hard link to the committed fixture (fixture_copy.hpp): its own copy
+    // first, or the fixture's file would be re-timed with it.
+    const fs::path committed = fixture / "rekordbox" / fs::relative(changed, stick.pioneer);
+    const fs::file_time_type committedTime = fs::last_write_time(committed);
+    testing::ownAnalysisFile(changed);
     fs::last_write_time(changed, fs::last_write_time(changed) + std::chrono::minutes(1));
+    assert(fs::last_write_time(committed) == committedTime && "the committed fixture's file keeps its time");
     testing::plantBaseline(stick, someRecord(stick));
     const app::RestoreSummary summary = restore(archive, stick.root);
     assert(summary.status == app::RestoreSummary::Status::Restored && summary.filesWritten == 1);

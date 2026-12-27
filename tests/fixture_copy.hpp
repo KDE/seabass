@@ -20,7 +20,11 @@
 // every writer (anlz_file.cpp, the save loop's rollback through
 // copyFileDurablyAtomic) goes through writeFileDurablyAtomic, a temp file
 // renamed over the target, which replaces the link and leaves the
-// committed fixture alone. Everything else -- the rekordbox databases,
+// committed fixture alone. A test that changes or re-times one of these
+// files itself gives it a copy of its own first (ownAnalysisFile below):
+// in place, through the link, it would change the committed fixture, and
+// where the tests run as another user than the sources' owner (KDE's
+// nightly) setting its time is refused outright. Everything else -- the rekordbox databases,
 // which SQLite writes in place and which the mirror tests make
 // read-only, and the settings files -- is really copied.
 //
@@ -58,6 +62,21 @@ inline void copyPioneerFixture(const std::filesystem::path &from, const std::fil
             return;
         }
     }
+}
+
+// The file's own copy, its link to the fixture broken (copied beside it,
+// then renamed over it), so it can be changed or re-timed alone. Its time
+// is the one it had.
+inline void ownAnalysisFile(const std::filesystem::path &file)
+{
+    namespace fs = std::filesystem;
+    const fs::file_time_type time = fs::last_write_time(file);
+    fs::path own = file;
+    own += ".own";
+    fs::copy_file(file, own, fs::copy_options::overwrite_existing);
+    fs::remove(file);
+    fs::rename(own, file);
+    fs::last_write_time(file, time);
 }
 
 }  // namespace seabass::testing
