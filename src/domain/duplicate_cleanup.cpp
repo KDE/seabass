@@ -306,7 +306,9 @@ DuplicateCleanupPlan DuplicateCleanupPlanner::plan(const DuplicateGroup &group)
             }
         }
     }
-    if (result.survivor.key.empty()) {
+    // A key that reads empty because export.pdb could not read it is no gap:
+    // the save fills only a row with none (copyTrackFieldsIfMissing, #506).
+    if (result.survivor.key.empty() && !result.survivor.namesUnread) {
         for (size_t i = 0; i < group.tracks.size(); ++i) {
             if (i != survivorIndex && !group.tracks[i].key.empty()) {
                 result.keyForSurvivor = group.tracks[i].key;
