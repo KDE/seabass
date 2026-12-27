@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <vector>
 
 namespace seabass::infrastructure::stick_backup
 {
@@ -20,5 +21,8 @@ namespace seabass::infrastructure::stick_backup
 // between two copies of a library is about. 0 when none of them exist
 // or can be stat'ed. Unix seconds; FAT keeps them at 2 s resolution.
 std::int64_t libraryCatalogModifiedAt(const std::filesystem::path &stickRoot);
+
+// The files it looks at under `stickRoot`, whether they are there or not.
+std::vector<std::filesystem::path> libraryCatalogFiles(const std::filesystem::path &stickRoot);
 
 }  // namespace seabass::infrastructure::stick_backup

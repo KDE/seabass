@@ -48,6 +48,7 @@
 #include "infrastructure/stick_backup/archive_recovery.hpp"
 #include "infrastructure/stick_backup/archive_updater.hpp"
 #include "infrastructure/stick_backup/archive_vacuum.hpp"
+#include "infrastructure/stick_backup/library_catalog_mtime.hpp"
 #include "infrastructure/stick_backup/not_read_note.hpp"
 #include "infrastructure/stick_backup/posix_archive_file.hpp"
 #include "infrastructure/stick_backup/restore_aside_record.hpp"
@@ -2181,6 +2182,12 @@ StickBackupDescription RestoreStickBackup::describe(const fs::path &archivePath,
             if (const std::optional<std::string> content = contentOnStick(*opened.manifest, row.path)) {
                 description.databaseContents.emplace(row.path, *content);
             }
+        }
+    }
+    for (const fs::path &file : infrastructure::stick_backup::libraryCatalogFiles({})) {
+        if (const ManifestRow *row = opened.manifest->findRow(pathToGenericUtf8(file))) {
+            description.catalogModifiedAtUnix =
+                std::max(description.catalogModifiedAtUnix, row->stickSize != 0 ? row->stickMtimeUnix : row->mtimeUnix);
         }
     }
     description.lacksCatalog = lacksCatalog(*opened.manifest);

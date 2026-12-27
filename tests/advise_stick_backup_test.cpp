@@ -513,6 +513,41 @@ int main()
         assert(adviseStickBackup(input).updateSource.kind == Kind::None);
     }
 
+    // Backups with the same tracks and cues, newest first (#526): the one the
+    // stick holds, unless a complete one has newer library files.
+    {
+        StickBackupAdviceInput input;
+        input.hasLibrary = true;
+        input.liveFingerprint = fingerprintLibrary(libraryB);
+        input.liveDatabaseFingerprints = {{"PIONEER/rekordbox/export.pdb", "db-/b/own.zip"}};
+        input.catalogModifiedAtUnix = 1000;
+        StickBackupDescription clones = makeBackup("/b/clone.zip", "uuid-clone", "CLONE", 3000, libraryB);
+        clones.catalogModifiedAtUnix = 1000;
+        StickBackupDescription newer = makeBackup("/b/newer.zip", "uuid-newer", "NEWER", 2500, libraryB);
+        newer.catalogModifiedAtUnix = 2400;
+        StickBackupDescription own = makeBackup("/b/own.zip", "uuid-own", "OWN", 2000, libraryB);
+        own.catalogModifiedAtUnix = 1000;
+        const auto picks = [&input](std::vector<StickBackupDescription> backups, StickBackupAdvice::State state) {
+            input.backups = std::move(backups);
+            const StickBackupAdvice advice = adviseStickBackup(input);
+            assert(advice.state == state);
+            return advice.backupLabel;
+        };
+        assert(picks({clones, own}, StickBackupAdvice::State::Current) == "OWN");
+        assert(picks({clones, newer, own}, StickBackupAdvice::State::BehindBackup) == "NEWER");
+        assert(picks({newer, own}, StickBackupAdvice::State::BehindBackup) == "NEWER");
+        // Two the stick holds: the newest.
+        StickBackupDescription again = own;
+        again.stickLabel = "AGAIN";
+        assert(picks({again, own}, StickBackupAdvice::State::Current) == "AGAIN");
+        // One that did not finish is never the newer library, and the stick's
+        // own that did not finish is named before a clone's.
+        newer.status = seabass::infrastructure::stick_backup::BackupStatus::PartialSkipped;
+        assert(picks({newer, own}, StickBackupAdvice::State::Current) == "OWN");
+        own.status = seabass::infrastructure::stick_backup::BackupStatus::PartialSkipped;
+        assert(picks({clones, own}, StickBackupAdvice::State::Outdated) == "OWN");
+    }
+
     // A stick a clone wrote, whose database the clone changed after
     // writing it: current against the backup while the database is still
     // what the clone left, and outdated (exactly as without a record) once

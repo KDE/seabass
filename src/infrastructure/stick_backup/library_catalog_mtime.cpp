@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <system_error>
+#include <vector>
 
 #include "infrastructure/engine/engine_library_layout.hpp"
 #include "infrastructure/paths/file_times.hpp"
@@ -16,7 +17,7 @@ namespace seabass::infrastructure::stick_backup
 
 namespace fs = std::filesystem;
 
-std::int64_t libraryCatalogModifiedAt(const fs::path &stickRoot)
+std::vector<fs::path> libraryCatalogFiles(const fs::path &stickRoot)
 {
     const fs::path engineMain = engine::engineMainDatabasePath(stickRoot);
     fs::path engineWal = engineMain;
@@ -27,7 +28,7 @@ std::int64_t libraryCatalogModifiedAt(const fs::path &stickRoot)
     // date of the last rekordbox export. Without it, a stick edited after
     // its backup looked older than that backup, and the stick list offered
     // to put the backup back over the edits.
-    const fs::path candidates[] = {
+    return {
         stickRoot / "PIONEER" / "rekordbox" / "export.pdb",
         stickRoot / "PIONEER" / "rekordbox" / "exportLibrary.db",
         stickRoot / "PIONEER" / "rekordbox" / "exportLibrary.db-wal",
@@ -35,8 +36,12 @@ std::int64_t libraryCatalogModifiedAt(const fs::path &stickRoot)
         engineWal,
         engineMain.parent_path() / engine::HistoryDbName,
     };
+}
+
+std::int64_t libraryCatalogModifiedAt(const fs::path &stickRoot)
+{
     std::int64_t newest = 0;
-    for (const fs::path &candidate : candidates) {
+    for (const fs::path &candidate : libraryCatalogFiles(stickRoot)) {
         std::error_code ec;
         const fs::file_time_type time = seabass::infrastructure::lastWriteTime(candidate, ec);
         if (ec) {

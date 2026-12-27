@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <set>
 #include <string>
+#include <utility>
 
 #include "infrastructure/engine/engine_artwork.hpp"
 #include "infrastructure/engine/engine_library_layout.hpp"
@@ -52,49 +53,6 @@ bool isComplete(const StickBackupDescription &backup)
 std::int64_t libraryDate(const StickBackupDescription &backup)
 {
     return isComplete(backup) ? backup.createdAtUnix : backup.wholeLibraryFrom.value_or(0);
-}
-
-struct Candidate
-{
-    const StickBackupDescription *backup = nullptr;
-    StickBackupAdvice::MatchedBy matchedBy = StickBackupAdvice::MatchedBy::None;
-    FingerprintSimilarity similarity;
-};
-
-bool verdictIsSame(FingerprintSimilarity::Verdict verdict)
-{
-    return domain::isSameCollection(verdict);
-}
-
-// The backup whose content matches best: a plain "same" beats "same
-// tracks, different cues", then the higher track overlap.
-Candidate bestByFingerprint(const StickBackupAdviceInput &input, const std::vector<const StickBackupDescription *> &readable)
-{
-    Candidate best;
-    if (!input.liveFingerprint) {
-        return best;
-    }
-    for (const StickBackupDescription *backup : readable) {
-        const std::optional<LibraryFingerprint> stored = LibraryFingerprint::parse(backup->libraryFingerprint);
-        if (!stored) {
-            continue;
-        }
-        const FingerprintSimilarity similarity = domain::compareFingerprints(*input.liveFingerprint, *stored);
-        if (!verdictIsSame(similarity.verdict)) {
-            continue;
-        }
-        const bool better = best.backup == nullptr
-                            || (similarity.verdict == FingerprintSimilarity::Verdict::Same
-                                && best.similarity.verdict != FingerprintSimilarity::Verdict::Same)
-                            || (similarity.verdict == best.similarity.verdict
-                                && (similarity.trackOverlap > best.similarity.trackOverlap
-                                    || (similarity.trackOverlap == best.similarity.trackOverlap && isComplete(*backup)
-                                        && !isComplete(*best.backup))));
-        if (better) {
-            best = {backup, StickBackupAdvice::MatchedBy::Fingerprint, similarity};
-        }
-    }
-    return best;
 }
 
 const StickBackupDescription *firstByIdentifier(const StickBackupAdviceInput &input,
@@ -213,6 +171,64 @@ bool backupMatchesCopy(const std::map<std::string, std::string> &databaseFingerp
 bool holdsThisLibrary(const StickBackupAdviceInput &input, const StickBackupDescription &backup)
 {
     return backupMatchesCopy(input.liveDatabaseFingerprints, input.restoredDatabases, input.liveFingerprint, backup);
+}
+
+struct Candidate
+{
+    const StickBackupDescription *backup = nullptr;
+    StickBackupAdvice::MatchedBy matchedBy = StickBackupAdvice::MatchedBy::None;
+    FingerprintSimilarity similarity;
+};
+
+bool verdictIsSame(FingerprintSimilarity::Verdict verdict)
+{
+    return domain::isSameCollection(verdict);
+}
+
+// Which of two backups that match the library equally well comes first. Their
+// tracks, cues and playlists do not tell a clone's backup, made after the
+// source's own, from one of a library that moved on. So first a complete
+// one whose library files are newer than the stick's, then one the stick
+// holds, then any other (#526).
+int rankAmongEquals(const StickBackupAdviceInput &input, const StickBackupDescription &backup)
+{
+    if (holdsThisLibrary(input, backup)) {
+        return 1;
+    }
+    return isComplete(backup) && newerThan(backup.catalogModifiedAtUnix, input.catalogModifiedAtUnix) ? 2 : 0;
+}
+
+// The backup whose content matches best: a plain "same" beats "same
+// tracks, different cues", then the higher track overlap, then
+// rankAmongEquals(), then a complete one, then the newest.
+Candidate bestByFingerprint(const StickBackupAdviceInput &input, const std::vector<const StickBackupDescription *> &readable)
+{
+    Candidate best;
+    if (!input.liveFingerprint) {
+        return best;
+    }
+    for (const StickBackupDescription *backup : readable) {
+        const std::optional<LibraryFingerprint> stored = LibraryFingerprint::parse(backup->libraryFingerprint);
+        if (!stored) {
+            continue;
+        }
+        const FingerprintSimilarity similarity = domain::compareFingerprints(*input.liveFingerprint, *stored);
+        if (!verdictIsSame(similarity.verdict)) {
+            continue;
+        }
+        const bool better = best.backup == nullptr
+                            || (similarity.verdict == FingerprintSimilarity::Verdict::Same
+                                && best.similarity.verdict != FingerprintSimilarity::Verdict::Same)
+                            || (similarity.verdict == best.similarity.verdict
+                                && (similarity.trackOverlap > best.similarity.trackOverlap
+                                    || (similarity.trackOverlap == best.similarity.trackOverlap
+                                        && std::pair(rankAmongEquals(input, *backup), isComplete(*backup))
+                                            > std::pair(rankAmongEquals(input, *best.backup), isComplete(*best.backup)))));
+        if (better) {
+            best = {backup, StickBackupAdvice::MatchedBy::Fingerprint, similarity};
+        }
+    }
+    return best;
 }
 
 bool backupIsCurrent(const StickBackupAdviceInput &input, const StickBackupDescription &backup)
