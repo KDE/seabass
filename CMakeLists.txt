@@ -9879,6 +9879,26 @@ if(TARGET seabass_audio_qt AND SEABASS_TESTS)
     set_tests_properties(playback_switch_side_test PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 1200 LABELS "integration")
 
+    # Play Music From a Folder (#458) leaves the folder as it was, read and
+    # played on the real player.
+    add_executable(folder_player_unchanged_test tests/folder_player_unchanged_test.cpp
+        src/gui/folder_player_controller.cpp src/infrastructure/cleanup/audio_file_walk.cpp
+        ${SEABASS_SWITCH_SIDE_TEST_SOURCES})
+    target_include_directories(folder_player_unchanged_test PRIVATE src tests)
+    target_compile_options(folder_player_unchanged_test PRIVATE ${SEABASS_TESTING_LIBRARY_OPTIONS})
+    if(TARGET seabass_taglib)
+        target_link_libraries(folder_player_unchanged_test PRIVATE seabass_taglib)
+    endif()
+    target_link_libraries(folder_player_unchanged_test PRIVATE
+        seabass_core_testing seabass_audio_qt
+        Qt6::Core Qt6::Gui Qt6::Multimedia Qt6::Qml Qt6::Concurrent)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_link_libraries(folder_player_unchanged_test PRIVATE Qt6::DBus)
+    endif()
+    add_test(NAME folder_player_unchanged_test COMMAND folder_player_unchanged_test)
+    set_tests_properties(folder_player_unchanged_test PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 1200 LABELS "integration")
+
     # The loaded track's row read again after a write (#394), by hand and
     # through the edit session: a save, a failed one, Undo Last Save, Analyse
     # Again and Restore Original Analysis. And hot cues set on the player

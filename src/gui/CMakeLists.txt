@@ -392,6 +392,8 @@ set(SEABASS_GUI_SOURCES
     playlist_diff_controller.cpp
     backup_update_controller.hpp
     backup_update_controller.cpp
+    folder_player_controller.hpp
+    folder_player_controller.cpp
     stick_performance_controller.hpp
     stick_performance_controller.cpp
     engine_library_creator_controller.hpp
