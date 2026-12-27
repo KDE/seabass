@@ -41,7 +41,8 @@ struct LibraryConsistencyIssue
         // done safely in another catalog the same file is in, and why is in
         // heldBack: OneLibrary's entry of the copy to keep is missing,
         // belongs to another file or cannot be read (#444). Never staged by
-        // Repair All. Set by the page's scan, never by check().
+        // Repair All. Set by the page's scan (#444), or by check() where the
+        // copy to keep is one of its unsure tracks (#477).
         Held,
         // Several healthy files could replace the missing one and none is
         // the only one with its name and size (#449). No survivor until
@@ -66,6 +67,18 @@ struct LibraryConsistencyIssue
     // Beside copies: why keeping that one would be held back (#444), empty
     // where it would not. Filled by the page's scan, never by check().
     std::vector<std::string> copiesHeldBack;
+    // Beside copies, from check(): why the file of that one is not known to be
+    // there (#477), empty where it is. Keeping it is held back, whatever the
+    // cues say.
+    std::vector<std::string> copiesUnsure;
+};
+
+// A row whose file could not be looked at, or whose name a Mac cannot tell or
+// open, with why, in the words the page shows (#477).
+struct UnsureTrack
+{
+    Track track;
+    std::string why;
 };
 
 // Pure classification: no filesystem or database access. Callers split a
@@ -82,12 +95,16 @@ class LibraryConsistencyChecker
 public:
     // pathKey says which spellings of a path are one file
     // (application::normalizedPathKey); unset, only equal ones are.
+    // unsureTracks are in no issue themselves, and each is still a copy: a
+    // missing row beside one is Held, never Missing, which offers to delete.
     static std::vector<LibraryConsistencyIssue>
     check(const std::vector<Track> &healthyTracks, const std::vector<Track> &brokenTracks,
-          const std::function<std::string(const std::string &)> &pathKey = {});
+          const std::function<std::string(const std::string &)> &pathKey = {},
+          const std::vector<UnsureTrack> &unsureTracks = {});
 
     // Makes issue.copies[copy] the survivor, and says what that leaves to
-    // do: Repairable or Conflict, or Held where copiesHeldBack says so.
+    // do: Repairable or Conflict, or Held where copiesHeldBack or
+    // copiesUnsure says so.
     static void chooseCopy(LibraryConsistencyIssue &issue, std::size_t copy);
 
     // For each of `issues`, the other rows that are about a file it is about

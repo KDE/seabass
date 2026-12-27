@@ -122,6 +122,10 @@ void LibraryConsistencyChecker::chooseCopy(LibraryConsistencyIssue &issue, std::
         issue.kind = LibraryConsistencyIssue::Kind::Held;
         issue.heldBack = issue.copiesHeldBack[copy];
     }
+    if (copy < issue.copiesUnsure.size() && !issue.copiesUnsure[copy].empty()) {
+        issue.kind = LibraryConsistencyIssue::Kind::Held;
+        issue.heldBack = issue.copiesUnsure[copy];
+    }
 }
 
 std::vector<std::vector<std::size_t>>
@@ -167,7 +171,8 @@ LibraryConsistencyChecker::otherLibraryRows(const std::vector<LibraryConsistency
 
 std::vector<LibraryConsistencyIssue>
 LibraryConsistencyChecker::check(const std::vector<Track> &healthyTracks, const std::vector<Track> &brokenTracks,
-                                 const std::function<std::string(const std::string &)> &pathKey)
+                                 const std::function<std::string(const std::string &)> &pathKey,
+                                 const std::vector<UnsureTrack> &unsureTracks)
 {
     std::set<std::string> brokenIds;
     for (const auto &t : brokenTracks) {
@@ -176,6 +181,11 @@ LibraryConsistencyChecker::check(const std::vector<Track> &healthyTracks, const 
 
     std::vector<Track> all = healthyTracks;
     all.insert(all.end(), brokenTracks.begin(), brokenTracks.end());
+    std::map<std::string, std::string> unsure;  // by row id, why
+    for (const auto &u : unsureTracks) {
+        unsure.emplace(u.track.sourceId, u.why);
+        all.push_back(u.track);
+    }
     std::vector<DuplicateGroup> groups = DuplicateTrackFinder::find(all);
 
     std::vector<LibraryConsistencyIssue> issues;
@@ -213,8 +223,12 @@ LibraryConsistencyChecker::check(const std::vector<Track> &healthyTracks, const 
             const auto [at, added] = copyOfFile.try_emplace(file, issue.copies.size());
             if (added) {
                 issue.copies.emplace_back();
+                issue.copiesUnsure.emplace_back();
             }
             issue.copies[at->second].push_back(row);
+            if (const auto why = unsure.find(row.sourceId); why != unsure.end()) {
+                issue.copiesUnsure[at->second] = why->second;
+            }
         }
         if (issue.copies.size() == 1) {
             chooseCopy(issue, 0);

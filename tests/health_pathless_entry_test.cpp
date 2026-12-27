@@ -11,6 +11,8 @@
 #include "gui/edit/changes/delete_orphan_change.hpp"
 #include "gui/edit/changes/repair_issue_change.hpp"
 #include "gui/library_consistency_controller.hpp"
+#include "infrastructure/fs_remove.hpp"
+#include "infrastructure/paths/twin_names.hpp"
 #include "nothing_else_running.hpp"
 
 #include <QGuiApplication>
@@ -83,8 +85,8 @@ int main(int argc, char **argv)
         "SELECT content_id FROM content c WHERE path <> '' AND title <> ''"
         " AND (SELECT count(*) FROM content o WHERE o.title = c.title) = 1"
         " AND (SELECT count(*) FROM content o WHERE o.fileName = c.fileName) = 1"
-        " AND (SELECT count(*) FROM content o WHERE o.path = c.path) = 1 ORDER BY content_id LIMIT 13");
-    require(own.size() == 13, "the fixture has thirteen rows to work with");
+        " AND (SELECT count(*) FROM content o WHERE o.path = c.path) = 1 ORDER BY content_id LIMIT 16");
+    require(own.size() == 16, "the fixture has sixteen rows to work with");
     const std::int64_t pathless = own[0], survivor = own[1], broken = own[2], twice = own[3];
     const auto id = [](std::int64_t n) { return std::to_string(n); };
 
@@ -172,10 +174,13 @@ int main(int argc, char **argv)
     addToPlaylist(gone, kept);
 
     LibraryConsistencyController health;
-    health.scan(stick.pioneerPath(), stick.enginePath(), {});
-    require(QTest::qWaitFor([&] { return !health.busy(); }, 120000), "the scan ends");
-    QCoreApplication::processEvents();
-    require(health.errorMessage().isEmpty(), "the scan reads: " + health.errorMessage().toStdString());
+    const auto scan = [&] {
+        health.scan(stick.pioneerPath(), stick.enginePath(), {});
+        require(QTest::qWaitFor([&] { return !health.busy(); }, 120000), "the scan ends");
+        QCoreApplication::processEvents();
+        require(health.errorMessage().isEmpty(), "the scan reads: " + health.errorMessage().toStdString());
+    };
+    scan();
 
     const auto *model =
         qobject_cast<LibraryConsistencyIssueListModel *>(health.property("issues").value<QAbstractItemModel *>());
@@ -302,6 +307,91 @@ int main(int argc, char **argv)
         }
         mirror();
         check(!rowThere(other), "one naming no file, or the file being removed, is taken");
+    }
+
+    // The files are looked at again at Save (#477): a missing one that is
+    // back or in doubt keeps its row, and so does one whose copy is in doubt.
+    {
+        namespace infra = seabass::infrastructure;
+        const std::int64_t copyKept = own[13], lost = own[14], alone = own[15];
+        const auto at = [&](const std::string &name) { return seabass::pathFromUtf8(root + "/Contents/" + name); };
+        const auto keptFile = at("kept-477.wav"), lostFile = at("lost-477.wav"), aloneFile = at("alone-477.wav");
+        const auto doubt = [](const std::filesystem::path &of, std::error_code trouble) {
+            infra::doubtAboutNameForTesting = [of, trouble](const std::filesystem::path &path) {
+                return path.filename() == of.filename() ? trouble : std::error_code();
+            };
+        };
+        const auto cannotOpen = infra::nameTroubleCode(infra::NameTrouble::Unopenable);
+        for (const char *column : {"title", "artist_id_artist", "length"}) {
+            sql("UPDATE content SET " + std::string(column) + " = (SELECT " + column + " FROM content WHERE content_id = "
+                + id(copyKept) + ") WHERE content_id = " + id(lost));
+        }
+        for (const auto &[row, name] : {std::pair{copyKept, "kept-477.wav"}, {lost, "lost-477.wav"}, {alone, "alone-477.wav"}}) {
+            contentPath(row, std::string("/Contents/") + name);
+            sql("UPDATE content SET fileName = '" + std::string(name) + "' WHERE content_id = " + id(row));
+            sql("DELETE FROM cue WHERE content_id = " + id(row));
+        }
+        seabass::testing::writeSilentWav(keptFile, 44100, 1);
+
+        // The scan first: a missing row beside a copy in doubt is held.
+        const auto held = [&](const std::string &why, const std::string &what) {
+            scan();
+            infra::doubtAboutNameForTesting = nullptr;
+            const auto issue = issueOf("onelibrary", id(lost));
+            check(issue && issue->kind == LibraryConsistencyIssue::Kind::Held
+                      && issue->heldBack.find("kept-477.wav: ") != std::string::npos
+                      && issue->heldBack.find(why) != std::string::npos,
+                  what + ": the missing row is held, and why: " + (issue ? issue->heldBack : "not listed"));
+        };
+        doubt(keptFile, cannotOpen);
+        held("cannot open it", "a copy this Mac cannot open");
+        doubt(keptFile, infra::nameTroubleCode(infra::NameTrouble::Twins));
+        held("cannot tell them apart", "a copy that is one of two names");
+#if !defined(_WIN32)
+        std::filesystem::remove(keptFile);
+        std::filesystem::create_symlink(keptFile, keptFile);
+        held("Check the stick, then scan again", "a copy that cannot be read");
+        std::filesystem::remove(keptFile);
+        seabass::testing::writeSilentWav(keptFile, 44100, 1);
+#endif
+
+        scan();
+        const auto repair = issueOf("onelibrary", id(lost));
+        const auto orphan = issueOf("onelibrary", id(alone));
+        require(repair && repair->kind == LibraryConsistencyIssue::Kind::Repairable && orphan
+                    && orphan->kind == LibraryConsistencyIssue::Kind::Missing,
+                "one to repair, one to delete");
+        const auto left = [&](const std::string &what, const std::string &why, bool deleting) {
+            const auto saved = deleting
+                ? save(std::make_shared<seabass::gui::DeleteOrphanChange>(stick.pioneerPath(), *orphan))
+                : save(std::make_shared<seabass::gui::RepairIssueChange>(stick.pioneerPath(), *repair, 1));
+            infra::doubtAboutNameForTesting = nullptr;
+            const std::string notes = saved.notes.join(QStringLiteral("; ")).toStdString();
+            check(saved.error.isEmpty() && rowThere(lost) && rowThere(alone), what + ": its row stays: " + saved.error.toStdString());
+            check(saved.notes.size() == 1 && notes.find("was left as it was") != std::string::npos
+                      && notes.find(why) != std::string::npos,
+                  what + ": and the save says why: " + notes);
+        };
+        for (const bool deleting : {true, false}) {
+            const std::string what = deleting ? "delete" : "repair";
+            const auto &file = deleting ? aloneFile : lostFile;
+            seabass::testing::writeSilentWav(file, 44100, 1);
+            left(what + ", the file is back", "the file is there again", deleting);
+            std::filesystem::remove(file);
+            doubt(file, cannotOpen);
+            left(what + ", a name this Mac cannot open", "cannot open it", deleting);
+            doubt(file, std::make_error_code(std::errc::io_error));
+            left(what + ", a folder that could not be listed", std::make_error_code(std::errc::io_error).message(), deleting);
+        }
+        doubt(keptFile, infra::nameTroubleCode(infra::NameTrouble::Twins));
+        left("repair, the kept copy is one of two names", "cannot tell them apart", false);
+
+        // Still gone, one of them with a folder in its place.
+        std::filesystem::create_directory(aloneFile);
+        result = save(std::make_shared<seabass::gui::DeleteOrphanChange>(stick.pioneerPath(), *orphan));
+        check(result.error.isEmpty() && result.notes.isEmpty() && !rowThere(alone), "a row still missing is deleted");
+        result = save(std::make_shared<seabass::gui::RepairIssueChange>(stick.pioneerPath(), *repair, 1));
+        check(result.error.isEmpty() && result.notes.isEmpty() && !rowThere(lost) && rowThere(copyKept), "and one repaired");
     }
 
     if (failed != 0) {

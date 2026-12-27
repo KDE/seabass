@@ -1249,6 +1249,12 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
 
         std::vector<domain::Track> healthy;
         std::vector<domain::Track> broken;
+        // Neither, and still a copy: a missing row beside one is held (#477).
+        std::vector<domain::UnsureTrack> unsure;
+        const auto keepUnsure = [&unsure](const domain::Track &t, const std::string &why) {
+            unsure.push_back({t, "The copy it could be repaired from may be there, and Seabass cannot be sure of its file, "
+                                 "so nothing is removed. " + why + "."});
+        };
         infrastructure::paths::FolderNames folders;
         const std::string root = infrastructure::paths::stickRootForCatalogPath(pathToUtf8(pathFromQString(path)));
         infrastructure::NameListings namesListed;
@@ -1268,6 +1274,7 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
             // copy to repair from, and no row to repair or remove (#477).
             if (const std::error_code trouble = infrastructure::nameTroubleAt(t.filePath, &namesListed)) {
                 result.namesInDoubt.push_back({t.filePath, trouble.message()});
+                keepUnsure(t, t.filePath + ": " + trouble.message());
                 continue;
             }
             // is_regular_file, via the shared rule: a directory at a
@@ -1293,9 +1300,12 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                     return named.contains(infrastructure::paths::spellingBelowStickRoot(root, file).value_or(file));
                 });
                 if (!other.files.empty()) {
+                    keepUnsure(t, t.filePath + ": the stick has a file whose name differs only in how an accented letter is "
+                                               "written. Settle that name in Library Health first, then scan again");
                     result.otherAccentForm.push_back(std::move(t));
                 } else if (other.cannotTell) {
                     result.uncheckedFiles.push_back({t.filePath, "a folder on the way could not be read"});
+                    keepUnsure(t, t.filePath + ": a folder on the way could not be read. Check the stick, then scan again");
                 } else {
                     broken.push_back(std::move(t));
                 }
@@ -1310,14 +1320,16 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                     said.front() = 'T';
                     result.unreadEntries.push_back(
                         {t.format + "/" + t.sourceId, said + ". " + application::unreadPathRemedy(one)});
+                    keepUnsure(t, said);
                 } else {
                     result.uncheckedFiles.push_back({t.filePath, why});
+                    keepUnsure(t, t.filePath + ": " + why + ". Check the stick, then scan again");
                 }
                 break;
             }
         }
         result.issues = domain::LibraryConsistencyChecker::check(
-            healthy, broken, [](const std::string &file) { return application::normalizedPathKey(file); });
+            healthy, broken, [](const std::string &file) { return application::normalizedPathKey(file); }, unsure);
         holdRepairsOneLibraryRefuses(result.issues, format, path);
 
         // Every catalog's rows, unscoped, from the cache the legs filled: a

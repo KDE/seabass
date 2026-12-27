@@ -141,6 +141,42 @@ QString issueKeyFor(const domain::LibraryConsistencyIssue &issue)
     return issueFormat(issue) + ":" + ids.join('+');
 }
 
+bool stillMissing(SaveContext &ctx, const domain::LibraryConsistencyIssue &issue, const QString &catalog)
+{
+    using Answer = infrastructure::paths::IsItGone::Answer;
+    const std::string stickRoot = infrastructure::paths::stickRootForCatalogPath(catalog.toStdString());
+    infrastructure::paths::FolderNames folders;
+    for (const domain::Track &row : issue.brokenGroup) {
+        if (row.filePath.empty()) {
+            continue;
+        }
+        infrastructure::paths::IsItGone seen;  // cannot tell
+        try {
+            const infrastructure::Looked now = infrastructure::lookAt(pathFromUtf8(row.filePath));
+            if (now.presence == infrastructure::Presence::There && !now.isFile()) {
+                continue;  // a folder in its place plays nothing, as the scan has it
+            }
+            seen = infrastructure::paths::isItGone(row.filePath, stickRoot, folders);
+        } catch (const std::exception &) {
+            seen.why = "its path could not be read";
+        }
+        if (seen.answer == Answer::Gone) {
+            continue;
+        }
+        const std::string why = seen.answer == Answer::There ? "the file is there again"
+            : seen.answer == Answer::OtherName
+            ? "the stick has a file whose name differs only in how an accented letter is written: " + seen.other
+            : seen.why;
+        ctx.addSummaryNote(QStringLiteral("\"%1\" was left as it was, so its entry was not removed. %2: %3. Scan Library "
+                                          "Health again.")
+                               .arg(QString::fromStdString(row.title.empty() ? row.filename : row.title),
+                                    QString::fromStdString(row.filePath), QString::fromStdString(why)));
+        ctx.log().record("consistency: left alone, " + row.filePath + ": " + why);
+        return false;
+    }
+    return true;
+}
+
 std::vector<std::string> deviceLibraryCueFiles(SaveContext &ctx, const QString &pioneerRoot, const std::string &sourceId)
 {
     const std::string root = pioneerRoot.toStdString();

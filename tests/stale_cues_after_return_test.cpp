@@ -1014,6 +1014,8 @@ void consistencyCase(bool playerTouches = true)
         // Another real row of the stick stands in for the broken copy.
         const auto broken = rekordboxRowOf(stick, "beats-A-notag-44100.mp3");
         assert(broken && "the fixture has a second track");
+        // Gone as the scan found it: the save looks again (#477).
+        fs::remove(pathFromUtf8(broken->filePath));
         domain::LibraryConsistencyIssue issue;
         issue.kind = domain::LibraryConsistencyIssue::Kind::Repairable;
         issue.survivor = row;

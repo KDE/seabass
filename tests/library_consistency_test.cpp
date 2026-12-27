@@ -262,6 +262,34 @@ int main()
         assert(issue.kind == LibraryConsistencyIssue::Kind::Conflict && issue.survivor->sourceId == "1");
         std::cout << "case 13 (the chosen copy decides between repair and conflict) OK\n";
     }
+    // 14: a copy whose file is in doubt (#477). The missing row is held with
+    // the reason, whatever the cues say, never Missing. A copy that is surely
+    // there and has the missing file's name is taken all the same.
+    {
+        const std::vector<UnsureTrack> unsure{{copyOf("1", "a", "song_1.mp3", 5000), "in doubt"}};
+        const auto check = [&](const std::vector<Track> &healthy, const Track &lost) {
+            const auto issues = LibraryConsistencyChecker::check(healthy, {lost}, {}, unsure);
+            assert(issues.size() == 1);
+            return issues.front();
+        };
+        auto issue = check({}, gone);
+        assert(issue.kind == LibraryConsistencyIssue::Kind::Held && issue.heldBack == "in doubt");
+        assert(issue.brokenGroup.size() == 1 && issue.brokenGroup.front().sourceId == gone.sourceId);
+        Track withCues = gone;
+        withCues.cues = {CuePoint{CuePoint::Kind::Hot, 1, 5000.0, "#ff0000", "drop"}};
+        assert(check({}, withCues).kind == LibraryConsistencyIssue::Kind::Held);
+        issue = check({copyOf("2", "b", gone.filename, 5000)}, gone);
+        assert(issue.kind == LibraryConsistencyIssue::Kind::Repairable && issue.survivor->sourceId == "2");
+        // Two that could be it: the person's choice, and the one in doubt is held.
+        issue = check({copyOf("2", "b", "song_2.mp3", 5000)}, gone);
+        assert(issue.kind == LibraryConsistencyIssue::Kind::ChooseCopy && issue.copies.size() == 2);
+        const std::size_t inDoubt = issue.copies[0].front().sourceId == "1" ? 0 : 1;
+        LibraryConsistencyChecker::chooseCopy(issue, inDoubt);
+        assert(issue.kind == LibraryConsistencyIssue::Kind::Held && issue.heldBack == "in doubt");
+        LibraryConsistencyChecker::chooseCopy(issue, 1 - inDoubt);
+        assert(issue.kind == LibraryConsistencyIssue::Kind::Repairable && issue.heldBack.empty());
+        std::cout << "case 14 (a missing row beside a copy in doubt is held) OK\n";
+    }
 
     std::cout << "All library_consistency_test cases passed.\n";
     return 0;

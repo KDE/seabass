@@ -15,6 +15,7 @@
 #include "gui/edit/save_context.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cleanup_writer.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
+#include "infrastructure/fs_remove.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
@@ -227,7 +228,7 @@ keptRowInPlusForRepair(SaveContext &ctx, RepairWriterContext &w, const std::stri
 ChangeOutcome RepairIssueChange::apply(SaveContext &ctx)
 {
     m_keptRowHeld = false;
-    m_keptFileHeld = false;
+    m_fileHeld = false;
     if (!m_issue.survivor) {
         return ChangeOutcome::failure("This row has no survivor to repair onto.");
     }
@@ -246,6 +247,15 @@ ChangeOutcome RepairIssueChange::apply(SaveContext &ctx)
     // Looked at again, before anything of the repair is recorded or written:
     // the file of the copy to keep may have gone since the scan (#449).
     if (!survivor.filePath.empty()) {
+        if (const std::error_code trouble = infrastructure::nameTroubleAt(survivor.filePath)) {
+            ctx.addSummaryNote(QStringLiteral("\"%1\" was left as it was, so its broken rows were not removed. %2: %3.")
+                                   .arg(QString::fromStdString(survivor.title.empty() ? survivor.filename : survivor.title),
+                                        QString::fromStdString(survivor.filePath), QString::fromStdString(trouble.message())));
+            ctx.log().record("consistency: left the repair alone, the kept copy's file " + survivor.filePath + ": "
+                             + trouble.message());
+            m_fileHeld = true;
+            return ChangeOutcome::leaveAlone();
+        }
         infrastructure::Looked kept;  // cannot tell
         try {
             kept = infrastructure::lookAt(pathFromUtf8(survivor.filePath));
@@ -263,9 +273,13 @@ ChangeOutcome RepairIssueChange::apply(SaveContext &ctx)
                     .arg(QString::fromStdString(survivor.title.empty() ? survivor.filename : survivor.title)));
             ctx.log().record("consistency: left the repair alone, the kept copy's file "
                              + std::string(cannotTell ? "could not be read: " : "is not there: ") + survivor.filePath);
-            m_keptFileHeld = true;
+            m_fileHeld = true;
             return ChangeOutcome::leaveAlone();
         }
+    }
+    if (!stillMissing(ctx, m_issue, m_path)) {
+        m_fileHeld = true;
+        return ChangeOutcome::leaveAlone();
     }
     std::string root = m_path.toStdString();
     RepairWriterContext &w = ctx.shared<RepairWriterContext>(

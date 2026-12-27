@@ -33,10 +33,13 @@ public:
     QStringList targetPaths() const override { return {m_path}; }
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
     ChangeOutcome apply(SaveContext &ctx) override;
+    bool notesWhyLeftAlone() const override { return m_fileBack; }
 
 private:
     QString m_path;
     domain::LibraryConsistencyIssue m_issue;
+    // The last apply() left it alone: a file is back or in doubt (#477).
+    bool m_fileBack = false;
 };
 
 }  // namespace seabass::gui

@@ -40,7 +40,7 @@ public:
     ChangeOutcome apply(SaveContext &ctx) override;
     bool notesWhyLeftAlone() const override
     {
-        return m_sinceStaged != SinceStaged::Same || m_keptRowHeld || m_keptFileHeld;
+        return m_sinceStaged != SinceStaged::Same || m_keptRowHeld || m_fileHeld;
     }
 
 private:
@@ -51,8 +51,9 @@ private:
     // The last apply() left the repair alone for OneLibrary's row of the
     // kept copy, and said why (#444).
     bool m_keptRowHeld = false;
-    // The same for the kept copy's file, gone or unreadable since the scan.
-    bool m_keptFileHeld = false;
+    // The same for a file: the kept copy's gone, unreadable or in doubt since
+    // the scan, or a missing one back (#477).
+    bool m_fileHeld = false;
 };
 
 }  // namespace seabass::gui
