@@ -18,12 +18,14 @@
 #include <fstream>
 #include <iostream>
 #include <mutex>
+#include <optional>
 #include <sstream>
 #include <system_error>
 #include <string>
 #include <utility>
 
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/file_holders.hpp"
 #include "infrastructure/long_paths.hpp"
 
 #include "infrastructure/paths/utf8_path.hpp"
@@ -477,6 +479,83 @@ int main()
         assert(writeFileDurablyAtomic(file, "x"));
         assert(whyNotWritten() == "it could not be written" && "the next write forgets it");
         std::cout << "case 13 (why a write failed) OK\n";
+    }
+
+    // 14. A library file Windows can't say who has open (#520): a replace
+    //     that waits takes it for held and waits, and never opens it shared
+    //     with nobody to find out. That open would keep the program that
+    //     owns the library from opening it in that instant, every time round.
+    {
+        const fs::path target = root / "Engine Library" / "Database2" / "m.db";
+        fs::create_directories(target.parent_path());
+        writeFile(target, "before");
+        whoHasOpenForTesting() = [&target](const std::string &path) -> std::optional<FileHolders> {
+            if (seabass::pathFromUtf8(path) != target) {
+                return std::nullopt;
+            }
+            return FileHolders{FileHolders::Answer::CannotTell, {}};
+        };
+        int asked = 0;
+        const std::uint64_t opens = opensWithoutSharing();
+        const bool written = writeFileDurablyAtomic(seabass::pathToUtf8(target), "after", WhenOpen::Wait,
+                                                    [&asked] { return ++asked < 4 ? MayReplace::NotNow : MayReplace::Yes; });
+        if (!written || readFile(target) != "after" || asked != 4) {
+            std::cerr << "FAILED: case 14, a library file Windows can't tell about is waited for as a held one: written " << written
+                      << ", asked " << asked << std::endl;
+            return 1;
+        }
+        if (opensWithoutSharing() != opens) {
+            std::cerr << "FAILED: case 14, the wait opened it shared with nobody " << (opensWithoutSharing() - opens) << " times"
+                      << std::endl;
+            return 1;
+        }
+        // Another program Windows names: the refusal names it too.
+        whoHasOpenForTesting() = [&target](const std::string &path) -> std::optional<FileHolders> {
+            if (seabass::pathFromUtf8(path) != target) {
+                return std::nullopt;
+            }
+            return FileHolders{FileHolders::Answer::Others, {{4242, "Engine DJ"}}};
+        };
+        {
+            const NeverWait once;
+            const bool refused = !writeFileDurablyAtomic(seabass::pathToUtf8(target), "theirs", WhenOpen::Wait, [] { return MayReplace::NotNow; });
+            if (!refused || lastReplaceNote() != " (Engine DJ has it open)" || whyNotWritten() != "Engine DJ has it open") {
+                std::cerr << "FAILED: case 14, the refusal names the program: \"" << lastReplaceNote() << "\" / \"" << whyNotWritten() << "\""
+                          << std::endl;
+                return 1;
+            }
+        }
+        // One Windows can't name: "another program", as before.
+        whoHasOpenForTesting() = [&target](const std::string &path) -> std::optional<FileHolders> {
+            if (seabass::pathFromUtf8(path) != target) {
+                return std::nullopt;
+            }
+            return FileHolders{FileHolders::Answer::Others, {{4242, ""}}};
+        };
+        {
+            const NeverWait once;
+            (void)writeFileDurablyAtomic(seabass::pathToUtf8(target), "theirs", WhenOpen::Wait, [] { return MayReplace::NotNow; });
+            if (lastReplaceNote() != " (another program has it open)") {
+                std::cerr << "FAILED: case 14, an unnamed program: \"" << lastReplaceNote() << "\"" << std::endl;
+                return 1;
+            }
+        }
+        whoHasOpenForTesting() = nullptr;
+        // A folder in the way of a library file is nobody's open file: not
+        // waited for, can't tell or not.
+        const fs::path folder = root / "Engine Library" / "Database2" / "folder.db";
+        fs::create_directories(folder / "inside");
+        whoHasOpenForTesting() = [&folder](const std::string &path) -> std::optional<FileHolders> {
+            return seabass::pathFromUtf8(path) == folder ? std::optional<FileHolders>(FileHolders{FileHolders::Answer::CannotTell, {}}) : std::nullopt;
+        };
+        const auto started = std::chrono::steady_clock::now();
+        const bool overFolder = writeFileDurablyAtomic(seabass::pathToUtf8(folder), "x");
+        whoHasOpenForTesting() = nullptr;
+        if (overFolder || lastReplaceFoundFileOpen() || std::chrono::steady_clock::now() - started > std::chrono::seconds(2)) {
+            std::cerr << "FAILED: case 14, a folder in the way is refused at once" << std::endl;
+            return 1;
+        }
+        std::cout << "case 14 (a library file Windows can't tell about) OK\n";
     }
 
     fs::remove_all(root);

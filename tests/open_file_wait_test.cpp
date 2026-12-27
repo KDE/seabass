@@ -23,6 +23,7 @@
 #include <iostream>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <utility>
@@ -43,6 +44,7 @@
 #include "gui/edit/save_activity.hpp"
 #include "gui/qt_path.hpp"
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/file_holders.hpp"
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/unreadable_for_testing.hpp"
@@ -109,6 +111,7 @@ public:
     // How often the file was asked for since it was opened: a try that
     // fails asks twice, before it and after.
     int asked() const { return m_asked; }
+    bool isOpen() const { return m_open; }
     void close()
     {
         m_in.reset();
@@ -292,6 +295,38 @@ int main(int argc, char **argv)
     session->cancelWrite();
     ended([&] { return error().empty() && session->dirty() && read(db) == "before"; }, "Cancel keeps the changes");
     other.close();
+
+    // Windows names the program that has m.db open (#520): the wait says it,
+    // and says it only while that program has it.
+    const auto namedAs = [&](const std::string &name) {
+        infrastructure::whoHasOpenForTesting() = [&other, &db, name](const std::string &path) -> std::optional<infrastructure::FileHolders> {
+            if (!other.isOpen() || pathFromUtf8(path) != db) {
+                return std::nullopt;
+            }
+            return infrastructure::FileHolders{infrastructure::FileHolders::Answer::Others, {{4242, name}}};
+        };
+    };
+    write(db, "before");
+    namedAs("Engine DJ");
+    other.open();
+    start(replace());
+    check(noticeSays("Engine DJ has m.db on") && session->writeNotice().contains("as soon as Engine DJ lets go")
+              && session->writeNotice().contains("Nothing has been written yet") && !session->writeNotice().contains("nother program"),
+          "Engine DJ has it before the save: the wait names it: " + session->writeNotice().toStdString());
+    check(stillWaits(), "and waits");
+    session->cancelWrite();
+    ended([&] { return error().empty() && session->dirty() && read(db) == "before"; }, "Cancel keeps the changes");
+    other.close();
+    // A virus scanner that lets go within the wait: saved, nothing left said.
+    write(db, "before");
+    namedAs("MsMpEng");
+    other.open();
+    start(replace());
+    check(noticeSays("MsMpEng has m.db on"), "a scanner has it: named while it does: " + session->writeNotice().toStdString());
+    other.close();
+    ended([&] { return error().empty() && read(db) == "after"; }, "the scanner lets go, the save carries on");
+    check(session->writeNotice().isEmpty(), "and nothing of it is left said");
+    infrastructure::whoHasOpenForTesting() = nullptr;
 
     // A save in two halves, the file opened as the first one ends: the wait
     // before the second does not say that nothing was written.

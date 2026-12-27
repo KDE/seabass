@@ -49,6 +49,7 @@
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/file_holders.hpp"
 #include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -234,6 +235,19 @@ struct DamagedDbStick
         return read(db) == "db-after" && read(saved.pdb) == "pdb-after" && keptBeforeTheUndo(stick).empty();
     }
 };
+
+// Windows names Engine DJ as the program that has `file` open (#520), while
+// `open` says so, where given.
+void heldByEngineDj(const fs::path &file, const std::atomic<bool> *open = nullptr)
+{
+    seabass::infrastructure::whoHasOpenForTesting() =
+        [file, open](const std::string &path) -> std::optional<seabass::infrastructure::FileHolders> {
+        if ((open && !*open) || pathFromUtf8(path) != file) {
+            return std::nullopt;
+        }
+        return seabass::infrastructure::FileHolders{seabass::infrastructure::FileHolders::Answer::Others, {{4242, "Engine DJ"}}};
+    };
+}
 
 }  // namespace
 
@@ -1279,11 +1293,14 @@ int main()
     //      a damaged database holds can't be compared, so the undo waits until
     //      its time tells (#517). One written while it waits stays, and so does
     //      one another program has open by then.
-    enum class Meanwhile { Nothing, TheyWrite, TheyHaveItOpen };
-    for (const Meanwhile meanwhile : {Meanwhile::Nothing, Meanwhile::TheyWrite, Meanwhile::TheyHaveItOpen}) {
+    //      Windows naming the program that has it open: so does the refusal
+    //      (#520).
+    enum class Meanwhile { Nothing, TheyWrite, TheyHaveItOpen, EngineDjHasItOpen };
+    for (const Meanwhile meanwhile : {Meanwhile::Nothing, Meanwhile::TheyWrite, Meanwhile::TheyHaveItOpen, Meanwhile::EngineDjHasItOpen}) {
         const bool theyWrite = meanwhile == Meanwhile::TheyWrite;
-        const bool open = meanwhile == Meanwhile::TheyHaveItOpen;
-        const std::string what = std::string("case 18b") + (theyWrite ? ", written meanwhile" : open ? ", open meanwhile" : "");
+        const bool named = meanwhile == Meanwhile::EngineDjHasItOpen;
+        const bool open = meanwhile == Meanwhile::TheyHaveItOpen || named;
+        const std::string what = std::string("case 18b") + (theyWrite ? ", written meanwhile" : named ? ", open in Engine DJ meanwhile" : open ? ", open meanwhile" : "");
         const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_damaged_database_fat");
         const SavedStick saved(scratch.path);
         const fs::path db = scratch.path / "Engine Library" / "Database2" / "m.db";
@@ -1310,10 +1327,18 @@ int main()
                     write(db, "theirs");
                 } else if (open) {
                     seabass::infrastructure::fileIsOpenForTesting() = [&db](const std::string &path) { return pathFromUtf8(path) == db; };
+                    if (named) {
+                        heldByEngineDj(db);
+                    }
                 }
             });
         seabass::infrastructure::fileIsOpenForTesting() = nullptr;
-        const bool asMeant = theyWrite || open
+        seabass::infrastructure::whoHasOpenForTesting() = nullptr;
+        const bool asMeant = named
+            ? result.error == QStringLiteral("Undo Last Save stopped: the Engine library could not be put back: Engine DJ has it open. "
+                                             "Nothing was changed. Close Engine DJ, then press Undo Last Save again.")
+                && read(db) == "db-after" && read(wal) == "wal-after" && read(saved.pdb) == "pdb-after"
+            : theyWrite || open
             ? result.error == QStringLiteral("Undo Last Save stopped: the Engine library could not be put back: another program %1. "
                                              "Nothing was changed. Close that program, then press Undo Last Save again.")
                                   .arg(open ? QStringLiteral("has it open") : QStringLiteral("is still writing there"))
@@ -1390,14 +1415,20 @@ int main()
     //      that doesn't read isn't replaced while another program has it open,
     //      nor is anything asked about it (#517).
     enum class When { BeforeAsked, WhileChecked, WhilePutBack, WhilePutBackByName };
+    //      Windows naming the program: the refusal names it too (#520).
     for (const When when : {When::BeforeAsked, When::WhileChecked, When::WhilePutBack, When::WhilePutBackByName}) {
-        for (const bool letsGo : {true, false}) {
+        for (const int how : {0, 1, 2}) {
+            const bool letsGo = how == 0;
+            const bool named = how == 2;
+            if (named && when != When::BeforeAsked && when != When::WhileChecked) {
+                continue;
+            }
             const std::string what = std::string("case 18d, ")
                 + (when == When::BeforeAsked        ? "before it is asked"
                        : when == When::WhileChecked ? "while the backups are checked"
                        : when == When::WhilePutBack ? "while it is written beside"
                                                     : "while it is written beside, with a log")
-                + (letsGo ? ", let go of" : ", held to the end");
+                + (letsGo ? ", let go of" : named ? ", held to the end by Engine DJ" : ", held to the end");
             const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_damaged_held");
             const SavedStick saved(scratch.path);
             const fs::path db = scratch.path / "Engine Library" / "Database2" / "m.db";
@@ -1434,6 +1465,9 @@ int main()
                     return open && file.filename() == "m.db" ? wasWritten : step(file, real);
                 };
             seabass::infrastructure::fileIsOpenForTesting() = [&](const std::string &path) { return open && pathFromUtf8(path) == db; };
+            if (named) {
+                heldByEngineDj(db, &open);
+            }
             std::thread closes;
             const auto writesAndKeepsItOpen = [&](std::chrono::milliseconds until) {
                 wasWritten = seabass::infrastructure::lastWriteTime(db);
@@ -1464,6 +1498,9 @@ int main()
             if (when == When::BeforeAsked) {
                 const auto asked = result.undoAsk.find(application::normalizedPathKey(seabass::pathToUtf8(db)));
                 asMeant = letsGo ? asked != result.undoAsk.end() && asked->second.modified == seabass::infrastructure::lastWriteTime(db)
+                          : named ? result.undoAsk.empty()
+                        && result.error == QStringLiteral("Undo Last Save did not restore anything: Engine DJ has the Engine "
+                                                          "library open. Close Engine DJ, then press Undo Last Save again.")
                                  : result.undoAsk.empty()
                         && result.error == QStringLiteral("Undo Last Save did not restore anything: another program has the Engine "
                                                           "library open. Close that program, then press Undo Last Save again.");
@@ -1493,7 +1530,8 @@ int main()
                 asMeant = wrote
                     // The undo copies it first, which a file held to the end stops.
                     && result.error.contains(letsGo ? QStringLiteral("could not be put back: another program changed it")
-                                             : when == When::WhileChecked ? QStringLiteral("(another program has it open)")
+                                             : when == When::WhileChecked ? (named ? QStringLiteral("(Engine DJ has it open)")
+                                                                                   : QStringLiteral("(another program has it open)"))
                                                     : QStringLiteral("could not be put back: another program has it open"))
                     // Nothing was written to it.
                     && !result.error.contains(QStringLiteral("may still hold"))
@@ -1503,6 +1541,7 @@ int main()
                 closes.join();
             }
             seabass::infrastructure::fileIsOpenForTesting() = nullptr;
+            seabass::infrastructure::whoHasOpenForTesting() = nullptr;
             seabass::infrastructure::readStopsAtForTesting() = nullptr;
             if (!asMeant || read(db) != theirs || read(saved.pdb) != "pdb-after") {
                 std::cerr << "FAILED: " << what << ": m.db " << (read(db) == theirs ? "theirs" : "NOT theirs") << ", \"" << read(saved.pdb)

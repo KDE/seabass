@@ -43,6 +43,7 @@
 #include "infrastructure/backup/filesystem_backup_store.hpp"
 #include "infrastructure/content_stamp.hpp"
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/file_holders.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "infrastructure/stick_backup/posix_archive_file.hpp"
@@ -129,6 +130,70 @@ private:
     std::atomic<bool> m_open{true};
     std::unique_ptr<std::ifstream> m_in;
     std::thread m_close;
+};
+
+// The times of the stick as FAT and exFAT keep them under Windows while a
+// program has the file open (#520): an hour old, and a write leaves them as
+// they are. Until moves(): the program let go, and the time moved.
+class TimeStays
+{
+public:
+    TimeStays() : m_old(fs::file_time_type::clock::now() - 1h)
+    {
+        infrastructure::fileTimeHooksForTesting() = {
+            [this](const fs::path &, fs::file_time_type) { return m_moved ? m_old + 10s : m_old; }, {}};
+    }
+    ~TimeStays() { infrastructure::fileTimeHooksForTesting() = {}; }
+    void moves() { m_moved = true; }
+    TimeStays(const TimeStays &) = delete;
+    TimeStays &operator=(const TimeStays &) = delete;
+
+private:
+    fs::file_time_type m_old;
+    std::atomic<bool> m_moved{false};
+};
+
+// A program Windows names as having `file` open (#520), shared as SQLite
+// shares it: it refuses no read and no replace here, only the question to
+// Windows tells of it.
+class NamedHolder
+{
+public:
+    NamedHolder(fs::path file, std::string name, bool open = true) : m_file(std::move(file)), m_name(std::move(name)), m_open(open)
+    {
+        infrastructure::whoHasOpenForTesting() = [this](const std::string &path) -> std::optional<infrastructure::FileHolders> {
+            if (!m_open || pathFromUtf8(path) != m_file) {
+                return std::nullopt;
+            }
+            return infrastructure::FileHolders{infrastructure::FileHolders::Answer::Others, {{4242, m_name}}};
+        };
+    }
+    ~NamedHolder()
+    {
+        if (m_later.joinable()) {
+            m_later.join();
+        }
+        infrastructure::whoHasOpenForTesting() = nullptr;
+    }
+    void open() { m_open = true; }
+    void close() { m_open = false; }
+    // Lets go after `time`, having done `first`.
+    void letsGoAfter(std::chrono::milliseconds time, std::function<void()> first = {})
+    {
+        m_later = std::thread([this, time, first = std::move(first)] {
+            std::this_thread::sleep_for(time);
+            if (first) {
+                first();
+            }
+            close();
+        });
+    }
+
+private:
+    fs::path m_file;
+    std::string m_name;
+    std::atomic<bool> m_open;
+    std::thread m_later;
 };
 
 // A log SQLite would play into the database beside it: a journal is one by
@@ -812,6 +877,79 @@ int main()
         const SaveLoopResult result = stick.save(writesBoth(stick, ran));
         letGo();
         check(result.error.isEmpty() && ran, "held and not written, in one step: saved: " + result.error.toStdString());
+    }
+    // #520: on FAT and exFAT under Windows a program that writes its library
+    // while it keeps it open leaves the time as it was, an old one, until it
+    // lets go. While Windows says another program has the file, its time
+    // does not count: its content does, and the answer is to ask again.
+    {
+        using infrastructure::ContentStamp;
+        using Since = ContentStamp::Since;
+        enum class They { Write, StayIdle, ComeAfterTheLook };
+        for (const They they : {They::Write, They::StayIdle, They::ComeAfterTheLook}) {
+            const std::string what = they == They::Write      ? "held and written, the time unmoved"
+                                     : they == They::StayIdle ? "held, nothing written"
+                                                              : "opened after the look";
+            const Stick stick("held_time_stays");
+            const TimeStays stays;
+            NamedHolder engineDj(stick.db, "Engine DJ", they != They::ComeAfterTheLook);
+            const auto now = [&] { return infrastructure::StickDatabaseStamp::fileStamp(stick.db, 100); };
+            ContentStamp stamp = ContentStamp::of(stick.db);
+            if (they == They::ComeAfterTheLook) {
+                check(!stamp.whole(), what + ": the precondition: nobody had it, so its old time counted and nothing was read");
+                engineDj.open();
+            } else {
+                check(stamp.whole().has_value(), what + ": Engine DJ has it, so its content is read at the look");
+            }
+            if (they == They::Write) {
+                write(stick.db, stick.dbBefore.substr(0, stick.dbBefore.size() - 1) + "!");
+            }
+            const Since since = stamp.contentSince(stick.db, now());
+            check(since == (they == They::Write ? Since::Changed : Since::Held),
+                  what + ": " + (they == They::Write ? "Changed, not Same" : "Held, to ask again, not Same"));
+            if (they == They::StayIdle) {
+                engineDj.close();
+                check(stamp.contentSince(stick.db, now()) == Since::Same, what + ": let go of with nothing written, the same");
+            }
+        }
+    }
+    {
+        // Engine DJ has m.db open and does nothing: the commit of the scratch
+        // copy waits, then the save goes back whole and names Engine DJ.
+        const Stick stick("held_idle_named");
+        const TimeStays stays;
+        const NamedHolder engineDj(stick.db, "Engine DJ");
+        const SaveLoopResult result = largeSave(stick);
+        check(result.error.contains("Engine DJ has it open") && !result.error.contains("another program"),
+              "Engine DJ holds m.db and writes nothing: the save is refused and names it: " + result.error.toStdString());
+        check(result.rolledBack && stick.before(), "and goes back whole");
+    }
+    {
+        // A virus scanner has m.db for a moment as the scratch copy is to go
+        // in: the save waits, carries on, and leaves no word of it.
+        const Stick stick("held_by_a_scanner");
+        const TimeStays stays;
+        NamedHolder scanner(stick.db, "MsMpEng", false);
+        const SaveLoopResult result = largeSave(stick, [&] {
+            scanner.open();
+            scanner.letsGoAfter(700ms);
+        });
+        const QString notes = result.notes.join(QLatin1Char(' '));
+        check(result.error.isEmpty() && read(stick.db) == "db after" && read(stick.pdb) == "pdb after",
+              "a scanner that lets go within the wait: saved: " + result.error.toStdString());
+        check(!notes.contains("MsMpEng") && !notes.contains("another program") && infrastructure::lastReplaceNote().empty(),
+              "and nothing is said of it: " + notes.toStdString());
+    }
+    {
+        // Engine DJ lets go without a write, and on FAT that moves the time
+        // (#521): the same bytes with another time are no change, and the
+        // save goes through.
+        const Stick stick("held_then_time_moves");
+        TimeStays stays;
+        NamedHolder engineDj(stick.db, "Engine DJ");
+        const SaveLoopResult result = largeSave(stick, [&] { engineDj.letsGoAfter(700ms, [&] { stays.moves(); }); });
+        check(result.error.isEmpty() && read(stick.db) == "db after",
+              "held, then let go of with nothing written and a moved time: saved: " + result.error.toStdString());
     }
     {
         const Stick stick("changed_while_set_aside");

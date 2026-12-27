@@ -640,6 +640,7 @@ add_library(seabass_core STATIC
     src/infrastructure/local/stick_write_speed_history.cpp
     src/infrastructure/bulk_write_strategy.cpp
     src/infrastructure/durable_file_write.cpp
+    src/infrastructure/file_holders.cpp
     src/infrastructure/track_import/verified_file_copy.cpp
     src/infrastructure/track_import/copy_ahead.cpp
     src/infrastructure/paths/shared_read_stream.cpp
@@ -939,6 +940,7 @@ add_library(seabass_core_testing STATIC
     src/infrastructure/cleanup/pending_deletion_manifest.cpp
     src/infrastructure/cleanup/stick_containment.cpp
     src/infrastructure/durable_file_write.cpp
+    src/infrastructure/file_holders.cpp
     src/infrastructure/track_import/verified_file_copy.cpp
     src/infrastructure/track_import/copy_ahead.cpp
     src/infrastructure/paths/shared_read_stream.cpp
@@ -4086,6 +4088,13 @@ add_executable(durable_file_write_test
 target_link_libraries(durable_file_write_test PRIVATE seabass_core_testing)
 target_include_directories(durable_file_write_test PRIVATE src)
 add_test(NAME durable_file_write_test COMMAND durable_file_write_test)
+
+add_executable(file_holders_test
+    tests/file_holders_test.cpp
+)
+target_link_libraries(file_holders_test PRIVATE seabass_core_testing)
+target_include_directories(file_holders_test PRIVATE src tests)
+add_test(NAME file_holders_test COMMAND file_holders_test)
 
 add_executable(shared_read_stream_test
     tests/shared_read_stream_test.cpp
