@@ -139,6 +139,7 @@ private:
         std::optional<ChangeOutcome> stop;  // cancelled, or the stick went
         bool tells = false;
         bool changed = false;  // one was written meanwhile
+        std::string held;      // one that another program has open: no use waiting
         std::chrono::milliseconds took{0};
         std::map<std::string, std::filesystem::file_time_type> ahead;  // TimeTells::timesAhead()
     };

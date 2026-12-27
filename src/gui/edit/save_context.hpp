@@ -1218,6 +1218,7 @@ private:
     // Another program has it to itself, so its bytes can't be compared, but
     // this save never wrote it: there is nothing to put back.
     bool heldAndNeverWritten(const Checkpoint &checkpoint) const;
+    bool toldToBeWritten(const std::string &path) const;  // noteMayBeWritten()
     // A file put back (or found back already): PutBackTime.
     void notePutBackTime(const Checkpoint &checkpoint);
     // Puts every checkpoint in `checkpoints` back, newest first, the

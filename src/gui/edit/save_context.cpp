@@ -124,9 +124,9 @@ public:
         }
         return kept;
     }
+    void mayBeWritten(const std::string &path) override { m_ctx.noteMayBeWritten(path); }
     // A database settled in place holds whatever its -wal or -journal held:
     // Seabass's own only when the undo did not go on over a yes (#413).
-    void mayBeWritten(const std::string &path) override { m_ctx.noteMayBeWritten(path); }
     void settled(const std::string &path, const std::string &whole) override
     {
         m_ctx.noteMayBeWritten(path);
@@ -204,16 +204,19 @@ void SaveContext::noteMayBeWritten(const std::string &path)
     m_mayBeWritten.insert(application::normalizedPathKey(path));
 }
 
+bool SaveContext::toldToBeWritten(const std::string &path) const
+{
+    const std::lock_guard<std::mutex> guard(m_writtenLock);
+    return m_mayBeWritten.contains(application::normalizedPathKey(path));
+}
+
 bool SaveContext::heldAndNeverWritten(const Checkpoint &checkpoint) const
 {
     if (!checkpoint.asCopied) {
         return false;
     }
-    {
-        const std::lock_guard<std::mutex> guard(m_writtenLock);
-        if (m_mayBeWritten.contains(application::normalizedPathKey(checkpoint.original))) {
-            return false;
-        }
+    if (toldToBeWritten(checkpoint.original)) {
+        return false;
     }
     const auto now = infrastructure::StickDatabaseStamp::fileStamp(pathFromUtf8(checkpoint.original), 100);
     return now.looked && now.present && !now.headRead && now.sameAsFarAsRead(*checkpoint.asCopied)
@@ -3122,6 +3125,13 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
                 // Before the branch below, which would remove it.
                 if (!infrastructure::damageReading(it->original).empty()) {
                     continue; // as it was: nothing has written it
+                }
+                // Another program has it open, or it reads again. A removal
+                // is not told of, so it has to be there.
+                if (std::error_code thereEc; m_everyWriteIsTold && !toldToBeWritten(it->original)
+                    && infrastructure::existsAsWindowsSaysIt(infrastructure::longPathSafe(pathFromUtf8(it->original)), thereEc)
+                    && !thereEc) {
+                    continue;
                 }
                 throw std::runtime_error(it->original
                                          + " was damaged on the stick before this undo, so there is no copy of it to "

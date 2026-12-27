@@ -12,6 +12,7 @@
 
 #include "application/path_key.hpp"
 #include "infrastructure/database_read_copy.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
@@ -24,6 +25,11 @@ namespace seabass::infrastructure
 // well ahead of the clock (timeIsWellAhead()), once the file was seen as it is
 // for two steps, by a clock that only runs forward: a write now gets the
 // clock's time, which is another one until the clock comes near.
+//
+// Not while somebody has the file open: on FAT and exFAT Windows gives what
+// is written its time only once it is flushed or the file is closed, however
+// long that takes. Asked only once the rest tells, and a yes is final: a
+// program that opens its library in the instant this asks may be refused it.
 //
 // It says nothing about the time before: a write in the step the file was
 // last written in may have left all three as they were. Who asks has to be
@@ -46,22 +52,22 @@ public:
     // Looks once more at all of them: whether the time of each tells now.
     bool lookAgain()
     {
-        bool all = true;
-        for (Seen &seen : m_files) {
-            // Before the look: the file is at least that long as it is.
-            const Clock::time_point at = Clock::now();
-            auto now = StickDatabaseStamp::fileStamp(seen.file, 100);
-            if (!now.sameAsFarAsRead(seen.stamp)) {
-                m_changed = true;
-                seen.since = at;
-                seen.stamp = std::move(now);
-            }
-            all = all && tells(seen, at);
+        if (!m_held.empty() || !look()) {
+            return false;
         }
-        return all;
+        for (const Seen &seen : m_files) {
+            if (seen.stamp.present && fileIsHeldOpen(pathToUtf8(seen.file))) {
+                m_held = pathToUtf8(seen.file);
+                return false;
+            }
+        }
+        // What was closed just before that shows now.
+        return look();
     }
     // One of them was seen to change, or could not be looked at.
     bool changed() const { return m_changed; }
+    // The one another program has open, which ends the wait; empty if none.
+    const std::string &held() const { return m_held; }
 
     // The files whose time is well ahead of the clock, by normalizedPathKey(),
     // for ContentStamp::goByTimesAhead().
@@ -77,6 +83,22 @@ public:
     }
 
 private:
+    bool look()
+    {
+        bool all = true;
+        for (Seen &seen : m_files) {
+            // Before the look: the file is at least that long as it is.
+            const Clock::time_point at = Clock::now();
+            auto now = StickDatabaseStamp::fileStamp(seen.file, 100);
+            if (!now.sameAsFarAsRead(seen.stamp)) {
+                m_changed = true;
+                seen.since = at;
+                seen.stamp = std::move(now);
+            }
+            all = all && tells(seen, at);
+        }
+        return all;
+    }
     struct Seen {
         std::filesystem::path file;
         Clock::time_point since;
@@ -89,6 +111,7 @@ private:
     }
 
     std::vector<Seen> m_files;
+    std::string m_held;
     bool m_changed = false;
 };
 

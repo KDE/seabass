@@ -1525,8 +1525,8 @@ int main()
             }
         }
     }
-    // Another program has m.db to itself from before the undo comes to it to
-    // the end, so nothing is written to it: the undo says that, and what to
+    // Another program has m.db to itself from when the undo comes to replace
+    // it to the end, so nothing is written to it: the undo says that, and what to
     // do, once, and waits once.
     for (const std::string left : {"", "-wal"}) {
         for (const bool coarse : {false, true}) {
@@ -1553,18 +1553,19 @@ int main()
                 step.emplace(3600s);
             }
             std::unique_ptr<HeldAndChanged> other;
-            infrastructure::setDurableStepFailureForTests([&](const std::string &path, infrastructure::DurableStep) {
-                if (!other && pathFromUtf8(path) == pathFromUtf8(pathToUtf8(stick.pdb) + ".tmp-seabass-write")) {
+            auto started = Clock::now();
+            // Right after the undo's own copy of m.db.
+            infrastructure::backup::FilesystemBackupStore::setBeforeSettleForTesting([&](const std::string &path) {
+                if (!other && pathFromUtf8(path) == stick.db) {
                     other = std::make_unique<HeldAndChanged>(stick.db, fs::path(), ForGood, true);
+                    started = Clock::now();
                 }
-                return 0;
             });
-            const auto started = Clock::now();
             const SaveLoopResult result = stick.save({std::make_shared<RestoreBackupsChange>(
                 std::vector<UndoableBackup>{{pathToQString(dir), QString::fromStdString(engine)},
                                             {pathToQString(dir), QString::fromStdString(rekordbox)}})});
             const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started);
-            infrastructure::setDurableStepFailureForTests(nullptr);
+            infrastructure::backup::FilesystemBackupStore::setBeforeSettleForTesting(nullptr);
             check(other != nullptr, what + ": it was held");
             other.reset();
             check(result.error

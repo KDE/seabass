@@ -11,6 +11,7 @@
 #include <QStringList>
 
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <cerrno>
 #include <chrono>
@@ -1121,19 +1122,25 @@ int main()
 
     // 18b. The same with times as FAT keeps them, right after the write: what
     //      a damaged database holds can't be compared, so the undo waits until
-    //      its time tells (#517). One written while it waits stays.
-    for (const bool theyWrite : {false, true}) {
-        const std::string what = std::string("case 18b") + (theyWrite ? ", written meanwhile" : "");
+    //      its time tells (#517). One written while it waits stays, and so does
+    //      one another program has open by then.
+    enum class Meanwhile { Nothing, TheyWrite, TheyHaveItOpen };
+    for (const Meanwhile meanwhile : {Meanwhile::Nothing, Meanwhile::TheyWrite, Meanwhile::TheyHaveItOpen}) {
+        const bool theyWrite = meanwhile == Meanwhile::TheyWrite;
+        const bool open = meanwhile == Meanwhile::TheyHaveItOpen;
+        const std::string what = std::string("case 18b") + (theyWrite ? ", written meanwhile" : open ? ", open meanwhile" : "");
         const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_damaged_database_fat");
         const SavedStick saved(scratch.path);
         const fs::path db = scratch.path / "Engine Library" / "Database2" / "m.db";
         const fs::path wal = pathFromUtf8(seabass::pathToUtf8(db) + "-wal");
         write(db, "db-before");
+        write(saved.pdb, "pdb-before");
         write(wal, "wal-before");
         const fs::path backupDir = scratch.path / "Seabass" / "backups";
         const std::string record = FilesystemBackupStore(seabass::pathToUtf8(backupDir))
                                        .backup({seabass::pathToUtf8(wal), seabass::pathToUtf8(saved.pdb), seabass::pathToUtf8(db)}, "engine-save")
                                        .id;
+        write(saved.pdb, "pdb-after");
         write(db, "db-after");
         write(wal, "wal-after");
         const DamagedFile damaged(db, "db-after");
@@ -1146,13 +1153,16 @@ int main()
                 if (theyWrite) {
                     std::this_thread::sleep_for(std::chrono::milliseconds(2100));  // into the next step
                     write(db, "theirs");
+                } else if (open) {
+                    seabass::infrastructure::fileIsOpenForTesting() = [&db](const std::string &path) { return pathFromUtf8(path) == db; };
                 }
             });
-        const bool asMeant = theyWrite
-            ? result.error == QStringLiteral("Undo Last Save stopped: the Engine library could not be put back: another program is "
-                                             "still writing there. Nothing was changed. Close that program, then press Undo Last "
-                                             "Save again.")
-                && read(db) == "theirs" && read(wal) == "wal-after" && read(saved.pdb) == "pdb-after"
+        seabass::infrastructure::fileIsOpenForTesting() = nullptr;
+        const bool asMeant = theyWrite || open
+            ? result.error == QStringLiteral("Undo Last Save stopped: the Engine library could not be put back: another program %1. "
+                                             "Nothing was changed. Close that program, then press Undo Last Save again.")
+                                  .arg(open ? QStringLiteral("has it open") : QStringLiteral("is still writing there"))
+                && read(db) == (open ? "db-after" : "theirs") && read(wal) == "wal-after" && read(saved.pdb) == "pdb-after"
             : result.error.isEmpty() && read(db) == "db-before" && read(wal) == "wal-before" && read(saved.pdb) == "pdb-before";
         if (!asMeant) {
             std::cerr << "FAILED: " << what << ": \"" << read(db) << "\" \"" << read(wal) << "\" \"" << read(saved.pdb) << "\" "
@@ -1172,10 +1182,12 @@ int main()
             const SavedStick saved(scratch.path);
             const fs::path db = scratch.path / "Engine Library" / "Database2" / "m.db";
             write(db, "db-before");
+            write(saved.pdb, "pdb-before");
             const fs::path backupDir = scratch.path / "Seabass" / "backups";
             const std::string record = FilesystemBackupStore(seabass::pathToUtf8(backupDir))
                                            .backup({seabass::pathToUtf8(saved.pdb), seabass::pathToUtf8(db)}, "engine-save")
                                            .id;
+            write(saved.pdb, "pdb-after");
             write(db, "db-after");
             const fs::path file = thePdb ? saved.pdb : db;
             const std::string damagedBytes = read(file);
@@ -1215,6 +1227,127 @@ int main()
                 return 1;
             }
             std::cout << what << " (a damaged library after the yes) OK\n";
+        }
+    }
+
+    // 18d. On FAT under Windows a write moves the file's time only once it is
+    //      flushed or the file is closed, however long that takes. So a file
+    //      that doesn't read isn't replaced while another program has it open,
+    //      nor is anything asked about it (#517).
+    enum class When { BeforeAsked, WhileChecked, WhilePutBack, WhilePutBackByName };
+    for (const When when : {When::BeforeAsked, When::WhileChecked, When::WhilePutBack, When::WhilePutBackByName}) {
+        for (const bool letsGo : {true, false}) {
+            const std::string what = std::string("case 18d, ")
+                + (when == When::BeforeAsked        ? "before it is asked"
+                       : when == When::WhileChecked ? "while the backups are checked"
+                       : when == When::WhilePutBack ? "while it is written beside"
+                                                    : "while it is written beside, with a log")
+                + (letsGo ? ", let go of" : ", held to the end");
+            const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_damaged_held");
+            const SavedStick saved(scratch.path);
+            const fs::path db = scratch.path / "Engine Library" / "Database2" / "m.db";
+            const fs::path wal = pathFromUtf8(seabass::pathToUtf8(db) + "-wal");
+            write(db, "db-before");
+            write(saved.pdb, "pdb-before");
+            const fs::path backupDir = scratch.path / "Seabass" / "backups";
+            const std::string record = FilesystemBackupStore(seabass::pathToUtf8(backupDir))
+                                           .backup({seabass::pathToUtf8(saved.pdb), seabass::pathToUtf8(db)}, "engine-save")
+                                           .id;
+            write(saved.pdb, "pdb-after");
+            // Their write changes neither the size nor the first bytes.
+            const std::string cut = std::string(4096, 'd');
+            const std::string theirs = std::string(2048, 'd') + std::string(2048, 't');
+            write(db, cut);
+            if (when == When::WhilePutBackByName) {
+                write(wal, "wal-after");
+            }
+            seabass::infrastructure::readStopsAtForTesting() = [&](const std::string &path) -> std::optional<std::size_t> {
+                return pathFromUtf8(path) == db && read(db) != "db-before" ? std::optional<std::size_t>(300) : std::nullopt;
+            };
+            const FatTimes times;
+            std::atomic<bool> open{false};
+            fs::file_time_type wasWritten;
+            seabass::infrastructure::fileTimeHooksForTesting().time =
+                [&, step = seabass::infrastructure::fileTimeHooksForTesting().time](const fs::path &file, fs::file_time_type real) {
+                    return open && file.filename() == "m.db" ? wasWritten : step(file, real);
+                };
+            seabass::infrastructure::fileIsOpenForTesting() = [&](const std::string &path) { return open && pathFromUtf8(path) == db; };
+            std::thread closes;
+            const auto writesAndKeepsItOpen = [&](std::chrono::milliseconds until) {
+                wasWritten = seabass::infrastructure::lastWriteTime(db);
+                std::this_thread::sleep_for(std::chrono::milliseconds(2100));  // its time, when it comes, is a later one
+                open = true;
+                write(db, theirs);
+                if (letsGo) {
+                    closes = std::thread([&open, until] {
+                        std::this_thread::sleep_for(until);
+                        open = false;
+                    });
+                }
+            };
+            const auto undo = [&](const UndoAsked &yes) {
+                auto change = std::make_shared<RestoreBackupsChange>(
+                    std::vector<UndoableBackup>{{seabass::gui::pathToQString(backupDir), QString::fromStdString(record)}});
+                change->compareAfterCutOff({}, false);
+                change->allowOver(yes);
+                return change;
+            };
+            const QString waiting = QStringLiteral("Making sure that nothing is still writing");
+            SaveLoopResult result = runUndoAnd(saved.pioneer, undo({}), waiting, [&] {
+                if (when == When::BeforeAsked) {
+                    writesAndKeepsItOpen(std::chrono::seconds(2));
+                }
+            });
+            bool asMeant = false;
+            if (when == When::BeforeAsked) {
+                const auto asked = result.undoAsk.find(application::normalizedPathKey(seabass::pathToUtf8(db)));
+                asMeant = letsGo ? asked != result.undoAsk.end() && asked->second.modified == seabass::infrastructure::lastWriteTime(db)
+                                 : result.undoAsk.empty()
+                        && result.error == QStringLiteral("Undo Last Save did not restore anything: another program has the Engine "
+                                                          "library open. Close that program, then press Undo Last Save again.");
+            } else {
+                bool wrote = false;
+                const auto during = [&] {
+                    if (!std::exchange(wrote, true)) {
+                        writesAndKeepsItOpen(std::chrono::seconds(2));
+                    }
+                };
+                if (when != When::WhileChecked) {
+                    seabass::infrastructure::setDurableStepFailureForTests(
+                        [&, beside = std::string(when == When::WhilePutBack ? "m.db.tmp-seabass-write" : "m.db.seabass-restored")](
+                            const std::string &path, seabass::infrastructure::DurableStep) {
+                            if (path.find(beside) != std::string::npos) {
+                                during();
+                            }
+                            return 0;
+                        });
+                }
+                result = runUndoAnd(saved.pioneer, undo(result.undoAsk), QStringLiteral("Checking the backups of that save"), [&] {
+                    if (when == When::WhileChecked) {
+                        during();
+                    }
+                });
+                seabass::infrastructure::setDurableStepFailureForTests(nullptr);
+                asMeant = wrote
+                    // The undo copies it first, which a file held to the end stops.
+                    && result.error.contains(letsGo ? QStringLiteral("could not be put back: another program changed it")
+                                             : when == When::WhileChecked ? QStringLiteral("(another program has it open)")
+                                                    : QStringLiteral("could not be put back: another program has it open"))
+                    // Nothing was written to it.
+                    && !result.error.contains(QStringLiteral("may still hold"))
+                    && (when != When::WhilePutBackByName || letsGo || read(wal) == "wal-after");
+            }
+            if (closes.joinable()) {
+                closes.join();
+            }
+            seabass::infrastructure::fileIsOpenForTesting() = nullptr;
+            seabass::infrastructure::readStopsAtForTesting() = nullptr;
+            if (!asMeant || read(db) != theirs || read(saved.pdb) != "pdb-after") {
+                std::cerr << "FAILED: " << what << ": m.db " << (read(db) == theirs ? "theirs" : "NOT theirs") << ", \"" << read(saved.pdb)
+                          << "\", asked about " << result.undoAsk.size() << ": " << result.error.toStdString() << std::endl;
+                return 1;
+            }
+            std::cout << what << " (a damaged database another program has open) OK\n";
         }
     }
 

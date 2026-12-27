@@ -311,7 +311,7 @@ RestoreBackupsChange::TimeWaited RestoreBackupsChange::waitUntilTimeTells(SaveCo
     };
     TimeWaited out;
     out.tells = time.lookAgain();
-    while (!out.tells && waited() < mayWait) {
+    while (!out.tells && time.held().empty() && waited() < mayWait) {
         if (ctx.cancel().cancelled()) {
             out.stop = cancelledWhileChecking(ctx, m_keepWrittenTimes);
             return out;
@@ -324,10 +324,12 @@ RestoreBackupsChange::TimeWaited RestoreBackupsChange::waitUntilTimeTells(SaveCo
     }
     out.took = waited();
     out.changed = time.changed();
+    out.held = time.held();
     out.ahead = time.timesAhead();
     ctx.log().record("undo: waited " + std::to_string(out.took.count()) + " ms until the time of " + std::to_string(files.size())
                      + " file(s) that do not read could tell a write" + (out.tells ? "" : ", in vain")
-                     + (out.changed ? "; written meanwhile" : ""));
+                     + (out.changed ? "; written meanwhile" : "")
+                     + (out.held.empty() ? "" : "; another program has " + out.held + " open"));
     out.stop = pull();
     return out;
 }
@@ -626,6 +628,12 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
         TimeWaited waited = waitUntilTimeTells(ctx, stickRoot, damagedLibraries, mayWait);
         if (waited.stop) {
             return std::move(waited.stop);
+        }
+        if (!waited.held.empty()) {
+            ctx.setUndoRefusal(SaveContext::UndoRefusal::CannotCheck);
+            return ChangeOutcome::failure(
+                QStringLiteral("Undo Last Save did not restore anything: another program has %1 open.%2")
+                    .arg(namedOnStick({waited.held}, stickRoot), CloseThatProgram));
         }
         const std::chrono::milliseconds left = mayWait - std::max(waited.took, std::chrono::milliseconds(1000));
         if (!waited.tells || (waited.changed && left.count() <= 0)) {
@@ -1239,13 +1247,15 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
                 waited.changed = waited.changed || was == asCompared.end()
                     || !infrastructure::StickDatabaseStamp::fileStamp(pathFromUtf8(file), 100).sameAsFarAsRead(was->second);
             }
-            if (waited.changed || !waited.tells) {
+            if (!waited.held.empty() || waited.changed || !waited.tells) {
                 ctx.setUndoRefusal(SaveContext::UndoRefusal::CannotCheck);
-                ctx.log().record("undo: stopped before it wrote anything, a library that does not read was written meanwhile");
+                ctx.log().record("undo: stopped before it wrote anything, a library that does not read was written or is open");
                 return refuse(ChangeOutcome::failure(
                     (m_keepWrittenTimes ? QString() : QStringLiteral("Undo Last Save stopped: "))
-                    + QStringLiteral("%1 could not be put back: another program is still writing there. Nothing was changed.%2")
-                          .arg(namedOnStick(unread, root), m_keepWrittenTimes ? QString() : QString(CloseThatProgram))));
+                    + QStringLiteral("%1 could not be put back: another program %2. Nothing was changed.%3")
+                          .arg(waited.held.empty() ? namedOnStick(unread, root) : namedOnStick({waited.held}, root),
+                               waited.held.empty() ? QStringLiteral("is still writing there") : QStringLiteral("has it open"),
+                               m_keepWrittenTimes ? QString() : QString(CloseThatProgram))));
             }
             timeTells = std::move(waited.ahead);
         }
