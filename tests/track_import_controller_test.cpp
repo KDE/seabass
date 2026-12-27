@@ -8890,6 +8890,23 @@ int main(int argc, char **argv)
                 }
             }
             assert(!song.isEmpty());
+            // One row a track (#461): the song in two playlists is one
+            // row naming both, the other track one row naming its one.
+            {
+                const QVariantList rows = controller.stagedImport().value("rows").toList();
+                QStringList seen;
+                for (const QVariant &value : rows) {
+                    const QVariantMap row = value.toMap();
+                    seen << QFileInfo(row.value("filePath").toString()).fileName() + QLatin1Char(':')
+                                + row.value("playlists").toStringList().join(QLatin1Char('+')) + QLatin1Char(':')
+                                + QString::number(row.value("changeIds").toStringList().size());
+                }
+                const QStringList want{QStringLiteral("song.wav:Copy A+Copy B:2"), QStringLiteral("other.wav:Copy C:1")};
+                if (seen != want) {
+                    std::cerr << "case 43j: the rows are " << seen.join(QLatin1String(" | ")).toStdString() << "\n";
+                    assert(false);
+                }
+            }
             QSignalSpy takenBack(&controller, &TrackImportController::playlistsTakenBack);
             assert(controller.dropStagedTrack(song));
             assert(takenBack.count() == 1 && takenBack.front().at(0).toStringList().size() == 2);

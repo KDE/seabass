@@ -888,6 +888,29 @@ Page {
             importNoRoomDialog.noRoom = root.trackImportController.noRoom;
             importNoRoomDialog.open();
         }
+        // The look for playlists (#461) is done: asked about when it found
+        // any, said in the page's usual place when it was refused, and the
+        // offer imported as before when there were none.
+        function onPlaylistLookFinished() {
+            if (root.playlistLookOffer.length === 0) {
+                return;
+            }
+            const found = root.trackImportController.playlistImport;
+            if (found && found.refusal.length > 0) {
+                root.playlistLookOffer = [];
+                playlistEditMessage.show(found.refusal, true, qsTr("Not imported"));
+            } else if (found && found.count > 0) {
+                playlistImportDialog.open();
+            } else {
+                root.importTracksOnly();
+            }
+        }
+        // Tracks taken out of a waiting import left playlists of its
+        // folder with none: said on its own, the import's result not
+        // opened again.
+        function onPlaylistsTakenBack(playlists, note) {
+            playlistEditMessage.show(note, false, qsTr("Import changed"));
+        }
         function onResultReady() {
             importResultDialog.outcome = root.trackImportController.lastResult;
             importResultDialog.open();
@@ -978,8 +1001,60 @@ Page {
                                      true, qsTr("Not imported"));
             return;
         }
+        // Into no playlist, a folder or a playlist file: its playlists are
+        // looked for first (#461), and asked about when there are any.
+        // Not while an import waits or runs: that one is joined or queued
+        // as before.
+        if (playlist.length === 0 && root.mayHoldPlaylists(files) && (root.trackImportController.playlistImport ?? null) !== null
+            && root.trackImportController.busy !== true && root.trackImportController.copying !== true
+            && (root.trackImportController.stagedCount ?? 0) === 0) {
+            root.playlistLookOffer = files;
+            if (root.trackImportController.lookForPlaylists(root.rekordboxPath, root.enginePath, files)) {
+                return;
+            }
+            root.playlistLookOffer = [];
+        }
         root.trackImportController.importFiles(root.rekordboxPath, root.enginePath, files, playlist, create, atIndex,
                                                create ? [] : (titles !== undefined ? titles : root.playlistTitles(playlist)));
+    }
+    // What was offered while its playlists are looked for and asked about.
+    property var playlistLookOffer: []
+    // A playlist file, or what may be a folder (not an audio file by its
+    // name): worth a look for playlists.
+    function mayHoldPlaylists(files) {
+        const audio = (root.trackImportController.fileDialogFilter ? root.trackImportController.fileDialogFilter() : "")
+            .toLowerCase().split(" ").map(pattern => pattern.replace(/^\*/, ""));
+        return files.some(file => {
+            const path = decodeURIComponent(String(file)).toLowerCase().replace(/\/+$/, "");
+            const name = path.substring(path.lastIndexOf("/") + 1); // path-ok: a file path offered to the import
+            if (/\.(m3u|m3u8|pls|xspf)$/.test(name)) {
+                return true;
+            }
+            const dot = name.lastIndexOf(".");
+            return dot < 0 || audio.indexOf(name.substring(dot)) < 0;
+        });
+    }
+    // The offer without its playlists, as before the look.
+    function importTracksOnly() {
+        const files = root.playlistLookOffer;
+        root.playlistLookOffer = [];
+        root.trackImportController.cancelPlaylistLook();
+        if (files.length > 0) {
+            root.trackImportController.importFiles(root.rekordboxPath, root.enginePath, files, "", false, -1, []);
+        }
+    }
+    PlaylistImportDialog {
+        id: playlistImportDialog
+        importModel: root.trackImportController.playlistImport ?? null
+        onImportWithPlaylists: {
+            root.playlistLookOffer = [];
+            root.trackImportController.importWithPlaylists();
+        }
+        onTracksOnly: root.importTracksOnly()
+        onRejected: {
+            root.playlistLookOffer = [];
+            root.trackImportController.cancelPlaylistLook();
+        }
     }
     // The dropped files go into a playlist still to be named.
     function importIntoNewPlaylist(files) {
@@ -1145,6 +1220,13 @@ Page {
             + (staged > 0 && added > 0
                 ? "\n\n" + qsTr("%n more are on the stick already and go into the playlist too.", "", added) : "")
             + ((outcome.note ?? "").length > 0 ? (staged + added > 0 ? "\n\n" : "") + outcome.note : "")
+            // The folder's playlists (#461) that Save makes or adds to.
+            + (importResultDialog.playlistsWritten.length > 0 && staged + added > 0
+                ? "\n\n" + (importResultDialog.playlistsWritten.length === 1
+                    ? qsTr("They go into the playlist \"%1\".").arg(importResultDialog.playlistsWritten[0])
+                    : qsTr("They go into %n playlists: %1.", "", importResultDialog.playlistsWritten.length)
+                        .arg(importResultDialog.playlistsWritten.join(", ")))
+                : "")
             // Import now: the copy holds the stick until this is answered.
             + (possibleDuplicates > 0 && root.trackImportController.aheadAwaitingAnswer === true
                 ? "\n\n" + ((root.trackImportController.aheadTotal ?? 0) === 1
@@ -1158,8 +1240,15 @@ Page {
                 : "")
         // The files left out: their number, and which ones on request.
         property bool showNotImported: false
+        // The folder's playlists (#461): those Save writes, the entries
+        // that do not go in, and the playlists not made, each with why.
+        readonly property var playlistsWritten: outcome.playlistsWritten ?? []
+        readonly property var entriesLeftOut: outcome.entriesLeftOut ?? []
+        readonly property var playlistsNotMade: outcome.playlistsNotMade ?? []
+        property bool showEntriesLeftOut: false
         onAboutToShow: {
             aheadSeen = aheadAtWork;
+            showEntriesLeftOut = false;
             showNotImported = false;
             showDamaged = false;
             showUnanalysed = false;
@@ -1231,6 +1320,52 @@ Page {
                     wrapMode: Text.WordWrap
                     color: Theme.textMuted
                     text: modelData.name + ": " + modelData.why
+                }
+            }
+        }
+        Label {
+            objectName: "importPlaylistsNotMade"
+            visible: importResultDialog.playlistsNotMade.length > 0
+            Layout.fillWidth: true
+            wrapMode: Text.WordWrap
+            text: importResultDialog.playlistsNotMade
+                .map(notMade => qsTr("\"%1\" is not made: %2").arg(notMade.playlist).arg(notMade.why)).join("\n")
+        }
+        RowLayout {
+            visible: importResultDialog.entriesLeftOut.length > 0
+            Layout.fillWidth: true
+            spacing: Theme.rowSpacing
+            SelectableText {
+                objectName: "importEntriesLeftOutHeading"
+                Layout.fillWidth: true
+                wrapMode: TextEdit.WordWrap
+                text: importResultDialog.entriesLeftOut.length === 1
+                    ? qsTr("1 entry of the playlists does not go in.")
+                    : qsTr("%n entries of the playlists do not go in.", "", importResultDialog.entriesLeftOut.length)
+            }
+            Button {
+                objectName: "importEntriesLeftOutToggle"
+                flat: true
+                text: importResultDialog.showEntriesLeftOut ? qsTr("Hide them") : qsTr("Show them")
+                onClicked: importResultDialog.showEntriesLeftOut = !importResultDialog.showEntriesLeftOut
+            }
+        }
+        ScrollView {
+            objectName: "importEntriesLeftOutScroll"
+            visible: importResultDialog.entriesLeftOut.length > 0 && importResultDialog.showEntriesLeftOut
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.min(entriesLeftOutList.contentHeight, 200)
+            clip: true
+            ListView {
+                id: entriesLeftOutList
+                objectName: "importEntriesLeftOutList"
+                model: importResultDialog.entriesLeftOut
+                delegate: Label {
+                    required property var modelData
+                    width: ListView.view.width
+                    wrapMode: Text.WordWrap
+                    color: Theme.textMuted
+                    text: qsTr("%1 in \"%2\": %3").arg(modelData.name).arg(modelData.playlist).arg(modelData.why)
                 }
             }
         }
@@ -3544,7 +3679,7 @@ Page {
                 && (root.stagedImport.rows ?? []).some(row => row.changeId === trackMenu.importChangeId)
             height: visible ? implicitHeight : 0
             text: trackMenu.row ? root.dontImportText(trackMenu.row) : ""
-            onTriggered: root.trackImportController.dropStagedTrack(trackMenu.importChangeId)
+            onTriggered: root.dropStagedRow(trackMenu.importChangeId)
         }
         MenuItem {
             objectName: "removeFromPlaylistItem"
@@ -3952,6 +4087,14 @@ Page {
         const rows = (root.stagedImport.rows ?? []).length;
         const last = rows <= 1;
         const playlist = root.stagedImport.playlist ?? "";
+        // A track of the stick's in playlists of an imported folder
+        // (#461): named by them all, one row for it.
+        const staged = root.stagedRowOf(row ? row.importChangeId : "");
+        const lists = staged ? (staged.playlists ?? []) : [];
+        if (playlist.length === 0 && lists.length > 0 && !(row && row.pendingImport === true)) {
+            return lists.length === 1 ? qsTr("Don't add to \"%1\"").arg(lists[0])
+                : qsTr("Don't add to \"%1\" and \"%2\"").arg(lists.slice(0, -1).join("\", \"")).arg(lists[lists.length - 1]);
+        }
         const madeToo = last && root.stagedImport.isNew === true && playlist.length > 0;
         if (row && row.pendingImport === true) {
             return madeToo ? qsTr("Don't import (the new playlist \"%1\" is not made either)").arg(playlist)
@@ -3959,6 +4102,21 @@ Page {
         }
         return madeToo ? qsTr("Don't add to \"%1\" (the new playlist is not made either)").arg(playlist)
                        : qsTr("Don't add to \"%1\"").arg(playlist);
+    }
+    // The staged import's row with this change id, or null.
+    function stagedRowOf(changeId) {
+        return (changeId ?? "").length === 0 ? null
+            : ((root.stagedImport.rows ?? []).find(staged => staged.changeId === changeId
+                                                          || (staged.changeIds ?? []).indexOf(changeId) >= 0) ?? null);
+    }
+    // Takes the row out of the waiting import: a track of the stick's in
+    // several of its playlists out of each of them.
+    function dropStagedRow(changeId) {
+        const staged = root.stagedRowOf(changeId);
+        const ids = staged && staged.existing === true && (staged.changeIds ?? []).length > 0 ? staged.changeIds : [changeId];
+        for (const id of ids) {
+            root.trackImportController.dropStagedTrack(id);
+        }
     }
     // What a row not on the stick yet cannot do until Save.
     readonly property string afterSaveText: qsTr("Not on the stick yet. Playing, editing and dragging it are "
@@ -5173,7 +5331,7 @@ Page {
     // where they do.
     readonly property bool showPlayCount: root.appSettingsController.showPlayCount === true
     readonly property real fullTierWidth: 620 - (root.showPlayCount ? 0 : root.playsColumnWidth + root.trackColumnSpacing)
-        + (root.folderListShown ? root.folderColumnWidth + root.trackColumnSpacing : 0)
+        + (root.playlistColumnShown ? root.folderColumnWidth + root.trackColumnSpacing : 0)
     readonly property int browseTier: browseColumn.width >= root.fullTierWidth ? 2 : (browseColumn.width >= 340 ? 1 : 0)
 
     // The list's sort, held here so the column headers and the Sort by
@@ -5409,6 +5567,11 @@ Page {
     // A folder's list names the playlist each track is first in.
     readonly property bool folderListShown: root.folderShown && root.folderTracksLoaded
     readonly property real folderColumnWidth: Theme.scaled(140)
+    // The Playlist column: a folder's list, and "All tracks" while new
+    // tracks of an imported folder's playlists wait for Save (#461).
+    readonly property bool playlistColumnShown: root.folderListShown
+        || (scanController.importNamesPlaylists === true && root.shownPlaylist.length === 0 && !root.folderShown
+            && !root.showingRecordings)
 
     // The rest of the track list's column geometry, read by the header row
     // and by every row under it, so the two cannot disagree. They used to
@@ -6593,7 +6756,7 @@ Page {
                 TableHeaderLabel {
                     objectName: "headerCell_folderPlaylist"
                     label: "Playlist"
-                    visible: root.folderListShown && root.browseTier >= 2
+                    visible: root.playlistColumnShown && root.browseTier >= 2
                     Layout.preferredWidth: root.folderColumnWidth
                 }
                 // Out of the Title column's fill, so the columns after it
@@ -7484,7 +7647,7 @@ Page {
                         // and how many more.
                         Label {
                             objectName: "rowCell_folderPlaylist"
-                            visible: root.folderListShown && root.browseTier >= 2
+                            visible: root.playlistColumnShown && root.browseTier >= 2
                             text: folderPlaylist
                             elide: Text.ElideRight
                             color: Theme.textMuted

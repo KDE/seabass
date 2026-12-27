@@ -338,6 +338,9 @@ class ScanController : public QObject
     // that the scan does not list yet. Counted as they are listed.
     Q_PROPERTY(int importNewTrackCount READ importNewTrackCount NOTIFY importRowsChanged)
     Q_PROPERTY(int importAwaitingReadCount READ importAwaitingReadCount NOTIFY importRowsChanged)
+    // Of those new tracks, some go into playlists of an imported folder
+    // (#461): the list names them in its Playlist column.
+    Q_PROPERTY(bool importNamesPlaylists READ importNamesPlaylists NOTIFY importRowsChanged)
     // Own Recordings (Experimental): the recordings the players left on
     // the stick, listed as Clean Up Recordings lists them, off the GUI
     // thread, after each scan and again whenever a delete or a keep of
@@ -415,6 +418,7 @@ public:
     bool cuesPending() const { return m_cuesPending; }
     int importNewTrackCount() const { return m_importNewShown; }
     int importAwaitingReadCount() const { return m_importAwaitingShown; }
+    bool importNamesPlaylists() const { return m_importNamesPlaylists; }
     bool recordingsEnabled() const { return m_recordingsEnabled; }
     void setRecordingsEnabled(bool enabled);
     int recordingCount() const { return static_cast<int>(m_recordings.size()); }
@@ -881,6 +885,7 @@ private:
         bool landed = false;
         std::string pathKey;
         domain::Track track;  // a new track's row as it will be listed
+        QStringList playlists;  // the batch's playlists it goes into (#461)
     };
     std::vector<ImportRow> m_importRows;
     QString m_importPlaylist;
@@ -897,6 +902,7 @@ private:
     bool m_importPathKeysMade = false;
     int m_importPathKeysComputed = 0;
     int m_importNewShown = 0;
+    bool m_importNamesPlaylists = false;
     int m_importAwaitingShown = 0;
     void makeImportPathKeys();
     void dropImportPathKeys();

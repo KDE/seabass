@@ -26,6 +26,7 @@
 
 #include "domain/playlist_choice.hpp"
 #include "domain/track_import_plan.hpp"
+#include "application/path_key.hpp"
 #include "gui/edit/changes/edited_file.hpp"
 #include "gui/edit/changes/free_up_space_changes.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
@@ -533,7 +534,6 @@ void TrackImportController::refreshStagedImport()
     if (m_session && !m_staged.empty()) {
         std::map<std::string, std::shared_ptr<ImportTrackChange>> imports;
         std::vector<std::shared_ptr<ImportTrackChange>> inOrder;
-        bool entries = false;
         for (const auto &change : m_session->pendingChanges()) {
             if (m_staged.count(change->id()) == 0) {
                 continue;
@@ -564,29 +564,51 @@ void TrackImportController::refreshStagedImport()
                 {QStringLiteral("artworkPath"), cover == m_covers.end() ? QString() : cover->second},
             };
         };
+        // One row a track (#461), however many playlists of the batch it
+        // goes into: each row names them (playlists) with the changes that
+        // put it there (changeIds), in the save's order.
+        std::map<std::string, qsizetype> rowOfFile;
+        std::set<std::string> rowed;
         for (const auto &change : m_session->pendingChanges()) {
             if (m_staged.count(change->id()) == 0) {
                 continue;
             }
             if (const auto entry = std::dynamic_pointer_cast<AddToPlaylistChange>(change)) {
-                entries = true;
-                const auto import = imports.find(entry->filePath());
-                if (import != imports.end()) {
-                    rows << rowOf(*import->second);
-                } else {
-                    rows << QVariantMap{{QStringLiteral("changeId"), entry->id()},
-                                        {QStringLiteral("existing"), true},
-                                        {QStringLiteral("filePath"), QString::fromStdString(entry->filePath())},
-                                        {QStringLiteral("title"), entry->subject()}};
+                const QString playlist = QString::fromStdString(entry->playlist());
+                const std::string key = application::normalizedPathKey(entry->filePath());
+                if (const auto known = rowOfFile.find(key); known != rowOfFile.end()) {
+                    QVariantMap row = rows[known->second].toMap();
+                    row.insert(QStringLiteral("playlists"), row.value(QStringLiteral("playlists")).toStringList() << playlist);
+                    row.insert(QStringLiteral("changeIds"), row.value(QStringLiteral("changeIds")).toStringList() << entry->id());
+                    rows[known->second] = row;
+                    continue;
                 }
+                const auto import = imports.find(entry->filePath());
+                QVariantMap row = import != imports.end()
+                                      ? rowOf(*import->second)
+                                      : QVariantMap{{QStringLiteral("changeId"), entry->id()},
+                                                    {QStringLiteral("existing"), true},
+                                                    {QStringLiteral("filePath"), QString::fromStdString(entry->filePath())},
+                                                    {QStringLiteral("title"), entry->subject()}};
+                if (import != imports.end()) {
+                    rowed.insert(import->first);
+                }
+                row.insert(QStringLiteral("playlists"), QStringList{playlist});
+                row.insert(QStringLiteral("changeIds"), QStringList{entry->id()});
+                rowOfFile.emplace(key, rows.size());
+                rows << row;
             } else if (const auto place = std::dynamic_pointer_cast<PlaceInPlaylistChange>(change)) {
                 atIndex = place->toIndex();
             }
         }
-        // Into no playlist: the new tracks alone, in the save's order.
-        if (!entries) {
-            for (const auto &import : inOrder) {
-                rows << rowOf(*import);
+        // The new tracks in no playlist of the batch: a row each too, in
+        // the save's order.
+        for (const auto &import : inOrder) {
+            if (rowed.count(import->destinationFile()) == 0) {
+                QVariantMap row = rowOf(*import);
+                row.insert(QStringLiteral("playlists"), QStringList{});
+                row.insert(QStringLiteral("changeIds"), QStringList{});
+                rows << row;
             }
         }
     }
@@ -1601,6 +1623,10 @@ bool TrackImportController::stagePrepared(bool quiet)
                                       {QStringLiteral("name"), QFileInfo(QString::fromStdString(left.sourceFile)).fileName()},
                                       {QStringLiteral("why"), QString::fromStdString(left.why)}};
     }
+    QStringList playlistsWritten;
+    for (const std::string &written : prepared.staged.playlistsWritten) {
+        playlistsWritten << QString::fromStdString(written);
+    }
     QVariantList playlistsNotMade;
     for (const StagedImport::PlaylistNotMade &notMade : prepared.staged.playlistsNotMade) {
         playlistsNotMade << QVariantMap{{QStringLiteral("playlist"), QString::fromStdString(notMade.playlist)},
@@ -1770,6 +1796,7 @@ bool TrackImportController::stagePrepared(bool quiet)
         {QStringLiteral("possibleDuplicates"), static_cast<int>(prepared.possibleDuplicates.size())},
         {QStringLiteral("entriesLeftOut"), entriesLeftOut},
         {QStringLiteral("playlistsNotMade"), playlistsNotMade},
+        {QStringLiteral("playlistsWritten"), playlistsWritten},
     };
     emit resultReady();
     return true;

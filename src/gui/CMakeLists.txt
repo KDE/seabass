@@ -203,6 +203,7 @@ set(SEABASS_GUI_QML_FILES
     qml/LibraryConsistencyPage.qml
     qml/CuesAtZeroPage.qml
     qml/ImportPromptPage.qml
+    qml/PlaylistImportDialog.qml
     qml/SampleRatesPage.qml
     qml/BeatGridsWaveformsPage.qml
     qml/PlaylistSyncPage.qml

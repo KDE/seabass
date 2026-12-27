@@ -88,6 +88,18 @@ TestCase {
             property bool aheadSaveAsked: false
             property bool aheadSaving: false
             function importNow() { calls.push(["importNow"]); return true; }
+            // The look for playlists (#461): off unless a case hands it a
+            // model, so the other cases offer as before.
+            property var playlistImport: null
+            property bool lookAnswer: true
+            signal playlistLookFinished()
+            signal playlistsTakenBack(var playlists, string note)
+            function lookForPlaylists(rekordboxPath, enginePath, files) {
+                calls.push(["lookForPlaylists", files]);
+                return lookAnswer;
+            }
+            function cancelPlaylistLook() { calls.push(["cancelPlaylistLook"]); }
+            function importWithPlaylists() { calls.push(["importWithPlaylists"]); return true; }
             // Held while a result is open; counted apart from calls, so
             // the tests that compare calls need not know of it.
             property bool queueWaitsForResult: false
@@ -3952,5 +3964,197 @@ TestCase {
         compare(scan.importAwaitingReadCount, 0);
         verify(fake.calls.some(call => call[0] === "releaseLanded"), JSON.stringify(fake.calls));
         dialog.close();
+    }
+
+    // What the look for playlists found (#461): a stand-in for
+    // PlaylistImportModel, empty until a case fills it.
+    Component {
+        id: foundPlaylistsComponent
+        ListModel {
+            property string refusal: ""
+            property bool ready: true
+            property int outsideCount: 0
+            property real outsideBytes: 0
+            property bool outsideTicked: false
+            function setTicked(row, ticked) { setProperty(row, "ticked", ticked); }
+            function setAnswer(row, answer) { setProperty(row, "answer", answer); }
+            function setOutsideTicked(ticked) { outsideTicked = ticked; }
+            function addPlaylist(name, tracks) {
+                append({name: name, wantedName: name, file: "/home/dj/Crate/" + name + ".m3u", ticked: true,
+                        tickable: true, refusal: "", tracks: tracks, outside: 0, problems: 0, clash: false,
+                        clashIsFolder: false, answer: 0, secondName: "", alreadyOnStick: false, nothingToAdd: false,
+                        notFound: 0});
+            }
+        }
+    }
+
+    function lookingPage() {
+        const page = makePage(true);
+        page.trackImportController.playlistImport = createTemporaryObject(foundPlaylistsComponent, testCase);
+        return page;
+    }
+
+    // A folder into no playlist: its playlists are looked for before
+    // anything is imported, and asked about when there are some. Tracks
+    // Only imports the folder as before; Import with Playlists hands over.
+    function test_aFolderIsLookedAtForPlaylistsFirst() {
+        const page = lookingPage();
+        const fake = page.trackImportController;
+        page.importFiles(testCase.crate, "", false, -1);
+        compare(JSON.stringify(fake.calls), JSON.stringify([["lookForPlaylists", testCase.crate]]));
+        fake.playlistImport.addPlaylist("Warm up", 24);
+        fake.playlistImport.addPlaylist("Peak", 9);
+        fake.playlistLookFinished();
+        const dialog = findChild(page, "playlistImportDialog");
+        tryCompare(dialog, "opened", true);
+        verify(dialog.headline.indexOf("2 playlists") >= 0, dialog.headline);
+        mouseClick(findChild(dialog.footer, "playlistImportTracksOnly"));
+        tryCompare(dialog, "visible", false);
+        compare(JSON.stringify(fake.calls.slice(1)),
+                JSON.stringify([["cancelPlaylistLook"], ["import"].concat(testCase.stick)
+                                .concat([testCase.crate, "", false, -1])]));
+        // Again, with its playlists.
+        fake.calls = [];
+        page.importFiles(testCase.crate, "", false, -1);
+        fake.playlistLookFinished();
+        tryCompare(dialog, "opened", true);
+        mouseClick(findChild(dialog.footer, "playlistImportWithPlaylists"));
+        tryCompare(dialog, "visible", false);
+        compare(JSON.stringify(fake.calls), JSON.stringify([["lookForPlaylists", testCase.crate], ["importWithPlaylists"]]));
+        // Cancel: the look is dropped, nothing imported.
+        fake.calls = [];
+        page.importFiles(testCase.crate, "", false, -1);
+        fake.playlistLookFinished();
+        tryCompare(dialog, "opened", true);
+        mouseClick(findChild(dialog.footer, "playlistImportCancel"));
+        tryCompare(dialog, "visible", false);
+        compare(JSON.stringify(fake.calls), JSON.stringify([["lookForPlaylists", testCase.crate], ["cancelPlaylistLook"]]));
+        // A late word from a look nobody waits for opens nothing.
+        fake.playlistLookFinished();
+        wait(50);
+        compare(dialog.visible, false);
+    }
+
+    // No playlists in it: imported as before, with no question. A look
+    // that is refused says so where the page's refusals are. Audio files
+    // alone, an import into a playlist, or a look that does not start:
+    // no look at all.
+    function test_withoutPlaylistsTheImportIsAsBefore() {
+        const page = lookingPage();
+        const fake = page.trackImportController;
+        const dialog = findChild(page, "playlistImportDialog");
+        page.importFiles(testCase.crate, "", false, -1);
+        fake.playlistLookFinished();
+        compare(dialog.opened, false);
+        compare(JSON.stringify(fake.calls),
+                JSON.stringify([["lookForPlaylists", testCase.crate], ["cancelPlaylistLook"],
+                                ["import"].concat(testCase.stick).concat([testCase.crate, "", false, -1])]));
+        fake.calls = [];
+        page.importFiles(testCase.crate, "", false, -1);
+        fake.playlistImport.refusal = "Seabass could not read \"Warm up.m3u\": the file is not there any more. Drop the folder again.";
+        fake.playlistLookFinished();
+        const message = findChild(page, "playlistEditMessage");
+        tryCompare(message, "opened", true);
+        compare(message.title, "Not imported");
+        compare(message.headline, fake.playlistImport.refusal);
+        compare(dialog.opened, false);
+        compare(fake.calls.length, 1, "nothing imported: " + JSON.stringify(fake.calls));
+        message.close();
+        tryCompare(message, "visible", false);
+        fake.playlistImport.refusal = "";
+        fake.calls = [];
+        page.importFiles(testCase.twoFiles, "", false, -1);
+        page.importFiles(testCase.crate, "Peak", false, -1);
+        compare(fake.calls.filter(call => call[0] === "lookForPlaylists").length, 0, JSON.stringify(fake.calls));
+        compare(fake.calls.filter(call => call[0] === "import").length, 2);
+        fake.calls = [];
+        fake.lookAnswer = false;
+        page.importFiles(["file:///home/dj/Set.m3u8"], "", false, -1);
+        compare(JSON.stringify(fake.calls.map(call => call[0])), JSON.stringify(["lookForPlaylists", "import"]));
+    }
+
+    // Tracks taken out of a waiting import left a folder's playlist with
+    // none: said on its own, the import's result not opened again.
+    function test_aPlaylistTakenBackIsSaidOnItsOwn() {
+        const page = lookingPage();
+        const fake = page.trackImportController;
+        fake.lastResult = {staged: 3, megabytes: 1, playlist: "", note: "", notImported: [], possibleDuplicates: 0};
+        fake.playlistsTakenBack(["Both"], "The playlist \"Both\" is not made either: none of its tracks is left in the import.");
+        const message = findChild(page, "playlistEditMessage");
+        tryCompare(message, "opened", true);
+        verify(message.headline.indexOf("\"Both\" is not made either") >= 0, message.headline);
+        compare(findChild(page, "importResultDialog").opened, false);
+        message.close();
+    }
+
+    // The result of a folder with playlists: the playlists Save writes,
+    // the entries that do not go in and why, the playlists not made.
+    function test_theResultNamesThePlaylists() {
+        const page = lookingPage();
+        const fake = page.trackImportController;
+        fake.lastResult = {staged: 3, megabytes: 1, playlist: "", note: "", notImported: [], possibleDuplicates: 0,
+                           playlistsWritten: ["Warm up", "Peak"],
+                           entriesLeftOut: [{playlist: "Warm up", name: "gone.mp3", why: "not found"},
+                                            {playlist: "Peak", name: "a.mp3", why: "you took it out of the import"}],
+                           playlistsNotMade: [{playlist: "Empty", why: "none of its tracks is imported"}]};
+        fake.stagedCount = 3;
+        fake.resultReady();
+        const dialog = findChild(page, "importResultDialog");
+        tryCompare(dialog, "opened", true);
+        verify(dialog.detailText.indexOf("They go into 2 playlists: Warm up, Peak.") >= 0, dialog.detailText);
+        compare(findChild(dialog, "importPlaylistsNotMade").text, "\"Empty\" is not made: none of its tracks is imported");
+        compare(findChild(dialog, "importEntriesLeftOutHeading").text, "2 entries of the playlists do not go in.");
+        const scroll = findChild(dialog, "importEntriesLeftOutScroll");
+        compare(scroll.visible, false);
+        // The dialog comes in with a movement: the click waits for it.
+        tryVerify(() => dialog.opacity === 1 && dialog.scale === 1);
+        waitForRendering(page);
+        mouseClick(findChild(dialog, "importEntriesLeftOutToggle"));
+        tryCompare(scroll, "visible", true);
+        const list = findChild(dialog, "importEntriesLeftOutList");
+        tryCompare(list, "count", 2);
+        verify(waitForPolish(page.Window.window));
+        compare(list.itemAtIndex(0).text, "gone.mp3 in \"Warm up\": not found");
+        compare(list.itemAtIndex(1).text, "a.mp3 in \"Peak\": you took it out of the import");
+        if (screenshotDir) {
+            waitForRendering(page);
+            grabImage(page).save(screenshotDir + "/461-s5-result-left-out.png");
+        }
+        dialog.close();
+        tryCompare(dialog, "visible", false);
+        // One playlist: named, singular.
+        fake.lastResult = {staged: 1, megabytes: 1, playlist: "", note: "", notImported: [], possibleDuplicates: 0,
+                           playlistsWritten: ["Solo"], entriesLeftOut: [], playlistsNotMade: []};
+        fake.resultReady();
+        tryCompare(dialog, "opened", true);
+        verify(dialog.detailText.indexOf("They go into the playlist \"Solo\".") >= 0, dialog.detailText);
+        compare(findChild(dialog, "importPlaylistsNotMade").visible, false);
+        compare(findChild(dialog, "importEntriesLeftOutHeading").visible, false);
+        dialog.close();
+    }
+
+    // One row a track (#461): a track of the stick's in two of the
+    // folder's playlists is one row, "Don't add" names both and takes it
+    // out of both; a track in one names that one.
+    function test_aTrackInTwoPlaylistsIsOneRow() {
+        const page = lookingPage();
+        const fake = page.trackImportController;
+        fake.stagedImport = {playlist: "", isNew: false, atIndex: -1, landed: [],
+                             rows: [{changeId: "add:P:x", existing: true, filePath: "/stick/x.mp3", title: "x",
+                                     playlists: ["P", "R"], changeIds: ["add:P:x", "add:R:x"]},
+                                    {changeId: "add:P:y", existing: true, filePath: "/stick/y.mp3", title: "y",
+                                     playlists: ["P"], changeIds: ["add:P:y"]},
+                                    {changeId: "import:z", existing: false, filePath: "/home/dj/z.mp3", title: "z",
+                                     playlists: ["P", "R"], changeIds: ["add:P:z", "add:R:z"]}]};
+        compare(page.dontImportText({importChangeId: "add:R:x", pendingImport: false}), "Don't add to \"P\" and \"R\"");
+        compare(page.dontImportText({importChangeId: "add:P:y", pendingImport: false}), "Don't add to \"P\"");
+        compare(page.dontImportText({importChangeId: "import:z", pendingImport: true}), "Don't import");
+        fake.calls = [];
+        page.dropStagedRow("add:R:x");
+        compare(JSON.stringify(fake.calls), JSON.stringify([["dropTrack", "add:P:x"], ["dropTrack", "add:R:x"]]));
+        fake.calls = [];
+        page.dropStagedRow("import:z");
+        compare(JSON.stringify(fake.calls), JSON.stringify([["dropTrack", "import:z"]]),
+                "a new track goes with its entries in one");
     }
 }

@@ -1480,6 +1480,7 @@ void ScanController::setStagedImport(const QVariantMap &import)
             }
             parsed.landed = isLanded;
             parsed.existing = row.value(QStringLiteral("existing")).toBool();
+            parsed.playlists = row.value(QStringLiteral("playlists")).toStringList();
             const std::string file = row.value(QStringLiteral("filePath")).toString().toStdString();
             parsed.pathKey = application::normalizedPathKey(file);
             ++m_importPathKeysComputed;
@@ -1840,6 +1841,7 @@ void ScanController::applyFilters(bool inPlace)
     std::vector<Listed> importListed;
     int newShown = 0;
     int awaitingShown = 0;
+    bool namesPlaylists = false;
     if (!m_importRows.empty()) {
         makeImportPathKeys();
         for (const ImportRow &row : m_importRows) {
@@ -1860,12 +1862,15 @@ void ScanController::applyFilters(bool inPlace)
                 ++awaitingShown;
             } else {
                 ++newShown;
+                namesPlaylists = namesPlaylists || !row.playlists.isEmpty();
             }
         }
     }
-    if (newShown != m_importNewShown || awaitingShown != m_importAwaitingShown) {
+    if (newShown != m_importNewShown || awaitingShown != m_importAwaitingShown
+        || namesPlaylists != m_importNamesPlaylists) {
         m_importNewShown = newShown;
         m_importAwaitingShown = awaitingShown;
+        m_importNamesPlaylists = namesPlaylists;
         emit importRowsChanged();
     }
 
@@ -1901,6 +1906,13 @@ void ScanController::applyFilters(bool inPlace)
             } else {
                 importChangeIds[listed.track->sourceId] = listed.row->changeId;
                 importNewTracks.insert(listed.track->sourceId);
+                // One row a track, naming the folder's playlists it goes
+                // into as a folder's list does: the first, and how many more.
+                const QStringList &lists = listed.row->playlists;
+                if (!lists.isEmpty()) {
+                    folderNames[listed.track->sourceId] =
+                        lists.front() + (lists.size() > 1 ? QStringLiteral(" +") + QString::number(lists.size() - 1) : QString());
+                }
             }
             result.push_back(*listed.track);
         }
