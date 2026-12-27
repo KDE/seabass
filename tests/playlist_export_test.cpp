@@ -32,7 +32,9 @@
 //    library the playlist was picked in is the one exported. 6b (#509):
 //    A's analysis naming the place its file had before it was found
 //    moved: copied, the copy naming its place. 6c: naming a file no
-//    library of A lists: left out.
+//    library of A lists: left out. 6d: naming that place, made for a
+//    file of another length: left out. 6e: that place a name this
+//    computer cannot open: left out, and why.
 // 9. A playlist inside a folder, B without the folder: B gains the folder
 //    in every library, the playlist inside it; a playlist of B where the
 //    folder would go asks for a new name.
@@ -795,6 +797,8 @@ int main(int argc, char **argv)
             const PlaylistExportRow row = rowOf(asked);
             require(row.status == PlaylistExportRow::Status::LeftOut && row.reason.find("analysis file") != std::string::npos,
                     "the track whose analysis names another track is left out, and says so");
+            expect(row.reason.find("Analyse the track again, then export the playlist again") != std::string::npos,
+                    "6: and what to do about it: " + row.reason);
             require(asked.leftOut == 1 && asked.toCopy == static_cast<int>(plan.going.size()) - 1,
                     "the other copies go ahead");
         }
@@ -866,6 +870,76 @@ int main(int argc, char **argv)
         fs::remove_all(unlisted.parent_path());
         putBack();
         std::cout << "case 6c (A's analysis files naming a file no library lists: left out) OK\n";
+
+        // 6d. Naming the place the file had, but made for a file of another
+        //     length (its scroll waveform, 150 entries a second): another
+        //     version's analysis, left out. Of the length the file has:
+        //     copied.
+        const fs::path extFile = pathFromUtf8(stem + ".EXT");
+        require(originals.count(extFile) == 1, "A's track has an .EXT");
+        const auto withWaveform = [&](double seconds) {
+            auto parsed = infrastructure::rekordbox::AnlzFile::fromBytes(testing::fileBytes(extFile), "the .EXT");
+            std::erase_if(parsed.sections, [](const auto &one) { return one.rawBytes.compare(0, 4, "PWV3") == 0; });
+            const auto entries = static_cast<std::uint32_t>(std::lround(seconds * 150.0));
+            std::string section = "PWV3";
+            for (const std::uint32_t value : {24u, 24u + entries, 1u, entries, 0x00960000u}) {
+                for (int shift = 24; shift >= 0; shift -= 8) {
+                    section.push_back(static_cast<char>((value >> shift) & 0xFF));
+                }
+            }
+            section.append(entries, '\x05');
+            parsed.sections.push_back({0x50575633, section});
+            putInPlace(extFile, parsed.toBytes());
+        };
+        const std::optional<application::FileMetadata> audio = probe.read(going);
+        require(audio && audio->durationSeconds > 0, "the stand-in file has a length");
+        nameIn(formerPlace);
+        withWaveform(audio->durationSeconds + 30.0);
+        {
+            PlaylistExportRequest longer = requestFor(a, b, playlist, probe, tags);
+            PreparedPlaylistExport asked = prepare(longer, b);
+            copyTheUnsure(longer, asked, goingPlaces, static_cast<int>(plan.staying.size()), 0);
+            const PlaylistExportRow row = rowOf(asked);
+            expect(row.status == PlaylistExportRow::Status::LeftOut && row.reason.find("of another file") != std::string::npos,
+                    "6d: analysis files of a file 30 s longer than the one found again: left out, and says so ("
+                        + row.reason + ")");
+        }
+        withWaveform(audio->durationSeconds);
+        {
+            PlaylistExportRequest same = requestFor(a, b, playlist, probe, tags);
+            PreparedPlaylistExport asked = prepare(same, b);
+            copyTheUnsure(same, asked, goingPlaces, static_cast<int>(plan.staying.size()), 0);
+            const PlaylistExportRow row = rowOf(asked);
+            const bool copying = row.status == PlaylistExportRow::Status::Copy
+                                 || (row.status == PlaylistExportRow::Status::Unsure && row.choice == "copy");
+            require(copying, "6d: of the length the file has: copied (" + row.reason + ")");
+        }
+        putBack();
+        std::cout << "case 6d (A's analysis files naming the place the file had, of another length: left out) OK\n";
+
+        // 6e. That place a name a Mac lists and cannot open: whether a file
+        //     is there is not known, so the track is left out, saying why.
+        nameIn(formerPlace);
+        infrastructure::doubtAboutNameForTesting = [&](const fs::path &path) {
+            return path.filename() == pathFromUtf8(formerPlace).filename()
+                    && path.parent_path().filename() == fs::path("Moved Away")
+                ? infrastructure::nameTroubleCode(infrastructure::NameTrouble::Unopenable)
+                : std::error_code();
+        };
+        {
+            const auto noDoubt = qScopeGuard([] { infrastructure::doubtAboutNameForTesting = {}; });
+            PlaylistExportRequest doubted = requestFor(a, b, playlist, probe, tags);
+            PreparedPlaylistExport asked = prepare(doubted, b);
+            copyTheUnsure(doubted, asked, goingPlaces, static_cast<int>(plan.staying.size()), 0);
+            const PlaylistExportRow row = rowOf(asked);
+            expect(row.status == PlaylistExportRow::Status::LeftOut
+                        && row.reason.find("could not be checked, because") != std::string::npos
+                        && row.reason.find("then export the playlist again") != std::string::npos,
+                    "6e: the place they name a name this computer cannot open: left out, saying why and what to do ("
+                        + row.reason + ")");
+        }
+        putBack();
+        std::cout << "case 6e (A's analysis files naming a place this computer cannot open: left out, and why) OK\n";
     }
 
     // 7. Part of B that the walk could not read, and a file in it at the
