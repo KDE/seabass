@@ -491,6 +491,9 @@ int main(int argc, char **argv)
         std::cout << "case 8 (an archive a backup is writing is not opened; one a restore reads is) OK\n";
     }
 
+    // A browsed backup stays open until it is let go of, as closing it does.
+    // On FAT and exFAT an open file keeps its folder from being removed.
+    seabass::infrastructure::rekordbox::forgetArchiveSource(seabass::pathToUtf8(archivePath));
     fs::remove_all(scratch);
     std::cout << "open_stick_backup_test: all cases passed\n";
     return 0;
