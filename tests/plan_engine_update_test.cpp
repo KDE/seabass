@@ -407,7 +407,7 @@ void testDeletedBefore()
         assert(first != p.tracksToAdd.end() && !first->header.checkedByDefault);
         assert(first->header.reasonText
                == "You deleted this track on 25 December 2001. rekordbox has exported it again. Tick it to have it in "
-                  "Engine DJ. Its artist, album or key could not be read from export.pdb, so Engine DJ would get it "
+                  "Engine DJ. Its title, artist, album or key could not be read from export.pdb, so Engine DJ would get it "
                   "without them, and no later Sync puts them in. Export your library from rekordbox again.");
     }
 

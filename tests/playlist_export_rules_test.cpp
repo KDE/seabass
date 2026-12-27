@@ -470,11 +470,11 @@ void namesUnreadSaid()
 {
     using seabass::gui::playlist_export_rules::namesUnreadWarning;
     require(namesUnreadWarning({"One"})
-                == "The artist, album or key of \"One\" could not be read from export.pdb, so it may go to the other "
+                == "The title, artist, album or key of \"One\" could not be read from export.pdb, so it may go to the other "
                    "stick without them. Export your library from rekordbox again first.",
             "one track by its title: " + namesUnreadWarning({"One"}));
     const std::string many = namesUnreadWarning(std::vector<std::string>(12, "T"));
-    require(many.find("The artist, album or key of 12 tracks could not be read from export.pdb (\"T\"") == 0
+    require(many.find("The title, artist, album or key of 12 tracks could not be read from export.pdb (\"T\"") == 0
                 && many.find("\"T\" and 2 more), so they may go") != std::string::npos
                 && many.find("Export your library from rekordbox again first.") != std::string::npos,
             "many tracks in one warning: " + many);

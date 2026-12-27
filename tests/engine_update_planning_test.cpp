@@ -818,7 +818,7 @@ int main()
                                             [](const TrackToAdd &a) { return a.rekordbox.sourceId == "2"; });
         assert(unreadAdd->header.reasonText
                == "rekordbox added this track" + Since
-                      + ". Its artist, album or key could not be read from export.pdb, so Engine DJ would get it "
+                      + ". Its title, artist, album or key could not be read from export.pdb, so Engine DJ would get it "
                         "without them, and no later Sync puts them in. Export your library from rekordbox again, or "
                         "tick it to add it as it is.");
         assert(p.membership.size() == 1 && !p.membership[0].header.checkedByDefault);
