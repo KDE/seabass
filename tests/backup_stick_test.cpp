@@ -114,10 +114,11 @@ struct Fixture
         writeFile(stick / "PIONEER" / "rekordbox" / "export.pdb", pseudoRandom(4096, 3), 1'700'000'002);
         createEngineDb(stick / "Engine Library" / "Database2" / "m.db");
         fs::create_directories(stick / "Engine Library" / "Music");
-        writeFile(stick / "System Volume Information" / "junk", "os junk", 1);
-        writeFile(stick / "Seabass" / "backups" / ".write.lock", "", 1);
+        // No date before 1980: FAT and exFAT hold none, and setting it throws.
+        writeFile(stick / "System Volume Information" / "junk", "os junk", 1'700'000'004);
+        writeFile(stick / "Seabass" / "backups" / ".write.lock", "", 1'700'000'004);
         writeFile(stick / "Seabass" / "backups" / "keep-me.txt", "undo store contents", 1'700'000'003);
-        writeFile(stick / "Engine Library" / "Database2" / "m.db-shm", std::string(32, '\0'), 1);
+        writeFile(stick / "Engine Library" / "Database2" / "m.db-shm", std::string(32, '\0'), 1'700'000'004);
 #if !defined(_WIN32)
         fs::create_symlink(stick / "Contents" / "a.mp3", stick / "Contents" / "link.mp3");
 #endif
