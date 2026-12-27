@@ -5234,6 +5234,144 @@ void testTwinRowAnswer(const fs::path &fixture)
 
 // Every case of a whole run, in its order. Each builds its own stick, so
 // they run apart as well: CTest runs them in parts, side by side.
+// 25. A damaged entry in export.pdb (#508). One track entry whose file path
+//     does not read, with a record of the last sync that has the track and
+//     an Engine that still has it: the page reads the rest, and no removal
+//     is offered, since the missing entry would read as a track removed in
+//     rekordbox, already ticked. A damaged playlist entry still stops the
+//     page, as it did.
+namespace
+{
+// Makes the one short ASCII string `text` in export.pdb unreadable: its
+// header says long ASCII, with a length shorter than that header.
+void damagePdbString(const fs::path &pdb, const std::string &text)
+{
+    std::string bytes;
+    {
+        std::ifstream in(pdb, std::ios::binary);
+        bytes.assign(std::istreambuf_iterator<char>(in), {});
+    }
+    assert(text.size() <= 126);
+    const std::string named = std::string(1, static_cast<char>((text.size() + 1) * 2 + 1)) + text;
+    const auto at = bytes.find(named);
+    assert(at != std::string::npos && bytes.find(named, at + 1) == std::string::npos && "one row spells it");
+    bytes[at] = '\x40';
+    bytes[at + 1] = '\x01';
+    bytes[at + 2] = '\0';
+    std::ofstream out(pdb, std::ios::binary | std::ios::trunc);
+    out << bytes;
+}
+
+bool pdbSpellsOnce(const std::string &bytes, const std::string &text)
+{
+    if (text.empty() || text.size() > 126
+        || std::any_of(text.begin(), text.end(), [](char c) { return static_cast<unsigned char>(c) >= 0x80; })) {
+        return false;
+    }
+    const std::string named = std::string(1, static_cast<char>((text.size() + 1) * 2 + 1)) + text;
+    const auto at = bytes.find(named);
+    return at != std::string::npos && bytes.find(named, at + 1) == std::string::npos;
+}
+}  // namespace
+
+void testDamagedPdbEntry(const fs::path &fixture)
+{
+    namespace d = seabass::domain;
+    const auto stick = testing::makeEngineChangeStick(fixture, "export_sync_damaged_pdb_entry");
+    const std::string rootText = pathToUtf8(stick.root);
+    const fs::path pdb = stick.pioneer / "rekordbox" / "export.pdb";
+    const auto tracks = seabass::infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)).readAll();
+    const auto tree = seabass::infrastructure::rekordbox::rekordboxPlaylistTree(pathToUtf8(stick.pioneer));
+    testing::plantBaseline(stick, d::baselineFrom(
+                                      tracks, tree, testing::FixtureSequence,
+                                      [&](const std::string &p) { return seabass::application::stickRelativePathOf(p, rootText); },
+                                      [](const std::string &p) { return seabass::application::normalizedPathKey(p); }));
+    const auto engineTracks =
+        seabass::infrastructure::engine::LibdjinteropEngineReader(stick.engineUtf8()).readTracks();
+    std::string bytes;
+    {
+        std::ifstream in(pdb, std::ios::binary);
+        bytes.assign(std::istreambuf_iterator<char>(in), {});
+    }
+    // A track Engine has too, whose path export.pdb spells once in ASCII.
+    std::string lostPath;
+    for (const auto &t : tracks) {
+        std::string relative = seabass::application::stickRelativePathOf(t.filePath, rootText);
+        if (relative.empty() || relative.front() != '/') {
+            relative.insert(relative.begin(), '/');
+        }
+        const bool inEngine = std::any_of(engineTracks.begin(), engineTracks.end(), [&](const d::Track &e) {
+            return seabass::application::normalizedPathKey(e.filePath) == seabass::application::normalizedPathKey(t.filePath);
+        });
+        if (inEngine && pdbSpellsOnce(bytes, relative)) {
+            lostPath = relative;
+            break;
+        }
+    }
+    assert(!lostPath.empty() && "precondition: a track of both libraries with a plain path");
+    std::cout << "  damaging the entry of " << lostPath << "\n";
+    damagePdbString(pdb, lostPath);
+    seabass::gui::LibraryCatalogCache::instance().invalidateEveryCatalogOn(testing::stickRootOf(stick));
+
+    RekordboxExportSyncController controller;
+    analyze(controller, stick);
+    if (!controller.errorMessage().isEmpty()) {
+        std::cerr << "error: " << controller.errorMessage().toStdString() << "\n";
+    }
+    assert(controller.errorMessage().isEmpty() && "one damaged track entry does not stop Sync");
+    assert(controller.hasBaseline());
+    printCounts(controller);
+    assert(count(controller, "tracksToRemove") == 0 && "no removal is offered while a track entry is left out");
+    bool keptSaid = false;
+    for (const Row &row : rowsOf(controller)) {
+        assert(row.section != Section::TracksToRemove);
+        if (row.section == Section::EngineOwnKept
+            && row.header.reasonText.find("1 track in export.pdb could not be read, and this may be it")
+                   != std::string::npos) {
+            keptSaid = true;
+        }
+    }
+    assert(keptSaid && "the track Engine keeps says why");
+
+    // What is ticked saves, and Engine keeps the track.
+    const std::size_t engineBefore = engineTracks.size();
+    controller.stageSelected();
+    LibraryEditSession *session = sessionOf(stick);
+    const QVariantMap saved =
+        saveAndWait(session, controller, [](LibraryEditSession *s, RekordboxExportSyncController &) { s->save(); });
+    std::cout << "  save: " << saved.value("error").toString().toStdString() << "\n";
+    assert(saved.value("error").toString().isEmpty() && "the plan saves");
+    const auto engineAfter =
+        seabass::infrastructure::engine::LibdjinteropEngineReader(stick.engineUtf8()).readTracks();
+    assert(engineAfter.size() >= engineBefore && "no track left Engine");
+    assert(controller.errorMessage().isEmpty() && count(controller, "tracksToRemove") == 0
+           && "and the analysis after the save offers none either");
+    std::cout << "case 25a (#508: a damaged track entry with a record: Sync reads on and offers no removal) OK\n";
+
+    // A damaged playlist entry: Sync stops, saying so, as it did.
+    std::string listName;
+    {
+        std::ifstream in(pdb, std::ios::binary);
+        bytes.assign(std::istreambuf_iterator<char>(in), {});
+    }
+    for (const auto &node : tree) {
+        if (pdbSpellsOnce(bytes, node.name)) {
+            listName = node.name;
+            break;
+        }
+    }
+    assert(!listName.empty() && "precondition: a playlist with a plain name");
+    damagePdbString(pdb, listName);
+    seabass::gui::LibraryCatalogCache::instance().invalidateEveryCatalogOn(testing::stickRootOf(stick));
+    analyze(controller, stick);
+    const std::string said = controller.errorMessage().toStdString();
+    std::cout << "  said: " << said << "\n";
+    assert(said.find("The playlists in export.pdb could not be read, because an entry is damaged") != std::string::npos
+           && said.find("Export your library from rekordbox again.") != std::string::npos
+           && "a damaged playlist entry stops Sync with what to do");
+    std::cout << "case 25b (#508: a damaged playlist entry stops Sync, saying so) OK\n";
+}
+
 std::vector<std::pair<std::string, std::function<void()>>> allCases(const fs::path &fixture)
 {
     std::vector<std::pair<std::string, std::function<void()>>> cases{
@@ -5277,6 +5415,7 @@ std::vector<std::pair<std::string, std::function<void()>>> allCases(const fs::pa
         {"testOpenGenreQuestionLetsTheRecordMoveOn", [&] { testOpenGenreQuestionLetsTheRecordMoveOn(fixture); }},
         {"testGenreQuestionTiming", [&] { testGenreQuestionTiming(); }},
         {"testTwinRowAnswer", [&] { testTwinRowAnswer(fixture); }},
+        {"testDamagedPdbEntry", [&] { testDamagedPdbEntry(fixture); }},
     };
     for (const auto &[since, name] : ratingSinceNames()) {
         cases.emplace_back("rating " + name, [&fixture, since = since] { testOneLibraryRatingSinceRead(fixture, since); });
@@ -5355,6 +5494,10 @@ int main(int argc, char **argv)
             for (const auto &[since, name] : ratingSinceNames()) {
                 testOneLibraryRatingSinceRead(fixture, since);
             }
+            return 0;
+        }
+        if (which == "damagedpdb") {
+            testDamagedPdbEntry(fixture);
             return 0;
         }
         if (which == "twinrow") {
