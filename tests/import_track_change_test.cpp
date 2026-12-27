@@ -36,6 +36,11 @@
 //    beat; else rekordbox's analysis, or none without a rekordbox grid.
 // 21. (#494) a file that is on the stick already is taken where it is: no
 //    save, failed save or Undo writes, moves or removes it.
+// 22. (#509) a track of another stick whose analysis file names the place
+//    it had before only the capital of an accented letter in its name was
+//    put right goes in, its copy's analysis files naming the place it has
+//    now; the other stick's are not written. With both spellings two files
+//    there it is refused.
 
 #include <algorithm>
 #include <cassert>
@@ -74,6 +79,7 @@
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/rekordbox/anlz_builder.hpp"
+#include "infrastructure/rekordbox/anlz_file.hpp"
 #include "infrastructure/stick_job_gate_hold.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/track_import/copy_ahead.hpp"
@@ -1980,6 +1986,123 @@ int main(int argc, char **argv)
         std::cout << "case 21b (Engine refuses last, alone and for the second of two: files and list as before) OK\n";
         std::cout << "case 21 (on the stick already: in every library where it is; a save, a failed save and Undo leave the "
                      "file alone) OK\n";
+    }
+
+    // 22. (#509) A track of another stick whose analysis file names the
+    //     place its file had before Library Health put the spelling of its
+    //     name right, only the capital of an accented letter: "élan" for
+    //     "Élan", both composed (as on Windows), and the accent stored
+    //     apart as well (as a Mac stores it). Its rows name the place it
+    //     has now. It goes in like any other: the copy's analysis files
+    //     name that place, the other stick's stay as they were. Where the
+    //     other stick holds both spellings as two files, the analysis may
+    //     be the other one's, and the track is still refused.
+    {
+        const std::string folder = "/Contents/Hand Built/From Disk/";
+        const std::string place = folder + "\xc3\x89lan.flac";        // "Élan"
+        const std::string windows = folder + "\xc3\xa9lan.flac";      // "élan"
+        const std::string mac = folder + "e\xcc\x81lan.flac";         // "e" and a combining acute
+        const std::string analysisFile = "/PIONEER/USBANLZ/P001/00000001/ANLZ0000.DAT";
+        const std::vector<std::string> extensions{"DAT", "EXT", "2EX"};
+        // The other stick: the track's file at `place`, a file of another
+        // track at `twin` where given, and analysis files naming `named`.
+        const auto otherStick = [&](const std::string &name, const std::string &named, const std::string &twin) {
+            const fs::path other = computer / name;
+            fs::remove_all(other);
+            const fs::path file = other / pathFromUtf8(place.substr(1));
+            fs::create_directories(file.parent_path());
+            fs::copy_file(source, file);
+            if (!twin.empty()) {
+                std::ofstream(other / pathFromUtf8(twin.substr(1)), std::ios::binary) << sourceBytes << "another track";
+            }
+            infrastructure::rekordbox::NewAnlzInput input;
+            input.trackPath = named;
+            input.durationMs = 200500.0;
+            input.sampleRateHz = 44100;
+            for (int beat = 0; beat < 400; ++beat) {
+                input.beats.push_back(domain::Beat{beat * 500.0, beat % 4 + 1});
+            }
+            const auto files = infrastructure::rekordbox::buildAnlzFiles(input);
+            const fs::path anlz = other / "PIONEER" / "USBANLZ" / "P001" / "00000001";
+            fs::create_directories(anlz);
+            std::ofstream(anlz / "ANLZ0000.DAT", std::ios::binary) << files.dat;
+            std::ofstream(anlz / "ANLZ0000.EXT", std::ios::binary) << files.ext;
+            std::ofstream(anlz / "ANLZ0000.2EX", std::ios::binary) << files.twoEx;
+            return other;
+        };
+        const auto filesOf = [&](const fs::path &root, const std::string &dat) {
+            std::map<std::string, std::string> files;
+            const std::string stem = dat.substr(0, dat.size() - 3);
+            for (const std::string &extension : extensions) {
+                files[extension] = testing::fileBytes(root / pathFromUtf8((stem + extension).substr(1)));
+            }
+            return files;
+        };
+        struct Exported
+        {
+            SaveLoopResult saved;
+            // The copy's analysis files, by extension; none where it has no row.
+            std::map<std::string, std::string> copied;
+        };
+        const auto exportFrom = [&](const fs::path &other, const std::string &name) {
+            const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, name);
+            testing::levelImportCounter(stick);
+            auto change = std::make_shared<ImportTrackChange>(pathToUtf8(other / pathFromUtf8(place.substr(1))),
+                                                              pathToQString(stick.root), stick.pioneerPath(),
+                                                              stick.enginePath(), description(place), AllThree, 1);
+            StickTrackSource from;
+            from.pioneerRoot = pathToUtf8(other / "PIONEER");
+            from.analysisFile = analysisFile;
+            from.bpm = 120.0;
+            change->setStickSource(from);
+            Exported out;
+            out.saved = testing::saveChanges({change}, stick.pioneerPath(), stick.enginePath());
+            const auto tracks = infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)).readAll();
+            const domain::Track *row = findByPath<void>(tracks, pathToUtf8(stick.root / pathFromUtf8(place.substr(1))));
+            if (row != nullptr && !row->analysisFile.empty()) {
+                out.copied = filesOf(stick.root, row->analysisFile);
+            }
+            return out;
+        };
+        for (const auto &[how, named] : {std::pair<std::string, std::string>{"windows", windows}, {"mac", mac}}) {
+            const fs::path other = otherStick("OTHERSTICK509" + how, named, {});
+            const auto before = filesOf(other, analysisFile);
+            const Exported done = exportFrom(other, "import_track_509" + how);
+            if (!done.saved.error.isEmpty()) {
+                std::cerr << how << ": the import said: " << done.saved.error.toStdString() << "\n";
+            }
+            assert(done.saved.error.isEmpty() && "the track whose name was put right is imported");
+            assert(done.copied.size() == 3 && "its copy has its three analysis files");
+            for (const auto &[extension, bytes] : done.copied) {
+                if (!anlzNamesPlace(bytes, place)) {
+                    std::cerr << how << ": the copy's ." << extension << " does not name " << place << "\n";
+                }
+                assert(anlzNamesPlace(bytes, place) && "the copy's analysis files name the place it has now");
+                assert(!anlzNamesPlace(bytes, named) && "and not the old spelling");
+                // Only the path differs: the grid and waveforms are the
+                // other stick's, as they were.
+                const auto copy = infrastructure::rekordbox::AnlzFile::fromBytes(bytes, "the copy");
+                const auto kept = infrastructure::rekordbox::AnlzFile::fromBytes(before.at(extension), "the other stick's");
+                assert(copy.sections.size() == kept.sections.size());
+                for (size_t i = 0; i < copy.sections.size(); ++i) {
+                    assert(copy.sections[i].fourcc == kept.sections[i].fourcc
+                           && (copy.sections[i].fourcc == 0x50505448 || copy.sections[i].rawBytes == kept.sections[i].rawBytes)
+                           && "every section but the path as it was");
+                }
+            }
+            assert(filesOf(other, analysisFile) == before && "the other stick's analysis files are not written");
+            std::cout << "case 22 " << how << " (an accented capital put right: imported, its copy naming the place) OK\n";
+        }
+        {
+            const fs::path other = otherStick("OTHERSTICK509twin", windows, windows);
+            const Exported done = exportFrom(other, "import_track_509twin");
+            if (!done.saved.error.contains(QStringLiteral("is not the one of"))) {
+                std::cerr << "twin: the import said: " << done.saved.error.toStdString() << "\n";
+            }
+            assert(done.saved.error.contains(QStringLiteral("is not the one of")) && done.copied.empty()
+                   && "both spellings two files there: the analysis may be the other's, refused");
+            std::cout << "case 22 twin (both spellings two files on the other stick: refused) OK\n";
+        }
     }
 
     std::cout << "import_track_change_test: all cases passed\n";

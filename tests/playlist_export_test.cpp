@@ -27,9 +27,12 @@
 //    and tempo: the matching does not take that file for it, the copy's
 //    plan finds the very bytes on B, and the tempo that differs is asked about as for a track
 //    found the same.
-// 6.-8. A's analysis naming another file, part of B unread, A's libraries
-//    holding other tracks: each said in the overview. The library the
-//    playlist was picked in is the one exported.
+// 6.-8. A's analysis naming another track, part of B unread, A's
+//    libraries holding other tracks: each said in the overview. The
+//    library the playlist was picked in is the one exported. 6b (#509):
+//    A's analysis naming the place its file had before it was found
+//    moved: copied, the copy naming its place. 6c: naming a file no
+//    library of A lists: left out.
 // 9. A playlist inside a folder, B without the folder: B gains the folder
 //    in every library, the playlist inside it; a playlist of B where the
 //    folder would go asks for a new name.
@@ -103,6 +106,7 @@
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/twin_names.hpp"
+#include "infrastructure/rekordbox/anlz_file.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
@@ -701,43 +705,168 @@ int main(int argc, char **argv)
     }
     std::cout << "case 5 (the same bytes on B under another name, the tempo other: asked as differing) OK\n";
 
-    // 6. A track whose .DAT on A names another file: it is not copied,
-    //    and the row says why, before anything is saved.
+    // 6. A track whose analysis files on A name another track of A: it is
+    //    not copied, and the row says why, before anything is saved.
+    // 6b. (#509) The same files naming a place where no file is and that no
+    //    library of A names, as they do once Library Health found the file
+    //    moved and pointed its rows at it: copied like any other, the
+    //    copy's analysis files naming its place, A's left as they were.
+    // 6c. Naming a file of A that no library lists: not copied, as the
+    //    analysis may well be that file's.
     {
         const std::string going = plan.going.front().filePath;
+        const std::string goingPlace = placeOf(going, a.root);
         const auto rowsOfA = byPlace(onABefore.rekordbox, a.root);
-        const domain::Track &ra = *rowsOfA.at(key(placeOf(going, a.root))).front();
-        const fs::path dat = fs::path(a.root / pathFromUtf8(ra.analysisFile).relative_path()).replace_extension(".DAT");
-        const std::string original = testing::fileBytes(dat);
-        std::string bytes = original;
-        const size_t at = bytes.find("PPTH");
-        require(at != std::string::npos, "A's .DAT has a path");
-        // The first letter after the leading slash, another one.
-        const size_t letter = at + testing::bigEndian32(bytes, at + 4) + 3;
-        require(letter < bytes.size(), "A's .DAT path has a letter");
-        bytes[letter] = bytes[letter] == 'X' ? 'Y' : 'X';
+        const domain::Track &ra = *rowsOfA.at(key(goingPlace)).front();
+        const std::string stem = pathToUtf8((a.root / pathFromUtf8(ra.analysisFile).relative_path()).replace_extension());
+        std::map<fs::path, std::string> originals;
+        for (const char *extension : {".DAT", ".EXT", ".2EX"}) {
+            const fs::path file = pathFromUtf8(stem + extension);
+            if (fs::exists(file)) {
+                originals[file] = testing::fileBytes(file);
+            }
+        }
+        require(originals.count(pathFromUtf8(stem + ".DAT")) == 1, "A's track has a .DAT");
         // New files put in place: A's analysis files are hard links to
         // the committed fixture's.
-        const auto putInPlace = [&](const std::string &content) {
-            const fs::path rewritten = fs::path(dat).concat(".rewritten");
+        const auto putInPlace = [&](const fs::path &file, const std::string &content) {
+            const fs::path rewritten = fs::path(file).concat(".rewritten");
             std::ofstream(rewritten, std::ios::binary | std::ios::trunc) << content;
-            fs::rename(rewritten, dat);
+            fs::rename(rewritten, file);
         };
-        putInPlace(bytes);
+        // Every analysis file of the track naming `place` ("/Contents/...",
+        // ASCII), each section other than its path as it was.
+        const auto nameIn = [&](const std::string &place) {
+            std::string section = "PPTH";
+            const auto be32 = [&section](std::uint32_t value) {
+                for (int shift = 24; shift >= 0; shift -= 8) {
+                    section.push_back(static_cast<char>((value >> shift) & 0xFF));
+                }
+            };
+            const std::uint32_t length = static_cast<std::uint32_t>(place.size() * 2 + 2);
+            be32(16);
+            be32(16 + length);
+            be32(length);
+            for (const char c : place) {
+                section.push_back('\0');
+                section.push_back(c);
+            }
+            section.append(2, '\0');
+            for (const auto &[file, bytes] : originals) {
+                auto parsed = infrastructure::rekordbox::AnlzFile::fromBytes(bytes, pathToUtf8(file));
+                bool named = false;
+                for (auto &one : parsed.sections) {
+                    if (one.rawBytes.compare(0, 4, "PPTH") == 0) {
+                        one.rawBytes = section;
+                        named = true;
+                    }
+                }
+                require(named, "each analysis file of the track has a path");
+                putInPlace(file, parsed.toBytes());
+            }
+        };
+        const auto putBack = [&] {
+            for (const auto &[file, bytes] : originals) {
+                putInPlace(file, bytes);
+            }
+        };
+        const auto rowOf = [&](const PreparedPlaylistExport &asked) {
+            const auto row = std::find_if(asked.rows.begin(), asked.rows.end(),
+                                          [&](const PlaylistExportRow &one) { return key(one.sourceFile) == key(going); });
+            require(row != asked.rows.end(), "the track has a row");
+            return *row;
+        };
 
-        PlaylistExportRequest foreign = requestFor(a, b, playlist, probe, tags);
-        PreparedPlaylistExport asked = prepare(foreign, b);
-        copyTheUnsure(foreign, asked, goingPlaces, static_cast<int>(plan.staying.size()), 0);
-        const auto row = std::find_if(asked.rows.begin(), asked.rows.end(),
-                                      [&](const PlaylistExportRow &one) { return key(one.sourceFile) == key(going); });
-        require(row != asked.rows.end() && row->status == PlaylistExportRow::Status::LeftOut
-                    && row->reason.find("analysis file") != std::string::npos,
-                "the track whose analysis names another file is left out, and says so");
-        require(asked.leftOut == 1 && asked.toCopy == static_cast<int>(plan.going.size()) - 1,
-                "the other copies go ahead");
-        putInPlace(original);
+        // 6.
+        std::string otherPlace;
+        for (const auto &[k, rows] : rowsOfA) {
+            const std::string place = placeOf(rows.front()->filePath, a.root);
+            if (k != key(goingPlace) && goingPlaces.count(place) == 0 && place.rfind("Contents/", 0) == 0) {
+                otherPlace = place;
+                break;
+            }
+        }
+        require(!otherPlace.empty(), "A has another track");
+        nameIn("/" + otherPlace);
+        {
+            PlaylistExportRequest foreign = requestFor(a, b, playlist, probe, tags);
+            PreparedPlaylistExport asked = prepare(foreign, b);
+            copyTheUnsure(foreign, asked, goingPlaces, static_cast<int>(plan.staying.size()), 0);
+            const PlaylistExportRow row = rowOf(asked);
+            require(row.status == PlaylistExportRow::Status::LeftOut && row.reason.find("analysis file") != std::string::npos,
+                    "the track whose analysis names another track is left out, and says so");
+            require(asked.leftOut == 1 && asked.toCopy == static_cast<int>(plan.going.size()) - 1,
+                    "the other copies go ahead");
+        }
+        std::cout << "case 6 (A's analysis file naming another track: left out with the reason) OK\n";
+
+        // 6b.
+        const std::string formerPlace = "/Contents/Moved Away/" + pathToUtf8(pathFromUtf8(goingPlace).filename());
+        require(!fs::exists(a.root / pathFromUtf8(formerPlace.substr(1))) && rowsOfA.count(key(formerPlace.substr(1))) == 0,
+                "no file and no row of A at the place the file had");
+        nameIn(formerPlace);
+        std::map<fs::path, std::string> renamed;
+        for (const auto &[file, bytes] : originals) {
+            renamed[file] = testing::fileBytes(file);
+        }
+        {
+            PlaylistExportRequest found = requestFor(a, b, playlist, probe, tags);
+            PreparedPlaylistExport asked = prepare(found, b);
+            copyTheUnsure(found, asked, goingPlaces, static_cast<int>(plan.staying.size()), 0);
+            const PlaylistExportRow row = rowOf(asked);
+            if (row.status == PlaylistExportRow::Status::LeftOut) {
+                std::cerr << "6b: left out: " << row.reason << "\n";
+            }
+            const bool copying = row.status == PlaylistExportRow::Status::Copy
+                                 || (row.status == PlaylistExportRow::Status::Unsure && row.choice == "copy");
+            require(copying && asked.leftOut == 0 && asked.toCopy == static_cast<int>(plan.going.size()) && asked.staged,
+                    "6b: the track whose file was found again is copied like the others (left out "
+                        + std::to_string(asked.leftOut) + ", to copy " + std::to_string(asked.toCopy) + ")");
+            const auto savedFound = testing::saveChanges(asked.staging.changes, b.pioneerPath(), b.enginePath());
+            require(savedFound.error.isEmpty() && savedFound.skippedIds.isEmpty(),
+                    "6b: the export saves: " + savedFound.error.toStdString());
+            const Libraries onBFound = readBack(b);
+            const auto rowsOfB = byPlace(onBFound.rekordbox, b.root);
+            require(rowsOfB.count(key(goingPlace)) == 1, "6b: B has the track");
+            const domain::Track &rb = *rowsOfB.at(key(goingPlace)).front();
+            const std::string copyStem =
+                pathToUtf8((b.root / pathFromUtf8(rb.analysisFile).relative_path()).replace_extension());
+            int named = 0;
+            for (const auto &[file, bytes] : originals) {
+                const fs::path copy = pathFromUtf8(copyStem) += file.extension();
+                require(fs::exists(copy), "6b: the copy has each of A's analysis files: " + pathToUtf8(copy));
+                const std::string copied = testing::fileBytes(copy);
+                require(testing::analysisPlace(copied) == "/" + goingPlace,
+                        "6b: the copy's " + pathToUtf8(file.extension()) + " names the place: "
+                            + testing::analysisPlace(copied));
+                named += 1;
+            }
+            require(named == static_cast<int>(originals.size()), "6b: every analysis file checked");
+            for (const auto &[file, bytes] : renamed) {
+                require(testing::fileBytes(file) == bytes, "6b: A's analysis files are not written");
+            }
+            const auto undone = testing::undoSave(savedFound, b.pioneerPath(), b.enginePath());
+            require(undone.error.isEmpty() && databaseBytes(b) == bBytesBefore, "6b: Undo takes it away again");
+        }
+        std::cout << "case 6b (A's analysis files naming the place the file had before it was found: copied, the "
+                     "copy naming its place) OK\n";
+
+        // 6c.
+        const fs::path unlisted = a.root / "Contents" / "Moved Away" / pathFromUtf8(goingPlace).filename();
+        fs::create_directories(unlisted.parent_path());
+        fs::copy_file(going, unlisted);
+        {
+            PlaylistExportRequest kept = requestFor(a, b, playlist, probe, tags);
+            PreparedPlaylistExport asked = prepare(kept, b);
+            copyTheUnsure(kept, asked, goingPlaces, static_cast<int>(plan.staying.size()), 0);
+            const PlaylistExportRow row = rowOf(asked);
+            require(row.status == PlaylistExportRow::Status::LeftOut && row.reason.find("analysis file") != std::string::npos,
+                    "6c: a file no library lists at the place they name: left out, and says so");
+        }
+        fs::remove_all(unlisted.parent_path());
+        putBack();
+        std::cout << "case 6c (A's analysis files naming a file no library lists: left out) OK\n";
     }
-    std::cout << "case 6 (A's analysis file naming another file: left out with the reason) OK\n";
 
     // 7. Part of B that the walk could not read, and a file in it at the
     //    place a copy goes to that no library of B lists: the overview
