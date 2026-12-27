@@ -821,6 +821,13 @@ std::vector<domain::Track> LibraryCatalogCache::tracksFor(const std::string &for
     return stagedTracksFor(format, path, detail, progress, std::move(cancel)).tracks;
 }
 
+LibraryCatalogCache::StagedTracks LibraryCatalogCache::stagedTracksAllowingDamage(
+    const std::string &format, const std::string &path, Detail detail, application::ProgressReporter &progress,
+    application::CancellationToken cancel)
+{
+    return stagedTracksFor(format, path, detail, progress, std::move(cancel));
+}
+
 LibraryCatalogCache::StagedTracks LibraryCatalogCache::stagedTracksFor(const std::string &format,
                                                                        const std::string &path, Detail detail,
                                                                        application::ProgressReporter &progress,

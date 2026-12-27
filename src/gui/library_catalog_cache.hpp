@@ -21,6 +21,7 @@
 
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/progress_reporter.hpp"
+#include "domain/catalog_damage.hpp"
 #include "domain/track.hpp"
 #include "domain/track_scope.hpp"
 #include "infrastructure/database_read_copy.hpp"
@@ -122,6 +123,9 @@ public:
         // Preferences change during the pass never yields rows read under
         // one setting in an entry stamped with the other.
         bool correctMp3CueTiming = true;
+        // What the Tracks stage had to leave out of a damaged catalog
+        // (#508): carried with the entry to every later stage.
+        domain::CatalogDamage damage;
     };
 
     // One pass of a staged read. For Detail::Tracks, `tracks` arrives
@@ -241,10 +245,24 @@ public:
     {
         std::vector<domain::Track> tracks;
         Detail stage = Detail::Tracks;
+        // What the catalog's read left out (#508); only
+        // stagedTracksAllowingDamage() hands back tracks with any.
+        domain::CatalogDamage damage;
     };
     StagedTracks stagedTracksFor(const std::string &format, const std::string &path, Detail detail,
                                  application::ProgressReporter &progress = application::NullProgressReporter::instance(),
                                  application::CancellationToken cancel = application::CancellationToken::none());
+
+    // A catalog with damaged entries (#508, domain::CatalogDamage): the
+    // calls above stop with domain::CatalogDamaged, since a page taking
+    // the list whole would take what is missing for something the DJ
+    // removed. This one hands back what did read and says what was left
+    // out, for a page that shows or plans with that in mind.
+    StagedTracks stagedTracksAllowingDamage(const std::string &format, const std::string &path, Detail detail,
+                                            application::ProgressReporter &progress =
+                                                application::NullProgressReporter::instance(),
+                                            application::CancellationToken cancel =
+                                                application::CancellationToken::none());
 
     // How much progress a tracksFor(format, path, detail) made now would
     // announce, in the units its passes tick: one per track for each
