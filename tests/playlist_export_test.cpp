@@ -2152,6 +2152,111 @@ int main(int argc, char **argv)
     }
     std::cout << "case 25 (into a playlist B has: it keeps its tracks) done\n";
 
+    // 25b. (#513) B has the seed's two tracks; every copy is left out at the
+    //      save. The guard asks of the tracks that really go into the
+    //      playlist, not of the export as a whole.
+    {
+        std::vector<std::string> copies;
+        for (const std::string &place : inOrder) {
+            if (std::find(seedPlaces.begin(), seedPlaces.end(), place) == seedPlaces.end()) {
+                copies.push_back(place);
+            }
+        }
+        require(copies.size() == 2, "25b: two tracks of the export are not the seed's");
+        const auto seedOnB = [&] {
+            bareAgain();
+            PlaylistExportRequest seeding = requestFor(a, b, seed, probe, tags);
+            PreparedPlaylistExport seeded = prepare(seeding, b);
+            copyTheUnsure(seeding, seeded, std::set<std::string>(seedPlaces.begin(), seedPlaces.end()), 0, 0);
+            const auto saved = testing::saveChanges(seeded.staging.changes, b.pioneerPath(), b.enginePath());
+            require(saved.error.isEmpty() && saved.skippedIds.isEmpty(), "25b: the seed saves on B: " + saved.error.toStdString());
+        };
+        const auto copiesOnB = [&] {
+            int there = 0;
+            for (const std::string &place : copies) {
+                there += fs::exists(b.root / pathFromUtf8(place)) ? 1 : 0;
+            }
+            return there;
+        };
+        const auto enginePlaylists = [&](const std::string &name) {
+            return infrastructure::engine::enginePlaylistIdsByTitles(pathToUtf8(b.engine), {name}).size();
+        };
+
+        // B's tracks go in: the playlist is made with them alone, in A's
+        // order, and keeps them in every library.
+        {
+            seedOnB();
+            const PreparedPlaylistExport ready = staged();
+            const auto gone = deleteOnA(std::set<std::string>(copies.begin(), copies.end()));
+            const auto done = saveOnB(ready);
+            expect(done.error.isEmpty() && done.notes.size() == 2,
+                   "25b: B's two tracks go in, the copies left out: " + done.error.toStdString() + " | "
+                       + done.notes.join(QStringLiteral(" | ")).toStdString());
+            std::vector<std::string> kept;
+            for (const std::string &place : inOrder) {
+                if (std::find(copies.begin(), copies.end(), place) == copies.end()) {
+                    kept.push_back(place);
+                }
+            }
+            expectPlaylistOnB(playlist, kept, "25b (B's tracks in)");
+            expect(copiesOnB() == 0, "25b: no file of a copy left out on B");
+            undoOnA(gone);
+        }
+
+        // B has the playlist in both rekordbox libraries with the seed's two,
+        // Engine not: those two are left out of the staging, and only the
+        // copies would go into the Engine playlist made for them. With both
+        // left out at the save that playlist would be made empty.
+        {
+            seedOnB();
+            std::vector<std::shared_ptr<PendingChange>> changes{
+                std::make_shared<CreatePlaylistChange>(b.pioneerPath(), b.enginePath(), playlist, rekordboxOnes)};
+            for (const std::string &place : seedPlaces) {
+                changes.push_back(std::make_shared<AddToPlaylistChange>(b.pioneerPath(), b.enginePath(), playlist,
+                                                                        pathToUtf8(b.root / pathFromUtf8(place)), QString(),
+                                                                        rekordboxOnes));
+            }
+            const auto made = testing::saveChanges(changes, b.pioneerPath(), b.enginePath());
+            require(made.error.isEmpty() && made.skippedIds.isEmpty(), "25b: B's playlist in rekordbox's two: " + made.error.toStdString());
+            require(enginePlaylists(playlist) == 0, "25b: B's Engine has no playlist of the export's name");
+            const PreparedPlaylistExport ready = staged(true);
+            int bLeftOut = 0;
+            for (const auto &row : ready.rows) {
+                bLeftOut += std::find(seedPlaces.begin(), seedPlaces.end(), placeOf(row.sourceFile, a.root)) != seedPlaces.end()
+                                    && row.status != PlaylistExportRow::Status::Copy
+                                ? 1
+                                : 0;
+            }
+            std::cout << "  25b: rows of B's tracks not copied: " << bLeftOut << "\n";
+            const auto bWas = databaseBytes(b);
+            const auto gone = deleteOnA(std::set<std::string>(copies.begin(), copies.end()));
+            const auto done = saveOnB(ready);
+            std::cout << "  25b: error: " << done.error.toStdString() << "\n";
+            std::cout << "  25b: notes: " << done.notes.join(QStringLiteral(" | ")).toStdString() << "\n";
+            expect(!done.error.isEmpty() && done.appliedIds.isEmpty(), "25b: the save is refused, nothing applied");
+            expect(done.error.contains(QStringLiteral("\"Export Check\"")), "25b: the refusal names the playlist");
+            expect(done.error.contains(QStringLiteral("would be empty")), "25b: the refusal says why it is not made");
+            expect(done.error.contains(QStringLiteral("export the playlist again")), "25b: the refusal says what to do");
+            expect(databaseBytes(b) == bWas, "25b: B's libraries are as they were");
+            // Asked after the bytes: it opens m.db as a writer would.
+            const std::size_t inEngine = enginePlaylists(playlist);
+            expect(inEngine == 0, "25b: no empty playlist made in Engine (" + std::to_string(inEngine) + " there)");
+            expect(copiesOnB() == 0, "25b: no file of a copy on B");
+            expect(playlistOf(readBack(b).rekordbox, playlist, b.root) == seedPlaces
+                       || playlistOf(readBack(b).rekordbox, playlist, b.root)
+                              == std::vector<std::string>{seedPlaces[1], seedPlaces[0]},
+                   "25b: B's rekordbox playlist keeps its two tracks");
+            undoOnA(gone);
+            // A whole again: the export saves, and Engine's playlist holds the
+            // copies.
+            const auto later = saveOnB(ready);
+            expect(later.error.isEmpty() && later.skippedIds.isEmpty(), "25b: saved later: " + later.error.toStdString());
+            expect(enginePlaylists(playlist) == 1, "25b: Engine has the playlist once saved");
+            expect(copiesOnB() == 2, "25b: both copies on B once saved");
+        }
+    }
+    std::cout << "case 25b (every copy left out, B's tracks not going in: no empty playlist, the refusal names it) done\n";
+
     // 26. A as a whole: pulled, then a library of it unreadable. Nothing is
     //     written to B, and the export saves once A reads again.
     {
