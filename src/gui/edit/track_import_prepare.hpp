@@ -266,8 +266,9 @@ std::vector<std::shared_ptr<const ImportAnalysis>> analyseFiles(const std::vecto
 
 // The plan of an import, before anything is staged: the stick as read,
 // where its files go, and planTrackImport()'s answer for each offered
-// file (entryOf: the index of its entry by its source path). `refusal`
-// says why there is no plan.
+// file (entryOf: the index of its entry by its source path, and by the
+// path it was offered or walked by, which differs for a file reached
+// through a link onto the stick). `refusal` says why there is no plan.
 struct PlannedImport
 {
     std::string refusal;

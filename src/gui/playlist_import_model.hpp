@@ -42,7 +42,7 @@ public:
         TickedRole,
         TickableRole,  // false for a refused file, no tracks found, already on the stick
         RefusalRole,
-        TracksRole,    // the files it names that the import can take
+        TracksRole,    // the files it names that the import can take (the plan has an answer for)
         OutsideRole,   // of them, outside the offered folders
         ProblemsRole,  // entries that name no file (missing, unsure, streams, nested)
         ClashRole,     // the stick has a playlist or folder of its name
@@ -51,6 +51,7 @@ public:
         SecondNameRole,
         AlreadyOnStickRole,
         NothingToAddRole,
+        NotFoundRole,  // entries whose file is not there, and files the plan had no answer for
     };
 
     explicit PlaylistImportModel(QObject *parent = nullptr);
@@ -89,6 +90,8 @@ private:
     QString m_refusal;
     PlaylistImportCounts m_counts;
     std::vector<int> m_outsideOfRow;
+    std::vector<int> m_tracksOfRow;
+    std::vector<int> m_notFoundOfRow;
     qint64 m_outsideBytes = 0;
 };
 

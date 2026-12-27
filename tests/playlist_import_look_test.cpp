@@ -247,8 +247,8 @@ int main(int argc, char **argv)
     }
 
     // 9. A playlist that names itself and one through a link onto the
-    //    stick: the first is a problem, not a loop; the second is pinned as
-    //    the plan answers it today (re-spelled onto the stick: unanswered).
+    //    stick: the first is a problem, not a loop; the second is answered
+    //    by the plan, which knows the file by its place on the stick.
     {
         const fs::path folder = computer / "Crate5";
         wav(folder / "f.wav", 1, 10);
@@ -266,8 +266,14 @@ int main(int argc, char **argv)
         const PlaylistImportRow &linked = rowNamed(*look.section, "Linked");
         assert(linked.members.size() == 1);
         // The plan has the file by its place on the stick, the playlist by
-        // the link: no answer, so it is not imported (S4 to settle).
-        assert(linked.members[0].outsideFolder && !linked.members[0].plan);
+        // the link: matched all the same, and it is the stick's own file.
+        const PlaylistImportMember &throughLink = linked.members[0];
+        if (!throughLink.outsideFolder || !throughLink.plan
+            || !(throughLink.plan->verdict == domain::ImportVerdict::AlreadyOnStick
+                 || (throughLink.plan->verdict == domain::ImportVerdict::Import && throughLink.plan->inPlace))) {
+            std::cerr << "case 9: the member through a link onto the stick has no answer, or not the stick's file\n";
+            assert(false);
+        }
         fs::remove(computer / "to the stick");
 #endif
         std::cout << "case 9 (a playlist naming itself; one through a link onto the stick) OK\n";
@@ -322,6 +328,32 @@ int main(int argc, char **argv)
         }
         fs::remove_all(blocked.root);
         std::cout << "case 12 (the lock file cannot be opened: refused in words) OK\n";
+    }
+
+    // 13. A member the plan has no answer for: not a track of the row,
+    //     shown as not found beside the entries whose file is missing.
+    {
+        const fs::path folder = computer / "Crate6";
+        wav(folder / "g.wav", 1, 11);
+        wav(folder / "h.wav", 1, 12);
+        write(folder / "Half.m3u", "g.wav\nh.wav\nnot there.wav\n");
+        PlaylistImportLook look = lookForPlaylists(requestFor(stick, {pathToUtf8(folder)}), never);
+        assert(look.refusal.empty() && look.section && look.section->rows().size() == 1);
+        assert(look.section->rows()[0].members.size() == 2 && look.section->rows()[0].members[1].plan);
+        const std::optional<domain::ImportPlanEntry> gPlan = look.section->rows()[0].members[0].plan;
+        look.section->takePlanAnswers([&](const std::string &path) -> std::optional<domain::ImportPlanEntry> {
+            return path.ends_with("h.wav") ? std::nullopt : gPlan;
+        });
+        PlaylistImportModel model;
+        model.setLook(std::move(look.section), {});
+        const QModelIndex row = model.index(0);
+        if (model.data(row, PlaylistImportModel::TracksRole).toInt() != 1
+            || model.data(row, PlaylistImportModel::NotFoundRole).toInt() != 2) {
+            std::cerr << "case 13: tracks " << model.data(row, PlaylistImportModel::TracksRole).toInt() << ", not found "
+                      << model.data(row, PlaylistImportModel::NotFoundRole).toInt() << "\n";
+            assert(false);
+        }
+        std::cout << "case 13 (a member without an answer: shown as not found) OK\n";
     }
 
     fs::remove_all(computer);

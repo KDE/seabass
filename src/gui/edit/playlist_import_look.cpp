@@ -216,14 +216,16 @@ PlaylistImportLook lookForPlaylists(const ImportRequest &request, const applicat
         return look;
     }
     cancel.throwIfCancelled();
-    std::map<std::string, const domain::ImportPlanEntry *> byKey;
-    for (const domain::ImportPlanEntry &entry : planned.plan.entries) {
-        byKey.emplace(keyOf(entry.offered.file.filePath), &entry);
-    }
+    // Each member by the path the plan was asked about it by (a folder's
+    // file as walked, a member from outside as named): the plan's own
+    // spelling of a file reached through a link onto the stick is another.
+    // A member the plan has no entry for stays unanswered: not imported,
+    // and counted as not found.
     look.section.emplace(std::move(found), stick.topLevel, keyOf);
     look.section->takePlanAnswers([&](const std::string &path) -> std::optional<domain::ImportPlanEntry> {
-        const auto entry = byKey.find(keyOf(path));
-        return entry == byKey.end() ? std::nullopt : std::optional<domain::ImportPlanEntry>(*entry->second);
+        const auto entry = planned.entryOf.find(path);
+        return entry == planned.entryOf.end() ? std::nullopt
+                                              : std::optional<domain::ImportPlanEntry>(planned.plan.entries[entry->second]);
     });
     look.section->takeStickPlaylistContents(stick.contents, planned.rootText);
     return look;

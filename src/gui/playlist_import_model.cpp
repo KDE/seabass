@@ -42,7 +42,7 @@ QVariant PlaylistImportModel::data(const QModelIndex &index, int role) const
     case RefusalRole:
         return QString::fromStdString(row.refusal);
     case TracksRole:
-        return static_cast<int>(row.members.size());
+        return m_tracksOfRow[static_cast<std::size_t>(index.row())];
     case OutsideRole:
         return m_outsideOfRow[static_cast<std::size_t>(index.row())];
     case ProblemsRole:
@@ -59,6 +59,8 @@ QVariant PlaylistImportModel::data(const QModelIndex &index, int role) const
         return row.alreadyOnStick;
     case NothingToAddRole:
         return row.nothingToAdd;
+    case NotFoundRole:
+        return m_notFoundOfRow[static_cast<std::size_t>(index.row())];
     default:
         return {};
     }
@@ -80,7 +82,8 @@ QHash<int, QByteArray> PlaylistImportModel::roleNames() const
             {AnswerRole, "answer"},
             {SecondNameRole, "secondName"},
             {AlreadyOnStickRole, "alreadyOnStick"},
-            {NothingToAddRole, "nothingToAdd"}};
+            {NothingToAddRole, "nothingToAdd"},
+            {NotFoundRole, "notFound"}};
 }
 
 void PlaylistImportModel::setLook(std::optional<PlaylistImportSection> section, const QString &refusal)
@@ -97,6 +100,8 @@ void PlaylistImportModel::recount()
 {
     m_counts = m_section ? m_section->counts() : PlaylistImportCounts{};
     m_outsideOfRow.clear();
+    m_tracksOfRow.clear();
+    m_notFoundOfRow.clear();
     m_outsideBytes = 0;
     if (!m_section) {
         return;
@@ -104,7 +109,15 @@ void PlaylistImportModel::recount()
     std::set<std::string> seen;
     for (const PlaylistImportRow &row : m_section->rows()) {
         int outside = 0;
+        // A member the plan has no answer for is not taken: shown as not
+        // found, never left out without a word.
+        int tracks = 0;
+        int notFound = static_cast<int>(std::count_if(row.problems.begin(), row.problems.end(),
+                                                      [](const PlaylistImportProblem &p) {
+                                                          return p.match == domain::EntryMatch::Missing;
+                                                      }));
         for (const PlaylistImportMember &member : row.members) {
+            (member.plan ? tracks : notFound) += 1;
             if (!member.outsideFolder) {
                 continue;
             }
@@ -114,6 +127,8 @@ void PlaylistImportModel::recount()
             }
         }
         m_outsideOfRow.push_back(outside);
+        m_tracksOfRow.push_back(tracks);
+        m_notFoundOfRow.push_back(notFound);
     }
 }
 

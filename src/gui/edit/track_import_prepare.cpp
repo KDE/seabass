@@ -476,8 +476,10 @@ PlannedImport planOn(const ImportRequest &request, const application::Cancellati
                                                 static_cast<bool>(request.coverReader));
     stick.acceptedExtensions = domain::importableExtensions(formats);
 
-    // What was offered, a folder as its audio files.
+    // What was offered, a folder as its audio files: each by where it is
+    // (whereItIs), and beside it by the path it was offered or walked by.
     std::vector<std::string> sources;
+    std::vector<std::string> asOffered;
     for (const std::string &offered : request.offered) {
         std::error_code ec;
         if (fs::is_directory(longPathSafe(pathFromUtf8(offered)), ec)) {
@@ -512,14 +514,21 @@ PlannedImport planOn(const ImportRequest &request, const application::Cancellati
                 std::string source = whereItIs(file.filePath, rootText);
                 if (meant || !isInNoPlaceForMusic(source, rootText)) {
                     sources.push_back(std::move(source));
+                    asOffered.push_back(file.filePath);
                 }
             }
         } else {
             sources.push_back(whereItIs(offered, rootText));
+            asOffered.push_back(offered);
         }
     }
     // What the person took out of the batch is not offered again.
-    std::erase_if(sources, [&](const std::string &source) { return request.leftOutByPerson.count(source) > 0; });
+    for (std::size_t i = sources.size(); i-- > 0;) {
+        if (request.leftOutByPerson.count(sources[i]) > 0) {
+            sources.erase(sources.begin() + static_cast<std::ptrdiff_t>(i));
+            asOffered.erase(asOffered.begin() + static_cast<std::ptrdiff_t>(i));
+        }
+    }
 
     // The work is known now: the bar's plan. The analysis is planned for
     // every file offered that has none from before; the ones that are not
@@ -577,8 +586,13 @@ PlannedImport planOn(const ImportRequest &request, const application::Cancellati
     choices.importAnyway = request.importAnyway;
     planned.plan = planTrackImport(files, stick, tools, choices);
     cancel.throwIfCancelled();
+    // One entry per file, in the order offered: a file by where it is, and
+    // by the path it came by (a link onto the stick is re-spelled).
     for (std::size_t i = 0; i < planned.plan.entries.size(); ++i) {
         planned.entryOf.emplace(planned.plan.entries[i].offered.file.filePath, i);
+        if (i < asOffered.size()) {
+            planned.entryOf.emplace(asOffered[i], i);
+        }
     }
     return planned;
 }
