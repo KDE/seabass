@@ -608,6 +608,7 @@ add_library(seabass_core STATIC
     src/domain/stick_track_matching.cpp
     src/domain/stick_comparison.cpp
     src/domain/stick_pairing.cpp
+    src/application/use_cases/compared_library.cpp
     src/domain/imported_track.cpp
     src/domain/track_import_plan.cpp
     src/domain/playlist_file.cpp
@@ -916,6 +917,7 @@ add_library(seabass_core_testing STATIC
     src/domain/stick_track_matching.cpp
     src/domain/stick_comparison.cpp
     src/domain/stick_pairing.cpp
+    src/application/use_cases/compared_library.cpp
     src/domain/imported_track.cpp
     src/domain/track_import_plan.cpp
     src/domain/playlist_file.cpp
@@ -3788,7 +3790,7 @@ add_test(NAME rekordbox_baseline_file_test COMMAND rekordbox_baseline_file_test)
 
 # Update Backup Stick (#348): who changed what between two sticks, against
 # the note of what both had in common; and the note's file.
-foreach(test stick_comparison_test stick_pairing_test backup_stick_note_file_test)
+foreach(test stick_comparison_test stick_pairing_test compared_library_test backup_stick_note_file_test)
     add_executable(${test} tests/${test}.cpp)
     target_link_libraries(${test} PRIVATE seabass_core_testing ZLIB::ZLIB)
     target_include_directories(${test} PRIVATE src)
