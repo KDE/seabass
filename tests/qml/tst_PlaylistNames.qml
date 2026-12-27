@@ -1253,4 +1253,113 @@ TestCase {
         compare(JSON.stringify([placed[0].filePath, placed[0].toIndex, placed[0].addedAt]),
                 JSON.stringify([files[0], 0, true]), "as added");
     }
+
+    // Names that look the same (#512). "Café" with its "é" as one code
+    // point, and as "e" and a combining accent, as a Mac often stores it.
+    readonly property string cafeComposed: "Caf\u00e9"
+    readonly property string cafeDecomposed: "Cafe\u0301"
+
+    // A copy of the fixture with these playlists made in its rekordbox
+    // library (a "/" makes a folder of what comes before it), and Browse's
+    // controller on it, with the notes said about a name like one there.
+    function stickWith(playlists) {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0);
+        verify(stickFixture.plantPlaylistsInOrder(stick, "rekordbox", playlists), JSON.stringify(playlists));
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(session !== null);
+        const browse = createTemporaryObject(playlistEditComponent, testCase);
+        browse.discardLeftOverEdits(pioneer, engine);
+        const notes = [];
+        if (browse.stagedBesideLookAlike !== undefined) {
+            browse.stagedBesideLookAlike.connect(message => notes.push(message));
+        }
+        return {pioneer: pioneer, engine: engine, session: session, browse: browse, notes: notes};
+    }
+
+    // A new playlist whose name is one the stick has with its accents
+    // stored another way is refused, as the same spelling is.
+    function test_aNewPlaylistOfTheSameNameStoredOtherwiseIsRefused() {
+        const t = stickWith([testCase.cafeDecomposed]);
+        verify(!edited(t.browse, t.browse.createPlaylist(t.pioneer, t.engine, testCase.cafeComposed)),
+               "refused: the stick has that name");
+        compare(t.session.pendingCount, 0, JSON.stringify(t.session.pendingDescriptions));
+        verify(t.browse.errorMessage.indexOf("accents stored another way") >= 0, t.browse.errorMessage);
+        verify(t.browse.errorMessage.indexOf("Choose another name.") >= 0, t.browse.errorMessage);
+    }
+
+    // The same for a name a new playlist staged before already gives.
+    function test_aNewPlaylistOfAStagedNameStoredOtherwiseIsRefused() {
+        const t = stickWith(["Other"]);
+        verify(edited(t.browse, t.browse.createPlaylist(t.pioneer, t.engine, testCase.cafeDecomposed)),
+               t.browse.errorMessage);
+        verify(!edited(t.browse, t.browse.createPlaylist(t.pioneer, t.engine, testCase.cafeComposed)),
+               "refused: a staged playlist has that name");
+        compare(t.session.pendingCount, 1, JSON.stringify(t.session.pendingDescriptions));
+        verify(t.browse.errorMessage.indexOf("accents stored another way") >= 0, t.browse.errorMessage);
+    }
+
+    // One that differs only in capitals is another playlist: made, and the
+    // page told there is one like it already.
+    function test_aNewPlaylistDifferingOnlyInCapitalsIsMadeAndSaid() {
+        const t = stickWith(["House"]);
+        verify(edited(t.browse, t.browse.createPlaylist(t.pioneer, t.engine, "house")), t.browse.errorMessage);
+        compare(t.session.pendingCount, 1);
+        compare(t.notes.length, 1, "said once: " + JSON.stringify(t.notes));
+        verify(t.notes[0].indexOf("\"House\"") >= 0 && t.notes[0].indexOf("only the capitals differ") >= 0,
+               t.notes[0]);
+    }
+
+    // A rename to a name the stick has with its accents stored another way
+    // is refused; the playlist's own spelling put right is no clash.
+    function test_aRenameToTheSameNameStoredOtherwiseIsRefused() {
+        const t = stickWith([testCase.cafeDecomposed, "Other"]);
+        verify(!edited(t.browse, t.browse.renamePlaylist(t.pioneer, t.engine, "Other", testCase.cafeComposed,
+                                                         ["Other"])),
+               "refused: the stick has that name");
+        compare(t.session.pendingCount, 0, JSON.stringify(t.session.pendingDescriptions));
+        verify(t.browse.errorMessage.indexOf("accents stored another way") >= 0, t.browse.errorMessage);
+
+        verify(edited(t.browse, t.browse.renamePlaylist(t.pioneer, t.engine, testCase.cafeDecomposed,
+                                                        testCase.cafeComposed, [testCase.cafeDecomposed])),
+               "its own spelling: " + t.browse.errorMessage);
+        compare(t.session.pendingCount, 1);
+        compare(t.notes.length, 0, JSON.stringify(t.notes));
+    }
+
+    // A rename to a name differing only in capitals from one there: staged,
+    // and said. Its own capitals changed: nothing to say.
+    function test_aRenameDifferingOnlyInCapitalsIsStagedAndSaid() {
+        const t = stickWith(["House", "Other"]);
+        verify(edited(t.browse, t.browse.renamePlaylist(t.pioneer, t.engine, "House", "HOUSE", ["House"])),
+               t.browse.errorMessage);
+        compare(t.notes.length, 0, "its own capitals: " + JSON.stringify(t.notes));
+        verify(edited(t.browse, t.browse.renamePlaylist(t.pioneer, t.engine, "Other", "house", ["Other"])),
+               t.browse.errorMessage);
+        compare(t.session.pendingCount, 2);
+        compare(t.notes.length, 1, "said once: " + JSON.stringify(t.notes));
+        verify(t.notes[0].indexOf("only the capitals differ") >= 0 && t.notes[0].indexOf("take the rename back") >= 0,
+               t.notes[0]);
+    }
+
+    // A new folder, and a folder renamed, by the same rule: a name the
+    // stick has with its accents stored another way is refused, one that
+    // differs only in capitals is staged and said.
+    function test_aFolderNameStoredOtherwiseIsRefused() {
+        const t = stickWith([testCase.cafeDecomposed, "Crate/Inside"]);
+        verify(!edited(t.browse, t.browse.createFolder(t.pioneer, t.engine, testCase.cafeComposed)), "new folder");
+        verify(t.browse.errorMessage.indexOf("accents stored another way") >= 0, t.browse.errorMessage);
+        verify(!edited(t.browse, t.browse.renameFolder(t.pioneer, t.engine, ["Crate"], testCase.cafeComposed)),
+               "renamed folder");
+        verify(t.browse.errorMessage.indexOf("accents stored another way") >= 0, t.browse.errorMessage);
+        compare(t.session.pendingCount, 0, JSON.stringify(t.session.pendingDescriptions));
+
+        verify(edited(t.browse, t.browse.createFolder(t.pioneer, t.engine, "CAFE")), t.browse.errorMessage);
+        compare(t.notes.length, 0, "\"Cafe\" is another name: " + JSON.stringify(t.notes));
+        verify(edited(t.browse, t.browse.createFolder(t.pioneer, t.engine, "CRATE")), t.browse.errorMessage);
+        compare(t.notes.length, 1, "said once: " + JSON.stringify(t.notes));
+        verify(t.notes[0].indexOf("only the capitals differ") >= 0, t.notes[0]);
+    }
 }

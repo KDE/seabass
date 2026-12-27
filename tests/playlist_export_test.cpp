@@ -1476,6 +1476,74 @@ int main(int argc, char **argv)
     }
     std::cout << "case 13 (a \";\" in a title with Engine on B: a new name asked for on the page) OK\n";
 
+    // 13b. Names that look the same (#512). B has "Café" with its accent
+    //      stored another way, as a Mac often stores it: A's "Café" is that
+    //      playlist, asked about as one of the same spelling is, and its
+    //      missing tracks go into B's own. A new name that is B's with its
+    //      accents stored otherwise is refused. B's "House" beside A's
+    //      "house" is another playlist: made, and the overview says so.
+    {
+        const std::string composed = "Caf\u00e9";
+        const std::string decomposed = "Cafe\u0301";
+        std::vector<std::shared_ptr<PendingChange>> changes;
+        for (const std::string &name : {composed, std::string("house")}) {
+            changes.push_back(std::make_shared<CreatePlaylistChange>(a.pioneerPath(), a.enginePath(), name, rekordboxOnes,
+                                                                     static_cast<int>(seedPlaces.size()) + 1));
+            for (const std::string &place : seedPlaces) {
+                changes.push_back(std::make_shared<AddToPlaylistChange>(a.pioneerPath(), a.enginePath(), name,
+                                                                        pathToUtf8(a.root / pathFromUtf8(place)),
+                                                                        QString(), rekordboxOnes));
+            }
+        }
+        const auto onA = testing::saveChanges(changes, a.pioneerPath(), a.enginePath());
+        require(onA.error.isEmpty() && onA.skippedIds.isEmpty(), "A gets the playlists: " + onA.error.toStdString());
+        const auto onB = testing::saveChanges(
+            {std::make_shared<CreatePlaylistChange>(b.pioneerPath(), b.enginePath(), decomposed, all),
+             std::make_shared<CreatePlaylistChange>(b.pioneerPath(), b.enginePath(), "House", all)},
+            b.pioneerPath(), b.enginePath());
+        require(onB.error.isEmpty() && onB.skippedIds.isEmpty(), "B gets its playlists: " + onB.error.toStdString());
+
+        PlaylistExportRequest lower = requestFor(a, b, "house", probe, tags);
+        PreparedPlaylistExport asked = prepare(lower, b);
+        require(asked.refusal.empty() && !asked.playlistExists && !asked.nameNeeded,
+                "B's \"House\" is another playlist: nothing asked");
+        copyTheUnsure(lower, asked, {}, static_cast<int>(seedPlaces.size()), 0);
+        require(asked.staged, "the export is staged");
+        require(warned(asked, "\"House\"") && warned(asked, "only the capitals differ"),
+                "and the overview says B has one differing only in capitals");
+
+        PlaylistExportRequest request = requestFor(a, b, composed, probe, tags);
+        asked = prepare(request, b);
+        std::cout << "  13b accent: exists " << asked.playlistExists << ", target " << asked.targetPlaylist
+                  << (asked.targetPlaylist == decomposed ? " (B's spelling)" : " (A's spelling)") << "\n";
+        require(asked.refusal.empty() && asked.playlistExists && !asked.staged && asked.openQuestions >= 1,
+                "B's playlist of the same name, its accent stored another way, is asked about: " + asked.refusal);
+        require(asked.targetTitles == std::vector<std::string>{decomposed}, "and found by B's own spelling");
+        request.choices.existing = PlaylistExportChoices::Existing::NewName;
+        request.choices.newName = composed;
+        asked = prepare(request, b);
+        require(!asked.staged && asked.newNameRefused.find("accents stored another way") != std::string::npos,
+                "a new name that is B's with its accents stored otherwise is refused: " + asked.newNameRefused);
+        request.choices.existing = PlaylistExportChoices::Existing::AddMissing;
+        request.choices.newName.clear();
+        asked = prepare(request, b);
+        copyTheUnsure(request, asked, {}, static_cast<int>(seedPlaces.size()), 0);
+        require(asked.staged && asked.openQuestions == 0, "adding the missing ones answers it");
+        const auto saved = testing::saveChanges(asked.staging.changes, b.pioneerPath(), b.enginePath());
+        require(saved.error.isEmpty() && saved.skippedIds.isEmpty(), "and it saves: " + saved.error.toStdString());
+        const Libraries after = readBack(b);
+        require(playlistOf(after.rekordbox, composed, b.root).empty() && playlistOf(after.engine, composed, b.root).empty(),
+                "no second \"Caf\u00e9\" on B");
+        const auto undone = testing::undoSave(saved, b.pioneerPath(), b.enginePath());
+        require(undone.error.isEmpty(), "Undo runs: " + undone.error.toStdString());
+
+        const auto undoneB = testing::undoSave(onB, b.pioneerPath(), b.enginePath());
+        require(undoneB.error.isEmpty(), "Undo of B's playlists runs: " + undoneB.error.toStdString());
+        const auto undoneA = testing::undoSave(onA, a.pioneerPath(), a.enginePath());
+        require(undoneA.error.isEmpty(), "Undo of A's playlists runs: " + undoneA.error.toStdString());
+    }
+    std::cout << "case 13b (names that look the same: B's own spelling of an accent, capitals said) OK\n";
+
     // 14. A playlist in a folder "Twice" on A, and B's OneLibrary with two
     //     folders "Twice" at the top level (rekordbox allows it; Seabass's
     //     writers never make one): the save would have no folder to pick,

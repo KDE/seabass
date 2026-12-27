@@ -9276,6 +9276,40 @@ int main(int argc, char **argv)
         assert(playlistOf(infrastructure::onelibrary::OneLibraryReader(pathToUtf8(other.pioneer)), "AC/DC") == expected);
         assert(playlistOf(infrastructure::engine::LibdjinteropEngineReader(other.engineUtf8()), "AC/DC") == expected);
         std::cout << "case 41 (a new playlist's name holding a \"/\": one title in all three libraries) OK\n";
+
+        // 41b. Names that look the same (#512): a new playlist whose name the
+        //      stick has with its accents stored another way (as a Mac often
+        //      stores it) is refused, as one that reads the same is; one that
+        //      differs only in capitals is made, and the result says so.
+        {
+            infrastructure::rekordbox::PdbRowWriter rows(pathToUtf8(other.pioneer / "rekordbox" / "export.pdb"));
+            rows.createPlaylist(0, "Cafe\u0301", false);
+            rows.createPlaylist(0, "House", false);
+            assert(rows.commit());
+        }
+        writeWav(computer / "Accent" / "accent one.wav", 44100, 173);
+        const QVariantList accent{pathToQString(computer / "Accent")};
+        const qsizetype answeredBefore = answered.count();
+        assert(slash.importFiles(pioneer41, engine41, accent, QStringLiteral("house"), true));
+        assert(waitUntil([&] { return !slash.busy() && answered.count() > answeredBefore; }));
+        const QString capitalsNote = slash.lastResult().value(QStringLiteral("note")).toString();
+        std::cerr << "  41b capitals: " << slash.errorMessage().toStdString() << " | " << capitalsNote.toStdString()
+                  << "\n";
+        assert(slash.errorMessage().isEmpty() && slash.stagedCount() == 1 && slash.stagedPlaylistIsNew());
+        assert(capitalsNote.contains(QLatin1String("\"House\"")) && capitalsNote.contains(QLatin1String("only the capitals differ"))
+               && "a name differing only in capitals is made, and said");
+        slash.resultClosed();
+        its->discard();
+        assert(its->pendingCount() == 0);
+
+        assert(slash.importFiles(pioneer41, engine41, accent, QStringLiteral("Caf\u00e9"), true));
+        assert(waitUntil([&] { return !slash.busy(); }));
+        std::cerr << "  41b accent: " << slash.errorMessage().toStdString() << "\n";
+        assert(slash.errorMessage().contains(QLatin1String("accents stored another way"))
+               && "the same name, its accents stored another way, is the stick's");
+        assert(its->pendingCount() == 0);
+        std::cout << "case 41b (a new playlist's name the stick has with its accents stored another way is refused; "
+                     "one differing in capitals is made and said) OK\n";
     }
 
     // 42. A stick whose libraries Create Libraries made (#367): the first
