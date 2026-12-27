@@ -342,6 +342,11 @@ struct Track
     // export.pdb's row holds a comment that does not read (#508): `comment`
     // is empty for that reason. It never counts as agreeing or as cleared.
     bool commentUnread = false;
+    // export.pdb's row names an artwork row that could not be read (#508):
+    // `artworkPath` is empty for that reason, not because the track has no
+    // cover. A new row made from this track would go without it, and its
+    // cover is no gap another copy may fill.
+    bool artworkUnread = false;
     // Set by collapseCatalogRows(): another row spells this path differently,
     // and whether both mean one file could not be told. Neither may be
     // removed as a copy of the other.

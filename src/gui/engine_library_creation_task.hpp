@@ -27,6 +27,9 @@ struct EngineLibraryCreationTaskResult
     // Created without an artist, album or key export.pdb could not read
     // (EngineLibraryCreationResult::tracksWithNamesUnread, #506).
     int tracksWithNamesUnread = 0;
+    // Created without a cover export.pdb could not read
+    // (EngineLibraryCreationResult::tracksWithArtworkUnread, #508).
+    int tracksWithArtworkUnread = 0;
     int cuesCopied = 0;
     int tracksTotal = 0;
     bool cancelled = false;  // nothing was created on the stick
