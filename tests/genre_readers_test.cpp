@@ -367,6 +367,37 @@ void pdbDamagedLookupCase(const fs::path &fixture, const fs::path &scratch, Look
         std::cerr << "said: " << said << "\n";
         assert(false && "adding a track says the damage was there before");
     }
+    // Where the file cannot be read again just then (pulled, a folder in its
+    // place), nobody knows it came damaged: the read error keeps its words.
+    for (const bool folderInPlace : {false, true}) {
+        const fs::path aside = pdb.parent_path() / "export.pdb.aside";
+        std::string unreadSaid;
+        {
+            PdbRowWriter writer(pathToUtf8(pdb));
+            fs::rename(pdb, aside);
+            if (folderInPlace) {
+                fs::create_directory(pdb);
+            }
+            PdbRowWriter::NewTrack t;
+            t.pathOnStick = "/Contents/A/B/d-new.mp3";
+            t.title = "d-new";
+            t.date = "2026-12-27";
+            t.artist = "Fine Artist";
+            t.album = "Fine Album";
+            t.key = "Fm";
+            try {
+                (void)writer.addTrack(t);
+            } catch (const std::exception &e) {
+                unreadSaid = e.what();
+            }
+        }
+        fs::remove(pdb);
+        fs::rename(aside, pdb);
+        if (unreadSaid.find("damaged before") != std::string::npos || unreadSaid.find(pathToUtf8(pdb)) == std::string::npos) {
+            std::cerr << "said with the file unreadable: " << unreadSaid << "\n";
+            assert(false && "a file that cannot be read again is not called damaged");
+        }
+    }
     {
         PdbRowWriter writer(pathToUtf8(pdb));
         assert(writer.setTrackRating(static_cast<uint32_t>(std::stoul(whole->sourceId)), 3));

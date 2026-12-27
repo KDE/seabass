@@ -3111,12 +3111,16 @@ std::string tableName(uint32_t tableType);
 // A row of the table of `tableType` did not read while an index was made.
 // Where it does not read in the file on the stick either, export.pdb came
 // damaged (#506): that is said, with what to do, in place of the parser's
-// own words. Otherwise this returns and the caller throws what it caught.
+// own words. Otherwise this returns and the caller throws what it caught,
+// unless the file cannot be read: then that read error is thrown.
 void throwIfDamagedBefore(const std::string &pdbPath, uint32_t tableType,
                           const std::function<void(kaitai::kstruct *)> &readRow)
 {
+    // Read first: a file that cannot be read again just then (pulled, a
+    // read error) says so in its own words, and is not called damaged.
+    const std::string onStick = readWholeFile(pdbPath);
     try {
-        forEachPresentRowAt(readWholeFile(pdbPath), static_cast<Pdb::page_type_t>(tableType),
+        forEachPresentRowAt(onStick, static_cast<Pdb::page_type_t>(tableType),
                             [&](kaitai::kstruct *body, uint32_t, uint32_t) { readRow(body); });
     } catch (const std::exception &) {
         throw std::runtime_error("export.pdb was damaged before Seabass changed anything in it: a row of its "
