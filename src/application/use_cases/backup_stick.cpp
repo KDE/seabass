@@ -13,9 +13,9 @@
 #include "domain/product_names.hpp"
 
 #include <algorithm>
-#include <cctype>
 #include <array>
 #include <atomic>
+#include <cctype>
 #include <ctime>
 #include <fstream>
 #include <map>
@@ -1803,13 +1803,16 @@ BackupStickOutcome BackupStick::executeRun(const BackupStickOptions &options, Pr
                                                     : lower.find("rekordbox/") != std::string::npos
                                                         ? std::string(domain::product_names::kRekordbox)
                                                         : std::string("the program that made it");
-                    where += " If you want to keep the library on the stick as it is instead: "
-                        + std::string(set.keptOld ? "first copy this backup somewhere else, as the next backup "
-                                                    "replaces its earlier copy of the library. Then "
-                                                  : "")
-                        + "open the stick in " + program
-                        + " and check that all playlists and tracks are there. Only then copy that file off the "
-                          "stick, then remove it from the stick. The next backup then takes the library as it is.";
+                    // Copied off before opening: opening may write to it.
+                    where += " If you want to keep the library on the stick as it is instead: first copy "
+                        + std::string(set.keptOld ? "this backup, " : "")
+                        + "the library and that file off the stick somewhere else"
+                        + (set.keptOld ? " (the next backup replaces the earlier copy of the library in this backup)"
+                                       : "")
+                        + ". Then open the stick in " + program
+                        + " and check that all playlists and tracks are there. If anything is missing, restore again "
+                          "instead. If all is there, remove that file from the stick; the next backup then takes the "
+                          "library as it is.";
                 }
             } else {
                 where += " If it still says so after that, remove " + set.leftover

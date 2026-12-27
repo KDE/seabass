@@ -2948,6 +2948,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     // The main files among them that failed: the drive has the old one.
     std::set<std::string> mainsNotWritten;
     std::set<std::string> mainsPlaced;  // databases this run put in place
+    std::set<std::string> setsSalvaged;  // sets of which the backup holds a member only in part
     std::map<std::string, PlacedMain> placedMains;  // the same, as placed
     // Those that were written, but not confirmed by the drive: the old logs
     // stay aside for the next restore.
@@ -3094,6 +3095,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
             summary.partial.push_back({file.name, row->size, row->salvagedFromSize, !wholeCopyIsThere});
             if (file.databaseMember) {
                 setsNotPlaced.insert(file.setMainPath);
+                setsSalvaged.insert(file.setMainPath);
             }
             if (wholeCopyIsThere) {
                 // Counted as unchanged rather than written: nothing was
@@ -3595,14 +3597,20 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     bool coverStepFailed = false;
     // Not into a database this run could not place: the restore left it as
     // it is, another program's perhaps, or standing without its log (#511).
-    // Said, as a set written but not whole (a salvaged part) is skipped too,
-    // and nothing else tells about the covers then.
+    // Said only for a database this run wrote and did not make whole: a
+    // salvaged part, or one whose log did not go in. One left as it is, the
+    // stick's own or another program's, gets no word: nobody looked at its
+    // covers. As a possibility, with what helps in each case.
     const bool engineSetNotPlaced = engineMain != nullptr && setsNotPlaced.count(engineMain->setMainPath) != 0;
     if (makesCoversLabelProof(options, *opened.manifest) && engineSetNotPlaced
-        && fs::is_regular_file(longPathSafe(targetDatabase), ec)) {
-        summary.warnings.push_back("the " + std::string(domain::product_names::kEngineDjLibrary)
-                                   + "'s covers still depend on another drive's name, because its database was not "
-                                     "restored whole. Restore again to make them independent of it");
+        && mainsPlaced.count(engineMain->setMainPath) != 0) {
+        const std::string library(domain::product_names::kEngineDjLibrary);
+        summary.warnings.push_back(
+            setsSalvaged.count(engineMain->setMainPath) != 0
+                ? "Some covers may not show on players, because only part of the " + library
+                      + " could be read from the original stick. If that stick can still be read, make a new backup "
+                        "of it and restore that"
+                : "Some covers may not show on players until the " + library + " is restored whole. Restore again");
     }
     if (makesCoversLabelProof(options, *opened.manifest) && !engineSetNotPlaced
         && fs::is_regular_file(longPathSafe(targetDatabase), ec)) {
