@@ -174,7 +174,9 @@ int main()
             return std::optional<double>(48000.0);
         });
         writer.writeHotCues(stick.id, {hot(1, 10000.0)});
-        check(asked == "/elsewhere/Contents/a.flac", "a scratch copy's writer looks for the file on the stick, " + asked);
+        // With this system's own separators, as for a real stick.
+        check(asked == seabass::pathToUtf8(std::filesystem::path("/elsewhere/Contents/a.flac").lexically_normal()),
+              "a scratch copy's writer looks for the file on the stick, " + asked);
     }
     {
         Stick stick("row", "a.flac", 96000.0);
