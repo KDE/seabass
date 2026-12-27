@@ -42,16 +42,22 @@ EngineLibraryCreatorController::RunForTesting &runForTesting()
     return run;
 }
 
+// What to do about what the new library got without: the creator refuses a
+// stick that has a library, and no Sync puts it in later, so the folder goes
+// first (as EngineSchemaChoice says).
+QString unreadRemedy()
+{
+    return QStringLiteral(
+        "export your library from rekordbox again, delete the \"Engine Library\" folder on the stick and create the "
+        "library again, best before the stick is used on a player: what a player saved in that library goes with "
+        "the folder.");
+}
+
 // Tracks the new library got without an artist, album or key export.pdb
 // holds but could not read (#506), and what to do.
 QString namesUnreadText(int tracks)
 {
-    // The creator refuses a stick that has a library, and no Sync puts
-    // the names in later: the folder goes first (as EngineSchemaChoice says).
-    const QString remedy = QStringLiteral(
-        "export your library from rekordbox again, delete the \"Engine Library\" folder on the stick and create the "
-        "library again, best before the stick is used on a player: what a player saved in that library goes with "
-        "the folder.");
+    const QString remedy = unreadRemedy();
     return tracks == 1 ? QStringLiteral("The title, artist, album or key of 1 track could not be read from "
                                         "export.pdb, so the new library has that track without them. To give it "
                                         "those: %1")
@@ -61,6 +67,18 @@ QString namesUnreadText(int tracks)
                                         "those: %2")
                              .arg(tracks)
                              .arg(remedy);
+}
+
+// Tracks the new library got without a cover export.pdb names but could
+// not read (#508), and what to do.
+QString artworkUnreadText(int tracks)
+{
+    return (tracks == 1 ? QStringLiteral("The cover of 1 track could not be read from export.pdb, so the new library "
+                                         "has that track without one. To give it one: ")
+                        : QStringLiteral("The covers of %1 tracks could not be read from export.pdb, so the new "
+                                         "library has those tracks without them. To give them those: ")
+                              .arg(tracks))
+        + unreadRemedy();
 }
 }  // namespace
 
@@ -390,6 +408,9 @@ void EngineLibraryCreatorController::onCreateFinished()
         if (result.tracksWithNamesUnread > 0) {
             said += QLatin1Char(' ') + namesUnreadText(result.tracksWithNamesUnread);
         }
+        if (result.tracksWithArtworkUnread > 0) {
+            said += QLatin1Char(' ') + artworkUnreadText(result.tracksWithArtworkUnread);
+        }
         for (const QString &part : {result.cuesLeftWithoutRate, result.analysisWarning, result.analysisNote}) {
             if (!part.isEmpty()) {
                 said += QLatin1Char(' ') + part;
@@ -417,6 +438,9 @@ void EngineLibraryCreatorController::onCreateFinished()
         }
         if (result.tracksWithNamesUnread > 0) {
             detailLines << namesUnreadText(result.tracksWithNamesUnread);
+        }
+        if (result.tracksWithArtworkUnread > 0) {
+            detailLines << artworkUnreadText(result.tracksWithArtworkUnread);
         }
         for (const QString &renamed : result.playlistsRenamed) {
             // Named, not done quietly (#326): Engine cannot hold every name

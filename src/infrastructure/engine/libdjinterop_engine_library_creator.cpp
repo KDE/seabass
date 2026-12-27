@@ -1684,6 +1684,9 @@ EngineLibraryCreationResult EngineLibraryCreator::create(const std::string &dire
                 if (track.namesUnread) {
                     result.tracksWithNamesUnread++;
                 }
+                if (track.artworkUnread) {
+                    result.tracksWithArtworkUnread++;
+                }
                 createdRows.push_back({trackIndex, created.id()});
                 if (!track.artworkPath.empty()) {
                     std::error_code artEc;
