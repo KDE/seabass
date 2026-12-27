@@ -466,6 +466,124 @@ void artworkEntryCase(const fs::path &fixture, const fs::path &scratch)
     std::cout << "damaged artwork entry: the track is marked OK\n";
 }
 
+
+// The review of #508, M1: a save while a track entry is left out recorded
+// the short list, so the record forgot the track, its places and its
+// declines, and a comment that did not read was recorded as none. At the
+// next Sync with the whole list a track deleted in Engine came back
+// ticked, so did its places, and a comment cleared in Engine came back.
+// While tracks are left out, the record keeps what it knew of every track
+// not in the list; an unread comment keeps the comment recorded, and a
+// track the record did not have is not recorded with "no comment".
+void recordKeepsLeftOutCase()
+{
+    const auto stickRelative = [](const std::string &path) {
+        return path.rfind("/stick/", 0) == 0 ? path.substr(7) : std::string();
+    };
+    const auto keyOf = [](const std::string &path) { return path; };
+    const auto rb = [](const std::string &id, const std::string &relative,
+                       std::vector<domain::PlaylistMembership> playlists, const std::string &comment) {
+        domain::Track t;
+        t.format = "rekordbox";
+        t.sourceId = id;
+        t.filePath = "/stick/" + relative;
+        t.filename = relative.substr(relative.rfind('/') + 1);
+        t.title = relative;
+        t.artist = "Artist";
+        t.durationSeconds = 200.0;
+        t.fileSizeBytes = 1000;
+        t.playlists = std::move(playlists);
+        t.comment = comment;
+        return t;
+    };
+    std::vector<domain::PlaylistInfo> playlists(2);
+    playlists[0].path = playlists[0].name = "P";
+    playlists[0].id = 1;
+    playlists[0].titles = {"P"};
+    playlists[1].path = playlists[1].name = "Q";
+    playlists[1].id = 2;
+    playlists[1].titles = {"Q"};
+    const domain::Track a = rb("1", "Music/A.mp3", {{"P", 0, 1}, {"Q", 0, 2}}, "ac");
+    const domain::Track b = rb("2", "Music/B.mp3", {{"P", 1, 1}}, "");
+    const domain::Track c = rb("3", "Music/C.mp3", {}, "cc");
+    const domain::Track d = rb("4", "Music/D.mp3", {}, "dc");
+    const std::string keyA = "Music/A.mp3";
+    const std::string keyC = "Music/C.mp3";
+    const std::string keyD = "Music/D.mp3";
+    domain::RekordboxBaseline record = domain::baselineFrom({a, b, c}, playlists, 14204, stickRelative, keyOf);
+    // An earlier Sync left A's place in Q out.
+    record.declined.emplace(domain::memberItemKey(2, keyA), "declined-state");
+
+    // This export: A's entry is damaged and left out, C's and D's comments
+    // do not read; D is new.
+    domain::Track cUnread = c;
+    cUnread.comment.clear();
+    cUnread.commentUnread = true;
+    domain::Track dUnread = d;
+    dUnread.comment.clear();
+    dUnread.commentUnread = true;
+    domain::Track bShort = b;
+    bShort.playlists = {{"P", 0, 1}};
+    const domain::RekordboxBaseline next = domain::nextBaseline(&record, {bShort, cUnread, dUnread}, playlists, 15000,
+                                                                {}, {}, {}, stickRelative, keyOf, nullptr, 1);
+    assert(next.findTrack(keyA) && "the record keeps the track left out");
+    const auto *p = next.findPlaylist(1);
+    const auto *q = next.findPlaylist(2);
+    assert(p && q);
+    assert(p->members == (std::vector<std::string>{keyA, "Music/B.mp3"}) && "and its place, where it was");
+    assert(q->members == std::vector<std::string>{keyA});
+    assert(next.declined.count(domain::memberItemKey(2, keyA)) && "and what was left out of a Sync about it");
+    assert(next.findTrack(keyA)->comment == "ac");
+    assert(next.findTrack(keyC) && next.findTrack(keyC)->comment == "cc" && "an unread comment keeps the record's");
+    assert(!next.findTrack(keyD) && "a track never recorded is not recorded with no comment");
+
+    // The same with every entry read: the record is the list.
+    const domain::RekordboxBaseline whole =
+        domain::nextBaseline(&record, {bShort, c}, playlists, 15000, {}, {}, {}, stickRelative, keyOf);
+    assert(!whole.findTrack(keyA) && "a whole list records what it lists");
+
+    // The next Sync, with the whole list again. Since the last one the DJ
+    // deleted A in Engine and cleared C's comment there.
+    domain::Track bEngine = b;
+    bEngine.format = "engine";
+    bEngine.sourceId = "e2";
+    bEngine.playlists = {{"P", 0}};
+    domain::Track cEngine = c;
+    cEngine.format = "engine";
+    cEngine.sourceId = "e3";
+    cEngine.comment.clear();
+    domain::EngineUpdateInput in;
+    in.rekordbox = {a, b, c};
+    in.engine = {bEngine, cEngine};
+    in.rekordboxPlaylists = playlists;
+    in.enginePlaylists = {{"P", false, 1, {"P"}}, {"Q", false, 1, {"Q"}}};
+    in.baseline = next;
+    in.currentSequence = 15132;
+    in.stickRelativeOf = stickRelative;
+    in.pathKeyOf = keyOf;
+    in.fileExists = [](const std::string &) { return true; };
+    const auto proposal = domain::EngineUpdatePlanner::plan(in);
+    for (const auto &add : proposal.tracksToAdd) {
+        if (add.pathKey == keyA && add.header.checkedByDefault) {
+            std::cerr << "ticked: " << add.header.reasonText << "\n";
+            assert(false && "a track deleted in Engine does not come back ticked");
+        }
+    }
+    for (const auto &m : proposal.membership) {
+        if (m.pathKey == keyA && m.header.checkedByDefault) {
+            std::cerr << "ticked: " << m.playlistPath << ": " << m.header.reasonText << "\n";
+            assert(false && "nor its places");
+        }
+    }
+    for (const auto &m : proposal.metadataToEngine) {
+        if (m.pathKey == keyC && m.field == domain::MetadataEdit::Field::Comment && m.header.checkedByDefault) {
+            std::cerr << "ticked: " << m.header.reasonText << "\n";
+            assert(false && "a comment cleared in Engine does not come back ticked");
+        }
+    }
+    std::cout << "a save with a track left out: the record keeps what it knew OK\n";
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -483,6 +601,7 @@ int main(int argc, char **argv)
     syncOffersNoRemovalCase(fixture, scratch);
     syncLeavesUnreadCommentCase();
     artworkEntryCase(fixture, scratch);
+    recordKeepsLeftOutCase();
     fs::remove_all(scratch);
     return 0;
 }
