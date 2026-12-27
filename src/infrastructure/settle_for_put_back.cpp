@@ -339,6 +339,9 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
     // left empty. Asked after the new look, so no moment is between them.
     const auto settled = [&](SinceLooked *beforeWait = nullptr) {
         const auto since = ready();
+        if (beforeWait && pulled()) {
+            return PutBackPrepared::Failed;  // nobody's change
+        }
         if (beforeWait && (beforeWait->databaseWritten() || sidecarHasContent(beside(target, "-wal")))) {
             noteChangedByAnother({pathToUtf8(target)});
             failure = "could not put " + pathToUtf8(target) + " back" + lastReplaceNote();
