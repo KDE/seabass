@@ -63,6 +63,18 @@ struct CrossSourceSyncConflict
     std::string reasonText;
     // The plan's SyncPlan::positionToleranceMs, for counting a pick's cues.
     double positionToleranceMs = CueFallbackToleranceMs;
+
+    // #516: a choice between Engine's loop and a rekordbox loop on another
+    // pad (SyncPlan::cuesIfKeepBoth and its labels). labelA and labelB name
+    // each side's pick in its own words ("Replace the Loop on Pad 3"),
+    // empty for the page's usual "Use These Cues"; keepBothLabel is a third
+    // way out, empty for none, that writes cuesKeepBoth the way
+    // keepBothDirection says.
+    std::vector<CuePoint> cuesKeepBoth;
+    SyncPlan::Direction keepBothDirection = SyncPlan::Direction::None;
+    std::string labelA;
+    std::string labelB;
+    std::string keepBothLabel;
 };
 
 struct CrossSourceConflictSplit

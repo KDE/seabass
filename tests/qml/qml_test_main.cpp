@@ -6341,6 +6341,94 @@ public:
         return true;
     }
 
+    // #516: a loop and a hot cue on one pad. A ready row whose Engine
+    // loop goes onto another rekordbox pad (SyncPlan::padNote), a choice
+    // between Engine's loop and the loop on pad 3 with its own buttons and
+    // Keep Both, and the same choice with no free pad ("Keep the Pad 3
+    // Loop"). The counted lines are set by the test
+    // (setPadCountsForTesting).
+    Q_INVOKABLE bool fillWithLoopPads(QObject *controller)
+    {
+        auto *sync = qobject_cast<seabass::gui::SyncController *>(controller);
+        if (sync == nullptr) {
+            return false;
+        }
+        using namespace seabass::domain;
+        const auto hot = [](int pad, double seconds) {
+            CuePoint cue;
+            cue.kind = CuePoint::Kind::Hot;
+            cue.hotCueNumber = pad;
+            cue.positionMs = seconds * 1000.0;
+            return cue;
+        };
+        const auto loop = [&hot](int pad, double from, double to) {
+            CuePoint cue = hot(pad, from);
+            cue.isLoop = true;
+            cue.loopEndMs = to * 1000.0;
+            return cue;
+        };
+        const auto track = [](const char *format, const char *id, const char *title, std::vector<CuePoint> cues) {
+            Track t;
+            t.format = format;
+            t.sourceId = id;
+            t.title = title;
+            t.artist = "Seabass Test";
+            t.filename = std::string(title) + ".mp3";
+            t.filePath = std::string("/nonexistent/TESTSTICK/Contents/") + title + ".mp3";
+            t.durationSeconds = 300.0;
+            t.bpm = 128.0;
+            t.cues = std::move(cues);
+            return t;
+        };
+
+        SyncPlan moved;
+        moved.kind = SyncPlan::Kind::Conflict;
+        moved.direction = SyncPlan::Direction::ToA;
+        moved.reason = SyncPlan::Reason::EngineOverEmptyPad;
+        moved.match.trackA = track("rekordbox", "51", "Nachtfahrt", {hot(1, 1.0), hot(2, 1.5), hot(5, 9.0)});
+        moved.match.trackB = track("engine", "151", "Nachtfahrt", {hot(1, 1.0), hot(2, 1.5), hot(5, 9.0), loop(1, 2.268, 2.721)});
+        moved.cuesToApply = {hot(1, 1.0), hot(2, 1.5), loop(3, 2.268, 2.721), hot(5, 9.0)};
+        moved.padNote = "Pad 1 loop goes onto pad 3 in rekordbox: pad 1 holds a hot cue there.";
+
+        const auto loopChoice = [&](const char *id, const char *title, std::vector<CuePoint> rekordbox,
+                                    std::vector<CuePoint> engine, bool freePad) {
+            CrossSourceSyncConflict conflict;
+            conflict.samePair = true;
+            conflict.reason = SyncPlan::Reason::LoopOnOtherPad;
+            conflict.reasonText = freePad
+                ? "Replace the loop on pad 3 (0:05.100 to 0:09.000) with Engine DJ's loop 1 (0:20.000 to 0:22.000), "
+                  "or keep both"
+                : "Replace the loop on pad 3 (0:05.100 to 0:09.000) with Engine DJ's loop 1 (0:20.000 to 0:22.000), "
+                  "or keep the pad 3 loop: every other pad holds a cue point, so Engine DJ's loop has no pad of its own "
+                  "in rekordbox";
+            conflict.sourceA = track("rekordbox", id, title, std::move(rekordbox));
+            conflict.sourceB = track("engine", (std::string("1") + id).c_str(), title, std::move(engine));
+            conflict.target = conflict.sourceA;
+            conflict.cuesFromA = conflict.sourceA.cues;
+            conflict.cuesFromB = conflict.sourceB.cues;
+            conflict.labelA = "Replace Engine DJ's Loop 1";
+            conflict.labelB = "Replace the Loop on Pad 3";
+            conflict.keepBothLabel = freePad ? "Keep Both" : "Keep the Pad 3 Loop";
+            conflict.keepBothDirection = SyncPlan::Direction::ToB;
+            conflict.cuesKeepBoth = conflict.sourceB.cues;
+            return conflict;
+        };
+        std::vector<CuePoint> full;
+        for (int pad = 1; pad <= 8; ++pad) {
+            full.push_back(hot(pad, pad * 30.0));
+        }
+        std::vector<CuePoint> fullAndLoop = full;
+        fullAndLoop.push_back(loop(1, 20.0, 22.0));
+        std::vector<CuePoint> fullAndPad3Loop = full;
+        fullAndPad3Loop.push_back(loop(3, 5.1, 9.0));
+        std::vector<CrossSourceSyncConflict> conflicts;
+        conflicts.push_back(loopChoice("52", "Sisters", {hot(1, 1.0), loop(3, 5.1, 9.0)},
+                                       {hot(1, 1.0), loop(1, 20.0, 22.0)}, true));
+        conflicts.push_back(loopChoice("53", "Bloom", fullAndPad3Loop, fullAndLoop, false));
+        sync->plansModel()->setAnalysis({moved}, std::move(conflicts));
+        return true;
+    }
+
     // #234: fill() plus `count` ready plans whose reason is
     // StartCueOverEngine, the way SyncPlanner gives them for a 0:00 hot cue
     // on a pad where Engine holds a real one: the page's inline note above

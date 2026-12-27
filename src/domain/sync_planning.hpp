@@ -101,6 +101,20 @@ struct SyncPlan
         // (domain::engineCuesOverEmptyPads). Engine's goes onto it,
         // checked. reasonText is describeEngineCuesOverEmptyPads's.
         EngineOverEmptyPad,
+        // Engine's loop N and the other side's loop M (M != N) may be one
+        // loop that changed place, or two loops (#516): the other side's
+        // pad N holds a hot cue, so Engine's loop would have gone onto
+        // another pad, and the other side's loop M is the one Engine has
+        // no loop for. Nothing says which: replace the loop on pad M with
+        // Engine's (cuesIfAWins or cuesIfBWins, whichever writes the other
+        // side), replace Engine's loop N with the loop on pad M (the one
+        // that writes Engine), or keep both (cuesIfKeepBoth, onto Engine).
+        LoopOnOtherPad,
+        // Engine's loop sits where the other side has more than one loop
+        // it could be (#516): two loops at its place on other pads, or two
+        // loops it may have been before it changed place. Either choice
+        // keeps every loop; the DJ says which one is Engine's.
+        LoopPadUnsure,
     };
 
     Kind kind = Kind::NoCues;
@@ -129,6 +143,34 @@ struct SyncPlan
     // Engine, whatever the direction, so the page and the CLI can say so
     // (describeCuesLeftOut).
     std::vector<CuePoint> cuesLeftOut;
+
+    // Engine's loops no pad of the other side was free for (#516): the
+    // other side's pad N holds a hot cue, so Engine's loop N goes onto the
+    // first pad free in every library (domain::firstFreePad), and there was
+    // none. Never written onto the other side, never taken off Engine:
+    // every write onto Engine keeps them. padNote says what to clear.
+    std::vector<CuePoint> engineLoopsLeftOut;
+    // What happens to Engine's loops on the other side's pads, one line
+    // per track for the Sync page's row (#516): "Pad 1 loop goes onto pad
+    // 3 in rekordbox: pad 1 holds a hot cue there.", or why one was not
+    // copied and what to clear. Empty for none.
+    std::string padNote;
+    // Pads of the non-Engine side that hold a hot cue and a loop at once
+    // (#516), which a player shows only one of. Sync writes nothing for
+    // them; the page counts the tracks in one line per run.
+    int padPairs = 0;
+
+    // Reason::LoopOnOtherPad: the third way out, keeping both loops. What
+    // it writes onto Engine (direction keepBothDirection): Engine's own
+    // cues and the other side's loop on its own pad M. The next Sync puts
+    // Engine's loop N on the other side's first free pad.
+    std::vector<CuePoint> cuesIfKeepBoth;
+    Direction keepBothDirection = Direction::None;
+    // The buttons of a LoopOnOtherPad choice: choosing A, choosing B,
+    // keeping both. Empty for every other choice ("Use These Cues").
+    std::string choiceLabelA;
+    std::string choiceLabelB;
+    std::string keepBothLabel;
 };
 
 // cuesToApply without the target's own cues in the first second, which

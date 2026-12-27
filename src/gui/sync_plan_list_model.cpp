@@ -246,6 +246,8 @@ QHash<int, QByteArray> SyncPlanListModel::roleNames() const
         {AnalysisOnlyRole, "analysisOnly"},
         {AnalysisRole, "analysis"},
         {ChangedSinceChosenRole, "changedSinceChosen"},
+        {OptionLabelsRole, "optionLabels"},
+        {KeepBothLabelRole, "keepBothLabel"},
     };
 }
 

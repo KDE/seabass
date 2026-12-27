@@ -303,6 +303,12 @@ struct Track
     // wrote it, 2026-10-01 to 03, issue #59), and a DeviceLibrary row and a OneLibrary row naming the same
     // file are therefore ONE cue source: writing one writes the other.
     std::string analysisFile;
+    // The hot cue pads (1 to 8) OneLibrary's cue table holds a row on for
+    // this track, which the analysis file may lack (#516). Filled by Sync
+    // where it reads both rekordbox libraries (domain::notePadsInCueTables),
+    // so a loop Sync moves off a hot cue's pad never lands on one of them,
+    // as the pad menu's free pad rule (domain::firstFreePad) has it.
+    std::vector<int> padsTakenElsewhere;
     // What the reader found comparing that file's two generations of cue
     // list (#60) while it read the track's cues: the legacy lists a
     // player of the XDJ-RX2's generation shows, the modern ones Seabass

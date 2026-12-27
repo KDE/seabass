@@ -118,4 +118,9 @@ std::vector<CuePoint> cuesOf(const std::vector<CueTableEntry> &entries)
     return cues;
 }
 
+void notePadsInCueTables(std::vector<Track> &, std::vector<Track> &,
+                         const std::function<std::vector<CueTableEntry>(const Track &)> &)
+{
+}
+
 }  // namespace seabass::domain

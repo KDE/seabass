@@ -100,4 +100,12 @@ std::string describeCuePlaces(std::vector<CuePoint> cues);
 // The understood entries' cues.
 std::vector<CuePoint> cuesOf(const std::vector<CueTableEntry> &entries);
 
+// Track::padsTakenElsewhere for Sync (#516): every OneLibrary row gets the
+// hot cue pads its own cue table (`tableOf`) holds a row on, and every
+// DeviceLibrary row naming the same analysis file gets them too, as that
+// file is one cue source for both. A pad a table row holds is never free
+// for a loop Sync moves, whatever the analysis file says.
+void notePadsInCueTables(std::vector<Track> &deviceLibraryRows, std::vector<Track> &oneLibraryRows,
+                         const std::function<std::vector<CueTableEntry>(const Track &)> &tableOf);
+
 }  // namespace seabass::domain

@@ -304,5 +304,53 @@ int main(int argc, char **argv)
         std::cout << "case 8 (a row changed since it was chosen is not ticked again) OK\n";
     }
 
+    // #516: a ready row says where Engine's loop goes in its own words
+    // (SyncPlan::padNote), and a decision between two loops names each
+    // button and the third way out. Printing checks: they hold with
+    // asserts off too.
+    {
+        int failures = 0;
+        const auto expect = [&failures](bool ok, const std::string &what) {
+            if (!ok) {
+                std::cout << "FAILED pad notes: " << what << "\n";
+                ++failures;
+            }
+        };
+        SyncPlan moved = plan(track("engine", "e5", "Nachtfahrt", "Seabass Test", {hot(1, 1000)}),
+                              track("rekordbox", "r5", "Nachtfahrt", "Seabass Test", {hot(1, 1000)}));
+        moved.padNote = "Pad 1 loop goes onto pad 3 in rekordbox: pad 1 holds a hot cue there.";
+        SyncPlan leftOut = plan(track("engine", "e6", "Rej", "Seabass Test", {hot(1, 1000)}),
+                                track("rekordbox", "r6", "Rej", "Seabass Test", {hot(1, 1000)}));
+        leftOut.padNote = "1 loop of Engine DJ was not copied to rekordbox: every other pad holds a cue point.";
+        CrossSourceSyncConflict loops = flaschenpost();
+        loops.labelA = "Replace Engine DJ's Loop 1";
+        loops.labelB = "Replace the Loop on Pad 3";
+        loops.keepBothLabel = "Keep Both";
+        loops.keepBothDirection = SyncPlan::Direction::ToA;
+        SyncPlanListModel notes;
+        notes.setAnalysis({moved, leftOut, rej()}, {loops, flaschenpost()});
+        expect(notes.rowCount() == 5, "five rows");
+        expect(at(notes, 2, SyncPlanListModel::ReasonRole).toString()
+                   == "Pad 1 loop goes onto pad 3 in rekordbox: pad 1 holds a hot cue there.",
+               "the moved loop's ready row says where it goes: " + at(notes, 2, SyncPlanListModel::ReasonRole).toString().toStdString());
+        expect(at(notes, 3, SyncPlanListModel::ReasonRole).toString().startsWith("1 loop of Engine DJ was not copied"),
+               "the left out loop's ready row says so: " + at(notes, 3, SyncPlanListModel::ReasonRole).toString().toStdString());
+        expect(at(notes, 4, SyncPlanListModel::ReasonRole).toString().isEmpty(), "a plain ready row says nothing");
+        const QVariantList labels = at(notes, 0, SyncPlanListModel::OptionLabelsRole).toList();
+        expect(labels.size() == 2 && labels[0].toString() == "Replace Engine DJ's Loop 1"
+                   && labels[1].toString() == "Replace the Loop on Pad 3",
+               "the decision names each side's button");
+        expect(at(notes, 0, SyncPlanListModel::KeepBothLabelRole).toString() == "Keep Both", "and the third way out");
+        const QVariantList plain = at(notes, 1, SyncPlanListModel::OptionLabelsRole).toList();
+        expect(plain.size() == 2 && plain[0].toString().isEmpty() && plain[1].toString().isEmpty()
+                   && at(notes, 1, SyncPlanListModel::KeepBothLabelRole).toString().isEmpty(),
+               "a plain decision keeps \"Use These Cues\" and has no third button");
+        if (failures > 0) {
+            std::cout << failures << " pad note checks FAILED\n";
+            return 1;
+        }
+        std::cout << "case 9 (#516: the loop's own lines and buttons) OK\n";
+    }
+
     return 0;
 }

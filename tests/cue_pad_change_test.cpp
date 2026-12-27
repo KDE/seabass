@@ -52,6 +52,7 @@
 #include "gui/edit/changes/import_track_change.hpp"
 #include "gui/edit/changes/put_back_cues_change.hpp"
 #include "gui/edit/changes/reanalyse_track_change.hpp"
+#include "gui/edit/changes/sync_plan_change.hpp"
 #include "gui/edit/changes/track_field_edit_change.hpp"
 #include "gui/edit/changes/track_rows.hpp"
 #include "gui/edit/edit_session_registry.hpp"
@@ -74,6 +75,7 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/anlz_cue_codec.hpp"
 #include "infrastructure/rekordbox/anlz_file.hpp"
+#include "infrastructure/rekordbox/anlz_legacy_cue_codec.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
@@ -2979,6 +2981,206 @@ void pairRules()
     check(firstFreePad(pads, 1) == 3, "rules: a table row takes its pad");
 }
 
+// --- #516 slice 2: Sync and a loop on another pad ----------------------------
+
+// Engine's loops as the case wants them, each (start, end) in ms or none.
+void setEngineLoops(const Stick &stick, const std::map<int, std::pair<double, double>> &loops)
+{
+    auto row = djinterop::engine::load_database(pathToUtf8(stick.engine)).track_by_id(std::stoll(stick.engineId));
+    std::vector<std::optional<djinterop::loop>> loopSlots(8);
+    for (const auto &[pad, ms] : loops) {
+        loopSlots[static_cast<std::size_t>(pad - 1)] = djinterop::loop{"Loop " + std::to_string(pad), ms.first * 44.1,
+                                                                   ms.second * 44.1,
+                                                                   djinterop::pad_color{0x01, 0x02, 0x03, 0xff}};
+    }
+    row->set_loops(loopSlots);
+}
+
+// What Sync plans for DeviceLibrary against Engine, read as Sync reads them.
+domain::SyncPlan syncPlanOf(const Stick &stick)
+{
+    domain::Track a = testing::deviceLibraryRowWithCues(stick.rootUtf8(), stick.track.rekordboxId).value();
+    domain::Track b;
+    for (const domain::Track &row : infrastructure::engine::LibdjinteropEngineReader(pathToUtf8(stick.engine)).readAll()) {
+        if (row.sourceId == stick.engineId) {
+            b = row;
+        }
+    }
+    a.format = "rekordbox";
+    b.format = "engine";
+    const auto now = std::chrono::system_clock::now();
+    return domain::SyncPlanner::plan(domain::SyncMatch{a, b}, now, now);
+}
+
+std::shared_ptr<SyncPlanChange> syncChange(const Stick &stick, domain::SyncPlan plan)
+{
+    auto change = std::make_shared<SyncPlanChange>(stick.pioneerQ(), stick.engineQ(), std::move(plan), 1);
+    change->setCheckTargetAsRead(true);
+    return change;
+}
+
+std::string padsOf(const std::vector<CuePoint> &cues)
+{
+    std::string out;
+    for (const CuePoint &cue : cues) {
+        if (cue.kind == CuePoint::Kind::Hot) {
+            out += " " + std::to_string(cue.hotCueNumber) + (cue.isLoop ? "L" : "") + "@"
+                + std::to_string(std::llround(cue.positionMs));
+        }
+    }
+    return out;
+}
+
+// The loop each list of the analysis files holds on `pad`, at its place.
+void loopOnPadEverywhere(const Stick &stick, int pad, double ms, double endMs, const std::string &what)
+{
+    const PadHeld held = stick.held(pad);
+    check(held.rekordbox.newer && held.rekordbox.newer->isLoop && std::fabs(held.rekordbox.newer->positionMs - ms) < 2.0
+              && std::fabs(held.rekordbox.newer->loopEndMs - endMs) < 2.0,
+          what + ": newer players' list (.EXT) has the loop on pad " + std::to_string(pad));
+    check(held.rekordbox.older && held.rekordbox.older->isLoop && std::fabs(held.rekordbox.older->positionMs - ms) < 2.0,
+          what + ": older players' list has the loop on pad " + std::to_string(pad));
+    check(held.oneLibrary.newer && held.oneLibrary.newer->isLoop, what + ": and OneLibrary's files");
+    if (pad <= 3) {
+        bool inDat = false;
+        for (const auto &[name, bytes] : linesOf(stick.dat())) {
+            inDat = inDat || name == "PCOB pad " + std::to_string(pad);
+        }
+        check(inDat, what + ": the older list's loop is in the .DAT, with pads 1 to 3");
+    }
+}
+
+// The memory lists' end markers: the .DAT's PCOB memory list names its last
+// entry (or none), as the RX2 needs.
+void memoryListEnds(const Stick &stick, const std::string &what)
+{
+    for (const auto &section : rb::AnlzFile::readRaw(stick.dat()).sections) {
+        if (section.fourcc != Pcob || numberAt(section.rawBytes, 12) != 0) {
+            continue;
+        }
+        const std::uint32_t entries = numberAt(section.rawBytes, 18, 2);
+        const std::uint32_t last = rb::AnlzLegacyCueCodec::memoryCountOf(section.rawBytes);
+        check(entries == 0 ? last == 0xFFFFFFFFu : last == entries - 1,
+              what + ": the memory list's end marker names its last entry (" + std::to_string(last) + " of "
+                  + std::to_string(entries) + ")");
+    }
+}
+
+// 8. Engine has hot cue 1 and loop 1, rekordbox hot cue 1 alone: the Sync
+// puts Engine's loop on the first pad free everywhere in every rekordbox
+// list, never beside hot cue 1, leaves Engine as it is, settles, and Undo
+// puts every byte back. The fixture's rekordbox memory cues sit on Engine
+// pads 3 and 6 once a Sync has put them there, so that pad is 7 (#516's plan
+// said 3, from the slice 1 fixture, whose Engine had not had that Sync).
+// Then the DJ changes the loop on the player: replacing the loop on pad 7 is
+// a choice, and choosing it writes pad 7 again.
+void syncMovedLoop()
+{
+    const std::string what = "sync, moved loop";
+    const Stick stick("sync-moved-loop");
+    setEngineLoops(stick, {{4, {3352.0, 5007.0}}});
+    const domain::SyncPlan settle = syncPlanOf(stick);
+    if (settle.direction != domain::SyncPlan::Direction::None) {
+        (void)saved(stick, {syncChange(stick, settle)}, what + ", the fixture settled");
+    }
+    const domain::SyncPlan settled = syncPlanOf(stick);
+    check(!settled.needsChoice && settled.direction == domain::SyncPlan::Direction::None,
+          what + ": the fixture is settled first: " + settled.reasonText + " / Engine" + padsOf(settled.match.trackB.cues));
+
+    setEngineLoops(stick, {{1, {PairLoopMs, PairLoopEndMs}}, {4, {3352.0, 5007.0}}});
+    const domain::SyncPlan plan = syncPlanOf(stick);
+    check(!plan.needsChoice && plan.direction == domain::SyncPlan::Direction::ToA,
+          what + ": a write onto rekordbox: " + plan.reasonText + " / rekordbox" + padsOf(plan.match.trackA.cues)
+              + " / Engine" + padsOf(plan.match.trackB.cues) + " / planned" + padsOf(plan.cuesToApply));
+    check(plan.padNote.find("Pad 1 loop goes onto pad 7 in rekordbox") != std::string::npos,
+          what + ": the row says where the loop goes: " + plan.padNote);
+    const auto before = stick.contents();
+    const Lines rest = restOf(stick, 7);
+    const auto engineBefore = engineLoops(stick);
+    const std::string engineRest = stick.engineBut(0);
+    const auto result = saved(stick, {syncChange(stick, plan)}, what);
+
+    loopOnPadEverywhere(stick, 7, PairLoopMs, PairLoopEndMs, what);
+    const PadHeld one = stick.held(1);
+    check(one.rekordbox.newer && !one.rekordbox.newer->isLoop && !one.rekordbox.twice && !one.oneLibrary.twice,
+          what + ": pad 1 keeps its hot cue alone");
+    const Lines restNow = restOf(stick, 7);
+    std::string differs;
+    for (const auto &line : restNow) {
+        if (std::find(rest.begin(), rest.end(), line) == rest.end()) {
+            differs += " [" + line.first + "]";
+        }
+    }
+    for (const auto &line : rest) {
+        if (std::find(restNow.begin(), restNow.end(), line) == restNow.end()) {
+            differs += " [gone: " + line.first + "]";
+        }
+    }
+    // Each entry byte for byte; their order in a list is the writer's (the
+    // fixture's dressed lists were not in it, and nothing reads the order).
+    Lines sortedNow = restNow;
+    Lines sortedBefore = rest;
+    std::sort(sortedNow.begin(), sortedNow.end());
+    std::sort(sortedBefore.begin(), sortedBefore.end());
+    check(sortedNow == sortedBefore, what + ": every other entry and the memory lists byte for byte:" + differs);
+    memoryListEnds(stick, what);
+    bool tableRow = false;
+    for (const auto &[id, line] : pairTable(stick)) {
+        tableRow = tableRow || line.starts_with("7 2268000 2721000");
+    }
+    check(tableRow, what + ": OneLibrary's cue table has the loop as a row of kind 7");
+    check(engineLoops(stick) == engineBefore && stick.engineBut(0) == engineRest, what + ": Engine is as it was (loop 1)");
+    const domain::SyncPlan again = syncPlanOf(stick);
+    check(!again.needsChoice && again.direction == domain::SyncPlan::Direction::None,
+          what + ": a second Sync plans nothing: " + again.reasonText + " / planned" + padsOf(again.cuesToApply));
+    undone(stick, result, before, what);
+
+    // Saved again, then the loop changed on the Prime: asked, and Engine's
+    // answer replaces the loop on pad 7, twice over.
+    (void)saved(stick, {syncChange(stick, syncPlanOf(stick))}, what + ", again");
+    for (const double start : {20000.0, 30000.0}) {
+        const std::string round = what + ", changed on the player to " + std::to_string(std::llround(start));
+        setEngineLoops(stick, {{1, {start, start + 2000.0}}, {4, {3352.0, 5007.0}}});
+        const domain::SyncPlan choice = syncPlanOf(stick);
+        check(choice.needsChoice && choice.reason == domain::SyncPlan::Reason::LoopOnOtherPad,
+              round + ": a choice: " + choice.reasonText);
+        domain::SyncPlan replace = choice;
+        replace.needsChoice = false;
+        replace.direction = domain::SyncPlan::Direction::ToA;
+        replace.cuesToApply = choice.cuesIfBWins;
+        (void)saved(stick, {syncChange(stick, replace)}, round);
+        loopOnPadEverywhere(stick, 7, start, start + 2000.0, round);
+        check(!stick.held(1).rekordbox.twice && !stick.held(8).rekordbox.newer, round + ": nothing onto pads 1 or 8");
+        memoryListEnds(stick, round);
+        const domain::SyncPlan quiet = syncPlanOf(stick);
+        check(!quiet.needsChoice && quiet.direction == domain::SyncPlan::Direction::None,
+              round + ": then nothing: " + quiet.reasonText);
+    }
+}
+
+// 9. Slice 1's Move the Loop, with Engine keeping its loop 1 (as when
+// Engine did not list the track then): Sync plans nothing, and the loop
+// does not come back to pad 1. Settled first, as in 8, so Engine holds
+// pads 3 and 6 and the loop goes to pad 7.
+void moveLoopThenSync()
+{
+    const std::string what = "move the loop, then Sync";
+    const Stick stick("move-then-sync");
+    putPairOnPad1(stick);
+    const domain::SyncPlan settle = syncPlanOf(stick);
+    if (settle.direction != domain::SyncPlan::Direction::None) {
+        (void)saved(stick, {syncChange(stick, settle)}, what + ", the fixture settled");
+    }
+    check(syncPlanOf(stick).direction == domain::SyncPlan::Direction::None, what + ": the fixture is settled first");
+    (void)saved(stick, {staged(stick, split(PadEdit::Kind::MoveLoop, 1, 7))}, what);
+    setEngineLoops(stick, {{1, {PairLoopMs, PairLoopEndMs}}, {4, {3352.0, 5007.0}}});
+    const domain::SyncPlan plan = syncPlanOf(stick);
+    check(!plan.needsChoice && plan.direction == domain::SyncPlan::Direction::None,
+          what + ": nothing planned: " + plan.reasonText + " / planned" + padsOf(plan.cuesToApply));
+    check(!stick.held(1).rekordbox.twice && stick.held(7).rekordbox.newer && stick.held(7).rekordbox.newer->isLoop,
+          what + ": pad 1 holds the hot cue alone, pad 7 the loop");
+}
+
 int main(int argc, char **argv)
 {
     seabass::tests::assumeNothingElseRunning();
@@ -3036,7 +3238,9 @@ int main(int argc, char **argv)
              {"pair-not-a-pair", pairNotAPair},
              {"pair-engine-differs", pairEngineDiffers},
              {"pair-table", pairTableRows},
-             {"pair-rules", pairRules}}) {
+             {"pair-rules", pairRules},
+             {"sync-moved-loop", syncMovedLoop},
+             {"move-then-sync", moveLoopThenSync}}) {
         if (only && name != only) {
             continue;
         }

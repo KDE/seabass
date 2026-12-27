@@ -1331,6 +1331,98 @@ TestCase {
         verify(findChild(row, "rowTitle").width > 60, "the title has been squeezed out");
     }
 
+    // #516: a hot cue and a loop on one pad. A ready row says where
+    // Engine's loop goes in rekordbox; a choice between Engine's loop and
+    // the loop on pad 3 names each button and offers Keep Both, or with no
+    // free pad Keep the Pad 3 Loop; two counted lines say how many tracks
+    // have a pair on a pad and how many have a loop of Engine's left out.
+    function test_aLoopOnAnotherPadSaysWhereAndAsks() {
+        const page = openPage(1100, 720);
+        const controller = findChild(page, "syncController");
+        verify(syncPageFixture.fillWithLoopPads(controller), "the fixture did not take");
+        waitForRendering(page);
+        const list = listOf(page);
+        compare(list.count, 3, "two decisions and one ready track");
+
+        const readyNote = findChild(list.itemAtIndex(2), "rowNote");
+        verify(readyNote !== null && readyNote.visible, "the ready row says where the loop goes");
+        compare(readyNote.text, "Pad 1 loop goes onto pad 3 in rekordbox: pad 1 holds a hot cue there.");
+
+        const choice = list.itemAtIndex(0);
+        compare(findChild(choice, "rowNote").text,
+                "Replace the loop on pad 3 (0:05.100 to 0:09.000) with Engine DJ's loop 1 (0:20.000 to 0:22.000), "
+                + "or keep both");
+        choice.expanded = true;
+        waitForRendering(page);
+        const buttons = collect(choice, "useTheseCuesButton");
+        compare(buttons.length, 2, "one button on each side");
+        compare(buttons[0].text, "Replace Engine DJ's Loop 1");
+        compare(buttons[1].text, "Replace the Loop on Pad 3");
+        const keepBoth = collect(choice, "keepBothButton");
+        compare(keepBoth.length, 1, "and a third way out");
+        compare(keepBoth[0].text, "Keep Both");
+
+        const full = list.itemAtIndex(1);
+        full.expanded = true;
+        waitForRendering(page);
+        verify(findChild(full, "rowNote").text.indexOf("every other pad holds a cue point") >= 0,
+               "with no free pad the reason says why: " + findChild(full, "rowNote").text);
+        const keepPad3 = collect(full, "keepBothButton");
+        compare(keepPad3.length, 1);
+        compare(keepPad3[0].text, "Keep the Pad 3 Loop");
+
+        compare(findChild(full, "panelSentence").text,
+                "Replace the loop on pad 3 (0:05.100 to 0:09.000) with Engine DJ's loop 1 (0:20.000 to 0:22.000), "
+                + "or keep the pad 3 loop: every other pad holds a cue point, so Engine DJ's loop has no pad of its "
+                + "own in rekordbox. Replacing puts one loop in place of the other. Keep the Pad 3 Loop gives Engine "
+                + "DJ the loop on DeviceLibrary's pad as well, and Engine DJ's own loop stays off DeviceLibrary. "
+                + "Nothing is written until Save.", "the panel says the reason in full and what each way out does");
+
+        const pairs = findChild(page, "padPairsNote");
+        const leftOut = findChild(page, "loopsLeftOutNote");
+        verify(pairs !== null && leftOut !== null, "both counted lines are on the page");
+        tryCompare(pairs, "visible", false, 2000);
+        tryCompare(leftOut, "visible", false, 2000);
+        controller.setPadCountsForTesting(4, 2);
+        tryCompare(pairs, "visible", true, 2000);
+        tryCompare(leftOut, "visible", true, 2000);
+        compare(pairs.text, "4 tracks have a hot cue and a loop on one pad in rekordbox, and a player shows only one. "
+                + "Separate them in the pad's menu in Browse Library.");
+        compare(leftOut.text, "2 tracks have a loop of Engine DJ that found no free pad in rekordbox, so it was not "
+                + "copied. Clear a pad in Browse Library, then Sync again.");
+        for (const text of [pairs.text, leftOut.text, readyNote.text, keepPad3[0].text]) {
+            verify(text.indexOf("--") < 0 && text.indexOf("\u2014") < 0, "no dashes: " + text);
+        }
+        if (screenshotDir) {
+            list.positionViewAtBeginning();
+            full.expanded = false;
+            waitForRendering(page);
+            wait(100);
+            grabImage(page).save(screenshotDir + "/516-s2-loop-pads.png");
+            choice.expanded = false;
+            full.expanded = true;
+            waitForRendering(page);
+            list.positionViewAtEnd();
+            waitForRendering(page);
+            wait(100);
+            grabImage(page).save(screenshotDir + "/516-s2-no-free-pad.png");
+            full.expanded = false;
+            list.positionViewAtEnd();
+            waitForRendering(page);
+            wait(100);
+            grabImage(page).save(screenshotDir + "/516-s2-ready-row.png");
+        }
+
+        controller.setPadCountsForTesting(1, 1);
+        compare(pairs.text, "1 track has a hot cue and a loop on one pad in rekordbox, and a player shows only one. "
+                + "Separate them in the pad's menu in Browse Library.");
+        compare(leftOut.text, "1 track has a loop of Engine DJ that found no free pad in rekordbox, so it was not "
+                + "copied. Clear a pad in Browse Library, then Sync again.");
+        controller.setPadCountsForTesting(0, 0);
+        tryCompare(pairs, "visible", false, 2000);
+        tryCompare(leftOut, "visible", false, 2000);
+    }
+
     function test_screenshot() {
         if (!screenshotDir) {
             skip("SEABASS_SCREENSHOT_DIR not set");

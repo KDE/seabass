@@ -12,6 +12,7 @@
 #include <string>
 
 #include "domain/matching_policy.hpp"
+#include "domain/onelibrary_cue_table.hpp"
 #include "domain/sync_planning.hpp"
 #include "domain/track_matching.hpp"
 
@@ -31,12 +32,538 @@ Track makeTrack(std::string id, std::string filename, double duration, std::vect
     return t;
 }
 
+// #516 slice 2: Sync and a loop on another pad than Engine's. Printing
+// checks, so a build without asserts still fails: each prints FAILED with
+// its name, and main returns non-zero.
+namespace moved_loop
+{
+
+int failures = 0;
+
+void check(bool ok, const std::string &name, const std::string &what)
+{
+    if (!ok) {
+        ++failures;
+        std::cerr << "FAILED " << name << ": " << what << "\n";
+    }
+}
+
+CuePoint hot(int pad, double ms)
+{
+    CuePoint c;
+    c.kind = CuePoint::Kind::Hot;
+    c.hotCueNumber = pad;
+    c.positionMs = ms;
+    return c;
+}
+
+CuePoint loop(int pad, double ms, double endMs)
+{
+    CuePoint c = hot(pad, ms);
+    c.isLoop = true;
+    c.loopEndMs = endMs;
+    return c;
+}
+
+Track side(const std::string &format, std::vector<CuePoint> cues)
+{
+    Track t = makeTrack(format == "engine" ? "e1" : "r1", "Nachtfahrt.mp3", 240.0, std::move(cues), "Nachtfahrt",
+                        "Seabass Test");
+    t.format = format;
+    t.bpm = 128.0;
+    return t;
+}
+
+SyncPlan planOf(const Track &x, const Track &e, bool engineIsA)
+{
+    const auto now = std::chrono::system_clock::now();
+    return engineIsA ? SyncPlanner::plan(SyncMatch{e, x}, now, now) : SyncPlanner::plan(SyncMatch{x, e}, now, now);
+}
+
+// What each answer writes, named by the side it goes onto.
+const std::vector<CuePoint> &ontoX(const SyncPlan &plan, bool engineIsA)
+{
+    return engineIsA ? plan.cuesIfAWins : plan.cuesIfBWins;
+}
+const std::vector<CuePoint> &ontoE(const SyncPlan &plan, bool engineIsA)
+{
+    return engineIsA ? plan.cuesIfBWins : plan.cuesIfAWins;
+}
+SyncPlan::Direction toX(bool engineIsA)
+{
+    return engineIsA ? SyncPlan::Direction::ToB : SyncPlan::Direction::ToA;
+}
+SyncPlan::Direction toE(bool engineIsA)
+{
+    return engineIsA ? SyncPlan::Direction::ToA : SyncPlan::Direction::ToB;
+}
+
+std::vector<CuePoint> loopsOf(const std::vector<CuePoint> &cues)
+{
+    std::vector<CuePoint> out;
+    for (const CuePoint &c : cues) {
+        if (c.kind == CuePoint::Kind::Hot && c.isLoop) {
+            out.push_back(c);
+        }
+    }
+    return out;
+}
+
+bool hasLoop(const std::vector<CuePoint> &cues, int pad, double ms, double endMs)
+{
+    return std::any_of(cues.begin(), cues.end(), [&](const CuePoint &c) {
+        return c.kind == CuePoint::Kind::Hot && c.isLoop && c.hotCueNumber == pad && std::abs(c.positionMs - ms) < 1.0
+            && std::abs(c.loopEndMs - endMs) < 1.0;
+    });
+}
+
+bool loopOnPad(const std::vector<CuePoint> &cues, int pad)
+{
+    return std::any_of(cues.begin(), cues.end(), [&](const CuePoint &c) {
+        return c.kind == CuePoint::Kind::Hot && c.isLoop && c.hotCueNumber == pad;
+    });
+}
+
+bool cueOnPad(const std::vector<CuePoint> &cues, int pad)
+{
+    return std::any_of(cues.begin(), cues.end(), [&](const CuePoint &c) {
+        return c.kind == CuePoint::Kind::Hot && !c.isLoop && c.hotCueNumber == pad;
+    });
+}
+
+// A pad with a hot cue and a loop at once: what Sync must never make.
+bool anyPair(const std::vector<CuePoint> &cues)
+{
+    for (int pad = 1; pad <= 8; ++pad) {
+        if (cueOnPad(cues, pad) && loopOnPad(cues, pad)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool contains(const std::string &text, const std::string &part)
+{
+    return text.find(part) != std::string::npos;
+}
+
+std::string said(const SyncPlan &plan)
+{
+    return " (reason " + std::to_string(static_cast<int>(plan.reason)) + ", needsChoice "
+        + std::to_string(plan.needsChoice) + ", direction " + std::to_string(static_cast<int>(plan.direction))
+        + ", kind " + std::to_string(static_cast<int>(plan.kind)) + ": \"" + plan.reasonText + "\" / note \""
+        + plan.padNote + "\")";
+}
+
+bool quiet(const SyncPlan &plan)
+{
+    return !plan.needsChoice && plan.direction == SyncPlan::Direction::None;
+}
+
+// The hot cues (not loops) of a list, for comparing two plans' pads.
+std::vector<std::pair<int, long long>> hotCuesOf(const std::vector<CuePoint> &cues)
+{
+    std::vector<std::pair<int, long long>> out;
+    for (const CuePoint &c : cues) {
+        if (c.kind == CuePoint::Kind::Hot && !c.isLoop) {
+            out.emplace_back(c.hotCueNumber, std::llround(c.positionMs));
+        }
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+void run()
+{
+    for (const bool engineIsA : {false, true}) {
+        const std::string order = engineIsA ? " [Engine as A]" : " [Engine as B]";
+
+        // 1. displaced-loop-same: Engine's loop 1 is rekordbox's loop 3, at
+        // the same place: agreement, nothing written. Colour never decides.
+        {
+            const std::string name = "displaced-loop-same" + order;
+            const Track x = side("rekordbox", {hot(1, 1000.0), loop(3, 2268.0, 2721.0)});
+            const Track e = side("engine", {hot(1, 1000.0), loop(1, 2268.0, 2721.0)});
+            const SyncPlan plan = planOf(x, e, engineIsA);
+            check(plan.kind == SyncPlan::Kind::AlreadyConsistent && quiet(plan), name, "consistent" + said(plan));
+
+            Track coloured = e;
+            coloured.cues[1].color = "#FF0000";
+            Track xColoured = x;
+            xColoured.cues[1].color = "#00FF00";
+            const SyncPlan colour = planOf(xColoured, coloured, engineIsA);
+            check(colour.kind == SyncPlan::Kind::AlreadyConsistent && quiet(colour), name + " colour",
+                  "colour decides nothing" + said(colour));
+
+            // 600 ms off at the end or the start: not the same place, so a
+            // loop that may have changed place, never written over unasked.
+            Track endOff = e;
+            endOff.cues[1].loopEndMs = 3321.0;
+            const SyncPlan endPlan = planOf(x, endOff, engineIsA);
+            check(endPlan.needsChoice && endPlan.reason == SyncPlan::Reason::LoopOnOtherPad, name + " end off",
+                  "a choice" + said(endPlan));
+            check(contains(endPlan.reasonText, "0:02.721") && contains(endPlan.reasonText, "0:03.321")
+                      && contains(endPlan.reasonText, "pad 3"),
+                  name + " end off", "both ends and pad 3 named" + said(endPlan));
+            Track startOff = e;
+            startOff.cues[1].positionMs = 2868.0;
+            startOff.cues[1].loopEndMs = 3321.0;
+            const SyncPlan startPlan = planOf(x, startOff, engineIsA);
+            check(startPlan.needsChoice && startPlan.reason == SyncPlan::Reason::LoopOnOtherPad, name + " start off",
+                  "a choice" + said(startPlan));
+            check(contains(startPlan.reasonText, "0:02.268") && contains(startPlan.reasonText, "0:02.868"),
+                  name + " start off", "both places named" + said(startPlan));
+            std::cout << name << " done\n";
+        }
+
+        // 2. displaced-loop-two-candidates: the loop on rekordbox pads 3
+        // and 6: which one is Engine's is asked, both pads named, and no
+        // answer puts one loop on two pads or another number.
+        {
+            const std::string name = "displaced-loop-two-candidates" + order;
+            const Track x = side("rekordbox", {hot(1, 1000.0), loop(3, 2268.0, 2721.0), loop(6, 2268.0, 2721.0)});
+            const Track e = side("engine", {hot(1, 1000.0), loop(1, 2268.0, 2721.0)});
+            const SyncPlan plan = planOf(x, e, engineIsA);
+            check(plan.needsChoice && plan.reason == SyncPlan::Reason::LoopPadUnsure, name, "a choice" + said(plan));
+            check(contains(plan.reasonText, "pads 3 and 6"), name, "names pads 3 and 6" + said(plan));
+            check(loopsOf(ontoX(plan, engineIsA)).size() == 2 && !loopOnPad(ontoX(plan, engineIsA), 1)
+                      && !anyPair(ontoX(plan, engineIsA)),
+                  name, "Engine's answer keeps both of rekordbox's loops, none onto pad 1");
+            check(!loopOnPad(ontoE(plan, engineIsA), 3) && hasLoop(ontoE(plan, engineIsA), 1, 2268.0, 2721.0), name,
+                  "rekordbox's answer leaves Engine's loop on its own number 1, not on 3");
+            std::cout << name << " done\n";
+        }
+
+        // 3. engine-loop-onto-hot-pad: rekordbox's pad 1 holds a hot cue, so
+        // Engine's loop 1 goes onto pad 3 (pad 2 taken in Engine, pad 4 by
+        // rekordbox's loop), never onto pad 1, and the row says so.
+        {
+            const std::string name = "engine-loop-onto-hot-pad" + order;
+            const Track x = side("rekordbox", {hot(1, 1000.0), loop(4, 3352.0, 5007.0)});
+            const Track e = side("engine", {hot(1, 1000.0), hot(2, 1500.0), hot(5, 9000.0), loop(1, 2268.0, 2721.0),
+                                            loop(4, 3352.0, 5007.0)});
+            const SyncPlan plan = planOf(x, e, engineIsA);
+            check(!plan.needsChoice && plan.direction == toX(engineIsA), name, "a write onto rekordbox" + said(plan));
+            check(hasLoop(plan.cuesToApply, 3, 2268.0, 2721.0) && !loopOnPad(plan.cuesToApply, 1)
+                      && !anyPair(plan.cuesToApply),
+                  name, "loop on pad 3, none on pad 1");
+            check(contains(plan.padNote, "Pad 1 loop goes onto pad 3 in rekordbox: pad 1 holds a hot cue there."), name,
+                  "the row's line" + said(plan));
+            Track after = x;
+            after.cues = plan.cuesToApply;
+            const SyncPlan again = planOf(after, e, engineIsA);
+            check(quiet(again), name + " again", "planning again plans nothing" + said(again));
+            std::cout << name << " done\n";
+        }
+
+        // 4. engine-loop-no-free-pad: every pad holds a hot cue: the loop
+        // is left out, said, and never made a pair.
+        {
+            const std::string name = "engine-loop-no-free-pad" + order;
+            std::vector<CuePoint> pads;
+            for (int pad = 1; pad <= 8; ++pad) {
+                pads.push_back(hot(pad, pad * 1000.0));
+            }
+            const Track x = side("rekordbox", pads);
+            std::vector<CuePoint> engine = pads;
+            engine.push_back(loop(1, 20000.0, 22000.0));
+            const Track e = side("engine", engine);
+            const SyncPlan plan = planOf(x, e, engineIsA);
+            check(plan.engineLoopsLeftOut.size() == 1 && !plan.engineLoopsLeftOut.empty()
+                      && plan.engineLoopsLeftOut.front().positionMs == 20000.0,
+                  name, "the loop is left out" + said(plan));
+            check(contains(plan.padNote, "was not copied") && contains(plan.padNote, "Sync again"), name,
+                  "the left-out line says what to clear" + said(plan));
+            check(quiet(plan), name, "nothing else to write" + said(plan));
+            for (const auto *list : {&plan.cuesToApply, &plan.cuesIfAWins, &plan.cuesIfBWins}) {
+                check(!anyPair(*list), name, "no pair in any write");
+            }
+            std::cout << name << " done\n";
+        }
+
+        // Trap 1: the left-out loop is missing from what is compared, but a
+        // write onto Engine must not read that as deleted: whichever side
+        // wins, Engine keeps its loop 1.
+        {
+            const std::string name = "left-out-loop-stays-on-engine" + order;
+            std::vector<CuePoint> pads;
+            for (int pad = 1; pad <= 8; ++pad) {
+                pads.push_back(hot(pad, pad * 1000.0));
+            }
+            std::vector<CuePoint> rekordbox = pads;
+            rekordbox[1].positionMs = 2600.0;  // pad 2 differs: a choice
+            std::vector<CuePoint> engine = pads;
+            engine.push_back(loop(1, 20000.0, 22000.0));
+            const SyncPlan choice = planOf(side("rekordbox", rekordbox), side("engine", engine), engineIsA);
+            check(choice.needsChoice, name, "pad 2 asks" + said(choice));
+            check(hasLoop(ontoE(choice, engineIsA), 1, 20000.0, 22000.0), name,
+                  "rekordbox's answer keeps Engine's loop 1");
+            check(!anyPair(ontoX(choice, engineIsA)), name, "Engine's answer makes no pair");
+            // Only a memory cue Engine lacks: written onto Engine unasked,
+            // on Engine's free pad 8 (rekordbox's pad 8 is held by a row of
+            // OneLibrary's cue table, so the loop has no pad there still).
+            std::vector<CuePoint> withMemory(pads.begin(), pads.begin() + 7);
+            CuePoint memory;
+            memory.kind = CuePoint::Kind::Memory;
+            memory.positionMs = 30000.0;
+            withMemory.push_back(memory);
+            Track sevenPads = side("rekordbox", withMemory);
+            sevenPads.padsTakenElsewhere = {8};
+            std::vector<CuePoint> engineSeven(pads.begin(), pads.begin() + 7);
+            engineSeven.push_back(loop(1, 20000.0, 22000.0));
+            const SyncPlan write = planOf(sevenPads, side("engine", engineSeven), engineIsA);
+            check(write.direction == toE(engineIsA), name, "a write onto Engine" + said(write));
+            check(hasLoop(write.cuesToApply, 1, 20000.0, 22000.0), name, "the write onto Engine keeps loop 1");
+            std::cout << name << " done\n";
+        }
+
+        // Trap 2: several Engine loops at once each get their own pad, none
+        // on one another library or an earlier loop of the pass took.
+        {
+            const std::string name = "several-loops-each-their-own-pad" + order;
+            Track x = side("rekordbox", {hot(1, 1000.0), hot(2, 2000.0), hot(3, 3000.0)});
+            x.padsTakenElsewhere = {5};
+            const Track e = side("engine", {hot(1, 1000.0), hot(2, 2000.0), hot(3, 3000.0), loop(1, 20000.0, 21000.0),
+                                            loop(2, 30000.0, 31000.0), loop(3, 40000.0, 41000.0)});
+            const SyncPlan plan = planOf(x, e, engineIsA);
+            check(plan.direction == toX(engineIsA), name, "a write onto rekordbox" + said(plan));
+            check(hasLoop(plan.cuesToApply, 4, 20000.0, 21000.0) && hasLoop(plan.cuesToApply, 6, 30000.0, 31000.0)
+                      && hasLoop(plan.cuesToApply, 7, 40000.0, 41000.0),
+                  name, "loops on pads 4, 6 and 7");
+            check(!anyPair(plan.cuesToApply) && !loopOnPad(plan.cuesToApply, 5), name, "no pair, nothing on pad 5");
+            Track after = x;
+            after.cues = plan.cuesToApply;
+            const SyncPlan again = planOf(after, e, engineIsA);
+            check(quiet(again), name + " again", "planning again plans nothing" + said(again));
+            std::cout << name << " done\n";
+        }
+
+        // 5. table-row-counts: a row of OneLibrary's cue table on pad 3 that
+        // the files lack keeps pad 3 from being free.
+        {
+            const std::string name = "table-row-counts" + order;
+            Track x = side("rekordbox", {hot(1, 1000.0), loop(4, 3352.0, 5007.0)});
+            x.padsTakenElsewhere = {3};
+            const Track e = side("engine", {hot(1, 1000.0), hot(2, 1500.0), hot(5, 9000.0), loop(1, 2268.0, 2721.0),
+                                            loop(4, 3352.0, 5007.0)});
+            const SyncPlan plan = planOf(x, e, engineIsA);
+            check(hasLoop(plan.cuesToApply, 6, 2268.0, 2721.0) && !loopOnPad(plan.cuesToApply, 3), name,
+                  "the loop goes to pad 6" + said(plan));
+            std::cout << name << " done\n";
+        }
+
+        // 6. existing-pair-left-alone: rekordbox's pad 1 holds the hot cue
+        // and the loop Engine holds on 1: nothing written, the pair counted.
+        {
+            const std::string name = "existing-pair-left-alone" + order;
+            const Track x = side("rekordbox", {hot(1, 1000.0), loop(1, 2268.0, 2721.0)});
+            const Track e = side("engine", {hot(1, 1000.0), loop(1, 2268.0, 2721.0)});
+            const SyncPlan plan = planOf(x, e, engineIsA);
+            check(plan.kind == SyncPlan::Kind::AlreadyConsistent && quiet(plan), name, "consistent" + said(plan));
+            check(plan.padPairs == 1, name, "the pair counted (" + std::to_string(plan.padPairs) + ")");
+            std::cout << name << " done\n";
+        }
+
+        // Case a and the integrator's counter-case have one shape: Engine's
+        // loop 1 at 0:20.000, rekordbox's loop 3 at 0:05.100. A changed
+        // loop or two loops: asked, three ways out, none preset.
+        for (const char *what : {"displaced-loop-changed-on-engine", "unrelated-loops-on-both-sides"}) {
+            const std::string name = what + order;
+            const Track x = side("rekordbox", {hot(1, 1000.0), loop(3, 5100.0, 9000.0)});
+            Track e = side("engine", {hot(1, 1000.0), loop(1, 20000.0, 22000.0)});
+            for (int round = 0; round < 2; ++round) {
+                const std::string at = name + " round " + std::to_string(round + 1);
+                const double start = round == 0 ? 20000.0 : 30000.0;
+                e.cues[1].positionMs = start;
+                e.cues[1].loopEndMs = start + 2000.0;
+                const SyncPlan plan = planOf(x, e, engineIsA);
+                check(plan.needsChoice && plan.reason == SyncPlan::Reason::LoopOnOtherPad, at, "a choice" + said(plan));
+                check(contains(plan.reasonText, "pad 3") && contains(plan.reasonText, "0:05.100")
+                          && contains(plan.reasonText, "0:09.000") && contains(plan.reasonText, formatCuePosition(start))
+                          && contains(plan.reasonText, formatCuePosition(start + 2000.0)),
+                      at, "both places named" + said(plan));
+                // Replace in rekordbox: one loop, on pad 3, at Engine's place.
+                const std::vector<CuePoint> &replaceX = ontoX(plan, engineIsA);
+                check(loopsOf(replaceX).size() == 1 && hasLoop(replaceX, 3, start, start + 2000.0), at,
+                      "Engine's answer: one loop, on pad 3, at the new place");
+                check(cueOnPad(replaceX, 1), at, "Engine's answer keeps rekordbox's hot cue 1");
+                // Replace on Engine: Engine's loop 1 at the pad 3 loop's place.
+                const std::vector<CuePoint> &replaceE = ontoE(plan, engineIsA);
+                check(loopsOf(replaceE).size() == 1 && hasLoop(replaceE, 1, 5100.0, 9000.0), at,
+                      "rekordbox's answer: Engine's loop 1 at the pad 3 loop's place, not on 3");
+                // Keep both: onto Engine, both loops, each once.
+                check(plan.keepBothDirection == toE(engineIsA), at, "keep both writes Engine");
+                check(loopsOf(plan.cuesIfKeepBoth).size() == 2 && hasLoop(plan.cuesIfKeepBoth, 1, start, start + 2000.0)
+                          && hasLoop(plan.cuesIfKeepBoth, 3, 5100.0, 9000.0),
+                      at, "keep both: Engine keeps loop 1 and gets loop 3");
+                check(!plan.choiceLabelA.empty() && !plan.choiceLabelB.empty() && !plan.keepBothLabel.empty(), at,
+                      "every way out has its button");
+                // Replace in rekordbox, then plan again: nothing.
+                Track afterX = x;
+                afterX.cues = replaceX;
+                const SyncPlan againX = planOf(afterX, e, engineIsA);
+                check(quiet(againX), at + " after Engine's answer", "nothing planned" + said(againX));
+                // Replace on Engine, then plan again: nothing.
+                Track afterE = e;
+                afterE.cues = replaceE;
+                const SyncPlan againE = planOf(x, afterE, engineIsA);
+                check(quiet(againE), at + " after rekordbox's answer", "nothing planned" + said(againE));
+                // Keep both, then plan again: no partner question; Engine's
+                // loop goes onto the first free pad, 2, and pad 3 stays.
+                Track kept = e;
+                kept.cues = plan.cuesIfKeepBoth;
+                const SyncPlan next = planOf(x, kept, engineIsA);
+                check(next.reason != SyncPlan::Reason::LoopOnOtherPad && !next.needsChoice
+                          && next.direction == toX(engineIsA),
+                      at + " after keep both", "a write onto rekordbox, no question" + said(next));
+                check(hasLoop(next.cuesToApply, 2, start, start + 2000.0) && hasLoop(next.cuesToApply, 3, 5100.0, 9000.0)
+                          && loopsOf(next.cuesToApply).size() == 2,
+                      at + " after keep both", "the new loop on pad 2, the pad 3 loop stays");
+                Track settled = x;
+                settled.cues = next.cuesToApply;
+                const SyncPlan last = planOf(settled, kept, engineIsA);
+                check(quiet(last), at + " after keep both", "settled" + said(last));
+            }
+            std::cout << name << " done\n";
+        }
+
+        // No free pad for keeping both: the third way out keeps the pad 3
+        // loop, and the line says what to clear.
+        {
+            const std::string name = "partner-no-free-pad" + order;
+            std::vector<CuePoint> rekordbox = {hot(1, 1000.0), hot(2, 2000.0), loop(3, 5100.0, 9000.0)};
+            for (int pad = 4; pad <= 8; ++pad) {
+                rekordbox.push_back(hot(pad, pad * 1000.0));
+            }
+            std::vector<CuePoint> engine = rekordbox;
+            engine.erase(engine.begin() + 2);
+            engine.push_back(loop(1, 20000.0, 22000.0));
+            const SyncPlan plan = planOf(side("rekordbox", rekordbox), side("engine", engine), engineIsA);
+            check(plan.needsChoice && plan.reason == SyncPlan::Reason::LoopOnOtherPad, name, "a choice" + said(plan));
+            check(contains(plan.keepBothLabel, "Keep the Pad 3 Loop"), name,
+                  "the third way out keeps the pad 3 loop: " + plan.keepBothLabel);
+            check(contains(plan.reasonText, "every other pad holds a cue point"), name, "says no pad is free" + said(plan));
+            std::cout << name << " done\n";
+        }
+
+        // Case b: the hot cue on rekordbox's pad 1 is gone. Engine's loop 1
+        // and rekordbox's loop 3 are still one loop; the hot cue is planned
+        // as a deleted hot cue 1 is without any moved loop.
+        {
+            const std::string name = "displaced-loop-hot-cue-gone" + order;
+            const Track x = side("rekordbox", {loop(3, 5100.0, 9000.0)});
+            const Track e = side("engine", {hot(1, 1000.0), loop(1, 5100.0, 9000.0)});
+            const SyncPlan plan = planOf(x, e, engineIsA);
+            const SyncPlan plain = planOf(x, side("engine", {hot(1, 1000.0), loop(3, 5100.0, 9000.0)}), engineIsA);
+            check(plan.kind == plain.kind && plan.direction == plain.direction && plan.needsChoice == plain.needsChoice,
+                  name, "planned as without a moved loop" + said(plan) + " vs" + said(plain));
+            check(hotCuesOf(plan.cuesToApply) == hotCuesOf(plain.cuesToApply)
+                      && hotCuesOf(ontoX(plan, engineIsA)) == hotCuesOf(ontoX(plain, engineIsA)),
+                  name, "the same hot cue entries");
+            for (const auto *list : {&plan.cuesToApply, &ontoX(plan, engineIsA)}) {
+                check(!loopOnPad(*list, 1) && loopsOf(*list).size() <= 1, name, "no copy of the loop onto pad 1");
+            }
+            // A second candidate on pad 5: asked, no loop written twice.
+            Track two = x;
+            two.cues.push_back(loop(5, 5100.0, 9000.0));
+            const SyncPlan unsure = planOf(two, e, engineIsA);
+            check(unsure.needsChoice && unsure.reason == SyncPlan::Reason::LoopPadUnsure, name + " two candidates",
+                  "a choice" + said(unsure));
+            check(!loopOnPad(ontoX(unsure, engineIsA), 1) && !loopOnPad(ontoE(unsure, engineIsA), 3),
+                  name + " two candidates", "no loop copied onto another number");
+            std::cout << name << " done\n";
+        }
+
+        // Case c: the loop deleted on one side, planned as the same deletion
+        // without a moved loop.
+        {
+            const std::string name = "displaced-loop-gone-in-rekordbox" + order;
+            const Track x = side("rekordbox", {hot(1, 1000.0)});
+            const SyncPlan plan = planOf(x, side("engine", {hot(1, 1000.0), loop(1, 20000.0, 22000.0)}), engineIsA);
+            const SyncPlan plain = planOf(x, side("engine", {hot(1, 1000.0), loop(2, 20000.0, 22000.0)}), engineIsA);
+            check(plan.kind == plain.kind && plan.direction == plain.direction && plan.needsChoice == plain.needsChoice,
+                  name, "planned as without a moved loop" + said(plan) + " vs" + said(plain));
+            check(hasLoop(plan.cuesToApply, 2, 20000.0, 22000.0) && !anyPair(plan.cuesToApply), name,
+                  "the loop onto pad 2, the free pad, no pair on pad 1");
+            std::cout << name << " done\n";
+        }
+        {
+            const std::string name = "displaced-loop-gone-in-engine" + order;
+            const Track x = side("rekordbox", {hot(1, 1000.0), loop(3, 5100.0, 9000.0)});
+            const Track e = side("engine", {hot(1, 1000.0)});
+            const SyncPlan plan = planOf(x, e, engineIsA);
+            check(plan.kind != SyncPlan::Kind::AlreadyConsistent, name, "a loop only rekordbox has" + said(plan));
+            check(!loopOnPad(ontoE(plan, engineIsA), 1) && cueOnPad(ontoX(plan, engineIsA), 1), name,
+                  "no Engine loop 1, rekordbox's hot cue 1 stays");
+            check(hasLoop(ontoE(plan, engineIsA), 3, 5100.0, 9000.0), name, "Engine gets loop 3");
+            Track after = e;
+            after.cues = ontoE(plan, engineIsA);
+            const SyncPlan again = planOf(x, after, engineIsA);
+            check(quiet(again), name + " again", "planning again plans nothing" + said(again));
+            std::cout << name << " done\n";
+        }
+    }
+
+    // 7. pair-in-one-library-only: DeviceLibrary holds the pair, OneLibrary
+    // does not: a real difference between the two, its text names the pair.
+    {
+        const std::string name = "pair-in-one-library-only";
+        const Track a = side("rekordbox", {hot(1, 1000.0), loop(1, 2268.0, 2721.0)});
+        const Track b = side("onelibrary", {hot(1, 1000.0)});
+        const auto now = std::chrono::system_clock::now();
+        const SyncPlan plan = SyncPlanner::plan(SyncMatch{a, b}, now, now);
+        check(plan.needsChoice && plan.reason == SyncPlan::Reason::PadsDiffer, name, "PadsDiffer" + said(plan));
+        check(contains(plan.reasonText, "hot cue and a loop"), name, "names the pair" + said(plan));
+        std::cout << name << " done\n";
+    }
+
+    // Track::padsTakenElsewhere from OneLibrary's cue tables: the row's own
+    // table, and the DeviceLibrary row naming the same analysis file.
+    {
+        const std::string name = "pads-in-cue-tables";
+        Track device = side("rekordbox", {});
+        device.analysisFile = "/PIONEER/USBANLZ/P001/0001/ANLZ0000.DAT";
+        Track other = device;
+        other.analysisFile = "/PIONEER/USBANLZ/P002/0002/ANLZ0000.DAT";
+        Track row = side("onelibrary", {});
+        row.sourceId = "7";
+        row.analysisFile = device.analysisFile;
+        std::vector<Track> deviceRows{device, other};
+        std::vector<Track> rows{row};
+        notePadsInCueTables(deviceRows, rows, [](const Track &t) {
+            std::vector<CueTableEntry> table;
+            if (t.sourceId == "7") {
+                CueTableEntry entry;
+                entry.cueId = 1;
+                entry.kind = 3;
+                entry.cue = hot(3, 4000.0);
+                table.push_back(entry);
+                CueTableEntry memory;
+                memory.cueId = 2;
+                memory.kind = 0;
+                memory.cue.kind = CuePoint::Kind::Memory;
+                table.push_back(memory);
+            }
+            return table;
+        });
+        check(rows[0].padsTakenElsewhere == std::vector<int>{3}, name, "the row's own table");
+        check(deviceRows[0].padsTakenElsewhere == std::vector<int>{3}, name, "the DeviceLibrary row of that file");
+        check(deviceRows[1].padsTakenElsewhere.empty(), name, "not another file's row");
+        std::cout << name << " done\n";
+    }
+}
+
+}  // namespace moved_loop
+
 // With --enumerate (ctest sync_planning_enumeration_test) the #267
 // enumeration of small no-tempo shapes runs as well, in a test of its own.
 int main(int argc, char **argv)
 {
     const bool enumerate = argc > 1 && std::string(argv[1]) == "--enumerate";
     auto now = system_clock::now();
+    if (!enumerate) {
+        moved_loop::run();
+    }
 
     // One pad differs and the DJ is asked: whichever side wins, a cue that
     // is a rounding away stays where the side written has it. One 40 ms
@@ -984,10 +1511,13 @@ int main(int argc, char **argv)
             now, now);
         // Since 2026-10-10 OneLibrary holding no loop on a pad Engine holds
         // one on is no choice: Engine's loop goes onto OneLibrary
-        // (engineCuesOverEmptyPads).
+        // (engineCuesOverEmptyPads). Since #516 not beside OneLibrary's hot
+        // cue 1, which a player would show alone, but onto pad 3, the first
+        // pad free in both.
         assert(!roam.needsChoice && roam.reason == SyncPlan::Reason::EngineOverEmptyPad);
         assert(roam.direction == SyncPlan::Direction::ToB);
-        assert(roam.reasonText == "OneLibrary has no loop on pad 1; Engine DJ's loop at 0:23.051 goes back");
+        assert(roam.reasonText == "OneLibrary has nothing on pad 3; Engine DJ's loop at 0:23.051 goes back");
+        assert(roam.padNote == "Pad 1 loop goes onto pad 3 in OneLibrary: pad 1 holds a hot cue there.");
 
         // A loop and a cue at different starts name both.
         CuePoint lateLoop = hot(2, 30040.0);
@@ -1795,8 +2325,11 @@ int main(int argc, char **argv)
              "rekordbox has nothing on pad 3; Engine DJ's loop at 1:07.751 goes back"},
             {{hot(1, 10000.0), loopAt(3, 67751.0, 69686.0)}, {hot(1, 10000.0), hot(3, 67751.0), loopAt(3, 67751.0, 69686.0)},
              "rekordbox has no cue on pad 3; Engine DJ's cue at 1:07.751 goes back"},
+            // Since #516 Engine's loop 3 does not land beside rekordbox's
+            // hot cue 3 (a player shows one of the two) but on pad 2, the
+            // first pad free in both.
             {{hot(1, 10000.0), hot(3, 67751.0)}, {hot(1, 10000.0), hot(3, 67751.0), loopAt(3, 67751.0, 69686.0)},
-             "rekordbox has no loop on pad 3; Engine DJ's loop at 1:07.751 goes back"},
+             "rekordbox has nothing on pad 2; Engine DJ's loop at 1:07.751 goes back"},
         };
         for (const Case &c : cases) {
             const Track r = side("rekordbox", 124.0, c.rekordbox);
@@ -2840,7 +3373,9 @@ int main(int argc, char **argv)
             return std::string();
         };
         assert(colourOf(2, false) == "#00FF00");
-        assert(colourOf(2, true) == "#EF8130" && "an added loop keeps its own colour");
+        // Since #516 not beside rekordbox's hot cue 2 but on pad 5, the
+        // first pad free in both.
+        assert(colourOf(5, true) == "#EF8130" && "an added loop keeps its own colour");
         assert(colourOf(3, true) == "#00FF00" && "a loop in the cue's place takes its colour");
         assert(colourOf(4, false) == "#24FF8C" && "a cue in the loop's place takes its colour");
     }
@@ -2910,6 +3445,10 @@ int main(int argc, char **argv)
     }
     std::cout << "case (Engine's shade of the pad's colour is not carried back) OK\n";
 
+    if (moved_loop::failures > 0) {
+        std::cerr << moved_loop::failures << " moved loop checks FAILED\n";
+        return 1;
+    }
     std::cout << "all cases passed\n";
     return 0;
 }

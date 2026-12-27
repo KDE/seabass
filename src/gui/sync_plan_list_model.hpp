@@ -147,7 +147,8 @@ public:
         StagedDescriptionRole,
         // A decision: why it needs one (CrossSourceSyncConflict::reasonText),
         // and on a second line the cues a pick writing Engine leaves off it.
-        // Empty on a ready track.
+        // On a ready track what happens to Engine's loops on rekordbox's
+        // pads (SyncPlan::padNote, #516), mostly empty.
         ReasonRole,
         // A ready track whose cues are already in step and that gets only
         // rekordbox's analysis (SyncAnalysisOnlyTrack).
@@ -160,6 +161,11 @@ public:
         // changed since it was chosen (#425): not ticked, and Select All
         // leaves it out, until it is ticked, or its side picked, again.
         ChangedSinceChosenRole,
+        // #516: on a decision, what each side's button says (two strings,
+        // empty for "Use These Cues"), and the third button's text, empty
+        // for none (CrossSourceSyncConflict::labelA, labelB, keepBothLabel).
+        OptionLabelsRole,
+        KeepBothLabelRole,
     };
 
     explicit SyncPlanListModel(QObject *parent = nullptr);

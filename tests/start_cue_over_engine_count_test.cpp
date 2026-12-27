@@ -126,6 +126,58 @@ void testSyncControllerCount()
     std::cout << "case (setting off: the count is 0) OK\n";
 }
 
+// #516: the page's two counted lines come from every plan of the scan, the
+// quiet ones too: a track whose rekordbox copy has a hot cue and a loop on
+// pad 1 (in step with Engine, so no row), and one with a loop of Engine's
+// that finds no free pad. Printing checks.
+int testPadCounts()
+{
+    int failures = 0;
+    const auto expect = [&failures](bool ok, const std::string &what) {
+        if (!ok) {
+            std::cout << "FAILED pad counts: " << what << "\n";
+            ++failures;
+        }
+    };
+    const auto loop = [](int pad, double from, double to) {
+        CuePoint cue = hot(pad, from);
+        cue.isLoop = true;
+        cue.loopEndMs = to;
+        return cue;
+    };
+    const auto now = std::chrono::system_clock::now();
+    std::vector<CuePoint> full;
+    for (int pad = 1; pad <= 8; ++pad) {
+        full.push_back(hot(pad, pad * 10000.0));
+    }
+    std::vector<CuePoint> fullAndLoop = full;
+    fullAndLoop.push_back(loop(1, 95000.0, 97000.0));
+    std::vector<SyncPlan> plans = {
+        SyncPlanner::plan(SyncMatch{side("rekordbox", "r1", 124.0, {hot(1, 10000.0), loop(1, 20000.0, 22000.0)}),
+                                    side("engine", "e1", 124.0, {hot(1, 10000.0), loop(1, 20000.0, 22000.0)})},
+                          now, now),
+        SyncPlanner::plan(SyncMatch{side("rekordbox", "r2", 124.0, full), side("engine", "e2", 124.0, fullAndLoop)}, now,
+                          now),
+        SyncPlanner::plan(SyncMatch{side("rekordbox", "r3", 124.0, {hot(1, 10000.0)}),
+                                    side("engine", "e3", 124.0, {hot(1, 10000.0)})},
+                          now, now),
+    };
+    SyncController controller;
+    controller.notePadCounts(plans);
+    expect(controller.padPairTrackCount() == 1, "one track with a pair: " + std::to_string(controller.padPairTrackCount()));
+    expect(controller.loopsLeftOutTrackCount() == 1,
+           "one track with a loop left out: " + std::to_string(controller.loopsLeftOutTrackCount()));
+    expect(controller.property("padPairTrackCount").toInt() == controller.padPairTrackCount()
+               && controller.property("loopsLeftOutTrackCount").toInt() == controller.loopsLeftOutTrackCount(),
+           "the page reads them as properties");
+    controller.notePadCounts({});
+    expect(controller.padPairTrackCount() == 0 && controller.loopsLeftOutTrackCount() == 0, "a scan of nothing counts 0");
+    if (failures == 0) {
+        std::cout << "case (#516: pairs and loops left out counted over every plan) OK\n";
+    }
+    return failures;
+}
+
 // The export page's count, planned by the real EngineUpdatePlanner. One
 // stick, two tracks: A's export dropped pad 2 (Seabass had synced it, so
 // it is restored) and put a 0:00 cue on pad 3 over Engine's real cue there
@@ -265,6 +317,10 @@ int main(int argc, char **argv)
     QCoreApplication app(argc, argv);
     testSyncControllerCount();
     testExportControllerCount();
+    if (const int failures = testPadCounts(); failures > 0) {
+        std::cout << failures << " pad count checks FAILED\n";
+        return 1;
+    }
     std::cout << "all cases OK\n";
     return 0;
 }

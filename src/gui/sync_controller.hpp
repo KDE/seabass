@@ -86,6 +86,11 @@ struct SyncTaskResult
     bool analysisCheckFailed = false;
     // The tracks left alone for their unread cues (#263).
     std::vector<domain::Track> unreadCues;
+    // #516, over every plan, the quiet ones too: tracks with a hot cue and
+    // a loop on one rekordbox pad, and tracks with a loop of Engine's no
+    // rekordbox pad was free for.
+    int padPairTracks = 0;
+    int loopsLeftOutTracks = 0;
     // Matched tracks whose cues are a few milliseconds off on
     // one side (#121, domain::findCueOffsets): rekordbox and Engine rows
     // only, MP3s whose lead-in was read, with the stick's log as evidence.
@@ -170,6 +175,13 @@ class SyncController : public StagedCueEditController
     // unticked row still counts, and a track that needs a decision is
     // left out (its plan carries no such reason).
     Q_PROPERTY(int startCueOverEngineCount READ startCueOverEngineCount NOTIFY listChanged)
+    // #516, counted over every plan of the scan, the quiet ones too:
+    // tracks whose rekordbox copy has a hot cue and a loop on one pad
+    // (SyncPlan::padPairs), and tracks with a loop of Engine's that found
+    // no free pad in rekordbox (SyncPlan::engineLoopsLeftOut). The page's
+    // two counted lines above the list.
+    Q_PROPERTY(int padPairTrackCount READ padPairTrackCount NOTIFY listChanged)
+    Q_PROPERTY(int loopsLeftOutTrackCount READ loopsLeftOutTrackCount NOTIFY listChanged)
     // With an analysis switch on: "Beat grids and waveforms could not be
     // checked for N tracks." when the preview failed for some tracks, or
     // "... could not be checked." when it failed as a whole; empty when
@@ -211,6 +223,10 @@ public:
     bool importMarkStaged() const { return m_importMarkStaged; }
     int analysisOnlyCount() const { return m_model.analysisOnlyCount(); }
     int startCueOverEngineCount() const;
+    int padPairTrackCount() const { return m_padPairTracks; }
+    int loopsLeftOutTrackCount() const { return m_loopsLeftOutTracks; }
+    // The two counts from every plan a scan made (actionable or not).
+    void notePadCounts(const std::vector<domain::SyncPlan> &everyPlan);
     QString analysisUncheckedText() const;
     QString unreadCuesText() const { return m_unreadCuesText; }
     CueOffsetListModel *cueOffsetsModel() { return &m_cueOffsets; }
@@ -290,6 +306,11 @@ public:
     // leaves the list. useSourceA selects CrossSourceSyncConflict::
     // sourceA/cuesFromA when true, sourceB/cuesFromB when false.
     Q_INVOKABLE void resolveConflict(int conflictIndex, bool useSourceA);
+    // #516: the decision's third way out (CrossSourceSyncConflict::
+    // keepBothLabel), staged like a side picked: cuesKeepBoth written the
+    // way keepBothDirection says.
+    Q_INVOKABLE void keepBoth(int conflictIndex);
+    Q_INVOKABLE void setPadCountsForTesting(int pairTracks, int loopsLeftOutTracks);
 
 signals:
     void analysisChanged();
@@ -316,6 +337,9 @@ private:
     // switches, read once by a caller staging many; null reads them here.
     // `staged`, when given, says whether the change was staged.
     bool stagePlan(int index, const SyncAnalysisStaging *staging = nullptr, bool *staged = nullptr);
+    // A decision's plan, appended and staged; the decision leaves the list
+    // once it is staged (resolveConflict, keepBoth).
+    void stageDecision(int conflictIndex, domain::SyncPlan plan);
     bool wouldStage(int planIndex, bool matchingSearchOnly) const;
     // Stages the analysis-only plan at `index` (SyncPlanListModel::
     // isAnalysisOnly) as a SyncAnalysisChange of its own, counted as one
@@ -374,6 +398,8 @@ private:
     bool m_analysedGrids = false;
     bool m_analysedWaveforms = false;
     int m_analysisUnchecked = 0;
+    int m_padPairTracks = 0;
+    int m_loopsLeftOutTracks = 0;
     QStringList m_gridsLeftOut;
     QStringList m_gridsNotCompared;
     bool m_analysisCheckFailed = false;

@@ -1243,6 +1243,22 @@ int SyncController::startCueOverEngineCount() const
     return count;
 }
 
+void SyncController::notePadCounts(const std::vector<SyncPlan> &everyPlan)
+{
+    (void)everyPlan;  // #516 stub
+}
+
+void SyncController::setPadCountsForTesting(int pairTracks, int loopsLeftOutTracks)
+{
+    (void)pairTracks;  // #516 stub
+    (void)loopsLeftOutTracks;
+}
+
+void SyncController::keepBoth(int conflictIndex)
+{
+    (void)conflictIndex;  // #516 stub
+}
+
 void SyncController::setAnalysisUncheckedForTesting(int tracks, bool wholeCheckFailed)
 {
     m_analysisUnchecked = tracks;
