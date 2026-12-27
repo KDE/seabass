@@ -281,7 +281,15 @@ void realStage(LibraryCatalogCache::Detail stage, const std::string &format, con
             leadIns.emplace(infrastructure::paths::stickRootForCatalogPath(path), noProbe);
             engine->setLeadInSource([&leadIns](const std::string &file) { return leadIns->leadInByPathOf(file); });
         }
+        // A damaged export.pdb entry (#508): the pass reads past it and
+        // the entry carries what was left out. Who takes the list whole
+        // stops with it there (stagedTracksFor()).
+        auto *rekordbox = dynamic_cast<infrastructure::rekordbox::KaitaiRekordboxReader *>(reader.get());
+        if (rekordbox != nullptr) {
+            rekordbox->setTolerateDamagedEntries(true);
+        }
         tracks = reader->readTracks();
+        notes.damage = rekordbox != nullptr ? rekordbox->damage() : domain::CatalogDamage{};
         // Every GUI scan goes through here, so this is the one place the
         // lengths neither catalog recorded get filled in -- duplicate
         // detection needs them to tell a radio edit from an extended mix,
@@ -821,17 +829,21 @@ std::vector<domain::Track> LibraryCatalogCache::tracksFor(const std::string &for
     return stagedTracksFor(format, path, detail, progress, std::move(cancel)).tracks;
 }
 
-LibraryCatalogCache::StagedTracks LibraryCatalogCache::stagedTracksAllowingDamage(
-    const std::string &format, const std::string &path, Detail detail, application::ProgressReporter &progress,
-    application::CancellationToken cancel)
-{
-    return stagedTracksFor(format, path, detail, progress, std::move(cancel));
-}
-
 LibraryCatalogCache::StagedTracks LibraryCatalogCache::stagedTracksFor(const std::string &format,
                                                                        const std::string &path, Detail detail,
                                                                        application::ProgressReporter &progress,
                                                                        application::CancellationToken cancel)
+{
+    StagedTracks read = stagedTracksAllowingDamage(format, path, detail, progress, std::move(cancel));
+    if (read.damage.any()) {
+        throw domain::CatalogDamaged(read.damage);
+    }
+    return read;
+}
+
+LibraryCatalogCache::StagedTracks LibraryCatalogCache::stagedTracksAllowingDamage(
+    const std::string &format, const std::string &path, Detail detail, application::ProgressReporter &progress,
+    application::CancellationToken cancel)
 {
     for (;;) {
         application::CancellationToken yield;
@@ -922,7 +934,8 @@ LibraryCatalogCache::StagedTracks LibraryCatalogCache::stagedTracksOnce(const st
         if (fresh && entry.stage >= wanted) {
             // The stage with the tracks, under this one lock.
             return {entry.tracks,
-                    cuesVouchedFor ? detailOf(entry.stage) : std::min(detailOf(entry.stage), Detail::Tracks)};
+                    cuesVouchedFor ? detailOf(entry.stage) : std::min(detailOf(entry.stage), Detail::Tracks),
+                    entry.notes.damage};
         }
         if (entry.passInFlight == 0 && !entry.refreshing && !holdAsked) {
             // A read of the stick, so it waits for a save that writes it,
@@ -1101,7 +1114,7 @@ LibraryCatalogCache::StagedTracks LibraryCatalogCache::stagedTracksOnce(const st
         }
         have = next;
     }
-    return {std::move(work), detailOf(have)};
+    return {std::move(work), detailOf(have), std::move(notes.damage)};
 }
 
 void LibraryCatalogCache::prefetch(const std::string &format, const std::string &path)
