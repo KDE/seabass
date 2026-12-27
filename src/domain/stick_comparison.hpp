@@ -32,6 +32,11 @@ struct ComparedRow
     std::string comment;
     std::string genre;
     bool genreUnread = false;  // Track::genreUnread: `genre` says nothing
+    std::string title;
+    std::string artist;
+    std::string album;
+    std::string key;
+    bool namesUnread = false;  // Track::namesUnread: the last three say nothing
     std::vector<CuePoint> cues;
     // The cues are not known: damaged, or placed at a guessed rate.
     bool cuesUnread = false;
@@ -52,6 +57,8 @@ struct ComparedPlaylist
     std::vector<std::string> members;  // places, in order
     // A track in it could not be read, or its place not told.
     bool membersUnread = false;
+    // It has streaming tracks too: no files, so they are not in `members`.
+    bool someStreaming = false;
 };
 
 struct ComparedLibrary
@@ -191,6 +198,19 @@ struct StickDifference
     bool ticked() const { return verdict == Verdict::TakeFromA && !declinedBefore; }
 };
 
+// What the two have otherwise and no update can bring in line yet. It is
+// told so that nobody takes the two for alike, and is in no note.
+struct ToldOnly
+{
+    enum class What { Title, Artist, Album, Key };
+    What what = What::Title;
+    std::string format;
+    std::string placeOnA;
+    std::string placeOnB;
+    std::string onA;
+    std::string onB;
+};
+
 // What nothing can be said about. Never shown as a change.
 struct NotCompared
 {
@@ -212,6 +232,10 @@ struct NotCompared
         TwoPlaylists,       // of one name in one folder
         FolderAndPlaylist,  // a folder on one stick, a playlist on the other
         MembersUnread,
+        RowsUnplaced,     // tracks whose path cannot be read, or is off the stick: how many
+                          // and which is not known, so once a library
+        NamesUnread,      // the artist, album or key
+        StreamingTracks,  // in this playlist; the rest of it is compared
     };
     Reason reason = Reason::LibraryUnreadable;
     std::string format;
@@ -223,6 +247,7 @@ struct NotCompared
 struct StickComparison
 {
     std::vector<StickDifference> differences;
+    std::vector<ToldOnly> toldOnly;
     std::vector<NotCompared> notCompared;
     // The next note: `note` with everything the two sticks now have alike.
     // After a save it is taken from a comparison of what was read back.

@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "domain/track.hpp"
 #include "gui/edit/sticks_compared.hpp"
 
 namespace seabass::gui
@@ -31,12 +32,23 @@ struct BackupUpdateRow
     bool ticked = false;
     // The DJ said no to it the last time.
     bool declinedBefore = false;
+
+    // To show and play a track: from the main stick if it is there.
+    bool onMain = false;
+    std::string artworkPath;
+    std::string format;     // a library that has it, and its row there
+    std::string sourceId;
+    std::string filePath;   // empty when it cannot be played
+    std::vector<domain::CuePoint> cues;
+    // The covers a playlist's thumbnail is made of, at most four.
+    std::vector<std::string> covers;
 };
 
 struct BackupUpdateGroup
 {
     // In the order shown: a question first, what is only told last.
-    enum class Kind { Ask, NewTracks, Playlists, Cues, Analysis, Details, Removed, BackupsOwn };
+    // ToldOnly: what an update cannot bring in line yet.
+    enum class Kind { Ask, NewTracks, Playlists, Cues, Analysis, Details, Removed, ToldOnly, BackupsOwn };
 
     Kind kind = Kind::Ask;
     std::vector<BackupUpdateRow> rows;
@@ -59,7 +71,8 @@ struct BackupUpdateOverview
     // It has a note that is not used, and why; empty otherwise.
     std::string noteTrouble;
 
-    // The two are alike in all that could be compared.
+    // The two are alike in all that could be compared. `notCompared` has
+    // what could not.
     bool nothingToDo() const { return groups.empty(); }
 };
 

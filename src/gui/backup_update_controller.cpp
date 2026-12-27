@@ -4,16 +4,19 @@
 
 #include "gui/backup_update_controller.hpp"
 
-#include <QVariantList>
+#include <QVariantMap>
 
 #include <algorithm>
 #include <utility>
 
 #include "application/path_key.hpp"
 #include "application/stick_identity.hpp"
+#include "gui/cue_variants.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/sticks_compared.hpp"
+#include "gui/local_file_url.hpp"
 #include "gui/main_thread_shared.hpp"
+#include "gui/playlist_thumbnail_provider.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/qt_progress_reporter.hpp"
 #include "gui/stick_path.hpp"
@@ -42,6 +45,8 @@ QString nameOf(BackupUpdateGroup::Kind kind)
         return QStringLiteral("details");
     case BackupUpdateGroup::Kind::Removed:
         return QStringLiteral("removed");
+    case BackupUpdateGroup::Kind::ToldOnly:
+        return QStringLiteral("toldOnly");
     case BackupUpdateGroup::Kind::BackupsOwn:
         return QStringLiteral("backupsOwn");
     }
@@ -75,6 +80,16 @@ QStringList textsOf(const std::vector<std::string> &texts, std::size_t most)
         list << QStringLiteral("and %1 more").arg(texts.size() - most);
     }
     return list;
+}
+
+QString thumbnailOf(const std::vector<std::string> &covers)
+{
+    QStringList urls;
+    for (const std::string &cover : covers) {
+        urls << toLocalFileUrl(cover);
+    }
+    const QString id = PlaylistThumbnailProvider::idForCovers(urls);
+    return id.isEmpty() ? QString() : QStringLiteral("image://playlist-thumb/") + id;
 }
 
 // A doubt can be about every track of a stick.
@@ -148,6 +163,14 @@ QVariant BackupUpdateListModel::data(const QModelIndex &index, int role) const
         return textsOf(row.libraries, row.libraries.size());
     case DeclinedBeforeRole:
         return row.declinedBefore;
+    case ArtworkRole:
+        return row.about == BackupUpdateRow::About::Playlist ? thumbnailOf(row.covers) : toLocalFileUrl(row.artworkPath);
+    case PlayRole:
+        return QVariantMap{{QStringLiteral("onMain"), row.onMain},
+                           {QStringLiteral("format"), QString::fromStdString(row.format)},
+                           {QStringLiteral("sourceId"), QString::fromStdString(row.sourceId)},
+                           {QStringLiteral("filePath"), QString::fromStdString(row.filePath)},
+                           {QStringLiteral("cues"), cuesToVariant(row.cues)}};
     }
     return {};
 }
@@ -165,6 +188,8 @@ QHash<int, QByteArray> BackupUpdateListModel::roleNames() const
         {LinesRole, "lines"},
         {LibrariesRole, "libraries"},
         {DeclinedBeforeRole, "declinedBefore"},
+        {ArtworkRole, "artwork"},
+        {PlayRole, "play"},
     };
 }
 
@@ -245,7 +270,7 @@ void BackupUpdateController::compare(const QString &mainRekordbox, const QString
     }
     auto *registry = EditSessionRegistry::instance();
     for (const auto &[library, root] : {std::pair(mainLibrary, mainRoot), std::pair(backupLibrary, backupRoot)}) {
-        const QString refusal = registry->copyFromRefusal(registry->libraryIdForPath(library), root);
+        const QString refusal = registry->compareRefusal(registry->libraryIdForPath(library), root);
         if (!refusal.isEmpty()) {
             setErrorMessage(refusal);
             return;
@@ -254,6 +279,12 @@ void BackupUpdateController::compare(const QString &mainRekordbox, const QString
     // Held by the worker too: it goes once nothing reads the sticks.
     m_readMark = registry->holdLibraryReads(QStringList{mainRoot, backupRoot}, QString(), QString(), QString(),
                                             EditSessionRegistry::LibraryReader::BackupCompare);
+    // The strong id tells whether it is still the same two sticks at the end:
+    // one pulled and another put in its place reads like a changed one.
+    const auto idsNow = [mainRoot, backupRoot] {
+        auto *sticks = EditSessionRegistry::instance();
+        return std::pair(sticks->strongStickIdentityAt(mainRoot), sticks->strongStickIdentityAt(backupRoot));
+    };
     auto reporter = makeReporter();
     m_scan.restartOnSticks(
         mainLibrary + QLatin1Char('\n') + backupLibrary, QStringList{mainRoot, backupRoot},
@@ -263,8 +294,12 @@ void BackupUpdateController::compare(const QString &mainRekordbox, const QString
             return backupUpdateOverview(compareTwoSticks(mainPath, mainStick, backupPath, backupStick, *reporter, cancel));
         },
         {
-            [this](BackupUpdateOverview &&overview) {
+            [this, idsNow, before = idsNow()](BackupUpdateOverview &&overview) {
                 m_readMark.reset();
+                if (idsNow() != before) {
+                    setErrorMessage(QStringLiteral("One of the sticks was removed while it was being read. Compare again."));
+                    return;
+                }
                 setOverview(std::move(overview), true);
             },
             [this](const QString &message) {

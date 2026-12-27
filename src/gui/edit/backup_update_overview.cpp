@@ -27,6 +27,7 @@ using About = BackupUpdateRow::About;
 using Group = BackupUpdateGroup::Kind;
 using domain::NotCompared;
 using domain::StickDifference;
+using domain::ToldOnly;
 using Kind = StickDifference::Kind;
 using Verdict = StickDifference::Verdict;
 
@@ -67,7 +68,7 @@ std::string cueLine(const StickDifference &one)
 {
     const domain::CuePoint &cue = one.cueOnA ? *one.cueOnA : *one.cueOnB;
     const std::string name = one.kind == Kind::HotCue && cue.hotCueNumber > 0
-        ? std::string("Hot cue ") + static_cast<char>('A' + cue.hotCueNumber - 1)
+        ? "Hot cue " + std::to_string(cue.hotCueNumber)
         : one.kind == Kind::HotCue ? std::string("Hot cue") : std::string("Memory cue");
     if (one.cueOnA && one.cueOnB) {
         return name + ": " + cueText(*one.cueOnA) + " on the main stick, " + cueText(*one.cueOnB) + " on the backup stick";
@@ -78,6 +79,11 @@ std::string cueLine(const StickDifference &one)
 std::string quoted(const std::string &text)
 {
     return text.empty() ? "none" : "\"" + text + "\"";
+}
+
+std::string bothText(const std::string &what, const std::string &onMain, const std::string &onBackup)
+{
+    return what + ": " + onMain + " on the main stick, " + onBackup + " on the backup stick";
 }
 
 std::string starsText(const std::optional<int> &rating)
@@ -190,6 +196,9 @@ public:
         for (const StickDifference &one : m_compared.comparison.differences) {
             add(one);
         }
+        for (const ToldOnly &one : m_compared.comparison.toldOnly) {
+            add(one);
+        }
         BackupUpdateOverview overview;
         for (auto &[key, row] : m_rows) {
             finish(row);
@@ -259,17 +268,11 @@ private:
         row.allTicked = row.allTicked && one.ticked();
         if (ofPlaylist) {
             shown.title = pathText(one.titles.empty() ? one.titlesOnB : one.titles);
+            if (shown.covers.empty()) {
+                takeCovers(one, shown.covers);
+            }
         } else {
-            const domain::Track *file = m_main.fileAt(one.placeOnA);
-            if (file == nullptr) {
-                file = m_backup.fileAt(one.placeOnB);
-            }
-            if (file != nullptr && !file->title.empty()) {
-                shown.title = file->title;
-                shown.artist = file->artist;
-            } else {
-                shown.title = nameOf(one.placeOnA, one.placeOnB);
-            }
+            takeTrack(one.placeOnA, one.placeOnB, shown);
         }
         if (one.kind == Kind::Member) {
             const bool onMain = hasMember(m_main, one, one.titles, one.placeOnA);
@@ -281,11 +284,98 @@ private:
             shown.lines.push_back(line);
         }
         if (one.partlyReadOnA) {
-            const std::string partly = "The main stick's could not be read in full.";
+            const std::string partly = one.kind == Kind::Playlist ? "Some of its tracks are left out."
+                                                                 : "The main stick's could not be read in full.";
             if (std::find(shown.lines.begin(), shown.lines.end(), partly) == shown.lines.end()) {
                 shown.lines.push_back(partly);
             }
         }
+    }
+
+    void add(const ToldOnly &one)
+    {
+        Row &row = m_rows[{Group::ToldOnly, About::Details, "B" + one.placeOnB}];
+        row.shown.about = About::Details;
+        row.formats.insert(one.format);
+        row.allTicked = false;
+        takeTrack(one.placeOnA, one.placeOnB, row.shown);
+        const char *what = "Title";
+        switch (one.what) {
+        case ToldOnly::What::Title:
+            break;
+        case ToldOnly::What::Artist:
+            what = "Artist";
+            break;
+        case ToldOnly::What::Album:
+            what = "Album";
+            break;
+        case ToldOnly::What::Key:
+            what = "Key";
+            break;
+        }
+        const std::string line = bothText(what, quoted(one.onA), quoted(one.onB));
+        if (std::find(row.shown.lines.begin(), row.shown.lines.end(), line) == row.shown.lines.end()) {
+            row.shown.lines.push_back(line);
+        }
+    }
+
+    // The track's name, cover and what the player needs.
+    void takeTrack(const std::string &placeOnA, const std::string &placeOnB, BackupUpdateRow &shown) const
+    {
+        const domain::Track *file = m_main.fileAt(placeOnA);
+        shown.onMain = file != nullptr;
+        if (file == nullptr) {
+            file = m_backup.fileAt(placeOnB);
+        }
+        if (file == nullptr || file->title.empty()) {
+            shown.title = nameOf(placeOnA, placeOnB);
+        } else {
+            shown.title = file->title;
+            shown.artist = file->artist;
+        }
+        if (file == nullptr) {
+            return;
+        }
+        const std::string &place = shown.onMain ? placeOnA : placeOnB;
+        shown.artworkPath = file->artworkPath;
+        shown.format = file->format;
+        shown.sourceId = file->sourceId;
+        const bool doubt = (shown.onMain ? m_compared.main : m_compared.backup).inDoubt.contains(place);
+        shown.filePath = doubt ? std::string() : file->filePath;
+        if (const domain::ComparedRow *row = (shown.onMain ? m_main : m_backup).rowAt(file->format, place)) {
+            shown.cues = row->cues;
+        }
+    }
+
+    // Of the playlist's first tracks that have one, as Browse does it.
+    void takeCovers(const StickDifference &one, std::vector<std::string> &covers) const
+    {
+        const Stick *stick = &m_main;
+        const domain::ComparedPlaylist *playlist = m_main.playlist(one.format, one.titles);
+        if (playlist == nullptr) {
+            stick = &m_backup;
+            playlist = m_backup.playlist(one.format, one.titles.empty() ? one.titlesOnB : one.titles);
+        }
+        if (playlist == nullptr) {
+            return;
+        }
+        for (const std::string &place : playlist->members) {
+            const domain::Track *file = stick->fileAt(place);
+            if (file == nullptr || file->artworkPath.empty()
+                || std::find(covers.begin(), covers.end(), file->artworkPath) != covers.end()) {
+                continue;
+            }
+            covers.push_back(file->artworkPath);
+            if (covers.size() == 4) {
+                return;
+            }
+        }
+    }
+
+    // Under a heading that does not say which stick has it.
+    static bool sideIsAsked(const StickDifference &one)
+    {
+        return one.verdict == Verdict::Ask || one.verdict == Verdict::BackupsOwn;
     }
 
     static bool hasMember(const Stick &stick, const StickDifference &one, const std::vector<std::string> &titles,
@@ -300,19 +390,22 @@ private:
     {
         const domain::ComparedRow *a = m_main.rowAt(one.format, one.placeOnA);
         const domain::ComparedRow *b = m_backup.rowAt(one.format, one.placeOnB);
-        const auto both = [](const std::string &what, const std::string &onMain, const std::string &onBackup) {
-            return what + ": " + onMain + " on the main stick, " + onBackup + " on the backup stick";
-        };
         switch (one.kind) {
-        case Kind::Track:
-            return {};
+        case Kind::Track: {
+            const std::string where = a != nullptr ? "main stick" : "backup stick";
+            // The other stick has the file, and not in this library.
+            if (!one.placeOnA.empty() && !one.placeOnB.empty()) {
+                return "In the " + libraryName(one.format) + " library only on the " + where;
+            }
+            return sideIsAsked(one) ? "Only on the " + where : std::string();
+        }
         case Kind::Rating:
-            return both("Rating", starsText(a != nullptr ? a->rating : std::nullopt),
-                        starsText(b != nullptr ? b->rating : std::nullopt));
+            return bothText("Rating", starsText(a != nullptr ? a->rating : std::nullopt),
+                            starsText(b != nullptr ? b->rating : std::nullopt));
         case Kind::Comment:
-            return both("Comment", quoted(a != nullptr ? a->comment : std::string()), quoted(b != nullptr ? b->comment : std::string()));
+            return bothText("Comment", quoted(a != nullptr ? a->comment : std::string()), quoted(b != nullptr ? b->comment : std::string()));
         case Kind::Genre:
-            return both("Genre", quoted(a != nullptr ? a->genre : std::string()), quoted(b != nullptr ? b->genre : std::string()));
+            return bothText("Genre", quoted(a != nullptr ? a->genre : std::string()), quoted(b != nullptr ? b->genre : std::string()));
         case Kind::HotCue:
         case Kind::MemoryCue:
             return one.cueOnA || one.cueOnB ? cueLine(one) : std::string();
@@ -321,18 +414,15 @@ private:
         case Kind::Waveforms:
             return analysisLine("waveforms", "Other waveforms", a ? a->waveforms : std::nullopt, b ? b->waveforms : std::nullopt);
         case Kind::Playlist: {
-            const bool onMain = one.verdict != Verdict::RemovedOnA && one.verdict != Verdict::BackupsOwn;
-            const domain::ComparedPlaylist *playlist = onMain ? m_main.playlist(one.format, one.titles) : nullptr;
-            if (playlist == nullptr) {
-                playlist = m_backup.playlist(one.format, one.titlesOnB.empty() ? one.titles : one.titlesOnB);
-            }
+            const domain::ComparedPlaylist *onMain = m_main.playlist(one.format, one.titles);
+            const domain::ComparedPlaylist *playlist = onMain ? onMain : m_backup.playlist(one.format, one.titles);
             if (playlist == nullptr) {
                 return {};
             }
-            if (playlist->folder) {
-                return "Folder";
-            }
-            return playlist->members.size() == 1 ? "1 track" : std::to_string(playlist->members.size()) + " tracks";
+            const std::string size = playlist->folder ? std::string("Folder")
+                : playlist->members.size() == 1       ? std::string("1 track")
+                                                      : std::to_string(playlist->members.size()) + " tracks";
+            return sideIsAsked(one) ? size + ", only on the " + (onMain ? "main stick" : "backup stick") : size;
         }
         case Kind::Member:
             return {};
@@ -458,6 +548,14 @@ private:
             return "This is a folder on one stick and a playlist on the other in the " + library + " library.";
         case NotCompared::Reason::MembersUnread:
             return "Not every track of this playlist can be read in the " + library + " library.";
+        case NotCompared::Reason::RowsUnplaced:
+            return "The " + library + " library has tracks on one of the sticks whose file is not on that stick or has a "
+                   "name that cannot be read. They are not compared.";
+        case NotCompared::Reason::NamesUnread:
+            return "The artist, album or key cannot be read in the " + library + " library.";
+        case NotCompared::Reason::StreamingTracks:
+            return "This playlist has streaming tracks in the " + library + " library. They are left out, and the rest of it is "
+                   "compared.";
         }
         return {};
     }

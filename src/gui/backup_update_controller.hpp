@@ -37,7 +37,8 @@ class BackupUpdateListModel : public QAbstractListModel
 public:
     enum Role {
         KindRole = Qt::UserRole + 1,  // "header", "row" or "note"
-        GroupRole,                    // "ask", "newTracks", "playlists", "cues", "analysis", "details", "removed", "backupsOwn", "notCompared"
+        GroupRole,                    // "ask", "newTracks", "playlists", "cues", "analysis", "details", "removed", "toldOnly",
+                                      // "backupsOwn", "notCompared"
         CountRole,                    // header: its rows
         FoldedRole,                   // header
         AboutRole,                    // row: "track", "details", "cues", "analysis", "playlist"
@@ -46,6 +47,8 @@ public:
         LinesRole,                    // what is otherwise; a note: what it is about
         LibrariesRole,                // formats
         DeclinedBeforeRole,
+        ArtworkRole,                  // a track's cover, or a playlist's thumbnail; a url
+        PlayRole,                     // a track: {onMain, format, sourceId, filePath, cues}
     };
 
     explicit BackupUpdateListModel(QObject *parent = nullptr);

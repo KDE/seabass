@@ -1667,7 +1667,9 @@ ApplicationWindow {
 
     Component {
         id: updateBackupStickPageComponent
-        UpdateBackupStickPage {}
+        UpdateBackupStickPage {
+            playbackController: playbackCtrl
+        }
     }
 
     Component {

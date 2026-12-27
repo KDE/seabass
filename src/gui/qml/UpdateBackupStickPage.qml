@@ -18,6 +18,7 @@ Page {
     required property string enginePath
     // The window's MediaController, whose sticks can be chosen as the backup.
     property var mediaController: null
+    property var playbackController: null
 
     // Overridable so a test can hand in a fake; the app never sets it.
     property var controller: realController
@@ -33,6 +34,8 @@ Page {
     readonly property var chosen: root.others.find((other) => other.key === root.chosenKey) ?? null
     // The one compared with last: what is shown is about it.
     property string comparedName: ""
+    property var comparedPaths: ({rekordboxPath: "", enginePath: ""})
+    readonly property real coverSide: Theme.iconSizeNormal
 
     function readOthers() {
         root.others = OtherSticks.list(root.mediaController?.sticks ?? null, root.rekordboxPath, root.enginePath,
@@ -47,6 +50,7 @@ Page {
             return;
         }
         root.comparedName = root.chosen.name;
+        root.comparedPaths = {rekordboxPath: root.chosen.rekordboxPath, enginePath: root.chosen.enginePath};
         root.controller.compare(root.rekordboxPath, root.enginePath, root.chosen.rekordboxPath, root.chosen.enginePath);
     }
 
@@ -66,6 +70,12 @@ Page {
         function onDataChanged() { root.readOthers(); }
     }
 
+    // The library folder a row's track is played from.
+    function libraryPathOf(play) {
+        const paths = play.onMain ? root : root.comparedPaths;
+        return play.format === "engine" ? paths.enginePath : paths.rekordboxPath;
+    }
+
     // What a group is, and what an update would do with it.
     function groupTitle(group) {
         switch (group) {
@@ -76,7 +86,8 @@ Page {
         case "analysis": return "Beat grids and waveforms";
         case "details": return "Ratings, comments and genres";
         case "removed": return "No longer on " + root.mainName;
-        case "backupsOwn": return "Only on " + root.comparedName;
+        case "toldOnly": return "Titles, artists, albums and keys";
+        case "backupsOwn": return "Left as they are on " + root.comparedName;
         default: return "Not compared";
         }
     }
@@ -90,11 +101,16 @@ Page {
         case "details":
             // Without a note only what the backup stick lacks is here.
             return root.controller.hasNote
-                ? "Changed on " + root.mainName + ". An update would bring " + root.comparedName + " in line."
+                ? "Changed or added on " + root.mainName + ". An update would bring " + root.comparedName + " in line."
                 : "On " + root.mainName + " and missing on " + root.comparedName + ". An update would add it.";
         case "removed": return "They were on both sticks after the last update. An update would leave them on "
             + root.comparedName + " unless you tick them.";
-        case "backupsOwn": return "Changed or added on " + root.comparedName + " itself. An update would leave them as they are.";
+        case "toldOnly": return "They differ on the two sticks. An update cannot bring these in line yet.";
+        case "backupsOwn":
+            // Without a note nobody knows whether they were added here.
+            return root.controller.hasNote
+                ? "Changed, added or taken out on " + root.comparedName + " since the last update. An update would leave that as it is."
+                : "On " + root.comparedName + " and not on " + root.mainName + ". An update would leave them as they are.";
         default: return "Seabass cannot say how these stand, so an update would leave them alone.";
         }
     }
@@ -136,7 +152,8 @@ Page {
             wrapMode: Text.WordWrap
             textFormat: Text.PlainText
             text: "Shows how " + root.mainName + " differs from its backup stick: tracks, playlists, cue points, "
-                + "beat grids, ratings and comments. This page only compares: nothing is written to either stick."
+                + "beat grids, ratings and comments. This page only compares: no track, playlist or library on either "
+                + "stick is changed."
         }
 
         RowLayout {
@@ -229,8 +246,10 @@ Page {
                 objectName: "nothingToDo"
                 visible: root.controller.compared && root.controller.nothingToDo && list.count === 0
                 tone: "good"
-                text: root.comparedName + " is up to date"
-                detail: "Everything on " + root.mainName + " is on it, and the same."
+                text: "No difference found"
+                detail: "The tracks and playlists on " + root.mainName + " and " + root.comparedName + " are the same, with "
+                    + "their cue points, beat grids, waveforms, ratings, comments, genres, titles, artists, albums and "
+                    + "keys. Track colours are not compared."
             }
 
             delegate: Item {
@@ -246,10 +265,16 @@ Page {
                 required property var lines
                 required property var libraries
                 required property var declinedBefore
+                required property var about
+                required property var artwork
+                required property var play
                 readonly property bool isHeader: line.kind === "header"
+                readonly property bool isPlaylist: line.kind === "row" && line.about === "playlist"
+                readonly property bool isTrack: line.kind === "row" && !line.isPlaylist
 
                 width: list.width - (list.ScrollBar.vertical.visible ? list.ScrollBar.vertical.width : 0)
-                height: (line.isHeader ? headerColumn.implicitHeight : rowColumn.implicitHeight) + 2 * Theme.tightSpacing
+                height: (line.isHeader ? headerColumn.implicitHeight
+                    : Math.max(rowColumn.implicitHeight, line.kind === "row" ? root.coverSide : 0)) + 2 * Theme.tightSpacing
 
                 AbstractButton {
                     id: headerButton
@@ -296,6 +321,39 @@ Page {
                     }
                 }
 
+                HoverHandler {
+                    id: rowHover
+                }
+                PlayableCover {
+                    id: rowCover
+                    objectName: "rowCover"
+                    visible: line.isTrack
+                    x: list.foldIconSize + Theme.tightSpacing
+                    // By the title, however many lines are under it.
+                    y: Theme.tightSpacing
+                    width: root.coverSide
+                    height: root.coverSide
+                    source: line.isTrack ? line.artwork ?? "" : ""
+                    playbackController: root.playbackController
+                    playSource: line.isTrack ? ({format: line.play.format, libraryPath: root.libraryPathOf(line.play),
+                                                 sourceId: line.play.sourceId}) : ({})
+                    playFilePath: line.isTrack ? line.play.filePath : ""
+                    unavailableText: "No audio file on the stick for this track"
+                    playText: "Play the track from " + (line.isTrack && line.play.onMain ? root.mainName : root.comparedName)
+                    rowHovered: rowHover.hovered
+                    onPlayRequested: root.playbackController.load(line.play.format, root.libraryPathOf(line.play),
+                        line.play.sourceId, line.play.filePath, line.title, line.artist ?? "", line.artwork ?? "", line.play.cues)
+                }
+                PlaylistThumbnail {
+                    objectName: "rowThumbnail"
+                    visible: line.isPlaylist
+                    x: rowCover.x
+                    y: rowCover.y
+                    width: root.coverSide
+                    height: root.coverSide
+                    source: line.isPlaylist ? line.artwork ?? "" : ""
+                }
+
                 ColumnLayout {
                     id: rowColumn
                     objectName: "differenceRow"
@@ -303,6 +361,8 @@ Page {
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.leftMargin: list.foldIconSize + Theme.tightSpacing
+                        + (line.kind === "row" ? root.coverSide + Theme.rowSpacing : 0)
+                    anchors.rightMargin: Theme.rowSpacing
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: 0
                     RowLayout {

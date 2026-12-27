@@ -2584,9 +2584,24 @@ void aSaveCopyingFromAStickBeingSavedIsRefused()
                                   "half-written library. Copy from it when that is done, or press Cancel on the bar "
                                   "at the bottom of the window."),
            "the export is refused at its start, with why", copy.toStdString());
+    const auto compareA = [&] { return registry->compareRefusal(libraryIdOf(f.stickA), pathToQString(f.stickA)); };
+    expect(compareA() == QStringLiteral("Seabass is syncing cue points on STICKA right now. Compare it when that is done, or "
+                                        "press Cancel on the bar at the bottom of the window."),
+           "A is not compared with another meanwhile", compareA().toStdString());
 
     gate->go = true;
     expect(spinUntil([&] { return !a->writing(); }), "A's save ends");
+    expect(compareA().isEmpty(), "then it is", compareA().toStdString());
+    // A save a page waits for, on no bar.
+    auto plain = std::make_shared<ReadGate>();
+    expect(a->stage(std::make_unique<ReadsLibraryChange>(QStringLiteral("test:a-saves-again"), QStringList{}, plain)),
+           "another change of A is staged");
+    a->save();
+    expect(spinUntil([&] { return plain->entered.load(); }), "A saves");
+    expect(compareA() == QStringLiteral("Seabass is saving changes to STICKA right now. Compare it when the save is done."),
+           "nor during a save on no bar", compareA().toStdString());
+    plain->go = true;
+    expect(spinUntil([&] { return !a->writing(); }), "that save ends");
     b->save();
     const QVariantMap saved = lastSaveSummary(finished, 3);
     expect(saved.value("error").toString().isEmpty() && saved.value("written").toInt() == 1,
@@ -2970,8 +2985,12 @@ void aSaveCopyingFromAHalfWrittenStickIsRefused()
         a->setBackgroundTag(QStringLiteral("sync"));
         a->saveInBackground();
         expect(spinUntil([] { return heldSaveEntered.load(); }), "A saves in the background" + say);
+        const auto compareA = [&] { return registry->compareRefusal(idA, pathToQString(f.stickA)); };
+        expect(compareA().startsWith(QStringLiteral("Seabass is ")) && compareA().contains(QStringLiteral("STICKA right now. Compare it when")),
+               "A is not compared while it saves" + say, compareA().toStdString());
         seabass::gui::LibraryEditSession *b =
             registry->openSession(libraryIdOf(f.stickB), QStringLiteral("STICKB"), f.pioneer(f.stickB));
+        expect(registry->compareRefusal(libraryIdOf(f.stickB), pathToQString(f.stickB)).isEmpty(), "B is" + say);
         expect(b->stage(std::make_unique<ReadsLibraryChange>(QStringLiteral("test:b-from-a"),
                                                              QStringList{f.pioneer(f.stickA)})),
                "B copies from A" + say);
@@ -3000,6 +3019,10 @@ void aSaveCopyingFromAHalfWrittenStickIsRefused()
         // Its name is the stick list's then, which this test has none of.
         const QString unnamed = QString(refusal).replace(QStringLiteral("STICKA"), QStringLiteral("the other stick"));
         expect(error(3) == (pageClosed ? unnamed : refusal), "nor with A's changes discarded" + say, error(3).toStdString());
+        // Nor is it compared with another: half a save would read as the DJ's work.
+        expect(compareA().contains(QStringLiteral("did not finish, so its library may be half written. Open "))
+                   && compareA().endsWith(QStringLiteral(", press Undo Last Save there, then compare again.")),
+               "nor is A compared" + say, compareA().toStdString());
 
         // What is in the way goes, as it would with the fault itself.
         std::error_code ec;
@@ -3016,6 +3039,7 @@ void aSaveCopyingFromAHalfWrittenStickIsRefused()
         spinUntil([&] { return !a->writing(); });
         expect(!a->interruptedSave() && bytesOf(pdb) == before, "Undo Last Save puts A back" + say,
                undone.isEmpty() ? std::string() : undone.last().at(0).toMap().value("error").toString().toStdString());
+        expect(compareA().isEmpty(), "then A is compared" + say, compareA().toStdString());
         b->save();
         const QVariantMap saved = lastSaveSummary(finished, 4);
         expect(saved.value("error").toString().isEmpty() && saved.value("written").toInt() == 1, "then B is saved" + say,

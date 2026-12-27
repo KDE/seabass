@@ -15,6 +15,10 @@
 #include "gui/library_catalog_cache.hpp"
 #include "infrastructure/fs_remove.hpp"
 #include "infrastructure/local/backup_stick_note_file.hpp"
+#include "infrastructure/backup/filesystem_backup_store.hpp"
+#include "infrastructure/backup/interrupted_save.hpp"
+#include "infrastructure/backup/stick_locks.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/twin_names.hpp"
 #include "nothing_else_running.hpp"
 
@@ -24,11 +28,13 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <stdexcept>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 using namespace seabass;
@@ -96,19 +102,41 @@ void writeFile(const fs::path &file, std::size_t bytes)
     std::ofstream(file, std::ios::binary | std::ios::trunc) << std::string(bytes, 'a');
 }
 
-// Every library file and song, to tell that nothing is written.
+// Every file of the stick, to tell that nothing is written. But for the
+// lengths and sample rates measured, in Seabass's own cache: every scan
+// leaves those.
 std::map<std::string, std::string> contents(const testing::EngineChangeStick &stick)
 {
     std::map<std::string, std::string> all;
-    for (const char *folder : {"PIONEER", "Engine Library", "Contents"}) {
-        for (const auto &entry : fs::recursive_directory_iterator(stick.root / folder)) {
-            if (entry.is_regular_file()) {
-                all[pathToUtf8(entry.path())] = testing::fileBytes(entry.path());
-            }
+    for (const auto &entry : fs::recursive_directory_iterator(stick.root)) {
+        if (entry.is_regular_file() && entry.path() != infrastructure::paths::stickMetadataCache(stick.root)) {
+            all[pathToUtf8(entry.path())] = testing::fileBytes(entry.path());
         }
     }
     return all;
 }
+
+// Calls `then` when the nth stretch of the work begins.
+class AtPhase : public application::ProgressReporter
+{
+public:
+    AtPhase(std::string label, int nth, std::function<void()> then) : m_label(std::move(label)), m_left(nth), m_then(std::move(then)) {}
+    void start(const std::string &label, std::size_t) override { phase(label); }
+    void phase(const std::string &label) override
+    {
+        if (label == m_label && --m_left == 0) {
+            m_then();
+        }
+    }
+    void tick(std::size_t) override {}
+    void finish() override {}
+    void warn(const std::string &) override {}
+
+private:
+    std::string m_label;
+    int m_left;
+    std::function<void()> m_then;
+};
 
 std::string told(const domain::StickComparison &comparison)
 {
@@ -173,6 +201,44 @@ void run(const fs::path &fixture)
               && !now.comparison.inCommon.playlists.empty(),
           "no note yet, and what they have in common is known");
     check(contents(sticks.a) == before && contents(sticks.b) == beforeOnB, "and neither stick is written");
+
+    // A stick pulled in a save, by an earlier run of Seabass: only its note
+    // there tells.
+    for (const testing::EngineChangeStick *stick : {&sticks.a, &sticks.b}) {
+        const std::string root = pathToUtf8(stick->root);
+        const std::string backups = infrastructure::backup::backupDirForStickRoot(root);
+        const auto record = infrastructure::backup::FilesystemBackupStore(backups).backup(
+            {pathToUtf8(stick->root / "PIONEER" / "rekordbox" / "exportLibrary.db")}, "sync");
+        require(infrastructure::backup::noteSaveInProgress(backups, {record.id}), "a note of an unfinished save");
+        std::string said;
+        try {
+            sticks.compare();
+        } catch (const std::runtime_error &e) {
+            said = e.what();
+        }
+        check(said.starts_with("The last save to the stick at " + root + " did not finish"), "half a save is not compared: " + said);
+        // Its record is gone, so nothing can put it back.
+        require(infrastructure::backup::noteSaveInProgress(backups, {"20260924T195039-sync"}), "a note of a record that is gone");
+        check(sticks.compare().comparison.differences.empty(), "one nobody can undo is no reason to refuse for good");
+        fs::remove_all(pathFromUtf8(backups));
+    }
+
+    // The backup stick pulled while its files are looked for: they all read
+    // as gone, and no comparison comes of it.
+    {
+        const fs::path pulled = pathFromUtf8(pathToUtf8(sticks.b.root) + "-pulled");
+        AtPhase pull("Looking for the files", 2, [&] { fs::rename(sticks.b.root, pulled); });
+        std::string said;
+        try {
+            gui::compareTwoSticks(sticks.a.engineUtf8(), stickNamed("A-1"), sticks.b.engineUtf8(), stickNamed("B-2"), pull,
+                                  application::CancellationToken::none());
+        } catch (const std::runtime_error &e) {
+            said = e.what();
+        }
+        require(fs::exists(pulled), "the stick was pulled");
+        fs::rename(pulled, sticks.b.root);
+        check(said.ends_with("was removed while it was being read."), "a stick pulled near the end is an error: " + said);
+    }
 
     const StickDifference *one = nullptr;
 
@@ -254,6 +320,16 @@ void run(const fs::path &fixture)
         check(one && one->kind == StickDifference::Kind::Grid && one->format == "engine",
               "a grid taken out of the Engine library is told: " + told(inEngine.comparison));
     }
+
+    // Another title is told, though nothing can bring it in line yet.
+    onOneLibrary(sticks.a, "title = 'Put right'");
+    now = sticks.compare();
+    check(now.comparison.differences.empty() && now.comparison.toldOnly.size() == 1
+              && now.comparison.toldOnly[0].what == domain::ToldOnly::What::Title && now.comparison.toldOnly[0].onA == "Put right"
+              && now.comparison.toldOnly[0].placeOnA == place,
+          "another title is told: " + told(now.comparison));
+    onOneLibrary(sticks.b, "title = 'Put right'");
+    check(sticks.compare().comparison.toldOnly.empty(), "and no more once it is alike");
 
     // OneLibrary's own word on the size is not the file's.
     onOneLibrary(sticks.a, "fileSize = 77");
@@ -361,6 +437,29 @@ void run(const fs::path &fixture)
         check(!now.paired.pairing.leftOutOnA.contains(place) && now.comparison.differences.empty()
                   && toldOf(now, NotCompared::Reason::TwoRows, place),
               "two names apart in capitals are each their own: " + told(now.comparison));
+
+        // Each stick has a third spelling the other has not.
+        std::string third = capitals;
+        std::string fourth = capitals;
+        const auto lower = [](char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); };
+        const std::size_t name = capitals.rfind('/') + 1;  // path-ok: a file's path
+        const std::size_t letter = capitals.find_first_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ", name);
+        const std::size_t next = capitals.find_first_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ", letter + 1);
+        require(next != std::string::npos, "two letters to spell otherwise");
+        third[letter] = lower(third[letter]);
+        fourth[next] = lower(fourth[next]);
+        for (const auto &[stick, spelled] : {std::pair(&sticks.a, third), std::pair(&sticks.b, fourth)}) {
+            const std::string root = pathToUtf8(stick->root);
+            testing::execOnOneLibrary(root, "UPDATE content SET path = '" + spelled + "' WHERE path = '" + capitals + "'");
+            fs::rename(pathFromUtf8(root + capitals), pathFromUtf8(root + spelled));
+        }
+        now = sticks.compare();
+        std::string why;
+        for (const auto &[at, reason] : now.paired.whyLeftOut) {
+            why += reason + "|";
+        }
+        check(why.find("left out") != std::string::npos && why.find("by hand") == std::string::npos,
+              "why one is left out, without the advice of Playlist Export: " + why);
     }
 
     // One library of the backup cannot be read; the others are compared.

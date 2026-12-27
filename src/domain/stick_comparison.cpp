@@ -243,6 +243,9 @@ public:
                 m_silentLibraries.insert(format);
             } else {
                 m_format = format;
+                if (onA->someRowsUnplaced || onB->someRowsUnplaced) {
+                    leaveOut(Reason::RowsUnplaced, format);
+                }
                 tracks(*onA, *onB);
                 if (onA->playlistsUnread || onB->playlistsUnread) {
                     leaveOut(Reason::PlaylistsUnread, format);
@@ -499,6 +502,7 @@ private:
         };
         tell(Reason::CuesUnread, cuesNotKnown(a) || (b && cuesNotKnown(*b)));
         tell(Reason::GenreUnread, a.genreUnread || (b && b->genreUnread));
+        tell(Reason::NamesUnread, a.namesUnread || (b && b->namesUnread));
         tell(Reason::GridUnread, a.gridUnread || (b && b->gridUnread));
         tell(Reason::WaveformsUnread, a.waveformsUnread || (b && b->waveformsUnread));
         return any;
@@ -660,6 +664,8 @@ private:
             text(Kind::Waveforms, *a.waveforms, *b.waveforms, before.waveforms, next.waveforms);
         }
 
+        tellNames(a, b);
+
         const bool engine = m_format == "engine";
         const auto padsOnA = padsOf(a.cues, engine);
         const auto padsOnB = padsOf(b.cues, engine);
@@ -697,6 +703,21 @@ private:
                 leaveOut(Reason::CuesApart, m_format, a.place, b.place);
                 silentCues();
             }
+        }
+    }
+
+    void tellNames(const ComparedRow &a, const ComparedRow &b)
+    {
+        const auto tell = [&](ToldOnly::What what, const std::string &onA, const std::string &onB) {
+            if (onA != onB) {
+                m_out.toldOnly.push_back({what, m_format, a.place, b.place, onA, onB});
+            }
+        };
+        tell(ToldOnly::What::Title, a.title, b.title);
+        if (!a.namesUnread && !b.namesUnread) {
+            tell(ToldOnly::What::Artist, a.artist, b.artist);
+            tell(ToldOnly::What::Album, a.album, b.album);
+            tell(ToldOnly::What::Key, a.key, b.key);
         }
     }
 
@@ -760,10 +781,11 @@ private:
         }
     }
 
-    // Whether a playlist only one stick has is as the note has it.
+    // Whether a playlist only one stick has is as the note has it. Not
+    // known with streaming tracks in it, which the note has none of.
     static bool asNoted(const ComparedPlaylist &playlist, const std::vector<std::string> &ids, const SticksInCommon::Playlist &before)
     {
-        return !playlist.membersUnread && playlist.folder == before.folder
+        return !playlist.membersUnread && !playlist.someStreaming && playlist.folder == before.folder
             && std::equal(ids.begin(), ids.end(), before.members.begin(), before.members.end(),
                           [](const std::string &id, const SticksInCommon::Member &member) { return member.placed && member.placeOnB == id; });
     }
@@ -815,9 +837,11 @@ private:
                 difference.partlyReadOnA = playlist->membersUnread
                     || std::any_of(playlist->members.begin(), playlist->members.end(), [&](const std::string &place) { return leftOutOnA(place); });
                 const bool partly = difference.partlyReadOnA;
+                difference.partlyReadOnA = partly || playlist->someStreaming;
                 if (playlist->membersUnread) {
                     leaveOut(Reason::MembersUnread, m_format, {}, {}, titles);
                 }
+                tellStreaming(*playlist, nullptr);
                 add(std::move(difference), {false, verdict}, joined(titles), {}, "there " + joined(ids));
                 if (partly) {
                     keepNo();
@@ -837,6 +861,7 @@ private:
             if (const SticksInCommon::Playlist *before = notedList(titles)) {
                 decision.verdict = asNoted(*playlist, playlist->members, *before) ? Verdict::RemovedOnA : Verdict::Ask;
             }
+            tellStreaming(*playlist, nullptr);
             StickDifference difference;
             difference.kind = Kind::Playlist;
             difference.titles = titles;
@@ -882,6 +907,13 @@ private:
         }
     }
 
+    void tellStreaming(const ComparedPlaylist &one, const ComparedPlaylist *other)
+    {
+        if (one.someStreaming || (other && other->someStreaming)) {
+            leaveOut(Reason::StreamingTracks, m_format, {}, {}, one.titles);
+        }
+    }
+
     void comparePlaylists(const ComparedPlaylist &a, const ComparedPlaylist &b, const SticksInCommon::Playlist *note)
     {
         SticksInCommon::Playlist &next = m_out.inCommon.playlists[m_format][a.titles];
@@ -895,6 +927,7 @@ private:
             silentPlaylist(a.titles);
             return;
         }
+        tellStreaming(a, &b);
         // The tracks each has, without those nothing is said about.
         std::vector<std::string> onA;
         std::vector<std::string> onB;

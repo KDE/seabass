@@ -1004,6 +1004,76 @@ void nextNote()
     }
 }
 
+std::string toldOf(const StickComparison &result)
+{
+    static const std::vector<std::string> names{"title", "artist", "album", "key"};
+    std::string text;
+    for (const ToldOnly &one : result.toldOnly) {
+        text += (text.empty() ? "" : ", ") + names[static_cast<std::size_t>(one.what)] + " " + one.onA + "/" + one.onB + " " + one.placeOnB;
+    }
+    return text;
+}
+
+// What an update cannot bring in line yet is told, and never passes for alike.
+void toldOnly()
+{
+    Sticks sticks;
+    sticks.rowA().title = "New";
+    sticks.rowB().title = "Old";
+    sticks.rowA().key = "Fm";
+    StickComparison result = sticks.compare();
+    expect(result, "", "no change an update would make");
+    check(toldOf(result) == "title New/Old b/one, key Fm/ b/one", "another title and key are told: " + toldOf(result));
+    check(result.notCompared.empty(), "and they were compared");
+    sticks.rowB().namesUnread = true;
+    result = sticks.compare();
+    check(toldOf(result) == "title New/Old b/one" && leftOut(result, Reason::NamesUnread), "a key that was not read is no other key");
+    sticks = Sticks();
+    sticks.rowA().artist = "A";
+    sticks.rowA().album = "B";
+    check(toldOf(sticks.compare()) == "artist A/ b/one, album B/ b/one", "artist and album too");
+    check(toldOf(Sticks().compare()).empty(), "none when alike");
+}
+
+// Two sticks alike but for rows without a place are not called alike.
+void unplacedRows()
+{
+    for (const bool onA : {true, false}) {
+        Sticks sticks;
+        (onA ? sticks.libA() : sticks.libB()).someRowsUnplaced = true;
+        const StickComparison result = sticks.compare();
+        expect(result, "", "all else is alike");
+        check(result.notCompared.size() == 1 && leftOut(result, Reason::RowsUnplaced), "rows without a place are told, once");
+    }
+}
+
+// A streaming track is left out of its playlist, and the rest compared.
+void streamingInAPlaylist()
+{
+    const SticksInCommon note = Sticks().compare().inCommon;
+    for (const bool onA : {true, false}) {
+        Sticks sticks;
+        (onA ? sticks.libA() : sticks.libB()).playlists[1].someStreaming = true;
+        StickComparison result = sticks.compare(&note);
+        expect(result, "", "alike but for a streaming track");
+        check(result.notCompared.size() == 1 && leftOut(result, Reason::StreamingTracks), "which is told");
+        sticks.listB().pop_back();
+        expect(sticks.compare(), "member take", "a track missing beside it is found");
+
+        // Gone from one stick: whether the streaming track was in it the
+        // last time is not known.
+        Sticks gone;
+        (onA ? gone.libA() : gone.libB()).playlists[1].someStreaming = true;
+        (onA ? gone.libB() : gone.libA()).playlists.pop_back();
+        result = gone.compare(&note);
+        expect(result, onA ? "playlist ask partly" : "playlist ask", "a playlist gone from the other stick is asked about");
+        check(leftOut(result, Reason::StreamingTracks), "and its streaming track told");
+    }
+    Sticks fresh;
+    fresh.libA().playlists.push_back({{"New"}, false, {"a/one"}, false, true});
+    expect(fresh.compare(), "playlist take partly", "a new one is taken without it, and that is said");
+}
+
 }  // namespace
 
 int main()
@@ -1022,6 +1092,9 @@ int main()
     analysisNotRead();
     playlists();
     nextNote();
+    toldOnly();
+    unplacedRows();
+    streamingInAPlaylist();
     if (failures != 0) {
         std::cerr << failures << " checks failed\n";
         return 1;

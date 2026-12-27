@@ -497,6 +497,11 @@ public:
     // a backup of it (holdArchiveRead). Empty when it may. The card says
     // it before the click, CloneStickController::start() refuses with it.
     Q_INVOKABLE QString copyFromRefusal(const QString &libraryId, const QString &mountPoint = QString()) const;
+    // Why the stick with this library, at `mountPoint`, cannot be compared
+    // with another now (#348): a job, a save or another write has it, or its
+    // last save did not finish, so that half of it would read as the DJ's
+    // work. Empty when it can.
+    QString compareRefusal(const QString &libraryId, const QString &mountPoint) const;
     // A Clone or an Update copies from the stick with this library, at
     // `mountPoint`, for as long as the returned token is held (#342).
     // What a restore asks before it starts (copyRunningRefusal): the copy
@@ -767,6 +772,8 @@ private:
         SourceReader reader = SourceReader::Save;
     };
     std::map<int, SourceReads> m_saveReads;
+    // The libraries whose last save did not finish and was not put back.
+    std::set<QString> unfinishedSaves() const;
     struct LibraryReads
     {
         QStringList paths;

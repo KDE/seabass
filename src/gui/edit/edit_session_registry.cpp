@@ -1749,6 +1749,8 @@ QString EditSessionRegistry::jobRefusalSentence(const QString &purpose, const QS
         next = QStringLiteral("A copy from %1 first brings that backup up to date. Copy from it ").arg(name);
     } else if (action == QLatin1String("copyFrom")) {
         next = QStringLiteral("Copy from it ");
+    } else if (action == QLatin1String("compare")) {
+        next = QStringLiteral("Compare it ");
     } else if (action == QLatin1String("restoreFrom")) {
         next = QStringLiteral("Restore the backup on it ");
     } else if (action == QLatin1String("restoreBackupOf")) {
@@ -1880,6 +1882,40 @@ QString EditSessionRegistry::copyFromRefusal(const QString &libraryId, const QSt
         name = QStringLiteral("this stick");
     }
     return jobRefusalSentence(QStringLiteral("restore-archive"), name, QStringLiteral("copyFrom"));
+}
+
+QString EditSessionRegistry::compareRefusal(const QString &libraryId, const QString &mountPoint) const
+{
+    if (QString held = jobRefusal(libraryId, QStringLiteral("compare"), mountPoint); !held.isEmpty()) {
+        return held;
+    }
+    if (libraryId.isEmpty()) {
+        return {};
+    }
+    const LibraryEditSession *session = findSession(libraryId);
+    QString name = stickNameFor(libraryId, session ? session->stickLabel() : QString());
+    if (name.isEmpty()) {
+        name = mountPoint.isEmpty() ? QStringLiteral("this stick") : jobStickName(mountPoint);
+    }
+    if (session && session->writing()) {
+        if (const QString doing = backgroundSaveDoing(session->runningBackgroundTag()); !doing.isEmpty()) {
+            return QStringLiteral("Seabass is %1 %2 right now. Compare it when that is done, or press Cancel on the bar "
+                                  "at the bottom of the window.")
+                .arg(doing, name);
+        }
+        return QStringLiteral("Seabass is saving changes to %1 right now. Compare it when the save is done.").arg(name);
+    }
+    if (unfinishedSaves().contains(libraryId)) {
+        return QStringLiteral("The last save to %1 did not finish, so its library may be half written. Open %1, press %2 "
+                              "there, then compare again.")
+            .arg(name, session && session->saveFinishesInterruptedFirst() ? QStringLiteral("Carry On or Undo Last Save")
+                                                                          : QStringLiteral("Undo Last Save"));
+    }
+    if (const auto held = m_directHolds.find(libraryId);
+        held != m_directHolds.end() && held->second.writes > 0 && held->second.writesLibrary) {
+        return QStringLiteral("Another Seabass task is writing to %1 right now. Compare it when that task is done.").arg(name);
+    }
+    return {};
 }
 
 std::shared_ptr<void> EditSessionRegistry::holdCopyFrom(const QString &libraryId, const QString &mountPoint,
@@ -2027,6 +2063,22 @@ QString EditSessionRegistry::libraryReadBySaveRefusal(const QString &libraryId, 
     return {};
 }
 
+std::set<QString> EditSessionRegistry::unfinishedSaves() const
+{
+    std::set<QString> unfinished;
+    for (const auto &[id, session] : m_sessions) {
+        if (session->interruptedSave()) {
+            unfinished.insert(id);
+        }
+    }
+    for (const auto &[id, kept] : m_keptSaves) {
+        if (kept.interrupted && !findSession(id)) {
+            unfinished.insert(id);
+        }
+    }
+    return unfinished;
+}
+
 QString EditSessionRegistry::librarySourceRefusal(const QStringList &paths, const QString &ownRoot)
 {
     for (const QString &path : paths) {
@@ -2060,17 +2112,7 @@ QString EditSessionRegistry::librarySourceRefusal(const QStringList &paths, cons
     // a later save there. By the library there now, not by the place:
     // another stick may be mounted there since. A session closed meanwhile
     // left its unfinished save behind (m_keptSaves).
-    std::set<QString> unfinished;
-    for (const auto &[id, session] : m_sessions) {
-        if (session->interruptedSave()) {
-            unfinished.insert(id);
-        }
-    }
-    for (const auto &[id, kept] : m_keptSaves) {
-        if (kept.interrupted && !findSession(id)) {
-            unfinished.insert(id);
-        }
-    }
+    const std::set<QString> unfinished = unfinishedSaves();
     const QString ownId = ownRoot.isEmpty() || unfinished.empty() ? QString() : libraryIdForPath(ownRoot);
     for (const QString &id : unfinished.empty() ? std::set<QString>{} : librariesAt(paths)) {
         if (id.isEmpty() || id == ownId || !unfinished.contains(id)) {

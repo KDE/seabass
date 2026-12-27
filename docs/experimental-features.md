@@ -346,12 +346,17 @@ from day one.
 - **Update Backup Stick** (added 2026-12-27, #348) — what a stick has
   otherwise than the stick it is backed up on: tracks, playlists, cue
   points, beat grids and waveforms, ratings, comments and genres, in each
-  library both have. It reads the two sticks whole and writes neither;
-  there is no Save yet. Which stick a difference comes from it can only
-  tell once an update has left its note on the backup stick, so until then
-  it asks about most. A track whose file is missing, or whose name two
-  files share, is named and not compared, and the order of the playlists
-  among each other is not compared at all. Still owed: the update itself.
+  library both have. A title, artist, album or key that differs is shown
+  too, as one an update cannot bring in line yet; track colours, cover art,
+  years and play counts are not compared. It reads the two sticks whole and
+  changes no track, playlist or library on either: the lengths and sample
+  rates it measures go into Seabass's own cache on each stick, as with
+  every scan. There is no Save yet. Which stick a difference comes from it
+  can only tell once an update has left its note on the backup stick, so
+  until then it asks about most. A track whose file is missing, or whose
+  name two files share, is named and not compared; of a playlist with
+  streaming tracks the rest is compared. The order of the playlists among
+  each other is not compared at all. Still owed: the update itself.
 
 - **Save as FLAC** (added 2026-11-26 as "Keep this recording", #147, Own
   Recordings step 3) — on Clean Up Recordings, a WAV the DJ hardware

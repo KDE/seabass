@@ -157,6 +157,7 @@ inline std::string readerName(const QObject *owner)
              {"CueAlignmentController", "Align Cue Points"},
              {"BeatGridsController", "Beat Grids & Waveforms"},
              {"CleanupController", "Clean Up Duplicates"},
+             {"BackupUpdateController", "Update Backup Stick"},
              {"StickStatisticsController", "Library Statistics"}}) {
         if (type.ends_with(controller)) {
             return page;

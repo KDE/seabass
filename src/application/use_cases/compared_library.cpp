@@ -68,7 +68,9 @@ domain::ComparedLibrary comparedLibrary(const std::vector<domain::Track> &rows, 
                 library.playlistsUnread = true;
             }
             for (const std::size_t at : in) {
-                if (in.size() > 1 || place.empty() || membership.position < 0) {
+                if (streaming) {
+                    library.playlists[at].someStreaming = true;
+                } else if (in.size() > 1 || place.empty() || membership.position < 0) {
                     library.playlists[at].membersUnread = true;
                 } else {
                     members[at].emplace_back(membership.position, place);
@@ -84,6 +86,11 @@ domain::ComparedLibrary comparedLibrary(const std::vector<domain::Track> &rows, 
         compared.comment = row.comment;
         compared.genre = row.genre;
         compared.genreUnread = row.genreUnread;
+        compared.title = row.title;
+        compared.artist = row.artist;
+        compared.album = row.album;
+        compared.key = row.key;
+        compared.namesUnread = row.namesUnread || row.keyUnread;
         compared.cues = row.cues;
         compared.cuesUnread = cuesNotKnown(row);
         if (analysisOf) {

@@ -53,6 +53,10 @@ void fields()
     track.rating = 4;
     track.comment = "good";
     track.genre = "House";
+    track.title = "Title";
+    track.artist = "Artist";
+    track.album = "Album";
+    track.key = "Fm";
     domain::CuePoint cue;
     cue.positionMs = 1000;
     track.cues = {cue};
@@ -61,6 +65,7 @@ void fields()
     const domain::ComparedRow &read = library.rows.front();
     check(read.place == "/contents/x.mp3" && read.rating == 4 && read.comment == "good" && read.genre == "House" && read.cues.size() == 1,
           "the row's own fields");
+    check(read.title == "Title" && read.artist == "Artist" && read.album == "Album" && read.key == "Fm" && !read.namesUnread, "and its names");
     check(!read.cuesUnread && !read.genreUnread && !library.someRowsUnplaced && !library.playlistsUnread, "all read");
     check(!read.grid && !read.waveforms && !read.gridUnread && !read.waveformsUnread, "grid and waveforms not looked at");
 }
@@ -82,6 +87,8 @@ void cuesNotRead()
     domain::Track track = row("/B/x.mp3");
     track.genreUnread = true;
     check(comparedLibrary({track}, {}, "/B").rows.front().genreUnread, "a genre not read");
+    track.namesUnread = true;
+    check(comparedLibrary({track}, {}, "/B").rows.front().namesUnread, "an artist not read");
 }
 
 void rowsWithoutAPlace()
@@ -94,7 +101,13 @@ void rowsWithoutAPlace()
     domain::Track stream = row("/B/cache/x");
     stream.streamingSource = "TIDAL";
     const auto streaming = comparedLibrary({in(stream, 1, 0)}, {{{"One"}, false, 1}}, "/B");
-    check(streaming.rows.empty() && !streaming.someRowsUnplaced && streaming.playlists[0].membersUnread, "a streaming track");
+    check(streaming.rows.empty() && !streaming.someRowsUnplaced && streaming.playlists[0].someStreaming
+              && !streaming.playlists[0].membersUnread,
+          "a streaming track");
+    const auto mixed = comparedLibrary({in(stream, 1, 0), in(row("/B/a.mp3"), 1, 1)}, {{{"One"}, false, 1}}, "/B");
+    check(mixed.playlists[0].someStreaming && !mixed.playlists[0].membersUnread
+              && mixed.playlists[0].members == std::vector<std::string>{"/a.mp3"},
+          "the rest of a playlist with one is read");
 }
 
 void playlists()

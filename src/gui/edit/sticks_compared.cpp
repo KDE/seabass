@@ -4,12 +4,17 @@
 
 #include "gui/edit/sticks_compared.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <exception>
+#include <map>
+#include <optional>
 #include <set>
 #include <stdexcept>
+#include <string>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 #include "application/path_key.hpp"
 #include "application/phased_progress.hpp"
@@ -21,6 +26,9 @@
 #include "gui/edit/files_by_place.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/stick_catalogs.hpp"
+#include "infrastructure/backup/filesystem_backup_store.hpp"
+#include "infrastructure/backup/interrupted_save.hpp"
+#include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/fs_remove.hpp"
 #include "infrastructure/local/analysis_digests.hpp"
 #include "infrastructure/local/backup_stick_note_file.hpp"
@@ -80,6 +88,26 @@ std::optional<std::size_t> plannedUnits(const std::string &libraryPath, const ap
         units = units && rows ? std::optional<std::size_t>(*units + 2 * *rows) : std::nullopt;
     }
     return units;
+}
+
+// Whether the last save to the stick finished, by its note there: of one by
+// an earlier run of Seabass no session may know. Half of a save would read
+// as the DJ's work. With no record left Undo Last Save is not offered, so
+// that is not refused for good.
+void askWhetherWhole(const std::string &root)
+{
+    const std::string backups = infrastructure::backup::backupDirForStickRoot(root);
+    const auto note = infrastructure::backup::readInterruptedSaveNote(backups);
+    if (note.readFailed && !infrastructure::lookAt(pathFromUtf8(root)).notThere()) {
+        throw std::runtime_error("Seabass could not read whether the last save to the stick at " + root
+                                 + " finished. Compare again, and if it stays like this, check that stick.");
+    }
+    const infrastructure::backup::FilesystemBackupStore store(backups);
+    if (std::any_of(note.ids.begin(), note.ids.end(), [&](const std::string &id) { return store.isRestorable(id); })) {
+        throw std::runtime_error("The last save to the stick at " + root
+                                 + " did not finish, so its library may be half written. Open that stick, press Undo Last "
+                                   "Save there, then compare again.");
+    }
 }
 
 }  // namespace
@@ -156,6 +184,9 @@ SticksCompared compareTwoSticks(const std::string &mainLibrary, const applicatio
                                 const std::string &backupLibrary, const application::StickIdentity &backupStick,
                                 application::ProgressReporter &reporter, const application::CancellationToken &cancel)
 {
+    for (const std::string &library : {mainLibrary, backupLibrary}) {
+        askWhetherWhole(infrastructure::paths::stickRootForCatalogPath(library));
+    }
     const std::optional<std::size_t> onMainStick = plannedUnits(mainLibrary, cancel);
     const std::optional<std::size_t> onBackupStick = plannedUnits(backupLibrary, cancel);
     application::PhasedProgress progress(reporter, "Reading both sticks",
@@ -180,12 +211,24 @@ SticksCompared compareTwoSticks(const std::string &mainLibrary, const applicatio
 
     const FilesByPlace onMain(result.main.files);
     FilesByPlace onBackup(result.backup.files);
+    domain::PlaceSpellings spellings = placeSpellings(onMain, result.main.root, onBackup, result.backup.root);
+    // Playlist Export's, about a playlist to add the track to by hand.
+    spellings.advice.clear();
     result.paired = domain::pairSticks(result.main.files, result.main.root, placesOf(result.main.inDoubt), result.backup.files,
                                        result.backup.root, placesOf(result.backup.inDoubt), pathKey, inCommon, nullptr,
-                                       placeSpellings(onMain, result.main.root, onBackup, result.backup.root));
+                                       spellings);
     cancel.throwIfCancelled();
     result.comparison =
         domain::compareSticks(result.main.libraries, result.backup.libraries, result.paired.pairing, inCommon);
+    // A stick pulled near the end reads as one whose files are gone.
+    for (const auto &[stick, library] : {std::pair(&result.main, &mainLibrary), std::pair(&result.backup, &backupLibrary)}) {
+        const std::vector<std::string> present = stickLibrariesPresent(*library);
+        for (const auto &[format, read] : stick->libraries) {
+            if (std::find(present.begin(), present.end(), format) == present.end()) {
+                throw std::runtime_error("The stick at " + stick->root + " was removed while it was being read.");
+            }
+        }
+    }
     return result;
 }
 

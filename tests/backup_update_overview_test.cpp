@@ -165,7 +165,7 @@ int main()
         const BackupUpdateRow *row = onlyRow(shown, Group::Cues);
         check(row
                   && text(row)
-                      == "Somebody|Song one|Hot cue B: at 3:07.4 on the main stick, at 1:00.0 (drop) on the backup stick|Memory cue "
+                      == "Somebody|Song one|Hot cue 2: at 3:07.4 on the main stick, at 1:00.0 (drop) on the backup stick|Memory cue "
                          "loop at 0:01.0 to 0:05.0: only on the main stick",
               "cues are said with their place: " + text(row));
     }
@@ -234,14 +234,110 @@ int main()
         made.compared.main.files[0].title.clear();
         made.add(Kind::Track, Verdict::RemovedOnA, "engine", "two").placeOnA.clear();
         made.add(Kind::Track, Verdict::BackupsOwn, "engine", "three").placeOnA.clear();
-        made.add(Kind::Track, Verdict::TakeFromA, "engine", "one").partlyReadOnA = true;
+        StickDifference &partly = made.add(Kind::Track, Verdict::TakeFromA, "engine", "one");
+        partly.partlyReadOnA = true;
+        partly.placeOnB.clear();
         const auto shown = made.shown();
         check(shown.groups.size() == 3 && shown.groups[1].kind == Group::Removed && shown.groups[2].kind == Group::BackupsOwn
-                  && text(&shown.groups[1].rows[0]) == "Somebody|Song two" && !shown.groups[2].rows[0].ticked,
+                  && text(&shown.groups[1].rows[0]) == "Somebody|Song two"
+                  && text(&shown.groups[2].rows[0]) == "Somebody|Song three|Only on the backup stick" && !shown.groups[2].rows[0].ticked,
               "a track only on the backup stick has its name from there");
         check(text(&shown.groups[0].rows[0]) == "|one.mp3|The main stick's could not be read in full.",
               "one without a title is called by its file, and what was not read in full is said: "
                   + text(&shown.groups[0].rows[0]));
+    }
+    // Where no heading says which stick has it, the row does.
+    for (const Verdict verdict : {Verdict::Ask, Verdict::BackupsOwn, Verdict::TakeFromA, Verdict::RemovedOnA}) {
+        for (const bool onMain : {true, false}) {
+            Made made;
+            gui::StickToCompare &other = onMain ? made.compared.backup : made.compared.main;
+            other.libraries["engine"].rows.clear();
+            other.libraries["engine"].playlists.clear();
+            StickDifference &track = made.add(Kind::Track, verdict, "engine", "one");
+            (onMain ? track.placeOnB : track.placeOnA).clear();
+            made.add(Kind::Playlist, verdict, "engine").titles = Lists;
+            const auto shown = made.shown();
+            std::string said;
+            for (const auto &group : shown.groups) {
+                for (const BackupUpdateRow &row : group.rows) {
+                    said += text(&row) + ";";
+                }
+            }
+            const bool say = verdict == Verdict::Ask || verdict == Verdict::BackupsOwn;
+            const std::string stick = onMain ? "main stick" : "backup stick";
+            check(said
+                      == "Somebody|Song one" + (say ? "|Only on the " + stick : std::string()) + ";|Gigs / Friday|0 tracks"
+                          + (say ? ", only on the " + stick : std::string()) + ";",
+                  "which stick has it: " + said);
+        }
+    }
+    {
+        // The file is on both, and one library of the main stick lacks it.
+        Made made;
+        made.compared.main.libraries["engine"].rows.clear();
+        made.add(Kind::Track, Verdict::RemovedOnA, "engine", "one");
+        const auto shown = made.shown();
+        const std::string said = text(onlyRow(shown, Group::Removed));
+        check(said.starts_with("Somebody|Song one|In the Engine") && said.ends_with("library only on the backup stick"), said);
+    }
+    {
+        Made made;
+        for (const char *format : {"rekordbox", "engine"}) {
+            made.compared.comparison.toldOnly.push_back(
+                {domain::ToldOnly::What::Title, format, Made::place("one"), Made::place("one"), "New", "Old"});
+        }
+        made.compared.comparison.toldOnly.push_back(
+            {domain::ToldOnly::What::Key, "engine", Made::place("one"), Made::place("one"), "", "Fm"});
+        const auto shown = made.shown();
+        const BackupUpdateRow *row = onlyRow(shown, Group::ToldOnly);
+        check(row && !row->ticked && row->keys.empty() && !shown.nothingToDo()
+                  && row->libraries == std::vector<std::string>{"rekordbox", "engine"}
+                  && text(row)
+                      == "Somebody|Song one|Title: \"New\" on the main stick, \"Old\" on the backup stick|Key: none on the main "
+                         "stick, \"Fm\" on the backup stick",
+              "what an update cannot bring in line is told, never ticked: " + text(row));
+    }
+    {
+        Made made;
+        made.compared.main.libraries["engine"].playlists[0].members = {Made::place("one")};
+        StickDifference &one = made.add(Kind::Playlist, Verdict::TakeFromA, "engine");
+        one.titles = Lists;
+        one.partlyReadOnA = true;
+        const auto shown = made.shown();
+        check(text(onlyRow(shown, Group::Playlists)) == "|Gigs / Friday|1 track|Some of its tracks are left out.",
+              "a playlist taken in part says so: " + text(onlyRow(shown, Group::Playlists)));
+    }
+    {
+        // What the row's cover and its play key need.
+        Made made;
+        for (gui::StickToCompare *stick : {&made.compared.main, &made.compared.backup}) {
+            const std::string of = stick == &made.compared.main ? "main " : "backup ";
+            for (std::size_t i = 0; i < stick->files.size(); ++i) {
+                stick->files[i].format = "engine";
+                stick->files[i].sourceId = of + std::to_string(i);
+                stick->files[i].artworkPath = of + "cover " + std::to_string(i / 2);
+            }
+            stick->libraries["engine"].rows[0].cues = {cue(domain::CuePoint::Kind::Hot, 1, 1000.0)};
+        }
+        made.add(Kind::Comment, Verdict::TakeFromA, "rekordbox", "one");
+        made.add(Kind::Track, Verdict::RemovedOnA, "engine", "two").placeOnA.clear();
+        for (const char *name : {"one", "two", "three", "four", "five"}) {
+            made.compared.main.libraries["engine"].playlists[0].members.push_back(Made::place(name));
+        }
+        made.add(Kind::Order, Verdict::TakeFromA, "engine").titles = Lists;
+        auto shown = made.shown();
+        check(shown.groups.size() == 3, "three groups");
+        const BackupUpdateRow &list = shown.groups[0].rows[0];
+        check(list.covers == std::vector<std::string>{"main cover 0", "main cover 1", "main cover 2"}, "a playlist's covers, each once");
+        const BackupUpdateRow &both = shown.groups[1].rows[0];
+        check(both.onMain && both.sourceId == "main 0" && both.format == "engine" && both.artworkPath == "main cover 0"
+                  && both.filePath == "/main/Contents/one.mp3" && both.cues.size() == 1,
+              "a track on both is played from the main stick");
+        const BackupUpdateRow &gone = shown.groups[2].rows[0];
+        check(!gone.onMain && gone.sourceId == "backup 1" && gone.filePath == "/backup/Contents/two.mp3", "one only on the backup from there");
+        made.compared.main.inDoubt[Made::place("one")] = "its file is not on the stick";
+        shown = made.shown();
+        check(shown.groups[1].rows[0].filePath.empty(), "and one whose file is in doubt not at all");
     }
     {
         // Tracks of the backup stick alone, in no order.
@@ -303,7 +399,7 @@ int main()
         made.compared.note.emplace();
         check(made.shown().hasNote, "a note that holds is said");
     }
-    for (int reason = 0; reason <= static_cast<int>(NotCompared::Reason::MembersUnread); ++reason) {
+    for (int reason = 0; reason <= static_cast<int>(NotCompared::Reason::StreamingTracks); ++reason) {
         Made made;
         NotCompared one;
         one.reason = static_cast<NotCompared::Reason>(reason);
