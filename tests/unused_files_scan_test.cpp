@@ -377,6 +377,48 @@ int main(int argc, char **argv)
         check(!scan.usable && scan.files.empty() && scan.refusal == expected,
               std::string(artwork ? "artwork" : "analysis") + " unread: refused, saying so: " + scan.refusal);
     }
+    // #508, the review's N3: a track entry that does not read refuses, its
+    // sentences not put in brackets after the parser's place for them.
+    {
+        const fs::path stick = fresh("track-left-out");
+        const fs::path pdb = stick / "PIONEER" / "rekordbox" / "export.pdb";
+        std::string bytes;
+        {
+            std::ifstream in(pdb, std::ios::binary);
+            bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        }
+        bool damaged = false;
+        {
+            seabass::infrastructure::rekordbox::KaitaiRekordboxReader reader(seabass::pathToUtf8(stick / "PIONEER"));
+            for (const auto &track : reader.readAll()) {
+                const std::size_t from = track.filePath.rfind("/Contents/");
+                if (from == std::string::npos) {
+                    continue;
+                }
+                // Its header only (the fixture's length bytes count padding).
+                const std::string text = track.filePath.substr(from);
+                const std::size_t at = bytes.find(text);
+                if (at != std::string::npos && at > 0 && bytes.find(text, at + 1) == std::string::npos
+                    && (static_cast<unsigned char>(bytes[at - 1]) & 1) == 1) {
+                    bytes[at - 1] = '\x40';
+                    bytes[at] = '\x01';
+                    bytes[at + 1] = '\0';
+                    damaged = true;
+                    break;
+                }
+            }
+        }
+        check(damaged, "a track's file path spelled once in export.pdb");
+        fs::remove(pdb);
+        put(pdb, bytes);
+        const UnusedFilesScan scan = scanOf(stick);
+        check(!scan.usable && scan.files.empty()
+                  && scan.refusal
+                         == "Which files export.pdb names is unknown, so nothing is offered: 1 track in export.pdb "
+                            "could not be read, because its entry is damaged. Export your library from rekordbox "
+                            "again.",
+              "a track entry that does not read: refused, said plainly: " + scan.refusal);
+    }
     // Backslashes in a path a source writes.
     {
         const fs::path slashes = fresh("backslash");
