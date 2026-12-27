@@ -292,11 +292,41 @@ void repairs(const fs::path &fixture, const std::string &format)
     check(saved.error.isEmpty() && !health.pathOf(format, copies[1]).empty()
               && saved.notes.join(QString()).contains(QStringLiteral("differs only in how an accented letter")),
           format + ": with no entry for that file the repair is left alone: " + notesOf(saved));
+    // Only the missing entry itself names it by now, which makes it no other
+    // entry's file. (An entry of export.pdb gets another id here.)
+    if (format != "rekordbox") {
+        health.setPath(format, copies[1], stored("two"));
+        saved = health.save(format, *issue);
+        check(saved.error.isEmpty() && !health.pathOf(format, copies[1]).empty()
+                  && saved.notes.join(QString()).contains(QStringLiteral("differs only in how an accented letter")),
+              format + ": an entry pointed at the file since is left alone: " + notesOf(saved));
+        health.setPath(format, copies[1], listed("two"));
+    }
     health.setPath(format, other[0], stored("two"));
     saved = health.save(format, *issue);
     check(saved.error.isEmpty() && saved.notes.isEmpty() && health.pathOf(format, copies[1]).empty()
               && !health.pathOf(format, copies[0]).empty() && !health.pathOf(format, other[0]).empty(),
           format + ": with it the repair is done, and both others stay: " + notesOf(saved));
+}
+
+// A library that cannot be read by the save: left alone, and that is why.
+void unreadAtSave(const fs::path &fixture, const std::string &format)
+{
+    Health health(fixture, "accent_twin_unread_" + format);
+    auto song = health.rowsOf(format, "one", 2);
+    health.setPath(format, song[0], stored("one"));
+    health.setPath(format, song[1], listed("one"));
+    seabass::testing::writeSilentWav(health.file(stored("one")), 44100, 1);
+    health.scan();
+    const auto issue = health.issueOf(format, song[1]);
+    require(issue && issue->kind == Kind::Repairable, format + ": to be repaired");
+    const fs::path database = format == "engine"
+                                  ? seabass::pathFromUtf8(health.stick.db)
+                                  : seabass::pathFromUtf8(ol::OneLibraryCueWriter::dbPathFor(seabass::pathToUtf8(health.stick.pioneer)));
+    std::ofstream(database, std::ios::binary | std::ios::trunc) << std::string(8192, 'x');
+    const auto saved = health.save(format, *issue);
+    check(saved.notes.join(QString()).contains(QStringLiteral("the library could not be read again")),
+          format + ": the note says that the library could not be read: " + notesOf(saved));
 }
 
 // The other entry is another song: the missing one is deleted.
@@ -371,6 +401,9 @@ int main(int argc, char **argv)
 #if !defined(__APPLE__)
     for (const char *format : {"onelibrary", "engine", "rekordbox"}) {
         repairs(fixture, format);
+    }
+    for (const char *format : {"onelibrary", "engine"}) {
+        unreadAtSave(fixture, format);
     }
     deletes(fixture);
 #endif

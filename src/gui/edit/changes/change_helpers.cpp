@@ -145,9 +145,10 @@ QString issueKeyFor(const domain::LibraryConsistencyIssue &issue)
 namespace
 {
 
-// Whether every file one accent apart from `file` is another entry's own, as
-// the scan asks it: `file` is missing then, though such a file is there.
-bool otherFilesHaveTheirEntries(SaveContext &ctx, const std::string &file, const std::string &format,
+// Whether every file one accent apart from `file` is the own of an entry not
+// in `issue`, as the scan asks it: `file` is missing then, though such a file
+// is there.
+bool otherFilesHaveTheirEntries(SaveContext &ctx, const std::string &file, const domain::LibraryConsistencyIssue &issue,
                                 const std::string &catalog, const std::string &stickRoot,
                                 infrastructure::paths::FolderNames &folders)
 {
@@ -159,8 +160,12 @@ bool otherFilesHaveTheirEntries(SaveContext &ctx, const std::string &file, const
         return false;
     }
     std::set<std::string> named;
-    for (const std::string &path : filesNamedNow(ctx, format, catalog)) {
-        named.insert(spelling(path));
+    for (const auto &[id, path] : filesNamedNow(ctx, issueFormat(issue).toStdString(), catalog)) {
+        const bool own = std::any_of(issue.brokenGroup.begin(), issue.brokenGroup.end(),
+                                     [&](const domain::Track &row) { return row.sourceId == std::to_string(id); });
+        if (!own) {
+            named.insert(spelling(path));
+        }
     }
     return std::all_of(others.files.begin(), others.files.end(),
                        [&](const std::string &other) { return named.contains(spelling(other)); });
@@ -189,12 +194,14 @@ bool stillMissing(SaveContext &ctx, const domain::LibraryConsistencyIssue &issue
         }
         try {
             if (seen.answer == Answer::OtherName
-                && otherFilesHaveTheirEntries(ctx, row.filePath, issueFormat(issue).toStdString(), catalog.toStdString(),
-                                              stickRoot, folders)) {
+                && otherFilesHaveTheirEntries(ctx, row.filePath, issue, catalog.toStdString(), stickRoot, folders)) {
                 continue;
             }
         } catch (const std::exception &e) {
             ctx.log().record(std::string("consistency: whose file ") + seen.other + " is could not be read: " + e.what());
+            seen.answer = Answer::CannotTell;
+            seen.why = "the library could not be read again, so whether " + seen.other
+                       + " is another entry's file is not known";
         }
         if (seen.answer == Answer::Gone) {
             continue;

@@ -171,6 +171,21 @@ const std::vector<std::pair<std::int64_t, std::string>> &oneLibraryPathsOf(SaveC
         return read;
     }).rows;
 }
+
+// Engine untouched by this save so far is read once for the whole save, as
+// OneLibrary is above: a WAL-mode m.db is copied for each read (#108). Once a
+// change of this save writes Engine, its session's copy is what is read, afresh.
+std::vector<std::pair<std::int64_t, std::string>> enginePathsNow(SaveContext &ctx, const std::string &engine)
+{
+    if (const FormatWriteSession *existing = existingFormatWriteSession(ctx, "engine", engine)) {
+        return enginePathsUntouched(existing->writeRoot());
+    }
+    return ctx.sharedForWholeSave<EnginePathsRead>(std::string(EnginePathsKey) + engine, [&] {
+        auto read = std::make_unique<EnginePathsRead>();
+        read->rows = enginePathsUntouched(engine);
+        return read;
+    }).rows;
+}
 }  // namespace
 
 CatalogRows oneLibraryRowsNow(SaveContext &ctx, const std::string &pioneer, const std::string &filePath, bool writing)
@@ -195,29 +210,18 @@ CatalogRows engineRowsNow(SaveContext &ctx, const std::string &engine, const std
         return matchRows(infrastructure::engine::engineTrackPaths(writing->writeRoot()), filePath,
                          engineJoin(engine), askWhoseRow(ctx).folders);
     }
-    // Engine untouched by this save so far is read once for the whole save,
-    // as OneLibrary is above: a WAL-mode m.db is copied for each read
-    // (#108). Once a change of this save writes Engine, its session's copy
-    // is what is read, afresh.
-    if (const FormatWriteSession *existing = existingFormatWriteSession(ctx, "engine", engine)) {
-        return matchRows(enginePathsUntouched(existing->writeRoot()), filePath, engineJoin(engine), askWhoseRow(ctx).folders);
-    }
-    const auto &paths = ctx.sharedForWholeSave<EnginePathsRead>(std::string(EnginePathsKey) + engine, [&] {
-        auto read = std::make_unique<EnginePathsRead>();
-        read->rows = enginePathsUntouched(engine);
-        return read;
-    });
-    return matchRows(paths.rows, filePath, engineJoin(engine), askWhoseRow(ctx).folders);
+    return matchRows(enginePathsNow(ctx, engine), filePath, engineJoin(engine), askWhoseRow(ctx).folders);
 }
 
-std::vector<std::string> filesNamedNow(SaveContext &ctx, const std::string &format, const std::string &catalog)
+std::vector<std::pair<std::int64_t, std::string>> filesNamedNow(SaveContext &ctx, const std::string &format,
+                                                                const std::string &catalog)
 {
     const auto joined = [](const std::vector<std::pair<std::int64_t, std::string>> &rows,
                            const std::function<std::string(const std::string &)> &onStick) {
-        std::vector<std::string> files;
+        std::vector<std::pair<std::int64_t, std::string>> files;
         for (const auto &[id, path] : rows) {
             if (!path.empty()) {
-                files.push_back(onStick(path));
+                files.emplace_back(id, onStick(path));
             }
         }
         return files;
@@ -226,11 +230,11 @@ std::vector<std::string> filesNamedNow(SaveContext &ctx, const std::string &form
         auto *writer = existingOneLibraryWriter(ctx, catalog);
         return joined(writer ? writer->contentPaths() : oneLibraryPathsOf(ctx, catalog), rekordboxJoin(catalog));
     }
+    if (format == "engine") {
+        return joined(enginePathsNow(ctx, catalog), engineJoin(catalog));
+    }
     const FormatWriteSession *existing = existingFormatWriteSession(ctx, format, catalog);
     const std::string root = existing ? existing->writeRoot() : catalog;
-    if (format == "engine") {
-        return joined(enginePathsUntouched(root), engineJoin(catalog));
-    }
     return joined(pdbPaths(infrastructure::rekordbox::PdbRowWriter(exportPdbOf(root))), rekordboxJoin(catalog));
 }
 

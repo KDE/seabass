@@ -170,9 +170,11 @@ CatalogRows engineRowsNow(SaveContext &ctx, const std::string &engine, const std
 CatalogRows pdbRows(const infrastructure::rekordbox::PdbRowWriter &pdb, const std::string &pioneer,
                     const std::string &filePath, infrastructure::paths::FolderNames &folders);
 
-// The files the rows of one library ("rekordbox", "onelibrary", "engine") name,
-// as this save has it by now and spelled as its reader spells them. `catalog`
-// is the library's folder. Throws where it cannot be read.
-std::vector<std::string> filesNamedNow(SaveContext &ctx, const std::string &format, const std::string &catalog);
+// The rows of one library ("rekordbox", "onelibrary", "engine") that name a
+// file, by id, as this save has it by now, each file spelled as the library's
+// reader spells it. `catalog` is the library's folder. Throws where it cannot be
+// read.
+std::vector<std::pair<std::int64_t, std::string>> filesNamedNow(SaveContext &ctx, const std::string &format,
+                                                                const std::string &catalog);
 
 }  // namespace seabass::gui
