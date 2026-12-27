@@ -395,6 +395,26 @@ int main(int argc, char **argv)
         std::cout << "case 13 (a member without an answer: shown as not found) OK\n";
     }
 
+    // 13b. No member with an answer: nothing to import, so the row can't
+    //      be ticked (review text point 1), and it is not ticked.
+    {
+        const fs::path folder = computer / "Crate6b";
+        wav(folder / "k.wav", 1, 13);
+        write(folder / "None.m3u", "k.wav\n");
+        PlaylistImportLook look = lookForPlaylists(requestFor(stick, {pathToUtf8(folder)}), never);
+        assert(look.refusal.empty() && look.section && look.section->rows().size() == 1);
+        look.section->takePlanAnswers([](const std::string &) { return std::optional<domain::ImportPlanEntry>(); });
+        PlaylistImportModel model;
+        model.setLook(std::move(look.section), {});
+        const QModelIndex row = model.index(0);
+        if (model.data(row, PlaylistImportModel::TickableRole).toBool()
+            || model.data(row, PlaylistImportModel::TickedRole).toBool() || model.setTicked(0, true)) {
+            std::cerr << "case 13b: a row with nothing to import can be ticked\n";
+            assert(false);
+        }
+        std::cout << "case 13b (no member with an answer: not tickable, not ticked) OK\n";
+    }
+
     // 14. End to end (#461): a folder whose playlists name a track the
     //     stick has a copy of, a track of a folder on the stick taken in
     //     place, a playlist the stick has already (answered "add the

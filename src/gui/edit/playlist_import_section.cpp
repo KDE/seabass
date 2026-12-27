@@ -121,9 +121,14 @@ PlaylistImportRow rowOf(const FoundPlaylist &found)
     return row;
 }
 
-bool canTick(const PlaylistImportRow &row)
+// Something to import: a member, and once the plan is given one it has
+// an answer for.
+bool canTick(const PlaylistImportRow &row, bool planGiven)
 {
-    return row.refusal.empty() && !row.members.empty() && !row.alreadyOnStick;
+    return row.refusal.empty() && !row.alreadyOnStick
+           && std::any_of(row.members.begin(), row.members.end(), [planGiven](const PlaylistImportMember &m) {
+                  return !planGiven || m.plan.has_value();
+              });
 }
 
 }  // namespace
@@ -209,7 +214,7 @@ void PlaylistImportSection::settle()
             }
         }
         // The person's own tick, unless the row cannot be ticked now.
-        row.ticked = m_userTicked[i] && canTick(row);
+        row.ticked = m_userTicked[i] && canTick(row, m_planGiven);
         row.nothingToAdd = std::none_of(row.members.begin(), row.members.end(), [](const PlaylistImportMember &m) {
             return m.ticked && m.plan && goesIn(*m.plan);
         });
@@ -233,7 +238,7 @@ const std::vector<PlaylistImportRow> &PlaylistImportSection::rows() const
 
 bool PlaylistImportSection::setPlaylistTicked(std::size_t row, bool ticked)
 {
-    if (row >= m_rows.size() || !canTick(m_rows[row])) {
+    if (row >= m_rows.size() || !canTick(m_rows[row], m_planGiven)) {
         return false;
     }
     m_userTicked[row] = ticked;

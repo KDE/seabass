@@ -38,7 +38,10 @@ QVariant PlaylistImportModel::data(const QModelIndex &index, int role) const
     case TickedRole:
         return row.ticked;
     case TickableRole:
-        return row.refusal.empty() && !row.members.empty() && !row.alreadyOnStick;
+        return row.refusal.empty() && !row.alreadyOnStick
+               && std::any_of(row.members.begin(), row.members.end(), [](const PlaylistImportMember &m) {
+                      return m.plan.has_value();
+                  });
     case RefusalRole:
         return QString::fromStdString(row.refusal);
     case TracksRole:
@@ -46,7 +49,10 @@ QVariant PlaylistImportModel::data(const QModelIndex &index, int role) const
     case OutsideRole:
         return m_outsideOfRow[static_cast<std::size_t>(index.row())];
     case ProblemsRole:
-        return static_cast<int>(row.problems.size());
+        // The missing ones are counted as not found, once.
+        return static_cast<int>(std::count_if(row.problems.begin(), row.problems.end(), [](const PlaylistImportProblem &p) {
+            return p.match != domain::EntryMatch::Missing;
+        }));
     case ClashRole:
         return !row.stickName.empty();
     case ClashIsFolderRole:
@@ -61,6 +67,16 @@ QVariant PlaylistImportModel::data(const QModelIndex &index, int role) const
         return row.nothingToAdd;
     case NotFoundRole:
         return m_notFoundOfRow[static_cast<std::size_t>(index.row())];
+    case GuessedRole:
+    case GuessedFilesRole: {
+        QStringList files;
+        for (const PlaylistImportMember &member : row.members) {
+            if (member.needsCheck && !member.outsideFolder && member.plan) {
+                files << QString::fromStdString(member.path);
+            }
+        }
+        return role == GuessedRole ? QVariant(static_cast<int>(files.size())) : QVariant(files.join(QLatin1Char('\n')));
+    }
     default:
         return {};
     }
@@ -83,7 +99,9 @@ QHash<int, QByteArray> PlaylistImportModel::roleNames() const
             {SecondNameRole, "secondName"},
             {AlreadyOnStickRole, "alreadyOnStick"},
             {NothingToAddRole, "nothingToAdd"},
-            {NotFoundRole, "notFound"}};
+            {NotFoundRole, "notFound"},
+            {GuessedRole, "guessed"},
+            {GuessedFilesRole, "guessedFiles"}};
 }
 
 void PlaylistImportModel::setLook(std::optional<PlaylistImportSection> section, const QString &refusal)

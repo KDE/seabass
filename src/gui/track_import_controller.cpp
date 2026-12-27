@@ -442,6 +442,19 @@ bool TrackImportController::shouldQueue(const ImportRequest &request) const
         || session->writing() || !m_queue.empty();
 }
 
+QString TrackImportController::waitingRefusal(bool forPlaylists) const
+{
+    if (!m_reanalysed.empty()) {
+        return tr("Tracks analysed again are waiting to be saved: an import is checked against the stick as it is. "
+                  "Save or take them back first.");
+    }
+    if (forPlaylists && !m_staged.empty()) {
+        return tr("Tracks are waiting to be saved. Save them, or press Discard import, then import the folder with "
+                  "its playlists.");
+    }
+    return tr("Save or discard the edits that are waiting first: an import is checked against the stick as it is now.");
+}
+
 bool TrackImportController::allowedToStage()
 {
     if (!m_experimentalEnabled) {
@@ -1061,6 +1074,8 @@ bool TrackImportController::requestFor(const QVariantList &files, ImportRequest 
 bool TrackImportController::lookForPlaylists(const QString &rekordboxPath, const QString &enginePath,
                                              const QVariantList &files)
 {
+    setErrorSource(QStringLiteral("import"));
+    setErrorMessage({});
     ImportRequest request;
     if (!requestFor(files, request)) {
         return false;
@@ -1076,6 +1091,15 @@ bool TrackImportController::lookForPlaylists(const QString &rekordboxPath, const
     if (m_busy || m_ahead || m_aheadFlushing || (writer && writer->writing())) {
         setErrorMessage(
             tr("A save or an import is writing to the stick now. Drop the folder again once it has finished."));
+        return false;
+    }
+    // Edits waiting: said before anything is asked, as the import would
+    // say it after every question was answered (#461 S9).
+    if (!attachSession(rekordboxPath, enginePath)) {
+        return false;
+    }
+    if (m_session->pendingCount() > 0) {
+        setErrorMessage(waitingRefusal(true));
         return false;
     }
     if (m_lookingForPlaylists) {
@@ -1267,10 +1291,9 @@ bool TrackImportController::start(ImportRequest request, bool replacesStaged, bo
         };
         const bool oursOnly = !m_staged.empty() && m_session->pendingCount() == static_cast<int>(m_staged.size());
         if (!request.foundPlaylists.empty() && !replacesStaged) {
-            // Its playlists were answered for the stick without the batch
-            // that waits: the two are not one offer (#461).
-            setErrorMessage(tr("Tracks are waiting to be saved. Save them, or press Discard import, then import the folder "
-                               "with its playlists."));
+            // Its playlists were answered for the stick without what
+            // waits: the two are not one offer (#461).
+            setErrorMessage(waitingRefusal(true));
             return false;
         }
         if (oursOnly && request.rekordboxPath == m_request.rekordboxPath && request.enginePath == m_request.enginePath
@@ -1279,8 +1302,18 @@ bool TrackImportController::start(ImportRequest request, bool replacesStaged, bo
             if (!replacesStaged) {
                 ImportRequest joined = m_request;
                 for (const std::string &offered : request.offered) {
-                    // Offered again by the person: no longer left out.
-                    joined.leftOutByPerson.erase(offered);
+                    // Offered again by the person: no longer left out, nor
+                    // out of the folder's playlists, its copies with it.
+                    std::vector<std::string> again{offered};
+                    if (const auto copies = m_copiesOf.find(offered); copies != m_copiesOf.end()) {
+                        again.insert(again.end(), copies->second.begin(), copies->second.end());
+                    }
+                    for (const std::string &file : again) {
+                        joined.leftOutByPerson.erase(file);
+                        for (ImportPlaylist &list : joined.foundPlaylists) {
+                            list.takenOut.erase(file);
+                        }
+                    }
                     joined.leftOutForRoom.erase(offered);
                 }
                 if (joinsFirst) {
@@ -1320,14 +1353,10 @@ bool TrackImportController::start(ImportRequest request, bool replacesStaged, bo
             }
             joins = true;
         } else {
-            setErrorMessage(!m_reanalysed.empty()
-                                ? tr("Tracks analysed again are waiting to be saved: an import is checked "
-                                                 "against the stick as it is. Save or take them back first.")
-                            : oursOnly
+            setErrorMessage(oursOnly && m_reanalysed.empty()
                                 ? tr("An import into another playlist is waiting to be saved. Save it, or take "
                                                  "it back, before the next.")
-                                : tr("Save or discard the edits that are waiting first: an import is checked "
-                                                 "against the stick as it is now."));
+                                : waitingRefusal(false));
             return false;
         }
     }
@@ -1691,7 +1720,15 @@ bool TrackImportController::stagePrepared(bool quiet)
             return false;
         }
         m_sourceOf = std::move(sources);
-        m_copiesOf = prepared.copiesOf;
+        // A track the person took out is in no prepared batch, but its
+        // copies stay tied to it: offered again, they come back with it.
+        auto copiesOf = prepared.copiesOf;
+        for (const auto &[file, copies] : m_copiesOf) {
+            if (m_request.leftOutByPerson.count(file) > 0) {
+                copiesOf.emplace(file, copies);
+            }
+        }
+        m_copiesOf = std::move(copiesOf);
         // The batch's playlists made only if new, by their change: one that
         // lands is the stick's from then on (changeApplied).
         m_foundCreates.clear();

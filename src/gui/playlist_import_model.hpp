@@ -40,11 +40,11 @@ public:
         WantedNameRole,
         FileRole,
         TickedRole,
-        TickableRole,  // false for a refused file, no tracks found, already on the stick
+        TickableRole,  // false for a refused file, no track the import can take, already on the stick
         RefusalRole,
         TracksRole,    // the files it names that the import can take (the plan has an answer for)
         OutsideRole,   // of them, outside the offered folders
-        ProblemsRole,  // entries that name no file (missing, unsure, streams, nested)
+        ProblemsRole,  // entries that are not one file (unsure, streams, nested); missing ones are NotFoundRole's
         ClashRole,     // the stick has a playlist or folder of its name
         ClashIsFolderRole,
         AnswerRole,    // 0 asks, 1 adds the missing tracks to it, 2 makes a second one
@@ -52,6 +52,8 @@ public:
         AlreadyOnStickRole,
         NothingToAddRole,
         NotFoundRole,  // entries whose file is not there, and files the plan had no answer for
+        GuessedRole,   // files found in another place than the playlist says (needsCheck), in the folder
+        GuessedFilesRole,  // their paths, a line each
     };
 
     explicit PlaylistImportModel(QObject *parent = nullptr);

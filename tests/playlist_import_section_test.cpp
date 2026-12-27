@@ -717,6 +717,24 @@ void testNoTracks()
     assert(s.countsOf(0).missing == 2 && s.countsOf(9).playlists == 0);
 }
 
+// Its files are there, but the plan takes none of them (#461 review):
+// nothing to import, so it is not ticked and cannot be, until a plan
+// takes one.
+void testNoPlannedTrack()
+{
+    const auto f = facts({"/imp/a.mp3", "/imp/b.mp3"});
+    std::vector<FoundPlaylist> lists;
+    lists.push_back(found("/imp/Unplanned.m3u", {"a.mp3", "b.mp3"}, f));
+    auto s = section(std::move(lists));
+    assert(s.rows()[0].ticked && s.rows()[0].members.size() == 2);
+    s.takePlanAnswers([](const std::string &) { return std::optional<ImportPlanEntry>(); });
+    s.takeStickPlaylistContents({});
+    assert(!s.rows()[0].ticked);
+    assert(!s.setPlaylistTicked(0, true));
+    importAll(s);
+    assert(s.rows()[0].ticked);
+}
+
 // The plan's answer comes from outside, asked once per file, kept as given.
 void testPlanAnswers()
 {
@@ -823,6 +841,7 @@ int main(int argc, char **argv)
         {"testFolderClash", testFolderClash},
         {"testAlreadyOnStick", testAlreadyOnStick},
         {"testNoTracks", testNoTracks},
+        {"testNoPlannedTrack", testNoPlannedTrack},
         {"testAlreadyOnStickInPlace", testAlreadyOnStickInPlace},
         {"testReadyWaitsForFacts", testReadyWaitsForFacts},
         {"testNothingToAdd", testNothingToAdd},

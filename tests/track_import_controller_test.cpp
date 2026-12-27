@@ -8882,13 +8882,16 @@ int main(int argc, char **argv)
             writeWav(computer / "Copies More" / "extra.wav", 44100, 192);
             importFolder(computer / "Copies");
             QString song;
+            std::string songSource;
             for (const auto &change : session->pendingChanges()) {
                 if (const auto import = std::dynamic_pointer_cast<ImportTrackChange>(change);
                     import && import->sourceFile().find("song.wav") != std::string::npos) {
                     assert(song.isEmpty());
                     song = import->id();
+                    songSource = import->sourceFile();
                 }
             }
+            assert(controller.importWaiting());
             assert(!song.isEmpty());
             // One row a track (#461): the song in two playlists is one
             // row naming both, the other track one row naming its one.
@@ -8929,11 +8932,44 @@ int main(int argc, char **argv)
                 std::cerr << "case 43j: " << saidWhy << " entries say they were taken out\n";
                 assert(false);
             }
+            // Dropped again by hand (review N2): imported, and back in the
+            // playlists it was taken out of, its copy's with it.
+            joinOffer(fs::path(songSource));
+            bool songBack = false;
+            for (const auto &change : session->pendingChanges()) {
+                const auto import = std::dynamic_pointer_cast<ImportTrackChange>(change);
+                songBack = songBack || (import && import->sourceFile().find("song.wav") != std::string::npos);
+            }
+            if (!songBack || !createsPending().contains(QStringLiteral("Copy A"))
+                || !createsPending().contains(QStringLiteral("Copy B"))) {
+                std::cerr << "case 43j: offered again, the song is " << (songBack ? "back" : "not back")
+                          << " and the batch makes " << createsPending().join(", ").toStdString() << "\n";
+                assert(false);
+            }
             controller.resultClosed();
             controller.dropStaged();
             session->discard();
+            assert(!controller.importWaiting());
         }
-        std::cout << "case 43j (a track taken out goes with its copies, said for each playlist) OK\n";
+        std::cout << "case 43j (a track taken out goes with its copies, said for each playlist; offered again, back) OK\n";
+
+        // 43k. Other edits waiting (review S9): the look is refused before
+        //      anything is asked, with what waits and what to do.
+        {
+            assert(session->stage(std::make_unique<SkippingChange>()));
+            controller.resultClosed();
+            assert(!controller.lookForPlaylists(pioneer, engine, {pathToQString(computer / "Copies")}));
+            if (!controller.errorMessage().startsWith(QLatin1String("Save or discard the edits that are waiting first"))
+                || controller.lookingForPlaylists() || controller.errorSource() != QLatin1String("import")) {
+                std::cerr << "case 43k: \"" << controller.errorMessage().toStdString() << "\"\n";
+                assert(false);
+            }
+            session->discard();
+            assert(controller.lookForPlaylists(pioneer, engine, {pathToQString(computer / "Copies")}));
+            assert(lookEnded());
+            controller.cancelPlaylistLook();
+        }
+        std::cout << "case 43k (edits waiting: the look refused first, saying so) OK\n";
 
         // 43e. Not while tracks are imported onto the stick: refused, said.
         assert(controller.importFiles(pioneer, engine, listed, QString(), false));

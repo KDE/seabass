@@ -27,24 +27,20 @@ TestCase {
             property bool outsideTicked: false
             property string refusal: ""
             property var calls: []
-            // Ready: something ticked, and every ticked clash answered.
+            // Ready, as the section is: every ticked clash answered (with
+            // none ticked, too: the dialog holds its button then).
             readonly property bool ready: {
                 // Read again on each change through the setters.
                 if (fake.revision < 0) {
                     return false;
                 }
-                let any = false;
                 for (let i = 0; i < fake.count; ++i) {
                     const row = fake.get(i);
-                    if (!row.ticked) {
-                        continue;
-                    }
-                    if (row.clash && !row.alreadyOnStick && row.answer === 0) {
+                    if (row.ticked && row.clash && !row.alreadyOnStick && !row.nothingToAdd && row.answer === 0) {
                         return false;
                     }
-                    any = true;
                 }
-                return any;
+                return true;
             }
             property int revision: 0
             function setTicked(row, ticked) {
@@ -65,7 +61,7 @@ TestCase {
                 fake.append(Object.assign({name: "", wantedName: "", file: "", ticked: true, tickable: true, refusal: "",
                                            tracks: 0, outside: 0, problems: 0, clash: false, clashIsFolder: false,
                                            answer: 0, secondName: "", alreadyOnStick: false, nothingToAdd: false,
-                                           notFound: 0}, fields));
+                                           notFound: 0, guessed: 0, guessedFiles: ""}, fields));
             }
         }
     }
@@ -106,7 +102,7 @@ TestCase {
     function shoot(dialog, name) {
         if (screenshotDir) {
             waitForRendering(dialog.contentItem);
-            grabImage(dialog.parent).save(screenshotDir + "/461-s5-" + name + ".png");
+            grabImage(dialog.parent).save(screenshotDir + "/461-s5b-" + name + ".png");
         }
     }
 
@@ -196,26 +192,81 @@ TestCase {
         compare(box.text, "Also copy the 1 track of these playlists that is outside the folder (1 MB)");
     }
 
-    // What of a playlist is left out, why one cannot be ticked, and one
-    // the stick has whole: on a line under its name.
+    // What of a playlist is left out, a file that could not be read (by
+    // its file's name), one with nothing to import (not ticked, not
+    // counted as one to import) and one the stick has whole: on a line
+    // under its name.
     function test_notesSayWhatIsLeftOut() {
         const made = makeDialog([
             {name: "Warm up", wantedName: "Warm up", tracks: 20, notFound: 2, problems: 1},
-            {name: "Gone", wantedName: "Gone", tracks: 0, notFound: 5},
-            {name: "Bad", wantedName: "Bad", tracks: 4, ticked: false, tickable: false,
-             refusal: "rekordbox cannot name a playlist \"Bad\". Untick it, or rename its playlist file, then import the folder again."},
-            {name: "Have", wantedName: "Have", tracks: 6, clash: true, alreadyOnStick: true, secondName: "Have (2)"}]);
-        const rows = rowsOf(made.dialog);
+            {name: "Gone", wantedName: "Gone", tracks: 0, notFound: 5, ticked: false, tickable: false},
+            {name: "", wantedName: "", file: "/home/dj/Crate/Broken.pls", tracks: 0, ticked: false, tickable: false,
+             refusal: "This file has no [playlist] section, so it is not a playlist. Pick another file."},
+            {name: "Have", wantedName: "Have", tracks: 6, clash: true, alreadyOnStick: true, secondName: "Have (2)",
+             ticked: false, tickable: false}]);
+        const dialog = made.dialog;
+        tryCompare(dialog, "tickable", 1);
+        compare(dialog.headline, "The folder holds 4 playlists, 1 of them can be imported. Import it as well?");
+        verify(dialog.detailText.indexOf("It becomes a playlist on the stick") === 0, dialog.detailText);
+        const rows = rowsOf(dialog);
         compare(findChild(rows[0], "playlistImportRowNote").text,
-                "2 tracks not found, 1 entry that names no file on this computer: left out.");
+                "2 tracks not found, 1 entry that is not one file on this computer: left out.");
+        compare(findChild(rows[1], "playlistImportTick").enabled, false);
+        compare(findChild(rows[1], "playlistImportTick").checked, false);
         verify(findChild(rows[1], "playlistImportRowNote").text.indexOf("nothing to import") >= 0);
-        const bad = findChild(rows[2], "playlistImportTick");
-        compare(bad.enabled, false);
-        verify(findChild(rows[2], "playlistImportRowNote").text.indexOf("Untick it, or rename") >= 0);
+        compare(findChild(rows[2], "playlistImportTick").text, "Broken.pls: can't be read");
+        compare(findChild(rows[2], "playlistImportTick").enabled, false);
+        verify(findChild(rows[2], "playlistImportRowNote").text.indexOf("no [playlist] section") >= 0);
         verify(findChild(rows[3], "playlistImportRowNote").text.indexOf("on the stick already") >= 0);
         compare(findChild(rows[3], "playlistImportClash").visible, false, "nothing to ask about one it has whole");
-        tryCompare(made.dialog, "asking", 0);
-        shoot(made.dialog, "left-out-entries");
+        tryCompare(dialog, "asking", 0);
+        shoot(dialog, "left-out-entries");
+    }
+
+    // None of them can be imported: said, and nothing to press but
+    // Tracks Only and Cancel.
+    function test_noneCanBeImported() {
+        const made = makeDialog([{name: "Gone", wantedName: "Gone", tracks: 0, notFound: 3, ticked: false,
+                                  tickable: false}]);
+        tryCompare(made.dialog, "tickable", 0);
+        compare(made.dialog.headline, "The folder holds a playlist, but it cannot be imported.");
+        compare(findChild(made.dialog.footer, "playlistImportWithPlaylists").enabled, false);
+        shoot(made.dialog, "none-can-be-imported");
+    }
+
+    // A file found by its folders' names, not where the playlist says:
+    // marked, and named on request.
+    function test_aGuessedFileIsMarked() {
+        const made = makeDialog([{name: "Warm up", wantedName: "Warm up", tracks: 3, guessed: 2,
+                                  guessedFiles: "/home/dj/Crate/a.mp3\n/home/dj/Crate/b.mp3"}]);
+        const row = rowsOf(made.dialog)[0];
+        const note = findChild(row, "playlistImportGuessed");
+        verify(note.visible);
+        compare(note.text, "2 tracks were found in another place than the playlist says.");
+        const files = findChild(row, "playlistImportGuessedFiles");
+        compare(files.visible, false);
+        mouseClick(findChild(row, "playlistImportGuessedToggle"));
+        tryCompare(files, "visible", true);
+        compare(files.text, "/home/dj/Crate/a.mp3\n/home/dj/Crate/b.mp3");
+        shoot(made.dialog, "guessed");
+    }
+
+    // A clash with nothing to add asks nothing; everything unticked
+    // leaves nothing to import with playlists.
+    function test_nothingToAddAsksNothingAndNoneTickedHoldsTheButton() {
+        const made = makeDialog([{name: "Set", wantedName: "Set", tracks: 2, clash: true, secondName: "Set (2)",
+                                  nothingToAdd: true},
+                                 {name: "Peak", wantedName: "Peak", tracks: 4}]);
+        const dialog = made.dialog;
+        tryCompare(dialog, "asking", 0);
+        compare(findChild(dialog, "playlistImportWaits").visible, false);
+        const button = findChild(dialog.footer, "playlistImportWithPlaylists");
+        verify(button.enabled);
+        const rows = rowsOf(dialog);
+        mouseClick(findChild(rows[0], "playlistImportTick"));
+        mouseClick(findChild(rows[1], "playlistImportTick"));
+        tryCompare(dialog, "ticked", 0);
+        compare(button.enabled, false);
     }
 
     // The buttons: each closes the dialog and says which it was.
@@ -232,8 +283,13 @@ TestCase {
         tryCompare(made.dialog, "visible", false);
         made.dialog.open();
         tryCompare(made.dialog, "opened", true);
+        // Import with Playlists leaves the closing to the page: refused,
+        // the answers stay.
         mouseClick(findChild(made.dialog.footer, "playlistImportWithPlaylists"));
         compare(withPlaylists, 1);
+        wait(50);
+        verify(made.dialog.visible);
+        made.dialog.close();
         tryCompare(made.dialog, "visible", false);
         made.dialog.open();
         tryCompare(made.dialog, "opened", true);

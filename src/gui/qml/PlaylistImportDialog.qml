@@ -30,25 +30,49 @@ SeabassDialog {
     // At least 1 MB for any outside track at all: "0 MB" reads as nothing.
     readonly property int outsideMegabytes: dialog.outsideCount === 0 ? 0
         : Math.max(1, Math.ceil((dialog.importModel.outsideBytes ?? 0) / (1024 * 1024)))
-    // A row asks while its clash is not answered.
+    // A row asks while its clash is not answered; rows that can be
+    // ticked, and those that are.
     property int asking: 0
+    property int tickable: 0
+    property int ticked: 0
     function countAsking() {
         let open = 0;
+        let canTick = 0;
+        let on = 0;
         for (let i = 0; i < rows.count; ++i) {
             const row = rows.itemAt(i);
-            if (row && row.asks) {
-                ++open;
+            if (!row) {
+                continue;
             }
+            open += row.asks ? 1 : 0;
+            canTick += row.tickable ? 1 : 0;
+            on += row.ticked ? 1 : 0;
         }
         dialog.asking = open;
+        dialog.tickable = canTick;
+        dialog.ticked = on;
     }
+
+    // Rows made while it was closed are counted when it shows.
+    onAboutToShow: dialog.countAsking()
 
     severity: SeabassDialog.Question
     title: qsTr("Playlists found")
-    headline: dialog.count === 1 ? qsTr("The folder holds a playlist. Import it as well?")
-                                 : qsTr("The folder holds %n playlists. Import them as well?", "", dialog.count)
-    detailText: qsTr("Each one becomes a playlist on the stick, in every library it has. Nothing is copied until "
-                     + "you Save.")
+    // Those with nothing to import are not offered: said, not counted as
+    // ones to import.
+    headline: dialog.tickable === dialog.count
+        ? (dialog.count === 1 ? qsTr("The folder holds a playlist. Import it as well?")
+                              : qsTr("The folder holds %n playlists. Import them as well?", "", dialog.count))
+        : dialog.tickable === 0
+        ? (dialog.count === 1 ? qsTr("The folder holds a playlist, but it cannot be imported.")
+                              : qsTr("The folder holds %n playlists, but none of them can be imported.", "", dialog.count))
+        : dialog.tickable === 1
+        ? qsTr("The folder holds %n playlists, 1 of them can be imported. Import it as well?", "", dialog.count)
+        : qsTr("The folder holds %n playlists, %1 of them can be imported. Import them as well?", "", dialog.count)
+            .arg(dialog.tickable)
+    detailText: dialog.tickable === 1
+        ? qsTr("It becomes a playlist on the stick, in every library it has. Nothing is copied until you Save.")
+        : qsTr("Each one becomes a playlist on the stick, in every library it has. Nothing is copied until you Save.")
 
     ColumnLayout {
         Layout.fillWidth: true
@@ -90,9 +114,20 @@ SeabassDialog {
                         required property string secondName
                         required property bool alreadyOnStick
                         required property bool nothingToAdd
-                        // Its clash still waits for an answer, ticked.
-                        readonly property bool asks: row.ticked && row.clash && !row.alreadyOnStick && row.answer === 0
+                        required property string file
+                        required property int guessed
+                        required property string guessedFiles
+                        // Its clash still waits for an answer, ticked, with
+                        // something to add (as the model's ready() has it).
+                        readonly property bool asks: row.ticked && row.clash && !row.alreadyOnStick && !row.nothingToAdd
+                            && row.answer === 0
                         onAsksChanged: Qt.callLater(dialog.countAsking)
+                        onTickedChanged: Qt.callLater(dialog.countAsking)
+                        onTickableChanged: Qt.callLater(dialog.countAsking)
+                        // A file that could not be read has no name of its
+                        // own yet: its file's.
+                        readonly property string fileName: row.file.substring(row.file.lastIndexOf("/") + 1) // path-ok: a file path
+                        property bool showGuessed: false
                         Layout.fillWidth: true
                         spacing: Theme.tightSpacing
 
@@ -101,8 +136,10 @@ SeabassDialog {
                             Layout.fillWidth: true
                             enabled: row.tickable
                             checked: row.ticked
-                            text: row.tracks === 1 ? qsTr("%1, 1 track").arg(row.wantedName)
-                                                   : qsTr("%1, %n tracks", "", row.tracks).arg(row.wantedName)
+                            text: row.wantedName.length === 0
+                                ? qsTr("%1: can't be read").arg(row.fileName)
+                                : row.tracks === 1 ? qsTr("%1, 1 track").arg(row.wantedName)
+                                : qsTr("%1, %n tracks", "", row.tracks).arg(row.wantedName)
                             onToggled: dialog.importModel.setTicked(row.index, checked)
                         }
                         // Why it cannot be ticked, or what of it is left out: one
@@ -122,21 +159,56 @@ SeabassDialog {
                                     return qsTr("\"%1\" is on the stick already, with all of these tracks.").arg(row.wantedName);
                                 }
                                 if (row.tracks === 0) {
-                                    return qsTr("None of its tracks were found, so there is nothing to import.");
+                                    return row.notFound > 0
+                                        ? qsTr("None of its tracks were found, so there is nothing to import.")
+                                        : qsTr("None of its entries is a file Seabass can import, so there is nothing "
+                                               + "to import.");
                                 }
                                 const parts = [];
                                 if (row.notFound > 0) {
                                     parts.push(row.notFound === 1 ? qsTr("1 track not found") : qsTr("%n tracks not found", "", row.notFound));
                                 }
                                 if (row.problems > 0) {
-                                    parts.push(row.problems === 1 ? qsTr("1 entry that names no file on this computer")
-                                                                  : qsTr("%n entries that name no file on this computer", "", row.problems));
+                                    parts.push(row.problems === 1 ? qsTr("1 entry that is not one file on this computer")
+                                                                  : qsTr("%n entries that are not one file on this computer", "", row.problems));
                                 }
                                 const left = parts.length > 0 ? qsTr("%1: left out.").arg(parts.join(", ")) : "";
                                 const nothing = row.ticked && row.nothingToAdd
                                     ? qsTr("None of its tracks is imported, so it gets nothing.") : "";
                                 return [left, nothing].filter(text => text.length > 0).join(" ");
                             }
+                        }
+                        // Files found by their folders' names or through a link,
+                        // not where the playlist says: marked, named on request.
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Layout.leftMargin: Theme.rowSpacing * 3
+                            visible: row.ticked && row.guessed > 0
+                            spacing: Theme.rowSpacing
+                            Label {
+                                objectName: "playlistImportGuessed"
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
+                                color: Theme.warnText
+                                text: row.guessed === 1
+                                    ? qsTr("1 track was found in another place than the playlist says.")
+                                    : qsTr("%n tracks were found in another place than the playlist says.", "", row.guessed)
+                            }
+                            Button {
+                                objectName: "playlistImportGuessedToggle"
+                                flat: true
+                                text: row.showGuessed ? qsTr("Hide them") : qsTr("Show them")
+                                onClicked: row.showGuessed = !row.showGuessed
+                            }
+                        }
+                        Label {
+                            objectName: "playlistImportGuessedFiles"
+                            Layout.fillWidth: true
+                            Layout.leftMargin: Theme.rowSpacing * 3
+                            visible: row.ticked && row.guessed > 0 && row.showGuessed
+                            wrapMode: Text.WrapAnywhere
+                            color: Theme.textMuted
+                            text: row.guessedFiles
                         }
                         // The stick has a playlist or a folder of that name: what
                         // happens to it, asked with no answer given.
@@ -224,12 +296,12 @@ SeabassDialog {
             objectName: "playlistImportWithPlaylists"
             text: qsTr("Import with Playlists")
             highlighted: true
-            enabled: dialog.ready
+            // Something ticked: with none it would import tracks only.
+            enabled: dialog.ready && dialog.ticked > 0
             DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
-            onClicked: {
-                dialog.close();
-                dialog.importWithPlaylists();
-            }
+            // Closed by the page once the import took it: refused, the
+            // answers stay.
+            onClicked: dialog.importWithPlaylists()
         }
     }
 }

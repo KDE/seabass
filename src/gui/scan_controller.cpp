@@ -1851,6 +1851,9 @@ void ScanController::applyFilters(bool inPlace)
                 // the scan's playlists once it is read.
                 if (!row.landed && scanned != m_trackByPathKey.end()) {
                     importListed.push_back({&m_allTracks[scanned->second], &row});
+                    // Put into a folder's playlists (#461): named in the
+                    // Playlist column of "All tracks", where it is listed.
+                    namesPlaylists = namesPlaylists || (m_importPlaylist.isEmpty() && !row.playlists.isEmpty());
                 }
                 continue;
             }
@@ -1899,6 +1902,17 @@ void ScanController::applyFilters(bool inPlace)
         // list them, and those the save wrote until the stick is read.
         for (const Listed &listed : importListed) {
             if (listed.row->existing) {
+                // A track of the stick's put into a folder's playlists
+                // (#461): no playlist view lists it as staged, so its row
+                // here is the one that waits, named by them and taken out
+                // of them by its menu.
+                if (m_importPlaylist.isEmpty() && !listed.row->playlists.isEmpty()) {
+                    importChangeIds[listed.track->sourceId] = listed.row->changeId;
+                    pendingAdditions.insert(listed.track->sourceId);
+                    const QStringList &lists = listed.row->playlists;
+                    folderNames[listed.track->sourceId] =
+                        lists.front() + (lists.size() > 1 ? QStringLiteral(" +") + QString::number(lists.size() - 1) : QString());
+                }
                 continue;
             }
             if (listed.row->landed) {

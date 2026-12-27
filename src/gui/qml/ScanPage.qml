@@ -909,9 +909,15 @@ Page {
         // folder with none: said on its own, the import's result not
         // opened again.
         function onPlaylistsTakenBack(playlists, note) {
+            if (root.takenBackNotes !== null) {
+                root.takenBackNotes.push(note);
+                return;
+            }
             playlistEditMessage.show(note, false, qsTr("Import changed"));
         }
         function onResultReady() {
+            importResultDialog.leftAside = root.playlistsLeftAside;
+            root.playlistsLeftAside = "";
             importResultDialog.outcome = root.trackImportController.lastResult;
             importResultDialog.open();
         }
@@ -947,12 +953,23 @@ Page {
         }
         return false;
     }
-    readonly property bool importCancellableByEscape: root.trackImportController.busy === true && root.visible
-        && (root.StackView.view === null || root.StackView.status === StackView.Active)
+    // The look for a folder's playlists, before its dialog (#461): shown
+    // on the import's strip, stopped as the import is.
+    readonly property bool lookingForPlaylists: root.trackImportController.lookingForPlaylists === true
+        && root.playlistLookOffer.length > 0 && !playlistImportDialog.visible
+    readonly property bool importCancellableByEscape: (root.trackImportController.busy === true || root.lookingForPlaylists)
+        && root.visible && (root.StackView.view === null || root.StackView.status === StackView.Active)
+    function cancelImportOrLook() {
+        if (root.lookingForPlaylists) {
+            root.stopPlaylistLook();
+        } else {
+            root.trackImportController.cancel();
+        }
+    }
     Keys.onEscapePressed: (event) => {
         event.accepted = root.importCancellableByEscape && !root.typingInField;
         if (event.accepted) {
-            root.trackImportController.cancel();
+            root.cancelImportOrLook();
         }
     }
     Shortcut {
@@ -960,12 +977,22 @@ Page {
         sequences: [StandardKey.Cancel]
         enabled: root.importCancellableByEscape && !root.typingInField
             && !root.within(root.keyboardItem, root) && !root.within(root.keyboardItem, root.Overlay.overlay)
-        onActivated: root.trackImportController.cancel()
+        onActivated: root.cancelImportOrLook()
     }
     // `files` into `playlist` ("" for none), which the save makes when
     // `create`; atIndex below 0 for its end. `titles`: the playlist's,
     // where the row it was asked on is known; else those of its one row.
     function importFiles(files, playlist, create, atIndex, titles) {
+        // A folder's playlists being looked for, or asked about (#461):
+        // what comes now would replace that folder or slip in beside it,
+        // so it is refused with why, never dropped without a word.
+        if (root.playlistLookOffer.length > 0) {
+            playlistEditMessage.show(playlistImportDialog.visible
+                ? qsTr("Answer the question about the playlists of the folder dropped before, then drop this again.")
+                : qsTr("Seabass is still looking for playlists in the folder dropped before. Wait for it or cancel it, "
+                       + "then drop this again."), true, qsTr("Not imported"));
+            return;
+        }
         // Own Recordings' playlist, whichever way the files came: made by
         // the same save in every library that lacks it, the files then in
         // it in all of them (TrackImportController::
@@ -1004,21 +1031,51 @@ Page {
         // Into no playlist, a folder or a playlist file: its playlists are
         // looked for first (#461), and asked about when there are any.
         // Not while an import waits or runs: that one is joined or queued
-        // as before.
-        if (playlist.length === 0 && root.mayHoldPlaylists(files) && (root.trackImportController.playlistImport ?? null) !== null
-            && root.trackImportController.busy !== true && root.trackImportController.copying !== true
-            && (root.trackImportController.stagedCount ?? 0) === 0) {
+        // as before, and said to have left the playlists aside (S7). A
+        // look that is refused says why, and nothing is imported (S8).
+        const looks = playlist.length === 0 && root.mayHoldPlaylists(files)
+            && (root.trackImportController.playlistImport ?? null) !== null;
+        const importInHand = root.trackImportController.busy === true || root.trackImportController.copying === true
+            || root.trackImportController.importWaiting === true || (root.trackImportController.stagedCount ?? 0) > 0
+            || (root.trackImportController.queue ?? []).length > 0;
+        if (looks && !importInHand) {
             root.playlistLookOffer = files;
-            if (root.trackImportController.lookForPlaylists(root.rekordboxPath, root.enginePath, files)) {
-                return;
+            if (!root.trackImportController.lookForPlaylists(root.rekordboxPath, root.enginePath, files)) {
+                root.playlistLookOffer = [];
             }
-            root.playlistLookOffer = [];
+            return;
+        }
+        if (looks) {
+            const waits = root.trackImportController.busy !== true && root.trackImportController.copying !== true
+                && (root.trackImportController.queue ?? []).length === 0;
+            const aside = waits
+                ? qsTr("This folder's playlists were not looked for, because an import was waiting. Save, then drop the "
+                       + "folder again to import any it holds.")
+                : qsTr("This folder's playlists were not looked for, because an import was running. Save once it is "
+                       + "done, then drop the folder again to import any it holds.");
+            if (waits) {
+                // Joined to the import that waits: said with its result.
+                root.playlistsLeftAside = aside;
+            } else {
+                playlistEditMessage.show(aside, false, qsTr("Playlists not looked for"));
+            }
         }
         root.trackImportController.importFiles(root.rekordboxPath, root.enginePath, files, playlist, create, atIndex,
                                                create ? [] : (titles !== undefined ? titles : root.playlistTitles(playlist)));
     }
     // What was offered while its playlists are looked for and asked about.
     property var playlistLookOffer: []
+    // Said with the next result: a folder joined to the import that
+    // waited, its playlists not looked for.
+    property string playlistsLeftAside: ""
+    // The look in hand stopped by the person: the strip's Cancel, Escape.
+    function stopPlaylistLook() {
+        root.playlistLookOffer = [];
+        root.trackImportController.cancelPlaylistLook();
+    }
+    // Tracks taken out of the import, several changes at once: the
+    // playlists that go with them said once, together (review N1).
+    property var takenBackNotes: null
     // A playlist file, or what may be a folder (not an audio file by its
     // name): worth a look for playlists.
     function mayHoldPlaylists(files) {
@@ -1046,9 +1103,13 @@ Page {
     PlaylistImportDialog {
         id: playlistImportDialog
         importModel: root.trackImportController.playlistImport ?? null
+        // Refused (edits waiting, the stick changed): the dialog and its
+        // answers stay, the refusal said over it.
         onImportWithPlaylists: {
-            root.playlistLookOffer = [];
-            root.trackImportController.importWithPlaylists();
+            if (root.trackImportController.importWithPlaylists()) {
+                root.playlistLookOffer = [];
+                playlistImportDialog.close();
+            }
         }
         onTracksOnly: root.importTracksOnly()
         onRejected: {
@@ -1245,6 +1306,8 @@ Page {
         readonly property var playlistsWritten: outcome.playlistsWritten ?? []
         readonly property var entriesLeftOut: outcome.entriesLeftOut ?? []
         readonly property var playlistsNotMade: outcome.playlistsNotMade ?? []
+        // A folder joined to this import, its playlists not looked for.
+        property string leftAside: ""
         property bool showEntriesLeftOut: false
         onAboutToShow: {
             aheadSeen = aheadAtWork;
@@ -1324,12 +1387,20 @@ Page {
             }
         }
         Label {
+            objectName: "importPlaylistsLeftAside"
+            visible: importResultDialog.leftAside.length > 0
+            Layout.fillWidth: true
+            wrapMode: Text.WordWrap
+            text: importResultDialog.leftAside
+        }
+        Label {
             objectName: "importPlaylistsNotMade"
             visible: importResultDialog.playlistsNotMade.length > 0
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
             text: importResultDialog.playlistsNotMade
-                .map(notMade => qsTr("\"%1\" is not made: %2").arg(notMade.playlist).arg(notMade.why)).join("\n")
+                .map(notMade => qsTr("\"%1\" is not made: %2").arg(notMade.playlist)
+                    .arg(/[.!?]$/.test(notMade.why) ? notMade.why : notMade.why + ".")).join("\n")
         }
         RowLayout {
             visible: importResultDialog.entriesLeftOut.length > 0
@@ -4114,8 +4185,14 @@ Page {
     function dropStagedRow(changeId) {
         const staged = root.stagedRowOf(changeId);
         const ids = staged && staged.existing === true && (staged.changeIds ?? []).length > 0 ? staged.changeIds : [changeId];
+        root.takenBackNotes = [];
         for (const id of ids) {
             root.trackImportController.dropStagedTrack(id);
+        }
+        const notes = root.takenBackNotes;
+        root.takenBackNotes = null;
+        if (notes.length > 0) {
+            playlistEditMessage.show(notes.join(" "), false, qsTr("Import changed"));
         }
     }
     // What a row not on the stick yet cannot do until Save.
@@ -6363,8 +6440,9 @@ Page {
                 readonly property var stepKeys: reanalysis ? ["stick", "analysis"]
                                                            : ["stick", "files", "check", "analysis"]
                 readonly property int stepIndex: stepKeys.indexOf(step)
+                readonly property bool looking: root.lookingForPlaylists
                 running: root.trackImportController.busy === true || copying || copyDone || queue.length > 0
-                    || copyingAhead
+                    || copyingAhead || looking
                 // One bar for the whole run (progressFraction); the steps'
                 // own counts are in the panel. Until the work is counted
                 // (the stick read, the folders walked) how far it is cannot
@@ -6372,12 +6450,12 @@ Page {
                 // Only the queue waiting: for how long cannot be told,
                 // so the busy look rather than a bar that stands at 0.
                 done: copyDone ? 1
-                    : queueOnly ? 0
+                    : looking || queueOnly ? 0
                     : aheadEnding ? root.trackImportController.aheadOnStick ?? 0
                     : copying ? (writeSession !== null ? writeSession.writeCurrent : 0)
                     : root.trackImportController.progressFraction ?? 0
                 total: copyDone ? 1
-                    : queueOnly ? 0
+                    : looking || queueOnly ? 0
                     : aheadEnding ? root.trackImportController.aheadTotal ?? 0
                     : copying ? (writeSession !== null ? writeSession.writeTotal : 0)
                     : root.trackImportController.progressPlanned === true ? 1 : 0
@@ -6404,11 +6482,12 @@ Page {
                     }
                 }
                 readonly property string lastFile: root.trackImportController.progressFile ?? ""
-                detail: copying || copyDone || queueOnly || aheadEnding ? ""
+                detail: copying || copyDone || queueOnly || aheadEnding || looking ? ""
                     : step === "analysis" && lastFile.length > 0 ? qsTr("Last done: %1").arg(lastFile) : ""
-                activity: copying || copyDone || queueOnly || aheadEnding ? [] : (root.trackImportController.progressFiles ?? []).map(
+                activity: copying || copyDone || queueOnly || aheadEnding || looking ? [] : (root.trackImportController.progressFiles ?? []).map(
                     file => step === "analysis" ? qsTr("Analysing %1").arg(file) : qsTr("Reading %1").arg(file))
-                note: copyNotice.length > 0 ? copyNotice
+                note: looking ? qsTr("Nothing is imported until you choose.")
+                    : copyNotice.length > 0 ? copyNotice
                     : copying ? qsTr("Do not remove the stick until the copy is done. Edits wait until then.")
                     : copyDone ? ""
                     : aheadEnding ? ((root.trackImportController.aheadTotal ?? 0) === 1
@@ -6439,7 +6518,8 @@ Page {
                                                  root.trackImportController.aheadTotal ?? 0)
                                                 .arg(root.trackImportController.aheadOnStick ?? 0))
                     : qsTr("Nothing is written until you save.")
-                summary: copying ? root.trackImportController.copyText ?? ""
+                summary: looking ? qsTr("Looking for playlists in the folder")
+                    : copying ? root.trackImportController.copyText ?? ""
                     : copyDone ? root.copyDoneText
                     : aheadEnding ? qsTr("Import: saving the tracks copied to the stick")
                     : queueOnly ? (queuePaused ? qsTr("The queue stopped: %1 waiting").arg(queue.length)
@@ -6464,7 +6544,7 @@ Page {
                         ? qsTr("Import: reading cover %1 of %2").arg(Math.min(stepTotal, stepDone + 1)).arg(stepTotal)
                     : step === "check" ? qsTr("Import: checking against the stick")
                     : qsTr("Import: reading the stick")
-                steps: copying || copyDone || queueOnly || aheadEnding ? [] : (reanalysis ? [qsTr("Read the stick"), qsTr("Analyse the tracks")]
+                steps: copying || copyDone || queueOnly || aheadEnding || looking ? [] : (reanalysis ? [qsTr("Read the stick"), qsTr("Analyse the tracks")]
                         : [qsTr("Read the stick"), qsTr("Read the files"), qsTr("Check against the stick"),
                            qsTr("Analyse the tracks")]).map((label, index) => ({
                             label: label,
@@ -6477,7 +6557,9 @@ Page {
                             state: index < importProgress.stepIndex ? "done" : index === importProgress.stepIndex ? "now" : "later"
                         }))
                 onCancelRequested: {
-                    if (copying) {
+                    if (looking) {
+                        root.stopPlaylistLook();
+                    } else if (copying) {
                         root.trackImportController.cancelCopy();
                     } else {
                         root.trackImportController.cancel();

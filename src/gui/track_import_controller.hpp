@@ -121,6 +121,9 @@ class TrackImportController : public QObject
     Q_PROPERTY(int pendingRevision READ pendingRevision NOTIFY pendingChanged)
     // How many tracks are staged to be imported.
     Q_PROPERTY(int stagedCount READ stagedCount NOTIFY pendingChanged)
+    // An import waits for Save, new tracks or only the stick's own ones
+    // put into playlists (#461): the next offer joins it.
+    Q_PROPERTY(bool importWaiting READ importWaiting NOTIFY pendingChanged)
     // The playlist the staged batch goes into ("" for none), and whether
     // the save makes it.
     Q_PROPERTY(QString stagedPlaylist READ stagedPlaylist NOTIFY pendingChanged)
@@ -304,6 +307,7 @@ public:
     QVariantMap stagedImport() const { return m_stagedImport; }
     int pendingRevision() const { return m_pendingRevision; }
     int stagedCount() const { return m_stagedTracks; }
+    bool importWaiting() const { return !m_staged.empty(); }
     QString stagedPlaylist() const { return !m_staged.empty() ? m_stagedPlaylist : QString(); }
     bool stagedPlaylistIsNew() const { return !m_staged.empty() && m_stagedPlaylistIsNew; }
     QVariantMap lastResult() const { return m_lastResult; }
@@ -635,6 +639,9 @@ private:
     ImportAnalyser analyser() const;
     // False, with errorMessage, while experimental features are off.
     bool allowedToStage();
+    // Why an import that needs the stick as it is cannot start while
+    // something waits for Save: what waits, and what to do.
+    QString waitingRefusal(bool forPlaylists) const;
     void onPrepared();
     void onReanalysed();
     // Passes progress from the worker to the properties, for this run only.

@@ -92,14 +92,21 @@ TestCase {
             // model, so the other cases offer as before.
             property var playlistImport: null
             property bool lookAnswer: true
+            property string lookRefusal: ""
+            property bool lookingForPlaylists: false
+            property bool importWaiting: false
+            property bool withPlaylistsAnswer: true
             signal playlistLookFinished()
             signal playlistsTakenBack(var playlists, string note)
             function lookForPlaylists(rekordboxPath, enginePath, files) {
                 calls.push(["lookForPlaylists", files]);
+                if (!lookAnswer) {
+                    errorMessage = lookRefusal;
+                }
                 return lookAnswer;
             }
             function cancelPlaylistLook() { calls.push(["cancelPlaylistLook"]); }
-            function importWithPlaylists() { calls.push(["importWithPlaylists"]); return true; }
+            function importWithPlaylists() { calls.push(["importWithPlaylists"]); return withPlaylistsAnswer; }
             // Held while a result is open; counted apart from calls, so
             // the tests that compare calls need not know of it.
             property bool queueWaitsForResult: false
@@ -115,7 +122,15 @@ TestCase {
             property string errorSource: "import"
             property int pendingRevision: 0
             property var stagedImport: ({})
-            function dropStagedTrack(changeId) { calls.push(["dropTrack", changeId]); return true; }
+            // A case's own word on a track taken out (playlistsTakenBack).
+            property var onDrop: null
+            function dropStagedTrack(changeId) {
+                calls.push(["dropTrack", changeId]);
+                if (onDrop) {
+                    onDrop(changeId);
+                }
+                return true;
+            }
             property int stagedCount: 0
             property string stagedPlaylist: ""
             property bool stagedPlaylistIsNew: false
@@ -3983,7 +3998,7 @@ TestCase {
                 append({name: name, wantedName: name, file: "/home/dj/Crate/" + name + ".m3u", ticked: true,
                         tickable: true, refusal: "", tracks: tracks, outside: 0, problems: 0, clash: false,
                         clashIsFolder: false, answer: 0, secondName: "", alreadyOnStick: false, nothingToAdd: false,
-                        notFound: 0});
+                        notFound: 0, guessed: 0, guessedFiles: ""});
             }
         }
     }
@@ -4067,10 +4082,25 @@ TestCase {
         page.importFiles(testCase.crate, "Peak", false, -1);
         compare(fake.calls.filter(call => call[0] === "lookForPlaylists").length, 0, JSON.stringify(fake.calls));
         compare(fake.calls.filter(call => call[0] === "import").length, 2);
+        // A look refused (edits waiting, a save writing): said why, and
+        // nothing imported without its playlists (review S8).
         fake.calls = [];
         fake.lookAnswer = false;
+        fake.lookRefusal = "Save or discard the edits that are waiting first: an import is checked against the stick "
+            + "as it is now.";
         page.importFiles(["file:///home/dj/Set.m3u8"], "", false, -1);
-        compare(JSON.stringify(fake.calls.map(call => call[0])), JSON.stringify(["lookForPlaylists", "import"]));
+        compare(JSON.stringify(fake.calls.map(call => call[0])), JSON.stringify(["lookForPlaylists"]));
+        tryCompare(message, "opened", true);
+        compare(message.headline, fake.lookRefusal);
+        compare(message.title, "Not imported");
+        message.close();
+        tryCompare(message, "visible", false);
+        // Nothing waits for that look: the next drop is looked at again.
+        fake.calls = [];
+        fake.lookAnswer = true;
+        page.importFiles(testCase.crate, "", false, -1);
+        compare(JSON.stringify(fake.calls.map(call => call[0])), JSON.stringify(["lookForPlaylists"]));
+        page.stopPlaylistLook();
     }
 
     // Tracks taken out of a waiting import left a folder's playlist with
@@ -4102,7 +4132,7 @@ TestCase {
         const dialog = findChild(page, "importResultDialog");
         tryCompare(dialog, "opened", true);
         verify(dialog.detailText.indexOf("They go into 2 playlists: Warm up, Peak.") >= 0, dialog.detailText);
-        compare(findChild(dialog, "importPlaylistsNotMade").text, "\"Empty\" is not made: none of its tracks is imported");
+        compare(findChild(dialog, "importPlaylistsNotMade").text, "\"Empty\" is not made: none of its tracks is imported.");
         compare(findChild(dialog, "importEntriesLeftOutHeading").text, "2 entries of the playlists do not go in.");
         const scroll = findChild(dialog, "importEntriesLeftOutScroll");
         compare(scroll.visible, false);
@@ -4156,5 +4186,285 @@ TestCase {
         page.dropStagedRow("import:z");
         compare(JSON.stringify(fake.calls), JSON.stringify([["dropTrack", "import:z"]]),
                 "a new track goes with its entries in one");
+    }
+
+    // While a folder's playlists are looked for or asked about, another
+    // drop is refused with why, never put in its place (review S2).
+    function test_aDropDuringTheLookIsRefusedWithWhy() {
+        const page = lookingPage();
+        const fake = page.trackImportController;
+        const message = findChild(page, "playlistEditMessage");
+        page.importFiles(testCase.crate, "", false, -1);
+        fake.lookingForPlaylists = true;
+        fake.calls = [];
+        page.importFiles(["file:///home/dj/Other"], "", false, -1);
+        page.importFiles(testCase.twoFiles, "", false, -1);
+        compare(fake.calls.length, 0, JSON.stringify(fake.calls));
+        tryCompare(message, "opened", true);
+        verify(message.headline.indexOf("still looking for playlists in the folder dropped before") >= 0, message.headline);
+        message.close();
+        tryCompare(message, "visible", false);
+        // Its answer comes for the first folder, and the dialog is about it.
+        fake.lookingForPlaylists = false;
+        fake.playlistImport.addPlaylist("Warm up", 3);
+        fake.playlistLookFinished();
+        const dialog = findChild(page, "playlistImportDialog");
+        tryCompare(dialog, "opened", true);
+        page.importFiles(["file:///home/dj/Other"], "", false, -1);
+        compare(fake.calls.length, 0, JSON.stringify(fake.calls));
+        tryVerify(() => message.opened && message.headline.indexOf("Answer the question about the playlists") === 0);
+        message.close();
+        tryCompare(message, "visible", false);
+        compare(dialog.visible, true, "the question stays");
+        dialog.reject();
+        tryCompare(dialog, "visible", false);
+        compare(JSON.stringify(fake.calls), JSON.stringify([["cancelPlaylistLook"]]));
+    }
+
+    // The look shows on the import's strip, and its Cancel and Escape
+    // stop it (review S1).
+    function test_theLookShowsAndStops() {
+        const page = lookingPage();
+        const fake = page.trackImportController;
+        const strip = findChild(page, "importProgress");
+        page.importFiles(testCase.crate, "", false, -1);
+        fake.lookingForPlaylists = true;
+        tryCompare(strip, "running", true);
+        compare(strip.summary, "Looking for playlists in the folder");
+        verify(strip.cancellable);
+        if (screenshotDir) {
+            waitForRendering(page);
+            grabImage(page).save(screenshotDir + "/461-s5b-looking.png");
+        }
+        fake.calls = [];
+        strip.cancelRequested();
+        compare(JSON.stringify(fake.calls), JSON.stringify([["cancelPlaylistLook"]]));
+        tryCompare(strip, "running", false);
+        // The end of the stopped look opens nothing.
+        fake.lookingForPlaylists = false;
+        fake.playlistImport.addPlaylist("Warm up", 3);
+        fake.playlistLookFinished();
+        wait(50);
+        compare(findChild(page, "playlistImportDialog").visible, false);
+        // Escape, from the page.
+        page.importFiles(testCase.crate, "", false, -1);
+        fake.lookingForPlaylists = true;
+        tryCompare(page, "importCancellableByEscape", true);
+        page.forceActiveFocus();
+        fake.calls = [];
+        keyClick(Qt.Key_Escape);
+        compare(JSON.stringify(fake.calls), JSON.stringify([["cancelPlaylistLook"]]));
+        compare(page.playlistLookOffer.length, 0);
+        fake.lookingForPlaylists = false;
+    }
+
+    // An import waiting (only the stick's own tracks, say) or running: no
+    // look, and the folder's playlists are said to be left aside (S4, S7).
+    function test_playlistsLeftAsideAreSaid() {
+        const page = lookingPage();
+        const fake = page.trackImportController;
+        fake.importWaiting = true;
+        page.importFiles(testCase.crate, "", false, -1);
+        compare(JSON.stringify(fake.calls.map(call => call[0])), JSON.stringify(["import"]));
+        fake.lastResult = {staged: 0, addedToPlaylist: 2, megabytes: 0, playlist: "", note: "", notImported: [],
+                           possibleDuplicates: 0};
+        fake.resultReady();
+        const dialog = findChild(page, "importResultDialog");
+        tryCompare(dialog, "opened", true);
+        const aside = findChild(dialog, "importPlaylistsLeftAside");
+        verify(aside.visible);
+        compare(aside.text, "This folder's playlists were not looked for, because an import was waiting. Save, then "
+                + "drop the folder again to import any it holds.");
+        dialog.close();
+        tryCompare(dialog, "visible", false);
+        fake.resultReady();
+        tryCompare(dialog, "opened", true);
+        compare(aside.visible, false, "said once, with its own result");
+        dialog.close();
+        tryCompare(dialog, "visible", false);
+        // Running: said at once, the folder queued as before.
+        fake.importWaiting = false;
+        fake.busy = true;
+        fake.calls = [];
+        page.importFiles(testCase.crate, "", false, -1);
+        compare(JSON.stringify(fake.calls.map(call => call[0])), JSON.stringify(["import"]));
+        const message = findChild(page, "playlistEditMessage");
+        tryCompare(message, "opened", true);
+        compare(message.title, "Playlists not looked for");
+        verify(message.headline.indexOf("because an import was running") >= 0, message.headline);
+        message.close();
+        fake.busy = false;
+        // Into a playlist: no words about playlists.
+        fake.importWaiting = true;
+        page.importFiles(testCase.crate, "Peak", false, -1);
+        fake.resultReady();
+        tryCompare(dialog, "opened", true);
+        compare(aside.visible, false);
+        dialog.close();
+    }
+
+    // Import with Playlists refused: the dialog and its answers stay, the
+    // refusal over them (review S9).
+    function test_aRefusedImportKeepsTheQuestion() {
+        const page = lookingPage();
+        const fake = page.trackImportController;
+        page.importFiles(testCase.crate, "", false, -1);
+        fake.playlistImport.addPlaylist("Warm up", 3);
+        fake.playlistLookFinished();
+        const dialog = findChild(page, "playlistImportDialog");
+        tryCompare(dialog, "opened", true);
+        fake.withPlaylistsAnswer = false;
+        mouseClick(findChild(dialog.footer, "playlistImportWithPlaylists"));
+        fake.errorMessage = "The stick changed since its playlists were looked at. Drop the folder again.";
+        wait(50);
+        verify(dialog.visible, "the question stays");
+        compare(page.playlistLookOffer.length, 1);
+        const message = findChild(page, "playlistEditMessage");
+        tryCompare(message, "opened", true);
+        message.close();
+        tryCompare(message, "visible", false);
+        fake.errorMessage = "";
+        fake.withPlaylistsAnswer = true;
+        mouseClick(findChild(dialog.footer, "playlistImportWithPlaylists"));
+        tryCompare(dialog, "visible", false);
+        compare(page.playlistLookOffer.length, 0);
+    }
+
+    // A track taken out of two playlists at once: what goes with it said
+    // once, together (review N1).
+    function test_takenBackFromTwoIsSaidOnce() {
+        const page = lookingPage();
+        const fake = page.trackImportController;
+        fake.stagedImport = {playlist: "", isNew: false, atIndex: -1, landed: [],
+                             rows: [{changeId: "add:P:x", existing: true, filePath: "/stick/x.mp3", title: "x",
+                                     playlists: ["P", "R"], changeIds: ["add:P:x", "add:R:x"]}]};
+        const said = id => fake.playlistsTakenBack([id === "add:P:x" ? "P" : "R"],
+                                                   "The playlist \"" + (id === "add:P:x" ? "P" : "R")
+                                                   + "\" is not made either: none of its tracks is left in the import.");
+        fake.onDrop = said;
+        page.dropStagedRow("add:P:x");
+        const message = findChild(page, "playlistEditMessage");
+        tryCompare(message, "opened", true);
+        verify(message.headline.indexOf("\"P\" is not made") >= 0 && message.headline.indexOf("\"R\" is not made") > 0,
+               message.headline);
+        message.close();
+    }
+
+    // A track of the stick's put into two of a folder's playlists: a row
+    // of its own under "All tracks", naming them, with "Don't add" for
+    // both (review S4).
+    function test_aStickTrackInTheFoldersPlaylistsHasARow() {
+        const page = makeHeldPage();
+        const fake = page.trackImportController;
+        const list = findChild(page, "trackListView");
+        fake.stagedCount = 0;
+        fake.importWaiting = true;
+        fake.stagedImport = {playlist: "", isNew: false, atIndex: -1, landed: [],
+                             rows: [{changeId: "add:P:1002", existing: true, filePath: "/nonexistent/HELD/Contents/held-1002.mp3",
+                                     title: "Held Track 1002", playlists: ["P", "R"],
+                                     changeIds: ["add:P:1002", "add:R:1002"]}]};
+        fake.pendingRevision++;
+        const scan = findChild(page, "scanController");
+        tryCompare(scan, "importNamesPlaylists", true);
+        let at = -1;
+        tryVerify(() => {
+            for (let i = 0; i < scan.tracks.trackCount(); ++i) {
+                if (scan.tracks.trackAt(i).title === "Held Track 1002") {
+                    at = i;
+                }
+            }
+            return at >= 0 && scan.tracks.trackAt(at).importChangeId === "add:P:1002";
+        });
+        compare(scan.tracks.trackAt(at).pendingAddition, true);
+        compare(list.count, 4, "the row it has, no second one");
+        verify(waitForPolish(page.Window.window));
+        const row = list.itemAtIndex(at);
+        compare(findChild(row, "rowCell_folderPlaylist").text, "P +1");
+        const menu = findChild(page, "trackMenu");
+        page.openTrackMenu(row, row);
+        tryCompare(menu, "opened", true);
+        const dontAdd = findChild(page, "dontImportItem");
+        verify(dontAdd.visible);
+        compare(dontAdd.text, "Don't add to \"P\" and \"R\"");
+        fake.calls = [];
+        dontAdd.triggered();
+        compare(JSON.stringify(fake.calls), JSON.stringify([["dropTrack", "add:P:1002"], ["dropTrack", "add:R:1002"]]));
+        menu.close();
+    }
+
+    // The real controller and model, on a copy of the fixture stick: a
+    // folder with a playlist (one entry found by its folder's name, not
+    // where it says) and a file that is no playlist. Asked, imported with
+    // its playlist, a row a track naming it.
+    function test_aFolderWithPlaylistsAndTheRealController() {
+        realAppSettings.experimentalFeaturesEnabled = true;
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture stick copies");
+        const page = createTemporaryObject(pageComponent, testCase, {
+            width: 1000, height: 660, stickLabel: "TESTSTICK",
+            rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library",
+            playbackController: realPlayback, appSettingsController: realAppSettings});
+        verify(page !== null);
+        const controller = createTemporaryObject(realImportComponent, testCase);
+        page.trackImportController = controller;
+        tryVerify(() => !findChild(page, "scanController").busy, 30000, "the stick is read");
+        const folder = stickFixture.scratchDirectory();
+        verify(folder.length > 0);
+        // Two in a folder of their own, which the playlist names from where
+        // it was before: found by their folder's name.
+        verify(stickFixture.makeDirectory(folder + "/Sub"));
+        for (let i = 0; i < 3; ++i) {
+            verify(artworkFixture.writeNoiseWav(folder + (i === 0 ? "/" : "/Sub/") + "set " + i + ".wav", 4 + i, 0, 41 + i));
+        }
+        verify(stickFixture.writeText(folder + "/Set Real.m3u",
+                                      "set 0.wav\n/old/place/Sub/set 1.wav\n/old/place/Sub/set 2.wav\ngone.wav\n"));
+        verify(stickFixture.writeText(folder + "/Broken.pls", "no playlist here\n"));
+        const url = folder.startsWith("/") ? "file://" + folder : "file:///" + folder;
+        page.importFiles([url], "", false, -1);
+        verify(page.playlistLookOffer.length === 1, controller.errorMessage);
+        const dialog = findChild(page, "playlistImportDialog");
+        tryCompare(dialog, "opened", true, 120000);
+        tryCompare(dialog, "tickable", 1);
+        compare(dialog.headline, "The folder holds 2 playlists, 1 of them can be imported. Import it as well?");
+        const rows = rowsOfDialog(dialog);
+        compare(rows.length, 2);
+        const ticks = rows.map(row => findChild(row, "playlistImportTick").text).sort();
+        compare(JSON.stringify(ticks), JSON.stringify(["Broken.pls: can't be read", "Set Real, 3 tracks"]));
+        const set = rows.find(row => findChild(row, "playlistImportTick").text === "Set Real, 3 tracks");
+        // One missing entry: counted once, as not found.
+        compare(findChild(set, "playlistImportRowNote").text, "1 track not found: left out.");
+        compare(findChild(set, "playlistImportGuessed").text, "2 tracks were found in another place than the playlist says.");
+        verify(findChild(set, "playlistImportGuessedFiles").text.indexOf("set 2.wav") > 0);
+        mouseClick(findChild(dialog.footer, "playlistImportWithPlaylists"));
+        tryCompare(dialog, "visible", false);
+        tryCompare(controller, "busy", false, 120000);
+        compare(controller.errorMessage, "");
+        const result = findChild(page, "importResultDialog");
+        tryCompare(result, "opened", true);
+        verify(result.detailText.indexOf("They go into the playlist \"Set Real\".") >= 0, result.detailText);
+        result.close();
+        tryCompare(result, "visible", false);
+        const staged = controller.stagedImport.rows;
+        compare(staged.length, 3);
+        verify(staged.every(row => JSON.stringify(row.playlists) === JSON.stringify(["Set Real"])),
+               JSON.stringify(staged.map(row => row.playlists)));
+        compare(controller.importWaiting, true);
+        controller.dropStaged();
+        compare(controller.importWaiting, false);
+    }
+
+    function rowsOfDialog(dialog) {
+        const found = [];
+        const walk = item => {
+            for (let i = 0; i < item.children.length; ++i) {
+                const child = item.children[i];
+                if (child.objectName === "playlistImportRow") {
+                    found.push(child);
+                }
+                walk(child);
+            }
+        };
+        walk(dialog.contentItem);
+        return found;
     }
 }
