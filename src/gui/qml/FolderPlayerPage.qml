@@ -1,0 +1,421 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Dialogs
+import QtQuick.Layouts
+import SeabassGui
+
+// Play Music From a Folder (#458): the audio files of a folder of this
+// computer, and of the folders inside it, to listen to. No library and no
+// stick, so nothing here offers cue points, ratings or a track's details,
+// and nothing in the folder is changed.
+Page {
+    id: root
+    required property string folderPath
+    required property var playbackController
+    // For the folder dialog's paths.
+    required property var appSettingsController
+
+    // Overridable so a test can hand in a fake; the real app never sets it.
+    property var controller: realController
+
+    FolderPlayerController {
+        id: realController
+    }
+
+    Component.onCompleted: root.controller.openFolder(root.folderPath)
+    // Off the stack the page lives on until its way out has played.
+    StackView.onRemoved: root.controller.stop()
+    Component.onDestruction: root.controller.stop()
+
+    readonly property string playerFormat: "folder"
+    property bool listSeen: false
+    readonly property int shownCount: root.controller.tracks.count
+    readonly property bool searching: root.controller.searchText.trim().length > 0
+    readonly property string progressText: {
+        const files = root.controller.fileCount;
+        if (root.controller.scanning) {
+            return "Looking for music...";
+        }
+        if (!root.controller.listed || files === 0) {
+            return "";
+        }
+        const tracks = files === 1 ? "1 track" : files + " tracks";
+        const found = root.searching ? root.shownCount + " of " + tracks : tracks;
+        return root.controller.readingTags
+            ? found + ". Reading titles and artists, " + root.controller.tagsDone + " of " + files + " done."
+            : found;
+    }
+
+    function formatDuration(seconds) {
+        if (!(seconds > 0)) {
+            return "-";
+        }
+        const total = Math.round(seconds);
+        const s = total % 60;
+        return Math.floor(total / 60) + ":" + (s < 10 ? "0" : "") + s;
+    }
+
+    // The list as it is shown, sorted and searched, is what next and
+    // previous walk, as on Browse.
+    function offerQueue() {
+        root.playbackController.setQueue(root.controller.tracks, root.playerFormat, "");
+    }
+    function playTrack(sourceId, filePath, title, artist) {
+        root.offerQueue();
+        root.playbackController.load(root.playerFormat, "", sourceId, filePath, title, artist, "", [], "");
+    }
+
+    Connections {
+        target: root.controller
+        // The folder was opened again under its own playing track: next and
+        // previous work from here on. Asked once a listing.
+        function onProgressChanged() {
+            const listedNow = root.controller.listed && !root.listSeen;
+            root.listSeen = root.controller.listed;
+            if (listedNow && root.playbackController.hasTrack
+                    && root.playbackController.currentFormat === root.playerFormat
+                    && root.controller.rowOf(root.playbackController.currentSourceId) >= 0) {
+                root.offerQueue();
+            }
+        }
+    }
+    Connections {
+        target: root.playbackController
+        // The list follows the player while the track it left is in sight;
+        // scrolled elsewhere, it stays.
+        function onAdvanced(previousSourceId) {
+            const left = trackList.itemAtIndex(root.controller.rowOf(previousSourceId));
+            const now = root.controller.rowOf(root.playbackController.currentSourceId);
+            if (now >= 0 && left && left.y + left.height > trackList.contentY
+                    && left.y < trackList.contentY + trackList.height) {
+                trackList.positionViewAtIndex(now, ListView.Contain);
+            }
+        }
+    }
+
+    FolderDialog {
+        id: anotherFolderDialog
+        objectName: "anotherFolderDialog"
+        title: "Choose a folder with music"
+        currentFolder: root.appSettingsController.toLocalFileUrl(root.controller.folderPath)
+        onAccepted: root.openAnotherFolder(
+            root.appSettingsController.localPathFromUrl(selectedFolder.toString()))
+    }
+    function openAnotherFolder(path) {
+        searchField.text = "";
+        root.controller.openFolder(path);
+    }
+
+    header: ToolBar {
+        // Every side zeroed so the header's inset is Theme.pageMargin
+        // and nothing else (see ScanPage.qml's header for why).
+        leftPadding: 0
+        rightPadding: 0
+        topPadding: 0
+        bottomPadding: Theme.headerBottomPadding
+        background: Rectangle { color: Theme.surface }
+
+        RowLayout {
+            anchors.fill: parent
+            anchors.margins: Theme.pageMargin
+            spacing: Theme.rowSpacing
+
+            BackBreadcrumb {
+                stack: root.StackView.view
+                title: "Play Music From a Folder"
+                onHomeRequested: root.StackView.view.pop(null)
+                onBackRequested: root.StackView.view.pop()
+            }
+            Item { Layout.fillWidth: true }
+            Button {
+                objectName: "anotherFolderButton"
+                text: "Choose Another Folder"
+                onClicked: anotherFolderDialog.open()
+            }
+        }
+    }
+
+    // The rows' columns, shared by their header.
+    readonly property real coverSize: Theme.scaled(36)
+    readonly property real timeWidth: Theme.scaled(64)
+    readonly property real textWidth: Math.max(0, trackList.width - 2 * Theme.tightSpacing - 4 * Theme.rowSpacing
+        - root.coverSize - root.timeWidth)
+    readonly property real titleWidth: Math.floor(root.textWidth * 0.4)
+    readonly property real artistWidth: Math.floor(root.textWidth * 0.3)
+    readonly property real albumWidth: root.textWidth - root.titleWidth - root.artistWidth
+
+    readonly property var columns: [
+        {label: "Title", key: "title", width: root.titleWidth},
+        {label: "Artist", key: "artist", width: root.artistWidth},
+        {label: "Album", key: "album", width: root.albumWidth},
+        {label: "Time", key: "duration", width: root.timeWidth},
+    ]
+
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.margins: Theme.pageMargin
+        spacing: Theme.sectionSpacing
+
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: Theme.tightSpacing
+            Label {
+                objectName: "folderPathLabel"
+                Layout.fillWidth: true
+                text: root.controller.folderPath
+                elide: Text.ElideMiddle
+                color: Theme.text
+            }
+            Label {
+                objectName: "progressLabel"
+                Layout.fillWidth: true
+                visible: text.length > 0
+                text: root.progressText
+                wrapMode: Text.WordWrap
+                color: Theme.textMuted
+            }
+            Label {
+                objectName: "notesLabel"
+                Layout.fillWidth: true
+                visible: text.length > 0
+                text: root.controller.notes.join("\n")
+                wrapMode: Text.WordWrap
+                color: Theme.textMuted
+            }
+        }
+
+        TextField {
+            id: searchField
+            objectName: "searchField"
+            Layout.fillWidth: true
+            visible: root.controller.fileCount > 0
+            implicitHeight: Theme.compactControlHeight
+            placeholderText: "Search title, artist, album or file name"
+            Accessible.name: "Search this folder's music"
+            color: Theme.text
+            placeholderTextColor: Theme.textMuted
+            leftPadding: Theme.tightSpacing
+            rightPadding: clearSearchButton.visible ? clearSearchButton.width + Theme.tightSpacing : 0
+            background: Rectangle {
+                radius: Theme.cornerRadius
+                color: Theme.surface
+                border.color: searchField.activeFocus ? Theme.accent : Theme.border
+                border.width: 1
+            }
+            onTextChanged: root.controller.searchText = text
+            Keys.onEscapePressed: (event) => {
+                event.accepted = text.length > 0;
+                text = "";
+            }
+
+            IconToolButton {
+                id: clearSearchButton
+                objectName: "clearSearchButton"
+                visible: searchField.text.length > 0
+                anchors.right: parent.right
+                anchors.rightMargin: Theme.scaled(2)
+                anchors.verticalCenter: parent.verticalCenter
+                implicitWidth: Theme.iconSizeSmall + Theme.scaled(8)
+                implicitHeight: Theme.iconSizeSmall + Theme.scaled(8)
+                flat: true
+                text: "Clear search"
+                iconName: "edit-clear"
+                HoverHandler { id: clearSearchHover }
+                ToolTip.visible: clearSearchHover.hovered
+                ToolTip.text: text
+                // The field keeps the keyboard: cleared to type something else.
+                onClicked: {
+                    searchField.forceActiveFocus();
+                    searchField.text = "";
+                }
+            }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.leftMargin: Theme.tightSpacing
+            Layout.rightMargin: Theme.tightSpacing
+            visible: root.shownCount > 0
+            spacing: Theme.rowSpacing
+            Item { implicitWidth: root.coverSize }
+            Repeater {
+                // By number, so that a resize moves the headers and does not
+                // make them anew under the pointer.
+                model: root.columns.length
+                delegate: SortableTableHeader {
+                    required property int index
+                    readonly property var column: root.columns[index]
+                    objectName: column.key + "Header"
+                    label: column.label
+                    sortKey: column.key
+                    sortField: root.controller.sortField
+                    sortAscending: root.controller.sortAscending
+                    unsortedName: "the order of the folder"
+                    Layout.preferredWidth: column.width
+                    onSortRequested: (key) => {
+                        root.controller.sortByColumn(key);
+                        trackList.positionViewAtBeginning();
+                    }
+                }
+            }
+        }
+
+        Item {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+
+            // One tab stop: the arrow keys choose a row, Enter plays it.
+            ListView {
+                id: trackList
+                objectName: "folderTrackList"
+                anchors.fill: parent
+                clip: true
+                bottomMargin: Theme.pageEndCushion
+                boundsBehavior: Flickable.StopAtBounds
+                model: root.controller.tracks
+                activeFocusOnTab: root.shownCount > 0
+                currentIndex: -1
+                highlightMoveDuration: 0
+                onActiveFocusChanged: {
+                    if (activeFocus && currentIndex < 0 && count > 0) {
+                        currentIndex = 0;
+                    }
+                }
+                Keys.onReturnPressed: trackList.currentItem?.play()
+                Keys.onEnterPressed: trackList.currentItem?.play()
+                ScrollBar.vertical: BigScrollBar {}
+
+                delegate: Rectangle {
+                    id: row
+                    objectName: "folderTrackRow"
+                    required property int index
+                    required property string sourceId
+                    required property string filePath
+                    required property string title
+                    required property string artist
+                    required property string album
+                    required property double durationSeconds
+                    readonly property bool hasCursor: ListView.isCurrentItem && trackList.activeFocus
+                    function play() {
+                        root.playTrack(row.sourceId, row.filePath, row.title, row.artist);
+                    }
+
+                    width: ListView.view.width
+                    height: root.coverSize + 2 * Theme.tightSpacing
+                    radius: Theme.cornerRadius
+                    color: row.index % 2 === 0 ? Theme.rowEven : Theme.rowOdd
+
+                    Accessible.role: Accessible.ListItem
+                    Accessible.name: row.artist.length > 0 ? row.title + ", " + row.artist : row.title
+                    Accessible.onPressAction: row.play()
+
+                    RowHoverShade {
+                        radius: row.radius
+                        hovered: rowHover.hovered
+                        pressed: rowMouse.pressed
+                    }
+                    HoverHandler { id: rowHover }
+                    MouseArea {
+                        id: rowMouse
+                        anchors.fill: parent
+                        onClicked: trackList.currentIndex = row.index
+                        onDoubleClicked: row.play()
+                    }
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: Theme.tightSpacing
+                        anchors.rightMargin: Theme.tightSpacing
+                        spacing: Theme.rowSpacing
+
+                        PlayableCover {
+                            id: rowCover
+                            objectName: "folderTrackCover"
+                            implicitWidth: root.coverSize
+                            implicitHeight: root.coverSize
+                            playbackController: root.playbackController
+                            playSource: ({format: root.playerFormat, libraryPath: "", sourceId: row.sourceId})
+                            playFilePath: row.filePath
+                            rowHovered: rowHover.hovered
+                            // Said of a library's tracks only.
+                            damagedRemark: ""
+                            onPlayRequested: row.play()
+                        }
+                        Label {
+                            objectName: "rowTitle"
+                            Layout.preferredWidth: root.titleWidth
+                            text: row.title
+                            elide: Text.ElideRight
+                            color: Theme.text
+                            font.weight: rowCover.isCurrentTrack ? Font.DemiBold : Font.Normal
+                        }
+                        Label {
+                            objectName: "rowArtist"
+                            Layout.preferredWidth: root.artistWidth
+                            text: row.artist.length > 0 ? row.artist : "-"
+                            elide: Text.ElideRight
+                            color: Theme.textMuted
+                        }
+                        Label {
+                            objectName: "rowAlbum"
+                            Layout.preferredWidth: root.albumWidth
+                            text: row.album.length > 0 ? row.album : "-"
+                            elide: Text.ElideRight
+                            color: Theme.textMuted
+                        }
+                        Label {
+                            objectName: "rowTime"
+                            Layout.preferredWidth: root.timeWidth
+                            text: root.formatDuration(row.durationSeconds)
+                            color: Theme.textMuted
+                        }
+                    }
+
+                    // The track loaded, and where the keyboard is.
+                    Rectangle {
+                        anchors.fill: parent
+                        visible: rowCover.isCurrentTrack || row.hasCursor
+                        radius: row.radius
+                        color: "transparent"
+                        border.width: rowCover.isCurrentTrack ? 2 : 1
+                        border.color: rowCover.isCurrentTrack ? Theme.accent : Theme.text
+                    }
+                }
+            }
+
+            EmptyState {
+                objectName: "cannotOpenState"
+                visible: root.controller.errorMessage.length > 0
+                iconName: "folder"
+                text: root.controller.errorMessage
+                actionText: "Choose Another Folder"
+                onActionTriggered: anotherFolderDialog.open()
+            }
+            EmptyState {
+                objectName: "noMusicState"
+                visible: root.controller.listed && root.controller.fileCount === 0
+                    && root.controller.errorMessage.length === 0
+                iconName: "folder"
+                text: "No music in this folder"
+                detail: "There are no audio files in it, nor in the folders inside it. Choose the folder your music is in."
+                actionText: "Choose Another Folder"
+                onActionTriggered: anotherFolderDialog.open()
+            }
+            EmptyState {
+                objectName: "noMatchState"
+                visible: root.controller.fileCount > 0 && root.shownCount === 0 && root.searching
+                iconName: "edit-find"
+                text: "Nothing found for this search"
+                detail: root.controller.readingTags
+                    ? "Titles and artists are still being read, so more may turn up. Or try fewer or other words."
+                    : "Try fewer or other words."
+                actionText: "Clear Search"
+                onActionTriggered: searchField.text = ""
+            }
+        }
+    }
+}

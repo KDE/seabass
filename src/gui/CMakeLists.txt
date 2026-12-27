@@ -216,6 +216,7 @@ set(SEABASS_GUI_QML_FILES
     qml/StickStatisticsPage.qml
     qml/PlaylistDiffPage.qml
     qml/UpdateBackupStickPage.qml
+    qml/FolderPlayerPage.qml
     qml/ExportPlaylistPage.qml
     qml/StickPerformancePage.qml
     qml/TreemapView.qml

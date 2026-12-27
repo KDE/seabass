@@ -407,6 +407,23 @@ TestCase {
         tryCompare(key, "morph", 0, Theme.transportMorphDuration + 500);
         key.morphChanged.disconnect(note);
     }
+    // A file played from a folder (#458) is in no library: no details to
+    // show and no waveform to zoom into. The now playing view stays.
+    function test_aFileFromAFolderHasNoDetailsAndNoZoom() {
+        const bar = createTemporaryObject(barComponent, testCase,
+            {controller: Object.assign(fakeController(), {currentFormat: "folder"})});
+        verify(bar !== null);
+        waitForRendering(bar);
+        compare(findChild(bar, "openTrackDetailsButton").visible, false);
+        compare(findChild(bar, "openWaveformPopupButton").visible, false);
+        compare(findChild(bar, "openNowPlayingButton").visible, true);
+        const library = createTemporaryObject(barComponent, testCase,
+            {controller: Object.assign(fakeController(), {currentFormat: "engine"})});
+        waitForRendering(library);
+        compare(findChild(library, "openTrackDetailsButton").visible, true);
+        compare(findChild(library, "openWaveformPopupButton").visible, true);
+    }
+
     // Two small buttons beside the waveform zoom: the "now playing" view
     // the cover already opens, and the details of the loaded track.
     function test_nowPlayingAndDetailsButtons() {

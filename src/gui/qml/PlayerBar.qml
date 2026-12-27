@@ -480,17 +480,23 @@ Frame {
                         iconName: "view-fullscreen"
                         onClicked: barFullscreen.open()
                     }
-                    // The track's details, on Browse's details pane.
+                    // The track's details, on Browse's details pane. A file
+                    // played from a folder (#458) is in no library, so it
+                    // has none.
                     SmallBarButton {
                         objectName: "openTrackDetailsButton"
+                        visible: root.controller.currentFormat !== "folder"
                         text: "Show the details of this track"
                         iconName: "view-list-details"
                         onClicked: root.trackDetailsRequested()
                     }
                     // The waveform zoomed in, the way a player shows it (#104):
                     // the bar's own waveform keeps its click for seeking.
+                    // Not for a file played from a folder: no library keeps
+                    // a waveform of it.
                     IconToolButton {
                         objectName: "openWaveformPopupButton"
+                        visible: root.controller.currentFormat !== "folder"
                         implicitWidth: Theme.snap(Theme.iconSizeSmall * 0.75)
                         implicitHeight: Theme.snap(Theme.iconSizeSmall * 0.75)
                         // Every side named: FluentWinUI3 sets a button's sides itself

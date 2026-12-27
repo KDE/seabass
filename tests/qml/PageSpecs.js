@@ -91,6 +91,8 @@ function pageSpecs(c) {
         {name: "StickPerformancePage", props: stickProps({})},
         {name: "UpdateBackupStickPage", props: stickProps({mediaController: c.media})},
         {name: "PlaylistDiffPage", props: stickProps({appSettingsController: c.appSettings})},
+        {name: "FolderPlayerPage", props: props({folderPath: "/nonexistent/MUSIC", playbackController: c.playback,
+            appSettingsController: c.appSettings})},
         {name: "StickBackupPage", props: stickProps({appSettingsController: c.appSettings, controller: c.stickBackup})},
         {name: "TrackDetailPage", props: props({scanController: c.scan, trackIndex: -1, format: "rekordbox",
             libraryPath: stick().rekordboxPath, playbackController: c.playback, appSettingsController: c.appSettings})},
