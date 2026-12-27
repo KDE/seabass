@@ -945,6 +945,10 @@ std::vector<domain::Track> KaitaiRekordboxReader::readCatalog(application::Progr
                         // string too, and a join of its own kept a "." or a
                         // doubled separator filePath lost (#88).
                         track.artworkPath = trackFilePathOnStick(stickRoot, artworkIt->second);
+                    } else if (artworkIt == artworkPathById.end() && rowTrack->artwork_id() != 0) {
+                        // Names an artwork row that is not there: a damaged
+                        // one, skipped above (#508). No cover is not "none".
+                        track.artworkUnread = true;
                     }
                     track.durationSeconds = rowTrack->duration();
                     track.catalogFileBytes = rowTrack->file_size();
