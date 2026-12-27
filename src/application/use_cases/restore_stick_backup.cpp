@@ -3595,7 +3595,15 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     bool coverStepFailed = false;
     // Not into a database this run could not place: the restore left it as
     // it is, another program's perhaps, or standing without its log (#511).
+    // Said, as a set written but not whole (a salvaged part) is skipped too,
+    // and nothing else tells about the covers then.
     const bool engineSetNotPlaced = engineMain != nullptr && setsNotPlaced.count(engineMain->setMainPath) != 0;
+    if (makesCoversLabelProof(options, *opened.manifest) && engineSetNotPlaced
+        && fs::is_regular_file(longPathSafe(targetDatabase), ec)) {
+        summary.warnings.push_back("the " + std::string(domain::product_names::kEngineDjLibrary)
+                                   + "'s covers still depend on another drive's name, because its database was not "
+                                     "restored whole. Restore again to make them independent of it");
+    }
     if (makesCoversLabelProof(options, *opened.manifest) && !engineSetNotPlaced
         && fs::is_regular_file(longPathSafe(targetDatabase), ec)) {
         // Still writing, as far as the steps a page shows go: a write,
