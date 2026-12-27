@@ -54,14 +54,20 @@ public:
         Library now{main, {}};
         // The logs first: one written before the look at the database differs
         // from its stamp then, and is not taken for the older one (#517).
+        // The database before them as well: SinceLooked::look() says why.
+        const auto earlier = stampOf(main, 0);
         for (const std::size_t i : {1, 2, 0}) {
-            now.files[i] = ContentStamp::of(pathFromUtf8(main + Suffixes[i]), stampOf(main, i));
+            const auto path = pathFromUtf8(main + Suffixes[i]);
+            now.files[i] = i == 0 ? ContentStamp::asBefore(earlier, path, stampOf(main, i)) : ContentStamp::of(path, stampOf(main, i));
             now.files[i].goByTimesAhead(m_timeTells, pathFromUtf8(main + Suffixes[i]));
             const auto &stamp = now.files[i].stamp;
             // A log let go of right after the look is still not known whose.
             now.held[i] = now.files[i].wasHeld()
                           || (i == 0 ? heldWithNoSharing(main, i, stamp)
                                      : (stamp.present && !stamp.headRead) || knownChangedByAnother(main + Suffixes[i]));
+        }
+        if (now.files[0].writtenSince()) {
+            now.held[1] = now.held[2] = true;
         }
         m_libraries[application::normalizedPathKey(main)] = std::move(now);
     }

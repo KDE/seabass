@@ -84,6 +84,7 @@ public:
                                   || (stamp.present && !stamp.headRead
                                       // Let go of right after the look, a log is still not known whose.
                                       && (i > 0 || fileIsHeldOpen(pathToUtf8(whereIs(i)))))
+                                  || (i > 0 && m_before.front().writtenSince())
                                   || (i > 0 && knownChangedByAnother(pathToUtf8(beside(m_database, suffixOf(i))))));
         }
         // It may be let go of before the first question.
@@ -204,10 +205,14 @@ private:
         // SQLite shares its files, so no program that goes through it does so.
         // The same for one written over with as many bytes where its time does
         // not tell: on FAT under Windows it moves as that program closes it.
+        // The database before them as well, without its content: one written
+        // in between is not how it was, or a rollback would go over it (#523).
+        const auto earlier = lookAt(0);
         std::vector<ContentStamp> now(3);
-        for (const std::size_t i : {1, 2, 0}) {
+        for (const std::size_t i : {1, 2}) {
             now[i] = ContentStamp::of(whereIs(i), lookAt(i));
         }
+        now[0] = ContentStamp::asBefore(earlier, whereIs(0), lookAt(0));
         return now;
     }
     Since sinceOf(std::size_t i, const StickDatabaseStamp::File &now)

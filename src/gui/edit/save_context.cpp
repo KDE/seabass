@@ -2852,11 +2852,18 @@ void SaveContext::WaitWatch::stamp(bool analysisFiles)
     const std::size_t before = m_stamps.size();
     // The logs first: one written before the look at its database differs from
     // its stamp then, and is not taken for the older one (#517).
+    // The databases with a log before them as well, without their content: one
+    // written in between is not how it was, or a rollback would go over it
+    // (#523).
+    std::map<std::string, infrastructure::StickDatabaseStamp::File> earlier;
     std::vector<const Checkpoint *> checkpoints;
     for (const bool logs : {true, false}) {
         for (const Checkpoint &checkpoint : m_ctx.m_saveCheckpoints) {
             if ((databaseOf(checkpoint.original) != checkpoint.original) == logs) {
                 checkpoints.push_back(&checkpoint);
+                if (logs && !analysisFiles && !earlier.contains(databaseOf(checkpoint.original))) {
+                    earlier.emplace(databaseOf(checkpoint.original), stampOf(databaseOf(checkpoint.original), true));
+                }
             }
         }
     }
@@ -2878,7 +2885,15 @@ void SaveContext::WaitWatch::stamp(bool analysisFiles)
             infrastructure::ContentStamp is;
             is.stamp = stampOf(path, !analysis);
             if (!analysis) {
-                is = infrastructure::ContentStamp::of(pathFromUtf8(path), std::move(is.stamp));
+                const auto first = earlier.find(path);
+                is = first == earlier.end() ? infrastructure::ContentStamp::of(pathFromUtf8(path), std::move(is.stamp))
+                                            : infrastructure::ContentStamp::asBefore(first->second, pathFromUtf8(path), std::move(is.stamp));
+                if (is.writtenSince()) {
+                    // Its logs, looked at in between, may be of either.
+                    for (Stamp &log : m_stamps) {
+                        log.heldAlone = log.heldAlone || databaseOf(log.path) == path;
+                    }
+                }
             }
             // A log let go of right after the look is still not known whose.
             const bool heldAlone = !analysis

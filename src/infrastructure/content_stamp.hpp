@@ -57,6 +57,24 @@ public:
         return stamp;
     }
 
+    // As it was at `earlier`, its stamp from before the logs beside it were
+    // looked at, where it was written since: that write is asked about as any
+    // later one then, and not taken for how it was. As it is now otherwise.
+    static ContentStamp asBefore(const StickDatabaseStamp::File &earlier, const std::filesystem::path &file,
+                                 StickDatabaseStamp::File is)
+    {
+        if (!earlier.looked || !is.looked || is.sameAsFarAsRead(earlier)) {
+            return of(file, std::move(is));
+        }
+        ContentStamp stamp;
+        stamp.stamp = earlier;
+        stamp.m_writtenSince = true;
+        stamp.m_held = earlier.present && !earlier.headRead;
+        return stamp;
+    }
+    // Whether it was, so that a log looked at in between may be of either.
+    bool writtenSince() const { return m_writtenSince; }
+
     // A file that holds `whole` (hex; empty when not known), nothing read.
     static ContentStamp holding(StickDatabaseStamp::File is, const std::string &whole)
     {
@@ -146,6 +164,7 @@ private:
         }
     }
 
+    bool m_writtenSince = false;
     bool m_hidden = false;
     bool m_held = false;
     bool m_tellsAhead = false;

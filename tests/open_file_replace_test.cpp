@@ -1408,11 +1408,13 @@ int main()
     // they write m.db alone: the log beside it is Seabass's, and goes aside.
     // Left out: a log they wrote before Seabass first looked, and m.db after.
     int theirsLeft = 0;
+    int eitherLeft = 0;
+    int before = 0;
 #if !defined(_WIN32)
     for (const bool inUndo : {false, true}) {
         for (const char *suffix : {"-wal", "-journal"}) {
             for (const auto &[later, alone] : {std::pair{0, false}, std::pair{9, false}, std::pair{0, true}}) {
-                for (int k = later == 0 ? 1 : 3; k <= 12; ++k) {
+                for (int k = later == 0 ? 1 : 4; k <= 12; ++k) {  // the first looks: m.db, -wal, -journal
                     const Stick stick("theirs_at_each_look");
                     const fs::path log = pathFromUtf8(pathToUtf8(stick.db) + suffix);
                     const fs::path dir = stick.root / "Seabass" / "backups";
@@ -1468,18 +1470,24 @@ int main()
                                              + (alone ? ", m.db alone" : ", m.db " + std::to_string(later) + " looks later");
                     if (read(stick.db) == "theirs" && alone) {
                         ++theirsLeft;
-                        check(!fs::exists(log), what + ": ours is not left beside it: " + result.error.toStdString());
+                        // Written while Seabass took its first looks, the log
+                        // may be of either, and that is said.
+                        const bool either = result.error.contains(QStringLiteral("may be an older one"));
+                        eitherLeft += either ? 1 : 0;
+                        check(fs::exists(log) == either, what + ": ours is not left beside it: " + result.error.toStdString());
                     } else if (read(stick.db) == "theirs") {
                         ++theirsLeft;
                         check(read(log) == logBytes(log, "their log"), what + ": their log stays: " + result.error.toStdString());
                     } else {
-                        check(k <= 4 && later == 0, what + ": only before the first look can it not be told");
+                        ++before;
+                        check(k <= 2 && later == 0, what + ": only before the first look can it not be told");
                     }
                 }
             }
         }
     }
     check(theirsLeft >= 115, "they wrote m.db in most of them: " + std::to_string(theirsLeft));
+    check(eitherLeft > 0 && eitherLeft <= 8, "a log that may be of either is rare: " + std::to_string(eitherLeft) + ", " + std::to_string(before) + " before the first look");
 #endif
     // Both held, and the wait is for export.pdb: that m.db is theirs is known
     // before anything of it is put back, or in the save itself already. Our
