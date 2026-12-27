@@ -1165,6 +1165,48 @@ public:
         return m_roots.last();
     }
 
+    // Damages the entry of one export.pdb track on the stick at
+    // `stickRoot` whose file path the file spells once, as a short ASCII
+    // string: its header made long ASCII with a length shorter than the
+    // header, so the reader leaves the track out (#508). False when no
+    // track's path is spelled so.
+    Q_INVOKABLE bool damageOneTrackEntry(const QString &stickRoot)
+    {
+        const std::string root = stickRoot.toStdString();
+        const auto path = seabass::pathFromUtf8(root + "/PIONEER/rekordbox/export.pdb");
+        std::string bytes;
+        {
+            std::ifstream in(path, std::ios::binary);
+            bytes.assign(std::istreambuf_iterator<char>(in), {});
+        }
+        std::vector<seabass::domain::Track> tracks;
+        try {
+            seabass::infrastructure::rekordbox::KaitaiRekordboxReader reader(root + "/PIONEER");
+            tracks = reader.readTracks();
+        } catch (const std::exception &) {
+            return false;
+        }
+        for (const auto &track : tracks) {
+            const std::size_t from = track.filePath.rfind("/Contents/");
+            if (from == std::string::npos) {
+                continue;
+            }
+            const std::string text = track.filePath.substr(from);
+            const auto at = bytes.find(text);
+            if (text.size() > 126 || at == std::string::npos || at == 0 || bytes.find(text, at + 1) != std::string::npos
+                || (static_cast<unsigned char>(bytes[at - 1]) & 1) == 0) {
+                continue;
+            }
+            bytes[at - 1] = '\x40';
+            bytes[at] = '\x01';
+            bytes[at + 1] = '\0';
+            std::ofstream out(path, std::ios::binary | std::ios::trunc);
+            out << bytes;
+            return static_cast<bool>(out);
+        }
+        return false;
+    }
+
     // Gives export.pdb's track `trackId` on the stick at `stickRoot` the
     // genre `genre`, a short ASCII one. With `damage`, then damages that
     // genres row as tests/track_field_edit_change_test.cpp's case 32 does:

@@ -5337,6 +5337,12 @@ void testDamagedPdbEntry(const fs::path &fixture)
     }
     assert(controller.errorMessage().isEmpty() && "one damaged track entry does not stop Sync");
     assert(controller.hasBaseline());
+    if (controller.tracksLeftOutNote()
+        != "1 track could not be read from export.pdb, because its entry is damaged, so this Sync leaves it out, "
+           "and removes no track from Engine DJ until it reads. Export your library from rekordbox again.") {
+        std::cerr << "said: " << controller.tracksLeftOutNote().toStdString() << "\n";
+        assert(false && "the page says the track left out, and what to do");
+    }
     printCounts(controller);
     assert(count(controller, "tracksToRemove") == 0 && "no removal is offered while a track entry is left out");
     bool keptSaid = false;
@@ -5385,6 +5391,7 @@ void testDamagedPdbEntry(const fs::path &fixture)
             assert(false && "the next whole Sync offers nothing of the track left out, ticked");
         }
     }
+    assert(controller.tracksLeftOutNote().isEmpty() && "nothing left out, no note");
     std::cout << "case 25a2 (#508: the next whole Sync finds the record whole) OK\n";
 
     // A damaged playlist entry: Sync stops, saying so, as it did.

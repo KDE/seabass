@@ -275,6 +275,31 @@ TestCase {
         return all.length > 0 ? all[0] : null;
     }
 
+    // #508: a track entry of export.pdb that does not read leaves the
+    // track out of the Sync. The page says so above the list, with the
+    // count and what to do, and never that the stick is in sync. The
+    // shared copies have no such entry: no note there.
+    function test_aTrackEntryLeftOutIsSaid() {
+        const shared = openOnAFreshCopy(false, false);
+        compare(findChild(shared, "tracksLeftOutNotice").visible, false, "a whole library: no note");
+
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture must copy");
+        verify(stickFixture.damageOneTrackEntry(stick), "a track entry to damage");
+        const page = createTemporaryObject(pageComponent, testCase,
+            {rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
+        tryVerify(() => page.controller.analyzed || page.controller.errorMessage.length > 0, 120000);
+        tryCompare(page.controller, "busy", false, 120000);
+        compare(page.controller.errorMessage, "", "one damaged track entry does not stop Sync");
+        const notice = findChild(page, "tracksLeftOutNotice");
+        verify(notice !== null, "the page has the notice");
+        tryCompare(notice, "visible", true);
+        compare(notice.text, "1 track could not be read from export.pdb, because its entry is damaged, so this Sync "
+                + "leaves it out, and removes no track from Engine DJ until it reads. Export your library from "
+                + "rekordbox again.");
+        verify(findChild(page, "explanationLabel").text.indexOf("in sync") < 0, "never said to be in sync");
+    }
+
     function test_aSectionCheckboxTicksItsRows() {
         const page = openOnAFreshCopy();
         const check = findChild(sectionHeader(page, "membership"), "sectionCheck_membership");
