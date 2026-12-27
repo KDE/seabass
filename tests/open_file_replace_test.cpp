@@ -1445,9 +1445,8 @@ int main()
     }
     // They have the log to themselves as well before Seabass first looks: it
     // may be theirs, so it stays. First seen in the save's wait, and by the
-    // rollback. There only the -journal: nothing keeps SQLite from a -wal in
-    // this test, as the hold does on Windows, and it removes one it cannot read.
-    for (const auto &[suffix, inRollback] : {std::pair{"-wal", false}, std::pair{"-journal", false}, std::pair{"-journal", true}}) {
+    // rollback, which keeps SQLite from them: it removes a -wal it cannot read.
+    for (const auto &[suffix, inRollback] : {std::pair{"-wal", false}, std::pair{"-journal", false}, std::pair{"-wal", true}, std::pair{"-journal", true}}) {
         const std::string what = std::string("their log held from the start") + (inRollback ? " of the rollback, " : ", ") + suffix;
         const Stick stick("their_log_held");
         const fs::path log = pathFromUtf8(pathToUtf8(stick.db) + suffix);
