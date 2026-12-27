@@ -83,8 +83,8 @@ std::string datAnlzPath(const std::string &pioneerRoot, const std::string &analy
 namespace
 {
 
-// The name of the key with this id, "" for an id no row has, as the reader
-// gives it.
+// The name of the key with this id, "" for an id no row has or a row that
+// does not read, as the reader gives it.
 std::string keyNameOf(Pdb &pdb, uint32_t keyId)
 {
     std::string name;
@@ -98,9 +98,15 @@ std::string keyNameOf(Pdb &pdb, uint32_t keyId)
                     if (!row->present()) {
                         continue;
                     }
-                    auto *rowKey = dynamic_cast<Pdb::key_row_t *>(row->body());
-                    if (rowKey && rowKey->id() == keyId) {
-                        name = sqlText(rowKey->name());
+                    // A damaged key row is skipped, as the reader skips
+                    // it (#506): it costs another track's key nothing.
+                    try {
+                        auto *rowKey = dynamic_cast<Pdb::key_row_t *>(row->body());
+                        if (rowKey && rowKey->id() == keyId) {
+                            name = sqlText(rowKey->name());
+                        }
+                    } catch (const std::exception &) {
+                        continue;
                     }
                 }
             }
