@@ -277,4 +277,77 @@ TestCase {
         menu.close();
         tryVerify(() => env.rows.every(row => !env.controller.hasStagedGenre(row.filePath)), 5000, "all taken back");
     }
+
+    // Two rows with one name in the scan (R5-S3): the scan lists one row
+    // per name and gives #324's twins names of their own, so the one way
+    // left would be a new playlist made with the old name of one renamed
+    // while its batch waits. That is refused: the stick has the name. The
+    // renamed one keeps its batch, under its new name.
+    function test_6_aNewPlaylistCannotTakeARenamedOnesOldName() {
+        const env = setUp();
+        const dialog = openPlaylistDialog(env);
+        tryVerify(() => dialog.plan.known === true, 30000, "the stick is read");
+        paste(findChild(dialog, "setGenreField"), "Zz Old Name");
+        tryVerify(() => dialog.plan.change > 0, 5000);
+        const changing = dialog.plan.change;
+        dialog.standardButton(Dialog.Ok).clicked();
+        tryCompare(dialog, "visible", false);
+        const staged = env.session.pendingCount;
+        const titles = findChild(env.page, "playlistMenu").titles;
+        const editor = env.page.playlistEditController;
+        verify(editor.renamePlaylist(env.page.rekordboxPath, env.page.enginePath, env.playlist, "Zz Bee", titles),
+               editor.errorMessage);
+        const sidebar = findChild(env.page, "playlistList");
+        tryVerify(() => env.session.pendingCount === staged + 1, 30000, "the rename is staged: " + editor.errorMessage);
+        tryVerify(() => sidebar.treeRows.some(r => r.path === "Zz Bee"), 5000, "the rename shows");
+        const refused = createTemporaryObject(createRefusedSpy, testCase, {target: editor});
+        verify(editor.createPlaylist(env.page.rekordboxPath, env.page.enginePath, env.playlist), editor.errorMessage);
+        tryCompare(refused, "count", 1, 30000);
+        verify(editor.errorMessage.startsWith("There is already a playlist or folder that reads \"" + env.playlist + "\""),
+               editor.errorMessage);
+        compare(env.session.pendingCount, staged + 1, "nothing more staged");
+        verify(!sidebar.treeRows.some(r => r.path === env.playlist), "no row with the old name");
+        env.page.openPlaylistMenu("Zz Bee", null);
+        const menu = findChild(env.page, "playlistMenu");
+        tryCompare(menu, "opened", true);
+        compare(menu.genreBatch, "playlist:" + env.playlist);
+        compare(findChild(env.page, "takeBackPlaylistGenreItem").text, "Don't set the genre of the " + changing + " tracks");
+        menu.close();
+    }
+    Component {
+        id: createRefusedSpy
+        SignalSpy { signalName: "createRefused" }
+    }
+
+    // The menu's Undo while the stick is being read takes nothing back
+    // and says so in the page, with no track pane open (R5-N1).
+    function test_7_aTakeBackWhileTheStickIsReadSaysWhyInThePage() {
+        const env = setUp();
+        const dialog = openPlaylistDialog(env);
+        tryVerify(() => dialog.plan.known === true, 30000, "the stick is read");
+        paste(findChild(dialog, "setGenreField"), "Zz Unread");
+        tryVerify(() => dialog.plan.change > 0, 5000);
+        dialog.standardButton(Dialog.Ok).clicked();
+        tryCompare(dialog, "visible", false);
+        const staged = env.session.pendingCount;
+        verify(staged > 0);
+        env.controller.holdIndexForTesting = true;
+        env.controller.invalidate();
+        env.page.openPlaylistMenu(env.playlist, null);
+        const menu = findChild(env.page, "playlistMenu");
+        tryCompare(menu, "opened", true);
+        const back = findChild(env.page, "takeBackPlaylistGenreItem");
+        verify(back.visible && back.enabled);
+        back.triggered();
+        menu.close();
+        const message = findChild(env.page, "playlistEditMessage");
+        tryCompare(message, "visible", true);
+        verify(message.headline.startsWith("The genres were not taken back: Seabass is still reading the stick."),
+               message.headline);
+        compare(message.title, "Not taken back");
+        compare(env.session.pendingCount, staged, "nothing taken back");
+        message.close();
+        env.controller.holdIndexForTesting = false;
+        tryVerify(() => !env.controller.indexReading, 30000, "the read answers");
+    }
 }

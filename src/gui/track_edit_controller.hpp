@@ -198,16 +198,17 @@ public:
     // the plan said: errorMessage says how many and why.
     Q_INVOKABLE int setGenreForTracks(const QString &rekordboxPath, const QString &enginePath,
                                       const QVariantList &tracks, const QString &genre, const QString &batch);
-    // How many genre changes batch `batch` names that are still staged as
-    // it staged them (one another batch named too counts in both).
+    // How many genre changes taking batch `batch` back takes back: those
+    // still staged as it staged them that no other batch names too.
     // Changes with pendingRevision.
     Q_INVOKABLE int genreBatchCount(const QString &batch) const;
     // Takes back what batch `batch` staged and is still staged so: one
-    // Undo for the whole batch. A genre typed by hand under it is staged
+    // Undo for the whole batch. The genre staged under it, typed by hand
+    // or by another batch, is staged again, and that batch owns the file
     // again. A change another batch also names stays, as that one's.
-    // While the stick is not read, nothing is taken back and errorMessage
-    // says why.
-    Q_INVOKABLE void unstageGenreBatch(const QString &batch);
+    // While the stick is not read, nothing is taken back, errorMessage
+    // says why and it returns false.
+    Q_INVOKABLE bool unstageGenreBatch(const QString &batch);
 
 signals:
     void pendingChanged();
@@ -254,8 +255,9 @@ private:
     // The genre batches staged (setGenreForTracks): the genre and, for
     // each file the batch names, the staging of its genre it names (the
     // serial of its own change, or of another batch's of the same genre),
-    // and the genre typed by hand under it, which taking the batch back
-    // stages again.
+    // and the genre staged under it, which taking the batch back stages
+    // again: typed by hand, or another batch's (`under`, which then owns
+    // the file again).
     struct GenreBatch
     {
         struct Entry
@@ -263,6 +265,7 @@ private:
             quint64 serial = 0;
             QString title;
             std::optional<QString> before;
+            std::optional<QString> under;
         };
         std::string genre;
         QString rekordboxPath;
@@ -275,7 +278,8 @@ private:
     quint64 genreSerialOf(const QString &filePath) const;
     // The batch's staging is still the file's staged genre change.
     bool genreBatchOwns(const GenreBatch &batch, const QString &file) const;
-    const GenreBatch *otherGenreBatchOwning(const QString &batch, const QString &file) const;
+    // The name of another batch whose staging is the file's staged genre.
+    std::optional<QString> otherGenreBatchOwning(const QString &batch, const QString &file) const;
     std::map<QString, GenreBatch> m_genreBatches;
     std::map<QString, QString> m_files;
     // The track's name in each change's notes, by change id.

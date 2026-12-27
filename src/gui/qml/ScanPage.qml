@@ -2217,10 +2217,13 @@ Page {
         readonly property var titles: root.playlistTitles(playlist, treeIndex)
         // Its genre batch (#370 R4-S3): named by its name in the scan,
         // which a staged rename leaves as it is. Empty where another
-        // playlist shows the same path: Browse lists their tracks as one.
+        // playlist had the same name in the scan, renamed since or not:
+        // Browse lists their tracks as one (R5-S3).
+        readonly property string scannedName: playlist.length === 0 ? "" : scanController.playlistNameInScan(playlist)
         readonly property string genreBatch: playlist.length === 0
-            || playlistSidebarList.treeRows.filter(r => r.path === playlist && !r.folder).length > 1
-            ? "" : "playlist:" + scanController.playlistNameInScan(playlist)
+            || playlistSidebarList.treeRows.filter(r => !r.folder
+                                                   && scanController.playlistNameInScan(r.path) === scannedName).length > 1
+            ? "" : "playlist:" + scannedName
         readonly property bool staged: root.playlistEditController.pendingRevision >= 0
             && playlist.length > 0 && root.playlistEditController.isPlaylistStaged(playlist)
         // Staged to go with its tracks ("Delete playlist and its tracks").
@@ -2642,7 +2645,7 @@ Page {
             height: visible ? implicitHeight : 0
             text: count === 1 ? qsTr("Don't set the genre of the 1 track")
                 : qsTr("Don't set the genre of the %n tracks", "", count)
-            onTriggered: root.trackEditController.unstageGenreBatch(playlistMenu.genreBatch)
+            onTriggered: root.takeBackGenreBatch(playlistMenu.genreBatch)
         }
         MenuItem {
             objectName: "renamePlaylistItem"
@@ -4166,12 +4169,20 @@ Page {
             height: visible ? implicitHeight : 0
             text: count === 1 ? qsTr("Don't set the genre of the 1 track")
                 : qsTr("Don't set the genre of the %n tracks", "", count)
-            onTriggered: root.trackEditController.unstageGenreBatch(root.allTracksGenreBatch)
+            onTriggered: root.takeBackGenreBatch(root.allTracksGenreBatch)
         }
     }
 
     // All tracks' genre batch, by a name no playlist's can have.
     readonly property string allTracksGenreBatch: "\u0000all"
+    // The menus' one Undo for a batch. Refused while the stick is read:
+    // said here too, as the track pane that also says it may be closed
+    // (R5-N1).
+    function takeBackGenreBatch(batch) {
+        if (!root.trackEditController.unstageGenreBatch(batch)) {
+            playlistEditMessage.show(root.trackEditController.errorMessage, true, qsTr("Not taken back"));
+        }
+    }
     // `refusal`: why the genre of these tracks is not set here, shown in
     // the dialog in place of the count, OK off.
     function openSetGenre(rows, batch, scopeText, wholeLibrary, refusal) {

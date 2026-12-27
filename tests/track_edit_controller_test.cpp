@@ -56,6 +56,7 @@
 #include "gui/edit/save_loop.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/track_edit_controller.hpp"
+#include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -765,7 +766,8 @@ int main(int argc, char **argv)
         // S2: x in two batches of one genre keeps it while either stands.
         assert(b.setGenreForTracks(rb, en, p1, QStringLiteral("House"), QStringLiteral("P1")) == 2);
         assert(b.setGenreForTracks(rb, en, p2, QStringLiteral("House"), QStringLiteral("P2")) == 1);
-        assert(b.genreBatchCount(QStringLiteral("P1")) == 2 && b.genreBatchCount(QStringLiteral("P2")) == 2);
+        // R5-N2: each counts what its Undo takes back, x in neither.
+        assert(b.genreBatchCount(QStringLiteral("P1")) == 1 && b.genreBatchCount(QStringLiteral("P2")) == 1);
         b.unstageGenreBatch(QStringLiteral("P1"));
         assert(b.stagedGenre(x) == QStringLiteral("House") && "P2 still gives x the genre");
         assert(!b.hasStagedGenre(y) && b.stagedGenre(z) == QStringLiteral("House"));
@@ -777,13 +779,69 @@ int main(int argc, char **argv)
         assert(b.setGenre(rb, en, x, QStringLiteral("T"), xShown, QStringLiteral("Mine")));
         assert(b.setGenreForTracks(rb, en, p1, QStringLiteral("House"), QStringLiteral("P")) == 2);
         b.invalidate();
-        b.unstageGenreBatch(QStringLiteral("P"));
+        assert(!b.unstageGenreBatch(QStringLiteral("P")) && "refused, said so");
         assert(b.stagedGenre(x) == QStringLiteral("House") && b.stagedGenre(y) == QStringLiteral("House")
                && "nothing is taken back unread");
         assert(b.errorMessage().startsWith(QStringLiteral("The genres were not taken back: ")));
         assert(waitFor(&b, &TrackEditController::commentLimitChanged, [&] { return !b.indexReading(); }));
         b.unstageGenreBatch(QStringLiteral("P"));
         assert(b.stagedGenre(x) == QStringLiteral("Mine") && !b.hasStagedGenre(y) && "read: taken back, Mine again");
+        b.unstageGenre(x);
+
+        // R5-S2: P2 sets another genre over P1's on x. Taking P2 back gives
+        // x P1's genre again and P1 owns it again; then P1's Undo gives
+        // the hand-typed one.
+        assert(b.setGenre(rb, en, x, QStringLiteral("T"), xShown, QStringLiteral("Mine")));
+        assert(b.setGenreForTracks(rb, en, p1, QStringLiteral("House"), QStringLiteral("P1")) == 2);
+        assert(b.setGenreForTracks(rb, en, p2, QStringLiteral("Techno"), QStringLiteral("P2")) == 2);
+        assert(b.genreBatchCount(QStringLiteral("P1")) == 1 && b.genreBatchCount(QStringLiteral("P2")) == 2);
+        assert(b.unstageGenreBatch(QStringLiteral("P2")));
+        assert(b.stagedGenre(x) == QStringLiteral("House") && "back where it was before P2");
+        assert(!b.hasStagedGenre(z));
+        assert(b.genreBatchCount(QStringLiteral("P1")) == 2 && "P1 owns x again");
+        assert(b.unstageGenreBatch(QStringLiteral("P1")));
+        assert(b.stagedGenre(x) == QStringLiteral("Mine") && !b.hasStagedGenre(y));
+        // The other order: P1 taken back under P2 leaves x Techno, and P2's
+        // Undo then gives what was under P1.
+        assert(b.setGenreForTracks(rb, en, p1, QStringLiteral("House"), QStringLiteral("P1")) == 2);
+        assert(b.setGenreForTracks(rb, en, p2, QStringLiteral("Techno"), QStringLiteral("P2")) == 2);
+        assert(b.unstageGenreBatch(QStringLiteral("P1")));
+        assert(b.stagedGenre(x) == QStringLiteral("Techno") && !b.hasStagedGenre(y));
+        assert(b.unstageGenreBatch(QStringLiteral("P2")));
+        assert(b.stagedGenre(x) == QStringLiteral("Mine") && !b.hasStagedGenre(z) && "what was under P1");
+        b.unstageGenre(x);
+
+        // R5-S1: a Save that fails keeps every change staged, and the batch
+        // its one Undo. A file where the backups folder goes fails it.
+        assert(b.setGenre(rb, en, x, QStringLiteral("T"), xShown, QStringLiteral("Mine")));
+        assert(b.setGenreForTracks(rb, en, p1, QStringLiteral("House"), QStringLiteral("P")) == 2);
+        {
+            const fs::path backups = pathFromUtf8(infrastructure::backup::backupDirForStickRoot(pathToUtf8(unread)));
+            const fs::path aside = backups.parent_path() / "backups-aside";
+            const bool had = fs::exists(backups);
+            if (had) {
+                fs::rename(backups, aside);
+            }
+            fs::create_directories(backups.parent_path());
+            std::ofstream(backups) << "in the way";
+            QSignalSpy failed(s8f, &LibraryEditSession::saveFinished);
+            s8f->save();
+            assert(waitFor(s8f, &LibraryEditSession::saveFinished, [&] { return !failed.isEmpty(); }));
+            const QString error = failed.takeFirst().at(0).toMap().value(QStringLiteral("error")).toString();
+            std::cerr << "8f failed save: " << error.toStdString() << "\n";
+            assert(!error.isEmpty() && "the save failed");
+            fs::remove(backups);
+            if (had) {
+                fs::rename(aside, backups);
+            }
+        }
+        assert(s8f->pendingCount() == 2 && "the session keeps both changes");
+        assert(b.stagedGenre(x) == QStringLiteral("House") && b.stagedGenre(y) == QStringLiteral("House"));
+        assert(b.genreBatchCount(QStringLiteral("P")) == 2 && "the batch is kept");
+        b.readIndex(rb, en);
+        assert(waitFor(&b, &TrackEditController::commentLimitChanged, [&] { return !b.indexReading(); }));
+        assert(b.unstageGenreBatch(QStringLiteral("P")));
+        assert(b.stagedGenre(x) == QStringLiteral("Mine") && !b.hasStagedGenre(y) && "one Undo, Mine again");
         b.unstageGenre(x);
 
         // After a Save no batch is left: the saved genre is the stick's.
