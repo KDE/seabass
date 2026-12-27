@@ -184,6 +184,31 @@ int main()
         std::cout << "case 7 (several healthy copies: the one with the file's name, or none) OK\n";
     }
 
+    // A missing row whose only copy could not be checked is in no issue:
+    // Missing would offer to delete it, and there is a copy (#477).
+    {
+        const Track gone = makeTrack("1", "a.mp3", "Song", "Artist", 200.0);
+        const Track unsure = makeTrack("2", "b.mp3", "Song", "Artist", 200.0);
+        const Track alone = makeTrack("3", "c.mp3", "Other", "Artist", 100.0);
+        std::vector<Track> held;
+        auto issues = LibraryConsistencyChecker::check({}, {gone, alone}, {unsure}, &held);
+        assert(issues.size() == 1 && findIssueContaining(issues, "3") != nullptr);
+        assert(held.size() == 1 && held.front().sourceId == "1");
+
+        // A copy that is surely there and has the missing file's name is
+        // taken; two that could be it stay the person's to tell.
+        held.clear();
+        Track named = makeTrack("4", "a.mp3", "Song", "Artist", 200.0);
+        named.filePath = "/x/a.mp3";
+        issues = LibraryConsistencyChecker::check({named}, {gone}, {unsure}, &held);
+        assert(held.empty() && issues.size() == 1 && issues.front().kind == LibraryConsistencyIssue::Kind::Repairable);
+        assert(issues.front().survivor->sourceId == "4");
+        named.filename = "d.mp3";
+        issues = LibraryConsistencyChecker::check({named}, {gone}, {unsure}, &held);
+        assert(held.empty() && issues.size() == 1 && issues.front().kind == LibraryConsistencyIssue::Kind::Conflict);
+        std::cout << "a missing row whose copy could not be checked is held OK\n";
+    }
+
     std::cout << "All library_consistency_test cases passed.\n";
     return 0;
 }

@@ -54,11 +54,18 @@ struct LibraryConsistencyIssue
 // pass tracks from two different catalogs together, since a healthy
 // rekordbox copy says nothing about whether a broken Engine row is safe
 // to repair.
+//
+// unsureTracks: rows whose file could not be looked at, or whose name a Mac
+// cannot tell or open. They are in no issue, but each is still a copy: a
+// missing row that would be repaired from one goes into `held` instead of
+// being called Missing, which offers to delete it.
 class LibraryConsistencyChecker
 {
 public:
     static std::vector<LibraryConsistencyIssue> check(const std::vector<Track> &healthyTracks,
-                                                        const std::vector<Track> &brokenTracks);
+                                                        const std::vector<Track> &brokenTracks,
+                                                        const std::vector<Track> &unsureTracks = {},
+                                                        std::vector<Track> *held = nullptr);
 };
 
 }  // namespace seabass::domain

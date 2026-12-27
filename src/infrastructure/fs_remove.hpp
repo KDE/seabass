@@ -5,11 +5,14 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <system_error>
 
 namespace seabass::infrastructure
 {
+
+struct NameListings;  // paths/twin_names.hpp
 
 // Removes one file or one empty directory and answers whether it is
 // gone. That is not the question std::filesystem::remove() answers.
@@ -44,7 +47,11 @@ namespace seabass::infrastructure
 bool removeEntry(const std::filesystem::path &target, std::string &failure);
 
 // Why nothing may be removed or written over under this name, or nothing
-// when it may. For a write that does not go through removeEntry().
-std::error_code doubtAboutName(const std::filesystem::path &target);
+// when it may. For a write that does not go through removeEntry(), and for
+// calling a file missing. `listings` as in troubleWithNames().
+std::error_code doubtAboutName(const std::filesystem::path &target, NameListings *listings = nullptr);
+
+// Test seam, unset in the app: answers doubtAboutName() off a Mac.
+inline std::function<std::error_code(const std::filesystem::path &)> doubtAboutNameForTesting;
 
 }  // namespace seabass::infrastructure

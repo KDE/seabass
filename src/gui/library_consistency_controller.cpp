@@ -18,7 +18,6 @@
 
 #include "application/path_key.hpp"
 #include "application/phased_progress.hpp"
-#include "application/track_file_presence.hpp"
 #include "domain/clustered_cue.hpp"
 #include "domain/junk_cue.hpp"
 #include "domain/sync_planning.hpp"
@@ -33,7 +32,10 @@
 #include "gui/local_file_url.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cleanup_writer.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
+#include "infrastructure/fs_remove.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
+#include "infrastructure/paths/presence.hpp"
+#include "infrastructure/paths/twin_names.hpp"
 #include "infrastructure/rekordbox/rekordbox_cleanup_writer.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
@@ -868,6 +870,8 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
 
         std::vector<domain::Track> healthy;
         std::vector<domain::Track> broken;
+        std::vector<domain::Track> unsure;
+        infrastructure::NameListings listings;
         for (auto &t : tracks) {
             // Streaming tracks (Engine/TIDAL) have no real local file by
             // design, neither healthy nor broken, just not a local-
@@ -876,12 +880,34 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
             if (!t.streamingSource.empty()) {
                 continue;
             }
-            // is_regular_file, via the shared rule: a directory at a
-            // track's path exists() but cannot be played, and calling it
-            // healthy is how an unreadable file was reported as fine.
-            (application::trackFileIsPresent(t) ? healthy : broken).push_back(std::move(t));
+            // Missing is only what surely is: the page offers to delete it.
+            // A folder at the track's path cannot be played, and counts as
+            // missing. A read error does not, nor a name this Mac cannot
+            // tell from another or cannot open (#477).
+            if (t.filePath.empty()) {
+                broken.push_back(std::move(t));
+                continue;
+            }
+            const std::filesystem::path file = pathFromUtf8(t.filePath);
+            const infrastructure::Looked looked = infrastructure::lookAt(file);
+            const std::error_code doubt = infrastructure::doubtAboutName(file, &listings);
+            const bool nameInDoubt = doubt && doubt.category() == infrastructure::nameTroubleCategory();
+            if (nameInDoubt || looked.cannotTell() || (looked.notThere() && doubt)) {
+                result.leftOut.emplace_back(
+                    t.filePath, nameInDoubt ? doubt.message()
+                                            : "it could not be read (" + (looked.cannotTell() ? looked.error : doubt).message()
+                            + "). Check the stick, then scan again");
+                unsure.push_back(std::move(t));
+                continue;
+            }
+            (looked.isFile() ? healthy : broken).push_back(std::move(t));
         }
-        result.issues = domain::LibraryConsistencyChecker::check(healthy, broken);
+        std::vector<domain::Track> held;
+        result.issues = domain::LibraryConsistencyChecker::check(healthy, broken, unsure, &held);
+        for (const domain::Track &t : held) {
+            result.leftOut.emplace_back(t.filePath, "its file is missing, and the copy it could be repaired from was not "
+                                                    "checked. Settle that copy first, then scan again");
+        }
     } catch (const application::OperationCancelled &) {
         result.cancelled = true;
     } catch (const std::exception &e) {
@@ -999,6 +1025,27 @@ QString LibraryConsistencyController::pathForFormat(const QString &format) const
     return format == "engine" ? m_enginePath : m_rekordboxPath;
 }
 
+QStringList LibraryConsistencyController::leftOut() const
+{
+    QStringList out;
+    for (const auto &[path, why] : m_leftOut) {
+        out << QString::fromStdString(path + ": " + why);
+    }
+    return out;
+}
+
+QString LibraryConsistencyController::leftOutText() const
+{
+    const QStringList tracks = leftOut();
+    if (tracks.isEmpty()) {
+        return {};
+    }
+    return (tracks.size() == 1
+                ? QStringLiteral("One track is left out of this check and stays as it is. ")
+                : QStringLiteral("%1 tracks are left out of this check and stay as they are. The first: ").arg(tracks.size()))
+        + tracks.front() + QLatin1Char('.');
+}
+
 int LibraryConsistencyController::artworkImportedCount() const
 {
     return static_cast<int>(std::count_if(m_artwork.unreadable.begin(), m_artwork.unreadable.end(),
@@ -1079,6 +1126,7 @@ void LibraryConsistencyController::startScanChain(const QString &rekordboxPath, 
     m_currentPlaylistName = playlistName;
     m_model.clear();
     m_junkCueModel.clear();
+    m_leftOut.clear();
     // The cover-art counts belong to the scan that produced them. Left
     // standing, a rescan showed the previous run's headline beside an
     // emptied issue list, and an Engine leg that then errored left those
@@ -1269,6 +1317,7 @@ void LibraryConsistencyController::onScanFinished(LibraryConsistencyScanResult &
         setErrorMessage(result.errorMessage);
     } else {
         m_model.appendIssues(std::move(result.issues));
+        m_leftOut.insert(result.leftOut.begin(), result.leftOut.end());
         m_junkCueModel.appendIssues(std::move(result.junkCues));
         if (!result.artSources.empty()) {
             m_artSources = std::move(result.artSources);

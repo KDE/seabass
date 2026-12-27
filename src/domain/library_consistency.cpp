@@ -80,14 +80,22 @@ std::optional<std::size_t> namedCopy(const std::vector<Track> &broken, const std
 }  // namespace
 
 std::vector<LibraryConsistencyIssue> LibraryConsistencyChecker::check(const std::vector<Track> &healthyTracks,
-                                                                        const std::vector<Track> &brokenTracks)
+                                                                        const std::vector<Track> &brokenTracks,
+                                                                        const std::vector<Track> &unsureTracks,
+                                                                        std::vector<Track> *held)
 {
     std::set<std::string> brokenIds;
     for (const auto &t : brokenTracks) {
         brokenIds.insert(t.sourceId);
     }
 
+    std::set<std::string> unsureIds;
+    for (const auto &t : unsureTracks) {
+        unsureIds.insert(t.sourceId);
+    }
+
     std::vector<Track> all = healthyTracks;
+    all.insert(all.end(), unsureTracks.begin(), unsureTracks.end());
     all.insert(all.end(), brokenTracks.begin(), brokenTracks.end());
     std::vector<DuplicateGroup> groups = DuplicateTrackFinder::find(all);
 
@@ -96,7 +104,7 @@ std::vector<LibraryConsistencyIssue> LibraryConsistencyChecker::check(const std:
 
     for (auto &group : groups) {
         std::vector<Track> brokenInGroup;
-        std::vector<Track> healthyInGroup;
+        std::vector<Track> healthyInGroup;  // the unsure ones too
         for (const auto &t : group.tracks) {
             (brokenIds.count(t.sourceId) ? brokenInGroup : healthyInGroup).push_back(t);
         }
@@ -129,6 +137,13 @@ std::vector<LibraryConsistencyIssue> LibraryConsistencyChecker::check(const std:
             issue.brokenGroup = std::move(brokenInGroup);
             issue.severalCopies = static_cast<int>(copies.size());
             issues.push_back(std::move(issue));
+            continue;
+        }
+        if (std::any_of(copies[*chosen].begin(), copies[*chosen].end(),
+                        [&](const Track &row) { return unsureIds.count(row.sourceId) != 0; })) {
+            if (held != nullptr) {
+                held->insert(held->end(), brokenInGroup.begin(), brokenInGroup.end());
+            }
             continue;
         }
         const Track survivor = copies[*chosen].front();

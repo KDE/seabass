@@ -241,6 +241,9 @@ struct LibraryConsistencyScanResult
     ScanChainPlan plan;
     std::vector<domain::LibraryConsistencyIssue> issues;
     std::vector<domain::JunkCueIssue> junkCues;
+    // Rows in no issue because their file, or the copy a repair would take,
+    // could not be checked: the path, and why (#477).
+    std::vector<std::pair<std::string, std::string>> leftOut;
     // This format's own playlist membership tally, unfiltered by
     // whatever TrackScope playlistName below scoped `issues`/`junkCues`
     // to -- computed before that filtering, same "picking a playlist
@@ -354,6 +357,11 @@ private:
     Q_PROPERTY(QString scanPhase READ scanPhase NOTIFY scanPhaseChanged)
     Q_PROPERTY(seabass::gui::LibraryConsistencyIssueListModel *issues READ issuesModel CONSTANT)
     Q_PROPERTY(seabass::gui::JunkCueIssueListModel *junkCues READ junkCuesModel CONSTANT)
+    // Tracks this check says nothing about, one "<path>: <why>" each: whether
+    // their file is there is not known, so none of them is called missing.
+    Q_PROPERTY(QStringList leftOut READ leftOut NOTIFY issuesChanged)
+    // The same as a sentence: how many, and the first of them. Empty for none.
+    Q_PROPERTY(QString leftOutText READ leftOutText NOTIFY issuesChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     // True while the read-only scan runs (never during a write): it can
     // be stopped via cancelScan(), which also drops the formats still
@@ -528,6 +536,8 @@ public:
     void setScanDepth(ScanDepth depth);
     QString errorMessage() const { return m_errorMessage; }
     QString statusMessage() const { return m_statusMessage; }
+    QStringList leftOut() const;
+    QString leftOutText() const;
     QStringList playlistNames() const { return m_playlistNames; }
     QVariantMap playlistTrackCounts() const { return m_playlistTrackCounts; }
     // Computed directly from the model rather than counted via realized
@@ -789,6 +799,7 @@ private:
     void mergePlaylistSummary(const QStringList &names, const QVariantMap &counts);
 
     LibraryConsistencyIssueListModel m_model;
+    std::map<std::string, std::string> m_leftOut;  // by path, why
     JunkCueIssueListModel m_junkCueModel;
     // The scope the scan chain was started for, to know the same request
     // again when it comes.

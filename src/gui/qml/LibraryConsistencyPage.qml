@@ -289,7 +289,7 @@ HealthCheckPage {
         Label {
             objectName: "missingFilesSummary"
             text: issueListView.count === 0
-                ? "Every row on this stick has its file."
+                ? (leftOutLabel.visible ? "I found no row with a missing file." : "Every row on this stick has its file.")
                 : "I found " + issueListView.count + " row(s) with a missing file, across every catalog on this stick"
         }
         Item { Layout.fillWidth: true }
@@ -318,6 +318,17 @@ HealthCheckPage {
                 : "Repair every entry with an exact healthy match. Conflicts, and rows with several possible copies, are left for you."
             onClicked: confirmRepairAllDialog.open()
         }
+    }
+
+    // Rows whose file could not be checked: in no list below (#477).
+    Label {
+        id: leftOutLabel
+        objectName: "leftOutLabel"
+        Layout.fillWidth: true
+        visible: text.length > 0
+        text: consistencyController?.leftOutText ?? ""
+        wrapMode: Text.Wrap
+        color: Theme.warnText
     }
 
     // One scroll area for the issue rows. A real ListView (not a bare

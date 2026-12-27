@@ -3256,6 +3256,25 @@ if(TARGET seabass_edit)
         add_test(NAME junk_cue_file_key_test COMMAND junk_cue_file_key_test)
         set_tests_properties(junk_cue_file_key_test PROPERTIES
             ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
+
+        # Library Health's scan: a track whose file could not be checked is
+        # left out with the reason, never called missing (#477).
+        add_executable(health_left_out_test
+            src/gui/library_consistency_controller.cpp
+            src/gui/artwork_rescue_sources.cpp
+            src/gui/app_settings_controller.cpp
+            src/gui/app_color_scheme.cpp
+            src/gui/style_color_scheme.cpp
+            src/gui/stick_catalogs.cpp
+            tests/health_left_out_test.cpp
+        )
+        target_include_directories(health_left_out_test PRIVATE src tests)
+        target_link_libraries(health_left_out_test PRIVATE seabass_gui_edit_session_testing seabass_edit
+            seabass_taglib SQLite::SQLite3 Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::Qml Qt6::Quick Qt6::Test)
+        add_test(NAME health_left_out_test COMMAND health_left_out_test
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/anonymized_library)
+        set_tests_properties(health_left_out_test PROPERTIES
+            ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
     endif()
 
     # Full Stick Backup's Name field through its controller, against real

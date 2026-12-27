@@ -155,6 +155,9 @@ Page {
     readonly property int artworkRepairableCount: healthController.artworkRepairableCount
     readonly property int artworkUncheckedCount: healthController.artworkUncheckedCount
 
+    // Tracks whose file could not be checked: neither there nor missing (#477).
+    readonly property string leftOutText: healthController.leftOutText ?? ""
+
     readonly property string brokenSummary: {
         if (root.scanning) {
             return "Checking every row in every catalog against the files on the stick"
@@ -165,7 +168,9 @@ Page {
             return "Not checked yet.";
         }
         if (root.brokenCount === 0) {
-            return "Every track in every catalog on this stick points at a file that is really there.";
+            return root.leftOutText.length > 0
+                ? root.leftOutText + " Every other track points at a file that is really there."
+                : "Every track in every catalog on this stick points at a file that is really there.";
         }
         let text = root.brokenCount === 1
             ? "One track points at a file that is no longer on the stick."
@@ -176,6 +181,9 @@ Page {
                  + " the rest need a decision.";
         } else {
             text += " None of them has a healthy copy to repair from, so each needs a decision.";
+        }
+        if (root.leftOutText.length > 0) {
+            text += " " + root.leftOutText;
         }
         return text;
     }
@@ -540,7 +548,7 @@ Page {
                 title: "Tracks and their files"
                 summary: root.brokenSummary
                 running: root.scanning
-                ok: root.brokenCount === 0
+                ok: root.brokenCount === 0 && root.leftOutText.length === 0
                 actionLabel: root.brokenCount > 0 ? "Review these tracks" : ""
                 onActionRequested: root.detailRequested("broken")
             }
