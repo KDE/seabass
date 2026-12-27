@@ -10,11 +10,14 @@
 
 #include <QCoreApplication>
 
+#include <algorithm>
 #include <cassert>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <string>
+#include <vector>
 
 #include "application/ports/cancellation_token.hpp"
 #include "engine_change_fixture.hpp"
@@ -22,7 +25,10 @@
 #include "infrastructure/backup/stick_locks.hpp"
 #include "gui/edit/playlist_import_look.hpp"
 #include "gui/playlist_import_model.hpp"
+#include "infrastructure/engine/libdjinterop_engine_reader.hpp"
+#include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass;
@@ -80,6 +86,39 @@ const PlaylistImportMember &memberEnding(const PlaylistImportRow &row, const std
     std::cerr << "no member " << end << " in " << row.wantedName << "\n";
     assert(false);
     std::abort();
+}
+
+// The files of the playlist `name` in one library, in order, as the
+// reader of that library lists them.
+template <typename Reader>
+std::vector<std::string> playlistOf(Reader &&reader, const std::string &name)
+{
+    std::map<int, std::string> byPosition;
+    for (const auto &track : reader.readAll()) {
+        for (const auto &membership : track.playlists) {
+            if (membership.name == name) {
+                byPosition.emplace(membership.position, track.filePath);
+            }
+        }
+    }
+    std::vector<std::string> ordered;
+    for (const auto &[position, file] : byPosition) {
+        ordered.push_back(file);
+    }
+    return ordered;
+}
+
+// The stick's files, by name, below its Contents folder.
+std::vector<std::string> audioOn(const fs::path &root)
+{
+    std::vector<std::string> out;
+    for (const auto &entry : fs::recursive_directory_iterator(root / "Contents")) {
+        if (entry.is_regular_file() && entry.path().extension() == ".wav") {
+            out.push_back(pathToUtf8(entry.path()));
+        }
+    }
+    std::sort(out.begin(), out.end());
+    return out;
 }
 
 }  // namespace
@@ -354,6 +393,147 @@ int main(int argc, char **argv)
             assert(false);
         }
         std::cout << "case 13 (a member without an answer: shown as not found) OK\n";
+    }
+
+    // 14. End to end (#461): a folder whose playlists name a track the
+    //     stick has a copy of, a track of a folder on the stick taken in
+    //     place, a playlist the stick has already (answered "add the
+    //     missing tracks") and one only Engine has, empty. Looked at,
+    //     imported with its playlists, read back from all three
+    //     libraries; dropped again, nothing more is copied or added.
+    {
+        const testing::EngineChangeStick e2e = testing::makeEngineChangeStick(pathFromUtf8(argv[1]), "playlist_import_look_e2e");
+        const fs::path had = computer / "Had";
+        wav(had / "b first.wav", 1, 21);
+        const auto prepareAndSave = [&](ImportRequest request) {
+            request.date = "2026-12-27";
+            const PreparedImport prepared = prepareTrackImport(request, never);
+            if (!prepared.refusal.empty()) {
+                std::cerr << "case 14: " << prepared.refusal << "\n";
+                assert(false);
+            }
+            if (!prepared.staged.changes.empty()) {
+                const gui::SaveLoopResult saved =
+                    testing::saveChanges(prepared.staged.changes, e2e.pioneerPath(), e2e.enginePath());
+                if (!saved.error.isEmpty()) {
+                    std::cerr << "case 14 save: " << saved.error.toStdString() << "\n";
+                    assert(false);
+                }
+            }
+            return prepared;
+        };
+        // b's bytes on the stick, in every library.
+        (void)prepareAndSave(requestFor(e2e, {pathToUtf8(had)}));
+        const std::vector<std::string> bOnStick = audioOn(e2e.root);
+        assert(bOnStick.size() == 1);
+        // The stick's own "Clash" holding that copy, and an empty
+        // "Lacking" only Engine has.
+        const gui::SaveLoopResult made = testing::saveChanges(
+            {std::make_shared<CreatePlaylistChange>(e2e.pioneerPath(), e2e.enginePath(), "Clash",
+                                                    QStringList{"rekordbox", "onelibrary", "engine"}),
+             std::make_shared<AddToPlaylistChange>(e2e.pioneerPath(), e2e.enginePath(), "Clash", bOnStick[0],
+                                                   QStringLiteral("b first"), QStringList{"rekordbox", "onelibrary", "engine"}),
+             std::make_shared<CreatePlaylistChange>(e2e.pioneerPath(), e2e.enginePath(), "Lacking",
+                                                    QStringList{"engine"})},
+            e2e.pioneerPath(), e2e.enginePath());
+        assert(made.error.isEmpty());
+        // A folder on the stick, taken in place.
+        const fs::path onStickCrate = e2e.root / "Contents" / "On Stick Crate";
+        wav(onStickCrate / "d.wav", 1, 24);
+        const fs::path crate7 = computer / "Crate7";
+        wav(crate7 / "a.wav", 1, 22);
+        wav(crate7 / "b.wav", 1, 21);
+        wav(crate7 / "c.wav", 1, 23);
+        write(crate7 / "Mixed.m3u", "a.wav\nb.wav\n" + pathToUtf8(onStickCrate / "d.wav") + "\n");
+        write(crate7 / "Clash.m3u", "b.wav\nc.wav\n");
+        write(crate7 / "Lacking.m3u", "a.wav\n");
+        const std::vector<std::string> before = audioOn(e2e.root);
+
+        PlaylistImportLook look = lookForPlaylists(requestFor(e2e, {pathToUtf8(crate7), pathToUtf8(onStickCrate)}), never);
+        assert(look.refusal.empty() && look.section && look.section->rows().size() == 3);
+        for (std::size_t i = 0; i < look.section->rows().size(); ++i) {
+            if (!look.section->rows()[i].stickName.empty()) {
+                assert(look.section->setStickAnswer(i, StickClashAnswer::AddMissing));
+            }
+        }
+        // The library that lacks "Lacking" leaves nothing of it known on
+        // the stick: its member is still to add.
+        assert(rowNamed(*look.section, "Lacking").stickName == "Lacking" && !rowNamed(*look.section, "Lacking").alreadyOnStick);
+        assert(look.section->ready());
+        const ImportRequest withPlaylists = importRequestWithPlaylists(look.request, *look.section);
+        assert(withPlaylists.foundPlaylists.size() == 3);
+        const PreparedImport imported = prepareAndSave(withPlaylists);
+        assert(imported.staged.entriesLeftOut.empty());
+
+        // a and c copied, b not again, d not at all.
+        const std::vector<std::string> after = audioOn(e2e.root);
+        assert(after.size() == before.size() + 2);
+        const auto onE2e = [&](const std::string &file) {
+            for (const std::string &path : after) {
+                if (pathFromUtf8(path).filename() == pathFromUtf8(file).filename()) {
+                    return pathToUtf8(pathFromUtf8(path).make_preferred());
+                }
+            }
+            return std::string();
+        };
+        const std::string a = onE2e("a.wav");
+        const std::string c = onE2e("c.wav");
+        const std::string b = pathToUtf8(pathFromUtf8(bOnStick[0]).make_preferred());
+        const std::string d = pathToUtf8((onStickCrate / "d.wav").make_preferred());
+        assert(!a.empty() && !c.empty());
+        const std::map<std::string, std::vector<std::string>> wanted = {
+            {"Mixed", {a, b, d}}, {"Clash", {b, c}}, {"Lacking", {a}}};
+        for (const auto &[name, order] : wanted) {
+            const auto inRekordbox = playlistOf(infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(e2e.pioneer)), name);
+            const auto inOneLibrary = playlistOf(infrastructure::onelibrary::OneLibraryReader(pathToUtf8(e2e.pioneer)), name);
+            const auto inEngine = playlistOf(infrastructure::engine::LibdjinteropEngineReader(e2e.engineUtf8()), name);
+            if (inRekordbox != order || inOneLibrary != order || inEngine != order) {
+                std::cerr << "case 14: \"" << name << "\" is not the same in all three libraries (" << inRekordbox.size()
+                          << ", " << inOneLibrary.size() << ", " << inEngine.size() << " of " << order.size() << ")\n";
+                assert(false);
+            }
+        }
+        std::cout << "case 14 (a folder with playlists imported: nothing copied twice, each playlist in every library) OK\n";
+
+        // Dropped again: every playlist is on the stick already, nothing
+        // more is staged.
+        PlaylistImportLook again = lookForPlaylists(requestFor(e2e, {pathToUtf8(crate7), pathToUtf8(onStickCrate)}), never);
+        assert(again.refusal.empty() && again.section);
+        for (const PlaylistImportRow &row : again.section->rows()) {
+            if (!row.alreadyOnStick) {
+                std::cerr << "case 14b: \"" << row.wantedName << "\" is not seen on the stick again\n";
+                assert(false);
+            }
+        }
+        const ImportRequest secondDrop = importRequestWithPlaylists(again.request, *again.section);
+        assert(secondDrop.foundPlaylists.empty());
+        const PreparedImport second = prepareAndSave(secondDrop);
+        assert(second.staged.staged.empty() && audioOn(e2e.root) == after);
+        std::cout << "case 14b (the folder dropped again: nothing copied or added twice) OK\n";
+
+        // 15. The stick pulled during the look: no section, no crash, and
+        //     nothing made where the stick was.
+        const fs::path away = e2e.root.parent_path() / "playlist_import_look_e2e_pulled";
+        fs::remove_all(away);
+        bool pulled = false;
+        try {
+            const PlaylistImportLook gone = lookForPlaylists(
+                requestFor(e2e, {pathToUtf8(crate7)}), never, [&](const ImportProgress &) {
+                    if (!pulled) {
+                        pulled = true;
+                        fs::rename(e2e.root, away);
+                    }
+                });
+            if (gone.refusal.empty() || gone.section) {
+                std::cerr << "case 15: a look at a stick pulled during it came back with an answer\n";
+                assert(false);
+            }
+        } catch (const std::exception &e) {
+            std::cout << "case 15: the look stopped: " << e.what() << "\n";
+        }
+        assert(pulled && !fs::exists(e2e.root));
+        fs::remove_all(away);
+        std::cout << "case 15 (the stick pulled during the look: stopped or refused, nothing made in its place) OK\n";
     }
 
     fs::remove_all(computer);

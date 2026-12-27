@@ -40,4 +40,12 @@ struct PlaylistImportLook
 PlaylistImportLook lookForPlaylists(const ImportRequest &request, const application::CancellationToken &cancel,
                                     const ImportProgressSink &progress = {});
 
+// The request "Import with Playlists" makes of the look (#461): what
+// was looked at, the ticked members from outside the folders offered
+// beside it, and each playlist the section writes
+// (playlistsToWrite()) at the top level by its one title: a new one only
+// while the stick still has no node of its name (mustBeNew), the
+// stick's own made where a library lacks it.
+ImportRequest importRequestWithPlaylists(const ImportRequest &looked, const PlaylistImportSection &section);
+
 }  // namespace seabass::gui

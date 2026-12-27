@@ -461,6 +461,13 @@ public:
                                       const QVariantList &files);
     // The look stops, and the model is left empty.
     Q_INVOKABLE void cancelPlaylistLook();
+    // "Import with Playlists" (#461): imports what the look in the model
+    // was of, with the ticked members from outside its folders, and makes
+    // or adds to each ticked playlist as answered (importRequestWithPlaylists()).
+    // False, with errorMessage, without a look, while a clash is not
+    // answered, or on another stick; otherwise as importFiles(). "Tracks
+    // Only" is importFiles() with the same files.
+    Q_INVOKABLE bool importWithPlaylists();
     PlaylistImportModel *playlistImport() { return &m_playlistImport; }
     // For tests: called on the look's worker, with its token, before it
     // reads anything (a case holds it there); and the identity of the stick
@@ -698,6 +705,8 @@ private:
     // waits for it to stop.
     QString m_lookStick;
     std::optional<ImportRequest> m_lookQueued;
+    // What the look in the model was of.
+    ImportRequest m_lookRequest;
     PlaylistImportModel m_playlistImport;
     QFutureWatcher<PlaylistImportLook> m_lookWatcher;
     application::CancellationToken m_lookCancel;

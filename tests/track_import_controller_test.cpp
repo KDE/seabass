@@ -8700,6 +8700,34 @@ int main(int argc, char **argv)
         controller.setStickIdForTesting({});
         std::cout << "case 43f (no stick id before and after the look: its answer kept) OK\n";
 
+        // 43g. Import with Playlists: the look's folder staged with its
+        //      playlist made and filled; without a look, refused.
+        assert(found->count() == 1 && found->ready());
+        assert(controller.importWithPlaylists());
+        assert(found->count() == 0);
+        assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return !controller.busy(); }));
+        {
+            const auto pending = session->pendingChanges();
+            const bool makesBoth = std::any_of(pending.begin(), pending.end(), [](const auto &change) {
+                const auto made = std::dynamic_pointer_cast<CreatePlaylistChange>(change);
+                return made && made->playlistEdited() == QLatin1String("Both");
+            });
+            const auto entries = std::count_if(pending.begin(), pending.end(), [](const auto &change) {
+                const auto add = std::dynamic_pointer_cast<AddToPlaylistChange>(change);
+                return add && add->playlist() == "Both";
+            });
+            if (!makesBoth || entries != 2) {
+                std::cerr << "case 43g: staged " << pending.size() << " changes, the playlist made: " << makesBoth
+                          << ", entries " << entries << "\n";
+                assert(false);
+            }
+        }
+        controller.resultClosed();
+        controller.dropStaged();
+        session->discard();
+        assert(!controller.importWithPlaylists() && !controller.errorMessage().isEmpty());
+        std::cout << "case 43g (Import with Playlists: the folder staged with its playlist; without a look, refused) OK\n";
+
         // 43e. Not while tracks are imported onto the stick: refused, said.
         assert(controller.importFiles(pioneer, engine, listed, QString(), false));
         assert(controller.busy());

@@ -4,6 +4,7 @@
 
 #include "gui/edit/playlist_import_look.hpp"
 
+#include <algorithm>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -230,6 +231,32 @@ PlaylistImportLook lookForPlaylists(const ImportRequest &request, const applicat
     });
     look.section->takeStickPlaylistContents(stick.contents, planned.rootText);
     return look;
+}
+
+ImportRequest importRequestWithPlaylists(const ImportRequest &looked, const PlaylistImportSection &section)
+{
+    ImportRequest request = looked;
+    request.playlist.reset();
+    request.foundPlaylists.clear();
+    for (std::string &outside : section.outsidePathsTicked()) {
+        if (std::find(request.offered.begin(), request.offered.end(), outside) == request.offered.end()) {
+            request.offered.push_back(std::move(outside));
+        }
+    }
+    for (PlaylistToWrite &write : section.playlistsToWrite()) {
+        ImportPlaylist list;
+        list.path = write.name;
+        list.titles = {write.name};
+        list.sources = std::move(write.sources);
+        if (write.addToStick) {
+            list.createWhereMissing = true;
+        } else {
+            list.create = true;
+            list.mustBeNew = true;
+        }
+        request.foundPlaylists.push_back(std::move(list));
+    }
+    return request;
 }
 
 }  // namespace seabass::gui

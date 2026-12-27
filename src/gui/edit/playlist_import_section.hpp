@@ -172,6 +172,17 @@ struct PlaylistImportCounts
     std::size_t withoutFile = 0;
 };
 
+// A playlist the import writes (playlistsToWrite()): by the name it has
+// on the stick, made new or, `addToStick`, the stick's own that the
+// missing tracks are added to; its files by the plan's source path, in
+// the playlist file's order.
+struct PlaylistToWrite
+{
+    std::string name;
+    bool addToStick = false;
+    std::vector<std::string> sources;
+};
+
 // The plan's entry for an absolute source path, or none.
 using PlaylistPlanAnswer = std::function<std::optional<domain::ImportPlanEntry>(const std::string &absolutePath)>;
 
@@ -216,6 +227,14 @@ public:
     // the caller writing a playlist takes, per row, only the ticked members
     // whose plan puts them in, and makes no row with nothingToAdd.
     std::vector<std::string> offeredPaths() const;
+    // The ticked members from outside the import folder of the ticked
+    // rows, each file once, in the order the rows first name them: what
+    // the import is offered beside the folders.
+    std::vector<std::string> outsidePathsTicked() const;
+    // What the import writes, row by row: every ticked row with something
+    // to add that is not on the stick already and asks nothing, with its
+    // ticked members the plan puts in. Empty until ready().
+    std::vector<PlaylistToWrite> playlistsToWrite() const;
 
     // Asks `answer` once per distinct member path, of every row, and keeps
     // what it gives in each member's `plan`.

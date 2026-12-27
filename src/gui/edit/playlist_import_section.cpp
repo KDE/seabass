@@ -303,6 +303,46 @@ std::vector<std::string> PlaylistImportSection::offeredPaths() const
     return out;
 }
 
+std::vector<std::string> PlaylistImportSection::outsidePathsTicked() const
+{
+    std::vector<std::string> out;
+    std::unordered_set<std::string> seen;
+    for (const PlaylistImportRow &row : m_rows) {
+        if (!row.ticked) {
+            continue;
+        }
+        for (const PlaylistImportMember &m : row.members) {
+            if (m.ticked && m.outsideFolder && seen.insert(m.path).second) {
+                out.push_back(m.path);
+            }
+        }
+    }
+    return out;
+}
+
+std::vector<PlaylistToWrite> PlaylistImportSection::playlistsToWrite() const
+{
+    std::vector<PlaylistToWrite> out;
+    if (!ready()) {
+        return out;
+    }
+    for (const PlaylistImportRow &row : m_rows) {
+        if (!row.ticked || row.nothingToAdd || row.alreadyOnStick || row.name.empty()) {
+            continue;
+        }
+        PlaylistToWrite list;
+        list.name = row.name;
+        list.addToStick = !row.stickName.empty() && row.answer == StickClashAnswer::AddMissing;
+        for (const PlaylistImportMember &m : row.members) {
+            if (m.ticked && m.plan && goesIn(*m.plan)) {
+                list.sources.push_back(m.plan->offered.file.filePath);
+            }
+        }
+        out.push_back(std::move(list));
+    }
+    return out;
+}
+
 void PlaylistImportSection::takePlanAnswers(const PlaylistPlanAnswer &answer)
 {
     std::map<std::string, std::optional<domain::ImportPlanEntry>> answers;

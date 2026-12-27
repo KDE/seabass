@@ -5738,7 +5738,7 @@ if(TARGET seabass_edit)
         )
         target_include_directories(playlist_import_look_test PRIVATE src tests)
         target_link_libraries(playlist_import_look_test PRIVATE seabass_gui_edit_session_testing seabass_edit
-            seabass_taglib Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::Qml)
+            seabass_taglib Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::Qml DjInterop SQLite::SQLite3)
         add_test(NAME playlist_import_look_test COMMAND playlist_import_look_test
             ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
         set_tests_properties(playlist_import_look_test PROPERTIES

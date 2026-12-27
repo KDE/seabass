@@ -1110,10 +1110,40 @@ void TrackImportController::onPlaylistsLooked()
         m_playlistImport.setLook(std::nullopt, tr("The stick changed while its playlists were looked at. Drop the "
                                                   "folder again."));
     } else {
+        m_lookRequest = look.request;
         m_playlistImport.setLook(std::move(look.section), QString::fromStdString(look.refusal));
     }
     emit lookingForPlaylistsChanged();
     emit playlistLookFinished();
+}
+
+bool TrackImportController::importWithPlaylists()
+{
+    setErrorSource(QStringLiteral("import"));
+    setErrorMessage({});
+    const std::optional<PlaylistImportSection> &section = m_playlistImport.section();
+    if (!section || m_lookingForPlaylists) {
+        setErrorMessage(tr("There are no playlists looked at to import. Drop the folder again."));
+        return false;
+    }
+    if (!section->ready()) {
+        setErrorMessage(tr("Choose what happens to each playlist that is on the stick already, then import."));
+        return false;
+    }
+    const QString any = m_lookRequest.rekordboxPath.isEmpty() ? m_lookRequest.enginePath : m_lookRequest.rekordboxPath;
+    if (stickIdOf(any) != m_lookStick) {
+        setErrorMessage(tr("The stick changed since its playlists were looked at. Drop the folder again."));
+        return false;
+    }
+    if (!allowedToStage()) {
+        return false;
+    }
+    ImportRequest request = importRequestWithPlaylists(m_lookRequest, *section);
+    if (!start(std::move(request))) {
+        return false;
+    }
+    m_playlistImport.clear();
+    return true;
 }
 
 bool TrackImportController::importPossibleDuplicates()
@@ -1201,6 +1231,13 @@ bool TrackImportController::start(ImportRequest request, bool replacesStaged, bo
                    && *a.playlist->wanted != *b.playlist->wanted;
         };
         const bool oursOnly = !m_staged.empty() && m_session->pendingCount() == static_cast<int>(m_staged.size());
+        if (!request.foundPlaylists.empty() && !replacesStaged) {
+            // Its playlists were answered for the stick without the batch
+            // that waits: the two are not one offer (#461).
+            setErrorMessage(tr("Tracks are waiting to be saved. Save them, or take them back, then import the folder "
+                               "with its playlists."));
+            return false;
+        }
         if (oursOnly && request.rekordboxPath == m_request.rekordboxPath && request.enginePath == m_request.enginePath
             && into(request) == into(m_request) && !another(request, m_request)) {
             // The staged batch's own offer again needs nothing joined.
