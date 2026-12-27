@@ -21,6 +21,7 @@
 #include <iostream>
 #include <map>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "application/use_cases/advise_stick_backup.hpp"
@@ -468,6 +469,33 @@ int main()
         std::cout << "covers failed halfway: " << sentence << "\n";
         assert(sentence == "Already on the drive from this backup, so not written: DeviceLibrary.");
         std::cout << "case 3h (covers failed halfway: the library is not called unwritten) OK\n";
+    }
+
+    // ---- The clone's backup is the newest, and the source is not behind it; a newer library is still offered ----
+    {
+        int wrong = 0;
+        const auto check = [&wrong](bool ok) { wrong += ok ? 0 : 1; };
+        // Backups are told apart by the second they were made in.
+        const auto nextSecond = [] { std::this_thread::sleep_for(std::chrono::milliseconds(1100)); };
+        Fixture f("newestbackup");
+        assert(f.clone().status == CloneStickOutcome::Status::Cloned);
+        nextSecond();
+        const fs::path third = f.cloneOnto(f.target, "THIRD");
+        check(f.reads(f.source, f.target, State::Current, Kind::None, false, "the source, its clone backed up after it"));
+        check(f.advise(f.source, f.target).backupLabel == "SOURCE");
+        check(f.reads(f.target, f.source, State::Current, Kind::None, false, "the clone, backed up last"));
+        nextSecond();
+        // The source moved on, and its backup with it; an older copy of that
+        // backup, which the clone holds, is still there. Two writes: after one
+        // the source has the fingerprint of the backup the clone's clone was
+        // made of, and that is all its record keeps of that backup.
+        fs::copy_file(f.backups / "SOURCE.zip", f.backups / "SOURCE before.zip");
+        f.writeSource(2);
+        f.cloneOnto(f.source, "NEWER");
+        check(f.reads(f.target, third, State::BehindBackup, Kind::DiskBackup, false, "the clone, the source's backup is newer"));
+        check(f.reads(third, f.target, State::BehindBackup, Kind::DiskBackup, false, "the clone's clone, likewise"));
+        assert(wrong == 0);
+        std::cout << "case 3j (a clone's backup is not newer than the source; a newer library is) OK\n";
     }
 
     // ---- What a backup says its database's content was is what the stick has, its log with it ----
