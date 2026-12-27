@@ -8,11 +8,15 @@
 
 #include <algorithm>
 #include <chrono>
+#include <exception>
 #include <numeric>
+#include <optional>
 #include <utility>
 
 #include "application/path_key.hpp"
 #include "infrastructure/cleanup/audio_file_walk.hpp"
+#include "infrastructure/paths/online_only.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
 #ifdef SEABASS_HAVE_TAGLIB
 #include "infrastructure/audio/taglib_metadata_probe.hpp"
 #endif
@@ -71,6 +75,16 @@ FolderPlayerController::Scan scanFolder(const std::string &folder, const applica
         scan.tracks.push_back(std::move(track));
     }
     return scan;
+}
+
+// One file that upsets the reader is one file without tags.
+std::optional<application::FileMetadata> tagsOf(application::TrackMetadataProbe &probe, const std::string &path)
+{
+    try {
+        return probe.read(path);
+    } catch (const std::exception &) {
+        return std::nullopt;
+    }
 }
 
 std::vector<std::string> wordsOf(const QString &search)
@@ -155,7 +169,8 @@ QVariant FolderTrackListModel::data(const QModelIndex &index, int role) const
 
 QHash<int, QByteArray> FolderTrackListModel::roleNames() const
 {
-    return {
+    // Made once: the player asks for them with every value of every row.
+    static const QHash<int, QByteArray> names{
         {SourceIdRole, "sourceId"},
         {FilePathRole, "filePath"},
         {TitleRole, "title"},
@@ -168,6 +183,7 @@ QHash<int, QByteArray> FolderTrackListModel::roleNames() const
         {StreamingSourceRole, "streamingSource"},
         {UnreadableRole, "unreadable"},
     };
+    return names;
 }
 
 int FolderTrackListModel::rowOf(const QString &filePath) const
@@ -312,7 +328,9 @@ void FolderTrackListModel::arrange(const Arrangement &arrangement, Moves moves)
 }
 
 FolderPlayerController::FolderPlayerController(QObject *parent)
-    : QObject(parent), m_scanner(scanFolder), m_scan(this, [this] { emit progressChanged(); }),
+    : QObject(parent), m_scanner(scanFolder),
+      m_onlineOnly([](const std::string &path) { return infrastructure::isOnlineOnly(pathFromUtf8(path)); }),
+      m_scan(this, [this] { emit progressChanged(); }),
       m_tags(this, [this] { emit progressChanged(); })
 {
 #ifdef SEABASS_HAVE_TAGLIB
@@ -336,11 +354,21 @@ QStringList FolderPlayerController::notes() const
                                 "Check that you may open every folder in it, then open it again.");
     }
     if (m_linksLeftOut > 0) {
-        notes << QStringLiteral("%1 left out: a link to another place, or a folder that is only online. "
+        notes << QStringLiteral("%1 to another place, or only online. "
                                 "To play music from there, open that folder itself.")
-                     .arg(countOf(m_linksLeftOut, "entry was", "entries were"));
+                     .arg(countOf(m_linksLeftOut, "file or folder was left out: it is a link",
+                                  "files or folders were left out: they are links"));
     }
-    if (m_unreadableFiles > 0) {
+    if (m_onlineOnlyFiles > 0) {
+        notes << QStringLiteral("%1 only online, so the list shows the file name instead of the title. "
+                                "Download the music to this computer first, then open the folder again.")
+                     .arg(countOf(static_cast<std::size_t>(m_onlineOnlyFiles), "file is", "files are"));
+    }
+    if (m_stickGone) {
+        // What could not be read says nothing about the files then.
+        notes << QStringLiteral("The stick with this folder was removed, so its music cannot be played now. "
+                                "Plug it in, then open the folder again.");
+    } else if (m_unreadableFiles > 0) {
         notes << QStringLiteral("%1 could not be read and may not play. The list shows the file name instead.")
                      .arg(countOf(static_cast<std::size_t>(m_unreadableFiles), "file", "files"));
     }
@@ -382,6 +410,8 @@ void FolderPlayerController::openFolder(const QString &folderPath)
     m_error.clear();
     m_tagsDone = 0;
     m_unreadableFiles = 0;
+    m_onlineOnlyFiles = 0;
+    m_stickGone = false;
     m_listed = false;
     m_incomplete = false;
     m_linksLeftOut = 0;
@@ -395,7 +425,7 @@ void FolderPlayerController::openFolder(const QString &folderPath)
         emit progressChanged();
     };
     m_scan.restart(
-        folderPath, QString(),
+        folderPath, folderPath,  // ends when the stick it is on goes, if it is on one
         [scanner = m_scanner, folder = folderPath.toStdString()](const application::CancellationToken &cancel) {
             return scanner(folder, cancel);
         },
@@ -411,7 +441,16 @@ void FolderPlayerController::openFolder(const QString &folderPath)
              readTagsFrom(0);
              emit progressChanged();
          },
-         [cannotOpen](const QString &) { cannotOpen(); }, {}});
+         [this, cannotOpen](const QString &message) {
+             if (message != stickRemovedMessage()) {
+                 cannotOpen();
+                 return;
+             }
+             m_error = QStringLiteral("The stick with this folder was removed while Seabass looked for music. Plug it in, "
+                                      "then open the folder again, or choose another one.");
+             emit progressChanged();
+         },
+         {}});
 }
 
 void FolderPlayerController::stop()
@@ -430,14 +469,19 @@ void FolderPlayerController::readTagsFrom(std::size_t first)
     std::vector<FolderTrack> tracks(all.begin() + static_cast<std::ptrdiff_t>(first),
                                     all.begin() + static_cast<std::ptrdiff_t>(end));
     m_tags.restart(
-        QString::number(first), QString(),
-        [probe = m_probe, tracks = std::move(tracks)](const application::CancellationToken &cancel) {
+        QString::number(first), m_folder,
+        [probe = m_probe, onlineOnly = m_onlineOnly, tracks = std::move(tracks)](const application::CancellationToken &cancel) {
             const auto until = std::chrono::steady_clock::now() + TagBatchTime;
             TagBatch batch;
             for (const FolderTrack &file : tracks) {
                 cancel.throwIfCancelled();
                 FolderTrack track = file;
-                if (const auto tags = probe->read(track.filePath.toStdString())) {
+                const std::string path = track.filePath.toStdString();
+                if (onlineOnly(path)) {
+                    // Opening it would download it, and with it, one after
+                    // the other, a whole collection.
+                    ++batch.onlineOnly;
+                } else if (const auto tags = tagsOf(*probe, path)) {
                     takeTags(track, *tags);
                 } else {
                     ++batch.unreadable;
@@ -450,14 +494,19 @@ void FolderPlayerController::readTagsFrom(std::size_t first)
             return batch;
         },
         {[this, first](TagBatch &&batch) { tagsLanded(first, std::move(batch)); },
-         // Only a thread that cannot be had ends here: the names stay.
-         [](const QString &) {}, {}});
+         // The stick went, or a thread cannot be had: the names stay.
+         [this](const QString &message) {
+             m_stickGone = message == stickRemovedMessage();
+             emit progressChanged();
+         },
+         {}});
 }
 
 void FolderPlayerController::tagsLanded(std::size_t first, TagBatch batch)
 {
     const std::size_t next = first + batch.tracks.size();
     m_unreadableFiles += batch.unreadable;
+    m_onlineOnlyFiles += batch.onlineOnly;
     m_tagsDone = static_cast<int>(next);
     m_tracks.fill(first, std::move(batch.tracks));
     const bool last = next >= m_tracks.tracks().size();

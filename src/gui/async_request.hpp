@@ -166,6 +166,12 @@ inline std::string readerName(const QObject *owner)
     return {};
 }
 
+// What a request ends in when its stick goes (rule 6).
+inline QString stickRemovedMessage()
+{
+    return QStringLiteral("The stick was removed while it was being read.");
+}
+
 // One read a page is waiting for, run on the thread pool, under the rule
 // docs/async-requests.md writes down. In short:
 //
@@ -465,7 +471,7 @@ private:
         }
         for (const QString &stick : m_currentSticks) {
             if (application::pathIsAtOrUnder(pathToUtf8(pathFromQString(stick)), pathToUtf8(pathFromQString(mountPoint)))) {
-                fail(QStringLiteral("The stick was removed while it was being read."));
+                fail(stickRemovedMessage());
                 return;
             }
         }

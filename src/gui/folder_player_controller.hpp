@@ -176,6 +176,10 @@ public:
     Q_INVOKABLE int rowOf(const QString &filePath) const { return m_tracks.rowOf(filePath); }
 
     void setScannerForTesting(Scanner scanner) { m_scanner = std::move(scanner); }
+    void setOnlineOnlyForTesting(std::function<bool(const std::string &filePath)> onlineOnly)
+    {
+        m_onlineOnly = std::move(onlineOnly);
+    }
     void setProbeForTesting(std::shared_ptr<application::TrackMetadataProbe> probe) { m_probe = std::move(probe); }
 
 signals:
@@ -189,6 +193,7 @@ private:
     {
         std::vector<FolderTrack> tracks;
         int unreadable = 0;
+        int onlineOnly = 0;
     };
 
     void readTagsFrom(std::size_t first);
@@ -200,10 +205,14 @@ private:
     QString m_error;
     int m_tagsDone = 0;
     int m_unreadableFiles = 0;
+    int m_onlineOnlyFiles = 0;
+    bool m_stickGone = false;  // while its tags were being read
     bool m_listed = false;
     bool m_incomplete = false;
     std::size_t m_linksLeftOut = 0;
     Scanner m_scanner;
+    // On a worker thread, before a file is opened for its tags.
+    std::function<bool(const std::string &filePath)> m_onlineOnly;
     // Shared with the worker, which may outlive this object. Null in a
     // build that cannot read tags.
     std::shared_ptr<application::TrackMetadataProbe> m_probe;

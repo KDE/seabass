@@ -751,6 +751,7 @@ add_library(seabass_core STATIC
     src/infrastructure/stick_backup/archive_recovery.cpp
     src/infrastructure/long_paths.cpp
     src/infrastructure/paths/file_times.cpp
+    src/infrastructure/paths/online_only.cpp
     src/infrastructure/paths/absence_check.cpp
     src/infrastructure/fs_remove.cpp
     src/infrastructure/no_replace_rename.cpp
@@ -982,6 +983,7 @@ add_library(seabass_core_testing STATIC
     src/infrastructure/local/cue_origins_record.cpp
     src/infrastructure/long_paths.cpp
     src/infrastructure/paths/file_times.cpp
+    src/infrastructure/paths/online_only.cpp
     src/infrastructure/paths/absence_check.cpp
     src/infrastructure/paths/seabass_paths.cpp
     src/infrastructure/rekordbox/anlz_cue_codec.cpp

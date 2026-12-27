@@ -26,7 +26,7 @@ Page {
         id: realController
     }
 
-    Component.onCompleted: root.controller.openFolder(root.folderPath)
+    Component.onCompleted: root.openFolder()
     // Off the stack the page lives on until its way out has played.
     StackView.onRemoved: root.controller.stop()
     Component.onDestruction: root.controller.stop()
@@ -107,7 +107,25 @@ Page {
     }
     function openAnotherFolder(path) {
         searchField.text = "";
-        root.controller.openFolder(path);
+        root.folderPath = path;
+        root.openFolder();
+    }
+    // Nothing is read from a stick a restore is replacing (#342): the
+    // window says so, and takes this page away.
+    function openFolder() {
+        if (EditSessionRegistry.readRefusal(root.folderPath, "leave").length === 0) {
+            root.controller.openFolder(root.folderPath);
+        } else {
+            root.controller.stop();
+        }
+    }
+    Connections {
+        target: EditSessionRegistry
+        function onStateChanged() {
+            if (EditSessionRegistry.readRefusal(root.folderPath, "leave").length > 0) {
+                root.controller.stop();
+            }
+        }
     }
 
     header: ToolBar {

@@ -14,6 +14,7 @@
 #include <iostream>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <utility>
@@ -28,6 +29,7 @@
 #include "folder_link.hpp"
 #include "folder_music_fixture.hpp"
 #include "gui/folder_player_controller.hpp"
+#include "gui/stick_events.hpp"
 #include "infrastructure/cleanup/audio_file_walk.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -96,6 +98,9 @@ public:
             }
         }
         ++reads;
+        if (name == throwAt) {
+            throw std::runtime_error("this file upsets the reader");
+        }
         FileMetadata tags;
         tags.title = titleOf ? titleOf(name) : "Title of " + name;
         tags.artist = "Artist " + std::string(1, name.back());
@@ -103,6 +108,7 @@ public:
         return tags;
     }
     std::string holdAt;
+    std::string throwAt;
     std::function<std::string(const std::string &)> titleOf;
     std::atomic<bool> holding{false};
     std::atomic<bool> letGo{false};
@@ -233,9 +239,17 @@ void survivesALinkLoop(const fs::path &scratch)
     folder.openFolder(asQString(root));
     check(finished(folder), "a link to the folder itself is walked for ever");
     check(folder.fileCount() == 1, "the file is listed once");
-    check(!folder.notes().isEmpty() && folder.notes().first().startsWith(QStringLiteral("1 entry was left out")),
+    check(!folder.notes().isEmpty() && folder.notes().first().startsWith(QStringLiteral("1 file or folder was left out: it is a link")),
           "the link is said");
     seabass::testing::unlinkFolder(root / "in" / "round");
+
+    // A link chosen as the folder itself is followed.
+    const fs::path door = scratch / "door";
+    const std::string whyNot = seabass::testing::linkFolder(root, door);
+    check(whyNot.empty(), "a check that cannot make its link has checked nothing: " + whyNot);
+    folder.openFolder(asQString(door));
+    check(finished(folder) && folder.fileCount() == 1, "a link chosen as the folder is not opened");
+    seabass::testing::unlinkFolder(door);
 }
 
 void stopsAndStartsAgain()
@@ -278,6 +292,80 @@ void stopsAndStartsAgain()
     probe->letGo = true;
     waitUntil([] { return false; }, 200);
     check(probe->reads == 2, "the reading went on after it was stopped");
+}
+
+// A folder on a stick that is pulled: the reading ends there and then, and
+// what it could not read is not laid to the files.
+void endsWithItsStick()
+{
+    auto letGo = std::make_shared<std::atomic<bool>>(false);
+    auto toldToStop = std::make_shared<std::atomic<bool>>(false);
+    FolderPlayerController folder;
+    const auto probe = std::make_shared<MadeUpProbe>();
+    folder.setProbeForTesting(probe);
+    folder.setScannerForTesting([letGo, toldToStop](const std::string &at, const CancellationToken &cancel) {
+        while (!*letGo) {
+            *toldToStop = cancel.cancelled();
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        return madeUpScan(at, 3);
+    });
+    auto &sticks = seabass::gui::StickEvents::instance();
+    folder.openFolder(QStringLiteral("/media/dj/STICK/music"));
+    sticks.announceStickGone(QStringLiteral("/media/dj/OTHER"));
+    check(folder.scanning(), "another stick ended the search");
+    sticks.announceStickGone(QStringLiteral("/media/dj/STICK"));
+    check(!folder.scanning() && !folder.listed(), "the search goes on without its stick");
+    check(folder.errorMessage().startsWith(QStringLiteral("The stick with this folder was removed")),
+          "a stick pulled during the search is not said: " + folder.errorMessage().toStdString());
+    check(waitUntil([&] { return toldToStop->load(); }), "the search was never told to stop");
+    *letGo = true;
+
+    probe->holdAt = "000001";
+    folder.openFolder(QStringLiteral("/media/dj/STICK/music"));
+    check(waitUntil([&] { return probe->holding.load(); }), "the tags are never read");
+    sticks.announceStickGone(QStringLiteral("/media/dj/STICK"));
+    check(!folder.readingTags() && folder.fileCount() == 3 && folder.errorMessage().isEmpty(),
+          "the reading of tags goes on without its stick, or the list went with it");
+    check(folder.notes().size() == 1 && folder.notes().first().startsWith(QStringLiteral("The stick with this folder was removed")),
+          "a stick pulled among the tags is not said");
+    probe->letGo = true;
+    probe->holdAt.clear();
+    folder.openFolder(QStringLiteral("/media/dj/STICK/music"));
+    check(finished(folder) && folder.notes().isEmpty(), "the note stayed once the folder was opened again");
+}
+
+// Opening a file that is only online downloads it: it is listed by name.
+void leavesOnlineFilesOnline()
+{
+    FolderPlayerController folder;
+    const auto probe = std::make_shared<MadeUpProbe>();
+    folder.setProbeForTesting(probe);
+    folder.setScannerForTesting([](const std::string &at, const CancellationToken &) { return madeUpScan(at, 3); });
+    folder.setOnlineOnlyForTesting([](const std::string &path) { return path != "/made/up/000001"; });
+    folder.openFolder(QStringLiteral("/made/up"));
+    check(finished(folder), "the reading never ended");
+    check(probe->reads == 1, "a file that is only online was opened for its tags");
+    check(titles(folder)
+              == QStringList({QStringLiteral("000000"), QStringLiteral("Title of 000001"), QStringLiteral("000002")}),
+          "a file that is only online is listed by its name");
+    check(folder.notes().size() == 1 && folder.notes().first().startsWith(QStringLiteral("2 files are only online")),
+          "and that is said");
+}
+
+void readsOnPastAFileThatThrows()
+{
+    FolderPlayerController folder;
+    const auto probe = std::make_shared<MadeUpProbe>();
+    probe->throwAt = "000001";
+    folder.setProbeForTesting(probe);
+    folder.setScannerForTesting([](const std::string &at, const CancellationToken &) { return madeUpScan(at, 3); });
+    folder.openFolder(QStringLiteral("/made/up"));
+    check(finished(folder), "the reading never ended");
+    check(folder.tagsDone() == 3 && titles(folder).last() == QStringLiteral("Title of 000002"),
+          "one file that throws ends the reading of all");
+    check(folder.notes().size() == 1 && folder.notes().first().startsWith(QStringLiteral("1 file could not be read")),
+          "the file that throws is counted");
 }
 
 // Rows that match a search as their tags come in are added between those in
@@ -394,6 +482,9 @@ int main(int argc, char **argv)
     saysWhatItCannotRead(scratch);
     survivesALinkLoop(scratch);
     stopsAndStartsAgain();
+    endsWithItsStick();
+    leavesOnlineFilesOnline();
+    readsOnPastAFileThatThrows();
     searchesWhileItReads();
     sortsWithoutLosingARow();
     takesTwentyThousandFiles();

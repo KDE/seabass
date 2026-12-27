@@ -793,7 +793,8 @@ ApplicationWindow {
         }
         const candidates = [page.rekordboxPath, page.enginePath, page.pioneerRoot,
                             page.targetRekordboxPath, page.targetEnginePath, page.targetMountPoint,
-                            page.sourceRekordboxPath, page.sourceEnginePath];
+                            page.sourceRekordboxPath, page.sourceEnginePath,
+                            page.folderPath];
         return candidates.filter(path => typeof path === "string" && path.length > 0);
     }
     // Why the pages open in the window have to go: a restore is replacing
@@ -1338,6 +1339,9 @@ ApplicationWindow {
     Component {
         id: folderPlayerPageComponent
         FolderPlayerPage {
+            // Another folder on the same page: it may be on a stick a
+            // restore is replacing.
+            onFolderPathChanged: window.checkCurrentPageStick()
             playbackController: playbackCtrl
             appSettingsController: appSettingsCtrl
         }

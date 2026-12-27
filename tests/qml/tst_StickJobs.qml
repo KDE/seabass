@@ -892,4 +892,28 @@ TestCase {
         tryVerify(() => stackView.depth === 1 && !stackView.busy, 5000, "back to the stick list");
         EditSessionRegistry.mediaController.closeFolder(stick);
     }
+
+    // Play Music From a Folder with its folder on the stick (#458), also one
+    // chosen on the page itself: it goes, and nothing is read meanwhile.
+    function test_p_aRestoreClosesAFolderOnItsStick() {
+        const win = makeWindow();
+        const stackView = findChild(win, "stackView");
+        const dialog = findChild(win, "stickGoneDialog");
+        const stick = controllerFixture.jobStick("JOBFOLDER");
+        const other = controllerFixture.jobStick("JOBOTHER");
+        stackView.get(0).playFolderRequested(other + "/PIONEER");
+        tryVerify(() => stackView.depth === 2 && !stackView.busy, 5000);
+        const page = stackView.currentItem;
+        tryVerify(() => page.controller.listed, 10000);
+        verify(holdJob(stick, "restore"), "the restore onto another stick");
+        wait(200);
+        compare(dialog.opened, false, "a restore elsewhere leaves the page alone");
+        page.openAnotherFolder(stick + "/PIONEER");
+        tryCompare(dialog, "opened", true, 5000, "a folder chosen on the restore's stick");
+        compare(page.controller.scanning, false, "a stick being restored is read");
+        compare(page.controller.folderPath, other + "/PIONEER", "a stick being restored was opened");
+        dialog.accept();
+        tryVerify(() => stackView.depth === 1 && !stackView.busy, 5000, "back to the stick list");
+        controllerFixture.releaseStickJob(stick);
+    }
 }
