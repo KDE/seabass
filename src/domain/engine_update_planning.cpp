@@ -410,6 +410,11 @@ private:
     // Engine has another playlist spelling their path (twinRefused), and
     // everything inside them: nothing of them is planned to be written.
     std::set<std::uint32_t> refusedIds;
+    // rekordbox ids whose paired Engine playlist is elsewhere, where nobody
+    // can tell whether it is still the same one (pairedElsewhere): with none
+    // at their path that is asked. Not where it surely is, or surely is
+    // another one's: then the one at their path is the DJ's own (#510).
+    std::set<std::uint32_t> mayBeAnother;
     // Of those, the ones an answer can make (replacedWithItsFolder), and
     // everything inside them.
     std::map<std::uint32_t, std::string> madeByAnAnswer;  // id: the path of the folder that answer makes
@@ -2387,6 +2392,12 @@ private:
             return std::nullopt;
         };
 
+        for (const auto &r : now.playlists) {
+            if (const auto elsewhere = pairedElsewhere(r); elsewhere && !elsewhere->sure) {
+                mayBeAnother.insert(r.id);
+            }
+        }
+
         // #445, by the folder's id and by an unfolded child's.
         std::map<std::uint32_t, UnsureFolder> unsureFolders;
         std::set<std::uint32_t> unsureChildren;
@@ -2846,12 +2857,12 @@ private:
                 conflict.header = makeHeader(
                     key, false, true, EngineUpdateReason::BothChanged,
                     elsewhere->sure ? "rekordbox has this playlist at " + quoted(r.path) + ", " + engineName + " has it at " + there
-                            + "; " + together + ", then sync again"
+                            + "; " + together + ". Its tracks stay as they are. Then sync again"
                                     : "rekordbox has this playlist at " + quoted(r.path) + ", and in " + engineName
                             + " the playlist that belonged to it is " + there
                             + ". Seabass cannot tell whether it is still the same playlist: " + elsewhere->why + ". If it is, " + together
                             + "; its tracks stay as they are. Where Browse does not do that, Library Health says what to do in " + engineName
-                            + ". If it is another one, make a playlist " + quoted(r.path) + " in " + engineName + ". Then sync again",
+                            + ". If it is another one, make an empty playlist " + quoted(r.path) + " in " + engineName + ". Then sync again",
                     state, parentDeps);
                 // A refusal: no buttons, the reason says what to do, and the
                 // record keeps the playlist as it was (holdWhatIsRefused()).
@@ -3040,17 +3051,38 @@ private:
                     takenOutAt[b->path] = {playlistItemKey(b->id)};
                     continue;
                 }
-                // Asked above whether it is another one rekordbox still has:
-                // not deleted before that is settled (#510).
+                // Asked above whether it, or the one it is inside, is another
+                // one rekordbox still has: not deleted before that is settled
+                // (#510).
+                std::string inside;
                 const auto asked = std::find_if(in.tracksChildren.begin(), in.tracksChildren.end(), [&](const auto &pair) {
-                    return pair.engineId != 0 && pair.engineId == engineIdAt(b->path) && refusedIds.count(pdbIdOf(pair.folderId));
+                    if (pair.engineId == 0 || !refusedIds.count(pdbIdOf(pair.folderId))) {
+                        return false;
+                    }
+                    if (pair.engineId == engineIdAt(b->path)) {
+                        return true;
+                    }
+                    const BaselinePlaylist *its = now.findPlaylist(pdbIdOf(pair.folderId));
+                    for (const auto &list : in.enginePlaylists) {
+                        if (list.id != pair.engineId || !its || list.path == its->path) {
+                            continue;
+                        }
+                        if (std::any_of(in.enginePlaylists.begin(), in.enginePlaylists.end(), [&](const auto &below) {
+                                return below.path == b->path && engineBelow(below, list.path);
+                            })) {
+                            inside = list.path;
+                            return true;
+                        }
+                    }
+                    return false;
                 });
                 if (asked != in.tracksChildren.end()) {
                     const BaselinePlaylist *other = now.findPlaylist(pdbIdOf(asked->folderId));
                     EngineUpdateConflict conflict;
                     conflict.header = makeHeader(key, false, true, EngineUpdateReason::BothChanged,
                                                  changer() + " deleted this playlist, but the one " + engineName + " has at "
-                                                     + quoted(b->path) + " may be " + quoted(other ? other->path : asked->enginePath)
+                                                     + quoted(inside.empty() ? b->path : inside)
+                                                     + (inside.empty() ? "" : ", which it is inside,") + " may be " + quoted(other ? other->path : asked->enginePath)
                                                      + " under another name or in another folder. Settle the question about that one "
                                                        "first, then sync again",
                                                  state);
@@ -3347,20 +3379,15 @@ private:
         }
     }
 
-    // Engine's playlist at `r`'s path is not the one the record means: the
-    // paired one is elsewhere, and this one, made since, has none of the
-    // recorded tracks. They were not taken out of it, so they go in (#510).
-    // One the DJ empties again later reads the same: they are offered again.
+    // Engine's playlist at `r`'s path is not the one the record means: it was
+    // made since, as the question about the paired one says (mayBeAnother),
+    // and has none of the recorded tracks. They were not taken out of it, so
+    // they go in (#510). One the DJ empties again later reads the same: they
+    // are offered again.
     bool madeAnew(const BaselinePlaylist &r, const BaselinePlaylist &recorded, const std::set<std::string> &engineHas, bool created) const
     {
-        if (created || std::any_of(recorded.members.begin(), recorded.members.end(), [&](const auto &key) { return engineHas.count(key) > 0; })) {
-            return false;
-        }
-        return std::any_of(in.tracksChildren.begin(), in.tracksChildren.end(), [&](const auto &pair) {
-            return pdbIdOf(pair.folderId) == r.id && engineIdAt(r.path) != 0 && engineIdAt(r.path) != pair.engineId
-                && std::any_of(in.enginePlaylists.begin(), in.enginePlaylists.end(),
-                               [&](const EnginePlaylistInfo &list) { return list.id == pair.engineId; });
-        });
+        return !created && mayBeAnother.count(r.id) && engineIdAt(r.path) != 0
+            && std::none_of(recorded.members.begin(), recorded.members.end(), [&](const auto &key) { return engineHas.count(key) > 0; });
     }
 
     void planMembership()

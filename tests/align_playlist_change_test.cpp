@@ -3735,16 +3735,37 @@ int movedInSomeLibraries(const fs::path &pdbFixtures, const fs::path &olFixture)
                 called(s, "Box");
                 s.moveInEngine("Box", "A");
                 said(s, "apart, moved and renamed: ", {QStringLiteral("move and rename one of the two in Browse, so both have the same name in the same folder")});
-                {
-                    // Sync between the two steps makes no second one (#510).
+                // Sync between the two steps makes no second one (#510),
+                // whichever is done first, and on whichever side.
+                const QStringList engineOnly{QStringLiteral("engine")};
+                for (const std::string first : {"rekordbox's moved", "rekordbox's renamed", "Engine's moved", "Engine's renamed"}) {
+                    const std::string tag = "apart, " + first + " and not yet the rest" + (others ? ", other tracks: " : ": ");
                     const CrateStick between(s, "apart_between_two_steps");
-                    const auto moved = between.save(between.moveFolder({"Crate"}, {"A"}));
+                    const auto root = pathToQString(between.pioneer);
+                    const auto engine = pathToQString(between.engine);
+                    std::shared_ptr<PendingChange> step;
+                    std::string at = "Crate";
+                    if (first == "rekordbox's moved") {
+                        step = between.moveFolder({"Crate"}, {"A"});
+                        at = "A/Crate";
+                    } else if (first == "rekordbox's renamed") {
+                        step = between.renameFolderInBrowse({"Crate"}, "Box", between.pioneerFormats());
+                        at = "Box";
+                    } else if (first == "Engine's moved") {
+                        step = std::make_shared<MovePlaylistChange>(root, engine, std::vector<std::string>{"A", "Box"},
+                                                                    std::vector<std::string>{}, std::string(), engineOnly);
+                    } else {
+                        step = std::make_shared<RenamePlaylistChange>(root, engine, "A/Box", "Crate", engineOnly,
+                                                                      std::vector<std::string>{"A", "Box"});
+                    }
+                    const auto done = between.save(step);
                     const auto plan = between.syncPlan();
-                    check(moved.error.isEmpty() && std::any_of(plan.conflicts.begin(), plan.conflicts.end(), [](const auto &c) {
-                              return c.header.reasonText.find("rekordbox has this playlist at \"A/Crate\"") != std::string::npos;
-                          }), "apart, moved and not yet renamed: Sync asks");
+                    check(done.error.isEmpty() && done.appliedIds.size() == 1, tag + "done: " + done.error.toStdString());
+                    check(std::any_of(plan.conflicts.begin(), plan.conflicts.end(), [&](const auto &c) {
+                              return c.header.reasonText.find("rekordbox has this playlist at \"" + at + "\"") != std::string::npos;
+                          }), tag + "Sync asks");
                     for (const auto &create : plan.playlistsToCreate) {
-                        check(!create.path.starts_with("A/Crate"), "apart, moved and not yet renamed: Sync would make " + create.path);
+                        check(create.path != at && !create.path.starts_with(at + "/"), tag + "Sync would make " + create.path);
                     }
                     fs::remove_all(between.root);
                 }
