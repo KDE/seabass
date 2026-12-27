@@ -1,0 +1,300 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// What Update Backup Stick (#348) shows of a comparison, on built ones.
+
+#include "gui/edit/backup_update_overview.hpp"
+
+#include <algorithm>
+#include <cstdlib>
+#include <iostream>
+#include <string>
+#include <vector>
+
+using namespace seabass;
+using domain::NotCompared;
+using domain::StickDifference;
+using gui::BackupUpdateGroup;
+using gui::BackupUpdateOverview;
+using gui::BackupUpdateRow;
+using Group = BackupUpdateGroup::Kind;
+using Kind = StickDifference::Kind;
+using Verdict = StickDifference::Verdict;
+
+namespace
+{
+
+int failed = 0;
+
+void check(bool ok, const std::string &what)
+{
+    std::cout << (ok ? "ok: " : "FAILED: ") << what << std::endl;
+    failed += ok ? 0 : 1;
+}
+
+const std::vector<std::string> Lists = {"Gigs", "Friday"};
+
+struct Made
+{
+    gui::SticksCompared compared;
+
+    Made()
+    {
+        compared.main.root = "/main";
+        compared.backup.root = "/backup";
+        for (gui::StickToCompare *stick : {&compared.main, &compared.backup}) {
+            for (const char *name : {"one", "two", "three", "four", "five"}) {
+                domain::Track track;
+                track.filePath = stick->root + "/Contents/" + name + ".mp3";
+                track.title = std::string("Song ") + name;
+                track.artist = "Somebody";
+                stick->files.push_back(track);
+            }
+            for (const char *format : {"rekordbox", "onelibrary", "engine"}) {
+                domain::ComparedLibrary &library = stick->libraries[format];
+                for (const char *name : {"one", "two", "three", "four", "five"}) {
+                    domain::ComparedRow row;
+                    row.place = place(name);
+                    library.rows.push_back(row);
+                }
+                library.playlists.push_back({Lists, false, {}, false});
+            }
+        }
+    }
+
+    static std::string place(const std::string &name) { return "/contents/" + name + ".mp3"; }
+
+    StickDifference &add(Kind kind, Verdict verdict, const std::string &format, const std::string &name = {})
+    {
+        StickDifference one;
+        one.kind = kind;
+        one.verdict = verdict;
+        one.format = format;
+        if (!name.empty()) {
+            one.placeOnA = place(name);
+            one.placeOnB = place(name);
+        }
+        one.key = "key" + std::to_string(compared.comparison.differences.size());
+        compared.comparison.differences.push_back(one);
+        return compared.comparison.differences.back();
+    }
+
+    BackupUpdateOverview shown() const { return gui::backupUpdateOverview(compared); }
+};
+
+const BackupUpdateRow *onlyRow(const BackupUpdateOverview &overview, Group kind)
+{
+    return overview.groups.size() == 1 && overview.groups[0].kind == kind && overview.groups[0].rows.size() == 1
+        ? &overview.groups[0].rows[0]
+        : nullptr;
+}
+
+std::string text(const BackupUpdateRow *row)
+{
+    std::string all;
+    if (row != nullptr) {
+        all = row->artist + "|" + row->title;
+        for (const std::string &line : row->lines) {
+            all += "|" + line;
+        }
+    }
+    return all;
+}
+
+domain::CuePoint cue(domain::CuePoint::Kind kind, int pad, double ms)
+{
+    domain::CuePoint point;
+    point.kind = kind;
+    point.hotCueNumber = pad;
+    point.positionMs = ms;
+    return point;
+}
+
+}  // namespace
+
+int main()
+{
+    check(Made().shown().nothingToDo(), "no difference, no group");
+
+    {
+        Made made;
+        for (const char *format : {"engine", "rekordbox", "onelibrary"}) {
+            StickDifference &one = made.add(Kind::Track, Verdict::TakeFromA, format, "one");
+            one.placeOnB.clear();
+        }
+        const auto shown = made.shown();
+        const BackupUpdateRow *row = onlyRow(shown, Group::NewTracks);
+        check(row && row->ticked && row->keys.size() == 3
+                  && row->libraries == std::vector<std::string>{"rekordbox", "onelibrary", "engine"}
+                  && text(row) == "Somebody|Song one",
+              "a new track in three libraries is one row, ticked: " + text(row));
+        made.compared.comparison.differences[1].declinedBefore = true;
+        const auto declined = made.shown();
+        row = onlyRow(declined, Group::NewTracks);
+        check(row && !row->ticked && row->declinedBefore, "declined the last time, it is there and not ticked");
+    }
+    {
+        Made made;
+        for (const char *format : {"rekordbox", "engine"}) {
+            made.compared.main.libraries[format].rows[0].comment = "new";
+            made.compared.main.libraries[format].rows[0].rating = 1;
+            made.compared.backup.libraries[format].rows[0].rating = 4;
+            made.add(Kind::Comment, Verdict::TakeFromA, format, "one");
+            made.add(Kind::Rating, Verdict::TakeFromA, format, "one");
+        }
+        const auto shown = made.shown();
+        const BackupUpdateRow *row = onlyRow(shown, Group::Details);
+        check(row
+                  && text(row)
+                      == "Somebody|Song one|Comment: \"new\" on the main stick, none on the backup stick|Rating: 1 star on the main "
+                         "stick, 4 stars on the backup stick",
+              "a track's details are one row, each said once: " + text(row));
+    }
+    {
+        Made made;
+        StickDifference &hot = made.add(Kind::HotCue, Verdict::TakeFromA, "engine", "one");
+        hot.cueOnA = cue(domain::CuePoint::Kind::Hot, 2, 187440.0);
+        hot.cueOnB = cue(domain::CuePoint::Kind::Hot, 2, 59960.0);
+        hot.cueOnB->comment = "drop";
+        StickDifference &memory = made.add(Kind::MemoryCue, Verdict::TakeFromA, "engine", "one");
+        memory.cueOnA = cue(domain::CuePoint::Kind::Memory, 0, 1000.0);
+        memory.cueOnA->isLoop = true;
+        memory.cueOnA->loopEndMs = 5000.0;
+        const auto shown = made.shown();
+        const BackupUpdateRow *row = onlyRow(shown, Group::Cues);
+        check(row
+                  && text(row)
+                      == "Somebody|Song one|Hot cue B: at 3:07.4 on the main stick, at 1:00.0 (drop) on the backup stick|Memory cue "
+                         "loop at 0:01.0 to 0:05.0: only on the main stick",
+              "cues are said with their place: " + text(row));
+    }
+    {
+        // Two questions and one plain change about one track.
+        Made made;
+        made.add(Kind::Grid, Verdict::Ask, "rekordbox", "one");
+        made.add(Kind::Comment, Verdict::Ask, "rekordbox", "one");
+        made.add(Kind::Waveforms, Verdict::TakeFromA, "rekordbox", "one");
+        const auto shown = made.shown();
+        check(shown.groups.size() == 2 && shown.groups[0].kind == Group::Ask && shown.groups[0].rows.size() == 2
+                  && !shown.groups[0].rows[0].ticked && !shown.groups[0].rows[1].ticked && shown.groups[1].kind == Group::Analysis
+                  && shown.groups[1].rows[0].ticked && text(&shown.groups[1].rows[0]) == "Somebody|Song one|Other waveforms",
+              "questions come first, one for each thing, and take nothing else with them");
+    }
+    {
+        Made made;
+        for (const char *format : {"rekordbox", "engine"}) {
+            for (const char *name : {"one", "two", "three", "four"}) {
+                made.compared.main.libraries[format].playlists[0].members.push_back(Made::place(name));
+                StickDifference &one = made.add(Kind::Member, Verdict::TakeFromA, format, name);
+                one.titles = Lists;
+            }
+            made.compared.backup.libraries[format].playlists[0].members.push_back(Made::place("five"));
+            made.add(Kind::Order, Verdict::TakeFromA, format).titles = Lists;
+            made.add(Kind::Member, Verdict::RemovedOnA, format, "five").titles = Lists;
+        }
+        const auto shown = made.shown();
+        check(shown.groups.size() == 2 && shown.groups[0].kind == Group::Playlists && shown.groups[0].rows.size() == 1
+                  && text(&shown.groups[0].rows[0])
+                      == "|Gigs / Friday|4 tracks only on the main stick: Somebody: Song four, Somebody: Song one, Somebody: Song "
+                         "three and 1 more|Another order of the tracks",
+              "a playlist is one row, with its tracks: " + text(&shown.groups[0].rows[0]));
+        check(shown.groups.size() == 2 && shown.groups[1].kind == Group::Removed && !shown.groups[1].rows[0].ticked
+                  && text(&shown.groups[1].rows[0]) == "|Gigs / Friday|1 track only on the backup stick: Somebody: Song five",
+              "what is gone from the main stick is a row of its own, not ticked: " + text(&shown.groups.back().rows[0]));
+    }
+    {
+        Made made;
+        made.compared.main.libraries["engine"].playlists[0].members = {Made::place("one")};
+        made.add(Kind::Playlist, Verdict::TakeFromA, "engine").titles = Lists;
+        StickDifference &renamed = made.add(Kind::PlaylistRenamed, Verdict::Ask, "engine");
+        renamed.titles = {"Saturday"};
+        renamed.titlesOnB = Lists;
+        const auto shown = made.shown();
+        check(shown.groups.size() == 2 && text(&shown.groups[0].rows[0]) == "|Saturday|Called \"Gigs / Friday\" on the backup stick"
+                  && text(&shown.groups[1].rows[0]) == "|Gigs / Friday|1 track",
+              "a new playlist says how much is in it, a renamed one what it was called");
+    }
+    {
+        Made made;
+        made.compared.main.files[0].title.clear();
+        made.add(Kind::Track, Verdict::RemovedOnA, "engine", "two").placeOnA.clear();
+        made.add(Kind::Track, Verdict::BackupsOwn, "engine", "three").placeOnA.clear();
+        made.add(Kind::Track, Verdict::TakeFromA, "engine", "one").partlyReadOnA = true;
+        const auto shown = made.shown();
+        check(shown.groups.size() == 3 && shown.groups[1].kind == Group::Removed && shown.groups[2].kind == Group::BackupsOwn
+                  && text(&shown.groups[1].rows[0]) == "Somebody|Song two" && !shown.groups[2].rows[0].ticked,
+              "a track only on the backup stick has its name from there");
+        check(text(&shown.groups[0].rows[0]) == "|one.mp3|The main stick's could not be read in full.",
+              "one without a title is called by its file, and what was not read in full is said: "
+                  + text(&shown.groups[0].rows[0]));
+    }
+    {
+        // Tracks of the backup stick alone, in no order.
+        Made made;
+        made.compared.backup.files[1].artist = "Anybody";
+        for (const char *name : {"two", "five", "one"}) {
+            made.add(Kind::Track, Verdict::RemovedOnA, "engine", name).placeOnA.clear();
+        }
+        const auto shown = made.shown();
+        const auto &rows = shown.groups[0].rows;
+        check(shown.groups.size() == 1 && rows.size() == 3 && text(&rows[0]) == "Anybody|Song two"
+                  && text(&rows[1]) == "Somebody|Song five" && text(&rows[2]) == "Somebody|Song one",
+              "each is a row of its own, by artist and title");
+        check(rows[0].libraries == std::vector<std::string>{"engine"}, "and only the library it is in is named");
+    }
+    {
+        Made made;
+        made.compared.backup.inDoubt[Made::place("two")] = "its file is not on the stick";
+        NotCompared one;
+        one.reason = NotCompared::Reason::FileInDoubt;
+        one.format = "engine";
+        one.placeOnB = Made::place("two");
+        made.compared.comparison.notCompared.push_back(one);
+        const auto shown = made.shown();
+        check(shown.notCompared.size() == 1 && shown.notCompared[0].text == "On the backup stick: its file is not on the stick"
+                  && shown.notCompared[0].names == std::vector<std::string>{"Somebody: Song two"},
+              "a doubt about the backup stick's file is said of it");
+    }
+    {
+        Made made;
+        made.compared.paired.whyLeftOut[Made::place("one")] = "the same name, but another size";
+        made.compared.main.inDoubt[Made::place("two")] = "its file is not on the stick";
+        const auto say = [&made](NotCompared::Reason reason, const std::string &format, const std::string &name) {
+            NotCompared one;
+            one.reason = reason;
+            one.format = format;
+            one.placeOnA = name.empty() ? std::string() : Made::place(name);
+            made.compared.comparison.notCompared.push_back(one);
+        };
+        say(NotCompared::Reason::FileInDoubt, "engine", "two");
+        say(NotCompared::Reason::FileInDoubt, "rekordbox", "two");
+        say(NotCompared::Reason::LibraryUnreadable, "onelibrary", "");
+        const auto shown = made.shown();
+        check(shown.notCompared.size() == 3
+                  && shown.notCompared[0].names == std::vector<std::string>{"Somebody: Song one (the same name, but another size)"}
+                  && shown.notCompared[1].text == "The OneLibrary library cannot be read on one of the sticks, so nothing in it is compared."
+                  && shown.notCompared[1].names.empty() && shown.notCompared[2].text == "On the main stick: its file is not on the stick"
+                  && shown.notCompared[2].names == std::vector<std::string>{"Somebody: Song two"},
+              "what is not compared is said once, with why");
+        check(!shown.hasNote && shown.noteTrouble.empty(), "no note is no trouble");
+        made.compared.noteTrouble = "zlib code -3";
+        check(made.shown().noteTrouble == "What the backup stick knows of its last update cannot be read.", "a damaged one is");
+        made.compared.noteNewer = true;
+        check(made.shown().noteTrouble.starts_with("A newer version of Seabass"), "and one of a later Seabass is another");
+        made.compared.note.emplace();
+        check(made.shown().hasNote, "a note that holds is said");
+    }
+    for (int reason = 0; reason <= static_cast<int>(NotCompared::Reason::MembersUnread); ++reason) {
+        Made made;
+        NotCompared one;
+        one.reason = static_cast<NotCompared::Reason>(reason);
+        one.format = "engine";
+        made.compared.comparison.notCompared.push_back(one);
+        const auto shown = made.shown();
+        check(shown.notCompared.size() == 1 && !shown.notCompared[0].text.empty()
+                  && shown.notCompared[0].text.find("--") == std::string::npos,
+              "every reason has words: " + (shown.notCompared.empty() ? std::string() : shown.notCompared[0].text));
+    }
+    return failed == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+}

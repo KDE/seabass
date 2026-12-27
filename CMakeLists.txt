@@ -1700,6 +1700,8 @@ if(SEABASS_GUI AND Qt6_FOUND)
         src/gui/edit/changes/import_track_change.cpp
         src/gui/edit/files_by_place.hpp
         src/gui/edit/files_by_place.cpp
+        src/gui/edit/backup_update_overview.hpp
+        src/gui/edit/backup_update_overview.cpp
         src/gui/edit/damaged_audio.hpp
         src/gui/edit/damaged_audio.cpp
         src/gui/edit/changes/reanalyse_track_change.hpp
@@ -7604,6 +7606,12 @@ endif()
         ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
     set_tests_properties(sticks_compared_test PROPERTIES LABELS "integration"
         ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
+
+    # What its page shows of a comparison.
+    add_executable(backup_update_overview_test tests/backup_update_overview_test.cpp)
+    target_include_directories(backup_update_overview_test PRIVATE src tests)
+    target_link_libraries(backup_update_overview_test PRIVATE seabass_edit)
+    add_test(NAME backup_update_overview_test COMMAND backup_update_overview_test)
 
     # And what tells one beat grid or waveform from another there.
     add_executable(analysis_digests_test tests/analysis_digests_test.cpp)
