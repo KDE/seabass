@@ -212,6 +212,16 @@ secret_detection:
 # cmake/dependency-submodules.txt and fetches both submodules when it
 # configures, which is how every other lane gets them.
 
+# They get more than the project's default of one hour. With a warm
+# compiler cache they take 32 to 50 minutes. The cache seems to be kept per
+# runner: on two that had not built Seabass lately an hour was not enough,
+# and Windows was cut off while compiling (pipeline 1486951), openSUSE in
+# the middle of its tests (1487036).
+suse_tumbleweed_qt612:
+  timeout: 2h
+windows_qt612:
+  timeout: 2h
+
 # ---- Craft packaging lane: the weekly schedule and release tags ----
 #
 # Measured over 25 master pipelines: craft_macos_qt6_x86_64 155 min,
