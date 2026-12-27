@@ -330,6 +330,10 @@ struct Track
     // because the track has none: it never counts as agreeing, and nothing
     // may be ticked or written on the strength of it.
     bool genreUnread = false;
+    // export.pdb's row names an artist, album or key row that could not be
+    // read (#506): that name is empty for that reason, not because the
+    // track has none. A new row made from this track would go without it.
+    bool namesUnread = false;
     // Set by collapseCatalogRows(): another row spells this path differently,
     // and whether both mean one file could not be told. Neither may be
     // removed as a copy of the other.

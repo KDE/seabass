@@ -317,13 +317,14 @@ void pdbDamagedLookupCase(const fs::path &fixture, const fs::path &scratch, Look
     int seen = 0;
     for (const auto &t : tracks) {
         if (t.title.rfind("d-", 0) != 0) {
-            assert(!t.genreUnread && "the fixture's own rows are whole");
+            assert(!t.genreUnread && !t.namesUnread && "the fixture's own rows are whole");
             continue;
         }
         ++seen;
         const bool damaged = t.title == "d-damaged";
         assert((t.genreUnread) == (damaged && which == Lookup::Genre) && "only a genre says it was unreadable");
         assert((t.genre.empty()) == (damaged && which == Lookup::Genre));
+        assert(t.namesUnread == (damaged && which != Lookup::Genre) && "an unread artist, album or key says so");
         assert((t.artist == "Fine Artist") == !(damaged && which == Lookup::Artist));
         assert((t.album == "Fine Album") == !(damaged && which == Lookup::Album));
         assert((t.key == "Fm") == !(damaged && which == Lookup::Key));
