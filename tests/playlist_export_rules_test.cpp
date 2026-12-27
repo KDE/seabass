@@ -481,6 +481,37 @@ void namesUnreadSaid()
     std::cout << "tracks with unread names are said OK\n";
 }
 
+// #508, the review's S2 and S3: tracks to copy whose cue points, cover or
+// comment export.pdb could not read are named the same way.
+void unreadFieldsSaid()
+{
+    namespace rules = seabass::gui::playlist_export_rules;
+    const std::string remedy = " Export your library from rekordbox again first.";
+    const auto one = [&](const std::string &said, const std::string &expected, const char *what) {
+        require(said == expected + remedy, std::string(what) + ", one track: " + said);
+    };
+    one(rules::cuesUnreadWarning({"One"}),
+        "The cue points of \"One\" could not be read from export.pdb, so it may go to the other stick without them.",
+        "cues");
+    one(rules::artworkUnreadWarning({"One"}),
+        "The cover of \"One\" could not be read from export.pdb, so it may go to the other stick without one.",
+        "cover");
+    one(rules::commentUnreadWarning({"One"}),
+        "The comment of \"One\" could not be read from export.pdb, so it may go to the other stick without one.",
+        "comment");
+    const std::vector<std::string> twelve(12, "T");
+    const auto many = [&](const std::string &said, const std::string &head, const char *what) {
+        require(said.find(head + " of 12 tracks could not be read from export.pdb (\"T\"") == 0
+                    && said.find("\"T\" and 2 more), so they may go to the other stick without them.") != std::string::npos
+                    && said.find(remedy) != std::string::npos,
+                std::string(what) + ", many tracks in one warning: " + said);
+    };
+    many(rules::cuesUnreadWarning(twelve), "The cue points", "cues");
+    many(rules::artworkUnreadWarning(twelve), "The covers", "covers");
+    many(rules::commentUnreadWarning(twelve), "The comments", "comments");
+    std::cout << "tracks with unread cues, cover or comment are said OK\n";
+}
+
 // A track whose Engine row holds nothing a DJ placed: only the main cue
 // Engine's analysis set on the first beat, a few hundred ms in, as every
 // track Engine DJ or a player analysed and nobody cued has (junk_cue.hpp:
@@ -690,6 +721,7 @@ int main()
     cuesOfTheLibraryThatPlacesThem();
     rekordboxHotCuesOverEnginesUntouchedMainCue();
     namesUnreadSaid();
+    unreadFieldsSaid();
     mainCueToldByItsRow();
     return 0;
 }
