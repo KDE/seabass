@@ -4,6 +4,7 @@
 
 #include "infrastructure/audio/mp3_lead_in_reader.hpp"
 
+#include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
 #include <array>
@@ -291,7 +292,7 @@ Mp3LeadInLook lookForMp3LeadIn(std::istream &in)
 
 Mp3LeadInLook lookForMp3LeadIn(const std::string &absoluteFilePath)
 {
-    std::ifstream in(pathFromUtf8(absoluteFilePath), std::ios::binary);
+    std::ifstream in(longPathSafe(pathFromUtf8(absoluteFilePath)), std::ios::binary);
     if (!in) {
         return {};
     }
