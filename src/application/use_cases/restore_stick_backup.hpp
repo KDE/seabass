@@ -268,6 +268,10 @@ struct StickBackupDescription
     // DbSetFingerprint hex it had: the exact "has the library changed
     // since" test against the same database on a stick.
     std::vector<std::pair<std::string, std::string>> databaseFingerprints;
+    // The same databases by what is in them: hashDbSet() hex of the set as
+    // it was on the stick. A database that is not in here is held in part,
+    // or was rewritten by a vacuum, and its hash on the stick is not known.
+    std::map<std::string, std::string> databaseContents;
     // Not complete, and a catalog (export.pdb or m.db) is missing from it.
     bool lacksCatalog = false;
     // What vacuuming this backup would reclaim (SQLite freelist pages plus
@@ -408,8 +412,10 @@ struct RestoreSummary
     int coverLinksLeft = 0;
     std::string coverLinksLabel;
     // The libraries this run did not write, by the names a DJ knows: the
-    // target had the backup's, compared byte for byte, or for Engine what an
-    // earlier restore made of the backup's.
+    // target had the backup's by size and time, m.db by its fingerprint too,
+    // or for Engine what an earlier restore made of the backup's. Their bytes
+    // were compared only where the run read every file (checkEveryFile, or a
+    // reason to doubt the drive).
     std::vector<std::string> librariesKept;
 };
 

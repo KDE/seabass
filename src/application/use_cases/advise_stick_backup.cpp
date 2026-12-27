@@ -6,7 +6,9 @@
 
 #include <algorithm>
 #include <set>
+#include <string>
 
+#include "infrastructure/engine/engine_artwork.hpp"
 #include "infrastructure/engine/engine_library_layout.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/sqlite_db_set.hpp"
@@ -138,6 +140,29 @@ const StickBackupDescription *firstByLabel(const StickBackupAdviceInput &input,
     return nullptr;
 }
 
+// Whether `backup` holds the database a restore left on this stick, as it left
+// it: a clone's own backup, and not the one of the database the clone was made
+// of. An equal fingerprint does not show that by itself (backupDatabaseOf()),
+// so the content decides: the record has the hash of it, and the backup's
+// manifest too.
+bool holdsRestoredDatabase(const RestoredDatabases &restoredDatabases, const std::string &path, const std::string &live,
+                           const std::string &hex, const StickBackupDescription &backup)
+{
+    const auto restored = restoredDatabases.find(path);
+    if (restored == restoredDatabases.end() || restored->second.writtenFingerprint != live || hex != live) {
+        return false;
+    }
+    const auto content = backup.databaseContents.find(path);
+    if (content != backup.databaseContents.end()) {
+        return content->second == restored->second.contentHash;
+    }
+    // Its hash on the stick is not known (a vacuum rewrote it). The equal
+    // fingerprint counts then for a backup of a stick with this one's name,
+    // and never for the source's: a restore keeps a record only where the
+    // names differ.
+    return infrastructure::engine::sameStickLabel(backup.stickLabel, restored->second.targetLabel);
+}
+
 // Exact when the backup captured databases: every one of them must still
 // be on the stick with the same DbSetFingerprint, AND -- when the backup
 // also recorded a content fingerprint -- that has to be identical too.
@@ -158,6 +183,7 @@ const StickBackupDescription *firstByLabel(const StickBackupAdviceInput &input,
 // only what vouchedRestoredDatabases() kept (the stick's label the one
 // recorded, the fingerprint and then the content still what the restore
 // left), and this compares the fingerprints those entries name.
+// The stick's own backup, taken after, matches by holdsRestoredDatabase().
 bool backupMatchesCopy(const std::map<std::string, std::string> &databaseFingerprints,
                        const RestoredDatabases &restoredDatabases, const std::optional<LibraryFingerprint> &fingerprint,
                        const StickBackupDescription &backup)
@@ -168,7 +194,8 @@ bool backupMatchesCopy(const std::map<std::string, std::string> &databaseFingerp
         for (const auto &[path, hex] : backup.databaseFingerprints) {
             const auto live = databaseFingerprints.find(path);
             if (live == databaseFingerprints.end()
-                || !infrastructure::stick_backup::holdsBackupDatabase(restoredDatabases, path, hex, live->second)) {
+                || (!infrastructure::stick_backup::holdsBackupDatabase(restoredDatabases, path, hex, live->second)
+                    && !holdsRestoredDatabase(restoredDatabases, path, live->second, hex, backup))) {
                 return false;
             }
         }
@@ -213,7 +240,14 @@ bool backupIsCurrent(const StickBackupAdviceInput &input, const StickBackupDescr
 // so its fingerprint counts again, and can meet that of a source written
 // often enough. The clone then reads as changed, but the source's update is
 // not offered. A clone run writes the library all the same: the planner
-// also goes by the time, and compares the contents.
+// also goes by the time of the file, which is another one then.
+//
+// A clone of a clone names the database the first clone has now, and the
+// first names the one it was made of: not the same here, although nothing
+// differs. The fingerprints alone cannot tell that from a clone of the
+// source after as many writes, and the records say no more. It shows only
+// where the files' times differ: an update is offered that brings nothing
+// new, rather than one that is there kept quiet.
 bool sameDatabases(const std::map<std::string, std::string> &a, const RestoredDatabases &aRestored,
                    const std::map<std::string, std::string> &b, const RestoredDatabases &bRestored)
 {

@@ -13,7 +13,11 @@
 #include <chrono>
 #include <cstring>
 #include <fstream>
+#include <span>
+#include <string>
 #include <thread>
+#include <utility>
+#include <vector>
 
 #include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/paths/absence_check.hpp"
@@ -306,15 +310,24 @@ std::optional<hashing::Sha256Digest> hashDbSet(const fs::path &mainDb)
         return std::nullopt;
     }
     const std::string mainName = pathToGenericUtf8(mainDb.filename());
-    hashing::Sha256 set;
+    std::vector<std::pair<std::string, hashing::Sha256Digest>> hashes;
     for (const fs::path &member : members) {
         const std::optional<hashing::Sha256Digest> bytes = hashFile(member);
         if (!bytes) {
             return std::nullopt;
         }
-        set.update(pathToGenericUtf8(member.filename()).substr(mainName.size()));
+        hashes.emplace_back(pathToGenericUtf8(member.filename()).substr(mainName.size()), *bytes);
+    }
+    return hashOfDbSet(hashes);
+}
+
+hashing::Sha256Digest hashOfDbSet(const std::vector<std::pair<std::string, hashing::Sha256Digest>> &members)
+{
+    hashing::Sha256 set;
+    for (const auto &[suffix, bytes] : members) {
+        set.update(suffix);
         set.update(std::string_view("\0", 1));
-        set.update(std::as_bytes(std::span<const std::uint8_t>(bytes->data(), bytes->size())));
+        set.update(std::as_bytes(std::span<const std::uint8_t>(bytes.data(), bytes.size())));
     }
     return set.finish();
 }

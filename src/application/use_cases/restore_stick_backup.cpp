@@ -30,6 +30,7 @@
 #include <set>
 #include <span>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include "application/path_key.hpp"
@@ -2123,6 +2124,30 @@ bool lacksCatalog(const BackupManifest &manifest)
 
 }  // namespace
 
+namespace
+{
+
+// hashDbSet() hex of the database `main` as the stick had it, from the hashes
+// the manifest has of its files. Nothing when the backup holds only a part of
+// one, or a vacuum rewrote it since.
+std::optional<std::string> contentOnStick(const BackupManifest &manifest, const std::string &main)
+{
+    std::vector<std::pair<std::string, infrastructure::hashing::Sha256Digest>> members;
+    for (const char *suffix : {"", "-wal", "-journal"}) {
+        const ManifestRow *row = manifest.findRow(main + suffix);
+        if (row == nullptr) {
+            continue;
+        }
+        if (row->salvagedFromSize != 0 || row->stickSize != 0) {
+            return std::nullopt;
+        }
+        members.emplace_back(suffix, row->sha256);
+    }
+    return infrastructure::hashing::toHex(infrastructure::stick_backup::hashOfDbSet(members));
+}
+
+}  // namespace
+
 StickBackupDescription RestoreStickBackup::describe(const fs::path &archivePath, bool measureVacuum)
 {
     StickBackupDescription description;
@@ -2152,6 +2177,9 @@ StickBackupDescription RestoreStickBackup::describe(const fs::path &archivePath,
     for (const ManifestRow &row : opened.manifest->rows) {
         if (!row.extra.empty()) {
             description.databaseFingerprints.emplace_back(row.path, row.extra);
+            if (const std::optional<std::string> content = contentOnStick(*opened.manifest, row.path)) {
+                description.databaseContents.emplace(row.path, *content);
+            }
         }
     }
     description.lacksCatalog = lacksCatalog(*opened.manifest);
@@ -3647,6 +3675,10 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         const engine::LabelProofArtwork proof = engine::makeArtworkLinksLabelProof(
             seabass::pathToUtf8(targetDatabase.parent_path().parent_path()), options.targetLabel,
             freeBytesAtTarget().value_or(0), options.freeSpaceMarginBytes);  // 0: unknown, not checked there
+        if (!proof.error.empty() || proof.linkedTracks > 0) {
+            // The covers went into it, or some of them before the step failed.
+            std::erase(summary.librariesKept, domain::product_names::kEngineDjLibrary);
+        }
         if (!proof.error.empty()) {
             // Not recorded below: the next run writes the database again
             // and tries again, rather than taking this for its result.
@@ -3677,7 +3709,6 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                     }
                 }
             }
-            std::erase(summary.librariesKept, domain::product_names::kEngineDjLibrary);  // the covers went into it
             summary.coversCopied = proof.copied;
             summary.coverLinksRenamed = proof.renamed;
             summary.coverLinksLeft = proof.left;

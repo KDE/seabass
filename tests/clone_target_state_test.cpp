@@ -19,13 +19,17 @@
 #include <fstream>
 #include <optional>
 #include <iostream>
+#include <map>
 #include <string>
 #include <vector>
 
 #include "application/use_cases/advise_stick_backup.hpp"
+#include "application/use_cases/backup_stick.hpp"
 #include "application/use_cases/clone_stick.hpp"
 #include "application/use_cases/restore_stick_backup.hpp"
+#include "application/use_cases/vacuum_stick_backup.hpp"
 #include "domain/library_fingerprint.hpp"
+#include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/stick_backup/library_catalog_mtime.hpp"
 #include "infrastructure/stick_backup/restored_databases.hpp"
@@ -165,8 +169,8 @@ struct Fixture
         return adviseStickBackup(input);
     }
 
-    void expect(const fs::path &stick, const fs::path &other, State state, Kind update, bool diverged,
-                const char *what, const std::string &label = {}) const
+    bool reads(const fs::path &stick, const fs::path &other, State state, Kind update, bool diverged,
+               const std::string &what, const std::string &label = {}) const
     {
         const StickBackupAdvice advice = advise(stick, other, label);
         const bool ok = advice.state == state && advice.updateSource.kind == update && advice.diverged == diverged;
@@ -176,7 +180,54 @@ struct Fixture
                       << advice.updateSource.label << (advice.diverged ? ", diverged" : ", not diverged") << " ("
                       << advice.detail << ")\n";
         }
+        return ok;
+    }
+
+    void expect(const fs::path &stick, const fs::path &other, State state, Kind update, bool diverged,
+                const char *what, const std::string &label = {}) const
+    {
+        const bool ok = reads(stick, other, state, update, diverged, what, label);
         assert(ok);
+    }
+
+    // `from` cloned onto a new stick `name`, through `from`'s own backup.
+    fs::path cloneOnto(const fs::path &from, const std::string &name) const
+    {
+        const fs::path to = root / name;
+        fs::create_directories(to);
+        CloneStickOptions onto = options;
+        const std::string label = seabass::pathToUtf8(from.filename());
+        onto.backup.stickRoot = from;
+        onto.backup.archivePath = backups / (label + ".zip");
+        onto.backup.stickIdentifier = "uuid-" + label;
+        onto.backup.stickLabel = label;
+        onto.targetRoot = to;
+        onto.targetLabel = name;
+        assert(CloneStick::execute(onto).status == CloneStickOutcome::Status::Cloned);
+        return to;
+    }
+
+    void vacuum(const std::string &name) const
+    {
+        VacuumStickBackupOptions vacuumed;
+        vacuumed.archivePath = backups / name;
+        const VacuumOutcome outcome = VacuumStickBackup::execute(vacuumed);
+        assert(outcome.status == VacuumOutcome::Status::Vacuumed && outcome.databasesVacuumed == 1);
+    }
+
+    // Pages a vacuum can take out of the source's database.
+    void leaveFreePages() const
+    {
+        execute(mdb(source), "CREATE TABLE Filler(bytes BLOB); INSERT INTO Filler VALUES(zeroblob(400000)); DROP TABLE Filler;");
+        setMtime(mdb(source), 1'700'000'300);
+    }
+
+    static void execute(const fs::path &db, const char *sql)
+    {
+        sqlite3 *handle = nullptr;
+        assert(sqlite3_open(seabass::pathToUtf8(db).c_str(), &handle) == SQLITE_OK);
+        assert(sqlite3_exec(handle, sql, nullptr, nullptr, nullptr) == SQLITE_OK);
+        sqlite3_close(handle);
     }
 
     void expectCoversStored() const
@@ -348,6 +399,101 @@ int main()
         f.expect(f.target, second, State::Current, Kind::Stick, false, "the other clone was written");
         f.expect(second, f.target, State::Outdated, Kind::None, false, "this clone was written");
         std::cout << "case 3e (two clones are the same until one is written) OK\n";
+    }
+
+    // ---- A clone with a backup of its own, and a clone of that clone ----
+    {
+        int wrong = 0;
+        const auto check = [&wrong](bool ok) { wrong += ok ? 0 : 1; };
+        Fixture f("ownbackup");
+        f.leaveFreePages();
+        assert(f.clone().status == CloneStickOutcome::Status::Cloned);
+        const fs::path third = f.cloneOnto(f.target, "THIRD");
+        check(f.reads(f.target, f.source, State::Current, Kind::None, false, "the clone, both backups there"));
+        check(f.reads(f.target, third, State::Current, Kind::None, false, "the clone beside its own clone"));
+        const fs::path sourceBackup = f.backups / "SOURCE.zip";
+        fs::rename(sourceBackup, f.root / "SOURCE.zip");
+        check(f.reads(f.target, f.source, State::Current, Kind::None, false, "the clone, only its own backup there"));
+        check(f.reads(third, f.target, State::Current, Kind::None, false, "a clone of the clone"));
+        // A vacuum rewrites the database in the backup: its content is no
+        // longer the stick's, byte for byte, and the library is the same.
+        f.vacuum("TARGET.zip");
+        check(f.reads(f.target, f.source, State::Current, Kind::None, false, "the clone, its own backup vacuumed"));
+        check(f.reads(third, f.target, State::Current, Kind::None, false, "a clone of the clone, that backup vacuumed"));
+        appendEngineDbRow(Fixture::mdb(f.target), "Contents/by-hand.mp3");
+        setMtime(Fixture::mdb(f.target), now() + 120);
+        check(f.reads(f.target, f.source, State::Outdated, Kind::None, false, "the clone was written since its own backup"));
+        assert(wrong == 0);
+        std::cout << "case 3f (a clone's own backup is its own, a clone of the clone is current) OK\n";
+    }
+
+    // ---- The source's newer backup with the clone's fingerprint: by accident, and never the clone's ----
+    {
+        int wrong = 0;
+        const auto check = [&wrong](bool ok) { wrong += ok ? 0 : 1; };
+        Fixture f("accident");
+        f.leaveFreePages();
+        assert(f.clone().status == CloneStickOutcome::Status::Cloned);
+        const auto sameFingerprint = [&f] {
+            return sb::fingerprintDbSet(Fixture::mdb(f.source)) == sb::fingerprintDbSet(Fixture::mdb(f.target));
+        };
+        for (int writes = 0; writes < 4 && !sameFingerprint(); ++writes) {
+            appendEngineDbRow(Fixture::mdb(f.source), "Contents/b.mp3");
+        }
+        assert(sameFingerprint() && "what this case is about");
+        setMtime(Fixture::mdb(f.source), now() + 60);
+        const fs::path newer = f.cloneOnto(f.source, "NEWER");
+        check(f.reads(f.target, f.source, State::BehindBackup, Kind::Stick, false, "the older clone beside the source"));
+        check(f.reads(f.target, newer, State::BehindBackup, Kind::Stick, false, "the older clone beside a newer one"));
+        f.vacuum("SOURCE.zip");
+        check(f.reads(f.target, newer, State::BehindBackup, Kind::Stick, false, "the older clone, that backup vacuumed"));
+        assert(wrong == 0);
+        std::cout << "case 3g (another database with the clone's fingerprint is not the clone's) OK\n";
+    }
+
+    // ---- The covers fail after some of them went in: not called a library left as it was ----
+    {
+        Fixture f("halfway");
+        Fixture::execute(Fixture::mdb(f.source), "CREATE TRIGGER no_rename BEFORE UPDATE OF hash ON AlbumArt "
+                                                 "BEGIN SELECT RAISE(ABORT, 'no rename'); END;");
+        setMtime(Fixture::mdb(f.source), 1'700'000'300);
+        f.options.targetLabel = "SOURCE";
+        assert(f.clone().status == CloneStickOutcome::Status::Cloned);
+        const std::string before = readFile(Fixture::mdb(f.target));
+        f.options.targetLabel = "TARGET";
+        const CloneStickOutcome outcome = f.clone();
+        assert(outcome.status == CloneStickOutcome::Status::ClonedWithProblems);
+        assert(outcome.restore.filesWritten == 0 && readFile(Fixture::mdb(f.target)) != before);
+        const std::string sentence = libraryKeptSentence(outcome.restore);
+        std::cout << "covers failed halfway: " << sentence << "\n";
+        assert(sentence == "Already on the drive from this backup, so not written: DeviceLibrary.");
+        std::cout << "case 3h (covers failed halfway: the library is not called unwritten) OK\n";
+    }
+
+    // ---- What a backup says its database's content was is what the stick has, its log with it ----
+    {
+        Fixture f("contents");
+        const fs::path db = Fixture::mdb(f.source);
+        const fs::path writer = f.root / "writer.db";
+        fs::copy_file(db, writer);
+        sqlite3 *handle = nullptr;
+        assert(sqlite3_open(seabass::pathToUtf8(writer).c_str(), &handle) == SQLITE_OK);
+        assert(sqlite3_exec(handle, "PRAGMA journal_mode=WAL; INSERT INTO Track(path) VALUES('Contents/in-the-log.mp3');",
+                            nullptr, nullptr, nullptr)
+               == SQLITE_OK);
+        // As a player that was pulled out leaves them: copied while open.
+        writeFile(db, readFile(writer), 1'700'000'300);
+        writeFile(fs::path(db) += "-wal", readFile(fs::path(writer) += "-wal"), 1'700'000'300);
+        sqlite3_close(handle);
+        const std::optional<seabass::infrastructure::hashing::Sha256Digest> onStick = sb::hashDbSet(db);
+        assert(onStick && fs::file_size(fs::path(db) += "-wal") > 0);
+        BackupStickOptions backup = f.options.backup;
+        assert(BackupStick::execute(backup).status == BackupOutcomeStatus::Complete);
+        const StickBackupDescription described = RestoreStickBackup::describe(backup.archivePath);
+        assert(described.databaseContents
+               == (std::map<std::string, std::string>{
+                   {"Engine Library/Database2/m.db", seabass::infrastructure::hashing::toHex(*onStick)}}));
+        std::cout << "case 3i (a backup knows its database's content, log and all) OK\n";
     }
 
     // ---- Exact mode: the record is not an extra, and a rerun is clean ----

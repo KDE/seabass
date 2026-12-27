@@ -528,6 +528,32 @@ int main()
         assert(adviseStickBackup(input).state == StickBackupAdvice::State::Outdated);
         input.restoredDatabases = {{"PIONEER/rekordbox/export.pdb", {"db-/b/B.zip", "db-clone", {}}}};
         assert(adviseStickBackup(input).state == StickBackupAdvice::State::Current);
+
+        // Its own backup, taken after: the fingerprint the clone has now, and
+        // its content. Without both it is another database, or not known.
+        StickBackupAdviceInput own = input;
+        own.stickLabel = "CLONE";
+        own.backups = {makeBackup("/b/C.zip", "uuid-clone", "CLONE", 1000, libraryB)};
+        own.backups[0].databaseFingerprints = {{"PIONEER/rekordbox/export.pdb", "db-clone"}};
+        own.restoredDatabases = {{"PIONEER/rekordbox/export.pdb", {"db-/b/B.zip", "db-clone", {}, "content", "CLONE"}}};
+        const auto stateWith = [&own](const std::string &content, const std::string &label) {
+            own.backups[0].stickLabel = label;
+            own.backups[0].databaseContents.clear();
+            if (!content.empty()) {
+                own.backups[0].databaseContents = {{"PIONEER/rekordbox/export.pdb", content}};
+            }
+            return adviseStickBackup(own).state;
+        };
+        assert(stateWith("content", "CLONE") == StickBackupAdvice::State::Current);
+        assert(stateWith("content", "RENAMED") == StickBackupAdvice::State::Current);
+        assert(stateWith("other", "CLONE") == StickBackupAdvice::State::Outdated);
+        assert(stateWith("", "CLONE") == StickBackupAdvice::State::Current);
+        assert(stateWith("", "SOURCE") == StickBackupAdvice::State::Outdated);
+        own.backups[0].databaseFingerprints = {{"PIONEER/rekordbox/export.pdb", "db-clone-before"}};
+        assert(stateWith("", "CLONE") == StickBackupAdvice::State::Outdated && "an older backup of its own");
+        own.backups[0].databaseFingerprints = {{"PIONEER/rekordbox/export.pdb", "db-clone"}};
+        own.liveDatabaseFingerprints = {{"PIONEER/rekordbox/export.pdb", "db-written-since"}};
+        assert(stateWith("content", "CLONE") == StickBackupAdvice::State::Outdated);
         input.liveDatabaseFingerprints = {{"PIONEER/rekordbox/export.pdb", "db-written-since"}};
         assert(adviseStickBackup(input).state == StickBackupAdvice::State::Outdated);
         input.liveDatabaseFingerprints = {{"PIONEER/rekordbox/export.pdb", "db-clone"}};

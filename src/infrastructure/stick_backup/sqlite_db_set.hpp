@@ -9,6 +9,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "infrastructure/hashing/sha256.hpp"
@@ -85,6 +86,10 @@ std::optional<DbSetFingerprint> fingerprintDbSet(const std::filesystem::path &ma
 // rather than likely. nullopt when the set's members cannot be told or a
 // member cannot be read to its end.
 std::optional<hashing::Sha256Digest> hashDbSet(const std::filesystem::path &mainDb);
+
+// hashDbSet() of a set whose members' own SHA-256 are known already, as a
+// backup's manifest knows them: suffix and hash, in dbSetMembers() order.
+hashing::Sha256Digest hashOfDbSet(const std::vector<std::pair<std::string, hashing::Sha256Digest>> &members);
 
 // SQLite's byte-range locks sit at offset 0x40000000; on Windows a raw
 // read of that page fails while a connection holds a lock. Rather than
