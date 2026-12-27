@@ -678,8 +678,17 @@ PreparedImport prepareTrackImportOn(const ImportRequest &request, const applicat
             return prepared;
         }
     }
-    prepared.staged =
-        stageTrackImport(plan, target, tags, probe, request.date, request.playlist, onStick, request.foundPlaylists);
+    // The stick's playlist trees, read once for every playlist found in
+    // the folders (#461), on the bar as the check and with Cancel after.
+    std::optional<PlaylistTreesRead> trees;
+    if (!request.foundPlaylists.empty()) {
+        bar.report({ImportProgress::Step::Check, 0, 0, {}, {}});
+        cancel.throwIfCancelled();
+        trees = readPlaylistTrees(target.pioneerRoot, target.enginePath);
+        cancel.throwIfCancelled();
+    }
+    prepared.staged = stageTrackImport(plan, target, tags, probe, request.date, request.playlist, onStick,
+                                       request.foundPlaylists, trees ? &*trees : nullptr);
     if (!prepared.staged.refusal.empty()) {
         prepared.refusal = prepared.staged.refusal;
         return prepared;

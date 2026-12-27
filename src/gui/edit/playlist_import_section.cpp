@@ -334,7 +334,10 @@ std::vector<PlaylistToWrite> PlaylistImportSection::playlistsToWrite() const
         list.name = row.name;
         list.addToStick = !row.stickName.empty() && row.answer == StickClashAnswer::AddMissing;
         for (const PlaylistImportMember &m : row.members) {
-            if (m.ticked && m.plan && goesIn(*m.plan)) {
+            // A possible duplicate too: imported all the same later, it goes
+            // in at its place (the staging leaves it out until then, saying so).
+            if (m.ticked && m.plan
+                && (goesIn(*m.plan) || m.plan->verdict == ImportVerdict::PossibleDuplicate)) {
                 list.sources.push_back(m.plan->offered.file.filePath);
             }
         }

@@ -406,6 +406,31 @@ void testPlanCounts()
     assert(c.tracksNotImported == 0 && c.tracksUnticked == 1 && c.tracks == 2 && c.tracksUnanswered == 1);
 }
 
+// What a ticked playlist writes: its members the plan imports or finds
+// on the stick, and a possible duplicate too (imported all the same
+// later, it goes in at its place); never one the plan cannot take.
+void testPlaylistsToWrite()
+{
+    const auto f = facts({"/imp/a.mp3", "/imp/b.mp3", "/imp/c.mp3"});
+    std::vector<FoundPlaylist> lists;
+    lists.push_back(found("/imp/1.m3u", {"a.mp3", "b.mp3", "c.mp3"}, f));
+    auto s = section(std::move(lists));
+    const std::map<std::string, ImportVerdict> verdicts = {{"/imp/a.mp3", ImportVerdict::Import},
+                                                           {"/imp/b.mp3", ImportVerdict::PossibleDuplicate},
+                                                           {"/imp/c.mp3", ImportVerdict::Unreadable}};
+    s.takePlanAnswers([&](const std::string &p) -> std::optional<ImportPlanEntry> {
+        ImportPlanEntry e;
+        e.verdict = verdicts.at(p);
+        e.offered.file.filePath = p;
+        return e;
+    });
+    s.takeStickPlaylistContents({});
+    assert(s.ready());
+    const auto written = s.playlistsToWrite();
+    assert(written.size() == 1 && written.front().name == "1" && !written.front().addToStick);
+    assert(written.front().sources == std::vector<std::string>({"/imp/a.mp3", "/imp/b.mp3"}));
+}
+
 // A name the stick has: the row asks, with no default, and holds ready()
 // until it is answered or unticked. The answer gives the name.
 void testStickClash()
@@ -785,6 +810,7 @@ int main(int argc, char **argv)
         {"testBlankAndAccentedNames", testBlankAndAccentedNames},
         {"testOneFileTwice", testOneFileTwice},
         {"testPlanCounts", testPlanCounts},
+        {"testPlaylistsToWrite", testPlaylistsToWrite},
         {"testDecomposedFileName", testDecomposedFileName},
         {"testStickClash", testStickClash},
         {"testAnswerOrder", testAnswerOrder},

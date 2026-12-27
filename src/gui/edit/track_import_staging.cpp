@@ -48,14 +48,15 @@ namespace
 // libraries the save makes it in, and which playlist it is for the save
 // to check again.
 std::string playlistRefusal(const ImportPlaylist &playlist, const ImportTarget &target, QStringList &createdIn,
-                            OnlyPlaylist &only)
+                            OnlyPlaylist &only, const PlaylistTreesRead *trees = nullptr)
 {
     // With its titles, the playlist is found by them (#347): a title
     // may hold a "/", and another node may read as the same path.
     const bool byTitles = importTitlesSpell(playlist.titles, playlist.path);
     const PlaylistTitlesWhereabouts titled =
-        byTitles ? playlistWhereaboutsByTitles(target.pioneerRoot, target.enginePath, playlist.titles)
-                 : PlaylistTitlesWhereabouts{};
+        !byTitles ? PlaylistTitlesWhereabouts{}
+        : trees   ? playlistWhereaboutsByTitlesIn(*trees, playlist.titles)
+                  : playlistWhereaboutsByTitles(target.pioneerRoot, target.enginePath, playlist.titles);
     const PlaylistWhereabouts where =
         byTitles ? static_cast<const PlaylistWhereabouts &>(titled)
                  : playlistWhereabouts(target.pioneerRoot, target.enginePath, playlist.path);
@@ -149,7 +150,8 @@ std::string playlistRefusal(const ImportPlaylist &playlist, const ImportTarget &
 StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget &target,
                               application::TrackTagReader &tags, application::TrackMetadataProbe &probe,
                               const std::string &date, const std::optional<ImportPlaylist> &playlist,
-                              const OnStickLookup &onStick, const std::vector<ImportPlaylist> &found)
+                              const OnStickLookup &onStick, const std::vector<ImportPlaylist> &found,
+                              const PlaylistTreesRead *foundTrees)
 {
     if (target.libraries.isEmpty() || target.stickRoot.isEmpty()) {
         throw std::invalid_argument("stageTrackImport: a stick with at least one library is required");
@@ -179,10 +181,16 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
     }
     // Each found playlist asked the same way, before anything is staged:
     // one that cannot be written refuses the whole import (#461).
+    // The stick's playlist trees read once for all of them.
+    std::optional<PlaylistTreesRead> treesRead;
+    if (!found.empty() && !foundTrees) {
+        treesRead = readPlaylistTrees(target.pioneerRoot, target.enginePath);
+        foundTrees = &*treesRead;
+    }
     std::vector<QStringList> foundCreatedIn(found.size());
     for (std::size_t i = 0; i < found.size(); ++i) {
         OnlyPlaylist byPath;
-        if (std::string why = playlistRefusal(found[i], target, foundCreatedIn[i], byPath); !why.empty()) {
+        if (std::string why = playlistRefusal(found[i], target, foundCreatedIn[i], byPath, foundTrees); !why.empty()) {
             staged.refusal = std::move(why);
             return staged;
         }
@@ -386,17 +394,36 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
         staged.staged.push_back(source);
     }
 
-    // The found playlists (#461). Each one new is made before the first
-    // import (after `playlist`'s own), tied to the first import among its
-    // members, so that by the time any import lands every playlist it
-    // goes into is there; a cancel lets a playlist's first import land
-    // with it, never leaving it empty. Their entries follow everything of
-    // `playlist`, each playlist's in its own order, each tied to its
-    // track's import. False: the whole import is refused (`staged` says
-    // why, nothing staged).
+    // The found playlists (#461), each one new made directly before the
+    // first import among its members and tied to it, every entry tied to
+    // the playlist and to its track's import: a playlist, its entries and
+    // their imports land together or not at all, and a cancel stops at the
+    // next playlist. Their entries follow everything of `playlist`, each
+    // playlist's in its own order. False: the whole import is refused
+    // (`staged` says why, nothing staged).
+    std::map<std::string, const domain::ImportPlanEntry *> entryBySource;
+    for (const auto &entry : plan.entries) {
+        entryBySource.emplace(entry.offered.file.filePath, &entry);
+    }
+    // The source that carries `source` and its entry: a copy offered twice
+    // is carried by the first (OfferedTwice's existingPath); no entry for
+    // a source the plan was not asked about.
+    const auto carrierOf = [&](const std::string &source) -> std::pair<std::string, const domain::ImportPlanEntry *> {
+        std::string at = source;
+        for (std::size_t hops = 0; hops <= plan.entries.size(); ++hops) {
+            const auto entry = entryBySource.find(at);
+            if (entry == entryBySource.end()) {
+                return {at, nullptr};
+            }
+            if (entry->second->verdict != domain::ImportVerdict::OfferedTwice || entry->second->existingPath.empty()) {
+                return {at, entry->second};
+            }
+            at = entry->second->existingPath;
+        }
+        return {at, nullptr};
+    };
     const auto stageFound = [&]() {
-        const std::size_t createsAt = playlist && !staged.createdIn.isEmpty() ? 1 : 0;
-        std::vector<std::shared_ptr<PendingChange>> creates;
+        std::vector<std::shared_ptr<PendingChange>> appended;
         for (std::size_t i = 0; i < found.size(); ++i) {
             const ImportPlaylist &list = found[i];
             const bool byTitles = importTitlesSpell(list.titles, list.path);
@@ -411,6 +438,8 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
                 staged.entriesLeftOut.push_back({list.path, source, std::move(why)});
             };
             std::vector<std::shared_ptr<AddToPlaylistChange>> adds;
+            // Of each entry for a track the stick has, the file offered.
+            std::vector<std::string> onStickSources;
             std::shared_ptr<ImportTrackChange> firstImport;
             std::set<std::string> sourcesIn;
             std::set<std::string> filesIn;
@@ -418,10 +447,12 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
                 if (!sourcesIn.insert(source).second) {
                     continue;
                 }
+                const auto [carrier, entry] = carrierOf(source);
                 std::string file;
                 QString title;
                 std::shared_ptr<ImportTrackChange> import;
-                if (const auto imported = importedFrom.find(source); imported != importedFrom.end()) {
+                QStringList libraries = target.libraries;
+                if (const auto imported = importedFrom.find(carrier); imported != importedFrom.end()) {
                     if (const std::string why = rehearsal.enterRow(imported->second.row); !why.empty()) {
                         leaveEntry(source, "the playlist cannot take it: " + why);
                         continue;
@@ -429,15 +460,7 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
                     file = imported->second.file;
                     title = imported->second.title;
                     import = imported->second.import;
-                } else {
-                    const auto entry = std::find_if(plan.entries.begin(), plan.entries.end(), [&](const auto &one) {
-                        return one.offered.file.filePath == source;
-                    });
-                    if (entry == plan.entries.end() || entry->verdict != domain::ImportVerdict::AlreadyOnStick
-                        || entry->existingPath.empty()) {
-                        leaveEntry(source, "it is not imported");
-                        continue;
-                    }
+                } else if (entry && entry->verdict == domain::ImportVerdict::AlreadyOnStick && !entry->existingPath.empty()) {
                     if (!onStick) {
                         leaveEntry(source, "it is on the stick already, and it is not known which libraries list it");
                         continue;
@@ -455,28 +478,41 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
                                                + ", so it cannot be put into the playlist by its file");
                         continue;
                     }
-                    if (allLibraries(known.inPlaylist)) {
-                        continue;  // in it already: nothing is missing
+                    // Into the libraries whose playlist lacks it: in it
+                    // everywhere, nothing is missing.
+                    libraries.clear();
+                    for (const QString &library : target.libraries) {
+                        if (!known.inPlaylist.contains(library)) {
+                            libraries << library;
+                        }
                     }
-                    if (!known.inPlaylist.isEmpty()) {
-                        leaveEntry(source, "it is in the playlist already in "
-                                               + known.inPlaylist.join(QStringLiteral(", ")).toStdString()
-                                               + " and not in the others, so it is not added again");
+                    if (libraries.isEmpty()) {
                         continue;
                     }
-                    if (const std::string why = rehearsal.enter(target.pioneerRoot, entry->existingPath); !why.empty()) {
-                        leaveEntry(source, "the playlist cannot take it: " + why);
-                        continue;
+                    if (libraries.contains(QStringLiteral("rekordbox"))) {
+                        if (const std::string why = rehearsal.enter(target.pioneerRoot, entry->existingPath); !why.empty()) {
+                            leaveEntry(source, "the playlist cannot take it: " + why);
+                            continue;
+                        }
                     }
                     file = entry->existingPath;
                     title = known.title.isEmpty() ? QString::fromStdString(entry->offered.file.filename) : known.title;
+                } else {
+                    leaveEntry(source, !entry ? "it was not among the files looked at"
+                                       : entry->verdict == domain::ImportVerdict::PossibleDuplicate
+                                           ? "it may be a track the stick has already, so it was not imported. Import "
+                                             "the possible duplicates all the same to put it into the playlist"
+                                       : entry->verdict == domain::ImportVerdict::Import
+                                           ? "it was not imported, for the reason given with the track"
+                                           : "it was not imported");
+                    continue;
                 }
                 if (!filesIn.insert(application::normalizedPathKey(file)).second) {
                     leaveEntry(source, "it is the file another one of the playlist is on the stick as");
                     continue;
                 }
                 auto add = std::make_shared<AddToPlaylistChange>(target.pioneerRoot, target.enginePath, list.path, file,
-                                                                 title, target.libraries);
+                                                                 title, libraries);
                 add->stageForImport();
                 if (byTitles) {
                     add->findByTitles(list.titles);
@@ -485,11 +521,17 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
                     // "/Contents/..." is what the import's own unit key is made of.
                     add->tieTo(import->unitKeys().last());
                     firstImport = firstImport ? firstImport : import;
+                } else {
+                    onStickSources.push_back(carrier);
                 }
                 adds.push_back(std::move(add));
             }
             if (adds.empty()) {
-                continue;  // nothing to add: not made either
+                if (!foundCreatedIn[i].isEmpty()) {
+                    staged.playlistsNotMade.push_back(
+                        {list.path, "None of its tracks could go into it, so it is not made. Each is listed with why."});
+                }
+                continue;
             }
             if (!foundCreatedIn[i].isEmpty()) {
                 auto made = std::make_shared<CreatePlaylistChange>(target.pioneerRoot, target.enginePath, list.path,
@@ -501,22 +543,26 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
                 if (list.mustBeNew) {
                     made->mustBeNew();
                 }
-                if (firstImport) {
-                    made->tieTo(firstImport->unitKeys().last());
-                }
                 // Every entry one unit with the playlist: none lands into a
                 // playlist a cancel kept from being made, and the playlist
                 // never lands without them.
                 for (const auto &add : adds) {
                     add->alsoTieTo(made->id());
                 }
-                creates.push_back(made);
+                const auto at = firstImport ? std::find(staged.changes.begin(), staged.changes.end(), firstImport)
+                                            : staged.changes.end();
+                if (at != staged.changes.end()) {
+                    made->tieTo(firstImport->unitKeys().last());
+                    staged.changes.insert(at, made);
+                } else {
+                    appended.push_back(made);
+                }
             }
-            staged.changes.insert(staged.changes.end(), adds.begin(), adds.end());
+            appended.insert(appended.end(), adds.begin(), adds.end());
+            staged.addedToPlaylist.insert(staged.addedToPlaylist.end(), onStickSources.begin(), onStickSources.end());
             staged.playlistsWritten.push_back(list.path);
         }
-        staged.changes.insert(staged.changes.begin() + static_cast<std::ptrdiff_t>(createsAt), creates.begin(),
-                              creates.end());
+        staged.changes.insert(staged.changes.end(), appended.begin(), appended.end());
         return true;
     };
 

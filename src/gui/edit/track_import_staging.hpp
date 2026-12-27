@@ -18,6 +18,7 @@
 #include "domain/playlist_path.hpp"
 #include "domain/track_import_plan.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
+#include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "gui/edit/pending_change.hpp"
 
 namespace seabass::gui
@@ -164,6 +165,14 @@ struct StagedImport
     std::vector<EntryLeftOut> entriesLeftOut;
     // The found playlists that are made or added to, by path.
     std::vector<std::string> playlistsWritten;
+    // The found playlists that were to be made and are not, none of their
+    // entries being able to go in (each is in entriesLeftOut), with why.
+    struct PlaylistNotMade
+    {
+        std::string playlist;
+        std::string why;
+    };
+    std::vector<PlaylistNotMade> playlistsNotMade;
 };
 
 // What to do about a file that is on the stick in no library and was not
@@ -213,15 +222,21 @@ std::string howToAddFromStick(const domain::ImportPlanEntry &entry);
 // the stick is taken by now is left out.
 //
 // `found` (#461): the playlists of the playlist files offered, each with
-// its `sources`, staged after everything above: each one made first where
-// it is new, tied to the first import among its members, then its
-// entries in its own order, each tied to its track's import, so a cancel
-// keeps whole units. Each is checked as `playlist` is; one that cannot be
-// written refuses the whole import. An entry export.pdb's rehearsal
-// cannot take is left out (entriesLeftOut), the track still imported.
+// its `sources`. Each one new is made directly before the first import
+// among its members, tied to it; its entries follow everything above, in
+// its own order, each tied to the playlist and to its track's import, so
+// a cancel keeps whole playlists. A member offered twice goes in as its
+// first copy. A track of the stick's goes in where the playlist lacks it,
+// and is listed in `addedToPlaylist`, once per entry. Each playlist is
+// checked as `playlist` is, of the stick's playlist trees read once
+// (`foundTrees`, read here when not given); one that cannot be written
+// refuses the whole import. An entry that cannot go in is left out with
+// why (entriesLeftOut), the track still imported; a playlist none of
+// whose entries can go in is not made (playlistsNotMade).
 StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget &target,
                               application::TrackTagReader &tags, application::TrackMetadataProbe &probe,
                               const std::string &date, const std::optional<ImportPlaylist> &playlist,
-                              const OnStickLookup &onStick = {}, const std::vector<ImportPlaylist> &found = {});
+                              const OnStickLookup &onStick = {}, const std::vector<ImportPlaylist> &found = {},
+                              const PlaylistTreesRead *foundTrees = nullptr);
 
 }  // namespace seabass::gui

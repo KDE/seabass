@@ -844,51 +844,82 @@ int main(int argc, char **argv)
         }
         assert(staged7.refusal.empty() && staged7.staged.size() == 3 && staged7.entriesLeftOut.empty());
         assert(staged7.playlistsWritten == std::vector<std::string>({"Found A", "Found B", "Found C"}));
-        // Three makes, three imports, then A's three entries, B's two, C's one.
+        // Each make directly before the first import among its members
+        // (A: x2, B: x3), then A's three entries, B's two, C's make (no
+        // import of its own) and its one entry.
         assert(staged7.changes.size() == 3 + 3 + 3 + 2 + 1);
-        for (size_t i = 0; i < 3; ++i) {
-            assert(std::dynamic_pointer_cast<CreatePlaylistChange>(staged7.changes[i]));
-            assert(std::dynamic_pointer_cast<ImportTrackChange>(staged7.changes[3 + i]));
+        const auto kindsOf = [](const std::vector<std::shared_ptr<PendingChange>> &changes) {
+            std::string kinds;
+            for (const auto &change : changes) {
+                kinds += std::dynamic_pointer_cast<CreatePlaylistChange>(change) ? 'C'
+                         : std::dynamic_pointer_cast<ImportTrackChange>(change)  ? 'I'
+                         : std::dynamic_pointer_cast<AddToPlaylistChange>(change) ? 'A'
+                                                                                  : '?';
+            }
+            return kinds;
+        };
+        if (kindsOf(staged7.changes) != "ICICIAAAAACA") {
+            std::cerr << "case 7: the save order is " << kindsOf(staged7.changes) << "\n";
+            assert(false);
         }
-        for (size_t i = 6; i < staged7.changes.size(); ++i) {
-            assert(std::dynamic_pointer_cast<AddToPlaylistChange>(staged7.changes[i]));
-        }
-        std::cout << "case 7 (three found playlists: made first, their entries after the imports) OK\n";
+        // The stick's track, in A and in C: one entry each, both said.
+        assert(staged7.addedToPlaylist.size() == 2);
+        std::cout << "case 7 (three found playlists: each made before its first import, entries after) OK\n";
 
-        // 7b. A cancel keeps whole units: whatever lands first, every
-        //     playlist it goes into and every entry of those land with it,
-        //     never an entry without its playlist or a playlist empty.
-        for (size_t landed = 0; landed < 6; ++landed) {
-            const std::vector<bool> lands =
-                changesACancelLetsLand(staged7.changes[landed]->unitKeys(), staged7.changes, landed + 1);
-            std::set<std::string> made;
-            for (size_t i = 0; i <= landed; ++i) {
-                if (const auto create = std::dynamic_pointer_cast<CreatePlaylistChange>(staged7.changes[i])) {
-                    made.insert(create->playlistEdited().toStdString());
+        // 7b. A cancel keeps whole units: whatever has landed, every
+        //     playlist an entry that lands goes into lands too, every
+        //     playlist that lands gets an entry, and an entry's import
+        //     lands with it.
+        const auto wholeAfterCancel = [&](const std::vector<std::shared_ptr<PendingChange>> &changes, const char *name) {
+            for (size_t landed = 0; landed + 1 < changes.size(); ++landed) {
+                QStringList keys;
+                for (size_t i = 0; i <= landed; ++i) {
+                    keys << changes[i]->unitKeys();
+                }
+                const std::vector<bool> lands = changesACancelLetsLand(keys, changes, landed + 1);
+                const auto in = [&](size_t i) { return i <= landed || lands[i]; };
+                std::set<std::string> made;
+                std::set<std::string> filled;
+                std::set<QString> importsIn;
+                for (size_t i = 0; i < changes.size(); ++i) {
+                    if (const auto create = std::dynamic_pointer_cast<CreatePlaylistChange>(changes[i]); create && in(i)) {
+                        made.insert(create->playlistEdited().toStdString());
+                    }
+                    if (const auto import = std::dynamic_pointer_cast<ImportTrackChange>(changes[i]); import && in(i)) {
+                        importsIn.insert(import->unitKeys().last());
+                    }
+                }
+                for (size_t i = 0; i < changes.size(); ++i) {
+                    const auto add = std::dynamic_pointer_cast<AddToPlaylistChange>(changes[i]);
+                    if (!add || !in(i)) {
+                        continue;
+                    }
+                    filled.insert(add->playlist());
+                    if (made.count(add->playlist()) == 0) {
+                        std::cerr << name << ": after change " << landed << " an entry of " << add->playlist()
+                                  << " lands without its playlist\n";
+                        assert(false);
+                    }
+                    const QStringList addKeys = add->unitKeys();
+                    for (const auto &change : changes) {
+                        const auto import = std::dynamic_pointer_cast<ImportTrackChange>(change);
+                        if (import && addKeys.contains(import->unitKeys().last())
+                            && importsIn.count(import->unitKeys().last()) == 0) {
+                            std::cerr << name << ": after change " << landed << " an entry lands without its import\n";
+                            assert(false);
+                        }
+                    }
+                }
+                for (const std::string &playlist : made) {
+                    if (filled.count(playlist) == 0) {
+                        std::cerr << name << ": after change " << landed << " " << playlist << " lands empty\n";
+                        assert(false);
+                    }
                 }
             }
-            for (size_t i = landed + 1; i < staged7.changes.size(); ++i) {
-                if (const auto create = std::dynamic_pointer_cast<CreatePlaylistChange>(staged7.changes[i]);
-                    create && lands[i]) {
-                    made.insert(create->playlistEdited().toStdString());
-                }
-            }
-            bool anyEntry = false;
-            for (size_t i = 6; i < staged7.changes.size(); ++i) {
-                const auto add = std::dynamic_pointer_cast<AddToPlaylistChange>(staged7.changes[i]);
-                if (lands[i] && made.count(add->playlist()) == 0) {
-                    std::cerr << "case 7b: after change " << landed << " an entry of " << add->playlist()
-                              << " lands without its playlist\n";
-                    assert(false);
-                }
-                anyEntry = anyEntry || lands[i];
-            }
-            if (landed < 3 && !anyEntry) {
-                std::cerr << "case 7b: the playlist made by change " << landed << " would be left empty\n";
-                assert(false);
-            }
-        }
-        std::cout << "case 7b (a cancel anywhere keeps whole units: no entry without its playlist, none left empty) OK\n";
+        };
+        wholeAfterCancel(staged7.changes, "case 7b");
+        std::cout << "case 7b (a cancel anywhere keeps whole units: no entry without its playlist or import, none left empty) OK\n";
 
         const SaveLoopResult saved7 = testing::saveChanges(staged7.changes, found.pioneerPath(), found.enginePath());
         if (!saved7.error.isEmpty()) {
@@ -936,11 +967,21 @@ int main(int argc, char **argv)
                                                     {newList("Made Since", {src("x1.mp3")})});
         assert(after.changes.empty() && after.refusal.find("on the stick now") != std::string::npos);
         const SaveLoopResult late = testing::saveChanges(before.changes, found.pioneerPath(), found.enginePath());
-        if (late.error.indexOf(QStringLiteral("on the stick now")) < 0) {
+        // Refused before the undo copy, the batch still waiting: the text
+        // names the playlist and says what to do.
+        if (late.error.indexOf(QStringLiteral("\"Made Since\" is on the stick now")) < 0
+            || late.error.indexOf(QStringLiteral("Take the import back, then drop the folder again")) < 0) {
             std::cerr << "case 7e: the save did not check the name again: \"" << late.error.toStdString() << "\"\n";
             assert(false);
         }
-        assert(!fs::exists(pathFromUtf8(x1)));
+        // Nothing of that save on the stick, its import included.
+        assert(!fs::exists(pathFromUtf8(x1)) && late.backups.empty() && late.appliedIds.isEmpty());
+        for (const auto &row : infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(found.pioneer)).readAll()) {
+            assert(row.filePath != x1);
+        }
+        for (const auto &row : infrastructure::engine::LibdjinteropEngineReader(found.engineUtf8()).readAll()) {
+            assert(row.filePath != x1);
+        }
         const PlaylistWhereabouts madeSince = playlistWhereabouts(found.pioneerPath(), found.enginePath(), "Made Since");
         assert(madeSince.having == QStringList{QStringLiteral("engine")} && "the save made it nowhere else");
         std::cout << "case 7e (a clash made since the look: refused when staged, and by the save under its lock) OK\n";
@@ -965,7 +1006,180 @@ int main(int argc, char **argv)
         assert(playlistOf(infrastructure::onelibrary::OneLibraryReader(pathToUtf8(found.pioneer)), "Theirs") == both);
         assert(playlistOf(infrastructure::engine::LibdjinteropEngineReader(found.engineUtf8()), "Theirs") == both);
         std::cout << "case 7f (the missing tracks added to the stick's playlist, made where a library lacked it) OK\n";
+
+        // 7g. A track the folder holds twice (OfferedTwice): the playlist
+        //     naming the second copy gets the first copy's import, and one
+        //     naming a second copy of a track the stick has gets that file.
+        {
+            domain::ImportPlan twice;
+            twice.entries.push_back(offer(computer, "t1.mp3", "T1", "Contents/Found/t1.mp3"));
+            twice.entries.push_back(offer(computer / "again", "t1.mp3", "T1", "Contents/Found/t1 (2).mp3"));
+            twice.entries.back().verdict = domain::ImportVerdict::OfferedTwice;
+            twice.entries.back().existingPath = src("t1.mp3");
+            twice.entries.push_back(offer(computer, "kept.mp3", "Kept", "Contents/Found/kept.mp3"));
+            twice.entries.back().verdict = domain::ImportVerdict::AlreadyOnStick;
+            twice.entries.back().existingPath = kept;
+            twice.entries.push_back(offer(computer / "again", "kept.mp3", "Kept", "Contents/Found/kept (2).mp3"));
+            twice.entries.back().verdict = domain::ImportVerdict::OfferedTwice;
+            twice.entries.back().existingPath = src("kept.mp3");
+            const std::string againT1 = pathToUtf8(computer / "again" / "t1.mp3");
+            const std::string againKept = pathToUtf8(computer / "again" / "kept.mp3");
+            const StagedImport staged = stageTrackImport(twice, there, tags, probe, "2026-12-27", std::nullopt, known,
+                                                         {newList("Second Copies", {againT1, againKept})});
+            if (!staged.refusal.empty() || !staged.entriesLeftOut.empty()) {
+                std::cerr << "case 7g: " << staged.refusal
+                          << (staged.entriesLeftOut.empty() ? "" : staged.entriesLeftOut.front().why) << "\n";
+                assert(false);
+            }
+            const SaveLoopResult saved = testing::saveChanges(staged.changes, found.pioneerPath(), found.enginePath());
+            assert(saved.error.isEmpty());
+            const std::vector<std::string> order = {onFound("Contents/Found/t1.mp3"), kept};
+            assert(playlistOf(infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(found.pioneer)), "Second Copies") == order);
+            assert(playlistOf(infrastructure::onelibrary::OneLibraryReader(pathToUtf8(found.pioneer)), "Second Copies") == order);
+            assert(playlistOf(infrastructure::engine::LibdjinteropEngineReader(found.engineUtf8()), "Second Copies") == order);
+        }
+        std::cout << "case 7g (a track offered twice: the playlist naming its second copy gets the first one's) OK\n";
+
+        // 7h. "Add the missing tracks" to a playlist that holds a track of
+        //     the stick's in one library only: it goes in where the
+        //     playlist lacks it, so every library ends alike. A playlist
+        //     none of whose entries can go in is not made, said with why.
+        {
+            auto engineOnly = std::make_shared<CreatePlaylistChange>(found.pioneerPath(), found.enginePath(), "Partly",
+                                                                     QStringList{QStringLiteral("engine")});
+            auto keptInEngine = std::make_shared<AddToPlaylistChange>(found.pioneerPath(), found.enginePath(), "Partly",
+                                                                      kept, QStringLiteral("Kept"),
+                                                                      QStringList{QStringLiteral("engine")});
+            assert(testing::saveChanges({engineOnly, keptInEngine}, found.pioneerPath(), found.enginePath()).error.isEmpty());
+            domain::ImportPlan partly;
+            partly.entries.push_back(offer(computer, "kept.mp3", "Kept", "Contents/Found/kept.mp3"));
+            partly.entries.back().verdict = domain::ImportVerdict::AlreadyOnStick;
+            partly.entries.back().existingPath = kept;
+            partly.entries.push_back(offer(computer, "maybe.mp3", "Maybe", "Contents/Found/maybe.mp3"));
+            partly.entries.back().verdict = domain::ImportVerdict::PossibleDuplicate;
+            partly.entries.back().existingPath = kept;
+            const OnStickLookup inEngine = [&](const std::string &, const std::string &playlist) {
+                OnStickTrack track;
+                track.listedIn = AllThree;
+                track.title = QStringLiteral("Kept");
+                if (playlist == "Partly") {
+                    track.inPlaylist = QStringList{QStringLiteral("engine")};
+                }
+                return track;
+            };
+            ImportPlaylist addMissing;
+            addMissing.path = "Partly";
+            addMissing.titles = {"Partly"};
+            addMissing.createWhereMissing = true;
+            addMissing.sources = std::vector<std::string>{src("kept.mp3")};
+            const StagedImport staged = stageTrackImport(partly, there, tags, probe, "2026-12-27", std::nullopt, inEngine,
+                                                         {addMissing, newList("Only Maybe", {src("maybe.mp3")})});
+            assert(staged.refusal.empty());
+            assert(staged.entriesLeftOut.size() == 1 && staged.entriesLeftOut.front().playlist == "Only Maybe"
+                   && staged.entriesLeftOut.front().why.find("possible duplicates") != std::string::npos);
+            assert(staged.playlistsNotMade.size() == 1 && staged.playlistsNotMade.front().playlist == "Only Maybe"
+                   && !staged.playlistsNotMade.front().why.empty());
+            assert(staged.addedToPlaylist == std::vector<std::string>{src("kept.mp3")});
+            assert(testing::saveChanges(staged.changes, found.pioneerPath(), found.enginePath()).error.isEmpty());
+            const std::vector<std::string> keptOnly = {kept};
+            assert(playlistOf(infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(found.pioneer)), "Partly") == keptOnly);
+            assert(playlistOf(infrastructure::onelibrary::OneLibraryReader(pathToUtf8(found.pioneer)), "Partly") == keptOnly);
+            assert(playlistOf(infrastructure::engine::LibdjinteropEngineReader(found.engineUtf8()), "Partly") == keptOnly);
+            assert(playlistWhereabouts(found.pioneerPath(), found.enginePath(), "Only Maybe").having.isEmpty());
+
+            // 7i. Imported all the same later (the possible duplicate made an
+            //     Import), it goes in at its place in the file's order.
+            domain::ImportPlan anyway;
+            anyway.entries.push_back(offer(computer, "z1.mp3", "Z1", "Contents/Found/z1.mp3"));
+            anyway.entries.push_back(offer(computer, "maybe.mp3", "Maybe", "Contents/Found/maybe.mp3"));
+            anyway.entries.push_back(offer(computer, "z2.mp3", "Z2", "Contents/Found/z2.mp3"));
+            const StagedImport taken = stageTrackImport(anyway, there, tags, probe, "2026-12-27", std::nullopt, known,
+                                                        {newList("Maybe Too", {src("z1.mp3"), src("maybe.mp3"), src("z2.mp3")})});
+            assert(taken.refusal.empty() && taken.entriesLeftOut.empty());
+            assert(testing::saveChanges(taken.changes, found.pioneerPath(), found.enginePath()).error.isEmpty());
+            const std::vector<std::string> inOrder = {onFound("Contents/Found/z1.mp3"), onFound("Contents/Found/maybe.mp3"),
+                                                      onFound("Contents/Found/z2.mp3")};
+            assert(playlistOf(infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(found.pioneer)), "Maybe Too") == inOrder);
+            assert(playlistOf(infrastructure::engine::LibdjinteropEngineReader(found.engineUtf8()), "Maybe Too") == inOrder);
+        }
+        std::cout << "case 7h (the missing entry added where a library lacks it; a playlist with nothing to take not made) OK\n";
+        std::cout << "case 7i (a possible duplicate imported all the same goes in at its place) OK\n";
         fs::remove_all(found.root);
+    }
+
+    // 7j. Cancel pressed during a real save, after its first import: the
+    //     playlist that import is in lands whole with its other track, the
+    //     next playlist not at all, in every library.
+    {
+        const testing::EngineChangeStick cut = testing::makeEngineChangeStick(fixture, "track_import_staging_cancel");
+        testing::levelImportCounter(cut);
+        ImportTarget there{pathToQString(cut.root), cut.pioneerPath(), cut.enginePath(), AllThree};
+        const auto onCut = [&](const std::string &destination) {
+            return pathToUtf8((cut.root / pathFromUtf8(destination)).make_preferred());
+        };
+        domain::ImportPlan plan;
+        for (const char *name : {"c1", "c2", "c3"}) {
+            plan.entries.push_back(offer(computer, std::string(name) + ".mp3", name, std::string("Contents/Cut/") + name + ".mp3"));
+        }
+        const auto src = [&](const char *name) { return pathToUtf8(computer / name); };
+        const auto newList = [](const std::string &name, std::vector<std::string> sources) {
+            ImportPlaylist list;
+            list.path = name;
+            list.titles = {name};
+            list.create = true;
+            list.mustBeNew = true;
+            list.sources = std::move(sources);
+            return list;
+        };
+        const StagedImport staged = stageTrackImport(plan, there, tags, probe, "2026-12-27", std::nullopt, {},
+                                                     {newList("Cut P", {src("c1.mp3"), src("c2.mp3")}),
+                                                      newList("Cut Q", {src("c3.mp3")})});
+        assert(staged.refusal.empty());
+        // Cancel pressed as the first import has landed.
+        application::CancellationToken token;
+        class PressCancel : public PendingChange
+        {
+        public:
+            explicit PressCancel(application::CancellationToken token) : m_token(std::move(token)) {}
+            QString id() const override { return QStringLiteral("test:press-cancel"); }
+            QString description() const override { return QStringLiteral("Cancel pressed"); }
+            QString unit() const override { return QStringLiteral("presses"); }
+            QStringList formatsTouched() const override { return {}; }
+            ChangeOutcome apply(SaveContext &) override
+            {
+                m_token.cancel();
+                return ChangeOutcome::success();
+            }
+
+        private:
+            application::CancellationToken m_token;
+        };
+        std::vector<std::shared_ptr<PendingChange>> changes = staged.changes;
+        const auto firstImport = std::find_if(changes.begin(), changes.end(), [](const auto &change) {
+            return std::dynamic_pointer_cast<ImportTrackChange>(change) != nullptr;
+        });
+        assert(firstImport != changes.end());
+        changes.insert(firstImport + 1, std::make_shared<PressCancel>(token));
+        SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, cut.pioneerPath(), cut.enginePath());
+        const SaveLoopResult saved = runSaveLoop(changes, ctx);
+        if (!saved.error.isEmpty() || !saved.cancelled) {
+            std::cerr << "case 7j: cancelled " << saved.cancelled << ", error " << saved.error.toStdString() << "\n";
+            assert(false);
+        }
+        const std::vector<std::string> whole = {onCut("Contents/Cut/c1.mp3"), onCut("Contents/Cut/c2.mp3")};
+        assert(playlistOf(infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(cut.pioneer)), "Cut P") == whole);
+        assert(playlistOf(infrastructure::onelibrary::OneLibraryReader(pathToUtf8(cut.pioneer)), "Cut P") == whole);
+        assert(playlistOf(infrastructure::engine::LibdjinteropEngineReader(cut.engineUtf8()), "Cut P") == whole);
+        assert(playlistWhereabouts(cut.pioneerPath(), cut.enginePath(), "Cut Q").having.isEmpty());
+        assert(!fs::exists(pathFromUtf8(onCut("Contents/Cut/c3.mp3"))));
+        for (const auto &row : infrastructure::engine::LibdjinteropEngineReader(cut.engineUtf8()).readAll()) {
+            assert(row.filePath != onCut("Contents/Cut/c3.mp3"));
+        }
+        for (const auto &row : infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(cut.pioneer)).readAll()) {
+            assert(row.filePath != onCut("Contents/Cut/c3.mp3"));
+        }
+        fs::remove_all(cut.root);
+        std::cout << "case 7j (Cancel in a real save after the first import: its playlist whole, the next not at all) OK\n";
     }
 
     // 8. A very long title, artist or album among ordinary tracks (#507):
