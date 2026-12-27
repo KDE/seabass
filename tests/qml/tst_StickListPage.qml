@@ -534,8 +534,10 @@ TestCase {
         keyClick(Qt.Key_Down);
         keyClick(Qt.Key_Return);
         compare(page.selectedGroup, "sync", "Down and Enter on the rail pick the next group");
-        // The stick row's eject button is the pane's first stop, then the
-        // group's cards.
+        // The rail's last section, then the stick row's eject button, the
+        // pane's first stop, then the group's cards.
+        keyClick(Qt.Key_Tab);
+        compare(page.Window.activeFocusItem, findByName(page, "railComputerKeys"));
         keyClick(Qt.Key_Tab);
         compare(page.Window.activeFocusItem, findByName(page, "ejectButton"));
         keyClick(Qt.Key_Tab);
@@ -814,6 +816,37 @@ TestCase {
         // Asked of the stick row's own copy: a plain JS object handed on
         // through a binding arrives as a copy, so its calls land there.
         compare(findByName(page, "stickHeader").mediaController.calls.indexOf("unmount:/dev/sdb1") >= 0, true);
+    }
+
+    // Play Music From a Folder (#458): the rail's entry with a stick and
+    // without, and a card while there is none. Either opens the dialog for
+    // the folder, and what is chosen there goes out as a path.
+    function test_playMusicFromAFolder() {
+        const withStick = makePage([makeStick({})], {});
+        compare(findByName(withStick, "railComputer:playFolder").visible, true);
+        compare(findByName(withStick, "playFolderCard"), null, "no card beside a stick's own");
+
+        const page = makePage([], {});
+        for (const group of ["explore", "sync", "backup", "maintain"]) {
+            page.selectGroup(group);
+            waitForRendering(page);
+            const card = findByName(page, "playFolderCard");
+            verify(card !== null, group);
+            compare(card.visible, true, group);
+            compare(card.cardTitle, "Play Music From a Folder");
+            compare(card.cardSubtitle, "Listen to the music on this computer. Nothing in the folder is changed.");
+            const pane = findByName(page, "homePane");
+            const x = card.mapToItem(pane, 0, 0).x;
+            verify(x >= 0 && x + card.width <= pane.width, group + ": inside the pane");
+        }
+
+        const dialog = findChild(page, "musicFolderDialog");
+        verify(dialog !== null);
+        const spy = createTemporaryObject(spyComponent, testCase, {target: page, signalName: "playFolderRequested"});
+        page.playPickedFolder("file:///nonexistent/MUSIC");
+        compare(spy.count, 1);
+        compare(spy.signalArguments[0][0], "/nonexistent/MUSIC");
+        compare(page.mediaController.calls.length, 0, "no library is opened for it");
     }
 
     function test_generalBackupsBlockRequestsWithNoStick() {

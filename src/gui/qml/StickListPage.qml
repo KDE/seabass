@@ -91,6 +91,15 @@ Page {
     // The menu's two entries, called by the window.
     function browseFullBackup() { openBackupDialog.open(); }
     function openFolder() { openFolderDialog.open(); }
+    function playPickedFolder(url) {
+        root.playFolderRequested(root.appSettingsController.localPathFromUrl(url));
+    }
+    // What the rail's section for this computer and its card do.
+    function activateComputerEntry(key) {
+        if (key === "playFolder") {
+            musicFolderDialog.open();
+        }
+    }
 
     // ---- the stick model, read as plain rows ---------------------------
     //
@@ -369,6 +378,15 @@ Page {
             }
         }
     }
+    // Play Music From a Folder (#458): any folder of this computer, for its
+    // audio files alone. Not MediaController::openFolder, which opens a
+    // library.
+    FolderDialog {
+        id: musicFolderDialog
+        objectName: "musicFolderDialog"
+        title: "Choose a folder with music"
+        onAccepted: root.playPickedFolder(selectedFolder.toString())
+    }
     // Browsing a full stick backup without unpacking it: only the
     // catalogs are extracted (see MediaController::openBackup), the
     // analysis files stay in the archive and are read per track.
@@ -438,6 +456,7 @@ Page {
         }
     }
     signal browseRequested(string stickLabel, string rekordboxPath, string enginePath)
+    signal playFolderRequested(string folderPath)
     signal playlistDiffRequested(string stickLabel, string rekordboxPath, string enginePath)
     // Every full stick backup on this computer. From a stick's Backup
     // group, with its label and the backup the advisor matched to it
@@ -748,7 +767,7 @@ Page {
             columnSpacing: Theme.pageMargin
             rowSpacing: Theme.sectionSpacing
 
-            // First in item order, so Tab reaches the rail's two
+            // First in item order, so Tab reaches the rail's
             // sections before the cards.
             HomeRail {
                 id: rail
@@ -771,6 +790,7 @@ Page {
                     root.mediaController.unmountStick(devicePath);
                 }
                 onGroupActivated: (group) => root.selectGroup(group)
+                onComputerActivated: (key) => root.activateComputerEntry(key)
             }
 
             Flickable {
@@ -952,7 +972,7 @@ Page {
                             horizontalAlignment: Text.AlignHCenter
                             wrapMode: Text.WordWrap
                             visible: root.mediaController.listing !== true
-                            text: "Nothing here without a USB stick. Insert one to get started."
+                            text: "Insert one to get started, or play music from this computer."
                             color: Theme.textMuted
                             font.pointSize: Theme.subtitleSize
                         }
@@ -1038,6 +1058,26 @@ Page {
                                 // No stick: the page opens on its browse half.
                                 onClicked: root.metadataBackupRequested("", "", "", "")
                             }
+                        }
+                    }
+
+                    // The rail's entries for this computer once more, where
+                    // the screen has little else to offer. Under the
+                    // centred message it is centred, under the backup cards
+                    // it is one more of them.
+                    Repeater {
+                        model: root.selectedRow === null ? HomeModel.computerEntries() : []
+                        delegate: ActionCard {
+                            required property var modelData
+                            objectName: modelData.key + "Card"
+                            large: true
+                            Layout.fillWidth: false
+                            Layout.preferredWidth: computerGrid.cellWidth
+                            Layout.alignment: root.selectedGroup === "backup" ? Qt.AlignLeft : Qt.AlignHCenter
+                            cardTitle: modelData.name
+                            cardSubtitle: modelData.description
+                            cardIcon: modelData.icon
+                            onClicked: root.activateComputerEntry(modelData.key)
                         }
                     }
                 }

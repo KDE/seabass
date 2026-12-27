@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 // What the home screen's rail and page both need to agree on: the four
-// tool groups, and how a row of the stick model is read and keyed. Kept
-// here once so HomeRail and StickListPage cannot come to differ.
+// tool groups, what works without a stick, and how a row of the stick
+// model is read and keyed. Kept here once so HomeRail and StickListPage cannot come to differ.
 .pragma library
 
 // The tool groups in the rail's order. AppSettingsController keeps the
@@ -31,6 +31,17 @@ function group(key) {
         }
     }
     return all[0];
+}
+
+// What the home offers on this computer alone, with or without a stick
+// (#458): the rail's last section, and a card while there is no stick. The
+// one place that says so, to move it by.
+function computerEntries() {
+    return [
+        {key: "playFolder", name: "Play Music From a Folder",
+         description: "Listen to the music on this computer. Nothing in the folder is changed.",
+         icon: "folder-open"},
+    ];
 }
 
 // The stick model, whichever shape it comes in: MediaController's

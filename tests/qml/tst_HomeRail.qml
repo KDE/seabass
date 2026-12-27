@@ -294,6 +294,38 @@ TestCase {
         compare(rail.selectedGroup, "explore");
     }
 
+    // Play Music From a Folder needs neither a stick nor a library (#458):
+    // on the rail with a stick and without, in the column and as a chip,
+    // its name whole. It is a thing to do, so it is never "selected".
+    function test_thisComputersEntryIsThereWithAndWithoutAStick() {
+        const entry = HomeModel.computerEntries()[0];
+        for (const compact of [false, true]) {
+            for (const sticks of [threeSticks(), []]) {
+                const what = sticks.length + " sticks, " + (compact ? "chips" : "column");
+                const frame = makeFrame(sticks, {compact: compact});
+                frame.width = compact ? 640 : 2 * Theme.pageMargin + Theme.homeRailWidth;
+                waitForRendering(frame);
+                const rail = frame.rail;
+                const row = findChild(rail, "railComputer:playFolder");
+                verify(row !== null, what);
+                compare(row.visible, true, what);
+                compare(text(row).text, "Play Music From a Folder");
+                compare(text(row).truncated, false, what + ": the name is not cut");
+                verify(row.x + row.width <= rail.width, what + ": inside the rail");
+                verify(row.y > findChild(rail, "railGroup:maintain").y, what + ": below the tools");
+                const computerSpy = createTemporaryObject(spyComponent, testCase,
+                    {target: rail, signalName: "computerActivated"});
+                const groupSpy = createTemporaryObject(spyComponent, testCase, {target: rail, signalName: "groupActivated"});
+                mouseClick(row);
+                compare(computerSpy.count, 1, what);
+                compare(computerSpy.signalArguments[0][0], entry.key);
+                compare(groupSpy.count, 0, what + ": no group is chosen by it");
+                compare(row.selected, false);
+            }
+        }
+        compare(entry.description, "Listen to the music on this computer. Nothing in the folder is changed.");
+    }
+
     // The column: every entry the rail's full width, one under the other,
     // the sticks above the tools, and every line of text on one inset.
     function test_theColumnForm() {
@@ -301,7 +333,8 @@ TestCase {
         const rail = frame.rail;
         compare(rail.implicitWidth, Theme.scaled(200));
         const names = ["railSticksLabel", "railStick:/media/MAIN", "railStick:/media/CARD", "railStick:/dev/sdc1",
-                       "railToolsLabel", "railGroup:explore", "railGroup:sync", "railGroup:backup", "railGroup:maintain"];
+                       "railToolsLabel", "railGroup:explore", "railGroup:sync", "railGroup:backup", "railGroup:maintain",
+                       "railComputerLabel", "railComputer:playFolder"];
         let lastBottom = -1;
         for (const name of names) {
             const item = findChild(rail, name);
@@ -320,6 +353,8 @@ TestCase {
         compare(stickIcon.mapToItem(rail, 0, 0).x, labelInset, "a stick's icon starts on the text line");
         const toolRow = text(findChild(rail, "railGroup:sync")).parent;
         compare(toolRow.mapToItem(rail, 0, 0).x, labelInset, "a tool's icon starts on the text line");
+        const computerRow = text(findChild(rail, "railComputer:playFolder")).parent;
+        compare(computerRow.mapToItem(rail, 0, 0).x, labelInset, "this computer's entry starts on the text line");
         verify(rail.implicitHeight > 0);
         compare(rail.implicitHeight, lastBottom);
     }
@@ -417,7 +452,7 @@ TestCase {
         compare(none.visible, true);
     }
 
-    // Tab reaches the sticks, then the tools. Up and Down move a cursor
+    // Tab reaches the sticks, then the tools, then this computer. Up and Down move a cursor
     // that starts on the selected entry and stops at the ends; Enter and
     // Space activate what is under it.
     function test_keyboard() {
@@ -458,6 +493,16 @@ TestCase {
         keyClick(Qt.Key_Enter);
         compare(groupSpy.count, 1);
         compare(groupSpy.signalArguments[0][0], "backup");
+        // The third section, and back.
+        const computerSpy = createTemporaryObject(spyComponent, testCase, {target: rail, signalName: "computerActivated"});
+        keyClick(Qt.Key_Tab);
+        verify(findChild(rail, "railComputerKeys").activeFocus, "Tab goes from the tools to this computer");
+        compare(findChild(findChild(rail, "railComputer:playFolder"), "railCursor").visible, true);
+        keyClick(Qt.Key_Return);
+        compare(computerSpy.count, 1);
+        keyClick(Qt.Key_Backtab);
+        verify(toolKeys.activeFocus);
+        toolKeys.cursor = 2;
         // Left and Right belong to the chip grid only.
         keyClick(Qt.Key_Right);
         compare(toolKeys.cursor, 2);

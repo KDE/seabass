@@ -1195,6 +1195,7 @@ ApplicationWindow {
                 rekordboxPath: rekordboxPath,
                 enginePath: enginePath,
             })
+            onPlayFolderRequested: (folderPath) => stackView.push(folderPlayerPageComponent, {folderPath: folderPath})
             onPlaylistDiffRequested: (stickLabel, rekordboxPath, enginePath) => stackView.push(playlistDiffPageComponent, {
                 stickLabel: stickLabel,
                 rekordboxPath: rekordboxPath,
@@ -1331,6 +1332,14 @@ ApplicationWindow {
         id: formatUsbPageComponent
         FormatUsbPage {
             controller: FormatUsbController {}
+        }
+    }
+
+    Component {
+        id: folderPlayerPageComponent
+        FolderPlayerPage {
+            playbackController: playbackCtrl
+            appSettingsController: appSettingsCtrl
         }
     }
 

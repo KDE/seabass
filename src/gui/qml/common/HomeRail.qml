@@ -68,9 +68,13 @@ FocusScope {
     // The small eject glyph a mounted stick's row shows under the pointer.
     signal stickEjectRequested(string devicePath)
     signal groupActivated(string group)
+    // One of the entries for this computer: a thing to do, not a group to
+    // select, so it is never drawn as selected.
+    signal computerActivated(string key)
 
     // The tool groups, shared with the page (HomeModel.js).
     readonly property var groups: HomeModel.groups()
+    readonly property var computerEntries: HomeModel.computerEntries()
 
     implicitWidth: Theme.homeRailWidth
     implicitHeight: flow.implicitHeight
@@ -315,6 +319,43 @@ FocusScope {
                 onActivated: root.groupActivated(groupEntry.modelData.key)
             }
         }
+
+        TableHeaderLabel {
+            objectName: "railComputerLabel"
+            label: "This computer"
+            width: flow.width
+            leftPadding: Theme.crumbTextInset
+            topPadding: Theme.sectionSpacing
+            bottomPadding: Theme.tightSpacing
+        }
+
+        Repeater {
+            id: computerRepeater
+            model: root.computerEntries
+
+            delegate: RailEntry {
+                id: computerEntry
+                required property int index
+                required property var modelData
+                objectName: "railComputer:" + modelData.key
+                compact: root.compact
+                // Alone on its line, so a chip may be wider than its column
+                // rather than cut its name; it does not count for
+                // widestChip either, or it would cost the others their
+                // second column.
+                columnWidth: root.compact
+                    ? Math.min(flow.width, Math.max(root.chipWidth, Math.ceil(computerEntry.implicitWidth)))
+                    : flow.width
+                text: modelData.name
+                iconName: modelData.icon
+                // The sticks' size: at the tools' the name is a hair too
+                // long for the column.
+                fontSize: Theme.fontSmall
+                verticalPadding: Theme.crumbTextInset
+                hasCursor: computerKeys.activeFocus && computerKeys.cursor === index
+                onActivated: root.computerActivated(computerEntry.modelData.key)
+            }
+        }
     }
 
     // Above the flow, at its origin, so a stand-in lands exactly where the
@@ -355,8 +396,8 @@ FocusScope {
     // ---- keyboard ---------------------------------------------------
     //
     // Each section is one tab stop: Tab reaches the sticks, then the
-    // tools, then whatever follows the rail (the cards). Up and Down
-    // move a cursor a row within the focused section, and Enter or Space
+    // tools, then this computer's, then whatever follows the rail (the
+    // cards). Up and Down move a cursor a row within the focused section, and Enter or Space
     // activates the entry under it, exactly as a click would. In the
     // chip grid, Left and Right move between the columns of a row. The
     // cursor starts on the selected entry.
@@ -433,6 +474,14 @@ FocusScope {
         count: root.groups.length
         onFocusEntered: cursor = Math.max(0, root.groupIndex(root.selectedGroup))
         onActivate: (index) => root.groupActivated(root.groups[index].key)
+    }
+
+    SectionKeys {
+        id: computerKeys
+        objectName: "railComputerKeys"
+        activeFocusOnTab: root.computerEntries.length > 0
+        count: root.computerEntries.length
+        onActivate: (index) => root.computerActivated(root.computerEntries[index].key)
     }
 
     // ---- one entry --------------------------------------------------
