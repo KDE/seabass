@@ -608,6 +608,15 @@ int main()
         keyUnread.keyUnread = true;
         assert(collapseCatalogRows({b, keyUnread})[0].keyUnread);
         assert(!collapseCatalogRows({a, b})[0].keyUnread);
+        // #508: so do a comment and a cover one row could not read.
+        Track commentUnread = a;
+        commentUnread.commentUnread = true;
+        assert(collapseCatalogRows({b, commentUnread})[0].commentUnread);
+        assert(!collapseCatalogRows({a, b})[0].commentUnread);
+        Track artworkUnread = a;
+        artworkUnread.artworkUnread = true;
+        assert(collapseCatalogRows({b, artworkUnread})[0].artworkUnread);
+        assert(!collapseCatalogRows({a, b})[0].artworkUnread);
         std::cout << "genre: first non-empty, each row keeps its own, unread kept OK\n";
     }
 
