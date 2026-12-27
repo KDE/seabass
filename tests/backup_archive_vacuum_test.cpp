@@ -2573,11 +2573,15 @@ int main()
             const fs::path staleAt = startsSecond ? second : aside;
             writeFile(staleAt, std::string(6000, 'S'), 1'700'000'000);
             writeAsideRecord(main, staleAt);
-            // The rename fails: m.db becomes a folder that is not empty
-            // once the logs are aside and their eligibility decided.
+            // The rename fails: a folder takes the restored file's
+            // temporary name once the logs are aside and their eligibility
+            // decided. m.db itself stays as it was, so its own log may go
+            // back (#511: not beside a database that changed or cannot be
+            // read; case 48).
             seabass::application::restoreBeforePlacingMainHookForTesting = [&](const fs::path &destination) {
-                fs::remove(destination);
-                writeFile(destination / "in-the-way" / "keep.txt", "x", 1'700'000'000);
+                const fs::path temp(seabass::pathToUtf8(destination) + ".seabass-restore-tmp");
+                fs::remove(temp);
+                fs::create_directory(temp);
             };
             const auto summary = overlayRestore(mineZip, target);
             seabass::application::restoreBeforePlacingMainHookForTesting = nullptr;
@@ -2835,6 +2839,119 @@ int main()
         }
         std::cout << "case 47 (the restore-aside record's line 3 is the mtime as a Unix second, fractional "
                      "included) OK\n";
+    }
+
+    // ---- Placing fails: a log goes back only beside the database it was moved from (#511) ----
+    // The restored m.db cannot be put in place, so the log this run moved
+    // aside is put back. Not when another program wrote m.db meanwhile, or
+    // when m.db cannot be read to tell: SQLite would call the database
+    // damaged, or play the old changes into it. It is kept aside then, its
+    // record with it, and the error says so. The write keeps size and time,
+    // as on FAT where times go in 2 s steps: only the content tells.
+    {
+        const fs::path dir = root / "putbackcheck";
+        const fs::path mine = dir / "mine";
+        makeCheckpointedWalStick(mine);
+        const fs::path mineZip = dir / "MINE.zip";
+        assert(seabass::application::BackupStick::execute(backupOptionsFor(mine, mineZip)).status
+               == seabass::application::BackupOutcomeStatus::Complete);
+        enum class Meanwhile
+        {
+            Nothing,
+            WrittenByAnother,
+            Unreadable,
+        };
+        int checked = 0;
+        for (const std::string suffix : {"-wal", "-journal"}) {
+            for (const Meanwhile meanwhile : {Meanwhile::Nothing, Meanwhile::WrittenByAnother, Meanwhile::Unreadable}) {
+                const std::string label = suffix
+                                          + (meanwhile == Meanwhile::Nothing            ? " unchanged"
+                                             : meanwhile == Meanwhile::WrittenByAnother ? " written by another program"
+                                                                                        : " unreadable");
+                const fs::path target = dir / ("t" + std::to_string(checked++));
+                const fs::path main = target / "Engine Library" / "Database2" / "m.db";
+                if (suffix == "-wal") {
+                    makeWalWithCommitsInLog(main);
+                } else {
+                    const auto [hotMain, hotJournal] = makeHotJournalPair(dir / ("hot" + std::to_string(checked)));
+                    fs::create_directories(main.parent_path());
+                    fs::copy_file(hotMain, main);
+                    fs::copy_file(hotJournal, fs::path(seabass::pathToUtf8(main) + "-journal"));
+                }
+                const fs::path log(seabass::pathToUtf8(main) + suffix);
+                const fs::path aside(seabass::pathToUtf8(log) + ".seabass-restore-aside");
+                const fs::path record(seabass::pathToUtf8(aside) + ".main");
+                const std::string logBytes = readFile(log);
+                std::string theirs;
+                seabass::application::restoreBeforePlacingMainHookForTesting = [&](const fs::path &destination) {
+                    // The log is aside by now, with its record.
+                    assert(fs::exists(aside) && fs::exists(record) && !fs::exists(log));
+                    if (meanwhile == Meanwhile::Unreadable) {
+                        // A folder in place of m.db: the rename fails, and
+                        // m.db cannot be read.
+                        fs::remove(destination);
+                        writeFile(destination / "in-the-way" / "keep.txt", "x", 1'700'000'000);
+                        return;
+                    }
+                    // A folder at the restored file's temporary name: the
+                    // rename fails, and m.db stays where it is.
+                    const fs::path temp(seabass::pathToUtf8(destination) + ".seabass-restore-tmp");
+                    fs::remove(temp);
+                    fs::create_directory(temp);
+                    if (meanwhile == Meanwhile::WrittenByAnother) {
+                        // Another program writes one page of m.db in
+                        // place: same size, same time.
+                        const auto time = fs::last_write_time(destination);
+                        std::string bytes = readFile(destination);
+                        bytes[bytes.size() - 100] = static_cast<char>(bytes[bytes.size() - 100] ^ 0x5a);
+                        {
+                            std::ofstream out(destination, std::ios::binary | std::ios::trunc);
+                            out << bytes;
+                        }
+                        fs::last_write_time(destination, time);
+                        theirs = bytes;
+                    }
+                };
+                const auto summary = overlayRestore(mineZip, target);
+                seabass::application::restoreBeforePlacingMainHookForTesting = nullptr;
+                std::string errors;
+                for (const std::string &e : summary.writeErrors) {
+                    errors += e + " | ";
+                }
+                std::string warnings;
+                for (const std::string &w : summary.warnings) {
+                    warnings += w + " | ";
+                }
+                const std::string logName = "m.db" + suffix;
+                const std::string asideName = logName + ".seabass-restore-aside";
+                const bool logBack = fs::exists(log) && readFile(log) == logBytes;
+                const bool keptWhole = fs::exists(aside) && readFile(aside) == logBytes && fs::exists(record);
+                bool ok = summary.writeErrors.size() == 1;
+                if (meanwhile == Meanwhile::Nothing) {
+                    ok = ok && logBack && !fs::exists(aside) && !fs::exists(record)
+                         && errors.find(logName + " beside it put back") != std::string::npos;
+                } else {
+                    const std::string why = meanwhile == Meanwhile::WrittenByAnother
+                                                ? asideName + " (m.db was written while it was moved aside"
+                                                : asideName + " (m.db could not be read";
+                    ok = ok && !fs::exists(log) && keptWhole && errors.find("kept aside: " + why) != std::string::npos
+                         && errors.find(logName + " beside it put back") == std::string::npos
+                         && errors.find("restore again") != std::string::npos
+                         // Said once, in the error: not again as left by an earlier restore.
+                         && warnings.find(asideName) == std::string::npos;
+                    if (meanwhile == Meanwhile::WrittenByAnother) {
+                        ok = ok && fs::is_regular_file(main) && readFile(main) == theirs;  // as that program left it
+                    }
+                }
+                if (!ok) {
+                    std::cerr << "case 48 (" << label << "): log back " << logBack << ", kept aside whole with its record "
+                              << keptWhole << "; errors: " << errors << " warnings: " << warnings << "\n";
+                }
+                assert(ok);
+            }
+        }
+        std::cout << "case 48 (#511: placing fails; the log goes back only beside an unchanged database; written "
+                     "by another program or unreadable, it is kept aside with its record and the error says so) OK\n";
     }
 
     return 0;
