@@ -1410,6 +1410,13 @@ int main()
             // Their write changes neither the size nor the first bytes.
             const std::string cut = std::string(4096, 'd');
             const std::string theirs = std::string(2048, 'd') + std::string(2048, 't');
+            if (when == When::BeforeAsked) {
+                // At the start of a time step, so the undo waits for more than
+                // a second after their write before it asks who has the file.
+                while (fs::file_time_type::clock::now().time_since_epoch() % std::chrono::seconds(2) > std::chrono::milliseconds(100)) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                }
+            }
             write(db, cut);
             if (when == When::WhilePutBackByName) {
                 write(wal, "wal-after");
@@ -1448,7 +1455,7 @@ int main()
             const QString waiting = QStringLiteral("Making sure that nothing is still writing");
             SaveLoopResult result = runUndoAnd(saved.pioneer, undo({}), waiting, [&] {
                 if (when == When::BeforeAsked) {
-                    writesAndKeepsItOpen(std::chrono::seconds(2));
+                    writesAndKeepsItOpen(std::chrono::milliseconds(500));
                 }
             });
             bool asMeant = false;
