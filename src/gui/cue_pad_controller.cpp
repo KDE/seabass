@@ -714,11 +714,87 @@ int CuePadController::loopTo(int pad) const
     }
     std::vector<int> taken;
     for (int other = 1; other <= Pads; ++other) {
-        if (other != pad && (stagedOn(other) || loopComingFrom(other) != 0)) {
+        // An Add Cue waiting there would leave the loop alone at the save.
+        if (other != pad
+            && (stagedOn(other) || loopComingFrom(other) != 0
+                || (m_session && addCueStagedOn(m_session->pendingIds(), other, m_rows, m_rekordboxPath, m_enginePath)))) {
             taken.push_back(other);
         }
     }
     return firstFreePad(*m_held, pad, taken);
+}
+
+namespace
+{
+
+// "pad 3", "pads 2, 3 or 5".
+QString padsWords(const QList<int> &pads)
+{
+    QStringList numbers;
+    for (const int pad : pads) {
+        numbers << QString::number(pad);
+    }
+    if (numbers.size() == 1) {
+        return QStringLiteral("pad ") + numbers.front();
+    }
+    const QString last = numbers.takeLast();
+    return QStringLiteral("pads %1 or %2").arg(numbers.join(QStringLiteral(", ")), last);
+}
+
+}  // namespace
+
+QString CuePadController::noFreePadText(int pad) const
+{
+    QList<int> here;
+    QList<int> waiting;
+    QList<int> engineLoops;
+    QList<int> tableRows;
+    QList<int> elsewhere;
+    for (int other = 1; other <= Pads; ++other) {
+        if (other == pad || !m_held) {
+            continue;
+        }
+        const PadHeld &held = (*m_held)[static_cast<std::size_t>(other - 1)];
+        PadEdit clear;
+        clear.kind = PadEdit::Kind::Clear;
+        clear.pad = other;
+        if (stagedOn(other) || loopComingFrom(other) != 0
+            || (m_session && addCueStagedOn(m_session->pendingIds(), other, m_rows, m_rekordboxPath, m_enginePath))) {
+            waiting << other;
+        } else if (held.any() && padEditRefusal(clear, held, m_rows).isEmpty()) {
+            here << other;
+        } else if (held.any()) {
+            elsewhere << other;
+        } else if (held.engineLoop) {
+            engineLoops << other;
+        } else if (held.inOneLibraryTable) {
+            tableRows << other;
+        }
+    }
+    QStringList text{QStringLiteral("The loop cannot go to another pad: every other pad holds a cue point in one library at "
+                                    "least.")};
+    if (!here.isEmpty()) {
+        text << QStringLiteral("To free one, clear the hot cue on %1 here.").arg(padsWords(here));
+    }
+    if (!waiting.isEmpty()) {
+        text << QStringLiteral("%1 %2 a change not saved yet: save it first.")
+                    .arg(padsWords(waiting).replace(0, 1, QLatin1Char('P')), waiting.size() == 1 ? QStringLiteral("has") : QStringLiteral("have"));
+    }
+    if (!elsewhere.isEmpty()) {
+        text << QStringLiteral("%1 %2 a loop or a cue point Seabass does not change here: clear it in rekordbox and export "
+                               "the track again.")
+                    .arg(padsWords(elsewhere).replace(0, 1, QLatin1Char('P')), elsewhere.size() == 1 ? QStringLiteral("holds") : QStringLiteral("hold"));
+    }
+    if (!engineLoops.isEmpty()) {
+        text << QStringLiteral("%1 %2 only a loop in Engine DJ: clear it on the player or in Engine DJ.")
+                    .arg(padsWords(engineLoops).replace(0, 1, QLatin1Char('P')), engineLoops.size() == 1 ? QStringLiteral("holds") : QStringLiteral("hold"));
+    }
+    if (!tableRows.isEmpty()) {
+        text << QStringLiteral("%1 %2 a cue point only in OneLibrary's cue table: export the track again from rekordbox.")
+                    .arg(padsWords(tableRows).replace(0, 1, QLatin1Char('P')), tableRows.size() == 1 ? QStringLiteral("has") : QStringLiteral("have"));
+    }
+    text << QStringLiteral("Or keep one of the two.");
+    return text.join(QLatin1Char(' '));
 }
 
 QVariantMap CuePadController::padMap(int pad) const
@@ -766,6 +842,10 @@ QVariantMap CuePadController::padMap(int pad) const
             if (cue && sayNames) {
                 libraries.last() += QStringLiteral(", ") + nameText(pad, *cue);
             }
+            // Engine keeps a loop beside the pad's cue (#516).
+            if (library.format == "engine" && held.engineLoop) {
+                libraries.last() += QStringLiteral(", loop at ") + placeText(held.engineLoop->positionMs);
+            }
             lacking = lacking || !cue;
             if (cue) {
                 differs = differs || std::abs(first.value_or(cue->positionMs) - cue->positionMs) > OnePlaceWithinMs;
@@ -778,12 +858,23 @@ QVariantMap CuePadController::padMap(int pad) const
         differs = first && (differs || lacking) && is.state != QLatin1String("loop")
             && (!change || change->staged().edit.kind == PadEdit::Kind::Label || change->staged().edit.kind == PadEdit::Kind::Move);
     }
-    // A cue only staged: taking it back leaves none.
-    // A hot cue and a loop on the pad (#516), and what can become of them.
+    // A hot cue and a loop on the pad (#516), and what can become of them:
+    // each choice with why it is not offered, empty where it is.
     const std::optional<CueAndLoop> both = m_held ? cueAndLoopOn((*m_held)[static_cast<std::size_t>(pad - 1)]) : std::nullopt;
     const int to = both ? loopTo(pad) : 0;
+    const auto choiceRefusal = [&](PadEdit::Kind kind) {
+        if (!both || (kind == PadEdit::Kind::MoveLoop && to == 0)) {
+            return QString();
+        }
+        PadEdit edit;
+        edit.kind = kind;
+        edit.pad = pad;
+        edit.toPad = to;
+        return padEditRefusal(edit, (*m_held)[static_cast<std::size_t>(pad - 1)], m_rows);
+    };
     const int from = loopComingFrom(pad);
     const QString id = CuePadChange::idFor(pad, m_file.toStdString());
+    // A cue only staged: taking it back leaves none.
     const bool isNew = change && change->staged().edit.kind == PadEdit::Kind::Set && m_held
         && !(*m_held)[static_cast<std::size_t>(pad - 1)].any() && editOf(m_saved, id, m_file.toStdString()) == m_saved.end();
     return {{QStringLiteral("pad"), pad},
@@ -810,11 +901,10 @@ QVariantMap CuePadController::padMap(int pad) const
             {QStringLiteral("pairText"), both ? pairWords(pad, *both) : QString()},
             {QStringLiteral("canSplit"), both && canEdit() && !change},
             {QStringLiteral("loopTo"), to},
-            {QStringLiteral("noFreeText"),
-             both && to == 0 ? QStringLiteral("The loop cannot go to another pad: every other pad holds a cue point in one "
-                                              "library at least, or has a change not saved yet. Keep one of the two, or "
-                                              "clear another pad first.")
-                             : QString()},
+            {QStringLiteral("moveLoopRefusal"), choiceRefusal(PadEdit::Kind::MoveLoop)},
+            {QStringLiteral("keepHotRefusal"), choiceRefusal(PadEdit::Kind::KeepHot)},
+            {QStringLiteral("keepLoopRefusal"), choiceRefusal(PadEdit::Kind::KeepLoop)},
+            {QStringLiteral("noFreeText"), both && to == 0 ? noFreePadText(pad) : QString()},
             {QStringLiteral("leftAlone"), leftAlone == m_leftAlone.end() ? QString() : leftAlone->second}};
 }
 

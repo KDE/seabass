@@ -66,8 +66,9 @@ struct PadHeld
     bool mp3TimesCorrected = domain::MatchingPolicy::correctMp3CueTiming();
 
     bool any() const { return rekordbox.any() || oneLibrary.any() || engine; }
-    // Nothing on the pad in any library, an Engine loop neither.
-    bool isFree() const { return !any() && !engineLoop; }
+    // Nothing on the pad in any library: neither an Engine loop nor a row in
+    // OneLibrary's cue table, which the bar does not show.
+    bool isFree() const { return !any() && !engineLoop && !inOneLibraryTable; }
 };
 
 // Whether a PadEdit splits a pad that holds a hot cue and a loop (#516).
@@ -76,7 +77,10 @@ bool splitsPad(PadEdit::Kind kind);
 // What a pad holds where it holds a hot cue and a loop in a rekordbox
 // library (#516): each as the first library has it, newer players' list
 // first. Nothing unless every rekordbox library that has anything on the pad
-// has the two and nothing else (PadInLists::cueAndLoop()).
+// has the two and nothing else (PadInLists::cueAndLoop()), each list at one
+// place for each (a loop's end too), and newer players' list among them: a
+// pair only in the older list is not split there, as the cue reader keeps one
+// of its entries per pad. Engine is not asked here: padEditRefusal() does.
 struct CueAndLoop
 {
     domain::CuePoint hot;
@@ -85,7 +89,8 @@ struct CueAndLoop
 std::optional<CueAndLoop> cueAndLoopOn(const PadHeld &held);
 
 // The pad a loop of pad `pad` can go to: the first that is free in every
-// library (PadHeld::isFree()), and not in `taken`; 0 for none.
+// library (PadHeld::isFree()), and not in `taken`; 0 for none
+// (domain::firstFreePad()).
 int firstFreePad(const std::array<PadHeld, 8> &held, int pad, const std::vector<int> &taken = {});
 
 // Whether the setting for MP3 cue timing changed since `held` was read, for a

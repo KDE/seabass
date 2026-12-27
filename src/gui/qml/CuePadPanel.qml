@@ -134,7 +134,7 @@ PanelPopup {
     // No opening animation (Fluent's clips it).
     enter: Transition {}
     onOpened: (root.usable ? nameField
-               : root.pair && root.pad.canSplit ? (root.pad.loopTo > 0 ? moveLoopButton : keepHotButton)
+               : root.pair && root.pad.canSplit ? ([moveLoopButton, keepHotButton, keepLoopButton].find((b) => b.visible) || root.contentItem)
                : root.pad && root.pad.unsaved ? takeBackButton : root.contentItem).forceActiveFocus()
     onAboutToShow: OpenWaveform.editor = root
     onAboutToHide: {
@@ -197,6 +197,24 @@ PanelPopup {
             visible: root.pair && root.pad.canSplit && text.length > 0
             text: root.pair ? root.pad.noFreeText : ""
         }
+        Note {
+            // Why a choice is not offered: what Engine or OneLibrary's table
+            // has there, each said once.
+            objectName: "cuePadSplitRefusal"
+            visible: root.pair && root.pad.canSplit && text.length > 0
+            text: {
+                if (!root.pair) {
+                    return "";
+                }
+                const said = [];
+                for (const why of [root.pad.moveLoopRefusal, root.pad.keepHotRefusal, root.pad.keepLoopRefusal]) {
+                    if (why && why.length > 0 && !said.includes(why)) {
+                        said.push(why);
+                    }
+                }
+                return said.map((why) => why.charAt(0).toUpperCase() + why.slice(1)).join("\n");
+            }
+        }
         Flow {
             objectName: "cuePadSplit"
             Layout.fillWidth: true
@@ -205,7 +223,7 @@ PanelPopup {
             Button {
                 id: moveLoopButton
                 objectName: "cuePadMoveLoop"
-                visible: root.pair && root.pad.loopTo > 0
+                visible: root.pair && root.pad.loopTo > 0 && !root.pad.moveLoopRefusal
                 // The one that loses nothing.
                 highlighted: true
                 text: root.pair ? "Move the Loop to Pad " + root.pad.loopTo : ""
@@ -216,6 +234,7 @@ PanelPopup {
             Button {
                 id: keepHotButton
                 objectName: "cuePadKeepHot"
+                visible: root.pair && !root.pad.keepHotRefusal
                 text: "Keep Only the Hot Cue"
                 onClicked: root.act(() => root.splitAsked("hot"))
                 Keys.onReturnPressed: keepHotButton.clicked()
@@ -224,6 +243,7 @@ PanelPopup {
             Button {
                 id: keepLoopButton
                 objectName: "cuePadKeepLoop"
+                visible: root.pair && !root.pad.keepLoopRefusal
                 text: "Keep Only the Loop"
                 onClicked: root.act(() => root.splitAsked("loop"))
                 Keys.onReturnPressed: keepLoopButton.clicked()

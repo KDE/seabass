@@ -16,6 +16,7 @@
 
 #include "application/path_key.hpp"
 #include "domain/local_restore.hpp"
+#include "domain/onelibrary_cue_table.hpp"
 #include "gui/edit/changes/add_cue_change.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/cue_origins_save.hpp"
@@ -92,7 +93,7 @@ QString changedSince(int pad, const QString &library)
     return QStringLiteral("hot cue %1 in %2 is not what it was when you made this change. ").arg(pad).arg(library) + redo();
 }
 
-// Leaving a track once in a library that lists it several times.
+// The pad a loop was to go to is not free any more (#516).
 QString padTakenSince(int pad, const QString &library)
 {
     return QStringLiteral("%1 has a cue point on pad %2 now, where the loop was to go. Open Browse Library again, look at the "
@@ -101,6 +102,7 @@ QString padTakenSince(int pad, const QString &library)
         .arg(pad);
 }
 
+// Leaving a track once in a library that lists it several times.
 QString onceIn(const std::string &format)
 {
     return format == "engine"
@@ -163,13 +165,70 @@ QString rowsRefusal(const TrackRows &rows)
     return {};
 }
 
+// "1:02.5".
+QString tenthsText(double ms)
+{
+    const long long tenths = std::llround(ms / 100.0);
+    return QStringLiteral("%1:%2").arg(tenths / 600).arg(static_cast<double>(tenths % 600) / 10.0, 4, 'f', 1, QLatin1Char('0'));
+}
+
 // "a hot cue at 1:02.5".
 QString cueWords(const CuePoint &cue)
 {
-    const long long tenths = std::llround(cue.positionMs / 100.0);
-    return QStringLiteral("%1 at %2:%3").arg(cue.isLoop ? QStringLiteral("a loop") : QStringLiteral("a hot cue"))
-        .arg(tenths / 600)
-        .arg(static_cast<double>(tenths % 600) / 10.0, 4, 'f', 1, QLatin1Char('0'));
+    return QStringLiteral("%1 at %2").arg(cue.isLoop ? QStringLiteral("a loop") : QStringLiteral("a hot cue"),
+                                          tenthsText(cue.positionMs));
+}
+
+// "a loop from 0:05.1 to 0:09.0", or cueWords() for a cue: where two loops
+// start alike, their ends tell them apart.
+QString placeWords(const CuePoint &cue)
+{
+    return cue.isLoop ? QStringLiteral("a loop from %1 to %2").arg(tenthsText(cue.positionMs), tenthsText(cue.loopEndMs))
+                      : cueWords(cue);
+}
+
+// One cue in two libraries: as far apart as the reader takes for one cue, a
+// loop's end too. Its name and colour never decide.
+bool sameCueOnPad(const CuePoint &a, const CuePoint &b)
+{
+    constexpr double Within = domain::LocalRestorePlanner::PositionToleranceMs;
+    return a.isLoop == b.isLoop && std::abs(a.positionMs - b.positionMs) <= Within
+        && (!a.isLoop || std::abs(a.loopEndMs - b.loopEndMs) <= Within);
+}
+
+// Why a choice for a pair (#516) would lose what Engine has on the pad: what
+// it moves or takes away there must be the one named, and a "Keep Only" must
+// find the one it keeps where Engine has anything on the pad. Nothing when
+// it would not.
+QString engineSplitRefusal(const PadEdit &edit, const PadHeld &held, const CueAndLoop &both)
+{
+    const QString engine = formatLabel("engine");
+    const auto other = [&](const CuePoint &cue) {
+        return QStringLiteral("%1 has %2 on pad %3, another one than DeviceLibrary and OneLibrary have. Sync the track "
+                              "first, then choose again.")
+            .arg(engine, placeWords(cue), QString::number(edit.pad));
+    };
+    const std::optional<CuePoint> &hot = held.engine;
+    const std::optional<CuePoint> &loop = held.engineLoop;
+    // The loop moved or taken away there, and a hot cue taken away or kept.
+    const bool loopTouched = edit.kind != PadEdit::Kind::KeepLoop || hot;
+    if (loop && loopTouched && !sameCueOnPad(*loop, both.loop)) {
+        return other(*loop);
+    }
+    if (edit.kind != PadEdit::Kind::MoveLoop && hot && !sameCueOnPad(*hot, both.hot)) {
+        return other(*hot);
+    }
+    if (edit.kind == PadEdit::Kind::KeepLoop && hot && !loop) {
+        return QStringLiteral("%1 has only the hot cue on pad %2, at %3, and no loop: keeping only the loop would leave pad %2 "
+                              "empty there. Move the loop instead, or Sync the track first.")
+            .arg(engine, QString::number(edit.pad), tenthsText(hot->positionMs));
+    }
+    if (edit.kind == PadEdit::Kind::KeepHot && loop && !hot) {
+        return QStringLiteral("%1 has only the loop on pad %2, %3, and no hot cue: keeping only the hot cue would leave pad %2 "
+                              "empty there. Move the loop instead, or Sync the track first.")
+            .arg(engine, QString::number(edit.pad), placeWords(*loop));
+    }
+    return {};
 }
 
 }  // namespace
@@ -187,6 +246,18 @@ namespace
 // have there.
 QString listsRefusal(int pad, const QString &library, const rb::PadInLists &held)
 {
+    if (held.cueAndLoop() && !held.newer) {
+        return QStringLiteral("%1 has a hot cue and a loop on pad %2 only in the list older players read, and Seabass cannot "
+                              "separate them there. Export the track again from rekordbox, then make the change again.")
+            .arg(library)
+            .arg(pad);
+    }
+    if (held.twice && !held.twiceOfAKind) {
+        return QStringLiteral("%1 has a hot cue and a loop on pad %2, and the other libraries do not have the same two there. "
+                              "Export the track again from rekordbox, then make the change again.")
+            .arg(library)
+            .arg(pad);
+    }
     if (held.twice) {
         return QStringLiteral("%1 has more than one hot cue %2 for it, and Seabass cannot tell which one a player shows. "
                               "Export the track again from rekordbox, then make the change again.")
@@ -208,6 +279,39 @@ QString listsRefusal(int pad, const QString &library, const rb::PadInLists &held
         return QStringLiteral("pad %1 holds a loop in %2, and Seabass does not change loops here yet. Choose another pad.")
             .arg(pad)
             .arg(library);
+    }
+    return {};
+}
+
+// Why OneLibrary's cue table does not let a pair (#516) be split as asked:
+// two hot cues or two loops on the pad, the row that goes or moves at
+// another place than the one named, or a row on the pad the loop goes to.
+QString cueTableRefusal(const std::vector<domain::CueTableEntry> &table, const PadEdit &edit, const CueAndLoop &named)
+{
+    const QString again = QStringLiteral("Export the track again from rekordbox, then make the change again.");
+    std::vector<CuePoint> hot;
+    std::vector<CuePoint> loops;
+    for (const domain::CueTableEntry &entry : table) {
+        if (edit.kind == PadEdit::Kind::MoveLoop && entry.kind == edit.toPad) {
+            return padTakenSince(edit.toPad, formatLabel("onelibrary"));
+        }
+        if (entry.kind == edit.pad && entry.understood()) {
+            (entry.cue.isLoop ? loops : hot).push_back(entry.cue);
+        }
+    }
+    if (hot.size() > 1 || loops.size() > 1) {
+        return QStringLiteral("OneLibrary's cue table has two %1 on pad %2, and Seabass cannot tell which one goes. ")
+                   .arg(hot.size() > 1 ? QStringLiteral("hot cues") : QStringLiteral("loops"))
+                   .arg(edit.pad)
+            + again;
+    }
+    const bool loopGoes = edit.kind != PadEdit::Kind::KeepLoop;
+    const std::vector<CuePoint> &goes = loopGoes ? loops : hot;
+    const CuePoint &meant = loopGoes ? named.loop : named.hot;
+    if (!goes.empty() && !sameCueOnPad(goes.front(), meant)) {
+        return QStringLiteral("OneLibrary's cue table has %1 on pad %2, where its analysis file has %3. ")
+                   .arg(placeWords(goes.front()), QString::number(edit.pad), placeWords(meant))
+            + again;
     }
     return {};
 }
@@ -321,6 +425,9 @@ QString padEditRefusal(const PadEdit &edit, const PadHeld &held, const TrackRows
         if (edit.kind == PadEdit::Kind::MoveLoop && (edit.toPad < 1 || edit.toPad > Pads || edit.toPad == edit.pad)) {
             return QStringLiteral("the loop can only go to another of the pads 1 to %1. Choose one of them.").arg(Pads);
         }
+        if (rows.engine.state == State::Listed) {
+            return engineSplitRefusal(edit, held, *both);
+        }
         return {};
     }
     if (both) {
@@ -419,6 +526,15 @@ TrackPads readTrackPads(const QString &pioneerRoot, const QString &enginePath, c
             }
             if (!lists("onelibrary", analysis, &PadHeld::oneLibrary)) {
                 return out;
+            }
+            // A pad its cue table has a row on is not free (#516), whatever
+            // the analysis file holds.
+            for (const std::int64_t id : rows.oneLibrary.ids) {
+                for (const domain::CueTableEntry &entry : writer->cueTableOf(id)) {
+                    if (entry.kind >= 1 && entry.kind <= Pads) {
+                        held[static_cast<std::size_t>(entry.kind - 1)].inOneLibraryTable = true;
+                    }
+                }
             }
         }
         if (rows.engine.state == State::Listed) {
@@ -827,6 +943,16 @@ QString CuePadChange::plan(SaveContext &ctx, Plan &plan) const
             const auto there = rb::hotCuePadOf(pioneer, library.row.analysisFile, m_edit.toPad);
             if (!there || there->any() || there->twice) {
                 return padTakenSince(m_edit.toPad, formatLabel(library.row.format));
+            }
+        }
+        // OneLibrary's cue table, asked here and not while writing: what it
+        // has on the pads leaves this track alone, with its own reason.
+        if (splits && library.row.format == "onelibrary") {
+            const CueAndLoop named = *cueAndLoopOn(m_held);
+            for (const std::int64_t id : plan.oneLibraryWriter->contentIdsWithAnalysisOf(std::stoll(library.row.sourceId))) {
+                if (const QString why = cueTableRefusal(plan.oneLibraryWriter->cueTableOf(id), m_edit, named); !why.isEmpty()) {
+                    return why;
+                }
             }
         }
         library.now = *cues;

@@ -135,6 +135,7 @@ RowLayout {
                      chosenColor: "", known: false, isNew: !!held && held.isNew === true, canEdit: false, differs: false, unsaved: !!held && held.unsaved === true,
                      change: (held && held.change) || "", libraries: [], refusal: "",
                      pair: false, pairText: "", canSplit: false, loopTo: 0, noFreeText: "",
+                     moveLoopRefusal: "", keepHotRefusal: "", keepLoopRefusal: "",
                      leftAlone: (held && held.leftAlone) || "", inPlayer: cue !== undefined,
                      // The pads are of cues; Engine keeps loops beside them.
                      loopBeside: !!held && held.state !== "loop" && !!cue && cue.isLoop === true};
@@ -154,6 +155,9 @@ RowLayout {
             pad.canSplit = held.canSplit === true;
             pad.loopTo = held.loopTo || 0;
             pad.noFreeText = held.noFreeText || "";
+            pad.moveLoopRefusal = held.moveLoopRefusal || "";
+            pad.keepHotRefusal = held.keepHotRefusal || "";
+            pad.keepLoopRefusal = held.keepLoopRefusal || "";
             return pad;
         }
         // The stick is not read: the player's cue is shown while it is read,

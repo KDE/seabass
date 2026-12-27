@@ -317,11 +317,10 @@ public:
     // (#516), as RekordboxCueWriter::splitHotCuePad() has it: the analysis
     // file's entries, and in the cue table the loop's row taken to pad
     // `toPad` (its cue_id and bank list links kept), or the row of the one
-    // that goes taken away with its links. A row on `toPad`, which the
-    // analysis files do not hold, goes with its links, as in
-    // writeHotCuePadForContents(); a link that goes is noted. No other row is
-    // touched. Throws, writing nothing, for a table with two hot cues or two
-    // loops on the pad.
+    // that goes taken away with its links. No other row is touched. Throws,
+    // writing nothing, for a table with two hot cues or two loops on the pad,
+    // and for a `toPad` it has a row on: the caller asks all of these first
+    // (CuePadChange::plan()), so the save leaves the track alone instead.
     void splitHotCuePadForContents(const std::vector<int64_t> &contentIds, int pad,
                                    rekordbox::RekordboxCueWriter::PadSplit split, int toPad = 0);
 
@@ -371,7 +370,8 @@ public:
     // check uses (domain::cueListsRead()).
     // Reads only, through the write connection, without the whole-file
     // staleness check: a save asking this per row would read the database
-    // once per row. removeCueRows() checks before it writes.
+    // once per row. removeCueRows() checks before it writes. cueTableOf()
+    // also answers a writer that only looks (lookingAt()), from its copy.
     std::vector<domain::CueTableEntry> cueTableOf(int64_t contentId);
     std::optional<std::vector<domain::CuePoint>> analysisFileCuesOf(int64_t contentId);
     // The audio file path the row stores ("/Contents/..."), as stored;

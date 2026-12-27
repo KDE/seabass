@@ -1812,10 +1812,6 @@ void OneLibraryCueWriter::splitPadRows(SqlCipherDb &db, const std::vector<int64_
     {
         std::optional<int64_t> hot;  // cue_ids
         std::optional<int64_t> loop;
-        // Rows on the pad the loop goes to, which the analysis files do not
-        // hold (they were checked free): they go, as writePadRows() lets a
-        // row go that the files do not have.
-        std::vector<int64_t> onToPad;
         std::map<int64_t, std::string> placeOf;  // cue_id -> "pad B at 1:07.751"
         int64_t rows = 0;
     };
@@ -1824,11 +1820,11 @@ void OneLibraryCueWriter::splitPadRows(SqlCipherDb &db, const std::vector<int64_
         Table &table = before[contentId];
         for (const domain::CueTableEntry &entry : readCueTable(db, contentId)) {
             ++table.rows;
+            // Asked before the save (CuePadChange::plan()): a row there
+            // now came in between, and nothing of it goes unseen.
             if (split == Split::MoveLoop && entry.kind == toPad) {
-                table.onToPad.push_back(entry.cueId);
-                table.placeOf[entry.cueId] =
-                    entry.understood() ? domain::describeCuePlaces({entry.cue}) : "a cue of kind " + std::to_string(entry.kind);
-                continue;
+                throw std::runtime_error("onelibrary: content row " + std::to_string(contentId) + " has a cue on hot cue "
+                                         + std::to_string(toPad) + " already");
             }
             if (entry.kind != pad) {
                 continue;
@@ -1860,9 +1856,6 @@ void OneLibraryCueWriter::splitPadRows(SqlCipherDb &db, const std::vector<int64_
         };
         for (const auto &[contentId, table] : before) {
             if (split == Split::MoveLoop) {
-                for (const int64_t cueId : table.onToPad) {
-                    drop(table, cueId);
-                }
                 if (table.loop) {
                     SqlCipherStatement update(db, "UPDATE cue SET kind = ? WHERE cue_id = ?");
                     update.bindInt64(1, toPad);
@@ -1906,8 +1899,7 @@ void OneLibraryCueWriter::splitPadRows(SqlCipherDb &db, const std::vector<int64_
                 }
             }
             const bool removed = split != Split::MoveLoop && (split == Split::KeepHot ? table.loop : table.hot);
-            const auto gone = static_cast<int64_t>(table.onToPad.size()) + (removed ? 1 : 0);
-            if (!asMeant || count != table.rows - gone) {
+            if (!asMeant || count != table.rows - (removed ? 1 : 0)) {
                 throw std::runtime_error("onelibrary: post-write verification failed, content row " + std::to_string(contentId)
                                          + " does not hold hot cue " + std::to_string(pad) + " as written");
             }
@@ -2001,7 +1993,7 @@ void OneLibraryCueWriter::removeCueRows(const std::vector<std::pair<int64_t, int
 
 std::vector<domain::CueTableEntry> OneLibraryCueWriter::cueTableOf(int64_t contentId)
 {
-    return readCueTable(writeConnection(), contentId);
+    return readCueTable(askConnection(), contentId);
 }
 
 std::vector<int64_t> OneLibraryCueWriter::contentIdsNamingAnalysisSet(const std::string &analyzePath)

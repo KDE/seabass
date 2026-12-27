@@ -210,6 +210,9 @@ private:
     int loopTo(int pad) const;
     // The pad a staged MoveLoop of another pad takes; 0 for none.
     int loopComingFrom(int pad) const;
+    // Why the loop of pad `pad` has no pad to go to, and which pads can be
+    // freed where: some look free in the bar and are not (#516).
+    QString noFreePadText(int pad) const;
     // The edits staged in the session, as it has them now.
     void takeStaged();
     void tellPlayer();

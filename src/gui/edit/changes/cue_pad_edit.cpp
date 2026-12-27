@@ -13,6 +13,7 @@
 #include "domain/cue_origins.hpp"
 #include "domain/local_restore.hpp"
 #include "domain/engine_pad_colours.hpp"
+#include "domain/free_pad.hpp"
 #include "domain/mp3_lead_in.hpp"
 #include "infrastructure/engine/engine_cue_label.hpp"
 
@@ -182,7 +183,7 @@ std::optional<CueAndLoop> cueAndLoopOn(const PadHeld &held)
         if (!lists->any() && !lists->twice) {
             continue;
         }
-        if (!lists->cueAndLoop()) {
+        if (!lists->cueAndLoop() || !lists->newer) {
             return std::nullopt;
         }
         for (const auto &[hot, loop] : {std::pair{&lists->newer, &lists->newerLoop}, std::pair{&lists->older, &lists->olderLoop}}) {
@@ -198,7 +199,8 @@ std::optional<CueAndLoop> cueAndLoopOn(const PadHeld &held)
             // two lists).
             constexpr double Within = domain::LocalRestorePlanner::PositionToleranceMs;
             if (std::abs((*hot)->positionMs - found->hot.positionMs) > Within
-                || std::abs((*loop)->positionMs - found->loop.positionMs) > Within) {
+                || std::abs((*loop)->positionMs - found->loop.positionMs) > Within
+                || std::abs((*loop)->loopEndMs - found->loop.loopEndMs) > Within) {
                 return std::nullopt;
             }
         }
@@ -208,13 +210,12 @@ std::optional<CueAndLoop> cueAndLoopOn(const PadHeld &held)
 
 int firstFreePad(const std::array<PadHeld, 8> &held, int pad, const std::vector<int> &taken)
 {
-    for (int other = 1; other <= static_cast<int>(held.size()); ++other) {
-        if (other != pad && held[static_cast<std::size_t>(other - 1)].isFree()
-            && std::find(taken.begin(), taken.end(), other) == taken.end()) {
-            return other;
-        }
+    std::array<bool, domain::FreePadCount> occupied{};
+    for (int other = 1; other <= domain::FreePadCount; ++other) {
+        occupied[static_cast<std::size_t>(other - 1)] = !held[static_cast<std::size_t>(other - 1)].isFree()
+            || std::find(taken.begin(), taken.end(), other) != taken.end();
     }
-    return 0;
+    return domain::firstFreePad(occupied, pad);
 }
 
 bool mp3TimingChangedSince(const PadHeld &held, const TrackRows &rows)
