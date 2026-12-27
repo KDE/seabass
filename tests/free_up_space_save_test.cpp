@@ -1054,6 +1054,7 @@ int main(int argc, char **argv)
         const int skipped = summary.value("skipped").toInt();
         check(written == (alone ? 0 : 1) && skipped == 1,
               label + "it is counted as left alone: " + std::to_string(written) + " and " + std::to_string(skipped));
+        check(session->lastSkippedIds().isEmpty(), label + "the change is not one that wrote nothing: the list changed");
         check(notes.contains(QStringLiteral("spells an accented letter differently"))
                   && notes.contains(QString::fromUtf8("Cafe\xcc\x81.mp3:")) && notes.contains(QStringLiteral("so it stays")),
               label + "the summary says why and names it: " + notes.toStdString());
