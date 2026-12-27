@@ -317,7 +317,7 @@ void syncOffersNoRemovalCase(const fs::path &fixture, const fs::path &scratch)
         domain::Track own = engine.front();
         own.sourceId = "e-own";
         own.title = "s-engine-own";
-        own.filePath = (stick / "Contents" / "own.mp3").generic_string();
+        own.filePath = pathToGenericUtf8(stick / "Contents" / "own.mp3");
         engine.push_back(std::move(own));
     }
     const domain::Track *lostRow = byTitle(recorded, "s-lost");
