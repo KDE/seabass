@@ -873,7 +873,11 @@ std::vector<domain::Track> KaitaiRekordboxReader::readCatalog(application::Progr
                     track.sourceId = std::to_string(rowTrack->id());
                     track.format = "rekordbox";
                     track.title = textOf([&] { return rowTrack->title(); }, "title", track.namesUnread);
-                    track.filename = textOf([&] { return rowTrack->filename(); }, "file name", track.namesUnread);
+                    // A file name that does not read is the file path's
+                    // last part, filled in below once that is read (#508):
+                    // no name the DJ gave is missing.
+                    bool filenameUnread = false;
+                    track.filename = textOf([&] { return rowTrack->filename(); }, "file name", filenameUnread);
                     auto albumIt = albumNameById.find(rowTrack->album_id());
                     if (albumIt != albumNameById.end()) {
                         track.album = albumIt->second;
@@ -938,6 +942,9 @@ std::vector<domain::Track> KaitaiRekordboxReader::readCatalog(application::Progr
                         // No stat for the size here: that is a file per
                         // track, and a stage of its own (fillFileSizes).
                         track.filePath = trackFilePathOnStick(stickRoot, trackFilePath);
+                    }
+                    if (filenameUnread) {
+                        track.filename = pathToUtf8(pathFromUtf8(track.filePath).filename());
                     }
                     auto artworkIt = artworkPathById.find(rowTrack->artwork_id());
                     if (artworkIt != artworkPathById.end() && !artworkIt->second.empty()) {
