@@ -41,7 +41,10 @@ inline int endProcess(int result, std::chrono::milliseconds readBound = std::chr
     // (#229) stops there, having written nothing, rather than holding the
     // wait for writes below on a read stuck on a pulled stick.
     application::PrefetchRegistry::instance().beginShutdown();
-    while (!QThreadPool::globalInstance()->waitForDone(15000)) {
+    // Null once the application object is gone, as in the page tests: Qt has
+    // waited for the pool and taken it down by then.
+    QThreadPool *writes = QThreadPool::globalInstance();
+    while (writes != nullptr && !writes->waitForDone(15000)) {
         qWarning("Seabass is still finishing a write to a stick; it will quit when the write is done.");
     }
     settleDetachedWrites();

@@ -7586,7 +7586,10 @@ int main(int argc, char **argv)
     seabass::infrastructure::startDeferredCloses();
     QTEST_SET_MAIN_SOURCE_PATH
     Setup setup;
-    return quick_test_main_with_setup(argc, argv, "SeabassGuiQmlTests", nullptr, &setup);
+    const int result = quick_test_main_with_setup(argc, argv, "SeabassGuiQmlTests", nullptr, &setup);
+    // And ended as the app is: a cover the last page asked for may still be
+    // in the making (PooledImageResponse).
+    return seabass::gui::endProcess(result);
 }
 
 #include "qml_test_main.moc"

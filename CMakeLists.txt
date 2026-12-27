@@ -6554,6 +6554,12 @@ endif()
     target_include_directories(async_request_exit_test PRIVATE src)
     target_link_libraries(async_request_exit_test PRIVATE seabass_gui_stick_events_testing seabass_core Qt6::Core Qt6::Concurrent)
     add_test(NAME async_request_exit_test COMMAND async_request_exit_test)
+    # The end of the process with a cover still being made.
+    add_executable(image_at_exit_test tests/image_at_exit_test.cpp)
+    target_include_directories(image_at_exit_test PRIVATE src)
+    target_link_libraries(image_at_exit_test PRIVATE seabass_gui_stick_events_testing seabass_core Qt6::Core Qt6::Gui
+        Qt6::Qml Qt6::Quick Qt6::Concurrent)
+    add_test(NAME image_at_exit_test COMMAND image_at_exit_test)
 
     add_executable(open_folder_test tests/open_folder_test.cpp)
     target_include_directories(open_folder_test PRIVATE src)

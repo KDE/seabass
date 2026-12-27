@@ -17,6 +17,9 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <utility>
+
+#include "gui/running_reads.hpp"
 
 namespace seabass::gui
 {
@@ -39,6 +42,13 @@ namespace seabass::gui
 // reaches a deleted response, and a queued call to a response deleted
 // after it was made is dropped with the response. finished() always
 // follows, a cancelled request's too, as the engine waits for it.
+//
+// A job also counts for the end of the process (RunningReads). The
+// provider's destructor waits for its jobs, but the engine going does not
+// always destroy the provider: Qt lets each response hold on to it until
+// the response is finished with, and one still running when the engine
+// goes never is. Its job then ran on into the exit handlers, and painted
+// in a library that was being taken down.
 class PooledImageResponse : public QQuickImageResponse
 {
 public:
@@ -99,7 +109,7 @@ private:
         {
             QImage image;
             QString error;
-            if (!m_link->cancelled.load()) {
+            if (!m_link->cancelled.load() && !RunningReads::instance().shuttingDown()) {
                 try {
                     image = m_work(m_link->cancelled, error);
                 } catch (const std::exception &e) {
@@ -121,6 +131,15 @@ private:
         }
 
     private:
+        struct Counted
+        {
+            Counted() { RunningReads::instance().enterImage(); }
+            ~Counted() { RunningReads::instance().leaveImage(); }
+            Counted(const Counted &) = delete;
+            Counted &operator=(const Counted &) = delete;
+        };
+        // First, so it goes last: what the work holds is gone by then.
+        Counted m_counted;
         std::shared_ptr<Link> m_link;
         Work m_work;
     };

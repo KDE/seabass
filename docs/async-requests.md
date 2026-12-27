@@ -225,6 +225,14 @@ the app with a Full pass running, nothing waited for it, and it died on
 a pure virtual call to a reporter the static destructors had already
 taken (`prefetch_at_exit_test`).
 
+The covers, playlist thumbnails and row waveforms a page shows are made on
+pools of their own (`PooledImageResponse`). Their providers wait for them
+when they are destroyed, but Qt keeps a provider alive for as long as one
+of its responses is, and a response still running when the engine goes is
+never let go of. So each of these jobs counts too, apart from the reads:
+the end of the process waits for the ones at work, and the ones still in
+the queue do nothing any more (`image_at_exit_test`).
+
 A worker has let go of what it captured before it counts as done, so
 "no worker running" really means none: no reporter or reader handle is
 still being destroyed on a worker thread while the statics go.

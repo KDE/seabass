@@ -61,17 +61,36 @@ public:
         m_cv.notify_all();
     }
 
+    // An image being made for a page (PooledImageResponse), from when it is
+    // asked for until its job is gone. A count of its own: a long list has
+    // hundreds of covers queued, which must not use up the ceiling for
+    // reads (enterBelow()), and nobody asking for live() means them.
+    void enterImage()
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        ++m_images;
+    }
+    void leaveImage()
+    {
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            --m_images;
+        }
+        m_cv.notify_all();
+    }
+
     int live()
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         return m_live;
     }
 
-    // True once no read is running, false if `timeout` passed first.
+    // True once no read is running and no image is being made, false if
+    // `timeout` passed first.
     bool waitForAll(std::chrono::milliseconds timeout)
     {
         std::unique_lock<std::mutex> lock(m_mutex);
-        return m_cv.wait_for(lock, timeout, [this] { return m_live == 0; });
+        return m_cv.wait_for(lock, timeout, [this] { return m_live == 0 && m_images == 0; });
     }
 
     // Also asks every read that registered a way to be stopped
@@ -110,6 +129,7 @@ private:
     std::mutex m_mutex;
     std::condition_variable m_cv;
     int m_live = 0;
+    int m_images = 0;
     std::atomic<bool> m_shuttingDown{false};
     std::mutex m_hooksMutex;
     std::vector<std::pair<const void *, std::function<void()>>> m_hooks;
