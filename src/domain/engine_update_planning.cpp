@@ -2366,11 +2366,11 @@ private:
                         return is;
                     }
                     // Another one's by now: rekordbox has that playlist too,
-                    // or the record does, or the folder's id is of another
-                    // folder, with nothing in common.
+                    // there or, by the record, somewhere else. Not one it has
+                    // deleted since: Engine's may be `r` under its name.
                     const BaselinePlaylist *recorded = recordedAs(list);
-                    if ((!half && (rekordboxPaths.count(list.path) || (recorded && recorded->id != r.id)))
-                        || (shared == 0 && r.path != pair.enginePath)) {
+                    const bool another = recorded && recorded->id != r.id && rekordboxIds.count(recorded->id) && !idsReused.count(recorded->id);
+                    if (!half && (another || rekordboxPaths.count(list.path))) {
                         continue;
                     }
                     // Nearly the same tracks in the same folder: without a
@@ -2841,8 +2841,8 @@ private:
                 EngineUpdateConflict conflict;
                 const std::string together = elsewhere->sameName ? "move one of the two in Browse, so both are in the same folder"
                     : parentOf(elsewhere->list->path) == parentOf(r)
-                    ? "rename one of the two, so both have the same name"
-                    : "move and rename one of the two, so both have the same name in the same folder";
+                    ? "rename one of the two in Browse, so both have the same name"
+                    : "move and rename one of the two in Browse, so both have the same name in the same folder";
                 conflict.header = makeHeader(
                     key, false, true, EngineUpdateReason::BothChanged,
                     elsewhere->sure ? "rekordbox has this playlist at " + quoted(r.path) + ", " + engineName + " has it at " + there
@@ -2850,6 +2850,7 @@ private:
                                     : "rekordbox has this playlist at " + quoted(r.path) + ", and in " + engineName
                             + " the playlist that belonged to it is " + there
                             + ". Seabass cannot tell whether it is still the same playlist: " + elsewhere->why + ". If it is, " + together
+                            + "; its tracks stay as they are. Where Browse does not do that, Library Health says what to do in " + engineName
                             + ". If it is another one, make a playlist " + quoted(r.path) + " in " + engineName + ". Then sync again",
                     state, parentDeps);
                 // A refusal: no buttons, the reason says what to do, and the
@@ -3037,6 +3038,25 @@ private:
                 if (countOf(*b) > 1) {
                     ambiguous(b->id, b->path, state);
                     takenOutAt[b->path] = {playlistItemKey(b->id)};
+                    continue;
+                }
+                // Asked above whether it is another one rekordbox still has:
+                // not deleted before that is settled (#510).
+                const auto asked = std::find_if(in.tracksChildren.begin(), in.tracksChildren.end(), [&](const auto &pair) {
+                    return pair.engineId != 0 && pair.engineId == engineIdAt(b->path) && refusedIds.count(pdbIdOf(pair.folderId));
+                });
+                if (asked != in.tracksChildren.end()) {
+                    const BaselinePlaylist *other = now.findPlaylist(pdbIdOf(asked->folderId));
+                    EngineUpdateConflict conflict;
+                    conflict.header = makeHeader(key, false, true, EngineUpdateReason::BothChanged,
+                                                 changer() + " deleted this playlist, but the one " + engineName + " has at "
+                                                     + quoted(b->path) + " may be " + quoted(other ? other->path : asked->enginePath)
+                                                     + " under another name or in another folder. Settle the question about that one "
+                                                       "first, then sync again",
+                                                 state);
+                    // A refusal: no buttons, the reason says what to do.
+                    out.conflicts.push_back(std::move(conflict));
+                    takenOutAt[b->path] = {key};
                     continue;
                 }
                 // Engine's one there has other titles and no record (#324):
@@ -3327,6 +3347,22 @@ private:
         }
     }
 
+    // Engine's playlist at `r`'s path is not the one the record means: the
+    // paired one is elsewhere, and this one, made since, has none of the
+    // recorded tracks. They were not taken out of it, so they go in (#510).
+    // One the DJ empties again later reads the same: they are offered again.
+    bool madeAnew(const BaselinePlaylist &r, const BaselinePlaylist &recorded, const std::set<std::string> &engineHas, bool created) const
+    {
+        if (created || std::any_of(recorded.members.begin(), recorded.members.end(), [&](const auto &key) { return engineHas.count(key) > 0; })) {
+            return false;
+        }
+        return std::any_of(in.tracksChildren.begin(), in.tracksChildren.end(), [&](const auto &pair) {
+            return pdbIdOf(pair.folderId) == r.id && engineIdAt(r.path) != 0 && engineIdAt(r.path) != pair.engineId
+                && std::any_of(in.enginePlaylists.begin(), in.enginePlaylists.end(),
+                               [&](const EnginePlaylistInfo &list) { return list.id == pair.engineId; });
+        });
+    }
+
     void planMembership()
     {
         const std::string engineName = catalogDisplayName("engine");
@@ -3349,7 +3385,7 @@ private:
             const std::set<std::string> rSet(rm.begin(), rm.end());
             const std::set<std::string> eSet(em.begin(), em.end());
             std::set<std::string> bSet;
-            if (bp) {
+            if (bp && !madeAnew(r, *bp, eSet, st.created)) {
                 bSet.insert(bp->members.begin(), bp->members.end());
             }
 

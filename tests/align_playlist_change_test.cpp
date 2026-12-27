@@ -3726,11 +3726,28 @@ int movedInSomeLibraries(const fs::path &pdbFixtures, const fs::path &olFixture)
                 settles(s, "apart, rekordbox's folder moved: ", {s.moveFolder({"Crate"}, {"A"})}, "A/Crate");
                 fs::remove_all(s.root);
             }
-            {
+            // With none of the tracks the same too, where only the id says it.
+            for (const bool others : {false, true}) {
                 CrateStick s(asks, "apart_move_and_rename");
+                if (others) {
+                    otherTracks(s);
+                }
                 called(s, "Box");
                 s.moveInEngine("Box", "A");
                 said(s, "apart, moved and renamed: ", {QStringLiteral("move and rename one of the two in Browse, so both have the same name in the same folder")});
+                {
+                    // Sync between the two steps makes no second one (#510).
+                    const CrateStick between(s, "apart_between_two_steps");
+                    const auto moved = between.save(between.moveFolder({"Crate"}, {"A"}));
+                    const auto plan = between.syncPlan();
+                    check(moved.error.isEmpty() && std::any_of(plan.conflicts.begin(), plan.conflicts.end(), [](const auto &c) {
+                              return c.header.reasonText.find("rekordbox has this playlist at \"A/Crate\"") != std::string::npos;
+                          }), "apart, moved and not yet renamed: Sync asks");
+                    for (const auto &create : plan.playlistsToCreate) {
+                        check(!create.path.starts_with("A/Crate"), "apart, moved and not yet renamed: Sync would make " + create.path);
+                    }
+                    fs::remove_all(between.root);
+                }
                 settles(s, "apart, moved and renamed: ",
                         {s.moveFolder({"Crate"}, {"A"}), s.renameFolderInBrowse({"A", "Crate"}, "Box", s.pioneerFormats())}, "A/Box");
                 fs::remove_all(s.root);

@@ -5849,7 +5849,18 @@ int main()
             EngineUpdateInput in;
             in.tracksChildrenGone = foldTracksChildren(w.rekordbox, w.rekordboxPlaylists, base ? &*base : nullptr, with,
                                                        &in.tracksChildrenRenamed);
-            in.tracksChildren = with;
+            // Those folded, as buildEngineUpdateInput() hands them on.
+            for (const auto &pair : with) {
+                const auto nodeAt = [&w](std::int64_t id) {
+                    return std::find_if(w.rekordboxPlaylists.begin(), w.rekordboxPlaylists.end(),
+                                        [id](const auto &p) { return static_cast<std::int64_t>(p.id) == id; });
+                };
+                const auto folder = nodeAt(pair.folderId);
+                if (folder != w.rekordboxPlaylists.end() && !folder->folder && nodeAt(pair.childId) == w.rekordboxPlaylists.end()
+                    && std::find(in.tracksChildrenGone.begin(), in.tracksChildrenGone.end(), pair) == in.tracksChildrenGone.end()) {
+                    in.tracksChildren.push_back(pair);
+                }
+            }
             in.rekordbox = w.rekordbox;
             in.engine = w.engine;
             in.rekordboxPlaylists = w.readerGivesTitles ? seabass::testing::titled(w.rekordboxPlaylists) : w.rekordboxPlaylists;
@@ -6545,8 +6556,9 @@ int main()
         // #421: rekordbox has X in "F", Engine at the top level, and no
         // record says so. Not created a second time, nor what is in it:
         // refused, pointing at Library Health. A record of it at "X" makes
-        // it a plain move; an Engine playlist that merely has the id, with
-        // other tracks at another path, is none of it.
+        // it a plain move. An Engine playlist that has the id, with other
+        // tracks at another path, may be it as well: asked, as Library
+        // Health does (#510).
         {
             World w = pioneer;
             for (auto &t : w.rekordbox) {
@@ -6579,9 +6591,12 @@ int main()
             other.engine = {en("e4", "Music/D.mp3", {{"G/X", 0}})};
             other.enginePlaylists = {{"G", true, 1}, {"G/X", false, 1}};
             other.enginePlaylists[1].id = 77;
-            for (const auto &c : folded(other, std::nullopt, pairs).conflicts) {
-                assert(c.header.reasonText.find("rekordbox has this playlist at") == std::string::npos);
-            }
+            const auto unsure = folded(other, std::nullopt, pairs);
+            assert(std::count_if(unsure.conflicts.begin(), unsure.conflicts.end(), [](const auto &c) {
+                       return c.header.reasonText.find("rekordbox has this playlist at \"F/X\"") != std::string::npos
+                              && c.rekordboxChoice.empty() && c.engineChoice.empty();
+                   }) == 1);
+            assert(std::none_of(unsure.playlistsToCreate.begin(), unsure.playlistsToCreate.end(), [](const auto &c) { return c.path != "F"; }));
         }
         // #510: moved or renamed in Engine DJ and not to be told from
         // another playlist, or both at once. Asked, nothing ticked, with a
@@ -6651,6 +6666,104 @@ int main()
                     assert(own.header.reasonText.find("deleted this playlist") == std::string::npos);
                 }
             }
+        }
+        // Moved in rekordbox since it was paired, and moved and renamed in
+        // Engine DJ, with no track in common or none at all: still asked, so
+        // between the two steps of "move and rename" none is made (#510).
+        for (const bool recorded : {false, true}) {
+            for (const bool empty : {false, true}) {
+                World w = pioneer;
+                for (auto &t : w.rekordbox) {
+                    for (auto &m : t.playlists) {
+                        m.name = "G/" + m.name;
+                    }
+                    if (empty) {
+                        std::erase_if(t.playlists, [](const auto &m) { return m.playlistId == 11; });
+                    }
+                }
+                w.rekordboxPlaylists = {{"G", true, 9, 0, "G"}, {"G/X", true, 10, 9, "X"},
+                                        {"G/X/X tracks", false, 11, 10, "X tracks"}, {"G/X/Sub", false, 12, 10, "Sub"}};
+                w.rekordboxPlaylists = seabass::testing::titled(w.rekordboxPlaylists);
+                w.enginePlaylists = {{"G", true, 1}, {"G/Y", false, 1}};
+                w.enginePlaylists[1].id = 77;
+                for (auto &t : w.engine) {
+                    t.playlists.clear();
+                }
+                w.engine.push_back(en("e4", "Music/D.mp3", {{"G/Y", 0, 77}}));
+                const auto p = folded(w, recorded ? std::optional(foldedRecord(pioneer)) : std::nullopt, pairs);
+                int questions = 0;
+                for (const auto &c : p.conflicts) {
+                    std::cout << "  #510 between two steps" << (recorded ? ", recorded" : "") << (empty ? ", empty: " : ": ") << c.header.reasonText << "\n";
+                    questions += c.header.reasonText.find("rekordbox has this playlist at \"G/X\"") != std::string::npos ? 1 : 0;
+                    assert(c.header.reasonText.find("this track") != std::string::npos || (c.rekordboxChoice.empty() && c.engineChoice.empty()));
+                }
+                assert(questions == 1 && p.playlistsToCreate.empty() && p.playlistsToDelete.empty() && p.membership.empty());
+            }
+        }
+        // It is another one, so X was made in Engine DJ, empty: with a record
+        // of X too its tracks go in, and are not taken for taken out (#510).
+        // With one of them there the others were taken out.
+        for (const bool one : {false, true}) {
+            World w = pioneer;
+            w.rekordboxPlaylists = seabass::testing::titled(w.rekordboxPlaylists);
+            w.enginePlaylists = {{"X", false, 1}, {"Y", false, 1}};
+            w.enginePlaylists[0].id = 90;
+            w.enginePlaylists[1].id = 77;
+            w.enginePlaylists.push_back({"X/Sub", false, 1});
+            w.enginePlaylists.back().id = 91;
+            w.engine[0].playlists = {{"Y", 0, 77}};
+            w.engine[1].playlists = {{"Y", 1, 77}};
+            w.engine[2].playlists = {{"X/Sub", 0, 91}};
+            if (one) {
+                w.engine[0].playlists.push_back({"X", 0, 90});
+            }
+            const auto p = folded(w, foldedRecord(pioneer), pairs);
+            const auto into = std::count_if(p.membership.begin(), p.membership.end(), [](const auto &m) {
+                return m.playlistPath == "X" && m.kind == MembershipEdit::Kind::Add && m.header.checkedByDefault;
+            });
+            for (const auto &c : p.conflicts) {
+                std::cout << "  #510 another one made: " << c.header.reasonText << "\n";
+            }
+            assert(p.conflicts.empty() && into == (one ? 0 : 2) && p.membership.size() == static_cast<std::size_t>(into));
+        }
+        // Y, recorded too, deleted in both; Engine DJ calls X "Y" since. Asked
+        // about, so not offered for deletion as Y meanwhile (#510).
+        for (const bool sameTracks : {true, false}) {
+            World before = pioneer;
+            before.rekordboxPlaylists.push_back({"Y", false, 20, 0, "Y"});
+            before.rekordbox[sameTracks ? 0 : 2].playlists.push_back({"Y", 0, 20});
+            if (sameTracks) {
+                before.rekordbox[1].playlists.push_back({"Y", 1, 20});
+            }
+            World w = pioneer;
+            w.rekordboxPlaylists = seabass::testing::titled(w.rekordboxPlaylists);
+            w.enginePlaylists = {{"Y", false, 1}};
+            w.enginePlaylists[0].id = 77;
+            for (auto &t : w.engine) {
+                t.playlists.clear();
+            }
+            if (sameTracks) {
+                w.engine[0].playlists = {{"Y", 0, 77}};
+                w.engine[1].playlists = {{"Y", 1, 77}};
+            } else {
+                w.engine[2].playlists = {{"Y", 0, 77}};
+            }
+            const auto record = foldedRecord(before);
+            const auto p = folded(w, record, pairs);
+            int questions = 0;
+            int waiting = 0;
+            for (const auto &c : p.conflicts) {
+                const std::string &text = c.header.reasonText;
+                std::cout << "  #510 deleted and renamed: " << text << "\n";
+                questions += text.find("rekordbox has this playlist at \"X\"") != std::string::npos ? 1 : 0;
+                waiting += text.find("Settle the question about that one first") != std::string::npos ? 1 : 0;
+                assert(text.find("this track") != std::string::npos || (c.rekordboxChoice.empty() && c.engineChoice.empty()));
+            }
+            assert(questions == 1 && waiting == 1 && p.playlistsToDelete.empty() && p.playlistsToCreate.empty());
+            // Nor forgotten: it is offered once that is settled.
+            World shown = w;
+            foldTracksChildren(shown.rekordbox, shown.rekordboxPlaylists, nullptr, pairs);
+            assert(recordAfterSave(record, shown, p).findPlaylistByPath("Y") != nullptr);
         }
         // Renamed where it was with its tracks, and no record: asked with an
         // answer that renames it back, as without a pairing.
