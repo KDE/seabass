@@ -8701,9 +8701,15 @@ int main(int argc, char **argv)
         std::cout << "case 43f (no stick id before and after the look: its answer kept) OK\n";
 
         // 43g. Import with Playlists: the look's folder staged with its
-        //      playlist made and filled; without a look, refused.
+        //      playlist made and filled; without a look, refused. Looked
+        //      at again: the look above knew the stick by no id.
+        assert(controller.lookForPlaylists(pioneer, engine, listed));
+        assert(lookEnded());
         assert(found->count() == 1 && found->ready());
-        assert(controller.importWithPlaylists());
+        if (!controller.importWithPlaylists()) {
+            std::cerr << "case 43g: " << controller.errorMessage().toStdString() << "\n";
+            assert(false);
+        }
         assert(found->count() == 0);
         assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return !controller.busy(); }));
         {
