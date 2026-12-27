@@ -1335,7 +1335,8 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
             if (!otherForm.empty()) {
                 try {
                     result.accentNames = application::findAccentRespellings(
-                        otherForm, everyLibrary(), root, [](const std::string &file) -> std::optional<application::FileMetadata> {
+                        otherForm, everyLibrary(), root, [&cancel](const std::string &file) -> std::optional<application::FileMetadata> {
+                            cancel.throwIfCancelled();
 #ifdef SEABASS_HAVE_TAGLIB
                             return infrastructure::audio::TagLibMetadataProbe().read(file);
 #else
@@ -4003,7 +4004,7 @@ int LibraryConsistencyController::accentNameOfferedCount() const
 int LibraryConsistencyController::accentNameOnlyDeviceLibraryCount() const
 {
     return static_cast<int>(std::count_if(m_accentNames.begin(), m_accentNames.end(), [](const application::AccentRespelling &one) {
-        return one.onlyDeviceLibrary();
+        return one.onlyDeviceLibrary;
     }));
 }
 
@@ -4087,7 +4088,7 @@ QVariantList LibraryConsistencyController::accentNames() const
             : QString();
         m["whyNot"] = QString::fromStdString(one.whyNot);
         m["whatNext"] = QString::fromStdString(one.whatNext);
-        m["onlyDeviceLibrary"] = one.onlyDeviceLibrary();
+        m["onlyDeviceLibrary"] = one.onlyDeviceLibrary;
         m["oneClick"] = one.offered() && one.finding.oneClick();
         m["oneToConfirm"] = one.offered() && one.finding.oneToConfirm();
         m["staysInDeviceLibrary"] = one.offered() && !one.staying.empty();

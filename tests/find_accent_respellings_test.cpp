@@ -148,13 +148,30 @@ int main()
         stick.write(Stored);
         stick.row("rekordbox", Listed);
         refused(stick, "only in DeviceLibrary", "DeviceLibrary");
-        check(stick.one("only in DeviceLibrary").onlyDeviceLibrary(), "and it is told apart from what is left to do");
+        check(stick.one("only in DeviceLibrary").onlyDeviceLibrary, "and it is told apart from what is left to do");
         check(stick.one("only in DeviceLibrary").whatNext.find("Another library") == std::string::npos,
               "no other library is said to have it");
         stick.row("engine", Stored, 5, false);
         const auto one = stick.one("Engine has it right");
-        check(one.onlyDeviceLibrary() && one.whatNext.find("Another library on the stick has the right name") == 0,
+        check(one.onlyDeviceLibrary && one.whatNext.find("Another library on the stick has the right name") == 0,
               "with Engine right, that is said: " + one.whatNext);
+    }
+    {
+        Stick stick("pdbtwo");
+        stick.write(Stored);
+        stick.write(HalfListed);
+        stick.row("rekordbox", Listed);
+        refused(stick, "two files, only in DeviceLibrary", "more than one file");
+        check(!stick.one("two files, only in DeviceLibrary").onlyDeviceLibrary, "that is still something to do");
+    }
+    {
+        Stick stick("pdbuntold");
+        stick.write(Stored);
+        stick.row("rekordbox", Listed);
+        if (testing::makeUnlookable(pathFromUtf8(stick.at(HalfListed)))) {
+            refused(stick, "a folder not read, only in DeviceLibrary", "could not be read");
+            check(!stick.one("a folder not read, only in DeviceLibrary").onlyDeviceLibrary, "and so is that");
+        }
     }
     // The size agrees, and may be another song's: only its title settles it.
     const auto asksWithTheSize = [](const std::string &label, const std::string &because, auto &&prepare) {

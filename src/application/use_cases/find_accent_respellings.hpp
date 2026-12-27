@@ -37,8 +37,9 @@ struct AccentRespelling
     std::string whatNext;
 
     bool offered() const { return whyNot.empty(); }
-    // Only export.pdb has the other spelling: there is nothing left to do.
-    bool onlyDeviceLibrary() const { return finding.rows.empty() && !staying.empty(); }
+    // Only export.pdb has the other spelling, and nothing else is in the way:
+    // there is nothing left to do.
+    bool onlyDeviceLibrary = false;
 };
 
 // How the two names of one file differ, which look alike on the screen: one

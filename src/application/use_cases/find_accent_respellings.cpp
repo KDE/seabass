@@ -86,7 +86,8 @@ void judge(AccentRespelling &one, const std::vector<std::string> &files, const s
                        "library again.";
         return;
     }
-    if (one.onlyDeviceLibrary()) {
+    if (one.finding.rows.empty()) {
+        one.onlyDeviceLibrary = true;
         one.whyNot = "DeviceLibrary can't store another path for a track that is in it";
         one.whatNext = std::string(rightNames.contains(files.front())
                                        ? "Another library on the stick has the right name, and a player that uses that one finds "
