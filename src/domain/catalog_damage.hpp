@@ -44,8 +44,8 @@ inline std::string catalogDamageText(const CatalogDamage &damage)
         if (!text.empty()) {
             text += ' ';
         }
-        text += "The playlists in export.pdb could not be read, because an entry is damaged (" + damage.playlistsUnread
-            + ").";
+        // playlistsUnread holds the parser's words: for the log, not the DJ.
+        text += "The playlists in export.pdb could not be read, because an entry is damaged.";
     }
     return text + " Export your library from rekordbox again.";
 }
