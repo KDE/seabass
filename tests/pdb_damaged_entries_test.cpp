@@ -246,8 +246,12 @@ void playlistEntriesCase(const fs::path &fixture, const fs::path &scratch)
     domain::CatalogDamage strict;
     const std::string said = strictReadRefusal(stick / "PIONEER", &strict);
     assert(!strict.playlistsUnread.empty() && strict.tracksLeftOut == 0);
-    assert(said.rfind("The playlists in export.pdb could not be read, because an entry is damaged (", 0) == 0);
-    assert(said.size() > 43 && said.substr(said.size() - 43) == "). Export your library from rekordbox again.");
+    // The parser's own words go to the log, not to the DJ.
+    if (said != "The playlists in export.pdb could not be read, because an entry is damaged. Export your library "
+                "from rekordbox again.") {
+        std::cerr << "said: " << said << "\n";
+        assert(false && "the refusal says what happened, why and what to do, in words for the DJ");
+    }
     std::cout << "damaged playlist entry: a whole read stops, saying so OK\n";
 }
 
