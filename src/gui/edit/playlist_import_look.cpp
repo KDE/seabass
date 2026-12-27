@@ -161,6 +161,7 @@ PlaylistImportLook lookForPlaylists(const ImportRequest &request, const applicat
     // about every track the playlists name that no folder holds.
     ImportRequest asked = request;
     asked.playlist.reset();
+    asked.foundPlaylists.clear();
     std::set<std::string> walked;
     for (const std::string &file : candidates) {
         walked.insert(keyOf(file));

@@ -678,7 +678,8 @@ PreparedImport prepareTrackImportOn(const ImportRequest &request, const applicat
             return prepared;
         }
     }
-    prepared.staged = stageTrackImport(plan, target, tags, probe, request.date, request.playlist, onStick);
+    prepared.staged =
+        stageTrackImport(plan, target, tags, probe, request.date, request.playlist, onStick, request.foundPlaylists);
     if (!prepared.staged.refusal.empty()) {
         prepared.refusal = prepared.staged.refusal;
         return prepared;

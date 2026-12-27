@@ -41,8 +41,9 @@ std::string howToAddFromStick(const domain::ImportPlanEntry &entry)
 StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget &target,
                               application::TrackTagReader &tags, application::TrackMetadataProbe &probe,
                               const std::string &date, const std::optional<ImportPlaylist> &playlist,
-                              const OnStickLookup &onStick)
+                              const OnStickLookup &onStick, const std::vector<ImportPlaylist> &found)
 {
+    (void)found;
     if (target.libraries.isEmpty() || target.stickRoot.isEmpty()) {
         throw std::invalid_argument("stageTrackImport: a stick with at least one library is required");
     }

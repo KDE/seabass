@@ -76,6 +76,24 @@ struct ImportPlaylist
     // A library where the path is another one refuses the import. None:
     // the one every library has there, refused when they differ.
     std::optional<domain::PlaylistPath> wanted;
+    // The files that go into it, by source file as the plan has them, in
+    // its own order (#461: a playlist file of the import). None: every
+    // file staged, in the order offered.
+    std::optional<std::vector<std::string>> sources;
+    // With `create`: made only where no library has a playlist or folder
+    // of its name, checked when it is staged and again by the save under
+    // the stick's lock before it writes (#461: the person was asked about
+    // the names the stick had when the folder was looked at, not since).
+    bool mustBeNew = false;
+};
+
+// A file that is imported, or on the stick, but not put into one of the
+// playlists of the import, and why.
+struct EntryLeftOut
+{
+    std::string playlist;
+    std::string sourceFile;
+    std::string why;
 };
 
 // A file the plan would import that is left out of the save, and why, in
@@ -140,6 +158,12 @@ struct StagedImport
     // The libraries the save makes the playlist in ("rekordbox", ...):
     // every one for `create`, those lacking it for `createWhereMissing`.
     QStringList createdIn;
+    // The entries of the found playlists (#461) that are not made, by
+    // playlist in their order. A file left out of the import entirely is
+    // in `leftOut`, not here.
+    std::vector<EntryLeftOut> entriesLeftOut;
+    // The found playlists that are made or added to, by path.
+    std::vector<std::string> playlistsWritten;
 };
 
 // What to do about a file that is on the stick in no library and was not
@@ -187,9 +211,17 @@ std::string howToAddFromStick(const domain::ImportPlanEntry &entry);
 // std::invalid_argument for a target without libraries, a date that is
 // not a day, or a place in the playlist below 0. A file whose place on
 // the stick is taken by now is left out.
+//
+// `found` (#461): the playlists of the playlist files offered, each with
+// its `sources`, staged after everything above: each one made first where
+// it is new, tied to the first import among its members, then its
+// entries in its own order, each tied to its track's import, so a cancel
+// keeps whole units. Each is checked as `playlist` is; one that cannot be
+// written refuses the whole import. An entry export.pdb's rehearsal
+// cannot take is left out (entriesLeftOut), the track still imported.
 StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget &target,
                               application::TrackTagReader &tags, application::TrackMetadataProbe &probe,
                               const std::string &date, const std::optional<ImportPlaylist> &playlist,
-                              const OnStickLookup &onStick = {});
+                              const OnStickLookup &onStick = {}, const std::vector<ImportPlaylist> &found = {});
 
 }  // namespace seabass::gui

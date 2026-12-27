@@ -36,6 +36,11 @@ struct ImportRequest
     QString enginePath;
     // None: the tracks go into the libraries and into no playlist.
     std::optional<ImportPlaylist> playlist;
+    // The playlist files of the offered folders the person chose to take
+    // along (#461), each with its own members (ImportPlaylist::sources),
+    // beside `playlist`. The members from outside the folders are in
+    // `offered` as files.
+    std::vector<ImportPlaylist> foundPlaylists;
     // Source files the plan called a possible duplicate, to import all
     // the same.
     std::set<std::string> importAnyway;
