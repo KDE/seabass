@@ -4035,6 +4035,10 @@ public:
     // ("Techno", "techno", " TECHNO ") and gives each another artist.
     bool m_genreVariants = false;
     Q_INVOKABLE void holdGenreVariants() { m_genreVariants = true; }
+    // The next holdCues: its first n rows name an artist, album or key
+    // export.pdb could not read (Track::namesUnread, #506).
+    int m_namesUnread = 0;
+    Q_INVOKABLE void holdNamesUnread(int n) { m_namesUnread = n; }
     static std::string manyArtistsOf(int i)
     {
         if (i < 5000) {
@@ -4061,6 +4065,7 @@ public:
         auto gate = std::make_shared<Gate>();
         const bool manyArtists = std::exchange(m_manyArtists, false);
         const bool genreVariants = std::exchange(m_genreVariants, false);
+        const int namesUnread = std::exchange(m_namesUnread, 0);
         const std::string present = artwork == QLatin1String("none")
             ? std::string() : (artwork.isEmpty() ? presentArtwork() : artwork).toStdString();
         const std::string missing = missingArtwork().toStdString();
@@ -4073,7 +4078,7 @@ public:
         const std::string extra = extraPlaylist.toStdString();
         const std::string files = filesRoot.isEmpty() ? std::string("/nonexistent/HELD/Contents")
                                                       : filesRoot.toStdString();
-        auto stage = [gate, trackCount, reversedPlaylist, withFiles, manyArtists, genreVariants, present, missing, distinct, extra, files](seabass::gui::LibraryCatalogCache::Detail detail,
+        auto stage = [gate, trackCount, reversedPlaylist, withFiles, manyArtists, genreVariants, namesUnread, present, missing, distinct, extra, files](seabass::gui::LibraryCatalogCache::Detail detail,
                                                           const std::string &format, const std::string &,
                                                           std::vector<seabass::domain::Track> &tracks,
                                                           seabass::gui::LibraryCatalogCache::StageNotes &,
@@ -4099,6 +4104,10 @@ public:
                         static const char *const by[] = {"Zed", "Abe", "Mia"};
                         track.genre = spelled[(i / 3) % 3];
                         track.artist = by[(i / 3) % 3];
+                    }
+                    if (i < namesUnread) {
+                        track.artist.clear();
+                        track.namesUnread = true;
                     }
                     track.durationSeconds = 200 + i;
                     // Every third row is rated three stars.

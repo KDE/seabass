@@ -2075,6 +2075,32 @@ TestCase {
         browseFixture.releaseCues();
     }
 
+    // #506: tracks whose artist, album or key export.pdb could not read
+    // are counted where Browse says what it could not read, with what to
+    // do; a library without them shows no such note.
+    function test_unreadNamesAreSaidInTheSidebar() {
+        browseFixture.holdNamesUnread(2);
+        browseFixture.holdCues(5);
+        const page = makePage();
+        page.playlistSidebarOpen = true;
+        const controller = findChild(page, "scanController");
+        tryCompare(findChild(page, "trackListView"), "count", 5, 60000, "the tracks were read");
+        const notice = findChild(page, "namesUnreadNotice");
+        verify(notice !== null, "the notice is in the sidebar");
+        tryCompare(notice, "visible", true);
+        compare(notice.text, "The artist, album or key of 2 tracks could not be read from export.pdb, so they "
+                + "show empty here. Export those tracks from rekordbox again to repair it.");
+        browseFixture.releaseCues();
+        browseFixture.waitForScans();
+
+        browseFixture.holdCues(3);
+        const whole = makePage();
+        whole.playlistSidebarOpen = true;
+        tryCompare(findChild(whole, "trackListView"), "count", 3, 60000);
+        compare(findChild(whole, "namesUnreadNotice").visible, false, "nothing unread, no note");
+        browseFixture.releaseCues();
+    }
+
     Component {
         id: signalSpyComponent
         SignalSpy {}
