@@ -107,6 +107,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <system_error>
 #include <tuple>
 #include <utility>
 #include <variant>
@@ -5506,6 +5507,34 @@ std::vector<std::pair<std::string, std::function<void()>>> allCases(const fs::pa
     return cases;
 }
 
+// Runs one case and removes what it left. Kept until the end, the sticks of
+// all cases are over 100,000 small files, more than a disk of 6 GB with 32 KB
+// blocks holds. A case that fails stops the test before that, so its files
+// stay for a look.
+void runCase(const std::function<void()> &run)
+{
+    const auto left = [] {
+        std::set<fs::path> found;
+        std::error_code ec;
+        for (fs::directory_iterator it(testing::scratchRoot(), ec), end; !ec && it != end; it.increment(ec)) {
+            found.insert(it->path());
+        }
+        return found;
+    };
+    const std::set<fs::path> before = left();
+    run();
+    for (const fs::path &path : left()) {
+        if (!before.contains(path)) {
+#if defined(_WIN32)
+            testing::detail::removeTreeWindows(L"\\\\?\\" + fs::absolute(path).lexically_normal().native());
+#else
+            std::error_code ec;
+            fs::remove_all(path, ec);
+#endif
+        }
+    }
+}
+
 int main(int argc, char **argv)
 {
     seabass::tests::assumeNothingElseRunning();
@@ -5537,7 +5566,7 @@ int main(int argc, char **argv)
         }
         for (std::size_t i = first; i < cases.size(); i += parts) {
             std::cout << "running " << cases[i].first << std::endl;
-            cases[i].second();
+            runCase(cases[i].second);
         }
         std::cout << "rekordbox_export_sync_controller_test: part " << first << " of " << parts << " OK\n";
         return 0;
@@ -5624,7 +5653,7 @@ int main(int argc, char **argv)
     }
 
     for (const auto &[name, run] : allCases(fixture)) {
-        run();
+        runCase(run);
     }
     std::cout << "rekordbox_export_sync_controller_test: all cases OK\n";
     return 0;
