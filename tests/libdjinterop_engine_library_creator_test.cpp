@@ -290,6 +290,23 @@ int main()
         std::cout << "case 3c (a track with an unread cover is counted) OK\n";
     }
 
+    // Case 3d (#508): so are tracks whose cues or comment did not read.
+    {
+        fs::path unreadPath = root / "Engine Library Unread Cues";
+        Track cues = makeTrack("r4f", "Unread Cues", "Artist", pathToUtf8(root / "song1.mp3"));
+        cues.cuesDamaged = true;
+        Track comment = makeTrack("r4g", "Unread Comment", "Artist", pathToUtf8(root / "song2.mp3"));
+        comment.commentUnread = true;
+        std::vector<Track> tracks = {cues, comment};
+        auto result = EngineLibraryCreator::create(pathToUtf8(unreadPath), tracks, EngineSchemaGeneration::V2, {});
+        assert(result.errorMessage.empty());
+        assert(result.tracksCreated == 2);
+        assert(result.tracksWithCuesUnread == 1 && "unread cues counted");
+        assert(result.tracksWithCommentUnread == 1 && "an unread comment counted");
+        assert(result.tracksWithArtworkUnread == 0 && result.tracksWithNamesUnread == 0);
+        std::cout << "case 3d (tracks with unread cues or comment are counted) OK\n";
+    }
+
     // Case 4: the Information row is where Engine keeps it -- exactly one,
     // at id 1 -- at every schema generation this feature offers.
     //
