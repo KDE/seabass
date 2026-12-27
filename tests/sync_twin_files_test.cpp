@@ -181,6 +181,31 @@ int main()
         return 0;
     }
 
+    // Library Health put OneLibrary's and Engine's names right (#501), and
+    // export.pdb, which can't take it, has the other form. One file: nothing
+    // new, with the record of the last export and without.
+    for (const auto &[inPdb, onStick] : {std::pair(Decomposed, Composed), std::pair(Composed, Decomposed)}) {
+        putFiles({onStick, Alone});
+        const std::string way = inPdb == Composed ? " (export.pdb has the composed one)" : " (export.pdb has the decomposed one)";
+        const auto same = [](Track track) {
+            track.title = "Joga";
+            track.comment = "the same";
+            return track;
+        };
+        const Track r = same(row("rekordbox", "1", inPdb, 3, {{"Peak", 1, 7}}));
+        const Track e = same(row("engine", "10", onStick, 3, {{"Peak", 1, 1}}));
+        RekordboxBaseline before = recordOf({inPdb}, 3);
+        before.tracks[0].comment = "the same";
+        before.playlists = {{7, 0, false, "Peak", {before.tracks[0].pathKey}}};
+        for (const auto &record : {std::optional<RekordboxBaseline>(), std::optional<RekordboxBaseline>(before)}) {
+            const auto p = EngineUpdatePlanner::plan(inputOf({r}, {e}, record, {{"Peak", false, 7}}));
+            require(nothingCrosses(p) && p.tracksToAdd.empty() && p.tracksToRemove.empty() && p.membership.empty()
+                        && p.conflicts.empty(),
+                    "after the names were put right, Sync sees nothing new" + way);
+        }
+    }
+    putFiles({Composed, Decomposed, Alone});
+
     for (const auto &[ours, theirs] : {std::pair(Composed, Decomposed), std::pair(Decomposed, Composed)}) {
         const std::string way = ours == Composed ? " (rekordbox has the composed one)" : " (rekordbox has the decomposed one)";
         const Track r = row("rekordbox", "1", ours, 5);

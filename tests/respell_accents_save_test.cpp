@@ -25,6 +25,7 @@
 #include "engine_change_fixture.hpp"
 #include "gui/edit/changes/analysis_ledger_record.hpp"
 #include "gui/edit/changes/moved_file_changes.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/local/kept_engine_analysis_file.hpp"
@@ -96,10 +97,15 @@ void write(const fs::path &file, std::size_t bytes)
 }
 
 gui::SaveLoopResult save(const testing::EngineChangeStick &stick, const std::shared_ptr<gui::PendingChange> &change,
-                         QStringList *notes = nullptr)
+                         QStringList *notes = nullptr, const QString &cancelAt = {})
 {
     application::CancellationToken token;
-    gui::SaveContext ctx(token, application::NullProgressReporter::instance(), {}, stick.pioneerPath(), stick.enginePath());
+    const auto status = [&token, cancelAt](const QString &said) {
+        if (!cancelAt.isEmpty() && said == cancelAt) {
+            token.cancel();
+        }
+    };
+    gui::SaveContext ctx(token, application::NullProgressReporter::instance(), status, stick.pioneerPath(), stick.enginePath());
     auto result = gui::runSaveLoop({change}, ctx);
     if (notes != nullptr) {
         *notes = ctx.summaryNotes();
@@ -153,7 +159,8 @@ int main(int argc, char **argv)
     catalogs.engine = before.engine;
     std::vector<Item> items(Tracks);
     int offered = 0;
-    for (const auto &one : application::findAccentRespellings(rows, catalogs, root)) {
+    for (const auto &one : application::findAccentRespellings(rows, catalogs, root,
+                                                              [](const std::string &) { return std::nullopt; })) {
         for (int i = 0; i < Tracks; ++i) {
             if (application::normalizedPathKey(one.finding.expectedPath)
                 == application::normalizedPathKey(pathToUtf8(listed[i]))) {
@@ -224,6 +231,77 @@ int main(int argc, char **argv)
               "Undo puts track " + std::to_string(i) + " back");
     }
     check(store.find(key).entry == kept, "Undo puts the kept analysis back");
+
+    // What each library has for track i: both spellings as they were, or both
+    // put right.
+    const auto bothHave = [&](int i, const fs::path &file) {
+        const Libraries read = librariesOf(stick);
+        return rowIn(read.oneLibrary, original.oneLibrary[i].sourceId).filePath == pathToUtf8(file)
+            && rowIn(read.engine, original.engine[i].sourceId).filePath == pathToUtf8(file);
+    };
+    const auto changeOf = [&](std::vector<Item> of) {
+        return std::make_shared<gui::RespellAccentsChange>(stick.pioneerPath(), stick.enginePath(), std::move(of));
+    };
+    const auto undo = [&](const gui::SaveLoopResult &of, const std::string &what) {
+        const auto taken = save(stick, std::make_shared<gui::RestoreBackupsChange>(of.backups));
+        check(taken.error.isEmpty() && bothHave(0, listed[0]) && bothHave(1, listed[1]) && store.find(key).entry == kept,
+              what + ": Undo puts all of it back " + taken.error.toStdString());
+    };
+
+    // Cancel while the first of two is written: that one stays written, whole.
+    {
+        const auto two = changeOf({items[0], items[1]});
+        const auto stopped = save(stick, two, &notes, QStringLiteral("Putting names right: 1 of 2"));
+        const std::string told = notes.join(QStringLiteral(" ")).toStdString();
+        check(stopped.error.isEmpty() && two->unitsSkipped() == 1, "stopped: one is counted as not done");
+        check(told.find("Stopped at your request: 1 name was put right, 1 not.") != std::string::npos, "and told: " + told);
+        check(bothHave(0, stored[0]) && bothHave(1, listed[1]), "the first is right in both libraries, the second as it was");
+        undo(stopped, "stopped");
+    }
+    // With nothing written by then it stays staged.
+    {
+        const auto stopped = save(stick, changeOf({items[3], items[0]}), &notes, QStringLiteral("Putting names right: 1 of 2"));
+        check(stopped.cancelled && stopped.error.isEmpty() && stopped.appliedIds.isEmpty(), "stopped before a write: still staged");
+        check(bothHave(0, listed[0]), "and nothing is written");
+    }
+    // Engine fails at the second track, after OneLibrary took it: the save
+    // puts everything back.
+    {
+        require(testing::sqlExec(stick.db, "CREATE TRIGGER no_more BEFORE UPDATE ON Track WHEN NEW.id = "
+                                     + original.engine[1].sourceId + " BEGIN SELECT RAISE(ABORT, 'no more'); END"),
+                "a row that can't be written");
+        const auto broken = save(stick, changeOf({items[0], items[1]}));
+        check(!broken.error.isEmpty() && broken.appliedIds.isEmpty(), "Engine fails: " + broken.error.toStdString());
+        check(bothHave(0, listed[0]) && bothHave(1, listed[1]), "and neither library keeps a part of it");
+        check(store.find(key).entry == kept, "nor the kept analysis");
+        require(testing::sqlExec(stick.db, "DROP TRIGGER no_more"), "the row can be written again");
+    }
+    // A kept analysis that can't follow is named, and never at the cost of
+    // the row.
+    const fs::path keptFile = infrastructure::local::keptEngineAnalysisFile(stick.root, key);
+    const std::string title = items[0].finding.title();
+    {
+        infrastructure::fileIsOpenForTesting() = [&](const std::string &file) { return file == pathToUtf8(keptFile); };
+        const auto left = save(stick, changeOf({items[0]}), &notes);
+        infrastructure::fileIsOpenForTesting() = nullptr;
+        const std::string told = notes.join(QStringLiteral(" ")).toStdString();
+        check(left.error.isEmpty() && bothHave(0, stored[0]) && store.find(key).entry == kept,
+              "a kept analysis that can't be written: the name is right all the same");
+        check(told.find("\"" + title + "\"") != std::string::npos
+                  && told.find("Undo Last Save brings both back") != std::string::npos, "and it is told: " + told);
+        undo(left, "kept analysis left behind");
+    }
+    {
+        const std::string whole = bytesOf(keptFile);
+        std::ofstream(keptFile, std::ios::binary) << "damaged";
+        const auto left = save(stick, changeOf({items[0]}), &notes);
+        const std::string told = notes.join(QStringLiteral(" ")).toStdString();
+        check(left.error.isEmpty() && bothHave(0, stored[0]) && bytesOf(keptFile) == "damaged",
+              "a damaged one: the name is right, the file is left as it is");
+        check(told.find("\"" + title + "\", is damaged") != std::string::npos, "and it is told: " + told);
+        std::ofstream(keptFile, std::ios::binary) << whole;
+        undo(left, "damaged kept analysis");
+    }
 
     // Nothing left of it at the save: nothing is written, and it stays to do.
     fs::remove(stored[0]);

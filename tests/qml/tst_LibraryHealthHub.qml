@@ -89,14 +89,16 @@ TestCase {
     // may be there: never called missing or gone (#501).
     function test_anAccentStoredAnotherWayIsNotMissing() {
         const page = createTemporaryObject(pageComponent, testCase);
-        const one = page.otherAccentSentence(1, 1);
+        const one = page.otherAccentSentence(1, 1, 0);
         verify(one.includes("one track's file") && one.includes("so a player may not find it.")
                && one.endsWith("Seabass can put it right."), one);
-        const none = page.otherAccentSentence(1, 0);
-        verify(none.endsWith("Seabass can't put this one right."), none);
-        const some = page.otherAccentSentence(3, 2);
+        const none = page.otherAccentSentence(1, 0, 0);
+        verify(none.endsWith("Seabass can't put this one right. Review names says what helps."), none);
+        const some = page.otherAccentSentence(3, 2, 1);
         verify(some.includes("3 tracks' files") && some.endsWith("Seabass can put 2 of them right."), some);
-        verify(!/[\u2013\u2014]|--/.test(one + none + some), "no dashes on screen");
+        const settled = page.otherAccentSentence(2, 0, 2);
+        verify(settled.startsWith("DeviceLibrary spells") && !settled.includes("Seabass can't"), settled);
+        verify(!/[\u2013\u2014]|--/.test(one + none + some + settled), "no dashes on screen");
         verify(!findByObjectName(page, "accentNamesCard").visible, "with no such name there is no card");
         tryCompare(page.consistencyController, "busy", false);
     }

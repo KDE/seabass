@@ -1334,7 +1334,15 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
             otherForm.insert(otherForm.end(), result.otherAccentForm.begin(), result.otherAccentForm.end());
             if (!otherForm.empty()) {
                 try {
-                    result.accentNames = application::findAccentRespellings(otherForm, everyLibrary(), root);
+                    result.accentNames = application::findAccentRespellings(
+                        otherForm, everyLibrary(), root, [](const std::string &file) -> std::optional<application::FileMetadata> {
+#ifdef SEABASS_HAVE_TAGLIB
+                            return infrastructure::audio::TagLibMetadataProbe().read(file);
+#else
+                            (void)file;
+                            return std::nullopt;
+#endif
+                        });
                 } catch (const application::OperationCancelled &) {
                     throw;
                 } catch (const std::exception &e) {
@@ -3992,6 +4000,13 @@ int LibraryConsistencyController::accentNameOfferedCount() const
                                           [](const application::AccentRespelling &one) { return one.offered(); }));
 }
 
+int LibraryConsistencyController::accentNameOnlyDeviceLibraryCount() const
+{
+    return static_cast<int>(std::count_if(m_accentNames.begin(), m_accentNames.end(), [](const application::AccentRespelling &one) {
+        return one.onlyDeviceLibrary();
+    }));
+}
+
 int LibraryConsistencyController::unstagedAccentNameOneClickCount() const
 {
     return static_cast<int>(
@@ -4011,6 +4026,35 @@ bool LibraryConsistencyController::accentNameStaged(const application::AccentRes
     return m_stagedAccentNames.contains(application::normalizedPathKey(one.finding.expectedPath)) && m_session
         && m_session->hasChange(RespellAccentsChange::changeId());
 }
+
+namespace
+{
+QString megabytes(std::uint64_t bytes)
+{
+    return QStringLiteral("%1 MB").arg(static_cast<double>(bytes) / (1024.0 * 1024.0), 0, 'f', 1);
+}
+
+// What each library stores of the file's size beside what it is. In bytes
+// where they would read the same in MB.
+QString sizesOf(const domain::MovedFileFinding &finding, std::uint64_t file)
+{
+    const bool inBytes = std::any_of(finding.rows.begin(), finding.rows.end(), [&](const domain::Track &row) {
+        return row.catalogFileBytes > 0 && row.catalogFileBytes != file && megabytes(row.catalogFileBytes) == megabytes(file);
+    });
+    const auto said = [&](std::uint64_t bytes) {
+        return inBytes ? QStringLiteral("%1 bytes").arg(bytes) : megabytes(bytes);
+    };
+    QStringList parts;
+    for (const domain::Track &row : finding.rows) {
+        const QString part = libraryNameOf(row.format)
+            + (row.catalogFileBytes > 0 ? QStringLiteral(" has ") + said(row.catalogFileBytes) : QStringLiteral(" stores no size"));
+        if (!parts.contains(part)) {
+            parts << part;
+        }
+    }
+    return parts.join(QStringLiteral(", ")) + QStringLiteral(", the file has ") + said(file) + QStringLiteral(".");
+}
+}  // namespace
 
 QVariantList LibraryConsistencyController::accentNames() const
 {
@@ -4035,7 +4079,15 @@ QVariantList LibraryConsistencyController::accentNames() const
         m["libraries"] = libraries.join(QStringLiteral(", "));
         m["file"] = file != nullptr ? QString::fromStdString(file->file.filePath) : QString();
         m["reason"] = file != nullptr ? QString::fromStdString(file->reason) : QString();
+        m["fileTitle"] = file != nullptr ? QString::fromStdString(file->file.title) : QString();
+        m["fileArtist"] = file != nullptr ? QString::fromStdString(file->file.artist) : QString();
+        m["sizes"] = file != nullptr ? sizesOf(one.finding, file->file.fileSizeBytes) : QString();
+        m["difference"] = file != nullptr
+            ? QString::fromStdString(application::howNamesDiffer(one.finding.expectedPath, file->file.filePath))
+            : QString();
         m["whyNot"] = QString::fromStdString(one.whyNot);
+        m["whatNext"] = QString::fromStdString(one.whatNext);
+        m["onlyDeviceLibrary"] = one.onlyDeviceLibrary();
         m["oneClick"] = one.offered() && one.finding.oneClick();
         m["oneToConfirm"] = one.offered() && one.finding.oneToConfirm();
         m["staysInDeviceLibrary"] = one.offered() && !one.staying.empty();

@@ -26,6 +26,7 @@
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/qt_path.hpp"
+#include "gui/unsupported_schema.hpp"
 #include "infrastructure/fs_remove.hpp"
 #include "infrastructure/paths/presence.hpp"
 #include "infrastructure/durable_file_write.hpp"
@@ -896,14 +897,21 @@ constexpr const char *RespellLabel = "accents";
 // The player's kept analysis is recognised by its row's Track.path as well as
 // by the key, which stays: it is given the new spelling, or the original
 // could not be restored any more. Never at the cost of the row.
-void respellKeptEngineAnalysis(SaveContext &ctx, const std::string &engine, const std::string &root, const std::string &file)
+enum class KeptAnalysis { Fine, LeftBehind, Damaged };
+KeptAnalysis respellKeptEngineAnalysis(SaveContext &ctx, const std::string &engine, const std::string &root, const std::string &file)
 {
     const std::string key = trackKeyOf(file, root);
     try {
         auto &store = saveKeptEngineStore(ctx, root);
         const auto found = store.find(key);
-        if (found.status != application::KeptEngineAnalysisLookup::Status::Found) {
-            return;
+        if (found.status == application::KeptEngineAnalysisLookup::Status::None) {
+            return KeptAnalysis::Fine;
+        }
+        if (found.status == application::KeptEngineAnalysisLookup::Status::Damaged) {
+            ctx.log().record(std::string(RespellLabel) + ": the player's kept analysis of " + file
+                             + " could not be read: " + found.error);
+            // Unread now or of a newer Seabass, it may be whole.
+            return found.unread || found.foreign ? KeptAnalysis::LeftBehind : KeptAnalysis::Damaged;
         }
         FormatWriteSession &session = sharedFormatWriteSession(ctx, "engine", engine, 0, RespellLabel);
         for (const auto &[id, path] : infrastructure::engine::engineTrackPaths(session.writeRoot())) {
@@ -917,7 +925,20 @@ void respellKeptEngineAnalysis(SaveContext &ctx, const std::string &engine, cons
     } catch (const std::exception &e) {
         ctx.log().record(std::string(RespellLabel) + ": the player's kept analysis of " + file
                          + " keeps the old spelling: " + e.what());
+        return KeptAnalysis::LeftBehind;
     }
+    return KeptAnalysis::Fine;
+}
+
+// `titles`, quoted, the first few of them.
+QString someOf(const QStringList &titles)
+{
+    constexpr int Named = 5;
+    QString said;
+    for (int i = 0; i < titles.size() && i < Named; ++i) {
+        said += (i > 0 ? QStringLiteral(", \"") : QStringLiteral("\"")) + titles[i] + QStringLiteral("\"");
+    }
+    return titles.size() > Named ? said + QStringLiteral(" and %1 more").arg(titles.size() - Named) : said;
 }
 
 }  // namespace
@@ -995,7 +1016,9 @@ ChangeOutcome RespellAccentsChange::apply(SaveContext &ctx)
     } catch (const application::OperationCancelled &) {
         throw;
     } catch (const std::exception &e) {
-        return ChangeOutcome::failure(QString::fromUtf8(e.what()));
+        return ChangeOutcome::failure(QStringLiteral("The library could not be read, so no name was put right (%1). Check the "
+                                                     "library again, then try once more.")
+                                          .arg(userFacingReadError(QString::fromUtf8(e.what()))));
     }
     std::vector<domain::Track> rows;
     for (const auto *catalog : {&catalogs.oneLibrary, &catalogs.engine}) {
@@ -1010,12 +1033,28 @@ ChangeOutcome RespellAccentsChange::apply(SaveContext &ctx)
         }
     }
     std::map<std::string, application::AccentRespelling> now;
-    for (auto &one : application::findAccentRespellings(rows, catalogs, root)) {
+    // The file's tags as the check read them: path and size are compared below.
+    const auto tagsAtTheCheck = [&](const std::string &file) -> std::optional<application::FileMetadata> {
+        for (const Item &item : m_items) {
+            if (const auto *offered = item.finding.only(); offered != nullptr && offered->file.filePath == file) {
+                application::FileMetadata tags;
+                tags.title = offered->file.title;
+                tags.artist = offered->file.artist;
+                return tags;
+            }
+        }
+        return std::nullopt;
+    };
+    for (auto &one : application::findAccentRespellings(rows, catalogs, root, tagsAtTheCheck)) {
         const std::string key = application::normalizedPathKey(one.finding.expectedPath);
         now.emplace(key, std::move(one));
     }
 
     int done = 0;
+    int looked = 0;
+    int notReached = 0;
+    QStringList keptLeftBehind;
+    QStringList keptDamaged;
     QString firstLeft;
     const auto leave = [&](const Item &item, const std::string &why) {
         if (m_skipped++ == 0) {
@@ -1024,6 +1063,12 @@ ChangeOutcome RespellAccentsChange::apply(SaveContext &ctx)
         ctx.log().record(std::string(RespellLabel) + ": left alone, " + why + " -> " + item.finding.expectedPath);
     };
     for (const Item &item : m_items) {
+        // Between tracks: what is written by then stays, and Undo knows it.
+        if (ctx.cancel().cancelled()) {
+            notReached = static_cast<int>(m_items.size()) - looked;
+            break;
+        }
+        ctx.status(QStringLiteral("Putting names right: %1 of %2").arg(++looked).arg(m_items.size()));
         const auto found = now.find(application::normalizedPathKey(item.finding.expectedPath));
         if (found == now.end()) {
             leave(item, "the library or the stick has it otherwise now");
@@ -1057,14 +1102,42 @@ ChangeOutcome RespellAccentsChange::apply(SaveContext &ctx)
         ++done;
         if (std::any_of(one.finding.rows.begin(), one.finding.rows.end(),
                         [](const domain::Track &row) { return row.format == "engine"; })) {
-            respellKeptEngineAnalysis(ctx, engine, root, file->file.filePath);
+            switch (respellKeptEngineAnalysis(ctx, engine, root, file->file.filePath)) {
+            case KeptAnalysis::Fine:
+                break;
+            case KeptAnalysis::LeftBehind:
+                keptLeftBehind << nameOf(item.finding);
+                break;
+            case KeptAnalysis::Damaged:
+                keptDamaged << nameOf(item.finding);
+                break;
+            }
         }
+    }
+    if (notReached > 0 && done == 0) {
+        return ChangeOutcome::cancel();
     }
     if (m_skipped > 0) {
         const QString left = m_skipped == 1
             ? QStringLiteral("1 track with an accented letter written another way was left alone. ")
             : QString::number(m_skipped) + QStringLiteral(" tracks with an accented letter written another way were left alone. The first: ");
         ctx.addSummaryNote(left + firstLeft + QStringLiteral(". Check the library again to see what it holds."));
+    }
+    if (notReached > 0) {
+        m_skipped += notReached;
+        ctx.addSummaryNote(QStringLiteral("Stopped at your request: %1 put right, %2 not. Check the library again to go on.")
+                               .arg(done == 1 ? QStringLiteral("1 name was") : QStringLiteral("%1 names were").arg(done))
+                               .arg(notReached));
+    }
+    if (!keptLeftBehind.isEmpty()) {
+        ctx.addSummaryNote(QStringLiteral("The player's original analysis, kept for %1, could not be given the new name, so it "
+                                          "can't be put back as things are now. Undo Last Save brings both back.")
+                               .arg(someOf(keptLeftBehind)));
+    }
+    if (!keptDamaged.isEmpty()) {
+        ctx.addSummaryNote(QStringLiteral("The player's original analysis, kept for %1, is damaged and can't be put back. It was "
+                                          "so before this save.")
+                               .arg(someOf(keptDamaged)));
     }
     return done == 0 ? ChangeOutcome::leaveAlone() : ChangeOutcome::success();
 }

@@ -47,6 +47,8 @@ struct Stick
 {
     fs::path root;
     application::CatalogTracks catalogs;
+    application::FileMetadata tags{.title = "J\xc3\xb3ga", .artist = "Someone"};  // of every file
+    bool tagsRead = true;
 
     explicit Stick(const std::string &name) : root(testing::scratchRoot() / "find_accent_respellings" / name)
     {
@@ -61,13 +63,15 @@ struct Stick
         std::ofstream(path, std::ios::binary) << bytes;
     }
     // A row of a library, among those asked about unless not `asked`.
-    void row(const std::string &format, const std::string &file, std::uint64_t size = 5, bool asked = true)
+    void row(const std::string &format, const std::string &file, std::uint64_t size = 5, bool asked = true,
+             const std::string &title = "Jo\xcc\x81GA", const std::string &artist = "")
     {
         domain::Track track;
         track.format = format;
         track.sourceId = std::to_string(++m_id);
         track.filePath = at(file);
-        track.title = "Joga";
+        track.title = title;
+        track.artist = artist;
         track.catalogFileBytes = size;
         auto &rows = format == "rekordbox" ? catalogs.rekordbox : format == "engine" ? catalogs.engine : catalogs.oneLibrary;
         if (!rows) {
@@ -80,7 +84,9 @@ struct Stick
     }
     std::vector<AccentRespelling> find() const
     {
-        return application::findAccentRespellings(m_asked, catalogs, pathToUtf8(root));
+        return application::findAccentRespellings(m_asked, catalogs, pathToUtf8(root), [this](const std::string &) {
+            return tagsRead ? std::optional(tags) : std::nullopt;
+        });
     }
     // The one there must be, or an empty one.
     AccentRespelling one(const std::string &label) const
@@ -100,7 +106,8 @@ void refused(const Stick &stick, const std::string &label, const std::string &be
     const AccentRespelling one = stick.one(label);
     check(!one.offered() && one.whyNot.find(because) != std::string::npos && one.finding.candidates.empty(),
           label + ": not offered, and why: " + one.whyNot);
-    check(one.whyNot.find("--") == std::string::npos, label + ": no dashes");
+    check((one.whyNot + one.whatNext).find("--") == std::string::npos, label + ": no dashes");
+    check(one.whatNext.size() > 1 && one.whatNext.back() == '.', label + ": and what to do: " + one.whatNext);
 }
 
 }  // namespace
@@ -141,6 +148,59 @@ int main()
         stick.write(Stored);
         stick.row("rekordbox", Listed);
         refused(stick, "only in DeviceLibrary", "DeviceLibrary");
+        check(stick.one("only in DeviceLibrary").onlyDeviceLibrary(), "and it is told apart from what is left to do");
+        check(stick.one("only in DeviceLibrary").whatNext.find("Another library") == std::string::npos,
+              "no other library is said to have it");
+        stick.row("engine", Stored, 5, false);
+        const auto one = stick.one("Engine has it right");
+        check(one.onlyDeviceLibrary() && one.whatNext.find("Another library on the stick has the right name") == 0,
+              "with Engine right, that is said: " + one.whatNext);
+    }
+    // The size agrees, and may be another song's: only its title settles it.
+    const auto asksWithTheSize = [](const std::string &label, const std::string &because, auto &&prepare) {
+        Stick stick("tags");
+        stick.write(Stored);
+        prepare(stick);
+        const auto one = stick.one(label);
+        check(one.offered() && one.finding.oneToConfirm()
+                  && one.finding.only()->reason == "the same name and size, but " + because,
+              label + ": a person confirms it: " + (one.finding.only() ? one.finding.only()->reason : "nothing offered"));
+    };
+    asksWithTheSize("another title", "the file has another title or artist", [](Stick &stick) {
+        stick.tags.title = "Hunter";
+        stick.row("engine", Listed);
+    });
+    asksWithTheSize("another title in one library", "the file has another title or artist", [](Stick &stick) {
+        stick.row("engine", Listed);
+        stick.row("onelibrary", Listed, 5, true, "Hunter");
+    });
+    asksWithTheSize("another artist", "the file has another title or artist", [](Stick &stick) {
+        stick.row("engine", Listed, 5, true, "J\xc3\xb3ga", "Someone Else");
+    });
+    asksWithTheSize("no title in the file", "the file has no title of its own to compare", [](Stick &stick) {
+        stick.tags.title.clear();
+        stick.row("engine", Listed);
+    });
+    asksWithTheSize("tags that can't be read", "the file has no title of its own to compare", [](Stick &stick) {
+        stick.tagsRead = false;
+        stick.row("engine", Listed);
+    });
+    asksWithTheSize("no title in the library", "the library has no title to compare", [](Stick &stick) {
+        stick.row("engine", Listed, 5, true, "");
+    });
+    {
+        using application::howNamesDiffer;
+        check(howNamesDiffer(Listed, Stored) == "The library stores a letter and its accent as two signs, the stick as one.",
+              "two signs in the library: " + howNamesDiffer(Listed, Stored));
+        check(howNamesDiffer(Stored, Listed) == "The library stores a letter and its accent as one sign, the stick as two.",
+              "one in the library: " + howNamesDiffer(Stored, Listed));
+        const std::string mixed = howNamesDiffer("Bjo\xcc\x88rk/J\xc3\xb3ga.mp3", HalfListed);
+        check(mixed == "The library and the stick store a letter and its accent in different ways.", "both ways: " + mixed);
+        const std::string capital = howNamesDiffer("Bj\xc3\xb6rk/J\xc3\x93ga.mp3", Stored);
+        check(capital == "A letter is a capital in one name and not in the other.", "a capital: " + capital);
+        check(howNamesDiffer("Bjo\xcc\x88rk/JO\xcc\x81ga.mp3", Stored).find("as one. A letter is a capital") != std::string::npos,
+              "both at once: " + howNamesDiffer("Bjo\xcc\x88rk/JO\xcc\x81ga.mp3", Stored));
+        check(howNamesDiffer(Stored, Stored).empty(), "nothing of the same name");
     }
     {
         // The row is right, whatever else is there.

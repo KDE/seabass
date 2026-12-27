@@ -102,7 +102,12 @@ std::vector<application::AccentRespelling> respellings(const testing::EngineChan
     catalogs.engine = rowsOf(stick, true);
     std::vector<domain::Track> rows = *catalogs.oneLibrary;
     rows.insert(rows.end(), catalogs.engine->begin(), catalogs.engine->end());
-    return application::findAccentRespellings(rows, catalogs, pathToUtf8(stick.root));
+    return application::findAccentRespellings(rows, catalogs, pathToUtf8(stick.root), [&](const std::string &) {
+        // As every row's: the size alone decides here.
+        application::FileMetadata tags;
+        tags.title = rows.empty() ? std::string() : rows.front().title;
+        return std::optional(tags);
+    });
 }
 
 // On the volume only: rows with the listed name, which opens the file there.

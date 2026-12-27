@@ -613,11 +613,15 @@ private:
     Q_PROPERTY(QStringList otherAccentForm READ otherAccentForm NOTIFY accentNamesChanged)
     // The same tracks once the last leg has every library, each with what
     // can be done about it: expectedPath, title, artist, libraries, file,
-    // reason, whyNot (nothing is offered), oneClick, oneToConfirm,
+    // reason, fileTitle and fileArtist (its own tags), sizes, difference
+    // (of the two names, in words), whyNot (nothing is offered), whatNext,
+    // onlyDeviceLibrary, oneClick, oneToConfirm,
     // staysInDeviceLibrary, staged.
     Q_PROPERTY(QVariantList accentNames READ accentNames NOTIFY accentNamesChanged)
     Q_PROPERTY(QString accentNamesError READ accentNamesError NOTIFY accentNamesChanged)
     Q_PROPERTY(int accentNameOfferedCount READ accentNameOfferedCount NOTIFY accentNamesChanged)
+    // Of those, the ones only DeviceLibrary spells otherwise: nothing to do.
+    Q_PROPERTY(int accentNameOnlyDeviceLibraryCount READ accentNameOnlyDeviceLibraryCount NOTIFY accentNamesChanged)
     Q_PROPERTY(int unstagedAccentNameOneClickCount READ unstagedAccentNameOneClickCount NOTIFY accentNamesChanged)
     Q_PROPERTY(int accentNameStagedCount READ accentNameStagedCount NOTIFY accentNamesChanged)
     // Rows whose path could not be read: neither there nor missing.
@@ -806,6 +810,7 @@ public:
     QVariantList accentNames() const;
     QString accentNamesError() const { return m_accentNamesError; }
     int accentNameOfferedCount() const;
+    int accentNameOnlyDeviceLibraryCount() const;
     int unstagedAccentNameOneClickCount() const;
     int accentNameStagedCount() const;
     QStringList unreadEntries() const;

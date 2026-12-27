@@ -141,7 +141,7 @@ public:
     struct Item
     {
         domain::MovedFileFinding finding;  // AccentRespelling::finding, as offered
-        // A person said it is this file although the sizes do not show it.
+        // A person said it is this file although size and tags do not show it.
         bool confirmed = false;
     };
     RespellAccentsChange(QString pioneerRoot, QString enginePath, std::vector<Item> items);

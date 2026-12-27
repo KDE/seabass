@@ -37,8 +37,10 @@ HealthCheckPage {
         text: root.error.length > 0 ? "The check could not run: " + root.error
             : root.names.length === 0 ? "Every name is stored the way its library has it."
             : "The library spells an accented letter in " + (root.names.length === 1 ? "this name" : "these names")
-              + " differently than the stick does. Seabass can put the library right. The "
-              + (root.names.length === 1 ? "file isn't" : "files aren't") + " changed."
+              + " differently than the stick does."
+              + (root.names.some(name => name.whyNot.length === 0)
+                 ? " Seabass can put the library right. The " + (root.names.length === 1 ? "file isn't" : "files aren't") + " changed."
+                 : "")
     }
 
     Button {
@@ -66,6 +68,10 @@ HealthCheckPage {
         onAccepted: consistencyController?.putAccentRight(expectedPath)
     }
 
+    function song(title, artist) {
+        return title.length === 0 ? "no title" : "\"" + title + "\"" + (artist.length > 0 ? " by " + artist : "");
+    }
+
     function stage(name) {
         if (!name.oneToConfirm) {
             consistencyController?.putAccentRight(name.expectedPath);
@@ -74,7 +80,11 @@ HealthCheckPage {
         confirmAccentDialog.expectedPath = name.expectedPath;
         confirmAccentDialog.headline = (name.title.length > 0 ? "\"" + name.title + "\"" : "This track")
             + " only probably is " + root.shortPath(name.file) + ": " + name.reason + ".";
-        confirmAccentDialog.detailText = "The library's entry is pointed at this file. Backed up first.";
+        confirmAccentDialog.detailText = "In the library: " + root.song(name.title, name.artist) + ", " + name.expectedPath
+            + "\nThe file's own: " + root.song(name.fileTitle, name.fileArtist) + ", " + name.file
+            + "\n\n" + name.difference + (name.difference.length > 0 ? " " : "") + name.sizes
+            + "\n\nIf you aren't sure, listen to the file on a computer first. The fix points the library's entry at this "
+            + "file, with a backup first.";
         confirmAccentDialog.open();
     }
 
@@ -120,13 +130,15 @@ HealthCheckPage {
                         wrapMode: Text.WordWrap
                         text: {
                             if (nameRow.modelData.whyNot.length > 0) {
-                                return "Nothing is offered: " + nameRow.modelData.whyNot + ".";
+                                return (nameRow.modelData.onlyDeviceLibrary ? "Stays as it is: " : "Nothing is offered: ")
+                                    + nameRow.modelData.whyNot + ". " + nameRow.modelData.whatNext;
                             }
                             return (nameRow.modelData.staged ? "Staged: the library gets the name as the stick stores it."
                                     : nameRow.modelData.oneClick ? "The file is there, with " + nameRow.modelData.reason + "."
                                                                  : "Probably the file: " + nameRow.modelData.reason + ".")
                                 + (nameRow.modelData.staysInDeviceLibrary
-                                   ? " DeviceLibrary can't store the new name and stays as it is." : "");
+                                   ? " DeviceLibrary can't store the new name and stays as it is: a player that only reads DeviceLibrary "
+                                     + "may still not find the file." : "");
                         }
                     }
                     Button {

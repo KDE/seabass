@@ -288,11 +288,19 @@ Page {
     }
 
     // A function of the counts, so a test can read the wording (#501).
-    function otherAccentSentence(count, offered) {
+    // `settled` of them are only in DeviceLibrary, where nothing can be done.
+    function otherAccentSentence(count, offered, settled) {
+        if (settled === count) {
+            return (count === 1 ? "DeviceLibrary spells an accented letter in the name of one track's file"
+                                : "DeviceLibrary spells an accented letter in the names of " + count + " tracks' files")
+                + " differently than the stick does, and can't store it otherwise. Only a player that reads nothing else may not find "
+                + (count === 1 ? "it." : "them.");
+        }
         return (count === 1 ? "The library spells an accented letter in the name of one track's file"
                             : "The library spells an accented letter in the names of " + count + " tracks' files")
             + " differently than the stick does, so a player may not find " + (count === 1 ? "it. " : "them. ")
-            + (offered === 0 ? (count === 1 ? "Seabass can't put this one right." : "Seabass can't put these right.")
+            + (offered === 0 ? (count === 1 ? "Seabass can't put this one right. Review names says what helps."
+                                             : "Seabass can't put these right. Review names says what helps.")
                : offered === count ? (count === 1 ? "Seabass can put it right." : "Seabass can put them right.")
                                    : "Seabass can put " + offered + " of them right.");
     }
@@ -1094,14 +1102,16 @@ Page {
                 objectName: "accentNamesCard"
                 visible: root.otherAccentForm.length > 0
                 fixableCount: healthController.accentNameOfferedCount
-                foundCount: root.otherAccentForm.length
+                foundCount: root.otherAccentForm.length - healthController.accentNameOnlyDeviceLibraryCount
                 actionEnabled: !healthController.stickReadOnly
                 actionDisabledReason: root.blockedByReadOnly
                 title: "Names with an accented letter written another way"
                 summary: healthController.accentNamesError.length > 0 ? healthController.accentNamesError
-                    : root.scanning ? "" : root.otherAccentSentence(root.otherAccentForm.length, healthController.accentNameOfferedCount)
+                    : root.scanning ? "" : root.otherAccentSentence(root.otherAccentForm.length, healthController.accentNameOfferedCount,
+                                                                healthController.accentNameOnlyDeviceLibraryCount)
                 running: root.scanning
-                ok: false
+                ok: root.otherAccentForm.length === healthController.accentNameOnlyDeviceLibraryCount
+                    && healthController.accentNamesError.length === 0
                 failed: healthController.accentNamesError.length > 0
                 actionLabel: healthController.accentNames.length > 0 ? "Review names" : ""
                 onActionRequested: root.detailRequested("accentnames")
