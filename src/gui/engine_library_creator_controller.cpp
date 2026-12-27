@@ -41,6 +41,19 @@ EngineLibraryCreatorController::RunForTesting &runForTesting()
     static EngineLibraryCreatorController::RunForTesting run;
     return run;
 }
+
+// Tracks the new library got without an artist, album or key export.pdb
+// holds but could not read (#506), and what to do.
+QString namesUnreadText(int tracks)
+{
+    return (tracks == 1 ? QStringLiteral("The artist, album or key of 1 track could not be read from export.pdb, so "
+                                         "the new library has that track without them. Export it from rekordbox "
+                                         "again, then create the library again.")
+                        : QStringLiteral("The artist, album or key of %1 tracks could not be read from export.pdb, so "
+                                         "the new library has those tracks without them. Export them from rekordbox "
+                                         "again, then create the library again.")
+                              .arg(tracks));
+}
 }  // namespace
 
 void EngineLibraryCreatorController::setRunForTesting(RunForTesting run)
@@ -366,6 +379,9 @@ void EngineLibraryCreatorController::onCreateFinished()
         if (!leftOut.empty()) {
             said += QStringLiteral(" ") + QString::fromStdString(leftOut) + QStringLiteral(".");
         }
+        if (result.tracksWithNamesUnread > 0) {
+            said += QLatin1Char(' ') + namesUnreadText(result.tracksWithNamesUnread);
+        }
         for (const QString &part : {result.cuesLeftWithoutRate, result.analysisWarning, result.analysisNote}) {
             if (!part.isEmpty()) {
                 said += QLatin1Char(' ') + part;
@@ -390,6 +406,9 @@ void EngineLibraryCreatorController::onCreateFinished()
         }
         if (!result.cuesLeftWithoutRate.isEmpty()) {
             detailLines << result.cuesLeftWithoutRate;
+        }
+        if (result.tracksWithNamesUnread > 0) {
+            detailLines << namesUnreadText(result.tracksWithNamesUnread);
         }
         for (const QString &renamed : result.playlistsRenamed) {
             // Named, not done quietly (#326): Engine cannot hold every name

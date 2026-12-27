@@ -1681,6 +1681,9 @@ EngineLibraryCreationResult EngineLibraryCreator::create(const std::string &dire
 
                 djinterop::track created = db.create_track(snapshot);
                 result.tracksCreated++;
+                if (track.namesUnread) {
+                    result.tracksWithNamesUnread++;
+                }
                 createdRows.push_back({trackIndex, created.id()});
                 if (!track.artworkPath.empty()) {
                     std::error_code artEc;
