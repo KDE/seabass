@@ -2118,8 +2118,9 @@ TestCase {
                 + "they are not in this list. Export your library from rekordbox again.");
         const playlists = findChild(page, "playlistsUnreadableNotice");
         tryCompare(playlists, "visible", true);
+        // No list below it (the review's N2): nothing said of one.
         compare(playlists.text, "The playlists could not be read: export.pdb has a damaged playlist entry. Export "
-                + "your library from rekordbox again. The list below may be incomplete.");
+                + "your library from rekordbox again.");
         browseFixture.releaseCues();
         browseFixture.waitForScans();
 
