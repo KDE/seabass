@@ -102,7 +102,7 @@ TestCase {
     function shoot(dialog, name) {
         if (screenshotDir) {
             waitForRendering(dialog.contentItem);
-            grabImage(dialog.parent).save(screenshotDir + "/461-s5b-" + name + ".png");
+            grabImage(dialog.parent).save(screenshotDir + "/461-s5c-" + name + ".png");
         }
     }
 
@@ -230,6 +230,8 @@ TestCase {
                                   tickable: false}]);
         tryCompare(made.dialog, "tickable", 0);
         compare(made.dialog.headline, "The folder holds a playlist, but it cannot be imported.");
+        // Nothing becomes a playlist: no word that one does.
+        compare(made.dialog.detailText, "");
         compare(findChild(made.dialog.footer, "playlistImportWithPlaylists").enabled, false);
         shoot(made.dialog, "none-can-be-imported");
     }

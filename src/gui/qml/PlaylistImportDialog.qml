@@ -70,7 +70,9 @@ SeabassDialog {
         ? qsTr("The folder holds %n playlists, 1 of them can be imported. Import it as well?", "", dialog.count)
         : qsTr("The folder holds %n playlists, %1 of them can be imported. Import them as well?", "", dialog.count)
             .arg(dialog.tickable)
-    detailText: dialog.tickable === 1
+    // None can be imported: nothing becomes a playlist, so nothing said.
+    detailText: dialog.tickable === 0 ? ""
+        : dialog.tickable === 1
         ? qsTr("It becomes a playlist on the stick, in every library it has. Nothing is copied until you Save.")
         : qsTr("Each one becomes a playlist on the stick, in every library it has. Nothing is copied until you Save.")
 
