@@ -5306,7 +5306,8 @@ void testDamagedPdbEntry(const fs::path &fixture)
         }
         const auto e = std::find_if(engineTracks.begin(), engineTracks.end(),
                                     [&](const d::Track &x) { return nameOf(x.filePath) == nameOf(t.filePath); });
-        if (e != engineTracks.end() && pdbSpellsOnce(bytes, relative)) {
+        // In a playlist: the record is to keep its places too.
+        if (e != engineTracks.end() && !t.playlists.empty() && pdbSpellsOnce(bytes, relative)) {
             lostPath = relative;
             engineFile = e->filePath;
             lost = t;
@@ -5325,6 +5326,7 @@ void testDamagedPdbEntry(const fs::path &fixture)
                                       [](const std::string &p) { return seabass::application::normalizedPathKey(p); }));
 
     std::cout << "  damaging the entry of " << lostPath << "\n";
+    const std::string wholeBytes = bytes;
     damagePdbString(pdb, lostPath);
     seabass::gui::LibraryCatalogCache::instance().invalidateEveryCatalogOn(testing::stickRootOf(stick));
 
@@ -5362,6 +5364,28 @@ void testDamagedPdbEntry(const fs::path &fixture)
     assert(controller.errorMessage().isEmpty() && count(controller, "tracksToRemove") == 0
            && "and the analysis after the save offers none either");
     std::cout << "case 25a (#508: a damaged track entry with a record: Sync reads on and offers no removal) OK\n";
+
+    // The next export reads whole again, and nothing changed since: the
+    // record of that save kept what it knew of the track left out, so
+    // nothing of it is offered as new, ticked (the review's M1).
+    {
+        std::ofstream out(pdb, std::ios::binary | std::ios::trunc);
+        out << wholeBytes;
+    }
+    seabass::gui::LibraryCatalogCache::instance().invalidateEveryCatalogOn(testing::stickRootOf(stick));
+    analyze(controller, stick);
+    assert(controller.errorMessage().isEmpty() && controller.hasBaseline());
+    printCounts(controller);
+    std::string lostKey = lostPath.substr(1);
+    std::transform(lostKey.begin(), lostKey.end(), lostKey.begin(),
+                   [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    for (const Row &row : rowsOf(controller)) {
+        if (row.included && row.header.key.find(lostKey) != std::string::npos) {
+            std::cerr << "ticked: " << row.header.key << ": " << row.header.reasonText << "\n";
+            assert(false && "the next whole Sync offers nothing of the track left out, ticked");
+        }
+    }
+    std::cout << "case 25a2 (#508: the next whole Sync finds the record whole) OK\n";
 
     // A damaged playlist entry: Sync stops, saying so, as it did.
     std::string listName;
