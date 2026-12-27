@@ -334,8 +334,16 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
     // is read is then seen as one, and its content not noted as Seabass's.
     // And before the folder is flushed, which can take a while: a program
     // that waited for SQLite's lock gets it as SQLite closes the file.
-    const auto settled = [&] {
+    // `beforeWait`: the look before a wait for a log another program had. That
+    // log says nothing by itself; the database does, and a -wal, which SQLite
+    // left empty. Asked after the new look, so no moment is between them.
+    const auto settled = [&](SinceLooked *beforeWait = nullptr) {
         const auto since = ready();
+        if (beforeWait && (beforeWait->databaseWritten() || sidecarHasContent(beside(target, "-wal")))) {
+            noteChangedByAnother({pathToUtf8(target)});
+            failure = "could not put " + pathToUtf8(target) + " back" + lastReplaceNote();
+            return PutBackPrepared::Failed;
+        }
         // SQLite does not flush the folder after removing its log. A pull
         // must not find that log again beside the older database.
         fsyncDirectoryContaining(pathToUtf8(target));
@@ -446,8 +454,13 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
                     settleHooks().beforeOpen(pathToUtf8(target));
                 }
                 SettleTry last;
-                if (settleSidecarsInPlace(target, why, &last, stillSameOnceOpen)) {
-                    return settled();
+                std::optional<SinceLooked> beforeWait;
+                if (settleSidecarsInPlace(target, why, &last, stillSameOnceOpen, [&] {
+                        if (!beforeWait) {
+                            beforeWait.emplace(target, putBack.stickGone);
+                        }
+                    })) {
+                    return settled(beforeWait ? &*beforeWait : nullptr);
                 }
                 if (last.mayHaveWritten) {
                     since = SinceLooked(target, putBack.stickGone);
@@ -508,6 +521,10 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
             }
             if (ended) {
                 fsyncDirectoryContaining(pathToUtf8(target));
+                // Also where no log is left that is asked about below.
+                if (!since.mayGoOn() && since.refuses()) {
+                    return leftAsItIs();
+                }
                 for (const fs::path &side : sidecarsWithContent(target)) {
                     ended = ended && retryWhileOpen(pathToUtf8(side), [&] {
                         if (!since.mayGoOn()) {

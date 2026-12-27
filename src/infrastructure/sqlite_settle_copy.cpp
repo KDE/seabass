@@ -41,7 +41,9 @@ Header headerOf(const std::filesystem::path &db)
     }
     char header[16] = {};
     in.read(header, sizeof header);
-    if (in.bad()) {
+    // Not every C++ library tells a read error by bad(): some read less.
+    std::error_code ec;
+    if (in.bad() || (!in && std::filesystem::file_size(db, ec) >= sizeof header)) {
         return Header::Unread;
     }
     return in && std::string_view(header, 16) == std::string_view("SQLite format 3\0", 16) ? Header::Plain : Header::Other;
@@ -53,15 +55,21 @@ bool isPlainSqlite(const std::filesystem::path &db)
 }
 
 // A virus scanner may have the log SQLite just emptied for a moment: what
-// cannot be read then says nothing about what is in it.
-bool stillHoldsContent(const std::filesystem::path &sidecar)
+// cannot be read then says nothing about what is in it. One held for longer
+// is taken for one with content. `waits` is called before the first wait.
+bool stillHoldsContent(const std::filesystem::path &sidecar, const std::function<void()> &waits)
 {
     const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    bool told = false;
     while (sidecarHasContent(sidecar)) {
         if (!fileIsHeldOpen(pathToUtf8(sidecar)) || std::chrono::steady_clock::now() >= until) {
             // Let go of since the look, it says what is in it.
             return sidecarHasContent(sidecar);
         }
+        if (waits && !told) {
+            waits();
+        }
+        told = true;
         std::this_thread::sleep_for(std::chrono::milliseconds(25));
     }
     return false;
@@ -107,7 +115,7 @@ bool sidecarHasContent(const std::filesystem::path &sidecar)
 }
 
 bool settleSidecarsInPlace(const std::filesystem::path &db, std::string &why, SettleTry *how,
-                           const std::function<bool()> &mayRead)
+                           const std::function<bool()> &mayRead, const std::function<void()> &waitsForLog)
 {
     SettleTry tried;
     SettleTry &told = how ? *how : tried;
@@ -172,7 +180,7 @@ bool settleSidecarsInPlace(const std::filesystem::path &db, std::string &why, Se
     for (const char *suffix : {"-wal", "-journal"}) {
         std::filesystem::path side = db;
         side += suffix;
-        if (stillHoldsContent(side)) {
+        if (stillHoldsContent(side, waitsForLog)) {
             why = pathToUtf8(side.filename()) + " still holds what SQLite would replay";
             return false;
         }

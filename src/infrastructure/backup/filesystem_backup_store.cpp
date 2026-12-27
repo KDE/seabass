@@ -1564,6 +1564,12 @@ bool FilesystemBackupStore::restoreFromArchive(const fs::path &recordDir, const 
             *failure = "could not write " + pathToUtf8(target) + lastReplaceNote()
                        + (why.empty() ? std::string() : ": " + why)
                        + (available ? " (" + megabytes(*available) + " MB free there)" : std::string());
+            // It may have failed before the question right before the
+            // replace. What another program wrote meanwhile is told now, so
+            // the rollback puts nothing over it (#500).
+            if (stillSame && !lastReplaceFoundFileChanged()) {
+                (void)stillSame();
+            }
             return false;
         }
         ++*filesWritten;

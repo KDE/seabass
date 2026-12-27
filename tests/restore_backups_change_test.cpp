@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cerrno>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -40,6 +41,7 @@
 #include "gui/qt_path.hpp"
 #include "infrastructure/backup/filesystem_backup_store.hpp"
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
+#include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -861,9 +863,13 @@ int main()
     //      after the undo asked and before SQLite settles that log, or while
     //      SQLite waits for that program: its row stays, and the undo says so.
     //      The same between the last look and SQLite's open, and as SQLite
-    //      lets go, while the folder is flushed.
+    //      lets go, while the folder is flushed, or while a virus scanner
+    //      has the log SQLite emptied. And while the older one is written
+    //      beside it, for which there is no room: with a log and without, the
+    //      rollback leaves theirs as well.
     for (const std::string when : {"before it is settled", "folded in before it is settled", "while SQLite waits",
-                                   "right before SQLite opens it", "while the folder is flushed"}) {
+                                   "right before SQLite opens it", "while the folder is flushed", "while a scanner has the emptied log",
+                                   "as the room runs out", "folded in as the room runs out, no log"}) {
         const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_settles");
         const SavedStick saved(scratch.path);
         const fs::path backupDir = scratch.path / "Seabass" / "backups";
@@ -882,10 +888,12 @@ int main()
         sqlite3_close(first);
         FilesystemBackupStore store(seabass::pathToUtf8(backupDir));
         const std::string id = store.backup({db}, "one-more").id;
-        sqlite3 *ours = open(false);
+        const bool noLog = when.ends_with("no log");
+        sqlite3 *ours = open(noLog);
         ok = ok && run(ours, "INSERT INTO t VALUES ('after')");
         sqlite3_close(ours);
-        ok = ok && fs::file_size(seabass::pathFromUtf8(db + "-wal")) > 0;
+        const fs::path wal = seabass::pathFromUtf8(db + "-wal");
+        ok = ok && seabass::infrastructure::sidecarHasContent(wal) != noLog;
         std::vector<UndoableBackup> backups = saved.backups;
         backups.front() = UndoableBackup{seabass::gui::pathToQString(backupDir), QString::fromStdString(id)};
         const bool waits = when == "while SQLite waits";
@@ -911,7 +919,34 @@ int main()
             }
         };
         bool settles = false;
-        if (waits) {
+        int looks = 0;
+        if (when.starts_with("while a scanner")) {
+            // Held from when SQLite has settled the -wal; a few looks later
+            // they save, and then it is let go.
+            const std::string journal = db + "-journal";
+            write(seabass::pathFromUtf8(journal), std::string(512, '\0'));
+            const auto held = [&, journal](const std::string &file) {
+                return file == journal && looks < 12 && !seabass::infrastructure::sidecarHasContent(wal);
+            };
+            seabass::infrastructure::fileIsOpenForTesting() = held;
+            seabass::infrastructure::fileIsUnreadableForTesting() = [&, held](const std::string &file) {
+                if (!held(file)) {
+                    return false;
+                }
+                if (++looks == 10) {
+                    theyWrite(db);
+                }
+                return true;
+            };
+        } else if (when.find("room runs out") != std::string::npos) {
+            seabass::infrastructure::setDurableStepFailureForTests([&](const std::string &path, seabass::infrastructure::DurableStep) {
+                if (wrote || path != db + ".tmp-seabass-write") {
+                    return 0;
+                }
+                theyWrite(db);
+                return ENOSPC;
+            });
+        } else if (waits) {
             FilesystemBackupStore::setSettleHooksForTesting(theyWrite, {}, false);
         } else if (when.starts_with("right before")) {
             FilesystemBackupStore::setSettleHooksForTesting({}, {}, false, theyWrite);
@@ -932,6 +967,9 @@ int main()
         FilesystemBackupStore::setSettleHooksForTesting({}, {}, false);
         FilesystemBackupStore::setBeforeSettleForTesting(nullptr);
         seabass::infrastructure::setDirectorySyncFailureForTests(nullptr);
+        seabass::infrastructure::setDurableStepFailureForTests(nullptr);
+        seabass::infrastructure::fileIsOpenForTesting() = nullptr;
+        seabass::infrastructure::fileIsUnreadableForTesting() = nullptr;
         if (closes.joinable()) {
             closes.join();
         }
@@ -943,7 +981,7 @@ int main()
         }, &theirs, nullptr);
         sqlite3_close(after);
         if (!ok || !wrote || theirs != 1 || read(saved.anlz) != "anlz-after"
-            || !result.error.contains(QStringLiteral("another program changed it"))) {
+            || !result.error.contains(QStringLiteral("another program changed"))) {
             std::cerr << "FAILED: m.db saved " << when << ": set up " << ok << ", wrote " << wrote << ", their row " << theirs << ", \""
                       << read(saved.anlz) << "\" " << result.error.toStdString() << std::endl;
             return 1;

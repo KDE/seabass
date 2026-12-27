@@ -356,8 +356,10 @@ struct SettleTry
 // asked when SQLite has the database open and before it reads or locks it:
 // with a no it is closed again, and nothing was done. Not later: elsewhere
 // than on Windows, looking at a file SQLite has locked drops the lock.
+// `waitsForLog` is called once SQLite has let go of the database, right
+// before a wait of up to 2 s for a log another program has at that moment.
 bool settleSidecarsInPlace(const std::filesystem::path &db, std::string &why, SettleTry *how = nullptr,
-                           const std::function<bool()> &mayRead = {});
+                           const std::function<bool()> &mayRead = {}, const std::function<void()> &waitsForLog = {});
 // A -wal or -journal beside a database with anything in it SQLite would
 // act on: a -wal with any bytes, a -journal with its header.
 bool sidecarHasContent(const std::filesystem::path &sidecar);
