@@ -18,6 +18,7 @@
 #include "domain/track.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
+#include "gui/edit/files_by_place.hpp"
 #include "gui/edit/track_import_staging.hpp"
 #include "infrastructure/cleanup/audio_file_walk.hpp"
 
@@ -212,17 +213,8 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
 namespace playlist_export_rules
 {
 
-// `file` relative to `root`, with forward slashes; empty when it is not
-// under it. `file` may be spelled with the platform's own separators
-// (a catalog's path is native): it is folded to generic first, the way
-// std::filesystem does on this platform. A root may end in a slash (a
-// drive's, "E:/"), as domain::stickPlaceKey takes it. A drive letter
-// compares in either case, as Windows has it; nothing else does.
-std::string placeUnder(const std::string &file, const std::string &root);
-
-// `place` (relative, forward slashes) under `root`, a root ending in a
-// slash or not.
-std::string underRoot(const std::string &root, const std::string &place);
+using gui::placeUnder;
+using gui::underRoot;
 
 // The warning when A's libraries hold other entries in the playlist:
 // each library present with the files it has in it in the playlist's

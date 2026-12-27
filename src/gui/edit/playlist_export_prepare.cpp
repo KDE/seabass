@@ -33,6 +33,7 @@
 #include "domain/track_import_plan.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
+#include "gui/edit/files_by_place.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/library_catalog_cache.hpp"
@@ -46,8 +47,6 @@
 #include "infrastructure/local/analysis_backup.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
-#include "infrastructure/paths/presence.hpp"
-#include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/twin_names.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_catalog_stamps.hpp"
@@ -63,56 +62,6 @@ namespace seabass::gui
 
 namespace playlist_export_rules
 {
-
-namespace
-{
-
-bool isDriveLetter(char c)
-{
-    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
-}
-
-char lowerAscii(char c)
-{
-    return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
-}
-
-}  // namespace
-
-std::string placeUnder(const std::string &file, const std::string &root)
-{
-    if (root.empty()) {
-        return {};
-    }
-    // A catalog spells its file paths with the platform's own separators
-    // (backslashes on Windows, trackFilePathOnStick's make_preferred),
-    // while the root here is generic. Fold the file's spelling the way
-    // std::filesystem does on this platform, so both sides compare in one
-    // spelling. On POSIX no separator is converted: a backslash is a file
-    // name character and stays what it is (repeated slashes do collapse).
-    const std::string f = pathToGenericUtf8(pathFromUtf8(file));
-    const std::string base = root.back() == '/' ? root : root + "/";
-    if (f.size() <= base.size()) {
-        return {};
-    }
-    // "E:/" and "e:/" are one drive; the rest compares as it is.
-    std::size_t from = 0;
-    if (base.size() >= 2 && base[1] == ':' && isDriveLetter(base[0])) {
-        if (f[1] != ':' || lowerAscii(f[0]) != lowerAscii(base[0])) {
-            return {};
-        }
-        from = 2;
-    }
-    if (f.compare(from, base.size() - from, base, from) != 0) {
-        return {};
-    }
-    return f.substr(base.size());
-}
-
-std::string underRoot(const std::string &root, const std::string &place)
-{
-    return (!root.empty() && root.back() == '/' ? root : root + "/") + place;
-}
 
 std::string libraryDisagreement(const std::vector<std::pair<std::string, std::vector<std::string>>> &filesBy,
                                 const std::string &followed)
@@ -312,8 +261,6 @@ std::vector<std::string> formatsOf(const QStringList &libraries)
     return formats;
 }
 
-using playlist_export_rules::placeUnder;
-using playlist_export_rules::underRoot;
 
 namespace fs = std::filesystem;
 using infrastructure::longPathSafe;
@@ -1159,90 +1106,9 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
     }
 
     const auto pathKey = [](const std::string &path) { return application::normalizedPathKey(path); };
-    // B's files by key: more than one where their names differ only in
-    // letter case or accent form (#435), which only such a key asks the
-    // stick about.
-    std::map<std::string, std::vector<std::size_t>> targetByKey;
-    bool targetSpellsTwice = false;
-    for (std::size_t i = 0; i < targetTracks.size(); ++i) {
-        if (!targetTracks[i].filePath.empty()) {
-            auto &files = targetByKey[pathKey(targetTracks[i].filePath)];
-            files.push_back(i);
-            targetSpellsTwice = targetSpellsTwice || files.size() > 1;
-        }
-    }
-    // Which of B's files `atKey` (sharing one key) the path `spelled` on B
-    // is: the one spelled alike, else the only one B's folders say it is.
-    // Never one whose rows the scan could not tell from another file's.
-    // Asked of each file, the folders answer for the two names alone: a
-    // third spelling that folds to both of a pair on a disk ignoring case
-    // reads as each of them, so two such answers are no answer.
-    infrastructure::paths::FolderNames targetFolders;
-    // A row whose file is gone names no file, and is not asked about.
-    // One this Mac lists and cannot open is there (#477).
-    const auto gone = [](const std::string &file) {
-        try {
-            return infrastructure::lookAt(pathFromUtf8(file)).notThere() && !infrastructure::nameTroubleAt(file);
-        } catch (const std::exception &) {
-            return false;
-        }
-    };
-    const auto targetNamed = [&](const std::vector<std::size_t> &files,
-                                 const std::string &spelled) -> std::optional<std::size_t> {
-        std::vector<std::size_t> atKey;
-        for (const std::size_t i : files) {
-            if (!gone(targetTracks[i].filePath)) {
-                atKey.push_back(i);
-            }
-        }
-        for (const std::size_t i : atKey) {
-            if (targetTracks[i].spellingUnsure) {
-                return std::nullopt;
-            }
-        }
-        for (const std::size_t i : atKey) {
-            if (infrastructure::paths::spelledAlike(targetTracks[i].filePath, spelled)) {
-                return i;
-            }
-        }
-        std::optional<std::size_t> said;
-        for (const std::size_t i : atKey) {
-            if (infrastructure::paths::sameFileOnStick(targetTracks[i].filePath, spelled, targetFolders)
-                == std::optional<bool>(true)) {
-                if (said) {
-                    return std::nullopt;
-                }
-                said = i;
-            }
-        }
-        return said;
-    };
-    domain::PlaceSpellings spellings;
-    spellings.alike = [&](const domain::Track &onA, const domain::Track &onB) {
-        const std::string place = placeUnder(onA.filePath, sourceRootText);
-        return !place.empty() && place == placeUnder(onB.filePath, targetRootText);
-    };
-    spellings.pick = [&](const domain::Track &onA, const std::vector<std::size_t> &atPlace) -> std::optional<std::size_t> {
-        const std::string place = placeUnder(onA.filePath, sourceRootText);
-        if (place.empty()) {
-            return std::nullopt;
-        }
-        return targetNamed(atPlace, underRoot(targetRootText, place));
-    };
-    spellings.gone = [&](const domain::Track &onB) { return gone(onB.filePath); };
-    // A's other files of a track's key: where it has any, B's one file
-    // there is this track's only when spelled like it.
-    spellings.siblings = [&](const domain::Track &onA) {
-        std::vector<const domain::Track *> others;
-        if (const auto atKey = sourceByKey.find(application::normalizedPathKey(onA.filePath)); atKey != sourceByKey.end()) {
-            for (const std::size_t i : atKey->second) {
-                if (sourceTracks[i].filePath != onA.filePath) {
-                    others.push_back(&sourceTracks[i]);
-                }
-            }
-        }
-        return others;
-    };
+    const FilesByPlace filesOnA(sourceTracks);
+    FilesByPlace filesOnB(targetTracks);
+    domain::PlaceSpellings spellings = placeSpellings(filesOnA, sourceRootText, filesOnB, targetRootText);
 
     // The playlist on B.
     QString targetPioneer;
@@ -1829,9 +1695,8 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
                 // B's rows hold of it may differ from A's all the same.
                 // Of the files B has under that key, the one it is (#435).
                 std::optional<std::size_t> named;
-                if (const auto atKey = targetByKey.find(pathKey(row.targetFile)); atKey != targetByKey.end()) {
-                    named = atKey->second.size() == 1 ? std::optional<std::size_t>(atKey->second.front())
-                                                      : targetNamed(atKey->second, row.targetFile);
+                if (!filesOnB.sharing(row.targetFile).empty()) {
+                    named = filesOnB.of(row.targetFile);
                     if (!named) {
                         row.status = Row::Status::LeftOut;
                         row.reason = "The other stick has this very file beside another whose name differs only in "
@@ -2007,18 +1872,14 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
     const std::string apart(1, '\0');
     const auto listedKey = [&](const std::string &file) {
         std::string key = pathKey(file);
-        if (!targetSpellsTwice) {
-            return key;
-        }
-        const auto atKey = targetByKey.find(key);
-        if (atKey == targetByKey.end() || atKey->second.size() < 2) {
+        if (!filesOnB.anyShared() || filesOnB.sharing(file).size() < 2) {
             return key;
         }
         // A row whose file is gone is no second row of a file there.
-        if (gone(file)) {
+        if (FilesByPlace::gone(file)) {
             return key + apart + "gone" + apart + file;
         }
-        const auto named = targetNamed(atKey->second, file);
+        const auto named = filesOnB.of(file);
         return key + apart + (named ? std::to_string(*named) : std::string("?"));
     };
     const std::pair<const char *, const std::optional<std::vector<domain::Track>> *> byLibrary[] = {
