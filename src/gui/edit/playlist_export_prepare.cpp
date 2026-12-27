@@ -713,19 +713,47 @@ std::string namesUnreadWarning(const std::vector<std::string> &titles)
            + "), so they may go to the other stick without them." + remedy;
 }
 
-std::string cuesUnreadWarning(const std::vector<std::string> &)
+namespace
 {
-    return {};
+
+// "<one> of "Title" could not be read ..., so it may go ... without
+// <without>", or for many tracks "<many> of N tracks ... (names), so they
+// may go ... without them" (#508).
+std::string unreadWarning(const std::vector<std::string> &titles, const std::string &one, const std::string &many,
+                          const std::string &without)
+{
+    constexpr std::size_t Named = 10;
+    std::string names;
+    for (std::size_t i = 0; i < titles.size() && i < Named; ++i) {
+        names += (i == 0 ? "\"" : ", \"") + titles[i] + "\"";
+    }
+    if (titles.size() > Named) {
+        names += " and " + std::to_string(titles.size() - Named) + " more";
+    }
+    const std::string remedy = " Export your library from rekordbox again first.";
+    if (titles.size() == 1) {
+        return one + " of " + names + " could not be read from export.pdb, so it may go to the other stick without "
+               + without + "." + remedy;
+    }
+    return many + " of " + std::to_string(titles.size()) + " tracks could not be read from export.pdb (" + names
+           + "), so they may go to the other stick without them." + remedy;
 }
 
-std::string artworkUnreadWarning(const std::vector<std::string> &)
+}  // namespace
+
+std::string cuesUnreadWarning(const std::vector<std::string> &titles)
 {
-    return {};
+    return unreadWarning(titles, "The cue points", "The cue points", "them");
 }
 
-std::string commentUnreadWarning(const std::vector<std::string> &)
+std::string artworkUnreadWarning(const std::vector<std::string> &titles)
 {
-    return {};
+    return unreadWarning(titles, "The cover", "The covers", "one");
+}
+
+std::string commentUnreadWarning(const std::vector<std::string> &titles)
+{
+    return unreadWarning(titles, "The comment", "The comments", "one");
 }
 
 std::string engineCuesStayBehindWarning(const std::vector<std::string> &titles)
@@ -1769,15 +1797,41 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
     }
     {
         std::vector<std::string> unread;
+        std::vector<std::string> cuesUnread;
+        std::vector<std::string> artworkUnread;
+        std::vector<std::string> commentUnread;
         for (const Row &row : prepared.rows) {
             const bool copying = row.status == Row::Status::Copy || (row.status == Row::Status::Unsure && row.choice == "copy");
-            if (const auto track = sourceTrackOf.find(row.sourceFile);
-                copying && track != sourceTrackOf.end() && track->second->namesUnread) {
-                unread.push_back(track->second->title);
+            const auto track = sourceTrackOf.find(row.sourceFile);
+            if (!copying || track == sourceTrackOf.end()) {
+                continue;
+            }
+            const domain::Track &t = *track->second;
+            if (t.namesUnread) {
+                unread.push_back(t.title);
+            }
+            // What export.pdb holds and could not read goes without (#508).
+            if (t.cuesDamaged) {
+                cuesUnread.push_back(t.title);
+            }
+            if (t.artworkUnread) {
+                artworkUnread.push_back(t.title);
+            }
+            if (t.commentUnread) {
+                commentUnread.push_back(t.title);
             }
         }
         if (!unread.empty()) {
             prepared.warnings.push_back(playlist_export_rules::namesUnreadWarning(unread));
+        }
+        if (!cuesUnread.empty()) {
+            prepared.warnings.push_back(playlist_export_rules::cuesUnreadWarning(cuesUnread));
+        }
+        if (!artworkUnread.empty()) {
+            prepared.warnings.push_back(playlist_export_rules::artworkUnreadWarning(artworkUnread));
+        }
+        if (!commentUnread.empty()) {
+            prepared.warnings.push_back(playlist_export_rules::commentUnreadWarning(commentUnread));
         }
     }
     if (prepared.openQuestions > 0 || !prepared.fits || !playlist) {
