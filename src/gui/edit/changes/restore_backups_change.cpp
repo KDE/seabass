@@ -4,6 +4,8 @@
 
 #include "gui/edit/changes/restore_backups_change.hpp"
 
+#include <QRegularExpression>
+
 #include <algorithm>
 #include <cstdint>
 #include <limits>
@@ -291,6 +293,18 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalForAPull(SaveContext &
     return std::nullopt;
 }
 
+QString RestoreBackupsChange::closeProgram(const std::string &name)
+{
+    return name == "another program" ? QString(CloseThatProgram)
+                                     : QStringLiteral(" Close %1, then press Undo Last Save again.").arg(QString::fromStdString(name));
+}
+
+void RestoreBackupsChange::removeCloseProgram(QString &error)
+{
+    static const QRegularExpression close(QStringLiteral(" Close [^.]*, then press Undo Last Save again\\."));
+    error.remove(close);
+}
+
 RestoreBackupsChange::TimeWaited RestoreBackupsChange::waitUntilTimeTells(SaveContext &ctx, const std::string &stickRoot,
                                                                          const std::vector<std::string> &files,
                                                                          std::chrono::milliseconds mayWait) const
@@ -325,11 +339,14 @@ RestoreBackupsChange::TimeWaited RestoreBackupsChange::waitUntilTimeTells(SaveCo
     out.took = waited();
     out.changed = time.changed();
     out.held = time.held();
+    if (!out.held.empty()) {
+        out.heldBy = time.heldBy();
+    }
     out.ahead = time.timesAhead();
     ctx.log().record("undo: waited " + std::to_string(out.took.count()) + " ms until the time of " + std::to_string(files.size())
                      + " file(s) that do not read could tell a write" + (out.tells ? "" : ", in vain")
                      + (out.changed ? "; written meanwhile" : "")
-                     + (out.held.empty() ? "" : "; another program has " + out.held + " open"));
+                     + (out.held.empty() ? "" : "; " + out.heldBy + " has " + out.held + " open"));
     out.stop = pull();
     return out;
 }
@@ -666,9 +683,9 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalOrQuestion(SaveContext
         }
         if (!waited.held.empty()) {
             ctx.setUndoRefusal(SaveContext::UndoRefusal::CannotCheck);
-            return ChangeOutcome::failure(
-                QStringLiteral("Undo Last Save did not restore anything: another program has %1 open.%2")
-                    .arg(namedOnStick({waited.held}, stickRoot), CloseThatProgram));
+            return ChangeOutcome::failure(QStringLiteral("Undo Last Save did not restore anything: %1 has %2 open.%3")
+                                              .arg(QString::fromStdString(waited.heldBy), namedOnStick({waited.held}, stickRoot),
+                                                   closeProgram(waited.heldBy)));
         }
         const std::chrono::milliseconds left = mayWait - std::max(waited.took, std::chrono::milliseconds(1000));
         if (!waited.tells || (waited.changed && left.count() <= 0)) {
@@ -1295,10 +1312,11 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
                 ctx.log().record("undo: stopped before it wrote anything, a library that does not read was written or is open");
                 return refuse(ChangeOutcome::failure(
                     (m_keepWrittenTimes ? QString() : QStringLiteral("Undo Last Save stopped: "))
-                    + QStringLiteral("%1 could not be put back: another program %2. Nothing was changed.%3")
+                    + QStringLiteral("%1 could not be put back: %2. Nothing was changed.%3")
                           .arg(waited.held.empty() ? namedOnStick(unread, root) : namedOnStick({waited.held}, root),
-                               waited.held.empty() ? QStringLiteral("is still writing there") : QStringLiteral("has it open"),
-                               m_keepWrittenTimes ? QString() : QString(CloseThatProgram))));
+                               waited.held.empty() ? QStringLiteral("another program is still writing there")
+                                                   : QString::fromStdString(waited.heldBy) + QStringLiteral(" has it open"),
+                               m_keepWrittenTimes ? QString() : closeProgram(waited.heldBy))));
             }
             timeTells = std::move(waited.ahead);
         }

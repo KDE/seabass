@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/file_holders.hpp"
 #include "infrastructure/local/browsed_backup_root.hpp"
 #include "gui/async_request.hpp"
 #include "gui/edit/library_edit_session.hpp"
@@ -1501,6 +1502,10 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
         qCInfo(lcSave) << "worker: started";
         // What this save is doing, and a watchdog that says so when it stops (#144).
         save_activity::Scope activity;
+        // The one question its person waits for: where Windows can't say who
+        // has a library file open, the open shared with nobody is made once
+        // in it, and never from a loop (#520).
+        const infrastructure::HeldOpenQuestion heldOpenQuestion;
         save_activity::stage(QStringLiteral("worker: started"));
         SaveLoopResult result;
         QString refusal = refuseIfDjSoftwareRunning();
@@ -1572,6 +1577,7 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
             bool lookUpAgain = false;
             QString goneFile;  // deleted while the save waited
             std::string heldPath;  // for the log: every analysis file has the same few names
+            std::string heldBy;    // the program, by name only where Windows gave it (#520)
             application::PrefetchRegistry::WaitOptions wait;
             wait.cancel = cancel;
             wait.stickIdentity = stickIdentity;
@@ -1599,7 +1605,7 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
             // Another program that has a file open the save will write:
             // waited for now, with nothing written, rather than halfway
             // (#271).
-            const auto heldOf = [&waitedForFile, &lookUpAgain, &goneFile, &heldPath](const std::vector<std::string> &files) {
+            const auto heldOf = [&waitedForFile, &lookUpAgain, &goneFile, &heldPath, &heldBy](const std::vector<std::string> &files) {
                 for (const std::string &file : files) {
                     const std::filesystem::path path = pathFromUtf8(file);
                     std::error_code ec;
@@ -1612,15 +1618,16 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                     }
                     // Missing with its folder: the stick is on its way
                     // out, and the registry about to hear of it.
-                    bool held = missing || infrastructure::fileIsHeldOpen(file);
+                    bool held = missing || infrastructure::fileIsHeldOpenForAPerson(file);
                     if (held && !missing && infrastructure::letGoOfFile()) {
                         infrastructure::letGoOfFile()(file);
-                        held = infrastructure::fileIsHeldOpen(file);
+                        held = infrastructure::fileIsHeldOpenForAPerson(file);
                     }
                     if (held) {
                         waitedForFile = true;
                         lookUpAgain = true;
                         heldPath = file;
+                        heldBy = infrastructure::holderName(infrastructure::whoHasOpen(file));
                         return pathToUtf8(path.filename());
                     }
                 }
@@ -1643,29 +1650,32 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                 }
                 return held;
             };
-            wait.onFileHeld = [notice, stickName, undoing, secondHalf, &heldPath](const std::string &file) {
+            wait.onFileHeld = [notice, stickName, undoing, secondHalf, &heldPath, &heldBy](const std::string &file) {
                 if (file.empty()) {
                     save_activity::stage(QStringLiteral("worker: carrying on after the wait"));
                     qCInfo(lcSave) << "worker: no longer waiting for a file another program holds";
                 } else {
                     save_activity::stage(QStringLiteral("waiting: for %1, which another program holds")
                                              .arg(QString::fromStdString(heldPath)));
-                    qCInfo(lcSave) << "worker: waiting for" << QString::fromStdString(heldPath)
-                                   << "which another program holds";
+                    qCInfo(lcSave) << "worker: waiting for" << QString::fromStdString(heldPath) << "which"
+                                   << QString::fromStdString(heldBy) << "holds";
                 }
+                // A program by name only where Windows gave it (#520).
+                const bool named = heldBy != "another program";
+                const QString who = named ? QString::fromStdString(heldBy) : QStringLiteral("Another program");
+                const QString that = named ? QString::fromStdString(heldBy) : QStringLiteral("that program");
                 notice(file.empty() ? QString()
-                       : undoing    ? QStringLiteral("Another program has %1 on %2 open. Undo carries on as soon as that "
-                                                     "program lets go. Nothing has been written yet.")
-                                       .arg(QString::fromStdString(file), stickName)
+                       : undoing    ? QStringLiteral("%3 has %1 on %2 open. Undo carries on as soon as %4 lets go. Nothing has "
+                                                     "been written yet.")
+                                       .arg(QString::fromStdString(file), stickName, who, that)
                        // Never "nothing has been written": the first half is in.
-                       : secondHalf ? QStringLiteral("Another program has %1 on %2 open. Your other edits are saved. "
-                                                     "Seabass saves the folder moves and new folders as soon as that "
-                                                     "program lets go, and Cancel keeps them waiting.")
-                                          .arg(QString::fromStdString(file), stickName)
-                                    : QStringLiteral("Another program has %1 on %2 open. Seabass saves as soon as that "
-                                                     "program lets go. Nothing has been written yet, and Cancel keeps "
-                                                     "your changes.")
-                                          .arg(QString::fromStdString(file), stickName),
+                       : secondHalf ? QStringLiteral("%3 has %1 on %2 open. Your other edits are saved. Seabass saves the "
+                                                     "folder moves and new folders as soon as %4 lets go, and Cancel keeps "
+                                                     "them waiting.")
+                                          .arg(QString::fromStdString(file), stickName, who, that)
+                                    : QStringLiteral("%3 has %1 on %2 open. Seabass saves as soon as %4 lets go. Nothing "
+                                                     "has been written yet, and Cancel keeps your changes.")
+                                          .arg(QString::fromStdString(file), stickName, who, that),
                        false);
             };
             // Set as the wait ends Clear, before the save may write: a

@@ -4,60 +4,330 @@
 
 #include "infrastructure/file_holders.hpp"
 
+#include <algorithm>
+#include <atomic>
+#include <cctype>
+#include <cstddef>
+#include <filesystem>
+#include <string_view>
+#include <system_error>
+
+#include "application/path_key.hpp"
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/long_paths.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace seabass::infrastructure
 {
 
-// Interface only, for the tests of #520: the probe follows.
-
-FileHolders whoHasOpen(const std::string &path)
+namespace
 {
-    if (const auto &hook = whoHasOpenForTesting()) {
-        if (auto told = hook(path)) {
-            return *told;
+
+std::atomic<std::uint64_t> opensShared{0};
+thread_local HeldOpenQuestion *question = nullptr;
+
+std::string lowered(std::string_view text)
+{
+    std::string low(text);
+    std::transform(low.begin(), low.end(), low.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return low;
+}
+
+bool isRegularFile(const std::string &path)
+{
+    std::error_code ec;
+    return std::filesystem::is_regular_file(longPathSafe(pathFromUtf8(path)), ec) && !ec;
+}
+
+// A folder, or a file that is not there, nobody can have open; for the rest
+// an answer of "can't tell" counts as held.
+bool heldAsTold(const FileHolders &holders, const std::string &path)
+{
+    switch (holders.answer) {
+    case FileHolders::Answer::Nobody:
+        return false;
+    case FileHolders::Answer::Others:
+    case FileHolders::Answer::OnlyUs:
+        return true;
+    case FileHolders::Answer::CannotTell:
+        break;
+    }
+    return isRegularFile(path);
+}
+
+#if defined(_WIN32)
+
+// FILE_INFORMATION_CLASS FileProcessIdsUsingFileInformation, and what it
+// gives, defined here: not every MinGW has them.
+constexpr int FileProcessIdsUsingFileInformation = 47;
+struct IoStatusBlock {
+    union {
+        LONG Status;
+        PVOID Pointer;
+    };
+    ULONG_PTR Information;
+};
+struct ProcessIdsUsingFile {
+    ULONG NumberOfProcessIdsInList;
+    ULONG_PTR ProcessIdList[1];
+};
+using NtQueryInformationFileCall = LONG(NTAPI *)(HANDLE, IoStatusBlock *, PVOID, ULONG, int);
+constexpr LONG StatusInfoLengthMismatch = static_cast<LONG>(0xC0000004UL);
+
+NtQueryInformationFileCall ntQueryInformationFile()
+{
+    static const NtQueryInformationFileCall call = [] {
+        HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+        return ntdll ? reinterpret_cast<NtQueryInformationFileCall>(reinterpret_cast<void *>(GetProcAddress(ntdll, "NtQueryInformationFile")))
+                     : nullptr;
+    }();
+    return call;
+}
+
+// The processes with `path` open, by id; nothing where Windows can't say.
+std::optional<std::vector<DWORD>> processesWithOpen(const std::wstring &path)
+{
+    const NtQueryInformationFileCall query = ntQueryInformationFile();
+    if (!query) {
+        return std::nullopt;
+    }
+    // For its attributes only, and shared with everybody: this open is in
+    // nobody's way, also while another program has the file with no sharing.
+    HANDLE file = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return std::nullopt;
+    }
+    std::vector<ULONG_PTR> buffer(64);
+    LONG status = StatusInfoLengthMismatch;
+    for (int grown = 0; grown < 8 && status == StatusInfoLengthMismatch; ++grown) {
+        IoStatusBlock io{};
+        status = query(file, &io, buffer.data(), static_cast<ULONG>(buffer.size() * sizeof(ULONG_PTR)), FileProcessIdsUsingFileInformation);
+        if (status == StatusInfoLengthMismatch) {
+            buffer.resize(buffer.size() * 4);
         }
     }
+    CloseHandle(file);
+    if (status < 0) {
+        return std::nullopt;  // not supported here, refused, or still too small
+    }
+    const auto *list = reinterpret_cast<const ProcessIdsUsingFile *>(buffer.data());
+    const std::size_t room = (buffer.size() * sizeof(ULONG_PTR) - offsetof(ProcessIdsUsingFile, ProcessIdList)) / sizeof(ULONG_PTR);
+    std::vector<DWORD> ids;
+    for (std::size_t i = 0; i < std::min<std::size_t>(list->NumberOfProcessIdsInList, room); ++i) {
+        ids.push_back(static_cast<DWORD>(list->ProcessIdList[i]));
+    }
+    return ids;
+}
+
+// Whether the question's own open is in its answer: then that Seabass has
+// the file open as well can't be told from it. Asked once, of a file
+// nobody else has.
+bool questionSeesItself()
+{
+    static const bool sees = [] {
+        wchar_t folder[MAX_PATH + 1];
+        wchar_t file[MAX_PATH + 1];
+        if (GetTempPathW(MAX_PATH + 1, folder) == 0 || GetTempFileNameW(folder, L"sbh", 0, file) == 0) {
+            return true;
+        }
+        const auto ids = processesWithOpen(file);
+        DeleteFileW(file);
+        return !ids || std::find(ids->begin(), ids->end(), GetCurrentProcessId()) != ids->end();
+    }();
+    return sees;
+}
+
+std::string imageOf(DWORD pid)
+{
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!process) {
+        return {};
+    }
+    std::wstring image(32768, L'\0');
+    DWORD size = static_cast<DWORD>(image.size());
+    const bool named = QueryFullProcessImageNameW(process, 0, image.data(), &size) != 0;
+    CloseHandle(process);
+    if (!named) {
+        return {};
+    }
+    image.resize(size);
+    return pathToUtf8(std::filesystem::path(image));
+}
+
+FileHolders askTheSystem(const std::string &path)
+{
+    FileHolders holders;
+    const auto ids = processesWithOpen(longPathSafe(pathFromUtf8(path)).wstring());
+    if (!ids) {
+        return holders;  // CannotTell
+    }
+    const DWORD self = GetCurrentProcessId();
+    bool ours = false;
+    for (const DWORD id : *ids) {
+        if (id == self) {
+            ours = true;
+        } else {
+            holders.others.emplace_back(static_cast<std::uint32_t>(id), programNameOfImage(imageOf(id)));
+        }
+    }
+    holders.answer = !holders.others.empty()              ? FileHolders::Answer::Others
+                     : ours && !questionSeesItself() ? FileHolders::Answer::OnlyUs
+                                                          : FileHolders::Answer::Nobody;
+    return holders;
+}
+
+#else
+
+FileHolders askTheSystem(const std::string &)
+{
     return {FileHolders::Answer::Nobody, {}};
 }
 
-bool asksWhoHasOpen(const std::string &)
+#endif
+
+std::optional<bool> lookedInQuestion(const std::string &key)
 {
-    return false;
+    for (const HeldOpenQuestion *at = question; at; at = at->outer()) {
+        if (const auto found = at->looked().find(key); found != at->looked().end()) {
+            return found->second;
+        }
+    }
+    return std::nullopt;
 }
 
-std::string holderName(const FileHolders &)
+}  // namespace
+
+FileHolders whoHasOpen(const std::string &path)
 {
-    return "another program";
+    FileHolders holders;
+    std::optional<FileHolders> told;
+    if (const auto &hook = whoHasOpenForTesting()) {
+        told = hook(path);
+    }
+    holders = told ? std::move(*told) : askTheSystem(path);
+    if (holders.answer == FileHolders::Answer::CannotTell && question) {
+        if (const auto held = lookedInQuestion(application::normalizedPathKey(path))) {
+            // Somebody, unnamed: the open shared with nobody tells no more.
+            holders.answer = *held ? FileHolders::Answer::Others : FileHolders::Answer::Nobody;
+            holders.others.clear();
+            if (*held) {
+                holders.others.emplace_back(0, std::string());
+            }
+        }
+    }
+    return holders;
+}
+
+bool asksWhoHasOpen(const std::string &path)
+{
+    return path.ends_with(".db") || path.ends_with(".pdb") || path.ends_with(".db-wal") || path.ends_with(".db-journal");
+}
+
+std::string holderName(const FileHolders &holders)
+{
+    static const std::string Unnamed = "another program";
+    if (holders.answer != FileHolders::Answer::Others || holders.others.empty()) {
+        return Unnamed;
+    }
+    const std::string &first = holders.others.front().second;
+    const bool one = std::all_of(holders.others.begin(), holders.others.end(), [&first](const auto &other) { return other.second == first; });
+    return one && !first.empty() ? first : Unnamed;
 }
 
 std::string programNameOfImage(const std::string &image)
 {
-    return image;
+    const std::size_t slash = image.find_last_of("/\\");
+    std::string name = slash == std::string::npos ? image : image.substr(slash + 1);
+    if (lowered(name).ends_with(".exe")) {
+        name.resize(name.size() - 4);
+    }
+    const std::string low = lowered(name);
+    if (low.starts_with("rekordbox")) {
+        return "rekordbox";
+    }
+    if (low == "engine dj") {
+        return "Engine DJ";
+    }
+    if (low == "mixxx") {
+        return "Mixxx";
+    }
+    return name;
 }
 
-bool mayTrustTimeOf(const std::string &)
+bool mayTrustTimeOf(const std::string &path)
 {
-    return true;
+    if (!asksWhoHasOpen(path)) {
+        return true;
+    }
+    const FileHolders::Answer answer = whoHasOpen(path).answer;
+    return answer == FileHolders::Answer::Nobody || answer == FileHolders::Answer::OnlyUs;
+}
+
+bool fileIsHeldOpenByAnswer(const std::string &path)
+{
+    return heldAsTold(whoHasOpen(path), path);
 }
 
 bool fileIsHeldOpenForAPerson(const std::string &path)
 {
-    return fileIsHeldOpen(path);
+    if (const auto &hook = fileIsOpenForTesting(); hook && hook(path)) {
+        return true;
+    }
+    if (!asksWhoHasOpen(path)) {
+        return openWithoutSharingRefused(path);
+    }
+    const FileHolders holders = whoHasOpen(path);
+    if (holders.answer == FileHolders::Answer::CannotTell && question && isRegularFile(path)) {
+        const bool held = openWithoutSharingRefused(path);
+        question->m_looked[application::normalizedPathKey(path)] = held;
+        return held;
+    }
+    return heldAsTold(holders, path);
 }
 
-HeldOpenQuestion::HeldOpenQuestion() : m_outer(nullptr) {}
-
-HeldOpenQuestion::~HeldOpenQuestion() = default;
-
-bool openWithoutSharingRefused(const std::string &)
+HeldOpenQuestion::HeldOpenQuestion() : m_outer(question)
 {
+    question = this;
+}
+
+HeldOpenQuestion::~HeldOpenQuestion()
+{
+    question = m_outer;
+}
+
+bool openWithoutSharingRefused(const std::string &path)
+{
+    if (asksWhoHasOpen(path)) {
+        ++opensShared;
+    }
+#if defined(_WIN32)
+    // Shared with nobody, so refused while anybody has it open. A folder, a
+    // file this user may not read and one that is not there give another
+    // error.
+    HANDLE h = CreateFileW(longPathSafe(pathFromUtf8(path)).c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL,
+                           nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        const DWORD error = GetLastError();
+        return error == ERROR_SHARING_VIOLATION || error == ERROR_LOCK_VIOLATION;
+    }
+    CloseHandle(h);
+#else
+    (void)path;
+#endif
     return false;
 }
 
 std::uint64_t opensWithoutSharing()
 {
-    return 0;
+    return opensShared;
 }
 
 std::function<std::optional<FileHolders>(const std::string &path)> &whoHasOpenForTesting()

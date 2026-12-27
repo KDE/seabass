@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "infrastructure/database_read_copy.hpp"
+#include "infrastructure/file_holders.hpp"
 #include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -109,7 +110,8 @@ inline StickDatabaseStamp stampWholeFile(const std::filesystem::path &file, bool
 }
 
 // A database stamped as StickDatabaseStamp::of() does, and by all of its
-// content where its time may hide a write (timeMayHideAWrite(), #493). For a
+// content where its time may hide a write (timeMayHideAWrite(), #493) or
+// another program has it open (mayTrustTimeOf(), #520). For a
 // comparison, `as` was: a hash against first bytes would always differ.
 inline StickDatabaseStamp stampCatalog(const std::filesystem::path &file, const StickDatabaseStamp *as = nullptr)
 {
@@ -118,11 +120,14 @@ inline StickDatabaseStamp stampCatalog(const std::filesystem::path &file, const 
     for (const auto &[member, suffix] : {std::pair{&StickDatabaseStamp::db, ""}, std::pair{&StickDatabaseStamp::wal, "-wal"},
                                          std::pair{&StickDatabaseStamp::journal, "-journal"}}) {
         StickDatabaseStamp::File &is = stamp.*member;
-        if (!is.looked || !is.present || !(as ? (as->*member).head.starts_with(Whole) : timeMayHideAWrite(is.modified))) {
-            continue;
-        }
         std::filesystem::path path = file;
         path += suffix;
+        // Nor while another program has it open (#520): its writes may not
+        // move the time until it lets go.
+        if (!is.looked || !is.present
+            || !(as ? (as->*member).head.starts_with(Whole) : timeMayHideAWrite(is.modified) || !mayTrustTimeOf(pathToUtf8(path)))) {
+            continue;
+        }
         is = stampWholeFile(path, true).db;
         if (is.headRead) {
             is.head = Whole + is.head;

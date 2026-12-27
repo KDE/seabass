@@ -13,6 +13,7 @@
 #include "application/path_key.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/file_holders.hpp"
 #include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/undo_fingerprint.hpp"
@@ -28,16 +29,28 @@ namespace seabass::infrastructure
 // was written a moment ago then, so it mostly comes from the system's
 // memory.
 //
+// Nor while another program has a library file open (#520): on FAT and exFAT
+// under Windows what it writes gets its time only once it lets go, however
+// long that takes. Then the whole file is read too, and while that program
+// still has it the answer is Held even where nothing changed: it may still
+// write. Where Windows can't say who has the file, its content tells, and
+// the same content is the same.
+//
 // Left open: a write in the same step while the question's own read runs, if
 // the step isn't over by its end, or between that and the replace; and one
 // by a program that had the file open with no sharing at the first look,
 // where only size and time tell.
+//
+// Held is taken for Same by the callers that only note what a file held
+// (SaveContext's sinceNoted() and its wait watch): the replace itself still
+// asks, and waits.
 class ContentStamp
 {
 public:
     // Held: another program has it open with no sharing, so what it holds
-    // cannot be told yet. To ask again, and not to replace it now: that
-    // program may write and close it before the replace.
+    // cannot be told yet, or has it open at all where its time does not
+    // count (#520). To ask again, and not to replace it now: that program may
+    // write and close it before the replace.
     enum class Since { Same, Changed, CannotTell, Held };
 
     ContentStamp() = default;
@@ -105,10 +118,20 @@ public:
     // time tells.
     Since contentSince(const std::filesystem::path &file, const StickDatabaseStamp::File &now)
     {
-        if (!m_hidden || !now.present) {
+        if (!now.present) {
             return Since::Same;
         }
-        if (m_tellsAhead && timeIsWellAhead(now.modified)) {
+        const FileHolders::Answer who = asksWhoHasOpen(pathToUtf8(file)) ? whoHasOpen(pathToUtf8(file)).answer : FileHolders::Answer::Nobody;
+        const bool timeCounts = who != FileHolders::Answer::Others && who != FileHolders::Answer::CannotTell;
+        if (!m_hidden && timeCounts) {
+            return Since::Same;
+        }
+        if (!m_hidden && !m_whole) {
+            // Its time counted at the look, and nothing was read: what it
+            // held then can't be had any more.
+            return Since::Held;
+        }
+        if (timeCounts && m_tellsAhead && timeIsWellAhead(now.modified)) {
             return Since::Same;
         }
         // Asked before the read: a write while it runs then has a later time.
@@ -138,7 +161,8 @@ public:
             return Since::Changed;
         }
         m_hidden = stillHidden;
-        return Since::Same;
+        // The same so far: the program that has it may still write.
+        return who == FileHolders::Answer::Others ? Since::Held : Since::Same;
     }
 
     // Its content was asked for and could not be had: another program had it
@@ -153,7 +177,7 @@ public:
 private:
     void readIfHidden(const std::filesystem::path &file)
     {
-        m_hidden = stamp.looked && stamp.present && timeMayHideAWrite(stamp.modified);
+        m_hidden = stamp.looked && stamp.present && (timeMayHideAWrite(stamp.modified) || !mayTrustTimeOf(pathToUtf8(file)));
         if (!m_hidden) {
             return;
         }

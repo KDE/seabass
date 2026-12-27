@@ -13,6 +13,7 @@
 #include "application/path_key.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/file_holders.hpp"
 #include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
@@ -28,8 +29,10 @@ namespace seabass::infrastructure
 //
 // Not while somebody has the file open: on FAT and exFAT Windows gives what
 // is written its time only once it is flushed or the file is closed, however
-// long that takes. Asked only once the rest tells, and a yes is final: a
-// program that opens its library in the instant this asks may be refused it.
+// long that takes. Asked only once the rest tells, and a yes is final. A
+// library file is asked about, which is in nobody's way (whoHasOpen(), #520):
+// where Windows can't say who has it, its time can't tell either, and the
+// wait goes on.
 //
 // It says nothing about the time before: a write in the step the file was
 // last written in may have left all three as they were. Who asks has to be
@@ -56,10 +59,18 @@ public:
             return false;
         }
         for (const Seen &seen : m_files) {
-            if (seen.stamp.present && fileIsHeldOpen(pathToUtf8(seen.file))) {
-                m_held = pathToUtf8(seen.file);
+            const std::string file = pathToUtf8(seen.file);
+            if (!seen.stamp.present || !fileIsHeldOpen(file)) {
+                continue;
+            }
+            const FileHolders holders = asksWhoHasOpen(file) ? whoHasOpen(file) : FileHolders{FileHolders::Answer::Others, {}};
+            const auto &openForTesting = fileIsOpenForTesting();
+            if (holders.answer == FileHolders::Answer::CannotTell && !(openForTesting && openForTesting(file))) {
                 return false;
             }
+            m_held = file;
+            m_heldBy = holderName(holders);
+            return false;
         }
         // What was closed just before that shows now.
         return look();
@@ -68,6 +79,9 @@ public:
     bool changed() const { return m_changed; }
     // The one another program has open, which ends the wait; empty if none.
     const std::string &held() const { return m_held; }
+    // The program that has it, by name where Windows gave it, else "another
+    // program".
+    const std::string &heldBy() const { return m_heldBy; }
 
     // The files whose time is well ahead of the clock, by normalizedPathKey(),
     // for ContentStamp::goByTimesAhead().
@@ -112,6 +126,7 @@ private:
 
     std::vector<Seen> m_files;
     std::string m_held;
+    std::string m_heldBy;
     bool m_changed = false;
 };
 

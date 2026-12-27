@@ -58,6 +58,11 @@ public:
     // What to do then. Taken out as well: after a failed rollback there is
     // more to say, and it is said at the end.
     static constexpr QLatin1String CloseThatProgram{" Close that program, then press Undo Last Save again."};
+    // The same for the program Windows named (#520); CloseThatProgram for
+    // "another program".
+    static QString closeProgram(const std::string &name);
+    // Takes either out of `error`.
+    static void removeCloseProgram(QString &error);
     static constexpr QLatin1String TryAgainSoon{
         " Wait a few seconds, then press Undo Last Save again. If this comes back, check the stick for errors."};
     // `after`: what the files looked like when the save ended
@@ -141,6 +146,7 @@ private:
         bool tells = false;
         bool changed = false;  // one was written meanwhile
         std::string held;      // one that another program has open: no use waiting
+        std::string heldBy = "another program";  // that program, by name where Windows gave it
         std::chrono::milliseconds took{0};
         std::map<std::string, std::filesystem::file_time_type> ahead;  // TimeTells::timesAhead()
     };

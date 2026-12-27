@@ -120,9 +120,11 @@ private:
     bool m_outer;
 };
 
-// Whether somebody has `path` open, so that it cannot be replaced, moved
-// or removed now. Windows only; false elsewhere, for a file that is not
-// there, and for one this user may not open.
+// Whether somebody has `path` open, Seabass included, so that it cannot be
+// replaced, moved or removed now. Windows only; false elsewhere, for a file
+// that is not there, and for one this user may not open. A library file is
+// asked about (whoHasOpen(), #520), never opened shared with nobody: where
+// Windows can't tell, it counts as held. Safe to ask from a loop.
 bool fileIsHeldOpen(const std::string &path);
 
 // `attempt` (to move, remove or read `path`), again for ReplaceRetryFor

@@ -136,9 +136,12 @@ void childHolds(const fs::path &file)
     CloseHandle(child.hThread);
     CloseHandle(child.hProcess);
     holders = whoHasOpen(pathToUtf8(file));
-    check(holders.answer == Answer::OnlyUs && holders.others.empty(), "only ours is left: OnlyUs");
-    check(fileIsHeldOpen(pathToUtf8(file)), "which counts as held for a replace");
-    check(mayTrustTimeOf(pathToUtf8(file)), "but not against its time");
+    // Where the question's own open is in Windows' answer, ours can't be told
+    // from it, and only ours is Nobody.
+    check((holders.answer == Answer::OnlyUs || holders.answer == Answer::Nobody) && holders.others.empty(),
+          "only ours is left: OnlyUs, or Nobody where the question sees itself: " + std::to_string(static_cast<int>(holders.answer)));
+    check(fileIsHeldOpen(pathToUtf8(file)) == (holders.answer == Answer::OnlyUs), "OnlyUs counts as held for a replace");
+    check(mayTrustTimeOf(pathToUtf8(file)), "and either way its time counts");
     CloseHandle(ours);
     check(whoHasOpen(pathToUtf8(file)).answer == Answer::Nobody, "and once ours is closed: nobody");
 }

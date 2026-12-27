@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/file_holders.hpp"
 
 #if defined(__APPLE__)
 #include <sys/mount.h>
@@ -613,6 +614,9 @@ thread_local bool mayWait = true;
 thread_local bool puttingBack = false;
 thread_local DurableWriteObserver *writeObserver = nullptr;
 thread_local Refused refused = Refused::No;
+// Who has it open, where refused is FileOpen: a program by name only where
+// Windows gave it (#520).
+thread_local std::string refusedBy = "another program";
 // The last try was not made because the target could not be looked at.
 thread_local bool couldNotLook = false;
 // Whether tryWhileOpen() gave up right after its attempt failed, rather
@@ -770,6 +774,7 @@ bool tryWhileOpen(const std::vector<fs::path> &files, const std::function<bool()
         }
         waits += isOpen ? 1 : 0;
         uncounted = uncounted || !isOpen;
+        refusedBy = isOpen && asksWhoHasOpen(pathToUtf8(waitsFor)) ? holderName(whoHasOpen(pathToUtf8(waitsFor))) : "another program";
         if (!isOpen && !wasOpen && !first) {
             refused = Refused::No;
             return false;  // failed twice with the file free: something else
@@ -927,19 +932,13 @@ bool fileIsHeldOpen(const std::string &path)
     if (const auto &hook = fileIsOpenForTesting(); hook && hook(path)) {
         return true;
     }
-#if defined(_WIN32)
-    // Shared with nobody, so refused while anybody has it open. A folder, a
-    // file this user may not read and one that is not there give another
-    // error.
-    HANDLE h = CreateFileW(longPathSafe(pathFromUtf8(path)).c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING,
-                           FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (h == INVALID_HANDLE_VALUE) {
-        const DWORD error = GetLastError();
-        return error == ERROR_SHARING_VIOLATION || error == ERROR_LOCK_VIOLATION;
+    // A library file is asked about instead (#520): this is asked from loops,
+    // and the open shared with nobody would keep the program that owns the
+    // library from opening it in that instant, every time round.
+    if (asksWhoHasOpen(path)) {
+        return fileIsHeldOpenByAnswer(path);
     }
-    CloseHandle(h);
-#endif
-    return false;
+    return openWithoutSharingRefused(path);
 }
 
 bool retryWhileOpen(const std::string &path, const std::function<bool()> &attempt, const std::vector<fs::path> &alsoAsked)
@@ -1151,7 +1150,7 @@ std::string lastReplaceNote()
 {
     switch (refused) {
     case Refused::FileOpen:
-        return " (another program has it open)";
+        return " (" + refusedBy + " has it open)";
     case Refused::FileChanged:
         return " (another program changed it while Seabass waited for it)";
     case Refused::No:
@@ -1183,7 +1182,7 @@ std::string whyNotWritten()
         return "Seabass could not check it for changes first";
     }
     if (refused != Refused::No) {
-        return refused == Refused::FileOpen ? "another program has it open"
+        return refused == Refused::FileOpen ? refusedBy + " has it open"
                                             : "another program changed it while Seabass waited for it";
     }
     return meansNoRoom(lastDurableWriteFailure()) ? "the stick is full" : "it could not be written";
@@ -1559,7 +1558,8 @@ bool DeferredDurableWrites::commit(std::string &error)
             (void)failWith(path, why);
             error += note;
             if (open) {
-                error += ". Close the program that has it open and save again.";
+                error += refusedBy == "another program" ? std::string(". Close the program that has it open and save again.")
+                                                        : ". Close " + refusedBy + ", then save again.";
             } else if (changed) {
                 error += ". Open the stick again to see what is on it now.";
             }

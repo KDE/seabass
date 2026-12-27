@@ -984,7 +984,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             // What to do is said once, at the end.
             waitFirst = result.error.contains(RestoreBackupsChange::TryAgainSoon);
             result.error.remove(RestoreBackupsChange::TryAgainSoon);
-            result.error.remove(RestoreBackupsChange::CloseThatProgram);
+            RestoreBackupsChange::removeCloseProgram(result.error);
             while (result.error.endsWith(QLatin1Char('.'))) {
                 result.error.chop(1); // one sentence with what follows
             }

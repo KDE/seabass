@@ -61,6 +61,9 @@ const std::vector<Allowed> &smallFiles()
          "one cover JPEG handed to Engine for an imported track, a QTemporaryFile gone at the end of its block"},
         {"src/infrastructure/media/windows_usb_formatter.cpp", 1,
          "a PowerShell script and its one-line result file; Windows only, where %TEMP% is on disk"},
+        {"src/infrastructure/file_holders.cpp", 1,
+         "one empty file, made and deleted once per run to see whether asking Windows who has a file open counts the "
+         "question's own open; Windows only, where %TEMP% is on disk"},
     };
     return all;
 }

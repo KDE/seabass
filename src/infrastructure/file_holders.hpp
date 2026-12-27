@@ -59,6 +59,11 @@ std::string programNameOfImage(const std::string &image);
 // library file another program has open, nor where that can't be told.
 bool mayTrustTimeOf(const std::string &path);
 
+// fileIsHeldOpen() for a library file: by whoHasOpen(), never by an open
+// shared with nobody. Can't tell counts as held, but for a folder or a file
+// that is not there, which nobody can have open.
+bool fileIsHeldOpenByAnswer(const std::string &path);
+
 // Whether anybody has `path` open, Seabass included, for the one question a
 // person waits for: as fileIsHeldOpen(), but where the system can't tell,
 // within a HeldOpenQuestion, the open shared with nobody once.
@@ -79,9 +84,13 @@ public:
     HeldOpenQuestion(const HeldOpenQuestion &) = delete;
     HeldOpenQuestion &operator=(const HeldOpenQuestion &) = delete;
 
+    // The question this one is asked within, if any.
+    const HeldOpenQuestion *outer() const { return m_outer; }
+    // What the one look found, by normalizedPathKey: held or not.
+    const std::map<std::string, bool> &looked() const { return m_looked; }
+
 private:
     friend bool fileIsHeldOpenForAPerson(const std::string &path);
-    friend FileHolders whoHasOpen(const std::string &path);
     HeldOpenQuestion *m_outer;
     std::map<std::string, bool> m_looked;  // by normalizedPathKey: held
 };
@@ -91,7 +100,8 @@ private:
 // Windows always false. Counted by opensWithoutSharing().
 bool openWithoutSharingRefused(const std::string &path);
 
-// How many opens shared with nobody this process made, for tests.
+// How many opens shared with nobody this process made of library files
+// (asksWhoHasOpen()), for tests.
 std::uint64_t opensWithoutSharing();
 
 // Answers for whoHasOpen() where it returns a value.
