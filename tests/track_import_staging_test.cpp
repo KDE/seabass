@@ -672,7 +672,21 @@ int main(int argc, char **argv)
         infrastructure::doubtAboutNameForTesting = nullptr;
         assert(left.changes.empty() && left.leftOut.size() == 1
                && left.leftOut[0].why.find("this Mac cannot open it") != std::string::npos);
-        assert(!stageTrackImport(closed, target, tags, probe, "2026-11-25", std::nullopt).changes.empty());
+        // Staged before the doubt, it is asked again at Save.
+        const StagedImport staged = stageTrackImport(closed, target, tags, probe, "2026-11-25", std::nullopt);
+        assert(!staged.changes.empty());
+        infrastructure::doubtAboutNameForTesting = [&](const fs::path &path) {
+            return path == stick.root / "Contents" / "Closed" / "b.mp3"
+                ? infrastructure::nameTroubleCode(infrastructure::NameTrouble::Unopenable)
+                : std::error_code();
+        };
+        const auto saved = testing::saveChanges(staged.changes, stick.pioneerPath(), stick.enginePath());
+        infrastructure::doubtAboutNameForTesting = nullptr;
+        if (!saved.error.contains("this Mac cannot open it")) {
+            std::cerr << "4k: the save says: " << saved.error.toStdString() << "\n";
+        }
+        assert(saved.error.contains("this Mac cannot open it") && saved.appliedIds.isEmpty());
+        assert(!fs::exists(stick.root / "Contents" / "Closed" / "b.mp3"));
     }
     std::cout << "case 4k (a file at the destination a Mac cannot open: left out) OK\n";
 

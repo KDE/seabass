@@ -30,6 +30,7 @@
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/engine/engine_track_rows.hpp"
 #include "infrastructure/fs_remove.hpp"
+#include "infrastructure/paths/twin_names.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -445,6 +446,7 @@ ChangeOutcome DeleteTracksChange::apply(SaveContext &ctx)
         auto &deletedFiles = ctx.sharedForWholeSave<DeletedFiles>(DeletedKey, [] { return std::make_unique<DeletedFiles>(); });
         bool deletedBefore = false;
         std::vector<Resolved> doomed;
+        infrastructure::NameListings namesListed;  // nothing is written before the loop ends
         for (const auto &e : m_entries) {
             if (deletedAlready(deletedFiles, e, ask.folders)) {
                 deletedBefore = true;
@@ -454,7 +456,7 @@ ChangeOutcome DeleteTracksChange::apply(SaveContext &ctx)
             r.entry = &e;
             // Chosen on another computer, maybe: this Mac cannot tell the file
             // from another by its name, or cannot open it (#477).
-            if (const std::error_code trouble = infrastructure::nameTroubleAt(e.filePath)) {
+            if (const std::error_code trouble = infrastructure::nameTroubleAt(e.filePath, &namesListed)) {
                 ctx.log().record(std::string(Label) + ": \"" + e.filePath + "\" left alone: " + trouble.message());
                 ctx.addSummaryNote(QStringLiteral("\"%1\" was not deleted: %2.")
                                        .arg(QString::fromStdString(e.title.empty() ? e.filePath : e.title),

@@ -36,6 +36,10 @@ namespace seabass::gui
 enum class KeptCopyFile { Fine, Missing, CannotTell, NameInDoubt };
 KeptCopyFile keptCopyFile(const domain::DuplicateCleanupPlan &plan, std::string *inDoubt = nullptr,
                           infrastructure::NameListings *listings = nullptr);
+// Its two halves, for a save: the first copy whose name is in doubt with why,
+// or nothing, asked before the save's first write; and the files as they are.
+std::string nameInDoubtOf(const domain::DuplicateCleanupPlan &plan, infrastructure::NameListings &listings);
+KeptCopyFile keptCopyOnStick(const domain::DuplicateCleanupPlan &plan);
 
 // A plan the scan could not fold into files (a library unreadable then) on a
 // rekordbox or OneLibrary page of a stick with OneLibrary: nothing tells what
@@ -105,6 +109,7 @@ private:
     QString m_path;
     domain::DuplicateCleanupPlan m_plan;
     int m_itemCountHint;
+    std::string m_nameInDoubt;  // from beforeSave()
     bool m_keptFileHeld = false;
     // The last apply() left the group alone for OneLibrary's row of the
     // kept copy, and said why (#444).

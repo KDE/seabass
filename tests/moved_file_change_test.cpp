@@ -49,6 +49,8 @@
 #include "gui/qt_path.hpp"
 #include "infrastructure/backup/filesystem_backup_store.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
+#include "infrastructure/fs_remove.hpp"
+#include "infrastructure/paths/twin_names.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/local/cue_origins_file.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
@@ -819,6 +821,21 @@ int main(int argc, char **argv)
         assert(f.snapshot() == before);
 
         write(newFile, "audio bytes");
+        // The old name reads as not there, and this Mac only cannot open it
+        // (#477).
+        infrastructure::doubtAboutNameForTesting = [&](const fs::path &path) {
+            return path.filename() == pathFromUtf8(finding.expectedPath).filename()
+                ? infrastructure::nameTroubleCode(infrastructure::NameTrouble::Unopenable)
+                : std::error_code();
+        };
+        result = relink();
+        infrastructure::doubtAboutNameForTesting = nullptr;
+        if (!result.error.contains("cannot be told") || f.snapshot() != before) {
+            std::cerr << "an old name this Mac cannot open: \"" << result.error.toStdString() << "\"\n";
+        }
+        assert(result.error.contains("cannot be told"));
+        assert(f.snapshot() == before);
+
         write(pathFromUtf8(finding.expectedPath), "back where the catalogs expect it");
         result = relink();
         if (!result.error.contains("there again")) {

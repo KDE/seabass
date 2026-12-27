@@ -28,6 +28,7 @@
 #include "gui/product_names.hpp"
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
 #include "infrastructure/paths/presence.hpp"
+#include "infrastructure/paths/twin_names.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cleanup_writer.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
@@ -362,19 +363,37 @@ bool writesToCatalog(const domain::DuplicateCleanupPlan &plan)
 // A plan that writes to no catalog backs nothing up. It is a line in the
 // pending-deletion manifest and nothing else, so declaring files for it
 // would have Undo restore files this save never touched.
+std::string nameInDoubtOf(const domain::DuplicateCleanupPlan &plan, infrastructure::NameListings &listings)
+{
+    std::string said;
+    const auto doubted = [&](const domain::Track &copy) {
+        if (const std::error_code trouble = infrastructure::nameTroubleAt(copy.filePath, &listings)) {
+            said = copy.filePath + ": " + trouble.message();
+        }
+        return !said.empty();
+    };
+    if (!doubted(plan.survivor)) {
+        (void)std::any_of(plan.toRemove.begin(), plan.toRemove.end(), doubted);
+    }
+    return said;
+}
+
 KeptCopyFile keptCopyFile(const domain::DuplicateCleanupPlan &plan, std::string *inDoubt,
                           infrastructure::NameListings *listings)
 {
-    const auto doubted = [&](const domain::Track &copy) {
-        const std::error_code trouble = infrastructure::nameTroubleAt(copy.filePath, listings);
-        if (trouble && inDoubt) {
-            *inDoubt = copy.filePath + ": " + trouble.message();
+    infrastructure::NameListings own;
+    std::string said = nameInDoubtOf(plan, listings ? *listings : own);
+    if (!said.empty()) {
+        if (inDoubt) {
+            *inDoubt = std::move(said);
         }
-        return static_cast<bool>(trouble);
-    };
-    if (doubted(plan.survivor) || std::any_of(plan.toRemove.begin(), plan.toRemove.end(), doubted)) {
         return KeptCopyFile::NameInDoubt;
     }
+    return keptCopyOnStick(plan);
+}
+
+KeptCopyFile keptCopyOnStick(const domain::DuplicateCleanupPlan &plan)
+{
     const auto look = [](const std::string &utf8Path) {
         try {
             return infrastructure::lookAt(pathFromUtf8(utf8Path));
@@ -542,6 +561,10 @@ bool unfoldedWithOneLibraryUnsure(const domain::DuplicateCleanupPlan &plan, cons
 void CleanupGroupChange::beforeSave(SaveContext &ctx)
 {
     m_changedSinceStaged.clear();
+    // The names too, before the first write of the save: each folder is listed
+    // once for all its groups (#477).
+    m_nameInDoubt = nameInDoubtOf(m_plan, ctx.sharedForWholeSave<infrastructure::NameListings>(
+                                              "cleanup-names", [] { return std::make_unique<infrastructure::NameListings>(); }));
     // Every row of each copy, in each catalog it is listed in: a copy
     // folded from rekordbox and Engine is two rows, and a player that set a
     // cue or a rating on it set it in one of them. The kept copy is
@@ -585,8 +608,7 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
 
     // Looked at again, before anything of the group is recorded or written:
     // the file may have gone since the scan (#434).
-    std::string inDoubt;
-    const KeptCopyFile kept = keptCopyFile(plan, &inDoubt);
+    const KeptCopyFile kept = m_nameInDoubt.empty() ? keptCopyOnStick(plan) : KeptCopyFile::NameInDoubt;
     m_keptFileHeld = kept != KeptCopyFile::Fine;
     m_keptRowHeld = false;
     m_keptFilesDamaged = false;
@@ -595,8 +617,8 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
             plan.survivor.title.empty() ? plan.survivor.filename : plan.survivor.title);
         if (kept == KeptCopyFile::NameInDoubt) {
             ctx.addSummaryNote(QStringLiteral("\"%1\" was left as it was, so none of its copies was removed. %2.")
-                                   .arg(title, QString::fromStdString(inDoubt)));
-            ctx.log().record("cleanup: left the group alone, " + inDoubt);
+                                   .arg(title, QString::fromStdString(m_nameInDoubt)));
+            ctx.log().record("cleanup: left the group alone, " + m_nameInDoubt);
             return ChangeOutcome::leaveAlone();
         }
         ctx.addSummaryNote(

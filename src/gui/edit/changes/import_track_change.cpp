@@ -42,6 +42,7 @@
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/engine/libdjinterop_beat_grid_reader.hpp"
+#include "infrastructure/fs_remove.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/absence_check.hpp"
 #include "infrastructure/paths/presence.hpp"
@@ -1466,6 +1467,12 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
         return ChangeOutcome::failure(
             QStringLiteral("%1 is on the stick already; not replaced. Nothing was imported.")
                 .arg(QString::fromStdString(track.stickPath)));
+    }
+    // There, and this Mac cannot open it, or it cannot tell (#477).
+    if (const std::error_code trouble = m_inPlace ? std::error_code() : infrastructure::nameTroubleAt(destination)) {
+        return ChangeOutcome::failure(QStringLiteral("%1 may be on the stick already: %2. Nothing was imported.")
+                                          .arg(QString::fromStdString(track.stickPath),
+                                               QString::fromStdString(trouble.message())));
     }
     // The libraries named are the libraries the stick has: one written
     // and another left out would have them disagree about the track.

@@ -742,9 +742,17 @@ ChangeOutcome RelinkMovedFileChange::apply(SaveContext &ctx)
     // And the file is still missing where they point: one back there
     // again resolves them already, and pointing them away from it would
     // break a track that works.
+    infrastructure::paths::FolderNames oldFolders;
     for (const std::string &old : oldPaths) {
+        using Answer = infrastructure::paths::IsItGone::Answer;
         const auto looked = infrastructure::lookAt(pathFromUtf8(old));
-        if (looked.cannotTell()) {
+        // A name this Mac cannot open reads as not there (#477), and the file
+        // may be there with an accented letter written another way.
+        const auto gone = looked.notThere() ? infrastructure::paths::isItGone(old, stickRoot(), oldFolders)
+                                            : infrastructure::paths::IsItGone{};
+        const bool unsure = looked.notThere() && gone.answer != Answer::Gone && gone.answer != Answer::There
+            && !(gone.answer == Answer::OtherName && pathFromUtf8(gone.other) == pathFromUtf8(newPath));
+        if (looked.cannotTell() || unsure) {
             return ChangeOutcome::failure(QStringLiteral("Whether %1 is there cannot be told, so the library is not "
                                                          "pointed away from it. Check the stick, then run the check "
                                                          "again.")
@@ -752,7 +760,8 @@ ChangeOutcome RelinkMovedFileChange::apply(SaveContext &ctx)
         }
         // On a Mac the old name may only be another spelling of the very file
         // the library is pointed at (#501).
-        if (!looked.notThere() && !infrastructure::paths::opensByOtherAccentForm(old, newPath, stickRoot())) {
+        if ((!looked.notThere() || gone.answer == Answer::There)
+            && !infrastructure::paths::opensByOtherAccentForm(old, newPath, stickRoot())) {
             return ChangeOutcome::failure(QStringLiteral("%1 is there again, so the library is not pointed away from "
                                                          "it. Run the check again.")
                                               .arg(QString::fromStdString(old)));
