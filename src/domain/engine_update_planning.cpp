@@ -4040,8 +4040,9 @@ private:
             // master.db never sees a comment Seabass writes, so the next
             // export may bring back the one rekordbox had before, and
             // nothing says which it was. That asks. A comment rekordbox
-            // lacks is never assumed dropped.
-            if (r->comment != e->comment) {
+            // lacks is never assumed dropped, and one export.pdb could not
+            // read (#508) is not compared at all.
+            if (r->comment != e->comment && !r->commentUnread) {
                 const std::string itemKeyText = commentItemKey(key);
                 const std::string state = "comment:" + r->comment;
                 const auto toEngine = [&](bool checked, EngineUpdateReason reason, std::string text) {
