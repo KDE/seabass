@@ -1284,6 +1284,11 @@ private:
         if (b.folder != r.folder) {
             return true;
         }
+        // A member that did not read may be any of `b`'s, so `r` may hold
+        // what `b` held (#508): the same playlist renamed, as it reads.
+        if (in.rekordboxTracksLeftOut > 0) {
+            return false;
+        }
         const std::set<std::string> before(b.members.begin(), b.members.end());
         if (before.empty() || r.members.empty()) {
             return false;
@@ -1769,6 +1774,12 @@ private:
                     }
                 }
             }
+        }
+        // A track rekordbox does not list at all, while a track entry is
+        // left out, may be that one, in `r` (#508): neither kept nor lost,
+        // so not counted.
+        if (in.rekordboxTracksLeftOut > 0) {
+            std::erase_if(held, [&](const std::string &member) { return !rByKey.count(member); });
         }
         const std::set<std::string> rSet(r.members.begin(), r.members.end());
         std::size_t kept = 0;
@@ -3683,10 +3694,12 @@ private:
 
             // A copy of the same song Engine's playlist holds in place of
             // one rekordbox's adds, of a file rekordbox does not list at
-            // all: it goes out as the other goes in (alignTo's swap).
+            // all: it goes out as the other goes in (alignTo's swap). Not
+            // while a track entry is left out (#508): rekordbox may list
+            // that copy in the entry that did not read.
             std::set<std::string> swapped;
             for (const auto &key : rm) {
-                if (!addSet.count(key)) {
+                if (!addSet.count(key) || in.rekordboxTracksLeftOut > 0) {
                     continue;
                 }
                 for (const auto &other : em) {
