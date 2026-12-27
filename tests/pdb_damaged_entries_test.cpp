@@ -35,6 +35,8 @@ namespace fs = std::filesystem;
 using namespace seabass;
 using seabass::infrastructure::rekordbox::KaitaiRekordboxReader;
 using seabass::infrastructure::rekordbox::PdbRowWriter;
+using seabass::infrastructure::rekordbox::rekordboxPlaylistMemberships;
+using seabass::infrastructure::rekordbox::rekordboxPlaylistTree;
 
 namespace
 {
@@ -253,6 +255,30 @@ void playlistEntriesCase(const fs::path &fixture, const fs::path &scratch)
         assert(false && "the refusal says what happened, why and what to do, in words for the DJ");
     }
     std::cout << "damaged playlist entry: a whole read stops, saying so OK\n";
+
+    // The tree and the memberships read alone say the same, for every
+    // caller (Create Engine Library, Sync), never in the parser's words.
+    const auto refusalOf = [](const auto &read) {
+        try {
+            read();
+        } catch (const domain::CatalogDamaged &e) {
+            return std::string(e.what());
+        } catch (const std::exception &e) {
+            return std::string("not CatalogDamaged: ") + e.what();
+        }
+        return std::string("read");
+    };
+    const std::string playlistsText =
+        "The playlists in export.pdb could not be read, because an entry is damaged. Export your library from "
+        "rekordbox again.";
+    const std::string pioneer = pathToUtf8(stick / "PIONEER");
+    const std::string tree = refusalOf([&] { (void)rekordboxPlaylistTree(pioneer); });
+    const std::string members = refusalOf([&] { (void)rekordboxPlaylistMemberships(pioneer); });
+    if (tree != playlistsText || members != playlistsText) {
+        std::cerr << "tree: " << tree << "\nmemberships: " << members << "\n";
+        assert(false && "the playlists read alone say what happened, why and what to do");
+    }
+    std::cout << "damaged playlist entry: the tree and memberships read alone say so OK\n";
 }
 
 // findTrackFiles(tempoAndKey) names the key a track's row points at: one
