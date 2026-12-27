@@ -1302,6 +1302,62 @@ TestCase {
         compare(rowsOf()[0].staged, "");
     }
 
+    // #502: Engine DJ gave its "Holder" the name "Box". One row that asks,
+    // in place of two that would each make the other a second time; what is
+    // inside waits. Browse does what the text says, and then it can go on.
+    function test_aPlaylistEngineRenamedIsAskedAbout() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture must copy");
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const both = ["rekordbox", "onelibrary"];
+        for (const library of both) {
+            verify(stickFixture.plantFolder(stick, "Holder", library), library);
+        }
+        const files = stickFixture.plantPlaylist(stick, "Holder/Holder tracks", both, 2, ["Holder", "Holder tracks"]);
+        compare(files.length, 2);
+        compare(stickFixture.plantPlaylist(stick, "Holder/Sub", both, 1, ["Holder", "Sub"]).length, 1);
+        verify(stickFixture.plantEnginePlaylistOf(stick, ["Box"], files, []), "Engine's Box");
+        verify(stickFixture.pairTracksChild(stick, "Holder", "Holder", "Box"), "paired");
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer), "TESTSTICK");
+        session.discard();
+        const check = () => {
+            const page = createTemporaryObject(stickPageComponent, testCase, {rekordboxPath: pioneer, enginePath: engine});
+            const controller = page.consistencyController;
+            tryVerify(() => !controller.busy, 300000, "the check finishes");
+            compare(controller.playlistsError, "");
+            return controller;
+        };
+        const rowOf = (controller, name) => controller.playlistDifferences.find((d) => d.name === name);
+        const controller = check();
+        const row = rowOf(controller, "Holder");
+        verify(row !== undefined, "it is asked");
+        verify(row.conflict.indexOf("belonged to it is \"Box\"") > 0 && row.conflict.indexOf("rename one of the two in Browse") > 0, row.conflict);
+        verify(rowOf(controller, "Box") === undefined, "Box has no row of its own");
+        const inside = rowOf(controller, "Holder/Sub");
+        verify(inside !== undefined && inside.heldBy.indexOf("It is inside \"Holder\"") === 0, JSON.stringify(inside));
+        controller.alignPlaylist("Holder/Sub", "rekordbox");
+        compare(controller.errorMessage, inside.heldBy, "it says why");
+        controller.alignPlaylist("Holder", "rekordbox");
+        compare(session.pendingCount, 0, "nothing staged");
+
+        const browse = createTemporaryObject(browseEditComponent, testCase);
+        verify(browse.renamePlaylist(pioneer, engine, "Box", "Holder", ["Box"]), browse.errorMessage);
+        tryCompare(browse, "busy", false, 60000);
+        compare(browse.errorMessage, "");
+        compare(session.pendingCount, 1, "staged");
+        let summary = null;
+        const done = (result) => { summary = result; };
+        session.saveFinished.connect(done);
+        session.save();
+        tryVerify(() => summary !== null, 120000, "the save finishes");
+        session.saveFinished.disconnect(done);
+        compare(session.pendingCount, 0, JSON.stringify(summary));
+        const after = check();
+        verify(rowOf(after, "Holder") === undefined, "one name, the same in every library");
+        verify(rowOf(after, "Holder/Sub") !== undefined && rowOf(after, "Holder/Sub").heldBy === "", "Sub can go on");
+    }
+
     // #411: the folder "Bag" was Engine's "Holder" when it was paired, and
     // Engine has a "Bag" of its own. Following that one would write into
     // the folder and drop the pairing: its row waits for the conflict.

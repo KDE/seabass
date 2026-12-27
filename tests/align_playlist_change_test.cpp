@@ -287,7 +287,7 @@ struct CrateStick
     fs::path pdbFile() const { return pioneer / "rekordbox" / "export.pdb"; }
     fs::path pairsFile() const { return root / "Seabass" / "playlist-tracks-children.tsv"; }
 
-    void makeBoth(const std::string &parent, const std::string &name, bool folder)
+    void makeBoth(const std::string &parent, const std::string &name, bool folder) const
     {
         if (withPdb) {
             infrastructure::rekordbox::PdbRowWriter rows(pathToUtf8(pdbFile()));
@@ -507,7 +507,10 @@ struct CrateStick
         return tracksChildConflicts(unsure, PairedPlaylists::read(pathToQString(pioneer), withEngine ? pathToQString(engine) : QString()));
     }
     // What Library Health shows as moved (#421).
-    std::vector<MovedPlaylist> moved() const
+    std::vector<MovedPlaylist> moved() const { return movedAndApart().first; }
+    // What it asks about: one that may have been moved (#502).
+    std::vector<PlaylistApart> apart() const { return movedAndApart().second; }
+    std::pair<std::vector<MovedPlaylist>, std::vector<PlaylistApart>> movedAndApart() const
     {
         const std::string pioneerText = pathToUtf8(pioneer);
         std::vector<domain::PlaylistCatalog> catalogs;
@@ -521,7 +524,9 @@ struct CrateStick
         for (auto &c : catalogs) {
             foldPairedTracksChildren(c.tracks, c.format, pioneerText, &engineRows, pathToUtf8(engine), &unsure);
         }
-        return movedPlaylists(catalogs, pioneerText, pathToUtf8(engine), unsure);
+        std::vector<PlaylistApart> apart;
+        auto moved = movedPlaylists(catalogs, pioneerText, pathToUtf8(engine), unsure, nullptr, &apart);
+        return {std::move(moved), std::move(apart)};
     }
     std::shared_ptr<PendingChange> settle(const MovedPlaylist &playlist, const std::string &reference) const
     {
@@ -3521,6 +3526,286 @@ int movedInSomeLibraries(const fs::path &pdbFixtures, const fs::path &olFixture)
         }
         check(stick.moved().empty(), what + ": not told as moved");
         fs::remove_all(stick.root);
+    }
+    // #502: moved or renamed in Engine DJ, and not to be told from another
+    // playlist, or not to be brought together in one step. It is asked, and
+    // a playlist rekordbox has inside it is held back, in the check and at
+    // Save: followed, Engine would get a second one for it. Settled either
+    // way, nothing is asked and nothing held.
+    {
+        CrateStick asks(base, "apart_base");
+        asks.makeBoth("Crate", "New", false);
+        asks.addToChild("New", "a01.mp3", A01);
+        const auto engineDb = [](const CrateStick &s) { return djinterop::engine::load_database(pathToUtf8(s.engine)); };
+        const auto otherTracks = [&](const CrateStick &s) { s.engineHolds("Crate", {A03}); };
+        const auto noTracks = [](const CrateStick &s) {
+            infrastructure::rekordbox::PdbRowWriter rows(pathToUtf8(s.pdbFile()));
+            const auto child = CrateStick::idIn(rows.playlistTree(), CrateStick::idIn(rows.playlistTree(), 0, "Crate"), "Crate tracks");
+            std::set<std::uint32_t> ids;
+            for (const auto &row : rows.trackPathRows()) {
+                ids.insert(row.id);
+            }
+            assert(rows.removePlaylistEntries(child, ids) == 2);
+            assert(rows.commit());
+            infrastructure::onelibrary::OneLibraryCueWriter ol(pathToUtf8(s.pioneer));
+            for (const char *file : {A01, A02}) {
+                assert(ol.removeFromPlaylist("Crate/Crate tracks", pathToUtf8(s.root / "Contents" / file)));
+            }
+        };
+        const auto called = [&](const CrateStick &s, const char *name) {
+            engineDb(s).root_playlist_by_name("Crate")->set_name(name);
+        };
+        struct Case
+        {
+            std::string what;
+            std::function<void(const CrateStick &)> change;
+            std::string engineNow;
+            QString why;     // empty: it is the same one
+            QString toDo;
+            bool byIdOnly = false;  // Engine's row stays, held
+        };
+        const QString move = QStringLiteral("move one of the two in Browse");
+        const QString rename = QStringLiteral("rename one of the two in Browse");
+        const std::vector<Case> cases = {
+            {"moved, other tracks", [&](const auto &s) { otherTracks(s); s.moveInEngine("Crate", "F"); }, "F/Crate",
+             QStringLiteral("fewer than half of the tracks are the same"), move},
+            {"moved, none of its own", [&](const auto &s) { noTracks(s); s.moveInEngine("Crate", "F"); }, "F/Crate",
+             QStringLiteral("it has no tracks in rekordbox and OneLibrary that would show it"), move},
+            {"renamed", [&](const auto &s) { called(s, "Box"); }, "Box", QStringLiteral("it has another name"), rename},
+            {"renamed, other tracks", [&](const auto &s) { otherTracks(s); called(s, "Box"); }, "Box",
+             QStringLiteral("it has another name"), rename, true},
+            {"moved to where rekordbox has another", [&](const auto &s) {
+                 s.makeBoth("", "F", true);
+                 s.makeBoth("F", "Crate", false);
+                 s.moveInEngine("Crate", "F");
+             },
+             "F/Crate", QString(), move},
+        };
+        for (const Case &c : cases) {
+            const std::string tag = "apart, " + c.what + ": ";
+            CrateStick stick(asks, "apart");
+            const auto newFollow = stick.followFrom({"Crate", "New"}, "rekordbox");
+            check(newFollow && stick.apart().empty() && stick.moved().empty(), tag + "nothing to ask before");
+            // Staged before Engine DJ changed it: the playlist itself.
+            {
+                const CrateStick before(stick, "apart_itself");
+                before.engineHolds("Crate", {A02});
+                const auto itself = before.followFrom({"Crate"}, "rekordbox");
+                check(itself != nullptr, tag + "itself: a difference to follow");
+                c.change(before);
+                const auto had = before.everyPlaylist();
+                const auto result = itself ? before.save(itself) : seabass::gui::SaveLoopResult{};
+                check(itself && result.error.isEmpty() && result.skippedIds == QStringList{itself->id()} && !before.engineHas("Crate")
+                          && same(before.everyPlaylist(), had),
+                      tag + "itself: left alone at Save: " + result.error.toStdString() + result.notes.join(QLatin1Char('|')).toStdString());
+                fs::remove_all(before.root);
+            }
+            c.change(stick);
+            const auto asked = stick.apart();
+            check(stick.moved().empty() && asked.size() == 1, tag + std::to_string(asked.size()) + " asked");
+            if (asked.size() == 1) {
+                const PlaylistApart &one = asked.front();
+                check(one.name == "Crate" && one.paths == (c.byIdOnly ? std::set<std::string>{"Crate"} : std::set<std::string>{"Crate", c.engineNow})
+                          && one.inside.contains(c.engineNow) == c.byIdOnly
+                          && heldByPlaylistApart(one, c.engineNow).contains(QStringLiteral("may be one playlist"))
+                          && heldByPlaylistApart(one, "Crate/New").contains(QStringLiteral("It is inside \"Crate\""))
+                          && heldByPlaylistApart(one, "Other").isEmpty(),
+                      tag + "it stands for both rows, or Engine's waits");
+                check(one.inside.contains("Crate/New"), tag + "what is inside waits");
+                check(one.text.contains(QStringLiteral("In rekordbox and OneLibrary it is \"Crate\"."))
+                          && one.text.contains(QStringLiteral("In Engine DJ the playlist that belonged to it is \"%1\".").arg(QString::fromStdString(c.engineNow)))
+                          && one.text.contains(c.toDo) && one.text.contains(QStringLiteral("cannot tell")) == !c.why.isEmpty()
+                          && one.text.contains(c.why)
+                          && one.text.contains(QStringLiteral("make a playlist \"Crate\" in Engine DJ")) == !c.why.isEmpty(),
+                      tag + "said: " + one.text.toStdString());
+            }
+            const auto before = stick.everyPlaylist();
+            if (newFollow) {
+                const auto result = stick.save(newFollow);
+                check(result.error.isEmpty() && result.skippedIds == QStringList{newFollow->id()},
+                      tag + "left alone at Save: " + result.error.toStdString());
+                check(result.notes.join(QLatin1Char('\n')).contains(QStringLiteral("It is inside \"Crate\", which has another name or folder")),
+                      tag + "and why: " + result.notes.join(QLatin1Char('|')).toStdString());
+            }
+            check(!stick.engineHas("Crate") && same(stick.everyPlaylist(), before), tag + "no second Crate in Engine");
+            // It is another one: Engine DJ gets a "Crate".
+            {
+                const CrateStick other(stick, "apart_other");
+                (void)engineDb(other).create_root_playlist("Crate");
+                check(other.apart().empty() && other.moved().empty(), tag + "another one made: nothing asked");
+                const auto follow = other.followFrom({"Crate", "New"}, "rekordbox");
+                const auto result = follow ? other.save(follow) : seabass::gui::SaveLoopResult{};
+                check(follow && result.error.isEmpty() && other.enginePaths().contains("Crate/New") && other.engineHas("Crate"),
+                      tag + "another one made: New goes into it: " + result.error.toStdString());
+                fs::remove_all(other.root);
+            }
+            // It is that one: back in one place, as the text says.
+            {
+                const bool renamed = c.toDo == rename;
+                const auto change = renamed
+                    ? std::static_pointer_cast<PendingChange>(std::make_shared<RenamePlaylistChange>(
+                          pathToQString(stick.pioneer), pathToQString(stick.engine), "Box", "Crate",
+                          QStringList{QStringLiteral("engine")}, std::vector<std::string>{"Box"}))
+                    : std::static_pointer_cast<PendingChange>(std::make_shared<MovePlaylistChange>(
+                          pathToQString(stick.pioneer), pathToQString(stick.engine), std::vector<std::string>{"F", "Crate"},
+                          std::vector<std::string>{}, std::string(), QStringList{QStringLiteral("engine")}));
+                check(!renamed || PairedPlaylists::read(pathToQString(stick.pioneer), pathToQString(stick.engine)).allowsRename("Box", "Crate"),
+                      tag + "Browse allows the rename");
+                const auto result = stick.save(change);
+                check(result.error.isEmpty() && result.appliedIds.size() == 1, tag + "settled in Browse: " + result.error.toStdString());
+                check(stick.apart().empty() && stick.moved().empty(), tag + "settled: nothing asked");
+                const auto follow = stick.followFrom({"Crate", "New"}, "rekordbox");
+                const auto followed = follow ? stick.save(follow) : seabass::gui::SaveLoopResult{};
+                const auto paths = stick.enginePaths();
+                check(follow && followed.error.isEmpty() && paths.contains("Crate/New") && !paths.contains(c.engineNow),
+                      tag + "settled: New goes into the one Crate: " + followed.error.toStdString());
+            }
+            fs::remove_all(stick.root);
+        }
+        // The other ways to bring it together: rekordbox's side to Engine's
+        // name, its place, or both in two steps; from three places; and with
+        // OneLibrary not paired, or only rekordbox's renamed.
+        {
+            const auto settles = [&](CrateStick &s, const std::string &tag, const std::vector<std::shared_ptr<PendingChange>> &steps,
+                                     const std::string &at) {
+                for (std::size_t i = 0; i < steps.size(); ++i) {
+                    check(s.apart().size() == 1, tag + "still asked before step " + std::to_string(i + 1));
+                    const auto result = s.save(steps[i]);
+                    check(result.error.isEmpty() && result.appliedIds.size() == 1,
+                          tag + "step " + std::to_string(i + 1) + ": " + result.error.toStdString() + result.notes.join(QLatin1Char('|')).toStdString());
+                }
+                check(s.apart().empty() && s.moved().empty(), tag + "settled: nothing asked");
+                std::vector<std::string> titles;
+                std::istringstream parts(at + "/New");
+                for (std::string title; std::getline(parts, title, '/');) {
+                    titles.push_back(title);
+                }
+                const auto follow = s.followFrom(titles, "rekordbox");
+                const auto followed = follow ? s.save(follow) : seabass::gui::SaveLoopResult{};
+                const auto paths = s.enginePaths();
+                check(follow && followed.error.isEmpty() && paths.contains(at + "/New"), tag + "New goes into it: " + followed.error.toStdString());
+            };
+            const auto said = [&](const CrateStick &s, const std::string &tag, const std::vector<QString> &pieces) {
+                const auto asked = s.apart();
+                check(asked.size() == 1, tag + std::to_string(asked.size()) + " asked");
+                for (const QString &piece : pieces) {
+                    check(asked.size() == 1 && asked.front().text.contains(piece),
+                          tag + "\"" + piece.toStdString() + "\" in: " + (asked.empty() ? std::string() : asked.front().text.toStdString()));
+                }
+                return asked;
+            };
+            {
+                CrateStick s(asks, "apart_folder_renamed");
+                called(s, "Box");
+                settles(s, "apart, rekordbox's folder renamed: ", {s.renameFolderInBrowse({"Crate"}, "Box", s.pioneerFormats())}, "Box");
+                fs::remove_all(s.root);
+            }
+            {
+                CrateStick s(asks, "apart_folder_moved");
+                otherTracks(s);
+                s.moveInEngine("Crate", "A");
+                settles(s, "apart, rekordbox's folder moved: ", {s.moveFolder({"Crate"}, {"A"})}, "A/Crate");
+                fs::remove_all(s.root);
+            }
+            {
+                CrateStick s(asks, "apart_move_and_rename");
+                called(s, "Box");
+                s.moveInEngine("Box", "A");
+                said(s, "apart, moved and renamed: ", {QStringLiteral("move and rename one of the two in Browse, so both have the same name in the same folder")});
+                settles(s, "apart, moved and renamed: ",
+                        {s.moveFolder({"Crate"}, {"A"}), s.renameFolderInBrowse({"A", "Crate"}, "Box", s.pioneerFormats())}, "A/Box");
+                fs::remove_all(s.root);
+            }
+            {
+                CrateStick s(asks, "apart_three_places");
+                called(s, "Box");
+                s.moveElsewhere("rekordbox", "Crate", "A");
+                s.moveElsewhere("onelibrary", "Crate", "B");
+                const std::string tag = "apart, three places: ";
+                const auto asked = said(s, tag, {QStringLiteral("In rekordbox it is \"A/Crate\", in OneLibrary \"B/Crate\". In Engine DJ the playlist that belonged to it is \"Box\"."),
+                                                 QStringLiteral("move and rename them in Browse, so all have the same name")});
+                for (const std::string at : {"A/Crate", "B/Crate", "Box"}) {
+                    const QString held = asked.empty() ? QString() : heldByPlaylistApart(asked.front(), at);
+                    check(held.contains(QStringLiteral("may be one playlist")) && !held.contains(QStringLiteral("inside")),
+                          tag + at + " is itself held: " + held.toStdString());
+                }
+                check(!asked.empty() && heldByPlaylistApart(asked.front(), "B/Crate/New").contains(QStringLiteral("inside \"B/Crate\"")),
+                      tag + "what is inside names its own folder");
+                const auto move = [&](const std::vector<std::string> &from) {
+                    return std::make_shared<MovePlaylistChange>(pathToQString(s.pioneer), pathToQString(s.engine), from, std::vector<std::string>{},
+                                                                std::string(), s.pioneerFormats());
+                };
+                settles(s, tag, {move({"A", "Crate"}), move({"B", "Crate"}), s.renameFolderInBrowse({"Crate"}, "Box", s.pioneerFormats())}, "Box");
+                fs::remove_all(s.root);
+            }
+            {
+                CrateStick s(asks, "apart_unpaired");
+                const std::string tag = "apart, OneLibrary not paired: ";
+                auto pairs = s.pairs();
+                std::erase_if(pairs, [](const auto &p) { return p.format == "onelibrary"; });
+                std::string error;
+                assert(infrastructure::local::writePlaylistTracksChildren(s.root, pairs, [](const std::string &) {}, &error));
+                called(s, "Box");
+                // Browse refuses that rename, so it is not what is said.
+                check(!PairedPlaylists::read(pathToQString(s.pioneer), pathToQString(s.engine)).allowsRename("Box", "Crate"), tag + "Browse refuses");
+                said(s, tag, {QStringLiteral("In rekordbox and OneLibrary it is \"Crate\"."),
+                              QStringLiteral("give \"Box\" the name and place of \"Crate\" in Engine DJ")});
+                engineDb(s).root_playlist_by_name("Box")->set_name("Crate");
+                settles(s, tag, {}, "Crate");
+                fs::remove_all(s.root);
+            }
+            {
+                CrateStick s(asks, "apart_one_renamed");
+                const std::string tag = "apart, only rekordbox's renamed: ";
+                {
+                    infrastructure::rekordbox::PdbRowWriter rows(pathToUtf8(s.pdbFile()));
+                    assert(rows.renamePlaylist(CrateStick::idIn(rows.playlistTree(), 0, "Crate"), "Case"));
+                    assert(rows.commit());
+                }
+                // Its child has the old name, so its own row asks (#411), and
+                // says what Browse takes.
+                const auto asked = s.conflicts();
+                check(s.apart().empty() && asked.size() == 1
+                          && asked.front().text.contains(QStringLiteral("first give the folder \"Case\" and \"Crate\" in Engine DJ the same name in Browse")),
+                      tag + "asked once" + (asked.empty() ? std::string() : ": " + asked.front().text.toStdString()));
+                check(PairedPlaylists::read(pathToQString(s.pioneer), pathToQString(s.engine)).allowsRename("Case", "Crate"), tag + "Browse allows it");
+                const auto result = s.save(s.renameFolderInBrowse({"Case"}, "Crate", {QStringLiteral("rekordbox")}));
+                check(result.error.isEmpty() && result.appliedIds.size() == 1 && s.conflicts().empty() && s.apart().empty() && s.moved().empty(),
+                      tag + "settled in Browse: " + result.error.toStdString());
+                fs::remove_all(s.root);
+            }
+        }
+        // Chosen while it was in one place, and moved in Engine DJ before
+        // Save with half of its tracks the same: that row waits, and the
+        // rest is saved.
+        {
+            CrateStick s(asks, "apart_moved_before_save");
+            s.makeBoth("", "Side", false);
+            s.engineHolds("Crate", {A02});
+            const auto row = s.followFrom({"Crate"}, "rekordbox");
+            s.moveInEngine("Crate", "F");
+            check(row && s.moved().size() == 1, "moved before Save: it is told as moved");
+            const auto other = s.renameInBrowse({"Side"}, "Aside", s.pioneerFormats());
+            const auto result = row ? s.saveAll({row, other}) : seabass::gui::SaveLoopResult{};
+            check(row && result.error.isEmpty() && result.skippedIds == QStringList{row->id()} && result.appliedIds.contains(other->id()),
+                  "moved before Save: the row waits, the rest is saved: " + result.error.toStdString());
+            check(result.notes.join(QLatin1Char('|')).contains(QStringLiteral("\"Crate\" is not in the same folder in every library any more")),
+                  "moved before Save: and why: " + result.notes.join(QLatin1Char('|')).toStdString());
+            check(!s.engineHas("Crate"), "moved before Save: no second Crate");
+            fs::remove_all(s.root);
+        }
+        // Only the id says it is the paired one, as with a new Engine
+        // library, and rekordbox has that playlist there too: not asked.
+        {
+            const CrateStick stick(asks, "apart_reused");
+            otherTracks(stick);
+            called(stick, "Party");
+            check(stick.apart().size() == 1, "apart, an id alone: asked while only Engine has it");
+            stick.makeBoth("", "Party", false);
+            check(stick.apart().empty(), "apart, an id alone: not where rekordbox has that playlist too");
+            fs::remove_all(stick.root);
+        }
+        fs::remove_all(asks.root);
     }
     // Its child was renamed as well: Library Health's conflict (#411) asks
     // for one place first, and with that done in Browse all agree.

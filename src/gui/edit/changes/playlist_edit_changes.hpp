@@ -412,6 +412,24 @@ struct MovedPlaylist
     // The pairings that say so, as the check read them.
     std::vector<domain::PlaylistTracksChild> pairs;
 };
+// #502. A folder of the Pioneer side and the Engine playlist it is paired
+// with, not in one place and not a MovedPlaylist: too few of the tracks are
+// the same, the name is another, or something is in the way. A question of
+// its own: followed, a playlist inside the one would make that one a second
+// time where the library lacks it. Only while Engine has nothing at the
+// folder's place: with another playlist there, there is no second to make.
+struct PlaylistApart
+{
+    std::string name;             // the folder's path, in the first library that has it apart
+    std::string engineList;       // the Engine playlist's
+    std::set<std::string> paths;  // the rows it stands for
+    std::set<std::string> inside; // held back until it is settled
+    QString text;                 // why, and what to do
+};
+// Why the playlist `path` waits for `question`, or empty: it is inside one of
+// the two, or is one of them.
+QString heldByPlaylistApart(const PlaylistApart &question, const std::string &path);
+
 // Those of `catalogs` (every library on the stick, their paired children
 // folded: foldPairedTracksChildren()). Only where one move settles it, so
 // that all libraries agree after it: each Pioneer library has the folder
@@ -421,10 +439,12 @@ struct MovedPlaylist
 // is compared by its paths, as ever. Not those `unsure` names: they are a
 // conflict (#411).
 // `unread`, when given, is set where it cannot tell: the pairings, a
-// playlist tree or a library on the stick that did not read.
+// playlist tree or a library on the stick that did not read. `apart`, when
+// given, gets those that are apart and not among the returned (#502); one
+// returned that is inside such a one waits with it, and is left out.
 std::vector<MovedPlaylist> movedPlaylists(const std::vector<domain::PlaylistCatalog> &catalogs, const std::string &pioneerPath,
                                           const std::string &enginePath, const std::vector<domain::UnsureTracksChild> &unsure,
-                                          bool *unread = nullptr);
+                                          bool *unread = nullptr, std::vector<PlaylistApart> *apart = nullptr);
 
 // #443: movedPlaylists() of the stick as it is now, from every library's
 // tracks as the check reads them (LibraryCatalogCache), folded as it folds
@@ -433,6 +453,7 @@ std::vector<MovedPlaylist> movedPlaylists(const std::vector<domain::PlaylistCata
 struct MovedPlaylistsNow
 {
     std::vector<MovedPlaylist> moved;
+    std::vector<PlaylistApart> apart;
     bool unknown = false;
 };
 MovedPlaylistsNow movedPlaylistsNow(const QString &pioneerRoot, const QString &enginePath, application::CancellationToken cancel);

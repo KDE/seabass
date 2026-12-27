@@ -1769,11 +1769,13 @@ const PlaylistPathsRead::Node *pairedChildNode(const std::vector<PlaylistPathsRe
     return inside ? &*child : nullptr;
 }
 
-// Whether Engine has one of `from` and `to` and the Pioneer libraries the
-// other, a folder paired with that very playlist, whose tracks playlist is
-// there, in one of them at least under another name. The pairing's id does
-// not prove that they belong together; the person who gives them one name
-// says so.
+// Whether `from` and `to` are the two names of one playlist: Engine has one
+// of them, a Pioneer library has the other as a folder paired with that very
+// playlist, whose tracks playlist is there, under its own name or another.
+// A library that has Engine's name for it already (#502: renamed in one
+// Pioneer library only) has it as the folder of that pairing too. The
+// pairing's id does not prove that they belong together; the person who
+// gives them one name says so.
 bool joinsFolder(const PairedPlaylists &stick, const std::string &from, const std::string &to)
 {
     const auto engineFrom = nodesAt(stick.engine, from);
@@ -1784,25 +1786,25 @@ bool joinsFolder(const PairedPlaylists &stick, const std::string &from, const st
     const std::int64_t engineId = (engineFrom.empty() ? engineTo : engineFrom).front()->id;
     const std::string &folderPath = engineFrom.empty() ? from : to;
     const std::string &enginePath = engineFrom.empty() ? to : from;
-    bool renamed = false;
+    bool apart = false;
     for (const auto &[format, nodes] : {std::pair{std::string("rekordbox"), &stick.rekordbox},
                                         std::pair{std::string("onelibrary"), &stick.oneLibrary}}) {
         const auto folders = nodesAt(*nodes, folderPath);
-        if (!nodesAt(*nodes, enginePath).empty() || folders.size() > 1) {
+        const auto agreeing = nodesAt(*nodes, enginePath);
+        if (folders.size() + agreeing.size() > 1) {
             return false;
         }
-        if (folders.empty()) {
+        if (folders.empty() && agreeing.empty()) {
             continue;
         }
-        const auto &folder = *folders.front();
+        const auto &folder = *(folders.empty() ? agreeing : folders).front();
         const domain::PlaylistTracksChild *pair = folder.folder ? domain::pairedChildOf(stick.pairs, format, folder.id) : nullptr;
-        const PlaylistPathsRead::Node *child = pair && pair->engineId == engineId ? pairedChildNode(*nodes, *pair, folder) : nullptr;
-        if (!child) {
+        if (!pair || pair->engineId != engineId || !pairedChildNode(*nodes, *pair, folder)) {
             return false;
         }
-        renamed = renamed || child->titles.back() != domain::playlistTracksChildName(folder.titles.back());
+        apart = apart || !folders.empty();
     }
-    return renamed;
+    return apart;
 }
 
 // Whether the one Pioneer library has `from` and the other `to`, each the
@@ -2003,6 +2005,34 @@ QString insideMovedPlaylistText(const std::string &moved)
         .arg(QString::fromStdString(moved));
 }
 
+QString heldByPlaylistApart(const PlaylistApart &question, const std::string &path)
+{
+    const QString name = QString::fromStdString(question.name);
+    const QString engineList = QString::fromStdString(question.engineList);
+    // Its place in one library, or in another (#502 S2).
+    if (path == question.engineList) {  // path-ok: compares spelled paths, never splits one
+        return QStringLiteral("\"%1\" and Engine DJ's \"%2\" may be one playlist. Settle \"%1\" first, then check the "
+                              "library again.")
+            .arg(name, engineList);
+    }
+    if (question.paths.contains(path)) {
+        return QStringLiteral("\"%1\" and Engine DJ's \"%2\" may be one playlist. Settle \"%3\" first, then check the "
+                              "library again.")
+            .arg(QString::fromStdString(path), engineList, name);
+    }
+    if (!question.inside.contains(path)) {
+        return {};
+    }
+    // The innermost of its places the path is in.
+    std::string in = question.name;
+    for (const auto &place : question.paths) {
+        in = path.starts_with(place + "/") ? place : in;  // path-ok: as above
+    }
+    return QStringLiteral("It is inside \"%1\", which has another name or folder in another library, or is another playlist "
+                          "there. Settle that one first, then check the library again.")
+        .arg(QString::fromStdString(in));
+}
+
 MovedPlaylistsNow movedPlaylistsNow(const QString &pioneerRoot, const QString &enginePath, application::CancellationToken cancel)
 {
     MovedPlaylistsNow now;
@@ -2032,11 +2062,12 @@ MovedPlaylistsNow movedPlaylistsNow(const QString &pioneerRoot, const QString &e
         for (auto &catalog : catalogs) {
             foldPairedTracksChildren(catalog.tracks, catalog.format, pioneer, engineTracks, engine, &unsure);
         }
-        now.moved = movedPlaylists(catalogs, pioneer, engine, unsure, &now.unknown);
+        now.moved = movedPlaylists(catalogs, pioneer, engine, unsure, &now.unknown, &now.apart);
     } catch (const application::OperationCancelled &) {
         throw;
     } catch (const std::exception &) {
         now.moved.clear();
+        now.apart.clear();
         now.unknown = true;
     }
     return now;
@@ -2053,16 +2084,20 @@ QString heldBackFromFollowing(const PairedPlaylists &stick, const std::string &p
     }
     // Inside a paired folder that is not in the same place in every library:
     // the check's own movedPlaylists(). Asked only where a pairing says the
-    // folder and its Engine playlist are apart: the folder it names.
+    // folder and its Engine playlist are apart: the folder it names. Those
+    // two themselves as well (#502), followed they are made a second time.
     std::string apart;
+    const auto isOrIn = [&path](const std::string &outer) {
+        return path == outer || path.starts_with(outer + "/");  // path-ok: compares spelled paths, never splits one
+    };
     for (const auto &pair : stick.pairs) {
         const auto &nodes = pair.format == "onelibrary" ? stick.oneLibrary : stick.rekordbox;
         const auto folder = std::find_if(nodes.begin(), nodes.end(), [&](const auto &n) { return n.id == pair.folderId; });
         const auto engine =
             std::find_if(stick.engine.begin(), stick.engine.end(), [&](const auto &n) { return n.id == pair.engineId; });
         if (apart.empty() && folder != nodes.end() && engine != stick.engine.end() && folder->path != engine->path
-            && (path.starts_with(folder->path + "/") || path.starts_with(engine->path + "/"))) {  // path-ok: compares spelled paths, never splits one
-            apart = path.starts_with(folder->path + "/") ? folder->path : engine->path;  // path-ok: as above
+            && (isOrIn(folder->path) || isOrIn(engine->path))) {
+            apart = isOrIn(folder->path) ? folder->path : engine->path;
         }
     }
     if (!apart.empty()) {
@@ -2076,6 +2111,18 @@ QString heldBackFromFollowing(const PairedPlaylists &stick, const std::string &p
         for (const MovedPlaylist &moved : now.moved) {
             if (moved.inside.contains(path)) {
                 return insideMovedPlaylistText(SettleMovedPlaylistChange::nameOf(moved));
+            }
+            // Itself, chosen before it was moved: followed by its old place,
+            // Engine has none, and the whole save would go back.
+            if (moved.paths.contains(path)) {
+                return QStringLiteral("\"%1\" is not in the same folder in every library any more. Check the library again: "
+                                      "it says where it is.")
+                    .arg(QString::fromStdString(path));
+            }
+        }
+        for (const PlaylistApart &other : now.apart) {
+            if (const QString held = heldByPlaylistApart(other, path); !held.isEmpty()) {
+                return held;
             }
         }
     }
@@ -6256,7 +6303,9 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
         // pairing was made for (a folder put back).
         std::map<std::pair<std::string, std::int64_t>, std::string> landed;
         // #421: the folders moved whose playlist Engine has, elsewhere now,
-        // or perhaps has: its playlists cannot be read.
+        // or perhaps has: its playlists cannot be read, or only the id says
+        // it (#502: moved and renamed there). Library Health asks about that
+        // one, before this move and after it.
         std::set<std::pair<std::string, std::int64_t>> apart;
         std::string oldPath;
         for (const auto &t : m_playlist) {
@@ -6298,6 +6347,11 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
                 }
                 return std::string();
             };
+            // Another playlist of the Pioneer side reads as that one.
+            const auto hasPath = [](const std::vector<PioneerPlaylistNode> &tree, const std::string &path) {
+                const auto all = spelledPaths(tree);
+                return std::any_of(all.begin(), all.end(), [&](const auto &one) { return one.second == path; });  // path-ok: beside the id
+            };
             const auto land = [&](const char *format, const MovePlan &plan, const std::vector<PioneerPlaylistNode> &tree) {
                 for (const auto &pair : children->pairs) {
                     if (pair.format != format || plan.subtree.count(pair.folderId) == 0) {
@@ -6306,7 +6360,8 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
                     const auto &lists = engineLists();
                     if (engineUnreadable || std::any_of(lists.begin(), lists.end(), [&](const auto &list) {
                             return list.id == pair.engineId && !list.titles.empty()
-                                   && (list.path == pair.enginePath || domain::pairedUnderName(pair.enginePath, list.titles.back()));
+                                   && (list.path == pair.enginePath || domain::pairedUnderName(pair.enginePath, list.titles.back())
+                                       || !hasPath(tree, list.path));
                         })) {
                         apart.emplace(pair.format, pair.folderId);
                     }
@@ -6468,9 +6523,70 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
     return ChangeOutcome::success();
 }
 
+namespace
+{
+// #502: what is known of a folder and the Engine playlist it is paired with.
+struct ApartBecause
+{
+    bool sameTitle = true;
+    bool sameFolder = true;  // but for their names, in one place
+    bool sure = true;        // it is the paired one: only the place differs
+    bool tracks = false;     // the folder's playlist has any to compare
+    bool browse = true;      // Browse takes the rename that brings them together
+    std::vector<std::pair<QString, std::string>> places;  // the Pioneer libraries, and where it is there
+};
+
+QString playlistApartText(const std::string &folder, const std::string &engineList, const ApartBecause &is)
+{
+    const QString engine = productName(domain::product_names::kEngineDj);
+    const QString mine = QString::fromStdString(folder);
+    const QString theirs = QString::fromStdString(engineList);
+    std::set<std::string> names{engineList};
+    QStringList libraries;
+    // The libraries that have it in one place are said together.
+    std::vector<std::pair<QStringList, std::string>> byPlace;
+    for (const auto &[library, path] : is.places) {
+        names.insert(path);
+        libraries << library;
+        const auto same = std::find_if(byPlace.begin(), byPlace.end(), [&](const auto &p) { return p.second == path; });
+        if (same == byPlace.end()) {
+            byPlace.push_back({{library}, path});
+        } else {
+            same->first << library;
+        }
+    }
+    QString what;
+    for (const auto &[at, path] : byPlace) {
+        what += (what.isEmpty() ? QStringLiteral("In %1 it is \"%2\"") : QStringLiteral(", in %1 \"%2\""))
+                    .arg(at.join(QStringLiteral(" and ")), QString::fromStdString(path));
+    }
+    what += QStringLiteral(". In %1 the playlist that belonged to it is \"%2\".").arg(engine, theirs);
+    const bool two = names.size() == 2;
+    const QString which = two ? QStringLiteral("one of the two") : QStringLiteral("them");
+    const QString so = two ? QStringLiteral("both") : QStringLiteral("all");
+    const QString oneOf =
+        is.sameTitle    ? QStringLiteral("move %1 in Browse, so %2 are in the same folder").arg(which, so)
+        : !is.browse    ? QStringLiteral("give \"%1\" the name and place of \"%2\" in %3").arg(theirs, mine, engine)
+        : is.sameFolder ? QStringLiteral("rename %1 in Browse, so %2 have the same name").arg(which, so)
+                        : QStringLiteral("move and rename %1 in Browse, so %2 have the same name in the same folder").arg(which, so);
+    const QString then = QStringLiteral(" The tracks stay as they are. Then check the library again: it says what is left to do.");
+    if (is.sure) {
+        return what + QStringLiteral(" To settle it, %1.").arg(oneOf) + then;
+    }
+    const QString why = !is.sameTitle ? QStringLiteral("it has another name")
+                        : is.tracks   ? QStringLiteral("fewer than half of the tracks are the same")
+                                      : QStringLiteral("it has no tracks in %1 that would show it").arg(libraries.join(QStringLiteral(" and ")));
+    return what
+           + QStringLiteral(" Seabass cannot tell whether it is still the same playlist: %1. If it is, %2. If it is another "
+                            "one, make a playlist \"%3\" in %4.")
+                 .arg(why, oneOf, mine, engine)
+           + then;
+}
+}  // namespace
+
 std::vector<MovedPlaylist> movedPlaylists(const std::vector<domain::PlaylistCatalog> &catalogs, const std::string &pioneerPath,
                                           const std::string &enginePath, const std::vector<domain::UnsureTracksChild> &unsure,
-                                          bool *unread)
+                                          bool *unread, std::vector<PlaylistApart> *apart)
 {
     const auto cannotTell = [unread] {
         if (unread != nullptr) {
@@ -6640,6 +6756,131 @@ std::vector<MovedPlaylist> movedPlaylists(const std::vector<domain::PlaylistCata
     for (const MovedPlaylist &playlist : found) {
         if (std::none_of(found.begin(), found.end(), [&](const auto &other) { return insideOf(playlist, other); })) {
             outermost.push_back(playlist);
+        }
+    }
+    if (apart == nullptr) {
+        return outermost;
+    }
+    // #502: the pairs that are apart and none of those.
+    const auto has = [&trees](const std::string &format, const std::string &path) {
+        const auto tree = trees.find(format);
+        return tree != trees.end() && std::any_of(tree->second.begin(), tree->second.end(), [&](const Node &n) {
+                   return n.path == path;  // path-ok: anything that reads as the place is there
+               });
+    };
+    const auto addInside = [](std::set<std::string> &inside, const std::vector<Node> &nodes, const Node &outer) {
+        for (const Node &n : nodes) {
+            if (n.titles.size() > outer.titles.size() && std::equal(outer.titles.begin(), outer.titles.end(), n.titles.begin())) {
+                inside.insert(n.path);
+            }
+        }
+    };
+    const PairedPlaylists stick{treeOf("engine"), treeOf("rekordbox"), treeOf("onelibrary"), *pairs, {}};
+    std::vector<PlaylistApart> questions;
+    asked.clear();
+    for (const auto &first : *pairs) {
+        const Node *engine = asked.insert(first.engineId).second ? nodeOf("engine", first.engineId) : nullptr;
+        if (!engine || engine->titles.empty()
+            || std::any_of(found.begin(), found.end(), [&](const auto &m) { return m.ids.at("engine") == engine->id; })) {
+            continue;
+        }
+        PlaylistApart question;
+        ApartBecause is;
+        std::map<std::string, std::string> places;  // by format
+        // Another playlist of the Pioneer side reads as Engine's place.
+        const auto anotherThere = [&](const std::string &format) {
+            const auto tree = trees.find(format);
+            return tree != trees.end() && std::any_of(tree->second.begin(), tree->second.end(), [&](const Node &n) {
+                       const auto *pair = n.folder ? domain::pairedChildOf(*pairs, format, n.id) : nullptr;
+                       return n.path == engine->path && (!pair || pair->engineId != engine->id);  // path-ok: beside the id
+                   });
+        };
+        const bool another = anotherThere("rekordbox") || anotherThere("onelibrary");
+        for (const auto &pair : *pairs) {
+            if (pair.engineId != first.engineId || !trees.contains(pair.format)) {
+                continue;
+            }
+            const Node *folder = nodeOf(pair.format, pair.folderId);
+            const Node *child = nodeOf(pair.format, pair.childId);
+            if (!folder || !folder->folder || !child || child->folder || folder->titles.empty()
+                || child->titles.size() != folder->titles.size() + 1
+                || !std::equal(folder->titles.begin(), folder->titles.end(), child->titles.begin())) {
+                continue;  // stale
+            }
+            places.emplace(pair.format, folder->path);
+            // One name whose accents are stored in two ways has its own row
+            // (accentConflicts()), and so has a renamed child's (#411).
+            if (folder->path == engine->path || sameButForAccents(folder->path, engine->path) || has("engine", folder->path)
+                || std::any_of(conflicts.begin(), conflicts.end(), [&](const TracksChildConflict &c) {
+                       return c.covers.contains(folder->path) || c.holds.contains(folder->path)
+                              || c.covers.contains(engine->path) || c.holds.contains(engine->path);
+                   })) {
+                continue;
+            }
+            const auto files = filesOf(pair.format, *folder);
+            const auto theirs = filesOf("engine", *engine);
+            const auto shared = std::count_if(files.begin(), files.end(), [&](const auto &f) { return theirs.contains(f); });
+            const bool half = !files.empty() && static_cast<std::size_t>(shared) * 2 >= files.size();
+            const bool inPlace = engine->path == pair.enginePath;
+            const bool named = inPlace || domain::pairedUnderName(pair.enginePath, engine->titles.back());
+            // Only the id says so, which a new Engine library gives to
+            // another playlist: the one the Pioneer side has there too.
+            if (!half && !named && another) {
+                continue;
+            }
+            if (question.name.empty()) {
+                question.name = folder->path;
+                question.engineList = engine->path;
+            }
+            const bool sameTitle = folder->titles.back() == engine->titles.back();
+            is.sameTitle = is.sameTitle && sameTitle;
+            is.sameFolder = is.sameFolder && folder->titles.size() == engine->titles.size()
+                && std::equal(folder->titles.begin(), folder->titles.end() - 1, engine->titles.begin());
+            is.sure = is.sure && (inPlace || (half && sameTitle));
+            is.tracks = is.tracks || !files.empty();
+            is.browse = is.browse && joinsFolder(stick, folder->path, engine->path);
+            question.paths.insert(folder->path);
+            // Perhaps not the paired one: its own row stays, held.
+            (half || (named && !another) ? question.paths : question.inside).insert(engine->path);
+        }
+        if (question.name.empty()) {
+            continue;
+        }
+        if (question.paths.contains(engine->path)) {
+            question.inside.erase(engine->path);
+        }
+        // In every library, also one not paired or that agrees with Engine:
+        // what is inside would bring the place along into the others.
+        for (const auto &[format, nodes] : trees) {
+            for (const Node &n : nodes) {
+                if (question.paths.contains(n.path) || n.path == engine->path) {  // path-ok: spelled paths compared
+                    addInside(question.inside, nodes, n);
+                }
+            }
+        }
+        for (const char *format : {"rekordbox", "onelibrary"}) {
+            if (const auto at = places.find(format); at != places.end()) {
+                is.places.push_back({pioneerLibraryName(format), at->second});
+            } else if (has(format, question.name)) {
+                is.places.push_back({pioneerLibraryName(format), question.name});
+            }
+        }
+        question.text = playlistApartText(question.name, engine->path, is);
+        questions.push_back(std::move(question));
+    }
+    // What is inside another that waits, waits with it.
+    const auto waits = [&questions](const std::set<std::string> &paths) {
+        return std::any_of(questions.begin(), questions.end(), [&](const PlaylistApart &q) {
+            return std::all_of(paths.begin(), paths.end(), [&](const auto &path) { return q.inside.contains(path); });
+        });
+    };
+    std::erase_if(outermost, [&](const MovedPlaylist &playlist) { return waits(playlist.paths); });
+    for (const PlaylistApart &question : questions) {
+        const bool inMoved = std::any_of(outermost.begin(), outermost.end(), [&](const MovedPlaylist &m) {
+            return std::all_of(question.paths.begin(), question.paths.end(), [&](const auto &path) { return m.inside.contains(path); });
+        });
+        if (!inMoved && !waits(question.paths)) {
+            apart->push_back(question);
         }
     }
     return outermost;

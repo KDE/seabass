@@ -892,8 +892,9 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                 // #421: one playlist, in another folder in some libraries.
                 // One row, in place of those that would call it missing
                 // where it is and make it a second time.
+                std::vector<PlaylistApart> apart;
                 for (MovedPlaylist &playlist : movedPlaylists(catalogs, rekordboxPath.toStdString(),
-                                                              enginePath.toStdString(), unsure)) {
+                                                              enginePath.toStdString(), unsure, nullptr, &apart)) {
                     const std::string name = SettleMovedPlaylistChange::nameOf(playlist);
                     for (const auto &path : playlist.inside) {
                         heldBy[path] = insideMovedPlaylistText(name);
@@ -902,6 +903,18 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                     PlaylistFinding finding;
                     finding.difference.name = name;
                     finding.moved = std::move(playlist);
+                    result.playlistFindings.push_back(std::move(finding));
+                }
+                // #502: one that may be in another place in Engine, or not
+                // be the same any more: asked, before anything inside it.
+                for (const PlaylistApart &question : apart) {
+                    for (const auto &path : question.inside) {
+                        heldBy[path] = heldByPlaylistApart(question, path);
+                    }
+                    std::erase_if(differences, [&](const auto &d) { return question.paths.contains(d.name); });
+                    PlaylistFinding finding;
+                    finding.difference.name = question.name;
+                    finding.conflict = question.text;
                     result.playlistFindings.push_back(std::move(finding));
                 }
                 // #443: names that look the same and are stored in two
