@@ -210,6 +210,30 @@ CatalogRows engineRowsNow(SaveContext &ctx, const std::string &engine, const std
     return matchRows(paths.rows, filePath, engineJoin(engine), askWhoseRow(ctx).folders);
 }
 
+std::vector<std::string> filesNamedNow(SaveContext &ctx, const std::string &format, const std::string &catalog)
+{
+    const auto joined = [](const std::vector<std::pair<std::int64_t, std::string>> &rows,
+                           const std::function<std::string(const std::string &)> &onStick) {
+        std::vector<std::string> files;
+        for (const auto &[id, path] : rows) {
+            if (!path.empty()) {
+                files.push_back(onStick(path));
+            }
+        }
+        return files;
+    };
+    if (format == "onelibrary") {
+        auto *writer = existingOneLibraryWriter(ctx, catalog);
+        return joined(writer ? writer->contentPaths() : oneLibraryPathsOf(ctx, catalog), rekordboxJoin(catalog));
+    }
+    const FormatWriteSession *existing = existingFormatWriteSession(ctx, format, catalog);
+    const std::string root = existing ? existing->writeRoot() : catalog;
+    if (format == "engine") {
+        return joined(enginePathsUntouched(root), engineJoin(catalog));
+    }
+    return joined(pdbPaths(infrastructure::rekordbox::PdbRowWriter(exportPdbOf(root))), rekordboxJoin(catalog));
+}
+
 void learnTwoTracks(SaveContext &ctx, const std::string &pioneer, const std::string &engine, const std::string &file)
 {
     if (std::none_of(file.begin(), file.end(), [](char c) { return static_cast<unsigned char>(c) >= 0x80; })) {

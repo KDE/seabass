@@ -677,6 +677,8 @@ void removeInAnotherSpelling(bool cleanUp, bool unlookable)
         domain::LibraryConsistencyIssue issue;
         issue.survivor = deviceRow(*t);
         issue.brokenGroup = {*doomed};
+        // Only a copy whose file is gone is repaired.
+        fs::remove(pathFromUtf8(doomed->filePath));
         change = std::make_shared<RepairIssueChange>(t->stick.pioneerQ(), issue, 1);
     }
     const auto result = save(t->stick, {change});

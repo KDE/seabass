@@ -985,8 +985,8 @@ void repair()
     check(rowThere(lib, "Broken 2") && stored(lib, "Kept 2") == kept2, "one whose cues would be written is left alone");
     check(notesSay(result, leftAlone("Broken 2")), "named: " + notesOf(result));
     checkPad(lib, "Kept 3", 2, 48000.0, "Repair onto an unanalysed row");
-    check(rowThere(lib, "Late broken") && stored(lib, "Kept 4") == kept4, "one planned at the scan's guess is left alone");
-    check(notesSay(result, notAsRead("Late broken")), "named: " + notesOf(result));
+    check(rowThere(lib, "Late broken") && stored(lib, "Kept 4") == kept4, "one whose file came back is left alone");
+    check(notesSay(result, {"\"Late broken\" was left as it was", "the file is there again"}), "named: " + notesOf(result));
 }
 
 // The groups the page offers are folded from every library's rows; what is

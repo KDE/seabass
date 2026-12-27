@@ -26,6 +26,7 @@
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/track_metadata_probe.hpp"
 #include "domain/sync_planning.hpp"
+#include "gui/edit/changes/track_rows.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/qt_path.hpp"
 #include "infrastructure/engine/engine_blob_check.hpp"
@@ -141,6 +142,32 @@ QString issueKeyFor(const domain::LibraryConsistencyIssue &issue)
     return issueFormat(issue) + ":" + ids.join('+');
 }
 
+namespace
+{
+
+// Whether every file one accent apart from `file` is another entry's own, as
+// the scan asks it: `file` is missing then, though such a file is there.
+bool otherFilesHaveTheirEntries(SaveContext &ctx, const std::string &file, const std::string &format,
+                                const std::string &catalog, const std::string &stickRoot,
+                                infrastructure::paths::FolderNames &folders)
+{
+    const auto spelling = [&](const std::string &path) {
+        return infrastructure::paths::spellingBelowStickRoot(stickRoot, path).value_or(path);
+    };
+    const auto others = infrastructure::paths::otherAccentForms(file, stickRoot, folders);
+    if (others.cannotTell || others.files.empty()) {
+        return false;
+    }
+    std::set<std::string> named;
+    for (const std::string &path : filesNamedNow(ctx, format, catalog)) {
+        named.insert(spelling(path));
+    }
+    return std::all_of(others.files.begin(), others.files.end(),
+                       [&](const std::string &other) { return named.contains(spelling(other)); });
+}
+
+}  // namespace
+
 bool stillMissing(SaveContext &ctx, const domain::LibraryConsistencyIssue &issue, const QString &catalog)
 {
     using Answer = infrastructure::paths::IsItGone::Answer;
@@ -159,6 +186,15 @@ bool stillMissing(SaveContext &ctx, const domain::LibraryConsistencyIssue &issue
             seen = infrastructure::paths::isItGone(row.filePath, stickRoot, folders);
         } catch (const std::exception &) {
             seen.why = "its path could not be read";
+        }
+        try {
+            if (seen.answer == Answer::OtherName
+                && otherFilesHaveTheirEntries(ctx, row.filePath, issueFormat(issue).toStdString(), catalog.toStdString(),
+                                              stickRoot, folders)) {
+                continue;
+            }
+        } catch (const std::exception &e) {
+            ctx.log().record(std::string("consistency: whose file ") + seen.other + " is could not be read: " + e.what());
         }
         if (seen.answer == Answer::Gone) {
             continue;

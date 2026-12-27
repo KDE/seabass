@@ -5846,6 +5846,17 @@ if(TARGET seabass_edit)
         set_tests_properties(changed_groups_test PROPERTIES LABELS "integration"
             ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
 
+        # A missing entry one accent apart from another entry's file: what the
+        # scan offers, a save does (#477).
+        add_executable(health_accent_twin_entry_test ${health_controller_sources} tests/health_accent_twin_entry_test.cpp)
+        target_include_directories(health_accent_twin_entry_test PRIVATE src tests)
+        target_link_libraries(health_accent_twin_entry_test PRIVATE seabass_gui_edit_session_testing seabass_edit
+            seabass_taglib Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::Qml Qt6::Quick Qt6::Test DjInterop SQLite::SQLite3)
+        add_test(NAME health_accent_twin_entry_test COMMAND health_accent_twin_entry_test
+            ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
+        set_tests_properties(health_accent_twin_entry_test PROPERTIES LABELS "integration"
+            ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
+
         # A row with no path at all is removed by its id, and only reported
         # as removed when it was (#417).
         add_executable(health_pathless_entry_test ${health_controller_sources} tests/health_pathless_entry_test.cpp)

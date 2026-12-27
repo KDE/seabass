@@ -54,8 +54,9 @@ QString issueKeyFor(const domain::LibraryConsistencyIssue &issue);
 
 // Looked at again at Save: whether every file `issue` calls missing is still
 // gone (#477). One that is back, or in doubt, is said in the summary and the
-// log, and the answer is false: the whole issue stays as it is. `catalog` is
-// the library's folder on the stick.
+// log, and the answer is false: the whole issue stays as it is. A file one
+// accent apart is no doubt while another entry of the library names it.
+// `catalog` is the library's folder on the stick.
 bool stillMissing(SaveContext &ctx, const domain::LibraryConsistencyIssue &issue, const QString &catalog);
 
 // Identifies one track's stray-cue issue: format plus row id.
