@@ -1133,6 +1133,14 @@ private:
                     text += std::string(" Export your library from rekordbox again")
                         + (saysTick ? "." : ", or tick it to add it as it is.");
                     add.header.checkedByDefault = false;
+                } else if (r->commentUnread) {
+                    // A comment that did not read (#508): a later Sync that
+                    // reads it offers it, so the add stays as it was, said.
+                    std::string &text = add.header.reasonText;
+                    text += (!text.empty() && text.back() == '.' ? " " : ". ");
+                    text += "Its comment could not be read from export.pdb, so " + engineName
+                        + " gets it without one until a later Sync reads it. Export your library from rekordbox "
+                          "again to have it now.";
                 }
                 addedKeys.insert(key);
                 out.tracksToAdd.push_back(std::move(add));
