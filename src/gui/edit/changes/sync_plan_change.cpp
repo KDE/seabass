@@ -101,7 +101,11 @@ struct RowsAsNow
         if constexpr (std::is_same_v<Reader, infrastructure::onelibrary::OneLibraryReader>) {
             return Reader(catalogPath, infrastructure::ReadFor::Writing);
         } else {
-            return Reader(catalogPath);
+            // A row is looked up by its id, and a track entry left out
+            // (#508) has none here: the others' cues are read past it.
+            Reader reader(catalogPath);
+            reader.setTolerateDamagedEntries(true);
+            return reader;
         }
     }
     std::optional<std::vector<domain::CuePoint>> cuesOf(const std::string &sourceId)
