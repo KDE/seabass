@@ -153,7 +153,8 @@ private:
 // the Sync after Rekordbox Export planner take it: each playlist's and
 // folder's id and its full path ("Folder/List"), spelled as the reader
 // spells PlaylistMembership::name, sorted by id. Throws when export.pdb
-// cannot be opened.
+// cannot be opened, and domain::CatalogDamaged when an entry of it does
+// not read (#508).
 std::vector<domain::PlaylistInfo> rekordboxPlaylistTree(const std::string &pioneerRoot);
 
 // Every playlist's id in export.pdb by its full path ("Folder/List"),
@@ -164,7 +165,8 @@ std::map<std::string, uint32_t> rekordboxPlaylistIdsByPath(const std::string &pi
 // Every track's playlist memberships in export.pdb by track id, exactly
 // as the reader fills Track::playlists: a refresh of the playlists alone
 // after a save that only edited playlists. Throws when export.pdb cannot
-// be opened.
+// be opened, and domain::CatalogDamaged when an entry of it does not read
+// (#508).
 std::unordered_map<uint32_t, std::vector<domain::PlaylistMembership>> rekordboxPlaylistMemberships(
     const std::string &pioneerRoot);
 

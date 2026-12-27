@@ -1101,6 +1101,31 @@ void KaitaiRekordboxReader::readAnalysis(std::vector<domain::Track> &tracks, app
     progress.finish();
 }
 
+namespace
+{
+
+// A playlist read alone (#508): an entry that does not parse is said as
+// the catalog read says it, with what to do, the parser's words on stderr.
+// A failure of the file itself stays what it is.
+template<typename Read>
+auto playlistsOrDamaged(Read &&read) -> decltype(read())
+{
+    try {
+        return read();
+    } catch (const std::ios_base::failure &) {
+        throw;
+    } catch (const domain::CatalogDamaged &) {
+        throw;
+    } catch (const std::exception &e) {
+        std::cerr << "warning: export.pdb playlists are damaged and were not read: " << e.what() << "\n";
+        domain::CatalogDamage damage;
+        damage.playlistsUnread = e.what();
+        throw domain::CatalogDamaged(std::move(damage));
+    }
+}
+
+}  // namespace
+
 std::vector<domain::PlaylistInfo> rekordboxPlaylistTree(const std::string &pioneerRoot)
 {
     const std::filesystem::path pdbPath = pathFromUtf8(pioneerRoot) / "rekordbox" / "export.pdb";
@@ -1108,34 +1133,36 @@ std::vector<domain::PlaylistInfo> rekordboxPlaylistTree(const std::string &pione
     if (!ifs.is_open()) {
         throw std::runtime_error("could not open " + pathToUtf8(pdbPath));
     }
-    kaitai::kstream ks(&ifs);
-    Pdb pdb(false, &ks);
-    std::unordered_map<uint32_t, PlaylistTreeInfo> tree;
-    for (const auto &table : *pdb.tables()) {
-        if (table->type() != Pdb::PAGE_TYPE_PLAYLIST_TREE) {
-            continue;
-        }
-        forEachDataPage(*table, [&](Pdb::page_t *page) {
-            for (const auto &group : *page->row_groups()) {
-                for (const auto &row : *group->rows()) {
-                    if (!row->present()) {
-                        continue;
-                    }
-                    if (auto *p = dynamic_cast<Pdb::playlist_tree_row_t *>(row->body())) {
-                        tree[p->id()] = PlaylistTreeInfo{sqlText(p->name()), p->parent_id(), p->raw_is_folder() != 0, p->sort_order()};
+    return playlistsOrDamaged([&] {
+        kaitai::kstream ks(&ifs);
+        Pdb pdb(false, &ks);
+        std::unordered_map<uint32_t, PlaylistTreeInfo> tree;
+        for (const auto &table : *pdb.tables()) {
+            if (table->type() != Pdb::PAGE_TYPE_PLAYLIST_TREE) {
+                continue;
+            }
+            forEachDataPage(*table, [&](Pdb::page_t *page) {
+                for (const auto &group : *page->row_groups()) {
+                    for (const auto &row : *group->rows()) {
+                        if (!row->present()) {
+                            continue;
+                        }
+                        if (auto *p = dynamic_cast<Pdb::playlist_tree_row_t *>(row->body())) {
+                            tree[p->id()] = PlaylistTreeInfo{sqlText(p->name()), p->parent_id(), p->raw_is_folder() != 0, p->sort_order()};
+                        }
                     }
                 }
-            }
-        });
-    }
-    std::vector<domain::PlaylistInfo> out;
-    out.reserve(tree.size());
-    for (const auto &[id, info] : tree) {
-        out.push_back(domain::PlaylistInfo{playlistPath(id, tree), info.isFolder, id, info.parentId, info.name,
-                                           info.sortOrder, playlistTitles(id, tree)});
-    }
-    std::sort(out.begin(), out.end(), [](const auto &a, const auto &b) { return a.id < b.id; });
-    return out;
+            });
+        }
+        std::vector<domain::PlaylistInfo> out;
+        out.reserve(tree.size());
+        for (const auto &[id, info] : tree) {
+            out.push_back(domain::PlaylistInfo{playlistPath(id, tree), info.isFolder, id, info.parentId, info.name,
+                                               info.sortOrder, playlistTitles(id, tree)});
+        }
+        std::sort(out.begin(), out.end(), [](const auto &a, const auto &b) { return a.id < b.id; });
+        return out;
+    });
 }
 
 std::map<std::string, uint32_t> rekordboxPlaylistIdsByPath(const std::string &pioneerRoot)
@@ -1157,9 +1184,11 @@ std::unordered_map<uint32_t, std::vector<domain::PlaylistMembership>> rekordboxP
     if (!ifs.is_open()) {
         throw std::runtime_error("could not open " + pathToUtf8(pdbPath));
     }
-    kaitai::kstream ks(&ifs);
-    Pdb pdb(false, &ks);
-    return playlistMembershipsOf(pdb);
+    return playlistsOrDamaged([&] {
+        kaitai::kstream ks(&ifs);
+        Pdb pdb(false, &ks);
+        return playlistMembershipsOf(pdb);
+    });
 }
 
 }  // namespace seabass::infrastructure::rekordbox
