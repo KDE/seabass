@@ -390,9 +390,10 @@ private:
     // refuses, the restored bytes go in beside the sidecars set aside
     // (`written` then true). False and `failure` when neither could be
     // done. `stillSame` is the guard for the write that follows, and may
-    // use `failure` (settleForPutBack()).
+    // use `failure` (settleForPutBack()). `askWatch`: libraryAsLastSeen()
+    // once more, right before SQLite is let at it.
     bool settleBeforePuttingBack(const std::filesystem::path &recordDir, const std::filesystem::path &target,
-                                 const std::string &contents, std::string &failure, bool &written,
+                                 const std::string &contents, bool askWatch, std::string &failure, bool &written,
                                  std::function<MayReplace()> &stillSame);
     bool restoreFromArchive(const std::filesystem::path &recordDir, const OpenedArchive &opened,
                             const std::vector<std::pair<std::string, std::string>> &entries,

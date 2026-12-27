@@ -1425,7 +1425,7 @@ void FilesystemBackupStore::setSettleHooksForTesting(std::function<void(const st
 }
 
 bool FilesystemBackupStore::settleBeforePuttingBack(const fs::path &recordDir, const fs::path &target,
-                                                    const std::string &contents, std::string &failure, bool &written,
+                                                    const std::string &contents, bool askWatch, std::string &failure, bool &written,
                                                     std::function<MayReplace()> &stillSame)
 {
     infrastructure::DatabasePutBack putBack;
@@ -1438,6 +1438,17 @@ bool FilesystemBackupStore::settleBeforePuttingBack(const fs::path &recordDir, c
         sha.update(contents);
         return infrastructure::hashing::toHex(sha.finish());
     };
+    if (askWatch) {
+        putBack.asLastSeen = [&](std::string &why) {
+            if (!libraryAsLastSeen(target, why)) {
+                return false;
+            }
+            // Settled from here on: what differs is Seabass's own work, and
+            // settleForPutBack() looks for others' writes itself.
+            m_libraryWatch->forget(pathToUtf8(target));
+            return true;
+        };
+    }
     // Also where the record holds a sidecar of its own (#418): it comes
     // after the database, and the stick's would lie beside that until then.
     const auto prepared = infrastructure::settleForPutBack(putBack, failure, stillSame);
@@ -1458,6 +1469,9 @@ bool FilesystemBackupStore::libraryAsLastSeen(const fs::path &target, std::strin
         may = m_libraryWatch->mayReplace(file, why);
         return may != MayReplace::NotNow;
     }, {pathFromUtf8(file + "-wal"), pathFromUtf8(file + "-journal")});
+    if (may == MayReplace::NotNow) {
+        may = m_libraryWatch->mayReplace(file, why);
+    }
     // The wait that ended has forgotten why.
     if (may == MayReplace::Changed) {
         noteChangedByAnother({file});
@@ -1540,13 +1554,10 @@ bool FilesystemBackupStore::restoreFromArchive(const fs::path &recordDir, const 
                 return fs::exists(longPathSafe(pathFromUtf8(pathToUtf8(target) + suffix)), besideEc) || besideEc;
             };
             const auto asLastSeen = library && !beside("-wal") && !beside("-journal") ? stillSame : nullptr;
-            if (library && !asLastSeen) {
-                m_libraryWatch->forget(pathToUtf8(target));
-            }
             if (beforeSettleHook()) {
                 beforeSettleHook()(pathToUtf8(target));
             }
-            if (!settleBeforePuttingBack(recordDir, target, contents, why, writtenBeside, stillSame)) {
+            if (!settleBeforePuttingBack(recordDir, target, contents, library && !asLastSeen, why, writtenBeside, stillSame)) {
                 *failure = why;
                 m_lastRestoreUnwritten = {pathToUtf8(target), notWritten()};
                 return false;

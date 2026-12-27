@@ -21,11 +21,14 @@
 #include <optional>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 #if !defined(_WIN32)
 #include <unistd.h>
 #endif
+
+#include <sqlite3.h>
 
 #include "application/path_key.hpp"
 #include "application/ports/cancellation_token.hpp"
@@ -853,6 +856,85 @@ int main()
         }
     }
     std::cout << "case 16f (a database the undo replaced before it stopped goes back with the rest) OK\n";
+
+    // 16g. A database with a log beside it, and another program saves to it
+    //      after the undo asked and before SQLite settles that log, or while
+    //      SQLite waits for that program: its row stays, and the undo says so.
+    for (const std::string when : {"before it is settled", "folded in before it is settled", "while SQLite waits"}) {
+        const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_settles");
+        const SavedStick saved(scratch.path);
+        const fs::path backupDir = scratch.path / "Seabass" / "backups";
+        const fs::path library = scratch.path / "Engine Library" / "Database2" / "m.db";
+        const std::string db = seabass::pathToUtf8(library);
+        fs::create_directories(library.parent_path());
+        const auto open = [&db](bool folds) {
+            sqlite3 *handle = nullptr;
+            sqlite3_open(db.c_str(), &handle);
+            sqlite3_db_config(handle, SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, folds ? 0 : 1, nullptr);
+            return handle;
+        };
+        const auto run = [](sqlite3 *handle, const char *sql) { return sqlite3_exec(handle, sql, nullptr, nullptr, nullptr) == SQLITE_OK; };
+        sqlite3 *first = open(true);
+        bool ok = run(first, "PRAGMA journal_mode=WAL; CREATE TABLE t(x); INSERT INTO t VALUES ('before')");
+        sqlite3_close(first);
+        FilesystemBackupStore store(seabass::pathToUtf8(backupDir));
+        const std::string id = store.backup({db}, "one-more").id;
+        sqlite3 *ours = open(false);
+        ok = ok && run(ours, "INSERT INTO t VALUES ('after')");
+        sqlite3_close(ours);
+        ok = ok && fs::file_size(seabass::pathFromUtf8(db + "-wal")) > 0;
+        std::vector<UndoableBackup> backups = saved.backups;
+        backups.front() = UndoableBackup{seabass::gui::pathToQString(backupDir), QString::fromStdString(id)};
+        const bool waits = when == "while SQLite waits";
+        bool wrote = false;
+        std::thread closes;
+        const auto theyWrite = [&](const std::string &file) {
+            if (wrote || file != db) {
+                return;
+            }
+            sqlite3 *theirs = open(waits || when.starts_with("folded"));
+            wrote = run(theirs, "BEGIN IMMEDIATE; INSERT INTO t VALUES ('theirs')");
+            const auto save = [theirs, run] {
+                run(theirs, "COMMIT");
+                sqlite3_close(theirs);
+            };
+            if (waits) {
+                closes = std::thread([save] {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(600));
+                    save();
+                });
+            } else {
+                save();
+            }
+        };
+        if (waits) {
+            FilesystemBackupStore::setSettleHooksForTesting(theyWrite, {}, false);
+        } else {
+            FilesystemBackupStore::setBeforeSettleForTesting(theyWrite);
+        }
+        CancellationToken token;
+        SaveContext ctx(token, application::NullProgressReporter::instance(), {}, seabass::gui::pathToQString(saved.pioneer), {});
+        const SaveLoopResult result = runSaveLoop({std::make_shared<RestoreBackupsChange>(backups)}, ctx);
+        FilesystemBackupStore::setSettleHooksForTesting({}, {}, false);
+        FilesystemBackupStore::setBeforeSettleForTesting(nullptr);
+        if (closes.joinable()) {
+            closes.join();
+        }
+        int theirs = 0;
+        sqlite3 *after = open(false);
+        sqlite3_exec(after, "SELECT x FROM t WHERE x = 'theirs'", [](void *count, int, char **, char **) {
+            ++*static_cast<int *>(count);
+            return 0;
+        }, &theirs, nullptr);
+        sqlite3_close(after);
+        if (!ok || !wrote || theirs != 1 || read(saved.anlz) != "anlz-after"
+            || !result.error.contains(QStringLiteral("another program changed it"))) {
+            std::cerr << "FAILED: m.db saved " << when << ": set up " << ok << ", wrote " << wrote << ", their row " << theirs << ", \""
+                      << read(saved.anlz) << "\" " << result.error.toStdString() << std::endl;
+            return 1;
+        }
+    }
+    std::cout << "case 16g (a database saved around the settling of its log is left alone) OK\n";
 
     // 16d. What the undo wrote itself is nobody else's: one library in two
     //      backups goes back to the older. Nor is one another program only

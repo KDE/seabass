@@ -446,15 +446,28 @@ SqlCipherDb::SqlCipherDb(const SqlCipherLibrary &lib, const std::string &path, b
     (void)lib.busyTimeout(m_db, BusyTimeoutMs);
 }
 
-void settleEncryptedSidecars(const std::string &path)
+void settleEncryptedSidecars(const std::string &path, bool waits, bool &busy, bool &mayHaveWritten)
 {
     SqlCipherLibrary lib;
     SqlCipherDb db(lib, path, false);
-    db.exec(oneLibraryKeyPragma(path));
-    // Alone or not at all, as settleSidecarsInPlace() has it.
-    db.exec("PRAGMA locking_mode=EXCLUSIVE;");
-    db.exec("SELECT count(*) FROM sqlite_master;");
-    db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+    bool read = false;
+    try {
+        if (!waits) {
+            (void)lib.busyTimeout(db.handle(), 0);
+        }
+        db.exec(oneLibraryKeyPragma(path));
+        // Alone or not at all, as settleSidecarsInPlace() has it.
+        db.exec("PRAGMA locking_mode=EXCLUSIVE;");
+        db.exec("SELECT count(*) FROM sqlite_master;");
+        read = true;
+        (void)lib.busyTimeout(db.handle(), SqlCipherDb::BusyTimeoutMs);
+        db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+    } catch (const SqlCipherError &e) {
+        const int primary = e.code() & 0xff;
+        busy = primary == SQLITE_BUSY || primary == SQLITE_LOCKED;
+        mayHaveWritten = read || !busy;
+        throw;
+    }
 }
 
 SqlCipherDb::~SqlCipherDb()

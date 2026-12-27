@@ -6837,7 +6837,7 @@ endif()
 
     add_executable(restore_backups_change_test tests/restore_backups_change_test.cpp)
     target_include_directories(restore_backups_change_test PRIVATE src tests)
-    target_link_libraries(restore_backups_change_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB)
+    target_link_libraries(restore_backups_change_test PRIVATE seabass_edit Qt6::Core SQLite::SQLite3 ZLIB::ZLIB)
     if(NOT WIN32)
         target_link_libraries(restore_backups_change_test PRIVATE ${CMAKE_DL_LIBS})
     endif()

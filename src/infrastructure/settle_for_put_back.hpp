@@ -31,6 +31,11 @@ struct DatabasePutBack
     // The SHA-256 (hex) of that content, for the save's notes of its own
     // writes. Empty for a rollback, which notes none.
     std::function<std::string()> contentHash;
+    // Asked once, after the first look here and before SQLite is let at the
+    // database: whether it is still as the caller last
+    // saw it, waiting for a program that has it open. False, and the reason,
+    // and nothing is touched. None where the caller has not looked (#500).
+    std::function<bool(std::string &why)> asLastSeen;
 };
 
 enum class PutBackPrepared {

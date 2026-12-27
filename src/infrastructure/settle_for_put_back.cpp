@@ -5,10 +5,12 @@
 #include "infrastructure/settle_for_put_back.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <exception>
 #include <iostream>
 #include <memory>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -287,9 +289,20 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
         };
         return since;
     };
+    // After a look of its own here: what is written from then on shows there.
+    const auto asLastSeen = [&] {
+        std::string changed;
+        if (!putBack.asLastSeen || putBack.asLastSeen(changed)) {
+            return true;
+        }
+        failure = "could not write " + pathToUtf8(target) + lastReplaceNote() + (changed.empty() ? std::string() : ": " + changed);
+        return false;
+    };
     if (sidecarsWithContent(target).empty()) {
+        // Also where the log went since the caller saw it: another program
+        // that closes the database folds it in.
         ready();
-        return PutBackPrepared::Ready;
+        return asLastSeen() ? PutBackPrepared::Ready : PutBackPrepared::Failed;
     }
     std::error_code statusEc;
     const fs::file_status status = fs::status(longPathSafe(target), statusEc);
@@ -299,7 +312,7 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
     if (!missing && status.type() != fs::file_type::regular) {
         // A folder in its place, say: the replace fails and says so.
         ready();
-        return PutBackPrepared::Ready;
+        return asLastSeen() ? PutBackPrepared::Ready : PutBackPrepared::Failed;
     }
     // Not on a stick going away: SQLite would write into what is left of it.
     const auto pulled = [&] {
@@ -339,20 +352,13 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
             return PutBackPrepared::Failed;
         }
         why = "refused for a test";
-        if (!settleHooks().fails && settleSidecarsInPlace(target, why)) {
-            // SQLite does not flush the folder after removing its log. A
-            // pull must not find that log again beside the older database.
-            fsyncDirectoryContaining(pathToUtf8(target));
-            return settled();
-        }
     }
-    if (pulled()) {
+    // What is there is looked at before each step from here on, SQLite's
+    // first: what another program writes is not put anything over.
+    SinceLooked since(target, putBack.stickGone);
+    if (!asLastSeen()) {
         return PutBackPrepared::Failed;
     }
-    // Another program may be why SQLite refused, so what is there is looked
-    // at before each step from here on: what that program writes is not put
-    // anything over.
-    SinceLooked since(target, putBack.stickGone);
     // Every step below asks about all of these, whichever it takes, so each
     // is waited for while another program holds it.
     const std::vector<fs::path> asked{target, beside(target, "-wal"), beside(target, "-journal"),
@@ -406,6 +412,50 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
         undoSetAside();
         return PutBackPrepared::Failed;
     };
+    if (!missing && !settleHooks().fails) {
+        // SQLite would wait for another program's lock itself, and settle
+        // what that one wrote and closed meanwhile: put back over, it would
+        // be gone without a word. So it is looked at right before each try,
+        // and SQLite is kept from one that is held. Left open: a write
+        // between that look and SQLite's own lock, and one while SQLite
+        // finds that it cannot read it.
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (true) {
+            since.ask();
+            if (pulled()) {
+                return PutBackPrepared::Failed;
+            }
+            if (since.refuses()) {
+                return leftAsItIs();
+            }
+            // Also where its time tells that nothing was written yet.
+            if (since.since == Since::Held || since.databaseHeldNow()) {
+                why = "another program has it open";
+            } else {
+                SettleTry last;
+                if (settleSidecarsInPlace(target, why, &last)) {
+                    // SQLite does not flush the folder after removing its
+                    // log. A pull must not find that log again beside the
+                    // older database.
+                    fsyncDirectoryContaining(pathToUtf8(target));
+                    return settled();
+                }
+                if (last.mayHaveWritten) {
+                    since = SinceLooked(target, putBack.stickGone);
+                }
+                if (last.mayHaveWritten || !last.busy) {
+                    break;
+                }
+            }
+            if (std::chrono::steady_clock::now() >= until) {
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(25));
+        }
+    }
+    if (pulled()) {
+        return PutBackPrepared::Failed;
+    }
     // Settled in a copy on this computer, which no other program holds. Put
     // over the database it says what the log beside it says once more, and
     // after that it does not need the log: whole at every step (#418). Where

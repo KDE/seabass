@@ -72,23 +72,31 @@ bool sidecarHasContent(const std::filesystem::path &sidecar)
     return true;
 }
 
-bool settleSidecarsInPlace(const std::filesystem::path &db, std::string &why)
+bool settleSidecarsInPlace(const std::filesystem::path &db, std::string &why, SettleTry *how)
 {
+    SettleTry tried;
+    SettleTry &told = how ? *how : tried;
+    told = {};
     const std::filesystem::path safe = longPathSafe(db);
     try {
         if (!isPlainSqlite(safe)) {
-            onelibrary::settleEncryptedSidecars(pathToUtf8(db));
+            onelibrary::settleEncryptedSidecars(pathToUtf8(db), how == nullptr, told.busy, told.mayHaveWritten);
         } else {
             sqlite3 *handle = nullptr;
-            const auto failed = [&handle](const std::string &what) {
+            bool opened = false;
+            bool read = false;
+            const auto failed = [&](const std::string &what) {
                 const std::string message = handle ? sqlite3_errmsg(handle) : "out of memory";
+                told.busy = handle && (sqlite3_errcode(handle) == SQLITE_BUSY || sqlite3_errcode(handle) == SQLITE_LOCKED);
+                told.mayHaveWritten = read || (opened && !told.busy);
                 sqlite3_close(handle);
                 return std::runtime_error(what + ": " + message);
             };
             if (sqlite3_open_v2(pathToUtf8(db).c_str(), &handle, SQLITE_OPEN_READWRITE, nullptr) != SQLITE_OK) {
                 throw failed("open");
             }
-            sqlite3_busy_timeout(handle, 2000);
+            opened = true;
+            sqlite3_busy_timeout(handle, how ? 0 : 2000);
             // Alone or not at all (#418): with another program reading, a
             // checkpoint folds only the pages that reader does not need, and
             // the database without its log is then of no one moment.
@@ -101,6 +109,8 @@ bool settleSidecarsInPlace(const std::filesystem::path &db, std::string &why)
             if (sqlite3_exec(handle, "SELECT count(*) FROM sqlite_master;", nullptr, nullptr, nullptr) != SQLITE_OK) {
                 throw failed("read");
             }
+            read = true;
+            sqlite3_busy_timeout(handle, 2000);
             if (sqlite3_exec(handle, "PRAGMA wal_checkpoint(TRUNCATE);", nullptr, nullptr, nullptr) != SQLITE_OK) {
                 throw failed("checkpoint");
             }

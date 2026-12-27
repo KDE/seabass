@@ -32,8 +32,8 @@ inline bool isLibraryFile(std::string_view file)
 // its file and the two logs beside it, asked about together.
 //
 // Left open: a write between the answer and the replace. For a database
-// settleForPutBack() looks again from there on, except while SQLite writes
-// an old log into it.
+// settleForPutBack() has looked before it asks here, and looks again from
+// there on, except while SQLite writes an old log into it.
 class LibraryWatch
 {
 public:
@@ -77,6 +77,11 @@ public:
             return MayReplace::NotNow;
         case Since::Same:
             break;
+        }
+        // Its time tells that nothing was written yet: the program that has
+        // it to itself may still do so.
+        if (heldWithNoSharing(library->second.main, 0, stampOf(library->second.main, 0))) {
+            return MayReplace::NotNow;
         }
         return m_stickGone() ? MayReplace::NotNow : MayReplace::Yes;
     }

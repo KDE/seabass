@@ -334,13 +334,24 @@ inline bool readWritesBeside(const std::filesystem::path &db)
 // it read-only. Throws when it cannot be done.
 void settleReadCopy(const std::filesystem::path &copy);
 
+// What one try of settleSidecarsInPlace() met.
+struct SettleTry
+{
+    bool busy = false;  // another program had it locked: to try again
+    // SQLite got past the lock, so what changed may be its own work, also
+    // where it refused: it rolls a journal back before it reads, and it
+    // removes the log of a database it cannot read as it closes that.
+    bool mayHaveWritten = false;
+};
+
 // Folds what the -wal beside the database `db` holds into it (the -wal
 // stays, empty) and rolls back a hot -journal, in place, as SQLite does
 // on its next open; an encrypted OneLibrary database with its key. False,
 // and `why`, when SQLite refuses or a sidecar with content is still
 // there after it. While another program has the database open nothing is
-// folded at all.
-bool settleSidecarsInPlace(const std::filesystem::path &db, std::string &why);
+// folded at all. With `how` SQLite does not wait for that program's lock, so
+// that the caller can look at the database between two tries.
+bool settleSidecarsInPlace(const std::filesystem::path &db, std::string &why, SettleTry *how = nullptr);
 // A -wal or -journal beside a database with anything in it SQLite would
 // act on: a -wal with any bytes, a -journal with its header.
 bool sidecarHasContent(const std::filesystem::path &sidecar);

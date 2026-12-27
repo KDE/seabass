@@ -12,7 +12,8 @@ namespace seabass::infrastructure::onelibrary
 // settleSidecarsInPlace() (database_read_copy.hpp) for the encrypted
 // OneLibrary database at `path`: opened with its key, a hot journal
 // rolled back and the -wal folded in. Throws when SQLCipher is missing or
-// refuses.
-void settleEncryptedSidecars(const std::string &path);
+// refuses. `waits`: for another program's lock; `busy` and `mayHaveWritten` as in
+// SettleTry.
+void settleEncryptedSidecars(const std::string &path, bool waits, bool &busy, bool &mayHaveWritten);
 
 }  // namespace seabass::infrastructure::onelibrary
