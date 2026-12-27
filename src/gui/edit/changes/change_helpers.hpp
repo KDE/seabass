@@ -191,6 +191,8 @@ void useSaveRates(SaveContext &ctx, infrastructure::engine::LibdjinteropEngineRe
 void noteLeftUnrepaired(SaveContext &ctx, const std::string &title);
 // The same for a group Clean Up cannot clean up there.
 void noteGroupLeft(SaveContext &ctx, const std::string &title);
+// Its OneLibrary row for a copy to remove may be another file's (#479).
+void noteGroupLeftForAnotherFile(SaveContext &ctx, const std::string &title);
 
 // Why a change cannot add or remove rows in the Engine library at
 // `enginePath` (the Engine Library folder), or an empty string when it

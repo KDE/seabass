@@ -397,6 +397,16 @@ void noteGroupLeft(SaveContext &ctx, const std::string &title)
                                "keep. Export these tracks to the stick from rekordbox again, then scan again"));
 }
 
+void noteGroupLeftForAnotherFile(SaveContext &ctx, const std::string &title)
+{
+    ctx.log().record("cleanup: left the group of \"" + title + "\" alone: OneLibrary's entry for a copy to remove is, or "
+                     "may be, for another file with almost the same name");
+    noteLeftOut(ctx, "groups-left-another-file", title,
+                QStringLiteral("%1 not cleaned up: OneLibrary's entry for a copy that would be removed may belong to "
+                               "another file with almost the same name. Remove the copy you don't need in rekordbox, "
+                               "export to the stick again, then scan again"));
+}
+
 namespace
 {
 

@@ -548,15 +548,15 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
         const auto listed = [&](const domain::Track &track) {
             return track.filePath.empty() || oneLibrary.hasTrackAtPath(track.filePath);
         };
-        // The page's own OneLibrary reads the missing fields by path too.
-        const bool donorsListed = primaryFormat != "onelibrary"
-            || std::all_of(plan.toRemove.begin(), plan.toRemove.end(), [&](const domain::Track &doomed) {
-                   const std::string &id = doomed.sourceId;
-                   return (id != plan.keyDonorSourceId && id != plan.bpmDonorSourceId && id != plan.artworkDonorSourceId)
-                       || listed(doomed);
-               });
-        if (!listed(plan.survivor) || !donorsListed) {
+        if (!listed(plan.survivor)) {
             noteGroupLeft(ctx, plan.survivor.title);
+            return ChangeOutcome::skip();
+        }
+        // A copy to remove goes by its row's id: that row must be the copy's.
+        if (!std::all_of(plan.toRemove.begin(), plan.toRemove.end(), [&](const domain::Track &doomed) {
+                return doomed.isUnreferenced || domain::rowIdsIn(doomed, "onelibrary").empty() || listed(doomed);
+            })) {
+            noteGroupLeftForAnotherFile(ctx, plan.survivor.title);
             return ChangeOutcome::skip();
         }
     }

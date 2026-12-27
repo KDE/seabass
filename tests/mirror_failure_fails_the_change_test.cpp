@@ -445,10 +445,12 @@ int main()
 
     // The same on a scanned stick, where the group carries its OneLibrary
     // rows: the kept copy has one by id, but none is listed at its path, as
-    // when that row is another file's with almost its name (#479). Whichever
-    // library the page shows, that group is left and named, and the other
-    // group of the same save is cleaned up.
-    for (const QString format : {QStringLiteral("rekordbox"), QStringLiteral("onelibrary")}) {
+    // when that row is another file's with almost its name (#479). Or a copy
+    // to remove has such a row, which would go by its id. Whichever library
+    // the page shows, that group is left and named, and the other group of
+    // the same save is cleaned up.
+    for (const auto &[format, ofTheKept] : {std::pair{QStringLiteral("rekordbox"), true}, {QStringLiteral("rekordbox"), false},
+                                            {QStringLiteral("onelibrary"), true}, {QStringLiteral("onelibrary"), false}}) {
         const fs::path root = freshCopy("seabass_cleanup_kept_row_elsewhere");
         std::vector<Track> tracks = mirroredTracks(root, 4, false);
         assert(tracks.size() == 4);
@@ -468,25 +470,27 @@ int main()
                 row.cues = {extra};
             }
         }
-        Track kept = withAPathTheMirrorDoesNotKnow(tracks[0], "kept");
-        const auto change = [&](const Track &survivor, const Track &doomed) {
+        const Track kept = ofTheKept ? withAPathTheMirrorDoesNotKnow(tracks[0], "kept") : tracks[0];
+        const Track removed = ofTheKept ? tracks[1] : withAPathTheMirrorDoesNotKnow(tracks[1], "removed");
+        const auto change = [&, format = format](const Track &survivor, const Track &doomed) {
             return std::make_shared<CleanupGroupChange>(format, seabass::gui::pathToQString(root),
                                                         cleanupPlan(survivor, {doomed}, true), 2);
         };
         auto &noProgress = seabass::application::NullProgressReporter::instance();
         CancellationToken token;
         SaveContext ctx(token, noProgress, {}, seabass::gui::pathToQString(root), {});
-        const SaveLoopResult result = runSaveLoop({change(kept, tracks[1]), change(tracks[2], tracks[3])}, ctx);
+        const SaveLoopResult result = runSaveLoop({change(kept, removed), change(tracks[2], tracks[3])}, ctx);
         seabass::infrastructure::onelibrary::OneLibraryCueWriter mirror(seabass::pathToUtf8(root));
         if (!result.error.isEmpty() || result.skippedIds.size() != 1
-            || !result.warning.contains(QString::fromStdString(kept.title)) || !mirror.hasTrackAtPath(tracks[1].filePath)
-            || mirror.hasTrackAtPath(tracks[3].filePath)) {
-            std::cerr << "FAIL: cleanup-kept-row-elsewhere on " << format.toStdString() << ": error \""
+            || !result.warning.contains(QString::fromStdString(kept.title))
+            || result.warning.contains(QStringLiteral("almost the same name")) == ofTheKept
+            || !mirror.hasTrackAtPath(tracks[1].filePath) || mirror.hasTrackAtPath(tracks[3].filePath)) {
+            std::cerr << "FAIL: cleanup-kept-row-elsewhere on " << format.toStdString() << (ofTheKept ? ", kept" : ", removed") << ": error \""
                       << result.error.toStdString() << "\", warning \"" << result.warning.toStdString() << "\", skipped "
                       << result.skippedIds.size() << "\n";
             return 1;
         }
-        std::cout << "  cleanup-kept-row-elsewhere (" << format.toStdString() << "): only that group is left\n";
+        std::cout << "  cleanup-kept-row-elsewhere (" << format.toStdString() << (ofTheKept ? ", kept" : ", removed") << "): only that group is left\n";
     }
 
     // A group with two copies to remove, failing on the second: the
