@@ -260,6 +260,21 @@ int main()
         std::cout << "case 3 (track with no local file is skipped) OK\n";
     }
 
+    // Case 3b (#506): a track whose artist, album or key export.pdb could
+    // not read goes in with what could be read, and is counted, so the
+    // page can say so and what to do.
+    {
+        fs::path unreadPath = root / "Engine Library Unread Names";
+        Track unread = makeTrack("r4b", "Unread Names", "", pathToUtf8(root / "song1.mp3"));
+        unread.namesUnread = true;
+        std::vector<Track> tracks = {unread, makeTrack("r4c", "Whole", "Artist", pathToUtf8(root / "song2.mp3"))};
+        auto result = EngineLibraryCreator::create(pathToUtf8(unreadPath), tracks, EngineSchemaGeneration::V2, {});
+        assert(result.errorMessage.empty());
+        assert(result.tracksCreated == 2);
+        assert(result.tracksWithNamesUnread == 1);
+        std::cout << "case 3b (a track with unread names is counted) OK\n";
+    }
+
     // Case 4: the Information row is where Engine keeps it -- exactly one,
     // at id 1 -- at every schema generation this feature offers.
     //

@@ -360,6 +360,31 @@ void pulledCreateCarriesOn(const fs::path &stick, const QString &rekordbox)
     fs::remove_all(library);
 }
 
+// #506: tracks created without an artist, album or key export.pdb could
+// not read are counted on the page, with what to do about it.
+void unreadNamesSaid(const QString &rekordbox)
+{
+    EngineLibraryCreatorController::setRunForTesting([](const QString &) {
+        seabass::gui::EngineLibraryCreationTaskResult result;
+        result.tracksCreated = 3;
+        result.tracksTotal = 3;
+        result.tracksWithNamesUnread = 2;
+        result.stickWritten = true;
+        return result;
+    });
+    setStick("one");
+    EngineLibraryCreatorController controller;
+    controller.readStick(rekordbox);
+    controller.create(rekordbox, 2, QStringLiteral("T"));
+    check(waitUntil([&] { return !controller.busy() && !controller.statusMessage().isEmpty(); }), "the run ends");
+    const QString said = controller.statusMessage();
+    check(said.contains(QStringLiteral("The artist, album or key of 2 tracks could not be read from export.pdb, so "
+                                       "the new library has those tracks without them. Export them from rekordbox "
+                                       "again, then create the library again.")),
+          "unread names said with what to do: \"" + said.toStdString() + "\"");
+    EngineLibraryCreatorController::setRunForTesting({});
+}
+
 } // namespace
 
 int main(int argc, char **argv)
@@ -393,6 +418,7 @@ int main(int argc, char **argv)
 
     pulledCreateRunsAgain(stick, rekordbox);
     pulledCreateCarriesOn(stick, rekordbox);
+    unreadNamesSaid(rekordbox);
     EditSessionRegistry::setStickIdentityProbeForTesting({});
 
     fs::remove_all(scratch);

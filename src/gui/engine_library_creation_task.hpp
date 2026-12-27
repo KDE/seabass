@@ -24,6 +24,9 @@ struct EngineLibraryCreationTaskResult
 {
     int tracksCreated = 0;
     int tracksSkipped = 0;
+    // Created without an artist, album or key export.pdb could not read
+    // (EngineLibraryCreationResult::tracksWithNamesUnread, #506).
+    int tracksWithNamesUnread = 0;
     int cuesCopied = 0;
     int tracksTotal = 0;
     bool cancelled = false;  // nothing was created on the stick

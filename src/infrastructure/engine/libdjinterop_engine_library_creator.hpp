@@ -173,6 +173,9 @@ struct EngineLibraryCreationResult
     std::vector<MadeOnTarget> madeOnTarget;
     int tracksCreated = 0;
     int tracksSkipped = 0;  // e.g. no resolved local file to reference
+    // Tracks created without an artist, album or key export.pdb holds but
+    // could not read (Track::namesUnread, #506).
+    int tracksWithNamesUnread = 0;
     int cuesCopied = 0;
     // Tracks created without their cues (describeCuesLeftWithoutRate()).
     std::vector<std::string> cuesLeftWithoutRate;
