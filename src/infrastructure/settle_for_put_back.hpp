@@ -32,9 +32,10 @@ struct DatabasePutBack
     // writes. Empty for a rollback, which notes none.
     std::function<std::string()> contentHash;
     // Asked once, after the first look here and before SQLite is let at the
-    // database: whether it is still as the caller last
-    // saw it, waiting for a program that has it open. False, and the reason,
-    // and nothing is touched. None where the caller has not looked (#500).
+    // database, also where there is no log to settle: whether it is still as
+    // the caller last saw it, waiting for a program that has it open. False,
+    // and the reason, and nothing is touched. None where the caller has not
+    // looked (#500).
     std::function<bool(std::string &why)> asLastSeen;
 };
 
@@ -72,8 +73,10 @@ inline constexpr const char *RestoredBesideSuffix = ".seabass-restored";
 
 // Tests: `during` runs before SQLite opens the database, `after` once it is
 // settled; with `fails` the settling refuses, as SQLite or a missing
-// SQLCipher would.
+// SQLCipher would. `beforeOpen` runs between the last look at the database
+// and SQLite's open.
 void setSettleForPutBackHooksForTesting(std::function<void(const std::string &db)> during,
-                                        std::function<void(const std::string &db)> after, bool fails);
+                                        std::function<void(const std::string &db)> after, bool fails,
+                                        std::function<void(const std::string &db)> beforeOpen = {});
 
 }  // namespace seabass::infrastructure

@@ -1419,13 +1419,14 @@ void FilesystemBackupStore::recordMoved(const std::string &id, const std::string
 }
 
 void FilesystemBackupStore::setSettleHooksForTesting(std::function<void(const std::string &db)> during,
-                                                     std::function<void(const std::string &db)> after, bool fails)
+                                                     std::function<void(const std::string &db)> after, bool fails,
+                                                     std::function<void(const std::string &db)> beforeOpen)
 {
-    infrastructure::setSettleForPutBackHooksForTesting(std::move(during), std::move(after), fails);
+    infrastructure::setSettleForPutBackHooksForTesting(std::move(during), std::move(after), fails, std::move(beforeOpen));
 }
 
 bool FilesystemBackupStore::settleBeforePuttingBack(const fs::path &recordDir, const fs::path &target,
-                                                    const std::string &contents, bool askWatch, std::string &failure, bool &written,
+                                                    const std::string &contents, std::string &failure, bool &written,
                                                     std::function<MayReplace()> &stillSame)
 {
     infrastructure::DatabasePutBack putBack;
@@ -1438,7 +1439,7 @@ bool FilesystemBackupStore::settleBeforePuttingBack(const fs::path &recordDir, c
         sha.update(contents);
         return infrastructure::hashing::toHex(sha.finish());
     };
-    if (askWatch) {
+    if (m_libraryWatch && infrastructure::isLibraryFile(pathToUtf8(target))) {
         putBack.asLastSeen = [&](std::string &why) {
             if (!libraryAsLastSeen(target, why)) {
                 return false;
@@ -1469,9 +1470,6 @@ bool FilesystemBackupStore::libraryAsLastSeen(const fs::path &target, std::strin
         may = m_libraryWatch->mayReplace(file, why);
         return may != MayReplace::NotNow;
     }, {pathFromUtf8(file + "-wal"), pathFromUtf8(file + "-journal")});
-    if (may == MayReplace::NotNow) {
-        may = m_libraryWatch->mayReplace(file, why);
-    }
     // The wait that ended has forgotten why.
     if (may == MayReplace::Changed) {
         noteChangedByAnother({file});
@@ -1546,27 +1544,13 @@ bool FilesystemBackupStore::restoreFromArchive(const fs::path &recordDir, const 
                 *failure = "could not write " + pathToUtf8(target) + lastReplaceNote() + (why.empty() ? std::string() : ": " + why);
                 return false;
             }
-            // Settling a log writes the database too, and looks for others'
-            // writes itself. With no log nothing is written before the
-            // replace, and there both are asked.
-            const auto beside = [&](const char *suffix) {
-                std::error_code besideEc;
-                return fs::exists(longPathSafe(pathFromUtf8(pathToUtf8(target) + suffix)), besideEc) || besideEc;
-            };
-            const auto asLastSeen = library && !beside("-wal") && !beside("-journal") ? stillSame : nullptr;
             if (beforeSettleHook()) {
                 beforeSettleHook()(pathToUtf8(target));
             }
-            if (!settleBeforePuttingBack(recordDir, target, contents, library && !asLastSeen, why, writtenBeside, stillSame)) {
+            if (!settleBeforePuttingBack(recordDir, target, contents, why, writtenBeside, stillSame)) {
                 *failure = why;
                 m_lastRestoreUnwritten = {pathToUtf8(target), notWritten()};
                 return false;
-            }
-            if (asLastSeen) {
-                stillSame = [asLastSeen, settled = stillSame] {
-                    const MayReplace may = settled ? settled() : MayReplace::Yes;
-                    return may == MayReplace::Yes ? asLastSeen() : may;
-                };
             }
         }
         if (!writtenBeside && !writeFileDurablyAtomic(pathToUtf8(target), contents, WhenOpen::Wait, stillSame)) {

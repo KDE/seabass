@@ -860,7 +860,10 @@ int main()
     // 16g. A database with a log beside it, and another program saves to it
     //      after the undo asked and before SQLite settles that log, or while
     //      SQLite waits for that program: its row stays, and the undo says so.
-    for (const std::string when : {"before it is settled", "folded in before it is settled", "while SQLite waits"}) {
+    //      The same between the last look and SQLite's open, and as SQLite
+    //      lets go, while the folder is flushed.
+    for (const std::string when : {"before it is settled", "folded in before it is settled", "while SQLite waits",
+                                   "right before SQLite opens it", "while the folder is flushed"}) {
         const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_settles");
         const SavedStick saved(scratch.path);
         const fs::path backupDir = scratch.path / "Seabass" / "backups";
@@ -907,8 +910,19 @@ int main()
                 save();
             }
         };
+        bool settles = false;
         if (waits) {
             FilesystemBackupStore::setSettleHooksForTesting(theyWrite, {}, false);
+        } else if (when.starts_with("right before")) {
+            FilesystemBackupStore::setSettleHooksForTesting({}, {}, false, theyWrite);
+        } else if (when.starts_with("while the folder")) {
+            FilesystemBackupStore::setSettleHooksForTesting({}, {}, false, [&settles](const std::string &) { settles = true; });
+            seabass::infrastructure::setDirectorySyncFailureForTests([&](const std::string &folder) {
+                if (settles && folder == seabass::pathToUtf8(library.parent_path())) {
+                    theyWrite(db);
+                }
+                return std::error_code();
+            });
         } else {
             FilesystemBackupStore::setBeforeSettleForTesting(theyWrite);
         }
@@ -917,6 +931,7 @@ int main()
         const SaveLoopResult result = runSaveLoop({std::make_shared<RestoreBackupsChange>(backups)}, ctx);
         FilesystemBackupStore::setSettleHooksForTesting({}, {}, false);
         FilesystemBackupStore::setBeforeSettleForTesting(nullptr);
+        seabass::infrastructure::setDirectorySyncFailureForTests(nullptr);
         if (closes.joinable()) {
             closes.join();
         }

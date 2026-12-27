@@ -20,6 +20,7 @@
 #include <sqlite3.h>
 
 #include <cassert>
+#include <chrono>
 #include <filesystem>
 #include <iostream>
 #include <memory>
@@ -32,6 +33,7 @@
 #include "application/use_cases/backup_stick.hpp"
 #include "application/use_cases/clone_stick.hpp"
 #include "application/use_cases/restore_stick_backup.hpp"
+#include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -39,6 +41,7 @@
 #include "infrastructure/stick_backup/posix_archive_file.hpp"
 #include "infrastructure/stick_backup/restore_aside_record.hpp"
 #include "infrastructure/stick_backup/zip64_reader.hpp"
+#include "infrastructure/unreadable_for_testing.hpp"
 #include "scratch_path.hpp"
 #include "stick_fixture.hpp"
 
@@ -1158,13 +1161,79 @@ void stoppedRestoreThenANewLog(const Kind &kind)
            label + "and the next backup is complete" + (second.warnings.empty() ? "" : " (" + second.warnings.front() + ")"));
 }
 
+// Asked once SQLite has the database open: with a no, and with a database
+// that cannot be read, nothing is read into it, and its log stays (#500).
+void settledOnlyWithAYes(const Kind &kind)
+{
+    using namespace seabass::infrastructure;
+    for (const bool unread : {false, true}) {
+        const std::string what = kind.name + (unread ? ", one that cannot be read" : ", a no once it is open") + ": ";
+        Case c(kind);
+        const fs::path db = c.root / "work" / "settle.db";
+        const fs::path log = fs::path(db).concat("-wal");
+        {
+            const fs::path work = c.root / "work" / "open.db";
+            const auto open = kind.open(work);
+            open->query("PRAGMA journal_mode = WAL;");
+            open->query("PRAGMA wal_autocheckpoint = 0;");
+            fill(*open, "in the log", 50);
+            for (const char *suffix : {"", "-wal"}) {
+                fs::copy_file(fs::path(work).concat(suffix), fs::path(db).concat(suffix));
+            }
+        }
+        const std::string dbBefore = readFile(db);
+        const std::string logBefore = readFile(log);
+        int asked = 0;
+        SettleTry how;
+        std::string why;
+        if (unread) {
+            fileIsUnreadableForTesting() = [&](const std::string &file) { return file == pathToUtf8(db); };
+        }
+        const bool settled = settleSidecarsInPlace(db, why, &how, [&] {
+            ++asked;
+            return false;
+        });
+        fileIsUnreadableForTesting() = nullptr;
+        expect(!settled && asked == (unread ? 0 : 1), what + "not settled, asked " + std::to_string(asked) + " times: " + why);
+        expect(how.busy && !how.mayHaveWritten, what + "to try again, and nothing was written");
+        expect(!logBefore.empty() && readFile(db) == dbBefore && readFile(log) == logBefore, what + "both are as they were");
+    }
+}
+
+// A virus scanner has the emptied journal for a moment: it holds nothing.
+void emptiedJournalHeldForAMoment(const Kind &kind)
+{
+    using namespace seabass::infrastructure;
+    using Clock = std::chrono::steady_clock;
+    for (const auto time : {std::chrono::seconds(1), std::chrono::seconds(60)}) {
+        Case c(kind);
+        const fs::path db = c.root / "work" / "scanned.db";
+        const fs::path log = fs::path(db).concat("-journal");
+        fill(*kind.open(db), "a track", 5);
+        writeFile(log, std::string(512, '\0'), Mtime);
+        const auto until = Clock::now() + time;
+        const auto held = [&](const std::string &file) { return file == pathToUtf8(log) && Clock::now() < until; };
+        fileIsUnreadableForTesting() = held;
+        fileIsOpenForTesting() = held;
+        std::string why;
+        const bool settled = settleSidecarsInPlace(db, why);
+        fileIsUnreadableForTesting() = nullptr;
+        fileIsOpenForTesting() = nullptr;
+        const bool brief = time == std::chrono::seconds(1);
+        expect(settled == brief, std::string("an emptied journal held ") + (brief ? "for a moment is waited for" : "for long is not known to be empty")
+                                     + ": " + why);
+    }
+}
+
 }  // namespace
 
 int main()
 {
     const Kind kinds[] = {{"m.db", fs::path("Engine Library") / "Database2" / "m.db", false},
                           {"exportLibrary.db", fs::path("PIONEER") / "rekordbox" / "exportLibrary.db", true}};
+    emptiedJournalHeldForAMoment(kinds[0]);
     for (const Kind &kind : kinds) {
+        settledOnlyWithAYes(kind);
         for (const How how : {How::Restore, How::Exact, How::Clone}) {
             restoreOver(kind, Stick::OnlyTheLogIsNewer, how, "only the -wal is newer");
             restoreOver(kind, Stick::MovedOn, how, "the stick moved on, with a -wal");

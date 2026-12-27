@@ -311,9 +311,11 @@ public:
     // bytes take its name (#413): `during` runs before SQLite opens it
     // (a pull then); `after`
     // once it is settled, before the restored bytes are written; with
-    // `fails` the settling refuses, as SQLite or a missing SQLCipher would.
+    // `fails` the settling refuses, as SQLite or a missing SQLCipher would;
+    // `beforeOpen` right before SQLite opens it, after the last look.
     static void setSettleHooksForTesting(std::function<void(const std::string &db)> during,
-                                         std::function<void(const std::string &db)> after, bool fails);
+                                         std::function<void(const std::string &db)> after, bool fails,
+                                         std::function<void(const std::string &db)> beforeOpen = {});
     // Test seam: called for a database after the look that finds it as last
     // seen and before settling looks for itself. A test writes it in that
     // gap, as another program would (#500). Empty (the default) does nothing.
@@ -390,10 +392,10 @@ private:
     // refuses, the restored bytes go in beside the sidecars set aside
     // (`written` then true). False and `failure` when neither could be
     // done. `stillSame` is the guard for the write that follows, and may
-    // use `failure` (settleForPutBack()). `askWatch`: libraryAsLastSeen()
-    // once more, right before SQLite is let at it.
+    // use `failure` (settleForPutBack()). A library is asked about once
+    // more, libraryAsLastSeen(), right before SQLite is let at it.
     bool settleBeforePuttingBack(const std::filesystem::path &recordDir, const std::filesystem::path &target,
-                                 const std::string &contents, bool askWatch, std::string &failure, bool &written,
+                                 const std::string &contents, std::string &failure, bool &written,
                                  std::function<MayReplace()> &stillSame);
     bool restoreFromArchive(const std::filesystem::path &recordDir, const OpenedArchive &opened,
                             const std::vector<std::pair<std::string, std::string>> &entries,

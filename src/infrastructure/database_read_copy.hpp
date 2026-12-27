@@ -337,7 +337,9 @@ void settleReadCopy(const std::filesystem::path &copy);
 // What one try of settleSidecarsInPlace() met.
 struct SettleTry
 {
-    bool busy = false;  // another program had it locked: to try again
+    // Another program had it locked, or it could not be read or was not to
+    // be: to try again. An open that is refused is none of these.
+    bool busy = false;
     // SQLite got past the lock, so what changed may be its own work, also
     // where it refused: it rolls a journal back before it reads, and it
     // removes the log of a database it cannot read as it closes that.
@@ -350,8 +352,12 @@ struct SettleTry
 // and `why`, when SQLite refuses or a sidecar with content is still
 // there after it. While another program has the database open nothing is
 // folded at all. With `how` SQLite does not wait for that program's lock, so
-// that the caller can look at the database between two tries.
-bool settleSidecarsInPlace(const std::filesystem::path &db, std::string &why, SettleTry *how = nullptr);
+// that the caller can look at the database between two tries. `mayRead` is
+// asked when SQLite has the database open and before it reads or locks it:
+// with a no it is closed again, and nothing was done. Not later: elsewhere
+// than on Windows, looking at a file SQLite has locked drops the lock.
+bool settleSidecarsInPlace(const std::filesystem::path &db, std::string &why, SettleTry *how = nullptr,
+                           const std::function<bool()> &mayRead = {});
 // A -wal or -journal beside a database with anything in it SQLite would
 // act on: a -wal with any bytes, a -journal with its header.
 bool sidecarHasContent(const std::filesystem::path &sidecar);

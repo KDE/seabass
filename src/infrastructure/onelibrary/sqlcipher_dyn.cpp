@@ -446,10 +446,15 @@ SqlCipherDb::SqlCipherDb(const SqlCipherLibrary &lib, const std::string &path, b
     (void)lib.busyTimeout(m_db, BusyTimeoutMs);
 }
 
-void settleEncryptedSidecars(const std::string &path, bool waits, bool &busy, bool &mayHaveWritten)
+void settleEncryptedSidecars(const std::string &path, bool waits, const std::function<bool()> &mayRead, bool &busy,
+                             bool &mayHaveWritten)
 {
     SqlCipherLibrary lib;
     SqlCipherDb db(lib, path, false);
+    if (mayRead && !mayRead()) {
+        busy = true;
+        throw std::runtime_error("onelibrary: another program has it open or changed it");
+    }
     bool read = false;
     try {
         if (!waits) {

@@ -35,6 +35,7 @@ struct SettleHooks
     std::function<void(const std::string &)> during;
     std::function<void(const std::string &)> after;
     bool fails = false;
+    std::function<void(const std::string &)> beforeOpen;
 };
 
 SettleHooks &settleHooks()
@@ -237,9 +238,10 @@ std::error_code heldOpen()
 }  // namespace
 
 void setSettleForPutBackHooksForTesting(std::function<void(const std::string &db)> during,
-                                        std::function<void(const std::string &db)> after, bool fails)
+                                        std::function<void(const std::string &db)> after, bool fails,
+                                        std::function<void(const std::string &db)> beforeOpen)
 {
-    settleHooks() = {std::move(during), std::move(after), fails};
+    settleHooks() = {std::move(during), std::move(after), fails, std::move(beforeOpen)};
 }
 
 PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &failure,
@@ -330,8 +332,13 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
     // finds it so (#413). A rollback notes nothing, so the file is not read
     // for one. Looked at before the hash: another program's write while it
     // is read is then seen as one, and its content not noted as Seabass's.
+    // And before the folder is flushed, which can take a while: a program
+    // that waited for SQLite's lock gets it as SQLite closes the file.
     const auto settled = [&] {
         const auto since = ready();
+        // SQLite does not flush the folder after removing its log. A pull
+        // must not find that log again beside the older database.
+        fsyncDirectoryContaining(pathToUtf8(target));
         if (observingDurableWrites() && !puttingBackOnThisThread()) {
             const auto whole = since->wholeDatabase() ? since->wholeDatabase() : undoWholeHashOfFile(target);
             if (whole && since->mayGoOn()) {
@@ -416,9 +423,12 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
         // SQLite would wait for another program's lock itself, and settle
         // what that one wrote and closed meanwhile: put back over, it would
         // be gone without a word. So it is looked at right before each try,
-        // and SQLite is kept from one that is held. Left open: a write
-        // between that look and SQLite's own lock, and one while SQLite
-        // finds that it cannot read it.
+        // and SQLite is kept from one that is held; and once more when SQLite
+        // has it open, before it reads: from then on nobody on Windows can
+        // have it with no sharing. Left open: a write between that look and
+        // SQLite's own lock, one while SQLite finds that it cannot read it,
+        // and one between SQLite's close and the look in settled().
+        const auto stillSameOnceOpen = [&] { return since.mayGoOn() && !since.databaseHeldNow(); };
         const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
         while (true) {
             since.ask();
@@ -432,12 +442,11 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
             if (since.since == Since::Held || since.databaseHeldNow()) {
                 why = "another program has it open";
             } else {
+                if (settleHooks().beforeOpen) {
+                    settleHooks().beforeOpen(pathToUtf8(target));
+                }
                 SettleTry last;
-                if (settleSidecarsInPlace(target, why, &last)) {
-                    // SQLite does not flush the folder after removing its
-                    // log. A pull must not find that log again beside the
-                    // older database.
-                    fsyncDirectoryContaining(pathToUtf8(target));
+                if (settleSidecarsInPlace(target, why, &last, stillSameOnceOpen)) {
                     return settled();
                 }
                 if (last.mayHaveWritten) {
@@ -465,7 +474,6 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
         std::string copyWhy;
         try {
             const DatabaseReadCopy copy(target, target.filename());
-            since.ask();  // held while it was read: remembered (#492)
             if (pulled()) {
                 return PutBackPrepared::Failed;
             }
@@ -512,10 +520,10 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
                         return leftAsItIs();
                     }
                 }
+                if (ended) {
+                    return settled();
+                }
                 fsyncDirectoryContaining(pathToUtf8(target));
-            }
-            if (ended) {
-                return settled();
             }
             copyWhy = ec ? ec.message() : copyWhy;
         }

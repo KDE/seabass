@@ -9,16 +9,21 @@
 #include <sqlite3.h>
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 
 #include "infrastructure/database_read_copy.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/onelibrary/onelibrary_settle.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/unreadable_for_testing.hpp"
 
 namespace seabass::infrastructure
 {
@@ -26,11 +31,40 @@ namespace seabass::infrastructure
 namespace
 {
 
-bool isPlainSqlite(const std::filesystem::path &db)
+enum class Header { Plain, Other, Unread };
+
+Header headerOf(const std::filesystem::path &db)
 {
     std::ifstream in(db, std::ios::binary);
+    if (!in || unreadableForTesting(pathToUtf8(db))) {
+        return Header::Unread;
+    }
     char header[16] = {};
-    return in.read(header, sizeof header) && std::string_view(header, 16) == std::string_view("SQLite format 3\0", 16);
+    in.read(header, sizeof header);
+    if (in.bad()) {
+        return Header::Unread;
+    }
+    return in && std::string_view(header, 16) == std::string_view("SQLite format 3\0", 16) ? Header::Plain : Header::Other;
+}
+
+bool isPlainSqlite(const std::filesystem::path &db)
+{
+    return headerOf(db) == Header::Plain;
+}
+
+// A virus scanner may have the log SQLite just emptied for a moment: what
+// cannot be read then says nothing about what is in it.
+bool stillHoldsContent(const std::filesystem::path &sidecar)
+{
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (sidecarHasContent(sidecar)) {
+        if (!fileIsHeldOpen(pathToUtf8(sidecar)) || std::chrono::steady_clock::now() >= until) {
+            // Let go of since the look, it says what is in it.
+            return sidecarHasContent(sidecar);
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    }
+    return false;
 }
 
 }  // namespace
@@ -64,7 +98,7 @@ bool sidecarHasContent(const std::filesystem::path &sidecar)
         std::ifstream in(safe, std::ios::binary);
         unsigned char magic[8] = {};
         static constexpr unsigned char Hot[8] = {0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7};
-        if (!in || !in.read(reinterpret_cast<char *>(magic), sizeof magic)) {
+        if (!in || unreadableForTesting(pathToUtf8(sidecar)) || !in.read(reinterpret_cast<char *>(magic), sizeof magic)) {
             return true;
         }
         return std::equal(magic, magic + 8, Hot);
@@ -72,15 +106,23 @@ bool sidecarHasContent(const std::filesystem::path &sidecar)
     return true;
 }
 
-bool settleSidecarsInPlace(const std::filesystem::path &db, std::string &why, SettleTry *how)
+bool settleSidecarsInPlace(const std::filesystem::path &db, std::string &why, SettleTry *how,
+                           const std::function<bool()> &mayRead)
 {
     SettleTry tried;
     SettleTry &told = how ? *how : tried;
     told = {};
     const std::filesystem::path safe = longPathSafe(db);
     try {
-        if (!isPlainSqlite(safe)) {
-            onelibrary::settleEncryptedSidecars(pathToUtf8(db), how == nullptr, told.busy, told.mayHaveWritten);
+        const Header header = headerOf(safe);
+        if (header == Header::Unread) {
+            // Not taken for an encrypted one: SQLCipher removes the log of a
+            // database it cannot read.
+            told.busy = true;
+            throw std::runtime_error("the database could not be read");
+        }
+        if (header == Header::Other) {
+            onelibrary::settleEncryptedSidecars(pathToUtf8(db), how == nullptr, mayRead, told.busy, told.mayHaveWritten);
         } else {
             sqlite3 *handle = nullptr;
             bool opened = false;
@@ -94,6 +136,11 @@ bool settleSidecarsInPlace(const std::filesystem::path &db, std::string &why, Se
             };
             if (sqlite3_open_v2(pathToUtf8(db).c_str(), &handle, SQLITE_OPEN_READWRITE, nullptr) != SQLITE_OK) {
                 throw failed("open");
+            }
+            if (mayRead && !mayRead()) {
+                told.busy = true;
+                sqlite3_close(handle);
+                throw std::runtime_error("another program has it open or changed it");
             }
             opened = true;
             sqlite3_busy_timeout(handle, how ? 0 : 2000);
@@ -125,7 +172,7 @@ bool settleSidecarsInPlace(const std::filesystem::path &db, std::string &why, Se
     for (const char *suffix : {"-wal", "-journal"}) {
         std::filesystem::path side = db;
         side += suffix;
-        if (sidecarHasContent(side)) {
+        if (stillHoldsContent(side)) {
             why = pathToUtf8(side.filename()) + " still holds what SQLite would replay";
             return false;
         }
