@@ -117,6 +117,49 @@ MainLook lookAtMain(const fs::path &main)
     return look;
 }
 
+// A database this run put in place, as it was then: its size and time read
+// back, and the content the backup holds of it.
+struct PlacedMain
+{
+    fs::path path;
+    MainLook look;
+    infrastructure::hashing::Sha256Digest sha256{};
+};
+
+// Empty when `placed` still stands as it was placed; otherwise why not.
+// Size and time first, the content only when they match. One whose
+// content cannot be read is told by its size and time, as Undo does (#492):
+// another program may hold it open.
+std::string whyNotAsPlaced(const PlacedMain &placed)
+{
+    const std::string name = pathToUtf8(placed.path.filename());
+    const MainLook now = lookAtMain(placed.path);
+    if (!now.looked) {
+        return name + " could not be looked at after it was restored";
+    }
+    if (now != placed.look) {
+        return name + " was written after it was restored, by another program perhaps";
+    }
+    std::ifstream in(longPathSafe(placed.path), std::ios::binary);
+    if (!in) {
+        return {};
+    }
+    infrastructure::hashing::Sha256 hasher;
+    std::string chunk(1u << 20, '\0');
+    std::uintmax_t read = 0;
+    while (in) {
+        in.read(chunk.data(), static_cast<std::streamsize>(chunk.size()));
+        const std::size_t got = static_cast<std::size_t>(in.gcount());
+        hasher.update(std::string_view(chunk.data(), got));
+        read += got;
+    }
+    if (in.bad() || read != now.size) {
+        return {};
+    }
+    return hasher.finish() == placed.sha256 ? std::string()
+                                           : name + " was written after it was restored, by another program perhaps";
+}
+
 // Why the log moved aside as `aside` may not go back beside `main` after the
 // restored file could not be put in place; empty when it may. Another
 // program may have written the database in the meantime, and SQLite never
@@ -1305,13 +1348,17 @@ using infrastructure::backup::availableBytes;
 // rename: until the log is written, it marks the database as standing
 // without it (#481). `markMade` says this run made it. `keptAsides` gets
 // the logs kept aside and named in the error when the database could not be
-// placed (#511): the sweep does not name them again.
+// placed (#511): the sweep does not name them again. `placedMain`, for
+// the backup's own log of a database this run placed, is that database as
+// placed: the log goes in only beside it unchanged, and never over a log
+// that is there; otherwise it stays under its temporary name, the mark
+// (#511).
 // Returns an error message or empty.
 std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, const ManifestRow *row,
                        const fs::path &destination, std::size_t chunkSize,
                        const std::function<void(std::uint64_t)> &progress, bool replaceSidecars = false, std::vector<std::string> *warnings = nullptr,
                        bool *logsKeptAside = nullptr, const fs::path &logMark = {}, bool *markMade = nullptr,
-                       std::vector<fs::path> *keptAsides = nullptr)
+                       std::vector<fs::path> *keptAsides = nullptr, const PlacedMain *placedMain = nullptr)
 {
     const CentralEntry &entry = reader.entries()[planned.index];
     if (row == nullptr) {
@@ -1705,7 +1752,37 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
             restoreBeforePlacingMainHookForTesting(destination);
         }
         fs::last_write_time(longPathSafe(temp), fromUnixSeconds(entry.mtimeUnix), ec);
-        fs::rename(longPathSafe(temp), longPathSafe(destination), ec);
+        if (placedMain != nullptr) {
+            // SQLite never asks whether a log belongs to the database beside
+            // it: one written since it was placed would get the backup's
+            // log replayed over it.
+            const std::string mainName = pathToUtf8(placedMain->path.filename());
+            const std::string advice = ". Don't use the stick in players, " + std::string(domain::product_names::kRekordbox)
+                                       + " or " + std::string(domain::product_names::kEngineDj)
+                                       + " yet. Close other programs that use it, then restore again. That replaces "
+                                         "the library with the one in the backup, and the changes another program made";
+            if (const std::string why = whyNotAsPlaced(*placedMain); !why.empty()) {
+                return "could not write " + entry.name + ": " + why + ", so the backup's log may not belong to it any "
+                       "more. Seabass left " + mainName + " as it is and kept the log apart, as "
+                       + pathToUtf8(temp.filename()) + advice;
+            }
+            const NoReplaceRename placed = renameNoReplace(pathToUtf8(temp), pathToUtf8(destination));
+            if (placed.status == NoReplaceRename::Status::TargetExists) {
+                return "could not write " + entry.name + ": " + pathToUtf8(destination.filename())
+                       + " is there, made by another program perhaps, so Seabass left it and " + mainName
+                       + " as they are and kept the backup's log apart, as " + pathToUtf8(temp.filename()) + advice;
+            }
+            if (placed.status == NoReplaceRename::Status::Failed) {
+                return "could not write " + entry.name + ": " + placed.error + ". The backup's log is kept apart, as "
+                       + pathToUtf8(temp.filename()) + ". Restore again";
+            }
+            if (placed.oldNameRemains) {
+                fs::remove(longPathSafe(temp), ec);
+            }
+            ec.clear();
+        } else {
+            fs::rename(longPathSafe(temp), longPathSafe(destination), ec);
+        }
         if (ec) {
             const std::string message = ec.message();
             fs::remove(longPathSafe(temp), ec);
@@ -2828,6 +2905,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     // The main files among them that failed: the drive has the old one.
     std::set<std::string> mainsNotWritten;
     std::set<std::string> mainsPlaced;  // databases this run put in place
+    std::map<std::string, PlacedMain> placedMains;  // the same, as placed
     // Those that were written, but not confirmed by the drive: the old logs
     // stay aside for the next restore.
     std::set<std::string> mainsNotConfirmed;
@@ -3011,10 +3089,12 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
             }
         }
         bool logsKeptAside = false;
+        const auto placedIt = file.databaseMember && !replaceSidecars ? placedMains.find(file.setMainPath) : placedMains.end();
+        const PlacedMain *placedMain = placedIt == placedMains.end() ? nullptr : &placedIt->second;
         std::string error = file.databaseMember
                                 ? writeEntry(*opened.reader, file, row, destination, options.chunkSize, wroteSoFar,
                                              replaceSidecars, &summary.warnings, &logsKeptAside, logMark, &markMade,
-                                             &keptAsides)
+                                             &keptAsides, placedMain)
                                 : writeInPlace(*opened.reader, file, row, destination, options.chunkSize, wroteSoFar,
                                                &keptTemps);
         if (logsKeptAside) {
@@ -3044,11 +3124,14 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
             if (file.databaseMember && !replaceSidecars && mainsPlaced.count(file.setMainPath) != 0) {
                 // The database went in and its log did not: writing the log
                 // took the mark away with its own temp file, so it is made
-                // again, and the sweep leaves it (#481).
+                // again, and the sweep leaves it (#481). One still there is
+                // the backup's log kept apart (#511): it stays as it is.
                 fs::path mark = destination;
                 mark += std::string(TempSuffix);
-                std::ofstream(longPathSafe(mark), std::ios::binary | std::ios::trunc);
                 std::error_code markEc;
+                if (!fs::exists(fs::symlink_status(longPathSafe(mark), markEc))) {
+                    std::ofstream(longPathSafe(mark), std::ios::binary | std::ios::trunc);
+                }
                 if (fs::exists(fs::symlink_status(longPathSafe(mark), markEc))) {
                     infrastructure::fsyncDirectoryContaining(pathToUtf8(mark));
                     keptTemps.push_back(normalizedPathKey(pathToGenericUtf8(mark)));
@@ -3067,6 +3150,9 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         } else {
             if (replaceSidecars) {
                 mainsPlaced.insert(file.name);
+                if (row != nullptr) {
+                    placedMains[file.name] = {destination, lookAtMain(destination), row->sha256};
+                }
             }
             ++summary.filesWritten;
             summary.filesUnderStickSpelling += plan.respelledPaths.count(pathToGenericUtf8(file.relative)) != 0 ? 1 : 0;
