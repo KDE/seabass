@@ -342,7 +342,8 @@ int main(int argc, char **argv)
     // another disk and linked back): the leftovers beside a cache reached
     // through it are still cleared, and the open still works (#186).
     {
-        const fs::path linkedCaches = scratch / "caches-through-a-link";
+        // On this computer's disk: the scratch folder may be on a stick, and FAT holds no link.
+        const fs::path linkedCaches = fs::path(browseCache).concat("-through-a-link");
         assert(seabass::testing::linkFolder(browseCache, linkedCaches).empty());
         const fs::path viaLink = linkedCaches / "open-backup-test-via-link";
         const auto first = OpenStickBackup::execute(archivePath, viaLink);
