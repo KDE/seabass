@@ -13,6 +13,7 @@
 #include "domain/product_names.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <array>
 #include <atomic>
 #include <ctime>
@@ -1791,9 +1792,24 @@ BackupStickOutcome BackupStick::executeRun(const BackupStickOptions &options, Pr
                 } else if (set.inDoubt) {
                     // The other way out, for someone who keeps working on
                     // the stick: otherwise every backup keeps the old copy.
-                    where += " If " + std::string(domain::product_names::kEngineDj)
-                        + " opens the library on the stick and you want to keep it, copy that file off the stick, "
-                          "then remove it from the stick. The next backup then takes the library as it is.";
+                    // Opening the library proves little with a -journal set
+                    // aside, so all of it is looked at, and the backup's
+                    // earlier copy kept first.
+                    std::string lower = mainDb;
+                    std::transform(lower.begin(), lower.end(), lower.begin(),
+                                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                    const std::string program = lower.find("engine library/") != std::string::npos
+                                                    ? std::string(domain::product_names::kEngineDj)
+                                                    : lower.find("rekordbox/") != std::string::npos
+                                                        ? std::string(domain::product_names::kRekordbox)
+                                                        : std::string("the program that made it");
+                    where += " If you want to keep the library on the stick as it is instead: "
+                        + std::string(set.keptOld ? "first copy this backup somewhere else, as the next backup "
+                                                    "replaces its earlier copy of the library. Then "
+                                                  : "")
+                        + "open the stick in " + program
+                        + " and check that all playlists and tracks are there. Only then copy that file off the "
+                          "stick, then remove it from the stick. The next backup then takes the library as it is.";
                 }
             } else {
                 where += " If it still says so after that, remove " + set.leftover
