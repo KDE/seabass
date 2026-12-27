@@ -4,7 +4,8 @@
 
 // A track of a folder of this computer (#458) is looked at in the
 // background: a server that sleeps does not hold the window, not on a
-// click, not on "next". A file that has gone is stepped over. Tracks of a
+// click, not on "next". A file that has gone, or that will not play, is
+// stepped over. Tracks of a
 // library are looked at as they always were. On the real player.
 
 #include <atomic>
@@ -181,6 +182,86 @@ int main(int argc, char **argv)
     check(waitUntil([&] { return !player.errorMessage().isEmpty(); }), "nothing left to play is never said");
     check(player.currentSourceId() == gone && !player.playing(), "it stays on the first that has gone");
     check(drive->askedOnTheWindowsThread == 0, "a folder's file was looked at on the window's own thread");
+
+    // A file that is there and will not play: stepped over at the end of a
+    // track and by next and previous, said when it was picked by hand.
+    const QString broken = at("broken.wav");
+    const QString brokenToo = at("broken too.wav");
+    for (const char *name : {"broken.wav", "broken too.wav"}) {
+        seabass::test_fixture::audio::writeFile(scratch / name, "this is no music at all");
+    }
+    QStringList errors;
+    QObject::connect(&player, &PlaybackController::errorMessageChanged, &player, [&] {
+        if (!player.errorMessage().isEmpty()) {
+            errors << player.errorMessage();
+        }
+    });
+    fill(queue, {one, broken, gone, brokenToo, two});
+    load(player, Folder, one);
+    check(playsOn(player, one), "a track plays");
+    errors.clear();
+    player.next();
+    check(playsOn(player, two), "files that will not play are stepped over");
+    check(errors.isEmpty(), "and nothing is said of them");
+    player.previous();
+    check(playsOn(player, one), "and back over them");
+    player.seek(player.duration() - 200);
+    check(playsOn(player, two), "a file that will not play ends the music when the track before it is over");
+
+    load(player, Folder, broken);
+    check(waitUntil([&] { return !player.errorMessage().isEmpty(); }), "a file that will not play is never said");
+    waitUntil([] { return false; }, 300);
+    check(player.currentSourceId() == broken && player.errorMessage().contains(QStringLiteral("broken.wav"))
+              && player.errorMessage().contains(QStringLiteral("cannot be played")),
+          "picked by hand it stays, with its name: " + player.errorMessage().toStdString());
+    check(!player.playing() && !player.playWhenExtracted(), "a file that will not play looks as if it did");
+
+    // Paused before the player has given its answer: it lands paused.
+    fill(queue, {one, broken, two});
+    load(player, Folder, one);
+    check(playsOn(player, one), "a track plays");
+    player.next();
+    player.pause();
+    check(waitUntil([&] { return player.currentSourceId() == two && player.duration() > 0; }), "the next track loads");
+    waitUntil([] { return false; }, 200);
+    check(!player.playing() && !player.playWhenExtracted(), "a pause is lost over a file that will not play");
+
+    // None that plays: one round, and it is said.
+    fill(queue, {one, broken, brokenToo});
+    load(player, Folder, one);
+    check(playsOn(player, one), "a track plays");
+    left.clear();
+    player.next();
+    check(waitUntil([&] { return !player.errorMessage().isEmpty(); }), "nothing left that plays is never said");
+    waitUntil([] { return false; }, 300);
+    check(player.errorMessage().startsWith(QStringLiteral("The last 2 files")),
+          "how many were tried: " + player.errorMessage().toStdString());
+    check(left == QStringList({one, broken}) && !player.playing(), "it goes round again");
+
+    // The list turned round at every step: no file is tried twice.
+    const auto turning = QObject::connect(&player, &PlaybackController::advanced, &player, [&] {
+        fill(queue, player.currentSourceId() == broken ? QStringList{broken, brokenToo} : QStringList{brokenToo, broken});
+    });
+    fill(queue, {one, broken, brokenToo});
+    load(player, Folder, one);
+    check(playsOn(player, one), "a track plays");
+    left.clear();
+    player.next();
+    check(waitUntil([&] { return !player.errorMessage().isEmpty(); }), "a list that changes is walked for ever");
+    check(left.size() == 2, "a file that will not play is tried again");
+    QObject::disconnect(turning);
+    check(drive->askedOnTheWindowsThread == 0, "a folder's file was looked at on the window's own thread");
+
+    // A library's broken file stays, with the player's own words, as ever.
+    fill(queue, {one, broken, two});
+    player.setQueue(&queue, Rekordbox, QString());
+    load(player, Rekordbox, one);
+    check(playsOn(player, one), "a library's track plays");
+    player.next();
+    check(waitUntil([&] { return !player.errorMessage().isEmpty(); }), "a library's broken file is never said");
+    waitUntil([] { return false; }, 300);
+    check(player.currentSourceId() == broken && !player.errorMessage().contains(QStringLiteral("Choose another track")),
+          "a library's broken file was stepped over");
 
     // A library's tracks: at once, on this thread, by nothing of the above.
     const int askedBefore = drive->asked;

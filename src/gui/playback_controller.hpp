@@ -10,6 +10,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QQmlEngine>
+#include <QSet>
 #include <QStringList>
 #include <QVariantList>
 #include <QtGlobal>
@@ -891,6 +892,16 @@ private:
     int m_folderStep = 0;
     void startFolderCheck(const QString &filePath, bool startPlaying, int step);
     void stepOverMissingFiles(const QString &missingPath, int step);
+    // The loaded track's own step, and whether it is to play once it can.
+    int m_loadedFolderStep = 0;
+    bool m_folderWantsPlay = false;
+    // The files that would not play since the last one picked, or asked
+    // for with next or previous: none of them is tried twice.
+    QSet<QString> m_unplayable;
+    // The track whose failure is being answered, by its serial.
+    int m_folderFailureOf = -1;
+    void folderFileFailed(const QString &message);
+    void stepOverUnplayableFile();
     // The loaded track has no source yet; a play key pressed now counts
     // when it has.
     bool audioOnItsWay() const { return m_extractRequest.busy() || m_folderCheck.busy(); }

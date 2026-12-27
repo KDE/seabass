@@ -110,6 +110,19 @@ QString folderFileNotFoundMessage(const QString &filePath)
         .arg(filePath.section(QLatin1Char('/'), -1));
 }
 
+QString folderFileUnplayableMessage(const QString &filePath, qsizetype tried)
+{
+    if (tried > 1) {
+        return QStringLiteral("The last %1 files that were tried could not be played, and there are no more in that "
+                              "direction. They may be damaged, or of a kind Seabass cannot play. Choose another track "
+                              "in the list.")
+            .arg(tried);
+    }
+    return QStringLiteral("This file cannot be played: %1. It may be damaged, or of a kind Seabass cannot play. Choose "
+                          "another track in the list.")
+        .arg(filePath.section(QLatin1Char('/'), -1));
+}
+
 // For tests: the extract worker's decode check answers "could not check",
 // as an error or the decoder stall timeout in the decoder would, and as a
 // build with no decoder at all does.
@@ -557,6 +570,7 @@ void PlaybackController::startFolderCheck(const QString &filePath, bool startPla
         {[this, filePath, step](FolderCheck &&check) {
              if (check.found) {
                  m_playableFilePath = filePath;
+                 m_folderWantsPlay = m_playWhenExtracted;
                  beginPlayback(filePath, m_playWhenExtracted, check.startMs);
              } else if (step != 0) {
                  stepOverMissingFiles(filePath, step);
@@ -572,7 +586,10 @@ void PlaybackController::stepOverMissingFiles(const QString &missingPath, int st
     // The queue as it is now: sorted another way meanwhile, that order counts.
     std::vector<std::pair<QString, std::string>> rows;
     for (int row = playableRowFrom(currentQueueRow(), step); row >= 0; row = playableRowFrom(row, step)) {
-        rows.emplace_back(queueValue(row, "sourceId").toString(), queueValue(row, "filePath").toString().toStdString());
+        const QString path = queueValue(row, "filePath").toString();
+        if (!m_unplayable.contains(path)) {
+            rows.emplace_back(queueValue(row, "sourceId").toString(), path.toStdString());
+        }
     }
     m_folderCheck.restart(
         QString::number(m_trackSerial), QString(),
@@ -603,6 +620,51 @@ void PlaybackController::stepOverMissingFiles(const QString &missingPath, int st
              m_folderStep = 0;
          },
          [this](const QString &message) { audioExtractFailed(message); }, {}});
+}
+
+void PlaybackController::folderFileFailed(const QString &message)
+{
+    if (m_folderFailureOf == m_trackSerial) {
+        return;  // the player tells of one failure in two signals
+    }
+    m_folderFailureOf = m_trackSerial;
+    // Queued: this runs inside the player's own signals, and what follows
+    // loads another file. The status is the final one by then.
+    QMetaObject::invokeMethod(
+        this,
+        [this, serial = m_trackSerial, message] {
+            if (serial != m_trackSerial || !m_hasTrack || !m_player) {
+                return;
+            }
+            m_folderFailureOf = -1;
+            if (m_player->mediaStatus() == QMediaPlayer::InvalidMedia) {
+                stepOverUnplayableFile();
+            } else if (!message.isEmpty()) {
+                setErrorMessage(message);
+            }
+        },
+        Qt::QueuedConnection);
+}
+
+void PlaybackController::stepOverUnplayableFile()
+{
+    const QString failed = m_currentFilePath;
+    const int step = m_loadedFolderStep;
+    const bool wantsPlay = m_folderWantsPlay;
+    m_unplayable.insert(failed);
+    // Picked by hand it stays, and says why. So does the last of a list:
+    // it is not begun again from the other end.
+    int row = step == 0 || !isFolder(m_queueFormat) ? -1 : playableRowFrom(currentQueueRow(), step);
+    while (row >= 0 && m_unplayable.contains(queueValue(row, "filePath").toString())) {
+        row = playableRowFrom(row, step);
+    }
+    if (row < 0) {
+        audioExtractFailed(folderFileUnplayableMessage(failed, m_unplayable.size()));
+        return;
+    }
+    m_folderStep = step;
+    loadQueueRow(row, wantsPlay);
+    m_folderStep = 0;
 }
 
 void PlaybackController::beginPlayback(const QString &playablePath, bool startPlaying, std::optional<qint64> startMs)
@@ -692,6 +754,9 @@ QMediaPlayer *PlaybackController::player()
                 && m_loadedExtractDecode == ExtractDecode::CouldNotCheck)) {
             refuseDamagedExtractIfUnplayable();
         }
+        if (status == QMediaPlayer::InvalidMedia && isFolder(m_currentFormat)) {
+            folderFileFailed({});
+        }
     });
     connect(m_player, &QMediaPlayer::positionChanged, this, &PlaybackController::positionChanged);
     connect(m_player, &QMediaPlayer::playbackStateChanged, this, &PlaybackController::playingChanged);
@@ -761,7 +826,9 @@ QMediaPlayer *PlaybackController::player()
 #endif
     connect(m_player, &QMediaPlayer::errorOccurred, this, [this](QMediaPlayer::Error, const QString &message) {
         setPlayWhenExtracted(false);
-        if (!refuseDamagedExtractIfUnplayable()) {
+        if (isFolder(m_currentFormat)) {
+            folderFileFailed(message);
+        } else if (!refuseDamagedExtractIfUnplayable()) {
             setErrorMessage(message);
         }
     });
@@ -909,6 +976,10 @@ void PlaybackController::load(const QString &format, const QString &libraryPath,
         m_playableFilePath.clear();
         if (m_player) {
             m_player->setSource(QUrl());
+        }
+        m_loadedFolderStep = m_folderStep;
+        if (m_folderStep == 0) {
+            m_unplayable.clear();
         }
         startFolderCheck(filePath, startPlaying, m_folderStep);
         m_cuesUntold = true;
@@ -2252,6 +2323,7 @@ void PlaybackController::loadQueueRow(int row, bool startPlaying)
 
 void PlaybackController::next()
 {
+    m_unplayable.clear();
     m_folderStep = +1;
     loadQueueRow(playableRowFrom(currentQueueRow(), +1));
     m_folderStep = 0;
@@ -2259,6 +2331,7 @@ void PlaybackController::next()
 
 void PlaybackController::previous()
 {
+    m_unplayable.clear();
     m_folderStep = -1;
     loadQueueRow(playableRowFrom(currentQueueRow(), -1));
     m_folderStep = 0;
@@ -2311,6 +2384,7 @@ void PlaybackController::play()
     }
     if (m_player) {
         qCInfo(lcPlayback) << "play at" << m_player->position() << "in status" << m_player->mediaStatus();
+        m_folderWantsPlay = true;
         m_startGuard->play();
     }
 }
@@ -2319,6 +2393,7 @@ void PlaybackController::pause()
 {
     // While the extract runs nothing is playing: it lands paused.
     setPlayWhenExtracted(false);
+    m_folderWantsPlay = false;
     if (m_hasTrack && m_player) {
         qCInfo(lcPlayback) << "pause at" << m_player->position();
         m_player->pause();
