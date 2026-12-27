@@ -1166,7 +1166,9 @@ int main()
         const bool right = hold == Hold::Short ? result.error.isEmpty() && rows == "before " && anlz == "anlz-before"
             : hold == Hold::ShortAndWritten
             ? sameBytes && logAside && rows == "before theirs " && anlz == "anlz-after" && result.error.contains(QStringLiteral("another program changed"))
-            : sameBytes && ourLog && rows == "before after " && anlz == "anlz-after" && result.error.contains(QStringLiteral("another program has it open"));
+            : sameBytes && ourLog && rows == "before after " && anlz == "anlz-after" && result.error.contains(QStringLiteral("another program has it open"))
+                // Nothing was written, so nothing says it may have been.
+                && !result.error.contains(QStringLiteral("may still hold"));
         if (!ok || !wrote || !right) {
             std::cerr << "FAILED: case 16i, m.db " << what << ": set up " << ok << ", wrote " << wrote << std::endl;
             failed16i = true;
