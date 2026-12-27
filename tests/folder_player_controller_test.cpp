@@ -353,6 +353,28 @@ void leavesOnlineFilesOnline()
           "and that is said");
 }
 
+// The same through the real walk: what Windows marks as a cloud service's
+// own is listed, a folder of it opened, and none of it read.
+void listsWhatIsOnlyOnline(const fs::path &scratch)
+{
+    const fs::path root = scratch / "cloud";
+    audio::writeFile(root / "here.mp3", "x");
+    audio::writeFile(root / "online.mp3", "x");
+    audio::writeFile(root / "online folder" / "too.mp3", "x");
+    const auto online = [](const fs::path &path) { return seabass::pathToGenericUtf8(path).find("online") != std::string::npos; };
+    seabass::infrastructure::cloudEntriesForTesting() = online;
+    FolderPlayerController folder;
+    const auto probe = std::make_shared<MadeUpProbe>();
+    folder.setProbeForTesting(probe);
+    folder.setOnlineOnlyForTesting([online](const std::string &path) { return online(seabass::pathFromUtf8(path)); });
+    folder.openFolder(asQString(root));
+    check(finished(folder), "the reading never ended");
+    seabass::infrastructure::cloudEntriesForTesting() = nullptr;
+    check(folder.fileCount() == 3 && probe->reads == 1, "music that is only online is not listed, or was read");
+    check(folder.notes().size() == 1 && folder.notes().first().startsWith(QStringLiteral("2 files are only online")),
+          "and that is all there is to say");
+}
+
 void readsOnPastAFileThatThrows()
 {
     FolderPlayerController folder;
@@ -484,6 +506,7 @@ int main(int argc, char **argv)
     stopsAndStartsAgain();
     endsWithItsStick();
     leavesOnlineFilesOnline();
+    listsWhatIsOnlyOnline(scratch);
     readsOnPastAFileThatThrows();
     searchesWhileItReads();
     sortsWithoutLosingARow();

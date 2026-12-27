@@ -10,6 +10,7 @@
 #include <string>
 
 #include "infrastructure/cleanup/audio_file_walk.hpp"
+#include "infrastructure/long_paths.hpp"
 
 #include "infrastructure/paths/utf8_path.hpp"
 #include "scratch_path.hpp"
@@ -252,6 +253,27 @@ int main()
         assert(!isAudioExtension("Two.opus"));
         assert(walkAudioFiles(at, CancellationToken()).files.size() == 1);
         assert(walkImportFiles(at, CancellationToken()).tree.files.size() == 1);
+
+        // What a cloud service keeps: left out as a link is, but for a
+        // caller that only reads; a link stays left out there too.
+        const fs::path cloud = root / "cloud";
+        writeFile(cloud / "here.mp3", "0123");
+        writeFile(cloud / "online.mp3", "0123");
+        writeFile(cloud / "online folder" / "in it.mp3", "0123");
+        assert(seabass::testing::linkFolder(cloud / "online folder", cloud / "linked").empty());
+        seabass::infrastructure::cloudEntriesForTesting() = [](const fs::path &path) {
+            return path.filename() == "online.mp3" || path.filename() == "online folder";
+        };
+        const std::string inCloud = seabass::pathToGenericUtf8(cloud);
+        const auto asEver = walkImportFiles(inCloud, CancellationToken()).tree;
+        assert(asEver.files.size() == 1 && found(asEver, cloud / "here.mp3") && asEver.linksLeftOut == 3);
+        assert(walkAudioFiles(inCloud, CancellationToken()).files.size() == 1);
+        const auto listed = walkImportFiles(inCloud, CancellationToken(), LinkedRoot::Follow, {},
+                                            seabass::infrastructure::cleanup::CloudEntries::List).tree;
+        seabass::infrastructure::cloudEntriesForTesting() = nullptr;
+        assert(listed.files.size() == 3 && listed.linksLeftOut == 1 && !listed.incomplete);
+        assert(found(listed, cloud / "online.mp3") && found(listed, cloud / "online folder" / "in it.mp3"));
+        assert(seabass::testing::unlinkFolder(cloud / "linked").empty());
         std::cout << "case 8 (Opus for the caller that asks for it, never in the shared list) OK\n";
     }
 

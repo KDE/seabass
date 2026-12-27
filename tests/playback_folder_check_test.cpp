@@ -238,6 +238,37 @@ int main(int argc, char **argv)
           "how many were tried: " + player.errorMessage().toStdString());
     check(left == QStringList({one, broken}) && !player.playing(), "it goes round again");
 
+    // Many that will not play: it gives up after twenty, not at the end.
+    QStringList many{one};
+    for (int i = 0; i < 30; ++i) {
+        const std::string name = "broken " + std::to_string(i) + ".wav";
+        seabass::test_fixture::audio::writeFile(scratch / name, "this is no music at all");
+        many << at(name.c_str());
+    }
+    fill(queue, many);
+    load(player, Folder, one);
+    check(playsOn(player, one), "a track plays");
+    player.next();
+    check(waitUntil([&] { return !player.errorMessage().isEmpty(); }), "a long list that will not play is never said");
+    check(player.currentSourceId() == many.at(20) && player.errorMessage().startsWith(QStringLiteral("The last 20 files")),
+          "it stops after twenty: " + player.errorMessage().toStdString());
+
+    // Paused and on again while the player opens the file.
+    fill(queue, {one, broken, two});
+    load(player, Folder, one);
+    check(playsOn(player, one), "a track plays");
+    int pressed = 0;
+    const auto pressing = QObject::connect(mediaOf(player), &QMediaPlayer::sourceChanged, &player, [&](const QUrl &source) {
+        if (source == QUrl::fromLocalFile(broken)) {
+            ++pressed;
+            player.togglePlay();
+            player.togglePlay();
+        }
+    });
+    player.next();
+    check(playsOn(player, two) && pressed == 1, "the second press is lost over a file that will not play");
+    QObject::disconnect(pressing);
+
     // The list turned round at every step: no file is tried twice.
     const auto turning = QObject::connect(&player, &PlaybackController::advanced, &player, [&] {
         fill(queue, player.currentSourceId() == broken ? QStringList{broken, brokenToo} : QStringList{brokenToo, broken});

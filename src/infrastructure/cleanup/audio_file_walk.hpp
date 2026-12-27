@@ -74,8 +74,9 @@ struct AudioFileWalkResult
 
     std::size_t directoriesVisited = 0;
 
-    // Links below the root that were passed over, and on Windows folders
-    // that are only online: for a caller that says what its list lacks.
+    // Links below the root that were passed over, and with
+    // CloudEntries::LeaveOut on Windows what a cloud service marks as its
+    // own: for a caller that says what its list lacks.
     std::size_t linksLeftOut = 0;
 
     // Folders this user may not read. On Linux and macOS DirectoryReader
@@ -91,6 +92,15 @@ enum class LinkedRoot
 {
     Refuse,
     Follow,
+};
+
+// What OneDrive and the like keep, which Windows marks as it marks a link
+// (FolderKind). List only for a walk that reads: the files are named, not
+// opened, so nothing is downloaded. Links stay left out either way.
+enum class CloudEntries
+{
+    LeaveOut,
+    List,
 };
 
 AudioFileWalkResult walkAudioFiles(const std::string &root, const application::CancellationToken &cancel,
@@ -110,6 +120,7 @@ struct ImportFileWalkResult
 // files may be deleted: isAudioExtension() stays closed.
 ImportFileWalkResult walkImportFiles(const std::string &root, const application::CancellationToken &cancel,
                                      LinkedRoot linkedRoot = LinkedRoot::Refuse,
-                                     const std::vector<std::string> &alsoTaken = {});
+                                     const std::vector<std::string> &alsoTaken = {},
+                                     CloudEntries cloudEntries = CloudEntries::LeaveOut);
 
 }  // namespace seabass::infrastructure::cleanup

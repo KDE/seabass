@@ -122,10 +122,19 @@ bool DirectoryReader::next(fs::path &child, std::error_code &ec)
 
 #endif
 
+std::function<bool(const fs::path &path)> &cloudEntriesForTesting()
+{
+    static std::function<bool(const fs::path &path)> entries;
+    return entries;
+}
+
 FolderKind folderKind(const fs::path &path, std::error_code &ec) noexcept
 {
     ec.clear();
     try {
+        if (cloudEntriesForTesting() && cloudEntriesForTesting()(path)) {
+            return FolderKind::Link;
+        }
         // A trailing separator asks about what the name leads to: lstat
         // of "Contents/" follows the link Contents is. The question is
         // about the name, so it goes without one; a root's own separator

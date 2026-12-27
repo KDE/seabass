@@ -110,11 +110,15 @@ QString folderFileNotFoundMessage(const QString &filePath)
         .arg(filePath.section(QLatin1Char('/'), -1));
 }
 
+// A whole list of files that will not play is not tried to its end: with no
+// connection, a folder that is only online is one.
+constexpr qsizetype MostUnplayableInARow = 20;
+
 QString folderFileUnplayableMessage(const QString &filePath, qsizetype tried)
 {
     if (tried > 1) {
-        return QStringLiteral("The last %1 files that were tried could not be played, and there are no more in that "
-                              "direction. They may be damaged, or of a kind Seabass cannot play. Choose another track "
+        return QStringLiteral("The last %1 files could not be played, so the music stopped here. They may be damaged, or "
+                              "of a kind Seabass cannot play, or only online without a connection. Choose another track "
                               "in the list.")
             .arg(tried);
     }
@@ -654,7 +658,8 @@ void PlaybackController::stepOverUnplayableFile()
     m_unplayable.insert(failed);
     // Picked by hand it stays, and says why. So does the last of a list:
     // it is not begun again from the other end.
-    int row = step == 0 || !isFolder(m_queueFormat) ? -1 : playableRowFrom(currentQueueRow(), step);
+    const bool goesOn = step != 0 && isFolder(m_queueFormat) && m_unplayable.size() < MostUnplayableInARow;
+    int row = !goesOn ? -1 : playableRowFrom(currentQueueRow(), step);
     while (row >= 0 && m_unplayable.contains(queueValue(row, "filePath").toString())) {
         row = playableRowFrom(row, step);
     }
@@ -2417,6 +2422,7 @@ void PlaybackController::togglePlay()
     if (playing() || m_playWhenExtracted) {
         pause();
     } else {
+        m_folderWantsPlay = true;
         m_startGuard->play();
     }
 }

@@ -123,6 +123,10 @@ enum class FolderKind
     Other,
 };
 FolderKind folderKind(const std::filesystem::path &path, std::error_code &ec) noexcept;
+// Tests: the paths that carry the mark of a cloud placeholder, which only
+// Windows' own cloud services can make. A Link to folderKind() then, and
+// none to isSymlinkOrJunction(), as there. Set before any thread asks.
+std::function<bool(const std::filesystem::path &path)> &cloudEntriesForTesting();
 
 // A folder of its own, not a link to one: folderKind() == RealFolder.
 bool isRealFolder(const std::filesystem::path &path, std::error_code &ec) noexcept;

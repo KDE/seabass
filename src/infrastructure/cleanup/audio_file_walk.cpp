@@ -56,7 +56,7 @@ std::string lowerExtension(const std::string &path)
 
 AudioFileWalkResult walkImpl(const std::string &root, const application::CancellationToken &cancel, LinkedRoot linkedRoot,
                              std::vector<application::AudioFileOnDisk> *playlists,
-                             const std::vector<std::string> &alsoTaken);
+                             const std::vector<std::string> &alsoTaken, CloudEntries cloudEntries);
 
 }  // namespace
 
@@ -73,14 +73,14 @@ bool isAudioExtension(const std::string &path)
 AudioFileWalkResult walkAudioFiles(const std::string &root, const application::CancellationToken &cancel,
                                    LinkedRoot linkedRoot)
 {
-    return walkImpl(root, cancel, linkedRoot, nullptr, {});
+    return walkImpl(root, cancel, linkedRoot, nullptr, {}, CloudEntries::LeaveOut);
 }
 
 ImportFileWalkResult walkImportFiles(const std::string &root, const application::CancellationToken &cancel, LinkedRoot linkedRoot,
-                                     const std::vector<std::string> &alsoTaken)
+                                     const std::vector<std::string> &alsoTaken, CloudEntries cloudEntries)
 {
     ImportFileWalkResult out;
-    out.tree = walkImpl(root, cancel, linkedRoot, &out.playlistFiles, alsoTaken);
+    out.tree = walkImpl(root, cancel, linkedRoot, &out.playlistFiles, alsoTaken, cloudEntries);
     return out;
 }
 
@@ -153,7 +153,7 @@ bool listsNothingBecauseDenied(const fs::path &directory)
 
 AudioFileWalkResult walkImpl(const std::string &root, const application::CancellationToken &cancel, LinkedRoot linkedRoot,
                              std::vector<application::AudioFileOnDisk> *playlists,
-                             const std::vector<std::string> &alsoTaken)
+                             const std::vector<std::string> &alsoTaken, CloudEntries cloudEntries)
 {
     AudioFileWalkResult result;
     if (root.empty()) {
@@ -233,7 +233,11 @@ AudioFileWalkResult walkImpl(const std::string &root, const application::Cancell
                 // cloud placeholder is a directory to some standard
                 // libraries and not a symlink to any of them.
                 std::error_code kindEc;
-                const FolderKind kind = folderKind(child, kindEc);
+                FolderKind kind = folderKind(child, kindEc);
+                if (kind == FolderKind::Link && cloudEntries == CloudEntries::List && !isSymlinkOrJunction(child, kindEc)
+                    && !kindEc) {
+                    kind = FolderKind::RealFolder;
+                }
                 if (kindEc) {
                     result.incomplete = true;
                 } else if (kind == FolderKind::RealFolder) {
@@ -259,7 +263,7 @@ AudioFileWalkResult walkImpl(const std::string &root, const application::Cancell
             // symlink on Windows a regular file, and a file reached through
             // a link is not the stick's to offer.
             std::error_code linkEc;
-            if (isLink(child, linkEc) || linkEc) {
+            if ((cloudEntries == CloudEntries::List ? isSymlinkOrJunction(child, linkEc) : isLink(child, linkEc)) || linkEc) {
                 if (linkEc) {
                     result.incomplete = true;
                 } else {

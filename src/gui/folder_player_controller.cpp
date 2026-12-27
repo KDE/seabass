@@ -51,7 +51,8 @@ FolderPlayerController::Scan scanFolder(const std::string &folder, const applica
     // A link as the folder itself is the person's own choice; links below
     // it are not followed, so none can lead round in a circle.
     cleanup::ImportFileWalkResult walked =
-        cleanup::walkImportFiles(folder, cancel, cleanup::LinkedRoot::Follow, playedHereToo());
+        cleanup::walkImportFiles(folder, cancel, cleanup::LinkedRoot::Follow, playedHereToo(),
+                                 cleanup::CloudEntries::List);
     FolderPlayerController::Scan scan;
     scan.opened = walked.tree.directoriesVisited > walked.tree.foldersDenied;
     scan.incomplete = walked.tree.incomplete || walked.tree.foldersDenied > 0;
@@ -354,14 +355,15 @@ QStringList FolderPlayerController::notes() const
                                 "Check that you may open every folder in it, then open it again.");
     }
     if (m_linksLeftOut > 0) {
-        notes << QStringLiteral("%1 to another place, or only online. "
+        notes << QStringLiteral("%1 to another place. "
                                 "To play music from there, open that folder itself.")
                      .arg(countOf(m_linksLeftOut, "file or folder was left out: it is a link",
                                   "files or folders were left out: they are links"));
     }
     if (m_onlineOnlyFiles > 0) {
         notes << QStringLiteral("%1 only online, so the list shows the file name instead of the title. "
-                                "Download the music to this computer first, then open the folder again.")
+                                "Playing one downloads it. To see the titles, download the music to this computer, "
+                                "then open the folder again.")
                      .arg(countOf(static_cast<std::size_t>(m_onlineOnlyFiles), "file is", "files are"));
     }
     if (m_stickGone) {
